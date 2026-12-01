@@ -1,8 +1,8 @@
 # Vision Step 3c E2E Proof — Proactive Offers, Phone Surface & Push Notifications
 
-- Binary: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/ergon`
+- Binary: `$WORK/ergon/target/debug/ergon`
 - Model: `qwen2.5:3b` at `http://127.0.0.1:11434/v1`
-- Scratch Data Dir: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/e2e-data-3c`
+- Scratch Data Dir: `$WORK/ergon/e2e-data-3c`
 
 ## Verified Checks
 1. `GET /phone` serves the `/phone` HTML shell (`200`).

@@ -1,8 +1,8 @@
 # Vision Step 3f E2E Proof — Scoped API Keys, Authenticated MCP, & HMAC Webhooks
 
-- Binary: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/ergon`
+- Binary: `$WORK/ergon/target/debug/ergon`
 - Model: `qwen2.5:3b` at `http://127.0.0.1:11434/v1`
-- Scratch Data Dir: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/e2e-data-3f`
+- Scratch Data Dir: `$WORK/ergon/e2e-data-3f`
 
 ## Verified Checks
 1. Created scoped API keys (`POST /api/keys`), enforced `403` when read-only key attempted writes.

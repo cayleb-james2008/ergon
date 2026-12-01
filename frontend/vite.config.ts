@@ -58,7 +58,7 @@ function singleFile(): Plugin {
       html = html.replace(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g, (_m, href) => {
         const rel = href.replace(/^\/?\.?\//, "");
         const css = fs.readFileSync(path.join(dist, rel), "utf8");
-        return `<style>/* Hallmark · shape: app screen · genre: modern-minimal · theme: furrow (ergon) · scope: app · checked: 2026-11-19 · v2.0 */\n${css}</style>`;
+        return `<style>${css}</style>`;
       });
       // Two build-time token substitutions in the library CSS: the ring offset literal becomes the surface token,
       // and the system fallback family leaves the font list (the three house faces are the family list).

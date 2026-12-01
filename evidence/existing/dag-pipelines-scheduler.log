@@ -1,6 +1,6 @@
-   Compiling ergon-rs v0.40.0 (/home/cayleb/Work/projects/ergon)
+   Compiling ergon-rs v0.40.0 ($HOME/Work/projects/ergon)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 10.48s
-     Running tests/dag_pipelines_v035.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/dag_pipelines_v035-744f36f6605fa86f)
+     Running tests/dag_pipelines_v035.rs ($WORK/ergon/target/debug/deps/dag_pipelines_v035-744f36f6605fa86f)
 
 running 6 tests
 test adhoc_agent_snapshot_preserves_context_across_pause_resume ... ok
@@ -12,7 +12,7 @@ test sse_token_delta_streaming_and_json_fallback ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.11s
 
-     Running tests/pipelines_v029.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/pipelines_v029-1c8e26339759de3c)
+     Running tests/pipelines_v029.rs ($WORK/ergon/target/debug/deps/pipelines_v029-1c8e26339759de3c)
 
 running 6 tests
 test boot_recovery_converts_stale_running_runs_to_interrupted_and_paused ... ok
@@ -24,7 +24,7 @@ test step_failure_and_retry_resumes_from_failed_step ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s
 
-     Running tests/routines_mvp_fixes.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/routines_mvp_fixes-34835c9dd2056a77)
+     Running tests/routines_mvp_fixes.rs ($WORK/ergon/target/debug/deps/routines_mvp_fixes-34835c9dd2056a77)
 
 running 4 tests
 test background_scheduler_runs_zero_llm_steps_v2_without_model_and_records_single_verified_run ... ok
@@ -34,7 +34,7 @@ test single_catchup_on_missed_deterministic_routine_records_exactly_one_verified
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.38s
 
-     Running tests/scheduler_history_v070.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/scheduler_history_v070-b747489665f12d87)
+     Running tests/scheduler_history_v070.rs ($WORK/ergon/target/debug/deps/scheduler_history_v070-b747489665f12d87)
 
 running 8 tests
 test audit_bundle_builds_verifies_detects_tampering_and_renders_clean_markdown ... ok
@@ -48,7 +48,7 @@ test scheduler_pause_resume_due_detection_and_atomic_run_history ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.43s
 
-     Running tests/unified_dag_scheduler_v039.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/unified_dag_scheduler_v039-612113924901ceee)
+     Running tests/unified_dag_scheduler_v039.rs ($WORK/ergon/target/debug/deps/unified_dag_scheduler_v039-612113924901ceee)
 
 running 5 tests
 test concurrent_live_runs_isolation_sse_run_id_and_per_run_cancellation ... ok

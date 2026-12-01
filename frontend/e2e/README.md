@@ -18,6 +18,6 @@ Flags, after `--` (`npm run check:ui -- --skip-build`):
 
 - `--skip-build` reuses the last build.
 - `--shots` adds screenshots at 1440 and 390, light and dark, on fresh data.
-- `--lints` adds the taste, impeccable and Hallmark lints. They only report and never fail the check. The tools live outside this repo; `lints.sh` lists their default paths and the env vars that override them.
+- `--lints` runs optional external UI lint hooks configured via env vars (`lints.sh`). They only report and never fail the check.
 
 Screenshots, `result.json` files, logs and the run's data go to `e2e/.out/`, which git ignores. To bring the fixture up by hand, run `node e2e/fixture.mjs start` (it prints the URL); stop it with `node e2e/fixture.mjs stop`.

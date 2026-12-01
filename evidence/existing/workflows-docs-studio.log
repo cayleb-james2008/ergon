@@ -1,6 +1,6 @@
-   Compiling ergon-rs v0.40.0 (/home/cayleb/Work/projects/ergon)
+   Compiling ergon-rs v0.40.0 ($HOME/Work/projects/ergon)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 9.63s
-     Running tests/documents_v090.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/documents_v090-ce2c2730a08e5ea6)
+     Running tests/documents_v090.rs ($WORK/ergon/target/debug/deps/documents_v090-ce2c2730a08e5ea6)
 
 running 16 tests
 test a_bad_request_is_not_retried ... ok
@@ -22,7 +22,7 @@ test word_documents_read_as_structured_markdown ... ok
 
 test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.82s
 
-     Running tests/skills_v050.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/skills_v050-53494e29448f5f7d)
+     Running tests/skills_v050.rs ($WORK/ergon/target/debug/deps/skills_v050-53494e29448f5f7d)
 
 running 19 tests
 test audit_contract_flags_missing_clauses_renewals_and_line_cited_risks ... ok
@@ -47,7 +47,7 @@ test triage_inbox_prioritizes_urgent_action_and_fyi_across_formats ... ok
 
 test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.03s
 
-     Running tests/studio_tables_pdf.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/studio_tables_pdf-bd585d59862a7023)
+     Running tests/studio_tables_pdf.rs ($WORK/ergon/target/debug/deps/studio_tables_pdf-bd585d59862a7023)
 
 running 6 tests
 test cwe22_and_cwe59_traversal_refused_across_new_endpoints ... ok
@@ -59,7 +59,7 @@ test query_table_10k_row_rollup_and_multisource_formats ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
 
-     Running tests/video_bug_fixes.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/video_bug_fixes-9f85a00f70988e96)
+     Running tests/video_bug_fixes.rs ($WORK/ergon/target/debug/deps/video_bug_fixes-9f85a00f70988e96)
 
 running 4 tests
 test csv_and_tsv_export_to_valid_pdf_14_and_reject_unsupported_extensions ... ok

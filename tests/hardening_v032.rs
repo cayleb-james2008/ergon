@@ -1119,7 +1119,7 @@ fn air_gapped_and_strict_client_policy_edge_cases() {
         "invoke_connector",
         &json!({
             "connector_id": conn_id,
-            "payload": { "note": "See /home/cayleb/secret/report.md" }
+            "payload": { "note": "See /home/user/secret/report.md" }
         }),
     )
     .unwrap();
@@ -1127,7 +1127,7 @@ fn air_gapped_and_strict_client_policy_edge_cases() {
     let decs = records::load_decisions(&td.cfg.data_dir);
     let dec1 = decs.iter().find(|d| d["status"] == "pending").unwrap();
     assert!(
-        !dec1["payload_preview"].as_str().unwrap_or("").contains("/home/cayleb/"),
+        !dec1["payload_preview"].as_str().unwrap_or("").contains("/home/user/"),
         "strict_client must redact host paths in parked connector decision: {dec1}"
     );
     let dec1_id = dec1["id"].as_str().unwrap().to_string();

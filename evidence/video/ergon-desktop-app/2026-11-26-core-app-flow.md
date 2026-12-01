@@ -5,14 +5,14 @@
 - **Host OS:** `Linux outis-desktop 7.2.15-4-omarchy #1 SMP PREEMPT_DYNAMIC Sun, 22 Nov 2026 15:33:45 +0000 x86_64 GNU/Linux` (Omarchy 4.5.0 / Arch Linux)
 - **Result:** `PASS`
 - **Worktree Video Path:** `evidence/video/ergon-desktop-app/2026-11-26-core-app-flow.mp4` (gitignored per large-file policy)
-- **Linked Deliverables Path:** `/home/cayleb/Work/deliverables/ergon-video-evidence-2026-11-26/ergon-desktop-app/2026-11-26-core-app-flow.mp4`
+- **Linked Deliverables Path:** `evidence/video/ergon-desktop-app/2026-11-26-core-app-flow.mp4`
 - **Video Metadata:** `56.55s` (`00:56`), `1,981,919` bytes (`1.89 MiB`), `1440x900`, `h264`, `20 fps`, uncut single Xvfb take (`DISPLAY=:91`)
 - **Video SHA-256:** `1c4f5893957c737068bd4c5ba41d31190a3eeac5d11829431a95efd5b22fd40d`
 
 ## Exact Command & Inputs
 
 - **Cold Launch Command:**
-  `ERGON_DATA_DIR=/home/cayleb/Work/scratch/ultron-ergon/run-core/desktop-app-env/data ERGON_PORT=18912 ERGON_NO_AUTO_MODEL=1 ERGON_NO_OPEN=1 /home/cayleb/Work/scratch/ultron-ergon/cargo-target/release/ergon`
+  `ERGON_DATA_DIR=$HOME/Work/scratch/ultron-ergon/run-core/desktop-app-env/data ERGON_PORT=18912 ERGON_NO_AUTO_MODEL=1 ERGON_NO_OPEN=1 $HOME/Work/scratch/ultron-ergon/cargo-target/release/ergon`
 - **Inputs Used:** Clean empty `DATA_DIR` with zero pre-populated state and `ERGON_NO_AUTO_MODEL=1` (honestly displays the unconfigured model banner rather than mocking an LLM). Uses Ergon's built-in deterministic **Weekly Client Digest** starter playbook (`seed_fixture: meeting-notes.md` from `src/skills/catalog.json`, explicitly labeled seeded starter fixture) and built-in **Reconcile Ledger** workflow fixture test, plus a live manual inline edit in FileViewerModal. Zero mocked API routes, zero secrets, zero browser console errors.
 
 ## Steps Shown & Timestamps

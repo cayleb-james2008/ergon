@@ -5,7 +5,7 @@
 - **Host OS:** `Linux outis-desktop 7.2.15-4-omarchy #1 SMP PREEMPT_DYNAMIC Sun, 22 Nov 2026 15:33:45 +0000 x86_64 GNU/Linux` (Omarchy 4.5.0 / Arch Linux)
 - **Result:** `PASS`
 - **Worktree Video Path:** `evidence/video/ergon-installer-cli/2026-11-26-install-and-cli.mp4` (gitignored per large-file policy)
-- **Linked Deliverables Path:** `/home/cayleb/Work/deliverables/ergon-video-evidence-2026-11-26/ergon-installer-cli/2026-11-26-install-and-cli.mp4`
+- **Linked Deliverables Path:** `evidence/video/ergon-installer-cli/2026-11-26-install-and-cli.mp4`
 - **Video Metadata:** `28.05s` (`00:28`), `1,308,864` bytes (`1.25 MiB`), `1440x900`, `h264`, `20 fps`, uncut single Xvfb take (`DISPLAY=:91`)
 - **Video SHA-256:** `f4d4ee6d7671ed88a0a9cd3a19dd229e1f6ae4180eefd1385bc4d3d9fd8fe4d3`
 

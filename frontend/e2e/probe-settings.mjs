@@ -1,4 +1,4 @@
-// probe-settings.mjs: Settings-aware theme + SVG probe matching ultra-design/kit/probe.mjs rules
+// probe-settings.mjs: Settings-aware Light/Dark theme + SVG geometry & contrast probe
 // (opposite prefers-color-scheme, opens Settings dialog to toggle Light/Dark, verifies <html data-theme>
 // & darker dark background, verifies Light/Dark is NOT on main chrome, and validates Work Graph SVG labels >= 12px).
 import fs from "node:fs";

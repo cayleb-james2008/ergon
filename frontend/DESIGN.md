@@ -60,6 +60,6 @@ First-screen questions answered within five seconds:
 - `cargo test --offline`: `101/101` passed (`17` unit + `84` E2E integration).
 - `cargo clippy --all-targets -- -D warnings`: `0` warnings.
 - `npm run check:ui`: `gate` (`52/52`), `probe-graph` (`6/6`), `replay` (`20/20`).
-- `hallmark/scripts/sloplint.mjs --scope app --render`: `0 FAIL`.
-- `ultra-design/kit/probe.mjs`: `PASS` across `1440, 1100, 900, 768` in Light & Dark (`34` SVG labels, min `13px`, `0` overlap, `0` horizontal overflow).
-- `ultra-design/kit/replay.mjs` (`frontend/e2e/cases.mjs`): `80/80` passed (all 15 first-load `/api/*` endpoints swept for malformed `200` JSON and unreachable server + worst-case null/empty/long-token payloads at `1440px` and `390px`).
+- UI render lint: `0 FAIL`.
+- SVG geometry probe: `PASS` across `1440, 1100, 900, 768` in Light & Dark (`34` SVG labels, min `13px`, `0` overlap, `0` horizontal overflow).
+- Resilience replay suite (`frontend/e2e/cases.mjs`): `80/80` passed (all 15 first-load `/api/*` endpoints swept for malformed `200` JSON and unreachable server + worst-case null/empty/long-token payloads at `1440px` and `390px`).

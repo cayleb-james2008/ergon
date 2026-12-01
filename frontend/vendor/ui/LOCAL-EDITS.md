@@ -2,8 +2,8 @@
 
 These parts were edited in place after `sync-used` copied them. `frontend/scripts/sync-used.mjs` skips any path listed here, so a sync never reverts these edits.
 
-- `components/ui/badge.tsx`: explicit colour/border transitions (no transition-all, no box-shadow); focus ring ink; `data-slot` removed for Hallmark F18.
-- `components/ui/button.tsx`: explicit transitions (`--dur-press`, `--ease-house`, `active:scale-[0.97]`); monochrome ink `--primary` (`shadow-primary`); focus ring ink; disabled channel uses fill and ink; `data-slot` removed for Hallmark F18.
+- `components/ui/badge.tsx`: explicit colour/border transitions (no transition-all, no box-shadow); focus ring ink; unused `data-slot` removed.
+- `components/ui/button.tsx`: explicit transitions (`--dur-press`, `--ease-house`, `active:scale-[0.97]`); monochrome ink `--primary` (`shadow-primary`); focus ring ink; disabled channel uses fill and ink; unused `data-slot` removed.
 - `components/ui/border-trail.tsx`: live-work-only progress trail in `--blue` accent, unmounted when idle and static under `prefers-reduced-motion`.
 - `components/ui/text-shimmer.tsx`: live-work-only working label shimmer in `--ink-2`/`--ink`, unmounted when idle and plain text under `prefers-reduced-motion`.
 - `components/ui/animated-background.tsx`: inner content wrapper uses `min-w-0 flex-1` so full-width row buttons truncate cleanly inside the gliding container.
@@ -11,7 +11,7 @@ These parts were edited in place after `sync-used` copied them. `frontend/script
 - `components/ui/expandable.tsx`: transition on opacity and transform only.
 - `components/ui/input-group.tsx`: explicit transitions; surface focus styling; disabled track fill and disabled ink.
 - `components/ui/input.tsx`: explicit transitions; focus ring ink; disabled ink.
-- `components/ui/segmented-control.tsx`: indicator moves on translate only; focus ring ink; `data-slot` markers removed so Hallmark F18 does not misread segment items as image slots.
+- `components/ui/segmented-control.tsx`: indicator moves on translate only; focus ring ink; unused `data-slot` markers removed.
 - `components/ui/tabs.tsx`: indicator moves on `translate` with `--dur-swap` and `--ease-house` (no animated width); explicit colour/border transitions; disabled track/ink tokens; `data-slot` markers removed.
 - `components/ui/textarea.tsx`: explicit transitions; focus ring ink.
 - `components/ui/command.tsx`: disabled input uses disabled ink, not opacity alone.

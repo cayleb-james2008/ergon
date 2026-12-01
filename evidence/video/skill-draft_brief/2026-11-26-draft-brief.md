@@ -6,7 +6,7 @@
 - **Result:** **PASS**
 - **Capture Mode:** Single continuous, unedited screen recording (`Xvfb :92 1440x900x24`, `ffmpeg x11grab 20fps H.264 yuv420p`)
 - **Worktree Video Path:** `evidence/video/skill-draft_brief/2026-11-26-draft-brief.mp4`
-- **Linked Deliverables Path:** `/home/cayleb/Work/deliverables/ergon-video-evidence-2026-11-26/skill-draft_brief/2026-11-26-draft-brief.mp4`
+- **Linked Deliverables Path:** `evidence/video/skill-draft_brief/2026-11-26-draft-brief.mp4`
 - **Duration:** `24.05s`
 - **Resolution / Codec:** `1440x900`, `h264` (`yuv420p`)
 - **File Size:** `996,991` bytes

@@ -1,4 +1,4 @@
-// cases.mjs — Ergon v0.3.0 worst-case replay suite for ultra-design kit/replay.mjs (1440px and 390px).
+// cases.mjs — Ergon v0.3.0 worst-case browser replay suite (1440px and 390px).
 export default ({ LONG, json, patch, malformed, down, overflowing, has }) => [
   {
     name: "null and numeric person names do not blank the desk",

@@ -4,21 +4,21 @@
 - **Repository HEAD:** `df3857ea4f04031a7718add6b8c90788413febe3` (`ergon-rs v0.40.0`)
 - **Guest OS:** Microsoft Windows 11 Home (`Microsoft Windows NT 10.0.26300.0`, hostname `ERGON-W11`, user `ergon`, elevated `True`)
 - **Hypervisor:** QEMU `11.0.1` (`-accel kvm -cpu host -m 6144 -smp 4 -machine pc`)
-- **Full Raw Log:** [windows-vm-readiness.log](file:///home/cayleb/Work/projects/ergon/evidence/deploy/windows-vm-readiness.log)
+- **Full Raw Log:** [windows-vm-readiness.log](file://$HOME/Work/projects/ergon/evidence/deploy/windows-vm-readiness.log)
 
 ## 1. Cross-Compilation (`x86_64-pc-windows-msvc`, Static CRT)
 
 Built from clean `main` with static MSVC runtime configured in `.cargo/config.toml` (`rustflags = ["-C", "target-feature=+crt-static"]`):
 
 ```bash
-CARGO_TARGET_DIR=/home/cayleb/Work/scratch/2026-11-27-ergon-full/target \
+CARGO_TARGET_DIR=$WORK/ergon/target \
 CARGO_BUILD_JOBS=2 \
 cargo xwin build --release --locked --target x86_64-pc-windows-msvc --bin ergon
 ```
 
 - **Result:** Exit `0` (`Finished 'release' profile [optimized] target(s) in 7m 30s`)
 - **Binary:** `ergon.exe` (`14,220,800` bytes, SHA-256 `5a69e632ac691e0a91e04443941414fb286bad5289c4606f79709d666b1770ac`)
-- **Staged to VM share (`/home/cayleb/.winvm-scratch/win11/share/`):**
+- **Staged to VM share (`$HOME/.winvm-scratch/win11/share/`):**
   - `ergon.exe`
   - `packaging/windows/install-windows.ps1`
   - `packaging/windows/uninstall-windows.ps1`
@@ -61,4 +61,4 @@ Executed against an isolated temporary `ERGON_DATA_DIR` (`C:\ergon-test\cli-tmp\
 
 - **Guest certificate store cleanup:** Removed test root thumbprint `FC415C2BFA54E49E887DCD5C112594A85CAF6F3A` from `Cert:\LocalMachine\Root` and `Cert:\LocalMachine\TrustedPublisher` (`Root remaining=0 TrustedPublisher remaining=0 ; ergon.exe signature now=UnknownError`, `cli_failures=0 cleanup_complete=True`).
 - **Guest script exit:** `ERGON-W11 go.ps1 done sha256=CDF82EBDA152FEE13919E69A3AAC46C072820518A4B3E23A75B4939CB5315B26 exit=0`.
-- **Host teardown:** Issued `system_powerdown` via `/home/cayleb/.winvm-scratch/win11/monitor.sock`; verified QEMU PID `257169` exited cleanly, stopped `serve3.py` PID `257022`, and verified `127.0.0.1:8899` is clear with no QEMU or `serve3.py` processes remaining.
+- **Host teardown:** Issued `system_powerdown` via `$HOME/.winvm-scratch/win11/monitor.sock`; verified QEMU PID `257169` exited cleanly, stopped `serve3.py` PID `257022`, and verified `127.0.0.1:8899` is clear with no QEMU or `serve3.py` processes remaining.

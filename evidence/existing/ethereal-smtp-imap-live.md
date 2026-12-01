@@ -1,12 +1,12 @@
 # Live External Mailbox E2E Proof (Ethereal SMTP STARTTLS + IMAPS)
 
 - **Date:** 2026-11-27
-- **Binary:** `/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/ergon` (`v0.40.0`)
+- **Binary:** `$WORK/ergon/target/debug/ergon` (`v0.40.0`)
 - **Server:** `127.0.0.1:18112` (scratch `ERGON_DATA_DIR`, deleted after verification)
 - **External Mail Provider:** Ephemeral Ethereal inbox (`POST https://api.nodemailer.com/user`)
   - Outbound: `smtp.ethereal.email:587` (`starttls`)
   - Inbound: `imap.ethereal.email:993` (`imaps`, `INBOX`, `mark_seen: true`, `subject_filter: "Ergon Live Proof"`)
-- **Raw Scrubbed Log:** [ethereal-smtp-imap-live.log](file:///home/cayleb/Work/projects/ergon/evidence/existing/ethereal-smtp-imap-live.log)
+- **Raw Scrubbed Log:** [ethereal-smtp-imap-live.log](file://$HOME/Work/projects/ergon/evidence/existing/ethereal-smtp-imap-live.log)
 
 ## Verification Steps & Observed Results
 

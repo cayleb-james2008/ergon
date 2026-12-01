@@ -1714,14 +1714,14 @@ await reset();
   await p.locator('#connectors-panel [role="tab"][data-id="folders"]').click();
   await p.locator("#connectors-panel").getByRole("button", { name: "Watch folder" }).click();
   await p.locator("#folder-watch-name").fill("Vendor Dropbox");
-  await p.locator("#folder-watch-path").fill("/home/cayleb/Documents/VendorDropbox");
+  await p.locator("#folder-watch-path").fill("/home/user/Documents/VendorDropbox");
   await p.locator("#folder-watch-glob").fill("*.pdf,*.csv");
   await p.locator("#folder-watch-form").getByRole("button", { name: "Save watched folder" }).click();
   await p.waitForSelector('#connectors-panel [data-trigger-kind="folder_watch"]', { timeout: 4000 });
   const folderCardTxt = await p.locator('#connectors-panel [data-trigger-kind="folder_watch"]').innerText();
   ok(
     "v0.31.0 Watched Folders tab creates folder watch rule with host path and glob filter",
-    folderCardTxt.includes("/home/cayleb/Documents/VendorDropbox") && folderCardTxt.includes("*.pdf,*.csv"),
+    folderCardTxt.includes("/home/user/Documents/VendorDropbox") && folderCardTxt.includes("*.pdf,*.csv"),
     folderCardTxt.slice(0, 90).replace(/\n/g, " ")
   );
 

@@ -6,7 +6,7 @@
 - **Result:** **PASS**
 - **Capture Mode:** Single continuous, unedited screen recording (`Xvfb :92 1440x900x24`, `ffmpeg x11grab 20fps H.264 yuv420p`)
 - **Worktree Video Path:** `evidence/video/skill-write_document/2026-11-26-write-document.mp4`
-- **Linked Deliverables Path:** `/home/cayleb/Work/deliverables/ergon-video-evidence-2026-11-26/skill-write_document/2026-11-26-write-document.mp4`
+- **Linked Deliverables Path:** `evidence/video/skill-write_document/2026-11-26-write-document.mp4`
 - **Duration:** `23.55s`
 - **Resolution / Codec:** `1440x900`, `h264` (`yuv420p`)
 - **File Size:** `860,723` bytes

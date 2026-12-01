@@ -141,7 +141,7 @@
     Checking num v0.4.3
     Checking webpki-roots v0.26.11
     Checking url v2.5.8
-   Compiling ergon-rs v0.40.0 (/home/cayleb/Work/projects/ergon)
+   Compiling ergon-rs v0.40.0 ($HOME/Work/projects/ergon)
    Compiling rune-macros v0.14.2
     Checking yasna v0.6.0
     Checking type1-encoding-parser v0.1.1
@@ -291,7 +291,7 @@ CLIPPY_EXIT=0
    Compiling pem v4.0.0
    Compiling rune-tracing v0.14.2
    Compiling num v0.4.3
-   Compiling ergon-rs v0.40.0 (/home/cayleb/Work/projects/ergon)
+   Compiling ergon-rs v0.40.0 ($HOME/Work/projects/ergon)
    Compiling webpki-roots v0.26.11
    Compiling serde_json v1.0.154
    Compiling url v2.5.8
@@ -311,7 +311,7 @@ CLIPPY_EXIT=0
    Compiling ureq v2.12.1
    Compiling rcgen v0.14.10
     Finished `test` profile [unoptimized + debuginfo] target(s) in 4m 24s
-     Running unittests src/lib.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/ergon_rs-3729296f89cd715a)
+     Running unittests src/lib.rs ($WORK/ergon/target/debug/deps/ergon_rs-3729296f89cd715a)
 
 running 82 tests
 test audit_bundle::tests::handoff_leak_scanner_blocks_secrets_and_paths_under_strict_client_and_builds_valid_zip ... ok
@@ -399,7 +399,7 @@ test v010_hardening_tests::workspace_policy_profiles_and_enforcement_work_end_to
 
 test result: ok. 82 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.39s
 
-     Running unittests src/main.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/ergon-b61331dcab4c6165)
+     Running unittests src/main.rs ($WORK/ergon/target/debug/deps/ergon-b61331dcab4c6165)
 
 running 9 tests
 test tests::cli_parses_backup_and_restore_flags ... ok
@@ -414,7 +414,7 @@ test tests::desktop_window_gating_respects_no_open_headless_ci_and_systemd ... o
 
 test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/auth_tls_rbac.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/auth_tls_rbac-4c7dd7f77f944d86)
+     Running tests/auth_tls_rbac.rs ($WORK/ergon/target/debug/deps/auth_tls_rbac-4c7dd7f77f944d86)
 
 running 6 tests
 test break_glass_gate_token_is_admin_audited_and_never_elevates_non_admin_session ... ok
@@ -426,7 +426,7 @@ test setup_login_sessions_persistence_logout_and_0600_storage ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.19s
 
-     Running tests/backup_restore.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/backup_restore-982ebe1f4ef0f864)
+     Running tests/backup_restore.rs ($WORK/ergon/target/debug/deps/backup_restore-982ebe1f4ef0f864)
 
 running 8 tests
 test background_scheduler_triggers_automatic_verified_backup_when_due ... ok
@@ -440,7 +440,7 @@ test tampered_archive_zip_slip_and_symlinks_rejected_without_touching_data_dir .
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
 
-     Running tests/client_vault_invoicing_v040.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/client_vault_invoicing_v040-2bfae193edd5995b)
+     Running tests/client_vault_invoicing_v040.rs ($WORK/ergon/target/debug/deps/client_vault_invoicing_v040-2bfae193edd5995b)
 
 running 5 tests
 test client_crm_engagement_sow_patch_and_context_e2e ... ok
@@ -451,7 +451,7 @@ test vault_search_and_aggregate_scoping_e2e ... ok
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
 
-     Running tests/clients_metering_v033.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/clients_metering_v033-ea3ffee2a9602892)
+     Running tests/clients_metering_v033.rs ($WORK/ergon/target/debug/deps/clients_metering_v033-ea3ffee2a9602892)
 
 running 6 tests
 test chained_receipt_legacy_and_v2_hash_verification_and_tamper_detection ... ok
@@ -463,7 +463,7 @@ test retainer_budget_gate_parks_decision_and_stops_spend ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
 
-     Running tests/connectors_protocols_mcp_v038.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/connectors_protocols_mcp_v038-9e43d6196ee2f2c3)
+     Running tests/connectors_protocols_mcp_v038.rs ($WORK/ergon/target/debug/deps/connectors_protocols_mcp_v038-9e43d6196ee2f2c3)
 
 running 5 tests
 test imap_poll_writes_markdown_and_attachments_into_intake_with_subject_filter ... ok
@@ -474,7 +474,7 @@ test tripwire_ssrf_blocks_private_and_metadata_for_smtp_imap_oauth_and_mcp ... o
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
 
-     Running tests/connectors_secrets_vault.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/connectors_secrets_vault-27690393d69442de)
+     Running tests/connectors_secrets_vault.rs ($WORK/ergon/target/debug/deps/connectors_secrets_vault-27690393d69442de)
 
 running 4 tests
 test all_connector_mcp_and_model_secrets_encrypted_at_rest_zero_plaintext_on_disk ... ok
@@ -484,7 +484,7 @@ test tampering_ciphertext_nonce_aad_or_json_fails_authentication_cleanly ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
 
-     Running tests/connectors_v031.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/connectors_v031-7f4ebcbdbce11e5b)
+     Running tests/connectors_v031.rs ($WORK/ergon/target/debug/deps/connectors_v031-7f4ebcbdbce11e5b)
 
 running 3 tests
 test folder_watch_ingest_stability_dedup_and_security ... ok
@@ -493,7 +493,7 @@ test signed_webhook_202_pipeline_trigger_and_invalid_hmac_401 ... ok
 
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
 
-     Running tests/dag_pipelines_v035.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/dag_pipelines_v035-744f36f6605fa86f)
+     Running tests/dag_pipelines_v035.rs ($WORK/ergon/target/debug/deps/dag_pipelines_v035-744f36f6605fa86f)
 
 running 6 tests
 test adhoc_agent_snapshot_preserves_context_across_pause_resume ... ok
@@ -505,7 +505,7 @@ test sse_token_delta_streaming_and_json_fallback ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
 
-     Running tests/deploy_hardening.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/deploy_hardening-5b7fd61247b4ac41)
+     Running tests/deploy_hardening.rs ($WORK/ergon/target/debug/deps/deploy_hardening-5b7fd61247b4ac41)
 
 running 5 tests
 test server_session_cookies_are_high_entropy_and_unique ... ok
@@ -516,7 +516,7 @@ test unix_deploy_tests::sigterm_exits_cleanly_with_status_zero_when_idle ... ok
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
 
-     Running tests/documents_v090.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/documents_v090-ce2c2730a08e5ea6)
+     Running tests/documents_v090.rs ($WORK/ergon/target/debug/deps/documents_v090-ce2c2730a08e5ea6)
 
 running 16 tests
 test a_bad_request_is_not_retried ... ok
@@ -538,7 +538,7 @@ test word_documents_read_as_structured_markdown ... ok
 
 test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
 
-     Running tests/e2e.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/e2e-ccf1b9111c17cd7b)
+     Running tests/e2e.rs ($WORK/ergon/target/debug/deps/e2e-ccf1b9111c17cd7b)
 
 running 97 tests
 test a_delete_parked_in_an_earlier_run_gets_no_new_note ... ok
@@ -641,7 +641,7 @@ test zero_tool_premature_done_is_retried_and_flagged_if_unverified ... ok
 
 test result: ok. 97 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.09s
 
-     Running tests/hardening_c4h1.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/hardening_c4h1-d21a2c0c8f96c8b8)
+     Running tests/hardening_c4h1.rs ($WORK/ergon/target/debug/deps/hardening_c4h1-d21a2c0c8f96c8b8)
 
 running 7 tests
 test h1_concurrent_resume_crash_recovery_and_cyclic_subpipeline ... ok
@@ -654,7 +654,7 @@ test h1_strict_client_blocks_rune_skills_and_scopes_api_files ... ok
 
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
 
-     Running tests/hardening_v032.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/hardening_v032-cb27a91f0f36d8e0)
+     Running tests/hardening_v032.rs ($WORK/ergon/target/debug/deps/hardening_v032-cb27a91f0f36d8e0)
 
 running 11 tests
 test air_gapped_and_strict_client_policy_edge_cases ... ok
@@ -671,7 +671,7 @@ test webhook_rejects_over_1mb_413_and_enforces_timestamp_replay_and_hmac ... ok
 
 test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.09s
 
-     Running tests/hardening_v036.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/hardening_v036-6a3c2c882c3a172a)
+     Running tests/hardening_v036.rs ($WORK/ergon/target/debug/deps/hardening_v036-6a3c2c882c3a172a)
 
 running 7 tests
 test e1_corrupt_clients_json_recovers_without_500 ... ok
@@ -684,7 +684,7 @@ test e3_sse_malformed_frames_early_eof_and_compaction_edge_cases ... ok
 
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
 
-     Running tests/installers_and_admin_updates.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/installers_and_admin_updates-52df79b938d3bb5a)
+     Running tests/installers_and_admin_updates.rs ($WORK/ergon/target/debug/deps/installers_and_admin_updates-52df79b938d3bb5a)
 
 running 4 tests
 test dedicated_admin_token_and_local_loopback_admin_rules_are_enforced ... ok
@@ -694,14 +694,14 @@ test service_manifests_generate_and_validate_for_linux_macos_and_windows ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
 
-     Running tests/live_llm_e2e.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/live_llm_e2e-807a0024598caefc)
+     Running tests/live_llm_e2e.rs ($WORK/ergon/target/debug/deps/live_llm_e2e-807a0024598caefc)
 
 running 1 test
 test live_llm_chat_writes_workspace_file_and_verifies_receipt ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/llm_resilience.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/llm_resilience-abaa0ee20abca0b4)
+     Running tests/llm_resilience.rs ($WORK/ergon/target/debug/deps/llm_resilience-abaa0ee20abca0b4)
 
 running 4 tests
 test mid_run_sigkill_crash_auto_resumes_on_restart_and_completes ... ok
@@ -711,7 +711,7 @@ test unconfigured_boot_recovery_is_honest_and_manual_resume_api_completes ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
 
-     Running tests/logging_crash_help.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/logging_crash_help-4f1b2f80d1b094d7)
+     Running tests/logging_crash_help.rs ($WORK/ergon/target/debug/deps/logging_crash_help-4f1b2f80d1b094d7)
 
 running 5 tests
 test binary_boot_creates_log_file_and_reads_admin_contact_env ... ok
@@ -722,7 +722,7 @@ test rotating_logger_rotates_bounded_files_and_redacts_secrets ... ok
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
 
-     Running tests/pipelines_v029.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/pipelines_v029-1c8e26339759de3c)
+     Running tests/pipelines_v029.rs ($WORK/ergon/target/debug/deps/pipelines_v029-1c8e26339759de3c)
 
 running 6 tests
 test boot_recovery_converts_stale_running_runs_to_interrupted_and_paused ... ok
@@ -734,7 +734,7 @@ test step_failure_and_retry_resumes_from_failed_step ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.98s
 
-     Running tests/routines_mvp_fixes.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/routines_mvp_fixes-34835c9dd2056a77)
+     Running tests/routines_mvp_fixes.rs ($WORK/ergon/target/debug/deps/routines_mvp_fixes-34835c9dd2056a77)
 
 running 4 tests
 test background_scheduler_runs_zero_llm_steps_v2_without_model_and_records_single_verified_run ... ok
@@ -744,7 +744,7 @@ test single_catchup_on_missed_deterministic_routine_records_exactly_one_verified
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.27s
 
-     Running tests/scheduler_history_v070.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/scheduler_history_v070-b747489665f12d87)
+     Running tests/scheduler_history_v070.rs ($WORK/ergon/target/debug/deps/scheduler_history_v070-b747489665f12d87)
 
 running 8 tests
 test audit_bundle_builds_verifies_detects_tampering_and_renders_clean_markdown ... ok
@@ -758,7 +758,7 @@ test scheduler_pause_resume_due_detection_and_atomic_run_history ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.35s
 
-     Running tests/skills_v050.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/skills_v050-53494e29448f5f7d)
+     Running tests/skills_v050.rs ($WORK/ergon/target/debug/deps/skills_v050-53494e29448f5f7d)
 
 running 19 tests
 test audit_contract_flags_missing_clauses_renewals_and_line_cited_risks ... ok
@@ -783,7 +783,7 @@ test triage_inbox_prioritizes_urgent_action_and_fyi_across_formats ... ok
 
 test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.48s
 
-     Running tests/studio_tables_pdf.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/studio_tables_pdf-bd585d59862a7023)
+     Running tests/studio_tables_pdf.rs ($WORK/ergon/target/debug/deps/studio_tables_pdf-bd585d59862a7023)
 
 running 6 tests
 test cwe22_and_cwe59_traversal_refused_across_new_endpoints ... ok
@@ -795,7 +795,7 @@ test query_table_10k_row_rollup_and_multisource_formats ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
 
-     Running tests/timing_parity_and_labels.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/timing_parity_and_labels-88c118876ab1daf1)
+     Running tests/timing_parity_and_labels.rs ($WORK/ergon/target/debug/deps/timing_parity_and_labels-88c118876ab1daf1)
 
 running 3 tests
 test embedded_assets_contain_estimate_labels_and_uncalibrated_tooltip ... ok
@@ -804,7 +804,7 @@ test timing_measurement_kit_files_and_analyzer_n0_blocked ... ok
 
 test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
 
-     Running tests/tripwire.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/tripwire-3fd62edb42cf1e9b)
+     Running tests/tripwire.rs ($WORK/ergon/target/debug/deps/tripwire-3fd62edb42cf1e9b)
 
 running 18 tests
 test a_web_page_driving_the_desk_is_refused_and_reported ... ok
@@ -828,7 +828,7 @@ test the_agent_can_never_call_ergons_own_api ... ok
 
 test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
 
-     Running tests/unified_dag_scheduler_v039.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/unified_dag_scheduler_v039-612113924901ceee)
+     Running tests/unified_dag_scheduler_v039.rs ($WORK/ergon/target/debug/deps/unified_dag_scheduler_v039-612113924901ceee)
 
 running 5 tests
 test concurrent_live_runs_isolation_sse_run_id_and_per_run_cancellation ... ok
@@ -839,7 +839,7 @@ test retry_timeout_on_error_and_subpipeline_execution ... ok
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.45s
 
-     Running tests/vault_search_v034.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/vault_search_v034-64bcbe1327e47821)
+     Running tests/vault_search_v034.rs ($WORK/ergon/target/debug/deps/vault_search_v034-64bcbe1327e47821)
 
 running 5 tests
 test aggregate_vault_and_http_endpoints_enforce_exact_decimals_and_security ... ok
@@ -850,7 +850,7 @@ test search_vault_spotlights_and_excludes_symlinks_dotfiles_and_secrets ... ok
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
 
-     Running tests/video_bug_fixes.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/video_bug_fixes-9f85a00f70988e96)
+     Running tests/video_bug_fixes.rs ($WORK/ergon/target/debug/deps/video_bug_fixes-9f85a00f70988e96)
 
 running 4 tests
 test csv_and_tsv_export_to_valid_pdf_14_and_reject_unsupported_extensions ... ok

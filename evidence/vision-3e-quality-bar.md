@@ -1,8 +1,8 @@
 # Vision Step 3e E2E Proof — Per-Task Quality Bar
 
-- Binary: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/ergon`
+- Binary: `$WORK/ergon/target/debug/ergon`
 - Model: `qwen2.5:3b` at `http://127.0.0.1:11434/v1`
-- Scratch Data Dir: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/e2e-data-3e`
+- Scratch Data Dir: `$WORK/ergon/e2e-data-3e`
 
 ## Verified Checks
 1. Live Ollama Run 1 recorded initial quality bar for `weekly-client-brief` (`improving`).

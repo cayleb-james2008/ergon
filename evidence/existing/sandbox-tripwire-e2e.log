@@ -1,5 +1,5 @@
     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.32s
-     Running tests/e2e.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/e2e-ccf1b9111c17cd7b)
+     Running tests/e2e.rs ($WORK/ergon/target/debug/deps/e2e-ccf1b9111c17cd7b)
 
 running 97 tests
 test a_delete_parked_in_an_earlier_run_gets_no_new_note ... ok
@@ -102,7 +102,7 @@ test zero_tool_premature_done_is_retried_and_flagged_if_unverified ... ok
 
 test result: ok. 97 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.08s
 
-     Running tests/hardening_c4h1.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/hardening_c4h1-d21a2c0c8f96c8b8)
+     Running tests/hardening_c4h1.rs ($WORK/ergon/target/debug/deps/hardening_c4h1-d21a2c0c8f96c8b8)
 
 running 7 tests
 test h1_concurrent_resume_crash_recovery_and_cyclic_subpipeline ... ok
@@ -115,7 +115,7 @@ test h1_strict_client_blocks_rune_skills_and_scopes_api_files ... ok
 
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
 
-     Running tests/hardening_v032.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/hardening_v032-cb27a91f0f36d8e0)
+     Running tests/hardening_v032.rs ($WORK/ergon/target/debug/deps/hardening_v032-cb27a91f0f36d8e0)
 
 running 11 tests
 test air_gapped_and_strict_client_policy_edge_cases ... ok
@@ -132,7 +132,7 @@ test webhook_rejects_over_1mb_413_and_enforces_timestamp_replay_and_hmac ... ok
 
 test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.54s
 
-     Running tests/hardening_v036.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/hardening_v036-6a3c2c882c3a172a)
+     Running tests/hardening_v036.rs ($WORK/ergon/target/debug/deps/hardening_v036-6a3c2c882c3a172a)
 
 running 7 tests
 test e1_corrupt_clients_json_recovers_without_500 ... ok
@@ -145,7 +145,7 @@ test e3_sse_malformed_frames_early_eof_and_compaction_edge_cases ... ok
 
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.76s
 
-     Running tests/tripwire.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/tripwire-3fd62edb42cf1e9b)
+     Running tests/tripwire.rs ($WORK/ergon/target/debug/deps/tripwire-3fd62edb42cf1e9b)
 
 running 18 tests
 test a_web_page_driving_the_desk_is_refused_and_reported ... ok

@@ -1,6 +1,6 @@
 # frontend/vendor/ui: the library parts this app uses
 
-Copied from the house-frontend starter and tailored for Ergon (local Hallmark-clean edits recorded in `frontend/vendor/ui/LOCAL-EDITS.md`). Unused bloat wrappers (`morphing-dialog.tsx`, `sliding-number.tsx`, `animated-background.tsx`, `expandable.tsx`, `Tracker.tsx`) remain pruned.
+Synced from a configured component starter and tailored for Ergon (local edits recorded in `frontend/vendor/ui/LOCAL-EDITS.md`). Unused wrappers (`morphing-dialog.tsx`, `sliding-number.tsx`, `animated-background.tsx`, `expandable.tsx`, `Tracker.tsx`) remain pruned.
 
 | Part | Library | Licence |
 | --- | --- | --- |
@@ -19,6 +19,6 @@ Copied from the house-frontend starter and tailored for Ergon (local Hallmark-cl
 | `components/ui/tabs.tsx` | COSS UI (coss.com/ui) | MIT |
 | `components/ui/text-shimmer.tsx` | Motion Primitives (live work only) | MIT |
 | `components/ui/textarea.tsx` | COSS UI (coss.com/ui) | MIT |
-| `hooks/useClickOutside.tsx` | House presets | owner's |
-| `lib/utils.ts` | House presets | owner's |
+| `hooks/useClickOutside.tsx` | UI presets | MIT |
+| `lib/utils.ts` | UI presets | MIT |
 | `utils/cx.ts` | Tremor Raw | Apache-2.0 |

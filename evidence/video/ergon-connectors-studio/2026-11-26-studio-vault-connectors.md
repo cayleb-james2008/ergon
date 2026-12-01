@@ -5,18 +5,18 @@
 - **Host OS:** `Linux outis-desktop 7.2.15-4-omarchy #1 SMP PREEMPT_DYNAMIC Sun, 22 Nov 2026 15:33:45 +0000 x86_64 GNU/Linux` (Omarchy 4.5.0 / Arch Linux)
 - **Result:** `PARTIAL` (Studio fixed-point query, `.xlsx` export, Client CRM/SOW, Time Tracking, Invoice PDF 1.4 / XLSX / JSON generation, Inbound Signed Webhook, Watched Folder, SMTP/OAuth2 config persistence, Local Stdio MCP discovery, and Gated Inbound MCP all **PASS**; 1 real UI defect caught uncut at `00:13` where `Save as PDF` is enabled on `.csv` files in `FileViewerModal` and returns `HTTP 400`)
 - **Worktree Video Path:** `evidence/video/ergon-connectors-studio/2026-11-26-studio-vault-connectors.mp4` (gitignored per large-file policy)
-- **Linked Deliverables Path:** `/home/cayleb/Work/deliverables/ergon-video-evidence-2026-11-26/ergon-connectors-studio/2026-11-26-studio-vault-connectors.mp4`
+- **Linked Deliverables Path:** `evidence/video/ergon-connectors-studio/2026-11-26-studio-vault-connectors.mp4`
 - **Video Metadata:** `56.55s` (`00:56`), `2,781,812` bytes (`2.65 MiB`), `1440x900`, `h264`, `20 fps`, uncut single Xvfb take (`DISPLAY=:91`)
 - **Video SHA-256:** `345a5db9f2aee86b050c174ad232e4ca446d1c28b9bc1bb8abd3071d5b7f28a9`
 
 ## Exact Command & Inputs
 
 - **Cold Launch Command:**
-  `ERGON_DATA_DIR=/home/cayleb/Work/scratch/ultron-ergon/run-core/connectors-studio-env/data ERGON_PORT=18913 ERGON_NO_AUTO_MODEL=1 ERGON_NO_OPEN=1 /home/cayleb/Work/scratch/ultron-ergon/cargo-target/release/ergon`
+  `ERGON_DATA_DIR=$HOME/Work/scratch/ultron-ergon/run-core/connectors-studio-env/data ERGON_PORT=18913 ERGON_NO_AUTO_MODEL=1 ERGON_NO_OPEN=1 $HOME/Work/scratch/ultron-ergon/cargo-target/release/ergon`
 - **Inputs Used:**
   - **Seeded realistic CSV test input:** `q4-field-expenses.csv` (5 rows across `Field Ops`, `Admin`, and `Project Mgmt` totaling `$3,155.50`).
   - **Realistic UI inputs:** Client `Cascade Industrial Supply`, engagement `Q4 Operations Retainer` (`$185/hr`, `$5,000` budget), SOW rule, billing contact (`ap@cascade-supply.example`), `3.5 hr` billable time entry (`$647.50`).
-  - **Local loopback stdio MCP test server:** `python3 /home/cayleb/Work/scratch/ultron-ergon/run-core/local_mcp_echo.py` (speaks real JSON-RPC 2.0 `initialize` + `tools/list` over stdio; explicitly labeled local test server).
+  - **Local loopback stdio MCP test server:** `python3 $HOME/Work/scratch/ultron-ergon/run-core/local_mcp_echo.py` (speaks real JSON-RPC 2.0 `initialize` + `tools/list` over stdio; explicitly labeled local test server).
   - **Config-only mail entries:** SMTP Relay & OAuth2 saved with non-routable RFC-2606 test host (`smtp.example.invalid`, `auth.example.invalid`) and IMAP form inspected only — **no live external mail server or external OAuth2 credentials were used or mocked**.
   - Zero real secrets on screen; inbound MCP bearer token stayed in shell variable `$TOKEN` without echoing.
 

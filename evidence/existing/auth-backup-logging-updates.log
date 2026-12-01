@@ -1,6 +1,6 @@
-   Compiling ergon-rs v0.40.0 (/home/cayleb/Work/projects/ergon)
+   Compiling ergon-rs v0.40.0 ($HOME/Work/projects/ergon)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 37.62s
-     Running tests/auth_tls_rbac.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/auth_tls_rbac-4c7dd7f77f944d86)
+     Running tests/auth_tls_rbac.rs ($WORK/ergon/target/debug/deps/auth_tls_rbac-4c7dd7f77f944d86)
 
 running 6 tests
 test break_glass_gate_token_is_admin_audited_and_never_elevates_non_admin_session ... ok
@@ -12,7 +12,7 @@ test setup_login_sessions_persistence_logout_and_0600_storage ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.25s
 
-     Running tests/backup_restore.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/backup_restore-982ebe1f4ef0f864)
+     Running tests/backup_restore.rs ($WORK/ergon/target/debug/deps/backup_restore-982ebe1f4ef0f864)
 
 running 8 tests
 test background_scheduler_triggers_automatic_verified_backup_when_due ... ok
@@ -26,7 +26,7 @@ test tampered_archive_zip_slip_and_symlinks_rejected_without_touching_data_dir .
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
 
-     Running tests/deploy_hardening.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/deploy_hardening-5b7fd61247b4ac41)
+     Running tests/deploy_hardening.rs ($WORK/ergon/target/debug/deps/deploy_hardening-5b7fd61247b4ac41)
 
 running 5 tests
 test server_session_cookies_are_high_entropy_and_unique ... ok
@@ -37,7 +37,7 @@ test unix_deploy_tests::sigterm_exits_cleanly_with_status_zero_when_idle ... ok
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.57s
 
-     Running tests/installers_and_admin_updates.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/installers_and_admin_updates-52df79b938d3bb5a)
+     Running tests/installers_and_admin_updates.rs ($WORK/ergon/target/debug/deps/installers_and_admin_updates-52df79b938d3bb5a)
 
 running 4 tests
 test dedicated_admin_token_and_local_loopback_admin_rules_are_enforced ... ok
@@ -47,7 +47,7 @@ test service_manifests_generate_and_validate_for_linux_macos_and_windows ... ok
 
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
 
-     Running tests/logging_crash_help.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/logging_crash_help-4f1b2f80d1b094d7)
+     Running tests/logging_crash_help.rs ($WORK/ergon/target/debug/deps/logging_crash_help-4f1b2f80d1b094d7)
 
 running 5 tests
 test binary_boot_creates_log_file_and_reads_admin_contact_env ... ok
@@ -58,7 +58,7 @@ test rotating_logger_rotates_bounded_files_and_redacts_secrets ... ok
 
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
 
-     Running tests/timing_parity_and_labels.rs (/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/deps/timing_parity_and_labels-88c118876ab1daf1)
+     Running tests/timing_parity_and_labels.rs ($WORK/ergon/target/debug/deps/timing_parity_and_labels-88c118876ab1daf1)
 
 running 3 tests
 test embedded_assets_contain_estimate_labels_and_uncalibrated_tooltip ... ok

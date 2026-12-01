@@ -1,5 +1,5 @@
 // Multi-user sign-in & first-run administrator setup screen for `/` and `/phone`.
-// Uses Ergon's house-frontend tokens; Light/Dark theme stays strictly in Settings (#67).
+// Uses Ergon's design tokens; Light/Dark theme stays strictly in Settings.
 import { useState } from "react";
 import { KeyRound, ShieldCheck, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";

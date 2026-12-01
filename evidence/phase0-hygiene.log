@@ -1,7 +1,7 @@
 # Wave 0 Open-Files & Watcher Audit
 Date: 2026-11-27
 Host: Linux (user: cayleb)
-Repo: /home/cayleb/Work/projects/ergon
+Repo: $HOME/Work/projects/ergon
 
 ## 1. System File Descriptor & Inotify Limits
 - `ulimit -Sn`: 524288

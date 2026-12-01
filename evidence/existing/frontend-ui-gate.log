@@ -37,8 +37,8 @@ dist/index-z2h5I5qQ.js                         98.29 kB │ gzip:  28.19 kB
 dist/chunks/shared-iyoBAFod.js                719.04 kB │ gzip: 220.03 kB
 
 ✓ built in 870ms
-single shell: /home/cayleb/Work/projects/ergon/assets/index.html (195 kB) + 18 embedded chunks
-   Compiling ergon-rs v0.40.0 (/home/cayleb/Work/projects/ergon)
+single shell: $HOME/Work/projects/ergon/assets/index.html (195 kB) + 18 embedded chunks
+   Compiling ergon-rs v0.40.0 ($HOME/Work/projects/ergon)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.46s
 
 == gate on http://127.0.0.1:18780/
@@ -120,7 +120,7 @@ PASS v0.30.0 Save as PDF export triggers POST /api/files/export with format pdf 
 PASS v0.30.0 Edit tab edits CSV cells and runs inline Table Query group-by rollup + Save query as CSV  saveAs=studio-expenses-query.csv query=Query result 2 rows (3 of 3 matched) Vendor	sum_amount Acme 
 PASS v0.30.0 upload inputs include .pdf, .docx, .xlsx, .pptx in accept attribute  ws=.csv,.md,.txt,.json,.log,.tsv,.pdf,.docx,.xlsx,.pptx,.py,.ts,.tsx,.js,.rs,.toml,.yaml,.yml,.html today=.csv,.md,.txt,.json,.log,.tsv,.pdf,.docx,.xlsx,.pptx,.py,.ts,.tsx,.js,.rs,.toml,.yaml,.yml,.html
 PASS v0.31.0 Connectors panel opens from rail with 4 tabs and creates, rotates, and simulates Inbound Webhooks  tabs=true secret=true sim=Saved payload to inbox/hook-e2e-1.json and triggered routine.
-PASS v0.31.0 Watched Folders tab creates folder watch rule with host path and glob filter  Vendor Dropbox Watching *.pdf,*.csv  /home/cayleb/Documents/VendorDropbox  Target routine:
+PASS v0.31.0 Watched Folders tab creates folder watch rule with host path and glob filter  Vendor Dropbox Watching *.pdf,*.csv  $HOME/Documents/VendorDropbox  Target routine:
 PASS v0.31.0 Outbound Actions tab keeps secrets masked, runs Test Delivery, and logs delivery  exposed=false log=Delivery log 1 Client Webhook Waiting approval Test  Waiting for approval in Tod
 PASS v0.31.0 Today renders plain-language connector_delivery consequence card and settles on Send delivery  clean=true toast=true
 PASS v0.31.0 mobile Menu -> Connectors opens outside Vaul drawer with 0px overflow
@@ -211,8 +211,8 @@ PASS ergon 390: malformed work graph shows plain error with Retry
 replay: 20/20 pass
 
 == lints (report only) on http://127.0.0.1:18780/
-SKIP lint: /home/cayleb/refskills/taste/skills/taste-skill/scripts/lint.mjs not found
-SKIP inspect: /home/cayleb/refskills/taste/skills/taste-skill/scripts/inspect.mjs not found
+SKIP lint: $HOME/refskills/taste/skills/ui-style-lint/scripts/lint.mjs not found
+SKIP inspect: $HOME/refskills/taste/skills/ui-style-lint/scripts/inspect.mjs not found
 DETECT []
 SLOP {'fails': 0, 'reflex': 0, 'warns': 0, 'waived': 0, 'rejected': 0, 'answered': 0, 'dismissed': 0, 'notes': 0, 'files': 1, 'render': 'ran'}
   reflex {}

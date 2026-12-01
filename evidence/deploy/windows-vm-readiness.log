@@ -2,10 +2,10 @@
 Date: 2026-11-27
 Repo HEAD: df3857ea4f04031a7718add6b8c90788413febe3
 Target: x86_64-pc-windows-msvc (static CRT via .cargo/config.toml: -C target-feature=+crt-static)
-Build cmd: CARGO_TARGET_DIR=/home/cayleb/Work/scratch/2026-11-27-ergon-full/target CARGO_BUILD_JOBS=2 cargo xwin build --release --locked --target x86_64-pc-windows-msvc --bin ergon
-Artifact: 5a69e632ac691e0a91e04443941414fb286bad5289c4606f79709d666b1770ac  /home/cayleb/Work/scratch/2026-11-27-ergon-full/target/x86_64-pc-windows-msvc/release/ergon.exe
+Build cmd: CARGO_TARGET_DIR=$WORK/ergon/target CARGO_BUILD_JOBS=2 cargo xwin build --release --locked --target x86_64-pc-windows-msvc --bin ergon
+Artifact: 5a69e632ac691e0a91e04443941414fb286bad5289c4606f79709d666b1770ac  $WORK/ergon/target/x86_64-pc-windows-msvc/release/ergon.exe
 Artifact bytes: 14220800
-go.ps1 sha256: cdf82ebda152fee13919e69a3aac46c072820518a4b3e23a75b4939cb5315b26  /home/cayleb/.winvm-scratch/win11/share/go.ps1
+go.ps1 sha256: cdf82ebda152fee13919e69a3aac46c072820518a4b3e23a75b4939cb5315b26  $HOME/.winvm-scratch/win11/share/go.ps1
 
 === [1] Cross-Build Output ===
     Blocking waiting for file lock on build directory
@@ -141,7 +141,7 @@ go.ps1 sha256: cdf82ebda152fee13919e69a3aac46c072820518a4b3e23a75b4939cb5315b26 
    Compiling pdf-extract v0.12.1
    Compiling ureq v2.12.1
    Compiling rcgen v0.14.10
-   Compiling ergon-rs v0.40.0 (/home/cayleb/Work/projects/ergon)
+   Compiling ergon-rs v0.40.0 ($HOME/Work/projects/ergon)
     Finished `release` profile [optimized] target(s) in 7m 30s
 
 === [2] Windows 11 Home VM Report Lines (report.txt lines 80+) ===

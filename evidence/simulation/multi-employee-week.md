@@ -1,6 +1,6 @@
 # Multi-Employee Compressed-Week Simulation (4 Roles, 5 Workdays)
 
-- Binary: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/release/ergon` (`ergon 0.40.0`, release LTO build)
+- Binary: `$WORK/ergon/target/release/ergon` (`ergon 0.40.0`, release LTO build)
 - Model: `qwen2.5:3b` via `http://127.0.0.1:11434/v1`
 - Employees: **Alice** (`admin`), **Bob** (`pm`), **Cara** (`ae`), **Dan** (`installer`)
 - Screenshots:

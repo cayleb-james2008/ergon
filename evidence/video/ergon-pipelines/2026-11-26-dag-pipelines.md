@@ -6,7 +6,7 @@
 - **Result:** **PASS**
 - **Capture Mode:** Single continuous, unedited screen recording (`Xvfb :92 1440x900x24`, `ffmpeg x11grab 20fps H.264 yuv420p`)
 - **Worktree Video Path:** `evidence/video/ergon-pipelines/2026-11-26-dag-pipelines.mp4`
-- **Linked Deliverables Path:** `/home/cayleb/Work/deliverables/ergon-video-evidence-2026-11-26/ergon-pipelines/2026-11-26-dag-pipelines.mp4`
+- **Linked Deliverables Path:** `evidence/video/ergon-pipelines/2026-11-26-dag-pipelines.mp4`
 - **Duration:** `24.75s`
 - **Resolution / Codec:** `1440x900`, `h264` (`yuv420p`)
 - **File Size:** `1,219,309` bytes

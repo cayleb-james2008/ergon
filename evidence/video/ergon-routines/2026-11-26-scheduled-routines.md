@@ -6,7 +6,7 @@
 - **Result:** **FAIL**
 - **Capture Mode:** Single continuous, unedited screen recording (`Xvfb :92 1440x900x24`, `ffmpeg x11grab 20fps H.264 yuv420p`)
 - **Worktree Video Path:** `evidence/video/ergon-routines/2026-11-26-scheduled-routines.mp4`
-- **Linked Deliverables Path:** `/home/cayleb/Work/deliverables/ergon-video-evidence-2026-11-26/ergon-routines/2026-11-26-scheduled-routines.mp4`
+- **Linked Deliverables Path:** `evidence/video/ergon-routines/2026-11-26-scheduled-routines.mp4`
 - **Duration:** `41.05s`
 - **Resolution / Codec:** `1440x900`, `h264` (`yuv420p`)
 - **File Size:** `1,158,535` bytes

@@ -35,7 +35,7 @@ Checked against `main` @ `cb5c3736d` (post-`v0.40.0`) on **2026-11-27**. **All M
 
 | PR | Branch | Scope | Merged? | Merge Commit / Note |
 |---|---|---|---|---|
-| [#8](https://github.com/cayleb-james2008/ergon/pull/8) | `ponytail/ergon-one-sha256-hex` | Single `sha256_hex` helper (`update.rs`, `receipts.rs`) | **Yes (merged)** | `4760eb510` (2026-11-27) |
+| [#8](https://github.com/cayleb-james2008/ergon/pull/8) | `feat/ergon-one-sha256-hex` (merged) | Single `sha256_hex` helper (`update.rs`, `receipts.rs`) | **Yes (merged)** | `4760eb510` (2026-11-27) |
 | [#9](https://github.com/cayleb-james2008/ergon/pull/9) | `evidence/timing-audit-2026-11-26` | Timing audit protocol & baseline (`n=0`) | **Yes (merged)** | `5724e430f` (2026-11-27) |
 | [#10](https://github.com/cayleb-james2008/ergon/pull/10) | `evidence/video-proof-2026-11-26` | Uncut video inventory (19 surfaces) | **Yes (merged)** | `cb5c3736d` (2026-11-27) |
 | [#11](https://github.com/cayleb-james2008/ergon/pull/11) | `docs/ergon-mvp-definition` | This `MVP.md` | **Yes (merged)** | `42f689db1` (2026-11-27) |
@@ -52,7 +52,7 @@ Checked against `main` @ `cb5c3736d` (post-`v0.40.0`) on **2026-11-27**. **All M
 | [#22](https://github.com/cayleb-james2008/ergon/pull/22) | `fix/mvp-deploy-hardening` | Deploy hardening (Rows 2, 4, 6, 7) | **Yes (merged)** | `22975f8bf` (2026-11-27) |
 | [#23](https://github.com/cayleb-james2008/ergon/pull/23) | `claude/project-thread-mt9z7u` | Sync `MVP.md` with `v0.40.0` & stale branch audit | **Yes (merged)** | Merged 2026-11-27 (`11:40:51Z`) |
 
-Other PRs: [#7](https://github.com/cayleb-james2008/ergon/pull/7) (`ponytail/ergon-ci-cargo-test`) was closed superseded by [#21](https://github.com/cayleb-james2008/ergon/pull/21); [#24](https://github.com/cayleb-james2008/ergon/pull/24) (`claude/project-thread-dxsiwk`) was closed after its `packaging/windows/vm-smoke-test.ps1` commit landed directly on `main` @ `c91eb4c42`. Zero open PRs remain.
+Other PRs: [#7](https://github.com/cayleb-james2008/ergon/pull/7) was closed superseded by [#21](https://github.com/cayleb-james2008/ergon/pull/21); [#24](https://github.com/cayleb-james2008/ergon/pull/24) (`claude/project-thread-dxsiwk`) was closed after its `packaging/windows/vm-smoke-test.ps1` commit landed directly on `main` @ `c91eb4c42`. Zero open PRs remain.
 
 ---
 
@@ -131,4 +131,4 @@ Integrated baseline verification, Wave 4 Linux and Windows 11 VM deploy-readines
 | `release/0.6.0` | 2026-11-22 | 105 (unrelated history) | Old release line; tip tagged | `v0.6.0` |
 | `release/0.7.0` | 2026-11-22 | 114 (unrelated history) | Old release line; tip tagged | `v0.7.0` |
 
-**Keep:** `team` (also unrelated history, but still receiving commits as of 2026-11-27), every open PR head listed in Section 2a plus `ponytail/*` for [#7](https://github.com/cayleb-james2008/ergon/pull/7)/[#8](https://github.com/cayleb-james2008/ergon/pull/8), and `main`.
+**Keep:** `team` (also unrelated history, actively maintained) and `main`.

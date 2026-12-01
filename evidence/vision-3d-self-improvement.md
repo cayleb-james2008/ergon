@@ -1,8 +1,8 @@
 # Vision Step 3d E2E Proof — Outcome Scoring & Recursive Self-Improvement
 
-- Binary: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/ergon`
+- Binary: `$WORK/ergon/target/debug/ergon`
 - Model: `qwen2.5:3b` at `http://127.0.0.1:11434/v1`
-- Scratch Data Dir: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/e2e-data-3d`
+- Scratch Data Dir: `$WORK/ergon/e2e-data-3d`
 
 ## Verified Checks
 1. Live Ollama (`qwen2.5:3b`) proposed `greeter-badge` v2 from negative live outcome feedback; deterministic replay harness compiled and promoted v2 over v1.

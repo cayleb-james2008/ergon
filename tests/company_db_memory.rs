@@ -361,7 +361,7 @@ fn company_memory_isolation_rbac_client_scopes_and_restart_persistence() {
     for bad in [
         "Use key sk-1234567890secret for auth",
         "Token ergk_secret_token_abc",
-        "Check /home/cayleb/keys/id_rsa",
+        "Check /home/user/keys/id_rsa",
         "Login with password=hunter2",
     ] {
         let rej = http_req(

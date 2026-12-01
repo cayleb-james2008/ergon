@@ -1,6 +1,6 @@
 # Linux Deploy Readiness Report (v0.40.0)
 
-- Binary: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/release/ergon` (`ergon 0.40.0`, release LTO build)
+- Binary: `$WORK/ergon/target/release/ergon` (`ergon 0.40.0`, release LTO build)
 - Model: `qwen2.5:3b` via `http://127.0.0.1:11434/v1`
 - Host systemd safety: `~/.config/systemd/user/` verified untouched (`--no-service`)
 
@@ -14,23 +14,23 @@
 ## Execution Log
 ```text
 [10:41:30] 1. install.sh --no-service exited 0:
-Installed: /home/cayleb/Work/scratch/2026-11-27-ergon-full/wave4-linux/prefix/bin/ergon
-Data dir:  /home/cayleb/Work/scratch/2026-11-27-ergon-full/wave4-linux/data (people, accounts, TLS certs, library and work records live here)
-TLS cert: /home/cayleb/Work/scratch/2026-11-27-ergon-full/wave4-linux/data/tls/cert.pem
-TLS key:  /home/cayleb/Work/scratch/2026-11-27-ergon-full/wave4-linux/data/tls/key.pem (mode 0600)
+Installed: $WORK/ergon/wave4-linux/prefix/bin/ergon
+Data dir:  $WORK/ergon/wave4-linux/data (people, accounts, TLS certs, library and work records live here)
+TLS cert: $WORK/ergon/wave4-linux/data/tls/cert.pem
+TLS key:  $WORK/ergon/wave4-linux/data/tls/key.pem (mode 0600)
 SHA-256:  4cd86ca456f9217f22235f08455c7a59cb60a3a4c3ab9a5745f650f9d6e4ccde
-Env file:  /home/cayleb/Work/scratch/2026-11-27-ergon-full/wave4-linux/data/ergon.env (mode 0600 — keep API keys and tokens here)
-Launcher:  /home/cayleb/Work/scratch/2026-11-27-ergon-full/wave4-linux/prefix/bin/ergon-serve (mode 0700)
+Env file:  $WORK/ergon/wave4-linux/data/ergon.env (mode 0600 — keep API keys and tokens here)
+Launcher:  $WORK/ergon/wave4-linux/prefix/bin/ergon-serve (mode 0700)
 
 Next steps:
-  1. Add the model key: edit ERGON_MODEL_API_KEY in /home/cayleb/Work/scratch/2026-11-27-ergon-full/wave4-linux/data/ergon.env
+  1. Add the model key: edit ERGON_MODEL_API_KEY in $WORK/ergon/wave4-linux/data/ergon.env
      (mode 0600, owner-readable only). TLS cert paths (ERGON_TLS_CERT/ERGON_TLS_KEY)
      and OIDC settings (ERGON_OIDC_ISSUER/ERGON_OIDC_CLIENT_ID) go there too.
      Without a key Ergon runs deterministic workflows and refuses to fabricate
      LLM answers.
   2. Start it:  ergon-serve   (or: systemctl --user enable --now ergon)
   3. Open https://127.0.0.1:8787 to create the initial admin account (or run
-     ERGON_DATA_DIR="/home/cayleb/Work/scratch/2026-11-27-ergon-full/wave4-linux/data" ergon user add admin --role admin --password ...).
+     ERGON_DATA_DIR="$WORK/ergon/wave4-linux/data" ergon user add admin --role admin --password ...).
      The field phone view is at https://127.0.0.1:8787/phone behind the same
      HTTPS/TLS and login gate.
 [10:41:30]    Verified ~/.config/systemd/user/ untouched

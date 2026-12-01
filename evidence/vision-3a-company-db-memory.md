@@ -1,8 +1,8 @@
 # Vision Step 3a E2E Proof — Company DB & Role-Scoped Company Memory
 
-- Binary: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/target/debug/ergon`
+- Binary: `$WORK/ergon/target/debug/ergon`
 - Model: `qwen2.5:3b` at `http://127.0.0.1:11434/v1`
-- Scratch Data Dir: `/home/cayleb/Work/scratch/2026-11-27-ergon-full/e2e-data-3a`
+- Scratch Data Dir: `$WORK/ergon/e2e-data-3a`
 
 ## Verified Checks
 1. Multi-user RBAC (`admin`, `pm`, `installer`): Installer blocked (`403`) on `POST /api/company/memory` and `GET /api/company/db?table=clients`.
