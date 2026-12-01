@@ -10,6 +10,7 @@ import {
   FileCheck2,
   FileDown,
   FolderOpen,
+  Lightbulb,
   Plus,
   Printer,
   ReceiptText,
@@ -17,7 +18,6 @@ import {
   Search,
   Send,
   ShieldAlert,
-  Sparkles,
   Trash2,
   TrendingUp,
   Upload,
@@ -398,7 +398,7 @@ export function PaperSide({
           <h2 id="offers-h" className="text-base font-medium text-ink">Offers from your agent</h2>
           {offers && offers.length > 0 && (
             <Pill variant="secondary" className="bg-tag-plan-bg px-2 py-0.5 text-xs font-medium text-tag-plan-fg">
-              <Sparkles className="size-3" strokeWidth={1.5} aria-hidden />
+              <Lightbulb className="size-3" strokeWidth={1.5} aria-hidden />
               <span className="mono">{offers.length}</span>
             </Pill>
           )}
@@ -484,7 +484,7 @@ export function PaperSide({
             <span
               data-today-memory-badge={memoryHealth.status}
               className={cn(
-                "mono inline-flex items-center gap-1 rounded-chip px-2 py-0.5 text-[11px] font-medium",
+                "mono inline-flex items-center gap-1 rounded-chip px-2 py-0.5 text-xs font-medium",
                 memoryHealth.issue_count === 0 ? "bg-ok-soft text-ok" : "bg-warn-soft text-warn"
               )}
             >
@@ -1292,16 +1292,16 @@ export const PaperFace = memo(function PaperFace({
                 </p>
                 <div className="mono flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-ink-2">
                   <span className="inline-flex items-center gap-1.5 text-ink">
-                    <span aria-hidden className="size-2 rounded-full bg-dot-green" />
+                    <CheckCircle2 className="size-3.5 text-dot-green" strokeWidth={1.75} aria-hidden />
                     {n} finished
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-ink">
-                    <span aria-hidden className="size-2 rounded-full bg-dot-amber" />
+                    <Clock className="size-3.5 text-dot-amber" strokeWidth={1.75} aria-hidden />
                     {w} waiting
                   </span>
                   {stopped.length > 0 && (
                     <span className="inline-flex items-center gap-1.5 text-ink">
-                      <span aria-hidden className="size-2 rounded-full bg-dot-red" />
+                      <XCircle className="size-3.5 text-dot-red" strokeWidth={1.75} aria-hidden />
                       {stopped.length} stopped
                     </span>
                   )}
@@ -1606,7 +1606,7 @@ export const PaperFace = memo(function PaperFace({
                               aria-label="Retainer budget gate"
                             />
                           ) : lead.kind === "tool_offer" ? (
-                            <Sparkles
+                            <Lightbulb
                               className="mt-1 size-5 shrink-0 text-dot-blue"
                               strokeWidth={1.5}
                               aria-label="Would this help?"
@@ -2128,7 +2128,7 @@ export const PaperFace = memo(function PaperFace({
                       {visibleEvents.map((ev, i) => {
                         const evFiles = normalizeFiles(ev.files);
                         const kind = String(ev.kind ?? "work");
-                        const EventIcon = kind === "decision" ? Clock : kind === "offer" ? Sparkles : kind === "security" ? ShieldAlert : CheckCircle2;
+                        const EventIcon = kind === "decision" ? Clock : kind === "offer" ? Lightbulb : kind === "security" ? ShieldAlert : CheckCircle2;
                         const iconCls =
                           kind === "decision"
                             ? "text-dot-amber"
@@ -2477,7 +2477,7 @@ export const PaperFace = memo(function PaperFace({
                           <span
                             data-invoice-status={inv.status}
                             className={cn(
-                              "mono rounded-chip px-1.5 py-0.5 text-[11px] font-medium",
+                              "mono rounded-chip px-1.5 py-0.5 text-xs font-medium",
                               inv.status === "paid"
                                 ? "status-finished"
                                 : inv.status === "void"

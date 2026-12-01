@@ -7,7 +7,9 @@
 // - Run Now (POST /api/routines/:id/run) & Delete routine (DELETE /api/routines/:id)
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Activity,
   CalendarClock,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -16,11 +18,13 @@ import {
   FileDown,
   History,
   Pause,
+  PauseCircle,
   Play,
   Plus,
   ShieldCheck,
   Trash2,
   Upload,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { PanelModal, usePanelModalClose } from "@/shell/PanelModal";
@@ -507,13 +511,13 @@ function RoutinesBody({
                   : "bg-track text-ink-2"
             )}
           >
-            <span
-              aria-hidden
-              className={cn(
-                "size-2 rounded-full",
-                schedulerActive ? "bg-dot-green" : schedulerPausedByEnv ? "bg-dot-amber" : "bg-icon"
-              )}
-            />
+            {schedulerActive ? (
+              <Activity className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+            ) : schedulerPausedByEnv ? (
+              <PauseCircle className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+            ) : (
+              <Clock className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+            )}
             <span>
               {schedulerActive
                 ? `Scheduler active (${tickSecs}s tick)`
@@ -663,7 +667,7 @@ function RoutinesBody({
                   setTz(e.target.value);
                   if (err) setErr("");
                 }}
-                className="focus-ring h-9 min-h-11 w-full min-w-0 rounded-sm border border-input bg-surface px-2.5 text-sm text-ink outline-none md:min-h-9"
+                className="focus-ring h-9 min-h-11 w-full min-w-0 rounded-sm border border-input bg-surface px-2.5 text-sm text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:min-h-9"
               >
                 {!COMMON_TIMEZONES.includes(tz) && (
                   <option value={tz}>{tz}</option>
@@ -684,7 +688,7 @@ function RoutinesBody({
                 id="routine-skill"
                 value={skillId}
                 onChange={(e) => handleSkillPick(e.target.value)}
-                className="focus-ring h-9 min-h-11 w-full min-w-0 rounded-sm border border-input bg-surface px-2.5 text-sm text-ink outline-none md:min-h-9"
+                className="focus-ring h-9 min-h-11 w-full min-w-0 rounded-sm border border-input bg-surface px-2.5 text-sm text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:min-h-9"
               >
                 <option value="">Auto-select from prompt</option>
                 {skills.map((sk) => (
@@ -886,7 +890,7 @@ function RoutinesBody({
             </p>
           )}
 
-          <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface/95 px-3.5 py-2.5 backdrop-blur-xs">
+          <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface px-3.5 py-2.5">
             <Button
               type="button"
               size="sm"
@@ -1397,13 +1401,13 @@ function RoutinesBody({
                             >
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span
-                                    aria-hidden
-                                    className={cn(
-                                      "size-2 shrink-0 rounded-full",
-                                      okRun ? "bg-dot-green" : errRun ? "bg-dot-red" : "bg-dot-amber"
-                                    )}
-                                  />
+                                  {okRun ? (
+                                    <CheckCircle2 className="size-3.5 shrink-0 text-dot-green" strokeWidth={1.75} aria-hidden />
+                                  ) : errRun ? (
+                                    <XCircle className="size-3.5 shrink-0 text-dot-red" strokeWidth={1.75} aria-hidden />
+                                  ) : (
+                                    <Clock className="size-3.5 shrink-0 text-dot-amber" strokeWidth={1.75} aria-hidden />
+                                  )}
                                   <span className="font-medium capitalize text-ink">{run.status}</span>
                                   <span className="mono text-ink-2">{relTime(run.started_ms)}</span>
                                   {durStr && <span className="mono text-ink-3">· {durStr}</span>}

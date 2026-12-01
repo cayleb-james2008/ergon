@@ -4,7 +4,7 @@
 // - One-click "Run in Today" action + optional live "Test workflow" (POST /api/skills/test)
 // - Cult UI Expandable to inspect script source & sample prompts
 import { useEffect, useMemo, useState } from "react";
-import { FlaskConical, Play, Search, Sparkles, X } from "lucide-react";
+import { FlaskConical, Play, Search, Workflow, X } from "lucide-react";
 import { toast } from "sonner";
 import { PanelModal, usePanelModalClose } from "@/shell/PanelModal";
 import { Button } from "@/components/ui/button";
@@ -196,7 +196,7 @@ function SkillsBody({
                     <h3 className="text-sm font-medium text-ink">{sk.title}</h3>
                   </div>
                   <Pill variant="secondary" className="border border-hairline bg-board px-2 py-0.5 text-xs text-ink-2">
-                    <Sparkles className="size-3 text-icon" strokeWidth={1.5} aria-hidden />
+                    <Workflow className="size-3 text-icon" strokeWidth={1.5} aria-hidden />
                     <span className="mono">{sk.id}</span>
                   </Pill>
                 </div>

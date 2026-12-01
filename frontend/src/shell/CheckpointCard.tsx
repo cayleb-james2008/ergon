@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  CircleDashed,
   Clock,
   GitBranch,
+  Loader2,
   PauseCircle,
   Play,
   RotateCcw,
@@ -360,9 +362,9 @@ export function CheckpointCard({
                 ) : st.status === "waiting_human" ? (
                   <Clock className="size-3 text-dot-amber" strokeWidth={1.75} aria-hidden />
                 ) : st.status === "running" ? (
-                  <span className="pulse-dot size-1.5 rounded-full bg-blue" aria-hidden />
+                  <Loader2 className="size-3 text-blue motion-safe:animate-spin" strokeWidth={1.75} aria-hidden />
                 ) : (
-                  <span className="size-1.5 rounded-full bg-icon" aria-hidden />
+                  <CircleDashed className="size-3 text-icon" strokeWidth={1.75} aria-hidden />
                 )}
                 <span className="min-w-0 max-w-full [overflow-wrap:anywhere]">{st.step_id}</span>
                 {typeof st.attempts === "number" && st.attempts > 1 && (
@@ -394,7 +396,7 @@ export function CheckpointCard({
                   ) : child.status === "failed" ? (
                     <XCircle className="size-3 text-dot-red" strokeWidth={1.75} aria-hidden />
                   ) : (
-                    <span className="size-1.5 rounded-full bg-blue" aria-hidden />
+                    <Loader2 className="size-3 text-blue motion-safe:animate-spin" strokeWidth={1.75} aria-hidden />
                   )}
                   <span className="truncate max-w-[140px]">{child.item || child.step_id}</span>
                 </span>
@@ -790,7 +792,7 @@ export function PipelineRunStrip({
             className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-hairline bg-surface px-3.5 py-2.5"
           >
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="pulse-dot size-2 shrink-0 rounded-full bg-blue" aria-hidden />
+              <Loader2 className="size-3.5 shrink-0 text-blue motion-safe:animate-spin" strokeWidth={1.75} aria-hidden />
               <span className="truncate text-sm font-medium text-ink">
                 {run.routine_name || "Pipeline running"}
               </span>

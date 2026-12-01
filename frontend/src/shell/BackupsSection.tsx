@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Archive,
   CheckCircle2,
+  Clock,
   Download,
   FolderSync,
   HardDrive,
@@ -219,10 +220,11 @@ export function BackupsSection({
               variant="secondary"
               className="border border-hairline bg-surface px-2.5 py-0.5 text-xs text-ink"
             >
-              <span
-                aria-hidden
-                className={`size-2 rounded-full ${data.config.enabled ? "bg-dot-green" : "bg-icon"}`}
-              />
+              {data.config.enabled ? (
+                <CheckCircle2 className="size-3 shrink-0 text-dot-green" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <Clock className="size-3 shrink-0 text-icon" strokeWidth={1.75} aria-hidden />
+              )}
               <span>
                 {data.config.enabled
                   ? `Every ${data.config.interval_hours}h`
@@ -390,7 +392,7 @@ export function BackupsSection({
                       <a
                         href={`/api/backups/download?name=${encodeURIComponent(b.name)}`}
                         download={b.name}
-                        className="focus-ring inline-flex min-h-8 items-center gap-1 rounded-sm border border-hairline bg-board/50 px-2.5 text-xs font-medium text-ink outline-none hover:bg-board max-md:min-h-11"
+                        className="focus-ring inline-flex min-h-8 items-center gap-1 rounded-sm border border-hairline bg-board/50 px-2.5 text-xs font-medium text-ink hover:bg-board max-md:min-h-11"
                       >
                         <Download className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden />
                         Download

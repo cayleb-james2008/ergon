@@ -8,17 +8,18 @@ import {
   Database,
   FileText,
   Layers,
+  Lightbulb,
   LogOut,
   MessageSquare,
   Monitor,
   Moon,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Send,
   ShieldAlert,
   SlidersHorizontal,
-  Sparkles,
   Sun,
   Trash2,
   Wrench,
@@ -653,13 +654,11 @@ export function PhoneFace({
               className="inline-flex items-center gap-1.5 text-xs text-ink-2"
               title={sseState === "live" ? "Live stream connected" : "Reconnecting"}
             >
-              <span
-                aria-hidden
-                className={cn(
-                  "size-2 rounded-full",
-                  sseState === "live" ? "bg-dot-online" : "bg-dot-amber"
-                )}
-              />
+              {sseState === "live" ? (
+                <Radio className="size-3.5 shrink-0 text-dot-online" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <RefreshCw className="size-3.5 shrink-0 text-dot-amber" strokeWidth={1.75} aria-hidden />
+              )}
               <span>{sseState === "live" ? "Live" : "Sync"}</span>
             </span>
           </div>
@@ -878,7 +877,7 @@ export function PhoneFace({
             <section id="phone-offers-list" aria-labelledby="phone-offers-h" className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="size-4 text-icon" strokeWidth={1.5} aria-hidden />
+                  <Lightbulb className="size-4 text-icon" strokeWidth={1.5} aria-hidden />
                   <h2 id="phone-offers-h" className="text-base font-medium text-ink">
                     Would this help?
                   </h2>

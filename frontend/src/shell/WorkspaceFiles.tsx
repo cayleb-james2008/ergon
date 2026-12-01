@@ -29,7 +29,6 @@ import {
   RotateCcw,
   Save,
   Search,
-  Sparkles,
   Upload,
   X,
 } from "lucide-react";
@@ -195,7 +194,7 @@ function CsvTableView({ content }: { content: string }) {
           aria-label="Filter CSV column"
           value={colFilter}
           onChange={(e) => setColFilter(e.target.value)}
-          className="focus-ring h-9 min-h-11 rounded-sm border border-input bg-surface px-2.5 text-xs text-ink outline-none md:min-h-9"
+          className="focus-ring h-9 min-h-11 rounded-sm border border-input bg-surface px-2.5 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:min-h-9"
         >
           <option value="all">All columns</option>
           {header.map((col, idx) => (
@@ -228,7 +227,7 @@ function CsvTableView({ content }: { content: string }) {
                     <button
                       type="button"
                       onClick={() => toggleSort(idx)}
-                      className="focus-ring flex min-h-11 w-full items-center gap-1.5 px-3 py-2 text-left text-xs font-medium text-ink outline-none hover:bg-track md:min-h-8"
+                      className="focus-ring flex min-h-11 w-full items-center gap-1.5 px-3 py-2 text-left text-xs font-medium text-ink hover:bg-track md:min-h-8"
                     >
                       <span>{label}</span>
                       {active ? (
@@ -365,7 +364,7 @@ function JsonTreeNode({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="focus-ring flex min-h-8 items-center gap-1 rounded-sm px-1 text-left text-xs text-ink outline-none hover:bg-track max-md:min-h-11"
+        className="focus-ring flex min-h-8 items-center gap-1 rounded-sm px-1 text-left text-xs text-ink hover:bg-track max-md:min-h-11"
       >
         {open ? (
           <ChevronDown className="size-3.5 shrink-0 text-icon" strokeWidth={1.75} aria-hidden />
@@ -684,7 +683,7 @@ export function FileHistoryDiffView({
                 id="diff-compare-select"
                 value={compareTarget}
                 onChange={(e) => setCompareTarget(e.target.value)}
-                className="focus-ring h-9 min-h-11 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none md:min-h-8"
+                className="focus-ring h-9 min-h-11 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:min-h-8"
               >
                 <option value="current">Current version</option>
                 {revisions
@@ -711,7 +710,7 @@ export function FileHistoryDiffView({
                   aria-pressed={active}
                   onClick={() => setSelectedId(rev.rev_id)}
                   className={cn(
-                    "focus-ring flex min-h-11 w-full cursor-pointer flex-wrap items-center justify-between gap-2 rounded-sm border px-2.5 py-1.5 text-left text-xs outline-none md:min-h-9",
+                    "focus-ring flex min-h-11 w-full cursor-pointer flex-wrap items-center justify-between gap-2 rounded-sm border px-2.5 py-1.5 text-left text-xs md:min-h-9",
                     active
                       ? "border-blue bg-blue-soft text-ink"
                       : "border-transparent bg-surface text-ink hover:bg-board"
@@ -1445,7 +1444,7 @@ export function FileViewerModal({
                   onClose();
                 }}
               >
-                <Sparkles className="size-3.5" strokeWidth={1.5} aria-hidden />
+                <Play className="size-3.5" strokeWidth={1.5} aria-hidden />
                 {suggestedWorkflow.label}
               </Button>
             )}
@@ -2267,7 +2266,7 @@ export function WorkspaceFilesBody({
                             if (!embedded) setIsOpen(false);
                             setTimeout(() => onOpenFile(jumpTarget), embedded ? 0 : 40);
                           }}
-                          className="focus-ring flex min-h-11 w-full cursor-pointer flex-col items-start gap-1 rounded-sm bg-board/50 px-2.5 py-1.5 text-left text-xs text-ink outline-none hover:bg-board md:min-h-9"
+                          className="focus-ring flex min-h-11 w-full cursor-pointer flex-col items-start gap-1 rounded-sm bg-board/50 px-2.5 py-1.5 text-left text-xs text-ink hover:bg-board md:min-h-9"
                         >
                           <div className="flex w-full flex-wrap items-center gap-1">
                             {typeof ch.page === "number" && ch.page > 0 && (
@@ -2402,7 +2401,7 @@ export function WorkspaceFilesBody({
                   aria-label="Rollup aggregate function"
                   value={aggFn}
                   onChange={(e) => setAggFn(e.target.value as TableAggregateFn)}
-                  className="focus-ring h-9 min-h-9 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                  className="focus-ring h-9 min-h-9 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                 >
                   <option value="sum">SUM</option>
                   <option value="avg">AVG</option>
@@ -2459,7 +2458,7 @@ export function WorkspaceFilesBody({
                   aria-label="Rollup filter operator"
                   value={aggWhereOp}
                   onChange={(e) => setAggWhereOp(e.target.value as TableWhereOp)}
-                  className="focus-ring h-9 min-h-9 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                  className="focus-ring h-9 min-h-9 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                 >
                   <option value="contains">contains</option>
                   <option value="eq">equals (=)</option>

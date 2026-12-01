@@ -3,7 +3,7 @@
 // verifies, scanners currently blocked, and the addresses the person allowed
 // or blocked from Today — each removable in one tap from this machine.
 import { useCallback, useEffect, useState } from "react";
-import { ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Info, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/kibo-ui/pill";
@@ -12,8 +12,10 @@ import { call, hasTripwire, type SecurityPayload, type Status } from "@/lib/api"
 import { relTime } from "@/lib/words";
 import { cn } from "@/lib/utils";
 
-function sevDot(sev: string): string {
-  return sev === "critical" ? "bg-dot-red" : sev === "warning" ? "bg-dot-amber" : "bg-icon";
+function SevIcon({ sev }: { sev: string }) {
+  if (sev === "critical") return <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-dot-red" strokeWidth={1.75} aria-hidden />;
+  if (sev === "warning") return <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-dot-amber" strokeWidth={1.75} aria-hidden />;
+  return <Info className="mt-0.5 size-3.5 shrink-0 text-icon" strokeWidth={1.75} aria-hidden />;
 }
 
 function HostChips({
@@ -39,7 +41,7 @@ function HostChips({
               <button
                 type="button"
                 aria-label={`Remove ${h}`}
-                className="focus-ring -mr-1 inline-flex size-6 items-center justify-center rounded-sm text-icon outline-none hover:bg-board max-md:size-9"
+                className="focus-ring -mr-1 inline-flex size-6 items-center justify-center rounded-sm text-icon hover:bg-board max-md:size-9"
                 onClick={() => onRemove(h)}
               >
                 <X className="size-3" strokeWidth={1.5} aria-hidden />
@@ -102,7 +104,7 @@ export function SecuritySection({ status }: { status: Status | null | "error" })
         </div>
         {data && (
           <Pill variant="secondary" className="bg-pill-active-bg px-2.5 py-0.5 text-xs font-medium text-pill-active-fg">
-            <span aria-hidden className="size-2 rounded-full bg-dot-green" />
+            <ShieldCheck className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
             <span>{data.armed.length} armed</span>
           </Pill>
         )}
@@ -120,7 +122,11 @@ export function SecuritySection({ status }: { status: Status | null | "error" })
               {data.last_24h.events} {data.last_24h.events === 1 ? "event" : "events"}, {data.last_24h.blocked} blocked (last 24h)
             </span>
             <span className={cn("inline-flex items-center gap-1.5", data.log.verified ? "text-ink-2" : "text-ink")}>
-              <span aria-hidden className={cn("size-2 rounded-full", data.log.verified ? "bg-dot-green" : "bg-dot-red")} />
+              {data.log.verified ? (
+                <CheckCircle2 className="size-3.5 shrink-0 text-dot-green" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <AlertTriangle className="size-3.5 shrink-0 text-dot-red" strokeWidth={1.75} aria-hidden />
+              )}
               {data.log.verified ? `Log verified (${data.log.length})` : "Log was edited outside Ergon"}
             </span>
           </div>
@@ -133,13 +139,13 @@ export function SecuritySection({ status }: { status: Status | null | "error" })
             <ul className="divide-y divide-hairline rounded-sm border border-hairline bg-surface" aria-label="Recent security events">
               {visible.map((e) => (
                 <li key={e.id} className="flex items-start gap-2.5 px-3 py-2">
-                  <span aria-hidden className={cn("mt-1.5 size-2 shrink-0 rounded-full", sevDot(e.severity))} />
+                  <SevIcon sev={e.severity} />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                       <p className="min-w-0 text-xs font-medium text-ink [overflow-wrap:anywhere]">{e.title}</p>
-                      <span className="mono shrink-0 text-[11px] text-ink-3">{relTime(e.ts)}</span>
+                      <span className="mono shrink-0 text-xs text-ink-3">{relTime(e.ts)}</span>
                     </div>
-                    <p className="mono mt-0.5 text-[11px] text-ink-3">
+                    <p className="mono mt-0.5 text-xs text-ink-3">
                       {e.code} · {e.action}
                       {e.repeats ? ` (+${e.repeats} similar)` : ""}
                     </p>

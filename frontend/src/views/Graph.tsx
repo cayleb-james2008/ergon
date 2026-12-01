@@ -375,7 +375,7 @@ export function GraphFace({ onOpenFile }: { onOpenFile?: (path: string) => void 
                   aria-pressed={active}
                   onClick={() => setKindFilter(chip.id)}
                   className={cn(
-                    "focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-chip border px-2.5 py-1 text-xs font-medium outline-none md:min-h-8",
+                    "focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-chip border px-2.5 py-1 text-xs font-medium md:min-h-8",
                     active
                       ? "border-ink bg-ink text-surface"
                       : "border-hairline bg-surface text-ink-2 hover:bg-board hover:text-ink"
@@ -434,11 +434,6 @@ export function GraphFace({ onOpenFile }: { onOpenFile?: (path: string) => void 
                     viewBox={`0 0 ${W} ${lay.height}`}
                     className="block h-auto w-full"
                     onMouseLeave={() => setHoveredId(null)}
-                    onClick={(ev) => {
-                      if ((ev.target as Element)?.tagName === "rect" && (ev.target as Element)?.getAttribute("data-bg") === "1") {
-                        setSelectedId(null);
-                      }
-                    }}
                   >
                     <defs>
                       <pattern id="ergon-dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
@@ -454,6 +449,7 @@ export function GraphFace({ onOpenFile }: { onOpenFile?: (path: string) => void 
                       fill="url(#ergon-dot-grid)"
                       style={{ color: "var(--hairline)" }}
                       opacity="0.7"
+                      onClick={() => setSelectedId(null)}
                     />
 
                     {/* Subtle column header band & hairline dividers */}
@@ -538,7 +534,7 @@ export function GraphFace({ onOpenFile }: { onOpenFile?: (path: string) => void 
                             }
                           }}
                           style={{ opacity: dimmed ? 0.24 : 1 }}
-                          className="cursor-pointer focus:outline-none"
+                          className="cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                         >
                           <Pin kind={kind} x={x} y={y} hot={isDirectHot || inLineage && activeId !== null} active={isPinned} />
                           <rect
@@ -689,7 +685,7 @@ export function GraphFace({ onOpenFile }: { onOpenFile?: (path: string) => void 
                     type="button"
                     aria-pressed={isSelected}
                     onClick={() => setSelectedId((prev) => (prev === n.id ? null : n.id))}
-                    className="focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left outline-none md:min-h-8"
+                    className="focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-sm text-left md:min-h-8"
                   >
                     <Badge variant={isSelected ? "secondary" : "outline"} size="sm" className="w-26 shrink-0 justify-center">
                       {KIND_WORD[n.kind] || n.kind}

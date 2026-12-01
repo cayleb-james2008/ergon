@@ -138,19 +138,7 @@
   }
 }
 
-@keyframes pulseSoft {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-
-.pulse-dot {
-  animation: pulseSoft 1.8s var(--ease-house) infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .pulse-dot {
-    animation: none;
-  }
   *, *::before, *::after {
     scroll-behavior: auto !important;
   }

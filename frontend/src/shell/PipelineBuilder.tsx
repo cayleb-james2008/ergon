@@ -1001,7 +1001,7 @@ export function PipelineBuilder({
                       aria-label={`Step ${idx + 1} type`}
                       value={st.kind}
                       onChange={(e) => changeKind(idx, e.target.value as PipelineStepKind)}
-                      className="focus-ring h-8 min-w-0 max-w-full rounded-sm border border-input bg-board/60 px-2 text-xs font-medium text-ink outline-none max-md:min-h-11"
+                      className="focus-ring h-8 min-w-0 max-w-full rounded-sm border border-input bg-board/60 px-2 text-xs font-medium text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                     >
                       <option value="skill">Skill</option>
                       <option value="agent">AI Agent</option>
@@ -1083,7 +1083,7 @@ export function PipelineBuilder({
                           when: v === "expr" ? (isExprWhen ? st.when : "expr:steps.clean.metrics.anomalies == 0") : (v as PipelineWhen),
                         });
                       }}
-                      className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                      className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                     >
                       <option value="always">Always run</option>
                       <option value="on_previous_ok">Only if previous succeeded</option>
@@ -1272,7 +1272,7 @@ export function PipelineBuilder({
                                 updateStep(idx, { on_error: mode as PipelineOnError });
                               }
                             }}
-                            className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                            className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                           >
                             <option value="fail">Fail pipeline</option>
                             <option value="continue">Continue next step</option>
@@ -1290,7 +1290,7 @@ export function PipelineBuilder({
                                 onChange={(e) =>
                                   updateStep(idx, { on_error: `goto:${e.target.value}` as PipelineOnError })
                                 }
-                                className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                                className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                               >
                                 <option value="">Select fallback step…</option>
                                 {otherSteps.map((o) => (
@@ -1333,7 +1333,7 @@ export function PipelineBuilder({
                             args: defaultArgsForSkill(nextSkillId),
                           });
                         }}
-                        className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                        className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                       >
                         {skills.map((sk) => (
                           <option key={sk.id} value={sk.id}>
@@ -1359,7 +1359,7 @@ export function PipelineBuilder({
                               <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
                                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                   <span className="text-xs font-medium text-ink [overflow-wrap:anywhere]">{k}</span>
-                                  <span className="text-[11px] text-ink-3">{structuredArgHint(k)}</span>
+                                  <span className="text-xs text-ink-3">{structuredArgHint(k)}</span>
                                 </div>
                                 <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                   {workspaceFiles.length > 0 && k.includes("file") && (
@@ -1381,7 +1381,7 @@ export function PipelineBuilder({
                                         });
                                         updateStep(idx, { args: { ...(st.args ?? {}), [k]: nextArr } });
                                       }}
-                                      className="focus-ring h-7 min-w-0 max-w-full rounded-sm border border-input bg-surface px-2 text-xs text-ink-2 outline-none max-md:min-h-11"
+                                      className="focus-ring h-7 min-w-0 max-w-full rounded-sm border border-input bg-surface px-2 text-xs text-ink-2 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                                     >
                                       <option value="">Add workspace file…</option>
                                       {workspaceFiles.slice(0, 20).map((f) => (
@@ -1439,7 +1439,7 @@ export function PipelineBuilder({
                                 className="mono text-xs"
                               />
                               {parsedPreview.jsonError && (
-                                <span className="text-[11px] text-status-stopped-fg">
+                                <span className="text-xs text-status-stopped-fg">
                                   {parsedPreview.jsonError}
                                 </span>
                               )}
@@ -1466,7 +1466,7 @@ export function PipelineBuilder({
                                   if (!e.target.value) return;
                                   updateStep(idx, { args: { ...(st.args ?? {}), [k]: e.target.value } });
                                 }}
-                                className="focus-ring h-8 w-full min-w-0 max-w-full rounded-sm border border-input bg-surface px-2 text-xs text-ink-2 outline-none sm:w-auto max-md:min-h-11"
+                                className="focus-ring h-8 w-full min-w-0 max-w-full rounded-sm border border-input bg-surface px-2 text-xs text-ink-2 focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:w-auto max-md:min-h-11"
                               >
                                 <option value="">Workspace file…</option>
                                 {workspaceFiles.slice(0, 20).map((f) => (
@@ -1571,7 +1571,7 @@ export function PipelineBuilder({
                               },
                             })
                           }
-                          className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                          className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                         >
                           <option value="approve_reject">Approve or reject</option>
                           <option value="choice">Structured choices</option>
@@ -1660,7 +1660,7 @@ export function PipelineBuilder({
                             },
                           })
                         }
-                        className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                        className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                       >
                         <option value="docx">Word (.docx)</option>
                         <option value="xlsx">Excel (.xlsx)</option>
@@ -1687,7 +1687,7 @@ export function PipelineBuilder({
                                 },
                               })
                             }
-                            className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                            className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                           >
                             <option value="">Select connector…</option>
                             {connectors.map((c) => (
@@ -1796,7 +1796,7 @@ export function PipelineBuilder({
                           data-subpipeline-routine={idx}
                           value={st.routine_id ?? ""}
                           onChange={(e) => updateStep(idx, { routine_id: e.target.value })}
-                          className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink outline-none max-md:min-h-11"
+                          className="focus-ring h-8 w-full min-w-0 rounded-sm border border-input bg-surface px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                         >
                           <option value="">Select routine…</option>
                           {routines.map((rt) => (

@@ -336,12 +336,9 @@ export function HelpPanel({
                   {item.question}
                 </summary>
                 <p className="mt-1.5 text-xs leading-5 text-ink-2">{item.answer}</p>
-                <ul className="mt-1.5 flex flex-col gap-1 pl-1 text-xs leading-5 text-ink-2">
+                <ul className="mt-1.5 flex list-disc flex-col gap-1 pl-5 text-xs leading-5 text-ink-2">
                   {item.steps.map((s) => (
-                    <li key={s} className="flex items-start gap-2">
-                      <span aria-hidden className="mt-2 size-1.5 shrink-0 rounded-full bg-ink-3" />
-                      <span className="min-w-0 flex-1">{s}</span>
-                    </li>
+                    <li key={s}>{s}</li>
                   ))}
                 </ul>
                 {item.id === "approval-waiting" && (

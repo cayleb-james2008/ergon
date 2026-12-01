@@ -4,7 +4,7 @@
 // 3. Audit & Offers tab: 1-click SHA-256 Audit Bundle (.md/.json), receipt chain verification, and active offers
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { m, useReducedMotion } from "motion/react";
-import { FileCheck2, FileDown, FolderOpen, History, PackageCheck, Printer, ShieldCheck, Sparkles, Upload, X } from "lucide-react";
+import { FileCheck2, FileDown, FolderOpen, History, Lightbulb, PackageCheck, Printer, ShieldCheck, Upload, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -373,7 +373,7 @@ export const InspectorDrawer = memo(function InspectorDrawer({
                         : "Scope: Full workspace"}
                     </span>
                     {handoffScoped && (
-                      <span className="mono block truncate text-[11px] text-ink-2">
+                      <span className="mono block truncate text-xs text-ink-2">
                         {engagementWorkspacePrefix(activeEngagement)}
                         {policy?.isolate_active_engagement ? " · Isolated" : ""}
                       </span>
@@ -562,7 +562,7 @@ export const InspectorDrawer = memo(function InspectorDrawer({
                 })}
               </div>
               {policy && (
-                <div className="mono flex flex-wrap items-center gap-1.5 text-[11px] text-ink-2">
+                <div className="mono flex flex-wrap items-center gap-1.5 text-xs text-ink-2">
                   <span className="rounded-chip bg-surface px-2 py-0.5 border border-hairline">
                     Cite gate: {policy.strict_citation_gate ? "block" : "warn"}
                   </span>
@@ -579,7 +579,7 @@ export const InspectorDrawer = memo(function InspectorDrawer({
                     variant={policy.isolate_active_engagement ? "default" : "outline"}
                     aria-pressed={Boolean(policy.isolate_active_engagement)}
                     disabled={savingPolicy !== null}
-                    className="max-md:min-h-11 text-[11px]"
+                    className="max-md:min-h-11 text-xs"
                     onClick={async () => {
                       setSavingPolicy("isolate");
                       try {
@@ -1128,7 +1128,7 @@ export const InspectorDrawer = memo(function InspectorDrawer({
                   {offers.map((o) => (
                     <div key={o.id} className="flex flex-col gap-2 rounded-card border border-hairline bg-surface p-3">
                       <p className="flex items-center gap-1.5 text-sm font-medium text-ink">
-                        <Sparkles className="size-3.5 shrink-0 text-dot-amber" strokeWidth={1.5} aria-hidden />
+                        <Lightbulb className="size-3.5 shrink-0 text-dot-amber" strokeWidth={1.5} aria-hidden />
                         <span>{String(o.title ?? "Suggested capability")}</span>
                       </p>
                       <p className="text-xs leading-4 text-ink-2">{String(o.detail ?? "")}</p>

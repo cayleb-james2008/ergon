@@ -37,7 +37,7 @@ import {
   type Status,
 } from "@/lib/api";
 
-const TRIGGER = "focus-ring flex w-full min-h-11 md:min-h-9 items-center justify-between gap-1.5 rounded-sm px-1.5 text-left text-sm text-ink outline-none hover:bg-board";
+const TRIGGER = "focus-ring flex w-full min-h-11 md:min-h-9 items-center justify-between gap-1.5 rounded-sm px-1.5 text-left text-sm text-ink hover:bg-board";
 
 const NATIVE_PROVIDER_PRESETS: ReadonlyArray<{
   id: string;

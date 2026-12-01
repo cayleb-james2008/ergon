@@ -5,15 +5,18 @@
 // - Elevated floating composer (#composer-input) with multi-file upload & drag-drop
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  CheckCircle2,
+  Clock,
   FileCheck2,
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  FolderPlus,
   Paperclip,
   RotateCcw,
   Send,
   ShieldCheck,
-  Sparkles,
+  Workflow,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -437,7 +440,7 @@ export function Chat({
     if (skill === "write_document") return FileText;
     if (skill === "make_spreadsheet") return FileSpreadsheet;
     if (skill === "audit_contract") return ShieldCheck;
-    return Sparkles;
+    return Workflow;
   };
 
   const composerNode = (
@@ -459,7 +462,7 @@ export function Chat({
                 className="flex flex-wrap items-center justify-between gap-2"
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2">
-                  <span className="mt-1 size-2 shrink-0 rounded-full bg-dot-amber" aria-hidden />
+                  <Clock className="mt-0.5 size-3.5 shrink-0 text-dot-amber" strokeWidth={1.75} aria-hidden />
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium text-ink">
                       Interrupted task: {run.task || "Unfinished chat run"}
@@ -523,7 +526,7 @@ export function Chat({
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <Sparkles className="size-3.5 shrink-0 text-dot-green" strokeWidth={1.5} aria-hidden />
+              <CheckCircle2 className="size-3.5 shrink-0 text-dot-green" strokeWidth={1.75} aria-hidden />
               <span className="truncate text-ink">
                 Ready:{" "}
                 <span className="mono font-medium">
@@ -811,7 +814,7 @@ export function Chat({
                           setDraft(card.prompt);
                           requestAnimationFrame(() => inputRef.current?.focus());
                         }}
-                        className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border border-hairline bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-2 outline-none motion-safe:transition-[transform,background-color,border-color,color] motion-safe:duration-(--dur-press) motion-safe:ease-(--ease-house) motion-safe:active:scale-[0.97] hover:border-ink-3/50 hover:bg-board hover:text-ink md:min-h-9"
+                        className="focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-full border border-hairline bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-2 motion-safe:transition-[transform,background-color,border-color,color] motion-safe:duration-(--dur-press) motion-safe:ease-(--ease-house) motion-safe:active:scale-[0.97] hover:border-ink-3/50 hover:bg-board hover:text-ink md:min-h-9"
                       >
                         <Icon className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden />
                         <span>{card.label || card.category}</span>
@@ -839,7 +842,7 @@ export function Chat({
                       className="max-md:min-h-11 gap-1.5 text-ink-2 hover:text-ink"
                       onClick={() => void handleLoadStarterPack()}
                     >
-                      <Sparkles className="size-3.5" strokeWidth={1.5} aria-hidden />
+                      <FolderPlus className="size-3.5" strokeWidth={1.5} aria-hidden />
                       {simpleMode ? "Try sample files" : "Load sample workspace"}
                     </Button>
                   )}

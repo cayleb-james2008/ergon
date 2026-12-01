@@ -10,7 +10,7 @@ import {
   FolderOpen,
   LifeBuoy,
   ShieldCheck,
-  Sparkles,
+  Workflow,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -106,7 +106,7 @@ function StepContent({
               aria-selected={active}
               onClick={() => setStepIndex(idx)}
               className={cn(
-                "focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-chip border px-2.5 py-1 text-xs font-medium outline-none md:min-h-8",
+                "focus-ring inline-flex min-h-11 items-center gap-1.5 rounded-chip border px-2.5 py-1 text-xs font-medium md:min-h-8",
                 active
                   ? "border-primary bg-primary text-primary-foreground"
                   : done
@@ -132,12 +132,9 @@ function StepContent({
           </div>
         </div>
 
-        <ul className="flex flex-col gap-1.5 pl-1 text-xs leading-5 text-ink-2">
+        <ul className="flex list-disc flex-col gap-1.5 pl-5 text-xs leading-5 text-ink-2">
           {step.bullets.map((line) => (
-            <li key={line} className="flex items-start gap-2">
-              <span aria-hidden className="mt-2 size-1.5 shrink-0 rounded-full bg-ink-3" />
-              <span className="min-w-0 flex-1">{line}</span>
-            </li>
+            <li key={line}>{line}</li>
           ))}
         </ul>
 
@@ -170,7 +167,7 @@ function StepContent({
               className="max-md:min-h-11 gap-1.5"
               onClick={onOpenSkills}
             >
-              <Sparkles className="size-3.5" strokeWidth={1.5} aria-hidden />
+              <Workflow className="size-3.5" strokeWidth={1.5} aria-hidden />
               Browse workflows
             </Button>
           )}

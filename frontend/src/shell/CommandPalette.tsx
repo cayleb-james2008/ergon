@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Blocks,
   CalendarClock,
+  Compass,
   FileCheck2,
   FileDown,
   FolderOpen,
@@ -23,10 +24,10 @@ import {
   ReceiptText,
   RefreshCw,
   SlidersHorizontal,
-  Sparkles,
   Upload,
   Users,
   Webhook,
+  Workflow,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -508,7 +509,7 @@ export const CommandPalette = memo(function CommandPalette({
     const all = [
       { id: "action-new-task", keywords: "new task start chat composer", label: "New task", badge: "Chat", icon: MessageSquarePlus, run: onNewTask },
       ...(recommended && onRunPrompt
-        ? [{ id: "action-recommended-workflow", keywords: `recommended auto workflow ${recommended.label} ${recommended.file}`, label: `${recommended.label}: ${recommended.file}`, badge: "1-click", icon: Sparkles, run: () => onRunPrompt(recommended.prompt) }]
+        ? [{ id: "action-recommended-workflow", keywords: `recommended auto workflow ${recommended.label} ${recommended.file}`, label: `${recommended.label}: ${recommended.file}`, badge: "1-click", icon: Play, run: () => onRunPrompt(recommended.prompt) }]
         : []),
       { id: "action-upload-file", keywords: "upload file csv markdown drop workspace", label: "Upload file to workspace", badge: "Files", icon: Upload, run: onUploadFile },
       { id: "action-export-receipt-md", keywords: "export receipt sha256 markdown download", label: "Export latest receipt (SHA-256 Markdown)", badge: ".md", icon: FileDown, run: () => onExportLatestReceipt("md") },
@@ -530,9 +531,9 @@ export const CommandPalette = memo(function CommandPalette({
         ? [{ id: "action-download-diagnostics", keywords: "download diagnostics bundle logs crash zip it support", label: "Download IT Diagnostic Bundle (.zip)", badge: ".zip", icon: LifeBuoy, run: onDownloadDiagnostics }]
         : []),
       ...(onReplayOnboarding
-        ? [{ id: "action-replay-onboarding", keywords: "onboarding tour guide getting started welcome", label: "Replay 3-step getting started guide", badge: "Tour", icon: Sparkles, run: onReplayOnboarding }]
+        ? [{ id: "action-replay-onboarding", keywords: "onboarding tour guide getting started welcome", label: "Replay 3-step getting started guide", badge: "Tour", icon: Compass, run: onReplayOnboarding }]
         : []),
-      { id: "action-open-skills", keywords: "browse workflows skills catalog 12", label: `Browse all ${skills.length} built-in workflows`, badge: String(skills.length), icon: Sparkles, run: onOpenSkills },
+      { id: "action-open-skills", keywords: "browse workflows skills catalog 12", label: `Browse all ${skills.length} built-in workflows`, badge: String(skills.length), icon: Workflow, run: onOpenSkills },
       { id: "action-open-routines", keywords: "routines recurring schedule cron automate", label: "Manage recurring routines", badge: String(routines.length), icon: CalendarClock, run: onOpenRoutines },
       ...(onOpenConnectors
         ? [{ id: "action-open-connectors", keywords: "connectors webhooks watched folders outbound actions", label: "Manage connectors & webhooks", badge: "Panel", icon: Webhook, run: onOpenConnectors }]

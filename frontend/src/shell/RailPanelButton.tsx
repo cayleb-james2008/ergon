@@ -1,6 +1,6 @@
 import type React from "react";
 
-const TRIGGER = "focus-ring flex w-full min-h-11 md:min-h-9 items-center justify-between gap-1.5 rounded-sm px-1.5 text-left text-sm text-ink outline-none hover:bg-board cursor-pointer";
+const TRIGGER = "focus-ring flex w-full min-h-11 md:min-h-9 items-center justify-between gap-1.5 rounded-sm px-1.5 text-left text-sm text-ink hover:bg-board cursor-pointer";
 
 export function RailPanelButton({
   id,
@@ -47,15 +47,19 @@ export function RailPanelButton({
           <span
             data-memory-rail-badge="issues"
             aria-label={`${issueCount} issues`}
-            className="size-2 shrink-0 rounded-full bg-dot-amber"
-          />
+            className="mono shrink-0 rounded-chip bg-pill-warn-bg px-1.5 py-0.5 text-xs font-medium text-pill-warn-fg"
+          >
+            {issueCount}
+          </span>
         )}
         {typeof accentDotCount === "number" && accentDotCount > 0 && (
           <span
             data-plugins-rec-badge={accentDotCount}
             aria-label={accentDotLabel || `${accentDotCount} suggested apps`}
-            className="size-2 shrink-0 rounded-full bg-dot-blue"
-          />
+            className="mono shrink-0 rounded-chip bg-blue-soft px-1.5 py-0.5 text-xs font-medium text-blue"
+          >
+            {accentDotCount}
+          </span>
         )}
         {typeof count === "number" && (
           <span className="mono shrink-0 rounded-chip bg-track px-1.5 py-0.5 text-xs text-ink-2">

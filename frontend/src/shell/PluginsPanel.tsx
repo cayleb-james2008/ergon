@@ -11,10 +11,10 @@ import {
   Play,
   Plug,
   Plus,
+  Puzzle,
   RefreshCw,
   Search,
   ShieldCheck,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -956,7 +956,7 @@ export function PluginsPanel({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <Sparkles className="size-4 text-accent" strokeWidth={1.5} aria-hidden />
+                <Puzzle className="size-4 text-accent" strokeWidth={1.5} aria-hidden />
                 <h3 className="text-sm font-semibold text-ink">
                   Suggested from your work
                 </h3>

@@ -22,7 +22,7 @@ import {
   type SuiteItem,
 } from "@/lib/api";
 
-const TRIGGER = "focus-ring flex w-full min-h-11 md:min-h-9 items-center justify-between gap-1.5 rounded-sm px-1.5 text-left text-sm text-ink outline-none hover:bg-board cursor-pointer";
+const TRIGGER = "focus-ring flex w-full min-h-11 md:min-h-9 items-center justify-between gap-1.5 rounded-sm px-1.5 text-left text-sm text-ink hover:bg-board cursor-pointer";
 
 export function RailPanelButton({
   id,
@@ -64,7 +64,7 @@ export function RailPanelButton({
         {typeof issueCount === "number" && issueCount > 0 && (
           <span
             data-memory-rail-badge="issues"
-            className="mono rounded-chip bg-warn-soft px-1.5 py-0.5 text-[11px] font-medium text-warn"
+            className="mono rounded-chip bg-warn-soft px-1.5 py-0.5 text-xs font-medium text-warn"
             title={`${issueCount} memory conflict or stale path`}
           >
             {issueCount} warn
@@ -418,7 +418,7 @@ function LearnedList({
                 <span className="font-medium text-ink [overflow-wrap:anywhere]">{iss.text}</span>
                 <p className="mt-0.5 text-ink-2">{iss.detail}</p>
               </div>
-              <span className="mono shrink-0 rounded-chip bg-warn-soft px-1.5 py-0.5 text-[11px] text-warn">
+              <span className="mono shrink-0 rounded-chip bg-warn-soft px-1.5 py-0.5 text-xs text-warn">
                 {iss.kind === "conflict" ? "Conflict" : iss.kind === "stale_ref" ? "Stale path" : "Duplicate"} · L{iss.line}
               </span>
             </li>

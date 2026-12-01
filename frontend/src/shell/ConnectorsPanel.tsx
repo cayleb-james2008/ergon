@@ -1113,7 +1113,7 @@ function ConnectorsBody({
                   {hookFormErr}
                 </p>
               )}
-              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface/95 px-3.5 py-2.5 backdrop-blur-xs">
+              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface px-3.5 py-2.5">
                 <Button type="button" size="sm" variant="ghost" className="max-md:min-h-11" onClick={() => { setHookFormErr(""); setAddingHook(false); }}>
                   Cancel
                 </Button>
@@ -1463,7 +1463,7 @@ function ConnectorsBody({
                   {folderFormErr}
                 </p>
               )}
-              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface/95 px-3.5 py-2.5 backdrop-blur-xs">
+              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface px-3.5 py-2.5">
                 <Button type="button" size="sm" variant="ghost" className="max-md:min-h-11" onClick={() => { setFolderFormErr(""); setAddingFolder(false); }}>
                   Cancel
                 </Button>
@@ -1657,7 +1657,7 @@ function ConnectorsBody({
                   {imapFormErr}
                 </p>
               )}
-              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface/95 px-3.5 py-2.5 backdrop-blur-xs">
+              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface px-3.5 py-2.5">
                 <Button type="button" size="sm" variant="ghost" className="max-md:min-h-11" onClick={() => { setImapFormErr(""); setAddingImap(false); }}>
                   Cancel
                 </Button>
@@ -2202,7 +2202,7 @@ function ConnectorsBody({
                   {outboundFormErr}
                 </p>
               )}
-              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface/95 px-3.5 py-2.5 backdrop-blur-xs">
+              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface px-3.5 py-2.5">
                 <Button
                   type="button"
                   size="sm"
@@ -2553,7 +2553,7 @@ function ConnectorsBody({
                   {mcpFormErr}
                 </p>
               )}
-              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface/95 px-3.5 py-2.5 backdrop-blur-xs">
+              <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-1 flex flex-wrap items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface px-3.5 py-2.5">
                 <Button type="button" size="sm" variant="ghost" className="max-md:min-h-11" onClick={() => { setMcpFormErr(""); setAddingMcp(false); }}>
                   Cancel
                 </Button>

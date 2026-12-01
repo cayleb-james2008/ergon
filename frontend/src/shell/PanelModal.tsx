@@ -52,7 +52,7 @@ export function PanelModal({
         {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
         <DialogContent
           className={cn(
-            "flex max-h-[85dvh] max-w-2xl flex-col gap-0 overflow-hidden rounded-dialog border border-hairline bg-surface p-0 text-ink shadow-lift focus:outline-none motion-safe:transition-opacity motion-safe:duration-(--dur-reveal) motion-safe:ease-(--ease-house)",
+            "flex max-h-[85dvh] max-w-2xl flex-col gap-0 overflow-hidden rounded-dialog border border-hairline bg-surface p-0 text-ink shadow-lift focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-safe:transition-opacity motion-safe:duration-(--dur-reveal) motion-safe:ease-(--ease-house)",
             className
           )}
         >

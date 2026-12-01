@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, Clock, GitBranch, RefreshCw, Square, XCircle } from "lucide-react";
+import { AlertTriangle, Check, Clock, GitBranch, Loader2, RefreshCw, Square, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BorderTrail } from "@/components/ui/border-trail";
 import { TextShimmer } from "@/components/ui/text-shimmer";
@@ -310,7 +310,7 @@ export function LiveRunTimeline({
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="pulse-dot size-2.5 shrink-0 rounded-full bg-blue" aria-hidden />
+                <Loader2 className="size-3.5 shrink-0 text-blue motion-safe:animate-spin" strokeWidth={1.75} aria-hidden />
                 {runIdx === 0 && normalizedRuns.length === 1 ? (
                   <TextShimmer as="span" className="min-w-0 max-w-full text-sm font-medium [overflow-wrap:anywhere]">
                     {displayTitle}
@@ -388,7 +388,7 @@ export function LiveRunTimeline({
                         ) : st.status === "done" ? (
                           <Check className="size-3.5 shrink-0 text-dot-green" strokeWidth={1.75} aria-hidden />
                         ) : (
-                          <span className="pulse-dot size-2 shrink-0 rounded-full bg-blue" aria-hidden />
+                          <Loader2 className="size-3.5 shrink-0 text-blue motion-safe:animate-spin" strokeWidth={1.75} aria-hidden />
                         )}
                         <span className="truncate">{stepText}</span>
                         {simpleMode && appBadge && (

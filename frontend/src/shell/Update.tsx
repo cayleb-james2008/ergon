@@ -332,7 +332,7 @@ export function UpdateStrip({ u }: { u: U }) {
     return (
       <section id="update-banner" role="region" aria-label="Ergon update" className="mx-4 mt-3 flex flex-wrap items-start justify-between gap-3 rounded-card border border-hairline bg-surface px-4 py-3 md:mx-6">
         <div className="min-w-0 flex-1">
-          <p ref={statusRef} tabIndex={-1} role="alert" className="text-sm font-medium text-ink outline-none">
+          <p ref={statusRef} tabIndex={-1} role="alert" className="text-sm font-medium text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
             {activeErr.plain}
           </p>
           {activeErr.raw && (
@@ -362,7 +362,7 @@ export function UpdateStrip({ u }: { u: U }) {
   return (
     <section id="update-banner" role="region" aria-label="Ergon update" className="mx-4 mt-3 flex flex-wrap items-start justify-between gap-3 rounded-card border border-hairline bg-surface px-4 py-3 md:mx-6">
       <div className="min-w-0 flex-1">
-        <p ref={statusRef} tabIndex={-1} className="text-sm font-medium text-ink outline-none">
+        <p ref={statusRef} tabIndex={-1} className="text-sm font-medium text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
           {staged
             ? `Version ${s?.staged} installed. Restart to use it.`
             : u.busy === "apply"
@@ -457,7 +457,7 @@ export function VersionRow({ u }: { u: U }) {
         href={s?.release_url || RELEASES_URL + u.version}
         target="_blank"
         rel="noopener"
-        className="focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-1.5 truncate rounded-sm px-1 text-xs text-ink-2 outline-none hover:text-ink md:min-h-8"
+        className="focus-ring flex min-h-11 min-w-0 flex-1 items-center gap-1.5 truncate rounded-sm px-1 text-xs text-ink-2 hover:text-ink md:min-h-8"
       >
         <ErgonMark className="size-3.5 shrink-0 text-ink" />
         <span className="sr-only">Ergon</span>

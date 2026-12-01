@@ -40,7 +40,7 @@ export function Details({ label = "Details", ariaLabel, children }: { label?: st
         aria-expanded={open}
         aria-label={ariaLabel || label}
         onClick={() => setOpen((v) => !v)}
-        className="focus-ring flex min-h-11 w-full items-center justify-between gap-2 rounded-sm border border-hairline bg-board/40 px-3 text-left text-sm font-medium text-ink outline-none hover:bg-board md:min-h-9"
+        className="focus-ring flex min-h-11 w-full items-center justify-between gap-2 rounded-sm border border-hairline bg-board/40 px-3 text-left text-sm font-medium text-ink hover:bg-board md:min-h-9"
       >
         <span>{label}</span>
         <ChevronDown

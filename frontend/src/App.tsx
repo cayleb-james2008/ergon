@@ -7,24 +7,31 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AnimatePresence, LazyMotion, MotionConfig, domAnimation, m, useReducedMotion } from "motion/react";
 import { Drawer } from "vaul";
 import {
+  AlertCircle,
   Blocks,
   BookOpen,
   CalendarClock,
+  Check,
+  CheckCircle2,
+  Clock,
   Command as CommandIcon,
   FolderOpen,
   HelpCircle,
+  Loader2,
   LogOut,
   Menu,
+  Minus,
   PanelLeft,
   PanelRight,
+  PauseCircle,
   Play,
   Plus,
   Search,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   UserPlus,
   Webhook,
+  Workflow,
   X,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
@@ -740,17 +747,17 @@ function WorkspaceApp({
                       setMobileOpen(false);
                     }}
                     className={cn(
-                      "thread-btn focus-ring relative z-10 flex min-h-11 w-full flex-col gap-0.5 rounded-sm px-2.5 py-2 text-left outline-none md:min-h-9",
+                      "thread-btn focus-ring relative z-10 flex min-h-11 w-full flex-col gap-0.5 rounded-sm px-2.5 py-2 text-left md:min-h-9",
                       active ? "text-ink" : "text-ink-2 hover:bg-board/60 hover:text-ink"
                     )}
                   >
                     <span className="flex w-full items-center gap-2">
                       {st === "waiting" ? (
-                        <span className="size-2 shrink-0 rounded-full bg-dot-amber" aria-label="Waiting on you" />
+                        <Clock className="size-3 shrink-0 text-dot-amber" strokeWidth={1.75} aria-label="Waiting on you" />
                       ) : st === "finished" ? (
-                        <span className="size-2 shrink-0 rounded-full bg-dot-green" aria-label="Finished" />
+                        <Check className="size-3 shrink-0 text-dot-green" strokeWidth={1.75} aria-label="Finished" />
                       ) : (
-                        <span className="size-2 shrink-0 rounded-full bg-hairline" aria-hidden />
+                        <Minus className="size-3 shrink-0 text-ink-3/60" strokeWidth={1.5} aria-hidden />
                       )}
                       <span className={cn("min-w-0 flex-1 truncate text-sm", active && "font-medium text-ink")}>
                         {String(t.title ?? "Conversation")}
@@ -837,13 +844,11 @@ function WorkspaceApp({
                         className="focus-ring flex min-w-0 flex-1 flex-col text-left"
                       >
                         <span className="flex items-center gap-1.5 truncate text-xs font-medium text-ink">
-                          <span
-                            aria-hidden
-                            className={cn(
-                              "size-1.5 shrink-0 rounded-full",
-                              rt.enabled !== false ? "bg-dot-green" : "bg-ink-3"
-                            )}
-                          />
+                          {rt.enabled !== false ? (
+                            <CheckCircle2 className="size-3 shrink-0 text-dot-green" strokeWidth={1.75} aria-hidden />
+                          ) : (
+                            <PauseCircle className="size-3 shrink-0 text-ink-3" strokeWidth={1.75} aria-hidden />
+                          )}
                           <span className="truncate">{rt.name}</span>
                         </span>
                         <span className="mono pl-3 text-xs text-ink-3">{rt.schedule}</span>
@@ -872,7 +877,7 @@ function WorkspaceApp({
           <RailPanelButton
             id="skills-btn"
             label="Workflows"
-            icon={<Sparkles className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden />}
+            icon={<Workflow className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden />}
             count={desk.skills.length}
             onClick={() => {
               setMobileOpen(false);
@@ -967,7 +972,7 @@ function WorkspaceApp({
             data-thing="ui-mode-toggle"
             type="button"
             onClick={() => setUiMode(simpleMode ? "advanced" : "simple")}
-            className="focus-ring flex min-h-11 w-full items-center justify-between gap-2 rounded-sm px-2 text-left text-xs text-ink-2 outline-none hover:bg-board hover:text-ink md:min-h-8"
+            className="focus-ring flex min-h-11 w-full items-center justify-between gap-2 rounded-sm px-2 text-left text-xs text-ink-2 hover:bg-board hover:text-ink md:min-h-8"
           >
             <span>{simpleMode ? "Advanced mode" : "Simple mode"}</span>
             <span className="rounded-chip border border-hairline bg-board/60 px-1.5 py-0.5 text-xs text-ink-2">
@@ -1192,17 +1197,13 @@ function WorkspaceApp({
               aria-label={`Agent status: ${readinessState}`}
               className="focus-ring hidden items-center gap-1.5 rounded-chip border border-hairline bg-board/50 px-2.5 py-1 text-xs text-ink-2 hover:bg-board lg:inline-flex"
             >
-              <span
-                aria-hidden
-                className={cn(
-                  "size-2 rounded-full",
-                  readinessState === "Ready"
-                    ? "bg-dot-online"
-                    : readinessState === "Busy"
-                      ? "pulse-dot bg-blue"
-                      : "bg-dot-amber"
-                )}
-              />
+              {readinessState === "Ready" ? (
+                <CheckCircle2 className="size-3.5 shrink-0 text-dot-online" strokeWidth={1.75} aria-hidden />
+              ) : readinessState === "Busy" ? (
+                <Loader2 className="size-3.5 shrink-0 text-blue motion-safe:animate-spin" strokeWidth={1.75} aria-hidden />
+              ) : (
+                <AlertCircle className="size-3.5 shrink-0 text-dot-amber" strokeWidth={1.75} aria-hidden />
+              )}
               <span id="ready-text">
                 {(() => {
                   const running =
@@ -1280,7 +1281,7 @@ function WorkspaceApp({
             <Drawer.Overlay className="fixed inset-0 z-40 bg-ink/40" />
             <Drawer.Content
               aria-label="Ergon navigation drawer"
-              className="fixed inset-y-0 left-0 z-40 flex w-[280px] max-w-[85vw] flex-col border-r border-hairline bg-surface text-ink outline-none"
+              className="fixed inset-y-0 left-0 z-40 flex w-[280px] max-w-[85vw] flex-col border-r border-hairline bg-surface text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <Drawer.Title className="sr-only">Ergon navigation</Drawer.Title>
               {renderRailContent()}

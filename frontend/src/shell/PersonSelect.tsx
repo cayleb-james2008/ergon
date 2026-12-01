@@ -80,7 +80,7 @@ export function PersonSelect({
       aria-expanded={expanded}
       disabled={disabled}
       onClick={onOpen}
-      className="focus-ring flex min-h-11 min-w-[44px] max-w-[210px] cursor-pointer items-center justify-between gap-2 rounded-sm border border-hairline bg-board/60 px-2.5 py-1 text-left text-sm text-ink outline-none hover:bg-board disabled:cursor-not-allowed disabled:bg-track disabled:text-ink-2 sm:max-w-[250px] md:min-h-9"
+      className="focus-ring flex min-h-11 min-w-[44px] max-w-[210px] cursor-pointer items-center justify-between gap-2 rounded-sm border border-hairline bg-board/60 px-2.5 py-1 text-left text-sm text-ink hover:bg-board disabled:cursor-not-allowed disabled:bg-track disabled:text-ink-2 sm:max-w-[250px] md:min-h-9"
     >
       <span className="flex min-w-0 items-center gap-2.5">
         <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-av-sky-bg text-xs font-medium text-av-sky-fg">
@@ -135,7 +135,7 @@ export function WorkspaceSwitcherList({
               disabled={Boolean(switchingId)}
               onClick={() => onSwitch(p.id)}
               className={cn(
-                "focus-ring flex min-h-11 w-full cursor-pointer items-center justify-between gap-2.5 rounded-sm border px-3 text-left outline-none disabled:cursor-wait disabled:bg-track disabled:text-ink-3",
+                "focus-ring flex min-h-11 w-full cursor-pointer items-center justify-between gap-2.5 rounded-sm border px-3 text-left disabled:cursor-wait disabled:bg-track disabled:text-ink-3",
                 compact ? "py-2" : "py-2.5",
                 isCurrent
                   ? "border-blue bg-blue-soft text-ink"
@@ -698,7 +698,7 @@ function WorkspaceSwitcherBody({
                     </div>
                   </div>
 
-                  <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-1 flex flex-wrap items-center justify-between gap-2 rounded-b-sm border-t border-hairline bg-surface/95 px-3 py-2 backdrop-blur-xs">
+                  <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-1 flex flex-wrap items-center justify-between gap-2 rounded-b-sm border-t border-hairline bg-surface px-3 py-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {onUpdateEngagement && (
                         <>
@@ -935,7 +935,7 @@ function WorkspaceSwitcherBody({
                   </div>
 
                   {onUpdateClient && (
-                    <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-1 flex justify-end rounded-b-sm border-t border-hairline bg-surface/95 px-3 py-2 backdrop-blur-xs">
+                    <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-1 flex justify-end rounded-b-sm border-t border-hairline bg-surface px-3 py-2">
                       <Button
                         id="crm-save-client-btn"
                         type="button"
@@ -1068,7 +1068,7 @@ function WorkspaceSwitcherBody({
                 </p>
               )}
 
-              <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-1 flex items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface/95 px-3 py-2 backdrop-blur-xs">
+              <div className="sticky bottom-0 z-10 -mx-3 -mb-3 mt-1 flex items-center justify-end gap-2 rounded-b-sm border-t border-hairline bg-surface px-3 py-2">
                 <Button id="quick-engagement-submit" type="submit" size="sm" className="max-md:min-h-11" disabled={creating}>
                   {creating ? "Creating…" : "Create engagement"}
                 </Button>
@@ -1128,7 +1128,7 @@ function WorkspaceSwitcherBody({
                       disabled={isBusyOp}
                       onClick={() => void handleSelectEngagement(eng.id)}
                       className={cn(
-                        "focus-ring flex min-h-11 w-full cursor-pointer items-center justify-between gap-2.5 rounded-sm border px-3 py-2 text-left outline-none disabled:cursor-wait disabled:bg-track disabled:text-ink-3",
+                        "focus-ring flex min-h-11 w-full cursor-pointer items-center justify-between gap-2.5 rounded-sm border px-3 py-2 text-left disabled:cursor-wait disabled:bg-track disabled:text-ink-3",
                         isCurrent ? "border-blue bg-blue-soft text-ink" : "border-hairline bg-surface text-ink hover:bg-board"
                       )}
                     >
@@ -1136,7 +1136,7 @@ function WorkspaceSwitcherBody({
                         <span className="flex items-center gap-1.5">
                           <span className="truncate text-sm font-medium text-ink">{eng.name}</span>
                           {statusBadge && (
-                            <span className="mono rounded-chip bg-track px-1.5 py-0.5 text-[11px] text-ink-2">
+                            <span className="mono rounded-chip bg-track px-1.5 py-0.5 text-xs text-ink-2">
                               {statusBadge}
                             </span>
                           )}

@@ -977,7 +977,7 @@ export function FileEditor({
                   aria-label="Query filter column"
                   value={whereCol}
                   onChange={(e) => setWhereCol(e.target.value)}
-                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink outline-none max-md:min-h-11"
+                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                 >
                   <option value="">All rows</option>
                   {tableHeader.map((col, idx) => (
@@ -997,7 +997,7 @@ export function FileEditor({
                   aria-label="Query filter operator"
                   value={whereOp}
                   onChange={(e) => setWhereOp(e.target.value as TableWhereOp)}
-                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink outline-none max-md:min-h-11"
+                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                 >
                   <option value="contains">contains</option>
                   <option value="eq">equals (=)</option>
@@ -1032,7 +1032,7 @@ export function FileEditor({
                   aria-label="Group by column"
                   value={groupCol}
                   onChange={(e) => setGroupCol(e.target.value)}
-                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink outline-none max-md:min-h-11"
+                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                 >
                   <option value="">No grouping</option>
                   {tableHeader.map((col, idx) => (
@@ -1052,7 +1052,7 @@ export function FileEditor({
                   aria-label="Aggregate function"
                   value={aggFn}
                   onChange={(e) => setAggFn(e.target.value as "" | TableAggregateFn)}
-                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink outline-none max-md:min-h-11"
+                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                 >
                   <option value="">None</option>
                   <option value="sum">SUM</option>
@@ -1073,7 +1073,7 @@ export function FileEditor({
                   value={aggCol}
                   disabled={!aggFn}
                   onChange={(e) => setAggCol(e.target.value)}
-                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink outline-none disabled:cursor-not-allowed disabled:bg-board disabled:text-ink-3 max-md:min-h-11"
+                  className="focus-ring h-9 min-h-9 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:bg-board disabled:text-ink-3 max-md:min-h-11"
                 >
                   {tableHeader.map((col, idx) => (
                     <option key={idx} value={col}>
@@ -1102,7 +1102,7 @@ export function FileEditor({
                   aria-label="Query sort direction"
                   value={querySortDir}
                   onChange={(e) => setQuerySortDir(e.target.value as "asc" | "desc")}
-                  className="focus-ring h-8 min-h-8 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink outline-none max-md:min-h-11"
+                  className="focus-ring h-8 min-h-8 rounded-sm border border-input bg-board/40 px-2 text-xs text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:min-h-11"
                 >
                   <option value="desc">Sort desc</option>
                   <option value="asc">Sort asc</option>
@@ -1241,7 +1241,7 @@ export function FileEditor({
                         <button
                           type="button"
                           onClick={() => toggleGridSort(idx)}
-                          className="focus-ring flex min-h-8 w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs font-medium text-ink outline-none hover:bg-track max-md:min-h-11"
+                          className="focus-ring flex min-h-8 w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-xs font-medium text-ink hover:bg-track max-md:min-h-11"
                         >
                           <span>{label}</span>
                           {active ? (
@@ -1284,7 +1284,7 @@ export function FileEditor({
                               aria-label={`Row ${rIdx + 1} ${col || `Column ${cIdx + 1}`}`}
                               value={row[cIdx] ?? ""}
                               onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
-                              className="h-7 min-h-7 w-full min-w-[96px] rounded-xs border border-transparent bg-transparent px-2 py-1 text-xs text-ink focus:border-blue focus:bg-surface focus:outline-none max-md:min-h-11"
+                              className="h-7 min-h-7 w-full min-w-[96px] rounded-xs border border-transparent bg-transparent px-2 py-1 text-xs text-ink focus:border-blue focus:bg-surface focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring max-md:min-h-11"
                             />
                           )}
                         </td>
