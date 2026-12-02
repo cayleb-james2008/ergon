@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 1040 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="ergon-architecture-title ergon-architecture-desc" id="ergon-architecture-root">
+      <title id="ergon-architecture-title">Ergon Architecture</title>
+      <desc id="ergon-architecture-desc">Employee desk and /phone approvals backed by a single Rust binary, DAG pipelines, tripwire leak gates, and encrypted vaults.</desc>
+      <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #ergon-architecture-root { --color-paper: #fbf9f6;
+      --color-ink: #141311;
+      --color-muted: #524d46;
+      --color-accent: #d97757;
+      --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace; }
+      #ergon-architecture-root { font-family: var(--font-sans); color: var(--color-ink); }</style>
+        <pattern id="ergon-architecture-dots" width="22" height="22" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r="0.9" fill="#141311" fill-opacity="0.09"/>
+        </pattern>
+        <marker id="ergon-architecture-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#524d46"/>
+        </marker>
+        <marker id="ergon-architecture-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#d97757"/>
+        </marker>
+        <marker id="ergon-architecture-arrow-sec" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+          <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+        </marker>
+      </defs>
+      <rect width="100%" height="100%" rx="12" fill="#fbf9f6"/>
+      <rect width="100%" height="100%" rx="12" fill="url(#ergon-architecture-dots)" opacity="0.6"/>
+      <rect x="24" y="34" width="232" height="366" rx="10" fill="#141311" fill-opacity="0.025" stroke="#141311" stroke-opacity="0.14" stroke-width="1"/>
+      <rect x="40" y="40" width="137" height="14" rx="3" fill="#fbf9f6"/>
+      <text x="108" y="50" fill="#524d46" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">EMPLOYEE SURFACES</text>
+      <rect x="284" y="34" width="250" height="366" rx="10" fill="#141311" fill-opacity="0.025" stroke="#141311" stroke-opacity="0.14" stroke-width="1"/>
+      <rect x="300" y="40" width="144" height="14" rx="3" fill="#fbf9f6"/>
+      <text x="372" y="50" fill="#524d46" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">SINGLE RUST BINARY</text>
+      <rect x="562" y="34" width="454" height="366" rx="10" fill="#141311" fill-opacity="0.025" stroke="#141311" stroke-opacity="0.14" stroke-width="1"/>
+      <rect x="578" y="40" width="270" height="14" rx="3" fill="#fbf9f6"/>
+      <text x="713" y="50" fill="#524d46" font-size="9" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.12em">ISOLATED WORKSPACES &amp; GUARDRAILS</text>
+      <path d="M 234,142 H 264 Q 272,142 272,150 V 196 Q 272,204 280,204 H 306" fill="none" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#ergon-architecture-arrow-sec)"/>
+      <path d="M 234,290 H 264 Q 272,290 272,282 V 236 Q 272,228 280,228 H 306" fill="none" stroke="#d97757" stroke-width="1.4" marker-end="url(#ergon-architecture-arrow-accent)"/>
+      <path d="M 510,194 H 540 Q 548,194 548,186 V 104 Q 548,96 556,96 H 582" fill="none" stroke="#524d46" stroke-width="1.3" marker-end="url(#ergon-architecture-arrow)"/>
+      <line x1="510" y1="216" x2="582" y2="216" stroke="#524d46" stroke-width="1.3" marker-end="url(#ergon-architecture-arrow)"/>
+      <path d="M 510,238 H 540 Q 548,238 548,246 V 328 Q 548,336 556,336 H 582" fill="none" stroke="#524d46" stroke-width="1.3" marker-end="url(#ergon-architecture-arrow)"/>
+      <line x1="774" y1="96" x2="808" y2="96" stroke="#524d46" stroke-width="1.3" marker-end="url(#ergon-architecture-arrow)"/>
+      <line x1="774" y1="216" x2="808" y2="216" stroke="#524d46" stroke-width="1.3" marker-end="url(#ergon-architecture-arrow)"/>
+      <line x1="774" y1="336" x2="808" y2="336" stroke="#524d46" stroke-width="1.3" marker-end="url(#ergon-architecture-arrow)"/>
+      <rect x="44" y="96" width="188" height="92" rx="8" fill="#f5f8fc" stroke="#2e5aa8" stroke-opacity="0.9" stroke-width="1.6"/>
+      <text x="138" y="130" fill="#141311" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Employee Desk (/)</text>
+      <text x="138" y="150" fill="#524d46" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">Simple + Advanced Mode</text>
+      <rect x="44" y="244" width="188" height="92" rx="8" fill="#fdf5f2" stroke="#d97757" stroke-opacity="0.9" stroke-width="1.6"/>
+      <text x="138" y="278" fill="#141311" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Mobile Approval (/phone)</text>
+      <text x="138" y="298" fill="#524d46" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">Human-in-Loop Cards</text>
+      <rect x="308" y="166" width="200" height="100" rx="8" fill="#fdf5f2" stroke="#d97757" stroke-opacity="0.9" stroke-width="1.6"/>
+      <rect x="320" y="176" width="66" height="16" rx="4" fill="#d97757" fill-opacity="0.12"/>
+      <text x="327" y="187" fill="#d97757" font-size="9" font-family="Geist Mono, ui-monospace, monospace" font-weight="600">12.1 MiB</text>
+      <text x="408" y="210" fill="#141311" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">ergon Server &amp; Auth</text>
+      <text x="408" y="229" fill="#524d46" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">src/server + src/auth.rs</text>
+      <rect x="584" y="58" width="188" height="76" rx="8" fill="#ffffff" stroke="#141311" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="678" y="92" fill="#141311" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Agent &amp; DAG Engine</text>
+      <text x="678" y="112" fill="#524d46" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">src/lib.rs + pipelines</text>
+      <rect x="810" y="58" width="186" height="76" rx="8" fill="#ffffff" stroke="#141311" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="903" y="92" fill="#141311" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Tool Builder &amp; Replay</text>
+      <text x="903" y="112" fill="#524d46" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">tool_builder + auto-rollback</text>
+      <rect x="584" y="178" width="188" height="76" rx="8" fill="#ffffff" stroke="#141311" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="678" y="212" fill="#141311" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Tripwire &amp; Strict Client</text>
+      <text x="678" y="232" fill="#524d46" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">tripwire.rs + HTTP 409</text>
+      <rect x="810" y="178" width="186" height="76" rx="8" fill="#ffffff" stroke="#141311" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="903" y="212" fill="#141311" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">MCP, Mail &amp; OAuth2</text>
+      <text x="903" y="232" fill="#524d46" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">connectors.rs + PKCE</text>
+      <rect x="584" y="298" width="188" height="76" rx="8" fill="#ffffff" stroke="#141311" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="678" y="332" fill="#141311" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Company &amp; Vault DB</text>
+      <text x="678" y="352" fill="#524d46" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">company_db + docs.rs</text>
+      <rect x="810" y="298" width="186" height="76" rx="8" fill="#ffffff" stroke="#141311" stroke-opacity="0.22" stroke-width="1.1"/>
+      <text x="903" y="332" fill="#141311" font-size="13.5" font-family="Geist, system-ui, sans-serif" font-weight="600" text-anchor="middle">Receipts &amp; Metering</text>
+      <text x="903" y="352" fill="#524d46" font-size="10.5" font-family="Geist Mono, ui-monospace, monospace" text-anchor="middle">SHA-256 + i128 Rollups</text>
+    </svg>

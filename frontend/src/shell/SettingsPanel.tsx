@@ -303,7 +303,7 @@ function SettingsBody({
         <div>
           <p className="text-xs font-medium text-ink">Personal AI seat key (OpenCode Go / BYOK)</p>
           <p className="text-xs text-ink-2">
-            Optional per-employee key encrypted in your private vault — great for $20/mo OpenCode Go seats.
+            Optional per-employee key encrypted in your private vault, suited for $20/mo OpenCode Go seats.
           </p>
         </div>
         <Pill variant="secondary" className="border border-hairline bg-surface px-2 py-0.5 text-xs text-ink">

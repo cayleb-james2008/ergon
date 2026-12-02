@@ -260,7 +260,7 @@ export function OnboardingCard({
         <div className="min-w-0 flex-1">
           <h2 id="onboarding-heading" className="flex items-center gap-2 text-sm font-medium text-ink">
             <ErgonMark className="size-4 shrink-0 text-ink" />
-            <span>Welcome to Ergon — 3-step quick start</span>
+            <span>Welcome to Ergon: 3-step quick start</span>
           </h2>
           <p className="mt-0.5 text-xs text-ink-2">
             A quick plain-language tour of your workspace. You can re-open this anytime from Help.

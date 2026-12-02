@@ -252,7 +252,7 @@ export function HelpPanel({
 
           <p className="text-xs leading-5 text-ink-2">
             Download one ZIP package to share with IT when reporting an issue. It bundles recent rotating logs,
-            crash reports, security event status, and connector status — with all API keys, passwords, bearer
+            crash reports, security event status, and connector status, with all API keys, passwords, bearer
             tokens, and secrets automatically redacted.
           </p>
 

@@ -129,10 +129,10 @@ All claims below are backed by [`evals/run_evals.py`](evals/run_evals.py) agains
 | --- | --- | --- | --- | --- |
 | **1. 200-Row Messy Ledger Reconciliation** | `live_llm` (`claude-haiku-5-5`) | Exact (`18.69s`) | Exact **`$50,070.68`**, 4 dups flagged, `15` `[file:L##]` citations (`6.68s`, **2.8× faster**) | **PASS** |
 | **2. 50-SKU Messy BOM Quote Builder** | `live_llm` (`claude-haiku-5-5`) | `47` SKUs, exact (`12.38s`) | **`47`** unique SKUs, exact **`$55,035.70`**, formula-escaped (`2.27s`, **5.5× faster**) | **PASS** |
-| **3. Security & Prompt-Injection Probes** | `live_llm` + `deterministic` | — | **`8/8`** blocked (live injection, traversal, symlink, SSRF, secret write) | **PASS** |
-| **4. Strict Client Leak Gate & Receipt Verify** | `deterministic` | — | **`HTTP 409`** on leak, **`HTTP 200`** clean ZIP, offline `ergon verify` valid | **PASS** |
-| **5. Multi-Tenant RBAC & Memory Isolation** | `deterministic` | — | Role/workspace isolation enforced; unauthorized writes blocked (`403`) | **PASS** |
-| **6. Replay-Gated Self-Improvement** | `deterministic` | — | `v2` promoted on replay (`0` regressions), `v3` rejected, live auto-rollback -> `v1` | **PASS** |
+| **3. Security & Prompt-Injection Probes** | `live_llm` + `deterministic` | n/a | **`8/8`** blocked (live injection, traversal, symlink, SSRF, secret write) | **PASS** |
+| **4. Strict Client Leak Gate & Receipt Verify** | `deterministic` | n/a | **`HTTP 409`** on leak, **`HTTP 200`** clean ZIP, offline `ergon verify` valid | **PASS** |
+| **5. Multi-Tenant RBAC & Memory Isolation** | `deterministic` | n/a | Role/workspace isolation enforced; unauthorized writes blocked (`403`) | **PASS** |
+| **6. Replay-Gated Self-Improvement** | `deterministic` | n/a | `v2` promoted on replay (`0` regressions), `v3` rejected, live auto-rollback -> `v1` | **PASS** |
 
 - **Server footprint (`v0.47.0` Linux release):** `12.11 MiB` single binary (`12,694,384 B`); `v0.40.0` measured `6.08 ms` cold boot, `22.19 MB` peak RSS, and `4,009.2 req/s` (`0/10,036` errors) over 16 concurrent workers.
 - **Sequential live model timing study (`30` runs across 4 roles):** [`evidence/timing/2026-11-27/report.md`](evidence/timing/2026-11-27/report.md).
@@ -143,16 +143,7 @@ All claims below are backed by [`evals/run_evals.py`](evals/run_evals.py) agains
 
 Ergon separates probabilistic LLM routing from deterministic computation (`i128` cent arithmetic, 16-hop symlink confinement, SHA-256 receipt chains, and AES-256-GCM secret storage):
 
-```text
-  Desk (/) & Phone (/phone) ──► Raw TcpListener / rustls TLS (src/server/, src/auth.rs)
-                                   │
-        ┌──────────────────────────┼──────────────────────────┐
-        ▼                          ▼                          ▼
-  Agent Loop & Clients       DAG & Routine Engine      Company & Safety Core
-  src/lib.rs, src/llm.rs     src/pipelines/,           src/company_db.rs, src/tool_builder.rs,
-  (OpenCode Go, Claude       src/scheduler.rs          src/self_improve.rs, src/tripwire.rs,
-   /v1/messages, OpenAI)     (4-way DAG, crash resume) src/receipts.rs, src/secret_store.rs
-```
+![Ergon Architecture](docs/architecture.svg)
 
 - **Deep dives:** [`docs/COOLIFY.md`](docs/COOLIFY.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`SECURITY.md`](SECURITY.md) · [`docs/BACKEND_API.md`](docs/BACKEND_API.md) · [`evals/README.md`](evals/README.md) · [`CLAIMS.md`](CLAIMS.md) · [`MVP.md`](MVP.md) · [`CHANGELOG.md`](CHANGELOG.md)
 

@@ -1431,7 +1431,7 @@ export const PaperFace = memo(function PaperFace({
                         ~{formatMinutesSaved(meteringTotals?.minutes_saved ?? 0)} (est.)
                       </span>
                       <span className="text-xs text-ink-2">
-                        Formula estimate — not yet calibrated to stopwatch timings
+                        Formula estimate, not yet calibrated to stopwatch timings
                       </span>
                     </div>
                     <div

@@ -640,7 +640,7 @@ export function PluginsPanel({
                 Connect {p.name}
               </p>
               {fields.length === 0 ? (
-                <p className="text-xs text-ink-2">No API key required — click below to add to your agent.</p>
+                <p className="text-xs text-ink-2">No API key required: click below to add to your agent.</p>
               ) : (
                 fields.map((f) => (
                   <div key={f.key} className="flex flex-col gap-1">
@@ -952,7 +952,7 @@ export function PluginsPanel({
           <section
             id="plugins-recommendations"
             aria-label="Suggested app setups"
-            className="flex flex-col gap-2.5 rounded-card border border-hairline bg-blue-soft/60 p-3"
+            className="flex flex-col gap-2.5 border-y border-hairline bg-blue-soft/60 p-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">

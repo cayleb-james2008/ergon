@@ -619,7 +619,7 @@ export function UpdateSettingsSection({ u }: { u: U }) {
                 className="max-md:min-h-11"
                 onClick={() => setShowTokenForm(true)}
               >
-                Unlock with admin token
+                Sign in with admin token
               </Button>
             </div>
           )}
