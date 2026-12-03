@@ -1,6 +1,10 @@
 use super::*;
 use crate::desk::{self, estimating, mail, Mail};
 
+fn demo_mode() -> bool {
+    std::env::var("ERGON_DEMO_MODE").is_ok_and(|v| matches!(v.trim(), "1" | "true"))
+}
+
 /// Routes for the office desk: shared mail routing and automatic estimating.
 pub(super) fn try_route_desk(
     stream: &mut ConnStream,
@@ -30,6 +34,11 @@ pub(super) fn try_route_desk(
             }
             respond_json(stream, 200, &json!({"person": asked, "mail": mail::view_for(root, &asked, audit)}))
         }
+        // Injecting a test email is for demos: admins always, anyone else only when the
+        // server runs in demo mode.
+        ("POST", "/api/desk/inbound") if auth_enforced && !is_admin && !demo_mode() => {
+            respond_err(stream, 403, "forbidden: only admins can inject test mail (set ERGON_DEMO_MODE=1 for demos)")
+        }
         ("POST", "/api/desk/inbound") => match Mail::from_json(&body) {
             Err(e) => respond_err(stream, 400, &e),
             Ok(m) => match desk::inbound(root, &m, body["mode"].as_str()) {
@@ -37,6 +46,14 @@ pub(super) fn try_route_desk(
                 Err(e) => respond_err(stream, 400, &e),
             },
         },
+        // Prices and customer contracts: the estimator, project managers and admins.
+        ("GET", "/api/desk/estimates")
+            if auth_enforced
+                && !is_admin
+                && !principal.is_some_and(|p| p.role == auth::Role::Pm || p.home_person_id == desk::estimator_id(root)) =>
+        {
+            respond_err(stream, 403, "forbidden: estimates are limited to the estimator, project managers and admins")
+        }
         ("GET", "/api/desk/estimates") => match desk::estimator_cfg(root) {
             Ok(est) => respond_json(stream, 200, &estimating::list(root, &est)),
             Err(e) => respond_err(stream, 404, &e),
@@ -44,6 +61,25 @@ pub(super) fn try_route_desk(
         ("POST", "/api/desk/demo/seed") if is_admin => {
             if let Err(e) = mail::seed_demo(root) {
                 return Some(respond_err(stream, 500, &e));
+            }
+            // With sign-in on, give each demo employee a login whose role fits the job, so the
+            // demo can be driven as that person. The password is the one the presenter supplies.
+            if let Some(pw) = body["demo_password"].as_str().filter(|_| auth_enforced) {
+                for emp in mail::directory(root) {
+                    let id = emp["id"].as_str().unwrap_or("");
+                    let role = match id {
+                        "joe-marino" => "ae",
+                        "dana-whitfield" => "pm",
+                        "lena-ortiz" => "office",
+                        _ => "installer",
+                    };
+                    if state.auth.find_by_username(id).is_some() {
+                        continue;
+                    }
+                    if let Err((_, e)) = state.auth.create_user(id, pw, role, emp["name"].as_str(), emp["email"].as_str(), &state.people, root) {
+                        return Some(respond_err(stream, 400, &e));
+                    }
+                }
             }
             for emp in mail::directory(root) {
                 let exists = state.people.read().unwrap().people.iter().any(|p| p.id == emp["id"].as_str().unwrap_or(""));
