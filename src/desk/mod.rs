@@ -96,10 +96,15 @@ pub fn estimator_cfg_for(root: &Config, id: &str) -> Result<Config, String> {
     Ok(root.person_config(&person_of(root, id).ok_or("no such employee in the directory")?))
 }
 
+/// The person id of the configured estimator ("" before estimating is set up).
+pub fn estimator_id(root: &Config) -> String {
+    let c = read(&desk_dir(root).join("estimating").join("config.json"), Value::Null);
+    s(&c, "estimator").to_string()
+}
+
 /// The configured estimator's config.
 pub fn estimator_cfg(root: &Config) -> Result<Config, String> {
-    let c = read(&desk_dir(root).join("estimating").join("config.json"), Value::Null);
-    estimator_cfg_for(root, s(&c, "estimator"))
+    estimator_cfg_for(root, &estimator_id(root))
 }
 
 /// One email arrives at someone's mailbox. A reply to a quote goes straight to
