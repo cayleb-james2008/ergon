@@ -67,6 +67,9 @@ pub struct AppState {
     /// Every request must carry it via `X-Ergon-Gate`, `Authorization: Bearer`,
     /// or `X-Ergon-Token`.
     pub gate_token: Option<String>,
+    /// One-time code that creates the first admin from another computer, so
+    /// whoever reaches a fresh deploy first can't claim it. Printed at boot.
+    pub setup_code: String,
     /// Optional dedicated admin token (ERGON_ADMIN_TOKEN) for update management
     /// and administrative operations on gated/shared hosts.
     pub admin_token: Option<String>,
@@ -451,7 +454,21 @@ pub(super) fn serve_inner(
     }));
     let scheduler_disabled = tripwire::scheduler_disabled_override(&cfg.data_dir)
         .unwrap_or_else(scheduler::is_scheduler_disabled_by_env);
+    let setup_code = std::env::var("ERGON_SETUP_CODE")
+        .ok()
+        .map(|c| c.trim().to_ascii_lowercase())
+        .filter(|c| c.len() >= 8)
+        .or_else(|| {
+            auth::secure_random_bytes(6)
+                .ok()
+                .map(|b| b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+        })
+        .unwrap_or_default();
+    if !auth_store.has_users() {
+        eprintln!("ergon: first-time setup code: {setup_code} (enter it on the setup screen to create the admin from another computer; set ERGON_SETUP_CODE to choose your own)");
+    }
     let state = Arc::new(AppState {
+        setup_code,
         cfg,
         model_cfg,
         library: Arc::new(Mutex::new(library)),
@@ -548,7 +565,13 @@ pub(super) fn serve_inner(
         start_imap_poll_thread(&state);
         start_backup_scheduler_thread(&state);
     }
-    const MAX_ACTIVE_CONNS: usize = 128;
+    // Each open live-update stream holds a worker thread, so a team with several tabs
+    // and phones open needs far more than a single desk does.
+    let max_active_conns: usize = std::env::var("ERGON_MAX_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map(|n| n.clamp(16, 4096))
+        .unwrap_or(512);
     const WARM_WORKER_FLOOR: usize = 2;
     let active_conns = Arc::new(AtomicUsize::new(0));
     struct ConnGuard(Arc<AtomicUsize>);
@@ -584,7 +607,7 @@ pub(super) fn serve_inner(
                 // per-phase timeouts even on OSes where accept inherits O_NONBLOCK.
                 let _ = stream.set_nonblocking(false);
                 let prev = active_conns.fetch_add(1, Ordering::SeqCst);
-                if prev >= MAX_ACTIVE_CONNS {
+                if prev >= max_active_conns {
                     active_conns.fetch_sub(1, Ordering::SeqCst);
                     let body = r#"{"error":"server busy — too many concurrent connections"}"#;
                     let resp = format!(
@@ -600,7 +623,7 @@ pub(super) fn serve_inner(
                 let mut inner = lock.lock().unwrap_or_else(|p| p.into_inner());
                 inner.queue.push_back((stream, guard));
                 if inner.queue.len() > inner.idle_workers + inner.starting_workers
-                    && inner.total_workers < MAX_ACTIVE_CONNS
+                    && inner.total_workers < max_active_conns
                 {
                     inner.total_workers += 1;
                     inner.starting_workers += 1;
@@ -778,10 +801,11 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         } else {
             std::time::Duration::from_secs(2)
         };
-        let req = match read_request_from(&mut reader, initial_wait, req_idx > 0) {
+        let mut req = match read_request_from(&mut reader, initial_wait, req_idx > 0) {
             Some(r) => r,
             None => break,
         };
+        req.peer_loopback = peer.is_some_and(|ip| ip.is_loopback());
         let client = state.tripwire.client_ip(peer, req.forwarded_for.as_deref());
         if client != peer && client.map(|ip| state.tripwire.is_banned(ip)).unwrap_or(false) {
             reader.get_ref().shutdown_both();

@@ -23,6 +23,7 @@ export function AuthScreen({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [setupCode, setSetupCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -43,6 +44,7 @@ export function AuthScreen({
       password,
       display_name: displayName.trim() || undefined,
       email: email.trim() || undefined,
+      setup_code: setupCode.trim() || undefined,
     });
     setBusy(false);
     if (!res.ok) {
@@ -220,6 +222,24 @@ export function AuthScreen({
                 className="min-h-11 bg-surface md:min-h-9"
               />
             </div>
+
+            {auth.setup_code_required && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="auth-setup-code" className="text-xs font-medium text-ink">
+                  Setup code (shown in the server log at startup)
+                </label>
+                <Input
+                  id="auth-setup-code"
+                  name="setup_code"
+                  autoComplete="off"
+                  required
+                  value={setupCode}
+                  onChange={(e) => setSetupCode(e.target.value)}
+                  placeholder="12-character code"
+                  className="min-h-11 bg-surface md:min-h-9"
+                />
+              </div>
+            )}
 
             {err && (
               <p

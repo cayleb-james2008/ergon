@@ -97,7 +97,7 @@ The entire server compiles into one `12.11 MiB` static Rust binary (or a multi-a
 
 ### 1. Self-Host with Coolify (Recommended for Teams)
 
-Deploy [`docker-compose.coolify.yml`](docker-compose.coolify.yml) (`ghcr.io/cayleb-james2008/ergon:latest`) in Coolify for automatic HTTPS, `/phone` approvals, persistent `/data` storage, and **OpenCode Go** (`https://opencode.ai/zen/go/v1`, `deepseek-v4.1-flash`) with either a shared company key or per-employee seat keys in **Settings → Model connection**. Full setup walkthrough: [`docs/COOLIFY.md`](docs/COOLIFY.md).
+Deploy [`docker-compose.coolify.yml`](docker-compose.coolify.yml) (`ghcr.io/cayleb-james2008/ergon:latest`) in Coolify for automatic HTTPS, `/phone` approvals, persistent `/data` storage, and **OpenCode Go** (`https://opencode.ai/inference/go/openai/v1`, `deepseek-v4.1-flash`) with either a shared company key or per-employee seat keys in **Settings → Model connection**. Full setup walkthrough: [`docs/COOLIFY.md`](docs/COOLIFY.md).
 
 ### 2. Single Binary or Build from Source
 

@@ -48,7 +48,7 @@ const NATIVE_PROVIDER_PRESETS: ReadonlyArray<{
   {
     id: "opencode-go",
     label: "OpenCode Go (DeepSeek v4.1 Flash)",
-    url: "https://opencode.ai/zen/go/v1",
+    url: "https://opencode.ai/inference/go/openai/v1",
     model: "deepseek-v4.1-flash",
   },
   {
@@ -154,7 +154,7 @@ function SettingsBody({
   const [err, setErr] = useState("");
   const [lockedRemote, setLockedRemote] = useState(false);
   const [personalCfg, setPersonalCfg] = useState<PersonalModelConfigPayload | null>(null);
-  const [personalBaseUrl, setPersonalBaseUrl] = useState("https://opencode.ai/zen/go/v1");
+  const [personalBaseUrl, setPersonalBaseUrl] = useState("https://opencode.ai/inference/go/openai/v1");
   const [personalModelId, setPersonalModelId] = useState("deepseek-v4.1-flash");
   const [personalApiKey, setPersonalApiKey] = useState("");
   const [savingPersonal, setSavingPersonal] = useState(false);
@@ -185,7 +185,7 @@ function SettingsBody({
       void fetchPersonalModelConfig().then((r) => {
         if (!r.ok) return;
         setPersonalCfg(r.data);
-        setPersonalBaseUrl(r.data.personal_base_url || "https://opencode.ai/zen/go/v1");
+        setPersonalBaseUrl(r.data.personal_base_url || "https://opencode.ai/inference/go/openai/v1");
         setPersonalModelId(r.data.personal_model_id || "deepseek-v4.1-flash");
         setPersonalApiKey("");
       });
@@ -268,7 +268,7 @@ function SettingsBody({
     setSavingPersonal(true);
     setPersonalErr("");
     const r = await savePersonalModelConfig({
-      model_base_url: personalBaseUrl.trim() || "https://opencode.ai/zen/go/v1",
+      model_base_url: personalBaseUrl.trim() || "https://opencode.ai/inference/go/openai/v1",
       model_id: personalModelId.trim() || "deepseek-v4.1-flash",
       ...(personalApiKey.trim() ? { api_key: personalApiKey.trim() } : {}),
     });
@@ -323,7 +323,7 @@ function SettingsBody({
           variant="outline"
           className="max-md:min-h-11"
           onClick={() => {
-            setPersonalBaseUrl("https://opencode.ai/zen/go/v1");
+            setPersonalBaseUrl("https://opencode.ai/inference/go/openai/v1");
             setPersonalModelId("deepseek-v4.1-flash");
             setPersonalErr("");
           }}
@@ -340,7 +340,7 @@ function SettingsBody({
             id="personal-base-url"
             value={personalBaseUrl}
             onChange={(e) => setPersonalBaseUrl(e.target.value)}
-            placeholder="https://opencode.ai/zen/go/v1"
+            placeholder="https://opencode.ai/inference/go/openai/v1"
             autoComplete="off"
           />
         </div>
@@ -798,7 +798,7 @@ function SettingsBody({
                   <span className="text-xs font-medium text-ink-2">Public / local presets (bring your own key or run local)</span>
                   <div className="flex flex-wrap gap-1.5">
                     {[
-                      { label: "OpenCode Go (DeepSeek v4.1 Flash)", url: "https://opencode.ai/zen/go/v1", model: "deepseek-v4.1-flash" },
+                      { label: "OpenCode Go (DeepSeek v4.1 Flash)", url: "https://opencode.ai/inference/go/openai/v1", model: "deepseek-v4.1-flash" },
                       { label: "OpenRouter Free (CORS)", url: "https://openrouter.ai/api/v1", model: "openrouter/free" },
                       { label: "Local Ollama", url: "http://127.0.0.1:11434/v1", model: "qwen2.5:3b" },
                       { label: "Local DSH Free Forwarder", url: "http://127.0.0.1:8789/v1", model: "deepseek-v4.1-flash-free" },
@@ -957,7 +957,7 @@ function SettingsBody({
                 id="cfg-base-url"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://opencode.ai/zen/go/v1"
+                placeholder="https://opencode.ai/inference/go/openai/v1"
                 autoComplete="off"
               />
             </div>

@@ -183,6 +183,9 @@ pub(crate) struct Request {
     pub(crate) hook_token: Option<String>,
     pub(crate) hook_timestamp: Option<String>,
     pub(crate) hook_delivery: Option<String>,
+    /// The TCP peer is this machine. Set by the connection handler; a Host
+    /// header alone never proves a request is local.
+    pub(crate) peer_loopback: bool,
     pub(crate) keep_alive: bool,
 }
 
@@ -604,6 +607,7 @@ pub(super) fn read_request_from<S: SockStream>(
         hook_token,
         hook_timestamp,
         hook_delivery,
+        peer_loopback: false,
         keep_alive: if proto == "HTTP/1.0" {
             conn_keep_alive
         } else {
@@ -661,6 +665,11 @@ pub(super) fn host_name(host: &str) -> String {
         Some(rest) => format!("[{}]", rest.split(']').next().unwrap_or("")).to_ascii_lowercase(),
         None => host.split(':').next().unwrap_or("").to_ascii_lowercase(),
     }
+}
+
+/// A request really made on this machine: loopback peer and loopback Host.
+pub(crate) fn is_local(req: &Request) -> bool {
+    req.peer_loopback && host_allowed(req.host.as_deref().unwrap_or(""), &[])
 }
 
 /// Whether a Host names this machine or one the operator allowed (EH1).
@@ -788,7 +797,7 @@ pub(super) fn is_update_admin(state: &AppState, req: &Request) -> bool {
     if x_admin_token.is_some() {
         return false;
     }
-    host_allowed(req.host.as_deref().unwrap_or(""), &[])
+    is_local(req)
 }
 
 /// Refuses a request a page on another site could have sent (E1), with

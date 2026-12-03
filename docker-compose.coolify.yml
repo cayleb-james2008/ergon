@@ -2,8 +2,10 @@ services:
   ergon:
     image: ghcr.io/cayleb-james2008/ergon:latest
     restart: unless-stopped
-    ports:
-      - "8787:8787"
+    # Only Coolify's proxy may reach the app. Publishing the port would let anyone
+    # skip HTTPS and the proxy by hitting the server's IP directly.
+    expose:
+      - "8787"
     environment:
       ERGON_HOST: "0.0.0.0"
       ERGON_PORT: "8787"
@@ -11,17 +13,35 @@ services:
       ERGON_NO_OPEN: "1"
       ERGON_TRUST_PROXY: "1"
       ERGON_DISABLE_HOST_APP_SCAN: "1"
-      # Coolify automatically provides SERVICE_URL_ERGON and SERVICE_FQDN_ERGON when a domain is set.
-      ERGON_PUBLIC_URL: "${ERGON_PUBLIC_URL:-${SERVICE_URL_ERGON:-}}"
-      ERGON_ALLOWED_HOSTS: "${ERGON_ALLOWED_HOSTS:-${SERVICE_FQDN_ERGON:-}}"
+      # Coolify provides SERVICE_URL_ERGON_8787 and SERVICE_FQDN_ERGON_8787 when a domain is set on this service.
+      ERGON_PUBLIC_URL: "${ERGON_PUBLIC_URL:-${SERVICE_URL_ERGON_8787:-}}"
+      ERGON_ALLOWED_HOSTS: "${ERGON_ALLOWED_HOSTS:-${SERVICE_FQDN_ERGON_8787:-}}"
       # Default provider + model: OpenCode Go ($20/employee plan) with deepseek-v4.1-flash.
       # Leave ERGON_MODEL_API_KEY blank if employees enter their own personal seat key in Settings.
-      ERGON_MODEL_BASE_URL: "${ERGON_MODEL_BASE_URL:-https://opencode.ai/zen/go/v1}"
+      ERGON_MODEL_BASE_URL: "${ERGON_MODEL_BASE_URL:-https://opencode.ai/inference/go/openai/v1}"
       ERGON_MODEL_ID: "${ERGON_MODEL_ID:-deepseek-v4.1-flash}"
       ERGON_MODEL_API_KEY: "${ERGON_MODEL_API_KEY:-}"
       # Optional first-boot admin bootstrap (otherwise visit / to run initial setup in browser):
+      # Optional: choose the one-time code needed to create the first admin from your browser.
+      # If empty, Ergon prints a random one in the container log at first start.
+      ERGON_SETUP_CODE: "${ERGON_SETUP_CODE:-}"
       ERGON_ADMIN_USER: "${ERGON_ADMIN_USER:-}"
       ERGON_ADMIN_PASSWORD: "${ERGON_ADMIN_PASSWORD:-}"
+      # Keeps the encryption key for saved logins and API keys out of /data, so a leaked
+      # backup file cannot be opened. Set it once to a long random value and never lose it.
+      ERGON_SECRET_KEY: "${ERGON_SECRET_KEY:?set ERGON_SECRET_KEY to a long random value}"
+      # Nightly backup. Point it at S3-compatible storage (Backblaze B2, Wasabi, R2...) so a
+      # lost server does not take the backups with it. Leave the S3 values empty to keep
+      # local backups only.
+      ERGON_BACKUP_ENABLED: "${ERGON_BACKUP_ENABLED:-1}"
+      ERGON_BACKUP_INTERVAL_HOURS: "${ERGON_BACKUP_INTERVAL_HOURS:-24}"
+      ERGON_BACKUP_RETENTION_COUNT: "${ERGON_BACKUP_RETENTION_COUNT:-14}"
+      ERGON_BACKUP_OFFSITE_KIND: "${ERGON_BACKUP_OFFSITE_KIND:-}"
+      ERGON_BACKUP_S3_ENDPOINT: "${ERGON_BACKUP_S3_ENDPOINT:-}"
+      ERGON_BACKUP_S3_BUCKET: "${ERGON_BACKUP_S3_BUCKET:-}"
+      ERGON_BACKUP_S3_REGION: "${ERGON_BACKUP_S3_REGION:-}"
+      ERGON_BACKUP_S3_ACCESS_KEY: "${ERGON_BACKUP_S3_ACCESS_KEY:-}"
+      ERGON_BACKUP_S3_SECRET_KEY: "${ERGON_BACKUP_S3_SECRET_KEY:-}"
     volumes:
       - ergon_data:/data
     healthcheck:

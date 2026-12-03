@@ -1,56 +1,63 @@
-# Self-Hosting Ergon on Coolify
+# Self-hosting Ergon for a company on Coolify
 
-Run Ergon for your entire team on an office mini-PC or a \$5–\$10/month VPS with zero per-seat markup—your only variable cost is API credits (such as **OpenCode Go** at **\$20/employee** defaulting to **`deepseek-v4.1-flash`**, or your own Anthropic / OpenAI / local Ollama endpoint).
+One small server runs everything: Ergon (one program), its data folder, HTTPS and backups. Your only running costs are the server (about $20 to $40 a month for 4 to 8 GB) and the AI seats (OpenCode Go Teams, $20 per member per month, 2-member minimum).
 
-## Why Coolify + Ergon Fits
+## Before you start
 
-- **Zero external databases:** One ~12 MiB binary + a single `/data` volume holds encrypted credentials (`secrets.enc.json`), workspace sandboxes, routines, and receipts.
-- **Automatic HTTPS for `/phone` & OAuth2:** Coolify's Traefik proxy provisions Let's Encrypt TLS automatically, and `ERGON_TRUST_PROXY=1` + `ERGON_PUBLIC_URL` ensure `Secure` session cookies and `https://` Google Workspace / Microsoft 365 OAuth callback URLs work out of the box.
-- **Shared key OR per-employee seats:** Configure a single company API key in Coolify, or let each employee enter their own **\$20/mo OpenCode Go seat key** in **Settings → Model connection → Personal AI seat key** (encrypted per person in `secrets.enc.json`, never in plaintext).
+- A VPS with Coolify installed (4 GB RAM is enough for a team of 25), and a domain name pointed at it, for example `ergon.yourcompany.com`.
+- An OpenCode account with a **Go Teams** workspace. In the OpenCode console, open **Settings > Privacy** and set **Regions** to **Global**. DeepSeek models are blocked until you do.
+- Optional but recommended: a bucket on any S3-compatible storage (Backblaze B2, Wasabi, Cloudflare R2, AWS S3) for off-server backups.
 
----
+## Deploy
 
-## Option A — 2-Minute Deploy Using Prebuilt Image (Recommended)
+1. In Coolify choose **+ New Resource > Docker Compose** and paste [docker-compose.coolify.yml](../docker-compose.coolify.yml).
+2. Under the `ergon` service set the domain with the port, `https://ergon.yourcompany.com:8787`. The `:8787` tells the proxy which port the app listens on. Coolify then fills in `SERVICE_URL_ERGON_8787` and Ergon learns its public address on its own.
+3. Under **Environment Variables** set:
 
-1. In Coolify, click **+ New Resource → Docker Compose** and paste [docker-compose.coolify.yml](../docker-compose.coolify.yml).
-2. Under **Domains**, assign your hostname (e.g. `https://ergon.yourdomain.com`) mapped to port `8787`.
-3. Under **Environment Variables**, set:
-   - `ERGON_MODEL_BASE_URL=https://opencode.ai/zen/go/v1` (default)
-   - `ERGON_MODEL_ID=deepseek-v4.1-flash` (default)
-   - `ERGON_MODEL_API_KEY=<your-opencode-go-or-provider-key>` *(optional if each employee sets their own Personal AI seat key in Settings)*
-   - *(Optional initial admin)* `ERGON_ADMIN_USER=admin` and `ERGON_ADMIN_PASSWORD=<strong-password>`
-4. Click **Deploy**. Coolify waits for `ergon healthcheck` (`GET /api/health`) and switches traffic to HTTPS.
-5. Open your domain in a browser to complete initial admin setup (if not set via env vars) and add employees under **Settings → Users**.
+   | Variable | What to put |
+   |---|---|
+   | `ERGON_SECRET_KEY` | **Required.** A long random value (for example the output of `openssl rand -hex 32`). Save it in your password manager. It encrypts saved logins and personal AI keys, and is kept out of the data folder so a copied backup cannot be opened. Losing it means re-entering those secrets. |
+   | `ERGON_MODEL_API_KEY` | Optional company-wide fallback AI key. Leave empty if every employee uses their own seat key. |
+   | `ERGON_SETUP_CODE` | Optional. A code you choose (8+ characters) for creating the first admin. If empty, Ergon prints a random one in the log. |
+   | `ERGON_BACKUP_OFFSITE_KIND`, `ERGON_BACKUP_S3_ENDPOINT`, `ERGON_BACKUP_S3_BUCKET`, `ERGON_BACKUP_S3_REGION`, `ERGON_BACKUP_S3_ACCESS_KEY`, `ERGON_BACKUP_S3_SECRET_KEY` | Off-server backups. Set `ERGON_BACKUP_OFFSITE_KIND=s3` and the bucket details. |
 
-## Option B — Build Directly from Git in Coolify
+   The model defaults need no changes: `ERGON_MODEL_BASE_URL=https://opencode.ai/inference/go/openai/v1` and `ERGON_MODEL_ID=deepseek-v4.1-flash`.
+4. Click **Deploy**. Coolify waits for the health check and switches the domain to HTTPS.
+5. Open the domain. The first screen asks for a **setup code** and the admin account details. Use `ERGON_SETUP_CODE`, or read the code from the container log (`ergon: first-time setup code: ...`). Only whoever has the code can create the first admin.
+6. Add employees under **Settings > Users**.
 
-1. In Coolify, add a **Public/Private Repository** pointed at `https://github.com/cayleb-james2008/ergon`.
-2. Choose **Build Pack: Dockerfile** (`Dockerfile` at repo root compiles `--release --locked` with embedded assets).
-3. Set persistent storage volume mount `/data` and port `8787`, plus `ERGON_PUBLIC_URL=https://ergon.yourdomain.com`, `ERGON_TRUST_PROXY=1`, and your model environment variables.
+The container's port is not published to the internet. Only Coolify's proxy can reach it, which is what keeps logins on HTTPS.
 
----
+### If the image can't be pulled
 
-## Per-Employee OpenCode Go Seats (`$20/employee`)
+The image comes from `ghcr.io/cayleb-james2008/ergon:latest`. If Coolify reports "denied", the package is still private. In GitHub, open the package settings for `ergon` and change visibility to **Public**, or add GitHub registry credentials in Coolify.
 
-To isolate rate limits and track per-employee spend directly on their own plan:
+## Each employee's AI seat
 
-1. Keep `ERGON_MODEL_BASE_URL=https://opencode.ai/zen/go/v1` and `ERGON_MODEL_ID=deepseek-v4.1-flash` as the workspace default (you can leave `ERGON_MODEL_API_KEY` empty or provide a fallback key).
-2. Each employee opens **Settings → Model connection → Personal AI seat key**, clicks **OpenCode Go (DeepSeek v4.1 Flash)**, pastes their seat key, and clicks **Save personal key**.
-3. Keys are encrypted at rest inside `<person_data_dir>/secrets.enc.json` (`0600`) and fall back cleanly to the company default if cleared.
+Go Teams gives every member their own allowance. Each employee opens **Settings > Model connection > Personal AI seat key**, picks **OpenCode Go (DeepSeek v4.1 Flash)**, pastes their own key and saves. Keys are encrypted per person and fall back to the company key if cleared. Service accounts are not covered by Go Teams, so don't run shared automation on one shared key.
 
----
+## Backups and restore
 
-## Google Workspace & Microsoft 365 OAuth2 Behind Coolify
+- Ergon makes a full backup every 24 hours (`ERGON_BACKUP_INTERVAL_HOURS`) and keeps the last 14. Local copies live in the data volume, which is the same disk as the data, so **set the S3 values** or they won't survive a lost server.
+- Each backup is checked against a fingerprint list, so a damaged or tampered copy is refused on restore.
+- To restore on a new server: deploy as above with the **same `ERGON_SECRET_KEY`**, stop the app in Coolify, then run once on the server:
 
-Because Ergon uses `ERGON_PUBLIC_URL` (and `X-Forwarded-Proto: https` with `ERGON_TRUST_PROXY=1`):
+  ```
+  docker run --rm -v <volume-name>:/data ghcr.io/cayleb-james2008/ergon:latest \
+    restore /data/backups/<backup-file>.zip --data /data --force
+  ```
 
-1. Open **Connected apps → Setup sign-in** and copy the `Redirect URI` (`https://ergon.yourdomain.com/api/plugins/oauth/callback`).
-2. Register that exact HTTPS URL in Google Cloud Console or Microsoft Entra ID.
-3. Every employee can then click **Sign in with Google** or **Sign in with Microsoft** in one click from desktop or `/phone`.
+  Download the backup from your S3 bucket into the volume's `backups` folder first. Start the app again afterwards.
+- The scheduled backup builds the archive in memory and refuses data above 512 MiB. If your data grows past that, tell us before it happens.
 
----
+## Upgrades
 
-## Backups & Upgrades
+In Coolify click **Redeploy** to pull the newest image. Data stays in the `ergon_data` volume. Take a manual backup first under **Settings > Backups**.
 
-- **Persistent volume:** Everything lives under `/data`. Back up the Docker volume `ergon_data` or schedule built-in zip backups under **Settings → Backups & Recovery**.
-- **Upgrades:** Click **Redeploy / Pull latest image** in Coolify to pull the newest `ghcr.io/cayleb-james2008/ergon:latest` release (`linux/amd64` and `linux/arm64`).
+## Google Workspace and Microsoft 365 sign-in
+
+Open **Connected apps > Setup sign-in**, copy the redirect address (`https://ergon.yourcompany.com/api/plugins/oauth/callback`), and register that exact address in Google Cloud Console or Microsoft Entra. Then everyone can connect with one click.
+
+## Build from source instead
+
+In Coolify add the repository with **Build Pack: Dockerfile**, mount a volume at `/data`, expose port `8787`, and set the same environment variables.
