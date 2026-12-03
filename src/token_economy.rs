@@ -1,0 +1,791 @@
+//! Native token-economy engine for Ergon:
+//! 1. Deterministic, citation-safe tool-output compression ("never worse").
+//! 2. Per-run failure-loop and repeated-call intervention (`LoopGuard`).
+//! 3. Cross-run workspace micro-skills (confirmed >= 3 runs, dropped on contradiction)
+//!    and stale optional-tool folding when a person's suite grows large.
+//!
+//! All state persists per person in `<person_data_dir>/token_economy.json` (`0600`)
+//! with zero extra LLM calls and zero external process/crate dependencies.
+
+use crate::tools::{atomic_write_bytes_with_mode, truncate};
+use crate::tripwire;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+static ECONOMY_LOCK: Mutex<()> = Mutex::new(());
+
+pub const MAX_REDIRECTS_PER_RUN: usize = 2;
+pub const MIN_CONFIRMATIONS: usize = 3;
+pub const MAX_CONTRADICTIONS: usize = 2;
+pub const FOLD_MIN_RUNS: u64 = 5;
+pub const FOLD_RECENCY_RUNS: u64 = 5;
+pub const FOLD_OPTIONAL_TOOL_THRESHOLD: usize = 6;
+const MAX_CANDIDATE_FACTS: usize = 40;
+const MAX_ACTIVE_FACTS: usize = 6;
+const MAX_PROMPT_FACTS_CHARS: usize = 800;
+
+fn with_economy_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = ECONOMY_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    f()
+}
+
+pub fn state_path(person_data_dir: &Path) -> PathBuf {
+    person_data_dir.join("token_economy.json")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompressionResult {
+    pub text: String,
+    pub before_chars: usize,
+    pub after_chars: usize,
+    pub chars_saved: usize,
+    pub est_tokens_saved: usize,
+}
+
+fn collapse_blank_and_repeated_lines(raw: &str) -> String {
+    let mut cleaned_lines: Vec<String> = Vec::new();
+    let mut blank_run = 0usize;
+    for line in raw.lines() {
+        let trimmed_end = line.trim_end();
+        if trimmed_end.is_empty() {
+            blank_run += 1;
+            if blank_run <= 1 {
+                cleaned_lines.push(String::new());
+            }
+        } else {
+            blank_run = 0;
+            cleaned_lines.push(trimmed_end.to_string());
+        }
+    }
+
+    let mut out: Vec<String> = Vec::with_capacity(cleaned_lines.len());
+    let mut i = 0usize;
+    while i < cleaned_lines.len() {
+        let cur = &cleaned_lines[i];
+        let mut run = 1usize;
+        while i + run < cleaned_lines.len() && cleaned_lines[i + run] == *cur {
+            run += 1;
+        }
+        out.push(cur.clone());
+        if run >= 3 && !cur.is_empty() {
+            out.push(format!("…[repeated {}×]", run - 1));
+        } else {
+            for _ in 1..run {
+                out.push(cur.clone());
+            }
+        }
+        i += run;
+    }
+    out.join("\n")
+}
+
+fn head_tail_compress(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let total = chars.len();
+    if total <= max_chars {
+        return s.to_string();
+    }
+    if max_chars < 120 {
+        return chars.into_iter().take(max_chars).collect();
+    }
+    // Two-pass marker sizing so total characters strictly respect `max_chars`.
+    let rough_marker = format!("\n…[compressed: omitted {total} of {total} chars]\n");
+    let marker_budget = rough_marker.chars().count() + 8;
+    let avail = max_chars.saturating_sub(marker_budget);
+    let head_len = (avail * 3) / 4;
+    let tail_len = avail.saturating_sub(head_len);
+    let omitted = total.saturating_sub(head_len + tail_len);
+    let marker = format!("\n…[compressed: omitted {omitted} of {total} chars]\n");
+
+    let mut out: String = chars[..head_len].iter().collect();
+    out.push_str(&marker);
+    if tail_len > 0 {
+        let tail_start = total.saturating_sub(tail_len);
+        out.extend(chars[tail_start..].iter());
+    }
+    out
+}
+
+/// Deterministic, citation-safe tool-output compressor.
+///
+/// Hard invariant: `read_file` and `search_vault` are NEVER reformatted,
+/// deduped, or middle-elided so `[file:L##]` line numbers and `offset`
+/// windows remain exact. All other outputs satisfy the "never worse"
+/// invariant (`after_chars <= before_chars`).
+pub fn compress_tool_output(tool: &str, raw: &str, max_chars: usize) -> CompressionResult {
+    let before_chars = raw.chars().count();
+    if matches!(tool, "read_file" | "search_vault") {
+        let text = truncate(raw, max_chars);
+        let after_chars = text.chars().count();
+        return CompressionResult {
+            text,
+            before_chars,
+            after_chars,
+            chars_saved: 0,
+            est_tokens_saved: 0,
+        };
+    }
+
+    if max_chars == 0 {
+        return CompressionResult {
+            text: String::new(),
+            before_chars,
+            after_chars: 0,
+            chars_saved: before_chars,
+            est_tokens_saved: before_chars / 4,
+        };
+    }
+
+    let mut best = collapse_blank_and_repeated_lines(raw);
+    if best.chars().count() > before_chars {
+        best = raw.to_string();
+    }
+
+    let trimmed = raw.trim_start();
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        if let Ok(v) = serde_json::from_str::<Value>(raw) {
+            if let Ok(compact) = serde_json::to_string(&v) {
+                if compact.chars().count() < best.chars().count() {
+                    best = compact;
+                }
+            }
+        }
+    }
+
+    if best.chars().count() > max_chars {
+        best = head_tail_compress(&best, max_chars);
+    }
+
+    if best.chars().count() >= before_chars {
+        let text = if before_chars <= max_chars {
+            raw.to_string()
+        } else {
+            head_tail_compress(raw, max_chars)
+        };
+        let after_chars = text.chars().count();
+        let chars_saved = before_chars.saturating_sub(after_chars);
+        return CompressionResult {
+            text,
+            before_chars,
+            after_chars,
+            chars_saved,
+            est_tokens_saved: chars_saved / 4,
+        };
+    }
+
+    let after_chars = best.chars().count();
+    let chars_saved = before_chars.saturating_sub(after_chars);
+    CompressionResult {
+        text: best,
+        before_chars,
+        after_chars,
+        chars_saved,
+        est_tokens_saved: chars_saved / 4,
+    }
+}
+
+fn normalize_error_signature(raw: &str) -> String {
+    let first = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("error");
+    let mut out = String::with_capacity(80);
+    let mut last_digit = false;
+    for ch in first.chars() {
+        if out.chars().count() >= 80 {
+            break;
+        }
+        if ch.is_ascii_digit() {
+            if !last_digit {
+                out.push('#');
+                last_digit = true;
+            }
+        } else {
+            last_digit = false;
+            out.push(ch.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/// Per-run detector for repeated failures or identical repeated tool calls.
+#[derive(Default, Debug)]
+pub struct LoopGuard {
+    error_counts: HashMap<String, usize>,
+    call_counts: HashMap<String, usize>,
+    nudged_keys: HashSet<String>,
+    total_redirects: usize,
+}
+
+impl LoopGuard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn observe(
+        &mut self,
+        tool: &str,
+        args: &Value,
+        ok: bool,
+        result_text: &str,
+    ) -> Option<String> {
+        if self.total_redirects >= MAX_REDIRECTS_PER_RUN {
+            return None;
+        }
+
+        if ok {
+            let args_hash = tripwire::sha256_hex(args.to_string().as_bytes());
+            let call_key = format!("call:{tool}:{args_hash}");
+            let call_n = {
+                let entry = self.call_counts.entry(call_key.clone()).or_insert(0);
+                *entry += 1;
+                *entry
+            };
+            if call_n >= 3 && !self.nudged_keys.contains(&call_key) {
+                self.nudged_keys.insert(call_key);
+                self.total_redirects += 1;
+                return Some(format!(
+                    "Note: you already called `{tool}` with these exact arguments {call_n} times. Use the earlier result or choose a different tool/approach instead of repeating it."
+                ));
+            }
+        } else {
+            let err_sig = normalize_error_signature(result_text);
+            let err_key = format!("err:{tool}:{err_sig}");
+            let err_n = {
+                let entry = self.error_counts.entry(err_key.clone()).or_insert(0);
+                *entry += 1;
+                *entry
+            };
+            if err_n >= 2 && !self.nudged_keys.contains(&err_key) {
+                self.nudged_keys.insert(err_key);
+                self.total_redirects += 1;
+                return Some(format!(
+                    "Note: `{tool}` failed {err_n} times with a similar error. Step back, verify the inputs/paths, or use a different tool instead of retrying the same failing call."
+                ));
+            }
+        }
+
+        None
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MicroSkill {
+    pub key: String,
+    pub failed_tool: String,
+    pub recovery_tool: String,
+    pub fact: String,
+    pub confirmations: usize,
+    pub contradictions: usize,
+    pub active: bool,
+    pub last_seen_run: u64,
+}
+
+impl MicroSkill {
+    fn to_json(&self) -> Value {
+        json!({
+            "key": self.key,
+            "failed_tool": self.failed_tool,
+            "recovery_tool": self.recovery_tool,
+            "fact": self.fact,
+            "confirmations": self.confirmations,
+            "contradictions": self.contradictions,
+            "active": self.active,
+            "last_seen_run": self.last_seen_run,
+        })
+    }
+
+    fn from_json(v: &Value) -> Option<Self> {
+        Some(Self {
+            key: v["key"].as_str()?.to_string(),
+            failed_tool: v["failed_tool"].as_str()?.to_string(),
+            recovery_tool: v["recovery_tool"].as_str()?.to_string(),
+            fact: v["fact"].as_str()?.to_string(),
+            confirmations: v["confirmations"].as_u64().unwrap_or(0) as usize,
+            contradictions: v["contradictions"].as_u64().unwrap_or(0) as usize,
+            active: v["active"].as_bool().unwrap_or(false),
+            last_seen_run: v["last_seen_run"].as_u64().unwrap_or(0),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TokenEconomyState {
+    pub total_runs: u64,
+    pub total_chars_saved: u64,
+    pub total_est_tokens_saved: u64,
+    pub total_loop_redirects: u64,
+    pub tool_last_used_run: BTreeMap<String, u64>,
+    pub micro_skills: Vec<MicroSkill>,
+}
+
+impl TokenEconomyState {
+    fn to_json(&self) -> Value {
+        json!({
+            "total_runs": self.total_runs,
+            "total_chars_saved": self.total_chars_saved,
+            "total_est_tokens_saved": self.total_est_tokens_saved,
+            "total_loop_redirects": self.total_loop_redirects,
+            "tool_last_used_run": self.tool_last_used_run,
+            "micro_skills": self.micro_skills.iter().map(MicroSkill::to_json).collect::<Vec<_>>(),
+        })
+    }
+
+    fn from_json(v: &Value) -> Self {
+        let mut tool_last_used_run = BTreeMap::new();
+        if let Some(obj) = v["tool_last_used_run"].as_object() {
+            for (k, val) in obj {
+                if let Some(n) = val.as_u64() {
+                    tool_last_used_run.insert(k.clone(), n);
+                }
+            }
+        }
+        let micro_skills = v["micro_skills"]
+            .as_array()
+            .map(|arr| arr.iter().filter_map(MicroSkill::from_json).collect())
+            .unwrap_or_default();
+        Self {
+            total_runs: v["total_runs"].as_u64().unwrap_or(0),
+            total_chars_saved: v["total_chars_saved"].as_u64().unwrap_or(0),
+            total_est_tokens_saved: v["total_est_tokens_saved"].as_u64().unwrap_or(0),
+            total_loop_redirects: v["total_loop_redirects"].as_u64().unwrap_or(0),
+            tool_last_used_run,
+            micro_skills,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RunTrace {
+    pub tools_called: Vec<String>,
+    pending_failures: Vec<(String, String)>,
+    pub recoveries: Vec<(String, String, String)>,
+    pub failed_tools: HashSet<String>,
+    pub chars_saved: usize,
+    pub est_tokens_saved: usize,
+    pub loop_redirects: usize,
+}
+
+impl RunTrace {
+    pub fn observe_step(&mut self, tool: &str, ok: bool, result_text: &str) {
+        if !self.tools_called.iter().any(|t| t == tool) {
+            self.tools_called.push(tool.to_string());
+        }
+        if ok {
+            for (failed_tool, err_sig) in self.pending_failures.drain(..) {
+                if failed_tool != tool && self.recoveries.len() < 10 {
+                    self.recoveries
+                        .push((failed_tool, err_sig, tool.to_string()));
+                }
+            }
+        } else {
+            self.failed_tools.insert(tool.to_string());
+            if self.pending_failures.len() < 10 {
+                self.pending_failures
+                    .push((tool.to_string(), normalize_error_signature(result_text)));
+            }
+        }
+    }
+}
+
+fn contains_sensitive_or_host_path(raw: &str) -> bool {
+    let low = raw.to_ascii_lowercase();
+    let blocked = [
+        "/home/",
+        "/users/",
+        "c:\\",
+        "d:\\",
+        "sk-",
+        "bearer ",
+        ".env",
+        "password",
+        "api_key",
+        "secret",
+        "token=",
+    ];
+    blocked.iter().any(|p| low.contains(p))
+}
+
+fn load_state_unlocked(person_data_dir: &Path) -> TokenEconomyState {
+    let p = state_path(person_data_dir);
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .map(|v| TokenEconomyState::from_json(&v))
+        .unwrap_or_default()
+}
+
+fn save_state_unlocked(person_data_dir: &Path, st: &TokenEconomyState) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(&st.to_json())
+        .map_err(|e| format!("serialize token_economy failed: {e}"))?;
+    atomic_write_bytes_with_mode(&state_path(person_data_dir), &bytes, Some(0o600))
+        .map_err(|e| format!("write token_economy failed: {e}"))
+}
+
+pub fn load_state(person_data_dir: &Path) -> TokenEconomyState {
+    with_economy_lock(|| load_state_unlocked(person_data_dir))
+}
+
+pub fn record_run_trace(person_data_dir: &Path, trace: &RunTrace) {
+    with_economy_lock(|| {
+        let mut st = load_state_unlocked(person_data_dir);
+        st.total_runs = st.total_runs.saturating_add(1);
+        let run_idx = st.total_runs;
+        st.total_chars_saved = st.total_chars_saved.saturating_add(trace.chars_saved as u64);
+        st.total_est_tokens_saved = st
+            .total_est_tokens_saved
+            .saturating_add(trace.est_tokens_saved as u64);
+        st.total_loop_redirects = st
+            .total_loop_redirects
+            .saturating_add(trace.loop_redirects as u64);
+
+        for t in &trace.tools_called {
+            st.tool_last_used_run.insert(t.clone(), run_idx);
+        }
+
+        // Contradiction check on existing active micro-skills.
+        for ms in &mut st.micro_skills {
+            if ms.active && trace.failed_tools.contains(&ms.recovery_tool) {
+                ms.contradictions = ms.contradictions.saturating_add(1);
+                if ms.contradictions >= MAX_CONTRADICTIONS {
+                    ms.active = false;
+                }
+            }
+        }
+        st.micro_skills
+            .retain(|ms| ms.contradictions < MAX_CONTRADICTIONS);
+
+        // Reinforce or record candidate recovery micro-skills.
+        let mut seen_this_run: HashSet<String> = HashSet::new();
+        for (failed_tool, err_sig, recovery_tool) in &trace.recoveries {
+            let fact_raw = format!(
+                "When `{failed_tool}` fails ({err_sig}), `{recovery_tool}` succeeded in past runs."
+            );
+            let fact = tripwire::redact(&fact_raw);
+            if contains_sensitive_or_host_path(&fact) {
+                continue;
+            }
+            let key = tripwire::sha256_hex(
+                format!("{failed_tool}|{err_sig}|{recovery_tool}").as_bytes(),
+            );
+            if !seen_this_run.insert(key.clone()) {
+                continue;
+            }
+            if let Some(existing) = st.micro_skills.iter_mut().find(|m| m.key == key) {
+                if existing.last_seen_run < run_idx {
+                    existing.confirmations = existing.confirmations.saturating_add(1);
+                    existing.last_seen_run = run_idx;
+                    if existing.confirmations >= MIN_CONFIRMATIONS {
+                        existing.active = true;
+                    }
+                }
+            } else {
+                st.micro_skills.push(MicroSkill {
+                    key,
+                    failed_tool: failed_tool.clone(),
+                    recovery_tool: recovery_tool.clone(),
+                    fact,
+                    confirmations: 1,
+                    contradictions: 0,
+                    active: false,
+                    last_seen_run: run_idx,
+                });
+            }
+        }
+
+        if st.micro_skills.len() > MAX_CANDIDATE_FACTS {
+            st.micro_skills.sort_by(|a, b| {
+                b.active
+                    .cmp(&a.active)
+                    .then_with(|| b.confirmations.cmp(&a.confirmations))
+                    .then_with(|| b.last_seen_run.cmp(&a.last_seen_run))
+            });
+            st.micro_skills.truncate(MAX_CANDIDATE_FACTS);
+        }
+
+        let _ = save_state_unlocked(person_data_dir, &st);
+    });
+}
+
+pub fn render_micro_skills_for_prompt(person_data_dir: &Path) -> String {
+    let st = load_state(person_data_dir);
+    let mut lines: Vec<String> = Vec::new();
+    let mut used_chars = 0usize;
+    for ms in st.micro_skills.iter().filter(|m| m.active) {
+        if lines.len() >= MAX_ACTIVE_FACTS {
+            break;
+        }
+        let line = format!("         - {}", ms.fact);
+        if used_chars + line.len() + 1 > MAX_PROMPT_FACTS_CHARS {
+            break;
+        }
+        used_chars += line.len() + 1;
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\n         LEARNED WORKSPACE FACTS (confirmed across past runs):\n{}",
+            lines.join("\n")
+        )
+    }
+}
+
+/// Fold stale optional suite/MCP parameter schemas into a compact id list once a
+/// person has >= 5 runs and > 6 optional tools, while keeping recently-used and
+/// task-relevant tools expanded in full.
+pub fn should_fold_optional_tool(
+    state: &TokenEconomyState,
+    tool_id: &str,
+    tool_desc: &str,
+    task: Option<&str>,
+) -> bool {
+    if state.total_runs < FOLD_MIN_RUNS {
+        return false;
+    }
+    if let Some(last_used) = state.tool_last_used_run.get(tool_id) {
+        if state.total_runs.saturating_sub(*last_used) < FOLD_RECENCY_RUNS {
+            return false;
+        }
+    }
+    if let Some(task_text) = task {
+        let id_low = tool_id.to_ascii_lowercase();
+        let desc_low = tool_desc.to_ascii_lowercase();
+        for tok in task_text
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+            .filter(|t| t.len() >= 4)
+        {
+            let tok_low = tok.to_ascii_lowercase();
+            if id_low.contains(&tok_low) || desc_low.contains(&tok_low) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+pub fn summary_json(person_data_dir: &Path) -> Value {
+    let st = load_state(person_data_dir);
+    let active_facts: Vec<Value> = st
+        .micro_skills
+        .iter()
+        .filter(|m| m.active)
+        .map(MicroSkill::to_json)
+        .collect();
+    json!({
+        "total_runs": st.total_runs,
+        "total_chars_saved": st.total_chars_saved,
+        "total_est_tokens_saved": st.total_est_tokens_saved,
+        "total_loop_redirects": st.total_loop_redirects,
+        "active_micro_skills": active_facts,
+        "tracked_tools": st.tool_last_used_run.len(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("ergon-test-token-economy-{label}-{nanos}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn read_file_and_search_vault_are_never_mutated() {
+        let sample = "line 1\nline 1\nline 1\nline 1\n\n\n\n{\"a\":   1}\n";
+        for tool in ["read_file", "search_vault"] {
+            let res = compress_tool_output(tool, sample, 1000);
+            assert_eq!(res.text, sample);
+            assert_eq!(res.chars_saved, 0);
+            assert_eq!(res.est_tokens_saved, 0);
+        }
+    }
+
+    #[test]
+    fn compress_compacts_json_dedups_lines_and_preserves_head_tail() {
+        let pretty = "{\n  \"alpha\": 1,\n  \"beta\": [\n    1,\n    2,\n    3\n  ]\n}";
+        let res = compress_tool_output("fetch_url", pretty, 1000);
+        assert_eq!(res.text, "{\"alpha\":1,\"beta\":[1,2,3]}");
+        assert!(res.chars_saved > 0);
+        assert!(res.after_chars <= res.before_chars);
+
+        let line = "status: waiting for upstream batch response";
+        let repeated = format!("hdr\n{line}\n{line}\n{line}\n{line}\n{line}\n\n\n\ntail");
+        let rep_res = compress_tool_output("list_dir", &repeated, 1000);
+        assert!(rep_res.text.contains("…[repeated 4×]"));
+        assert!(rep_res.after_chars < rep_res.before_chars);
+
+        let long = format!("START_MARKER {} END_MARKER", "x".repeat(900));
+        let clipped = compress_tool_output("fetch_url", &long, 260);
+        assert!(clipped.after_chars <= 260);
+        assert!(clipped.text.contains("START_MARKER"));
+        assert!(clipped.text.contains("END_MARKER"));
+        assert!(clipped.text.contains("…[compressed: omitted"));
+
+        // Never-worse invariant on tiny inputs
+        let tiny = "ok";
+        let tiny_res = compress_tool_output("list_dir", tiny, 500);
+        assert_eq!(tiny_res.text, tiny);
+        assert_eq!(tiny_res.chars_saved, 0);
+    }
+
+    #[test]
+    fn loop_guard_redirects_on_repeated_errors_and_calls_with_cap() {
+        let mut g = LoopGuard::new();
+        let args = json!({"path": "missing.txt"});
+        assert!(g.observe("list_dir", &args, false, "not found: 12").is_none());
+        let r1 = g.observe("list_dir", &args, false, "not found: 99");
+        assert!(r1.is_some());
+        // Already nudged for same error signature
+        assert!(g.observe("list_dir", &args, false, "not found: 42").is_none());
+
+        let args2 = json!({"url": "https://example.com"});
+        assert!(g.observe("fetch_url", &args2, true, "ok").is_none());
+        assert!(g.observe("fetch_url", &args2, true, "ok").is_none());
+        let r2 = g.observe("fetch_url", &args2, true, "ok");
+        assert!(r2.is_some());
+
+        // Cap at MAX_REDIRECTS_PER_RUN (= 2)
+        let args3 = json!({"q": "x"});
+        assert!(g.observe("search_files", &args3, false, "boom").is_none());
+        assert!(g.observe("search_files", &args3, false, "boom").is_none());
+    }
+
+    #[test]
+    fn micro_skills_require_three_runs_reject_secrets_and_drop_on_contradiction() {
+        let dir = temp_dir("micro");
+
+        // Secret/host-path recovery must never be recorded
+        let mut bad = RunTrace::default();
+        bad.observe_step("/home/user/keys.txt", false, "err");
+        bad.observe_step("read_file", true, "ok");
+        record_run_trace(&dir, &bad);
+        assert!(load_state(&dir).micro_skills.is_empty());
+
+        for run in 1..=2 {
+            let mut t = RunTrace::default();
+            t.observe_step("fetch_url", false, "http 403 blocked");
+            t.observe_step("search_vault", true, "found locally");
+            record_run_trace(&dir, &t);
+            assert!(
+                render_micro_skills_for_prompt(&dir).is_empty(),
+                "must not activate before 3 runs (run {run})"
+            );
+        }
+
+        let mut t3 = RunTrace::default();
+        t3.observe_step("fetch_url", false, "http 403 blocked");
+        t3.observe_step("search_vault", true, "found locally");
+        t3.chars_saved = 120;
+        t3.est_tokens_saved = 30;
+        t3.loop_redirects = 1;
+        record_run_trace(&dir, &t3);
+
+        let block = render_micro_skills_for_prompt(&dir);
+        assert!(block.contains("LEARNED WORKSPACE FACTS"));
+        assert!(block.contains("search_vault"));
+        let summary = summary_json(&dir);
+        assert_eq!(summary["total_chars_saved"], 120);
+        assert_eq!(summary["total_est_tokens_saved"], 30);
+        assert_eq!(summary["total_loop_redirects"], 1);
+
+        // Two contradictions drop the active micro-skill
+        for _ in 0..2 {
+            let mut c = RunTrace::default();
+            c.observe_step("search_vault", false, "index missing");
+            record_run_trace(&dir, &c);
+        }
+        assert!(render_micro_skills_for_prompt(&dir).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn optional_tool_folding_respects_recency_and_task_relevance() {
+        let mut st = TokenEconomyState {
+            total_runs: 3,
+            ..Default::default()
+        };
+        assert!(!should_fold_optional_tool(&st, "slack-send", "Post to Slack", Some("help")));
+
+        st.total_runs = 10;
+        st.tool_last_used_run.insert("recent-tool".to_string(), 8);
+        st.tool_last_used_run.insert("stale-tool".to_string(), 2);
+
+        assert!(!should_fold_optional_tool(&st, "recent-tool", "Recent helper", None));
+        assert!(should_fold_optional_tool(&st, "stale-tool", "Send Jira tickets", Some("Summarize invoice PDF")));
+        assert!(!should_fold_optional_tool(&st, "stale-tool", "Send Jira tickets", Some("Create a jira ticket")));
+    }
+
+    #[test]
+    fn system_prompt_integrates_micro_skills_and_folds_stale_optional_tools() {
+        let root = temp_dir("prompt");
+        let data_dir = root.join("people/alice");
+        let workspace_dir = data_dir.join("workspace");
+        std::fs::create_dir_all(&workspace_dir).unwrap();
+        let cfg = crate::Config {
+            data_dir: data_dir.clone(),
+            workspace_dir,
+            memory_path: data_dir.join("memory.md"),
+            model_base_url: "http://127.0.0.1:19999".to_string(),
+            model_id: "test-model".to_string(),
+            api_key: None,
+        };
+
+        for _ in 0..5 {
+            let mut tr = RunTrace::default();
+            tr.observe_step("fetch_url", false, "http 403 blocked");
+            tr.observe_step("search_vault", true, "matched local invoice");
+            tr.observe_step("tool-1", true, "ok");
+            record_run_trace(&data_dir, &tr);
+        }
+
+        let suite_items: Vec<crate::library::LibraryItem> = (1..=8)
+            .map(|i| crate::library::LibraryItem {
+                id: format!("tool-{i}"),
+                kind: "tool".to_string(),
+                name: format!("Tool {i}"),
+                description: if i == 7 {
+                    "Sync billing ledger".to_string()
+                } else {
+                    format!("Helper description {i}")
+                },
+                author: "alice".to_string(),
+                version: 1,
+                builtin: false,
+                params: vec!["input_arg".to_string()],
+                source: String::new(),
+                instructions: String::new(),
+                template: String::new(),
+                fields: vec![],
+                tests: vec![],
+                test_report: None,
+            })
+            .collect();
+
+        let prompt = crate::system_prompt_for(
+            &cfg,
+            None,
+            &suite_items,
+            Some("Check billing ledger totals"),
+        );
+        assert!(prompt.contains("LEARNED WORKSPACE FACTS"));
+        assert!(prompt.contains("tool-1 {\"input_arg\": \"...\"}"));
+        assert!(prompt.contains("tool-7 {\"input_arg\": \"...\"}"));
+        assert!(prompt.contains("OTHER INSTALLED TOOLS (call by id):"));
+        assert!(prompt.contains("tool-8"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

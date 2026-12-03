@@ -920,6 +920,9 @@ pub(super) fn try_route_system(
         ("GET", "/api/plugins") => {
             respond_json(stream, 200, &crate::plugins::list_plugins_json(&runtime.cfg.data_dir))
         }
+        ("GET", "/api/token-economy") => {
+            respond_json(stream, 200, &crate::token_economy::summary_json(&runtime.cfg.data_dir))
+        }
         ("GET", "/api/plugins/recommendations") => {
             respond_json(stream, 200, &crate::plugins::recommendations_json(&runtime.cfg.data_dir, false))
         }

@@ -51,6 +51,7 @@ pub mod skills;
 pub mod sse;
 pub mod tables;
 pub mod tls;
+pub mod token_economy;
 pub mod tool_builder;
 pub mod tools;
 pub mod tripwire;
@@ -1523,13 +1524,14 @@ pub fn active_engagement_prompt_block(
 }
 
 pub fn system_prompt(cfg: &Config, suite_items: &[library::LibraryItem]) -> String {
-    system_prompt_for(cfg, None, suite_items)
+    system_prompt_for(cfg, None, suite_items, None)
 }
 
 fn system_prompt_for(
     cfg: &Config,
     ctx: Option<&ToolCtx>,
     suite_items: &[library::LibraryItem],
+    task: Option<&str>,
 ) -> String {
     let root_dir = ctx
         .map(|c| c.root_data_dir.clone())
@@ -1579,19 +1581,47 @@ fn system_prompt_for(
         .iter()
         .filter(|i| i.kind == "skill" && !i.builtin)
         .collect();
-    format_suite_items(
-        &mut suite_block,
-        "\n         LIBRARY SKILLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
-        &skills,
-    );
     let suite_tools: Vec<&library::LibraryItem> = suite_items
         .iter()
         .filter(|i| i.kind == "tool" && !i.builtin)
         .collect();
+    let mcp_tools = mcp::load_enabled_mcp_tools(&cfg.data_dir);
+    let total_optional = skills.len() + suite_tools.len() + mcp_tools.len();
+    let economy_state = if total_optional > token_economy::FOLD_OPTIONAL_TOOL_THRESHOLD {
+        Some(token_economy::load_state(&cfg.data_dir))
+    } else {
+        None
+    };
+    let mut folded_ids: Vec<String> = Vec::new();
+    let mut kept_skills: Vec<&library::LibraryItem> = Vec::new();
+    for s in skills {
+        if economy_state.as_ref().is_some_and(|st| {
+            token_economy::should_fold_optional_tool(st, &s.id, &s.description, task)
+        }) {
+            folded_ids.push(s.id.clone());
+        } else {
+            kept_skills.push(s);
+        }
+    }
+    format_suite_items(
+        &mut suite_block,
+        "\n         LIBRARY SKILLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
+        &kept_skills,
+    );
+    let mut kept_tools: Vec<&library::LibraryItem> = Vec::new();
+    for t in suite_tools {
+        if economy_state.as_ref().is_some_and(|st| {
+            token_economy::should_fold_optional_tool(st, &t.id, &t.description, task)
+        }) {
+            folded_ids.push(t.id.clone());
+        } else {
+            kept_tools.push(t);
+        }
+    }
     format_suite_items(
         &mut suite_block,
         "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
-        &suite_tools,
+        &kept_tools,
     );
     let caller_role = auth::resolve_person_role(&root_dir, &person_id);
     let allowed_clients =
@@ -1605,6 +1635,7 @@ fn system_prompt_for(
             "\n\n         COMPANY-WIDE SHARED MEMORY (authorized for your role — separate from private memory.md):\n{company_mem}"
         )
     };
+    let micro_skills_block = token_economy::render_micro_skills_for_prompt(&cfg.data_dir);
     let subagents: Vec<&library::LibraryItem> = suite_items
         .iter()
         .filter(|i| i.kind == "subagent")
@@ -1615,10 +1646,19 @@ fn system_prompt_for(
             suite_block.push_str(&format!("         - {} — {}\n", s.id, s.description));
         }
     }
-    let mcp_tools = mcp::load_enabled_mcp_tools(&cfg.data_dir);
-    if !mcp_tools.is_empty() {
+    let mut kept_mcp = Vec::new();
+    for (full_name, desc, param_keys) in mcp_tools {
+        if economy_state.as_ref().is_some_and(|st| {
+            token_economy::should_fold_optional_tool(st, &full_name, &desc, task)
+        }) {
+            folded_ids.push(full_name);
+        } else {
+            kept_mcp.push((full_name, desc, param_keys));
+        }
+    }
+    if !kept_mcp.is_empty() {
         suite_block.push_str("\n         MCP TOOLS (call like any tool, by full mcp.<server_id>.<tool_name> id):\n");
-        for (full_name, desc, param_keys) in mcp_tools {
+        for (full_name, desc, param_keys) in kept_mcp {
             let params = param_keys
                 .iter()
                 .map(|p| format!("\"{p}\": \"...\""))
@@ -1628,6 +1668,12 @@ fn system_prompt_for(
                 "         - {full_name} {{{params}}}: {desc}\n"
             ));
         }
+    }
+    if !folded_ids.is_empty() {
+        suite_block.push_str(&format!(
+            "\n         OTHER INSTALLED TOOLS (call by id): {}\n",
+            folded_ids.join(", ")
+        ));
     }
     let plugins_summary = plugins::prompt_summary(&cfg.data_dir);
     if !plugins_summary.is_empty() {
@@ -1681,10 +1727,11 @@ fn system_prompt_for(
          - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.{suite_block}\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. Finish with done only when the task is actually complete.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
-         WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{memory}{company_memory_block}",
+         WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{memory}{company_memory_block}{micro_skills_block}",
         security_block = security_block(),
         engagement_block = engagement_block,
-        company_memory_block = company_memory_block
+        company_memory_block = company_memory_block,
+        micro_skills_block = micro_skills_block
     )
 }
 
@@ -2425,6 +2472,7 @@ fn run_loop(
     live: Option<LiveStreamCtx<'_>>,
     pricing: &std::collections::BTreeMap<String, records::ModelPrice>,
     run_usage: &mut records::RunUsage,
+    run_trace: &mut token_economy::RunTrace,
     budget_gate: Option<&BudgetGateCfg>,
     prior_steps: &[String],
     persist_root: Option<&Path>,
@@ -2453,6 +2501,7 @@ fn run_loop(
     // MAX_COMPACTED_STEPS = 48 when compacted multi-step execution is enabled).
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
+    let mut loop_guard = token_economy::LoopGuard::new();
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -2620,6 +2669,7 @@ fn run_loop(
                     live,
                     pricing,
                     run_usage,
+                    run_trace,
                     budget_gate,
                 );
                 delegated_budget_gate = bg_id;
@@ -2865,11 +2915,39 @@ fn run_loop(
         }
         messages.push(json!({"role": "assistant", "content": reply.to_string()}));
         let tool_cap = 6000usize.min((context_budget_chars / 2).max(400));
-        let spotlighted = if tool == "search_vault" && result_text.starts_with("Tool result for ") {
-            truncate(&result_text, tool_cap)
+        run_trace.observe_step(&tool, ok, &result_text);
+        let comp = token_economy::compress_tool_output(&tool, &result_text, tool_cap);
+        run_trace.chars_saved = run_trace.chars_saved.saturating_add(comp.chars_saved);
+        run_trace.est_tokens_saved = run_trace
+            .est_tokens_saved
+            .saturating_add(comp.est_tokens_saved);
+        let loop_nudge = loop_guard.observe(&tool, &args, ok, &result_text);
+        if let Some(ref nudge) = loop_nudge {
+            run_trace.loop_redirects = run_trace.loop_redirects.saturating_add(1);
+            if let Some(lctx) = live {
+                lctx.events.publish(
+                    "loop_guard_redirect",
+                    lctx.person_id,
+                    lctx.run_id,
+                    thread_id,
+                    json!({
+                        "step_index": local_steps,
+                        "tool": tool,
+                        "note": truncate(nudge, 240),
+                        "ts_ms": records::now_millis(),
+                    }),
+                );
+            }
+        }
+        let mut spotlighted = if tool == "search_vault" && comp.text.starts_with("Tool result for ") {
+            comp.text
         } else {
-            tripwire::spotlight(&tool, &truncate(&result_text, tool_cap))
+            tripwire::spotlight(&tool, &comp.text)
         };
+        if let Some(nudge) = loop_nudge {
+            spotlighted.push_str("\n\n");
+            spotlighted.push_str(&nudge);
+        }
         messages.push(json!({
             "role": "user",
             "content": spotlighted,
@@ -2923,6 +3001,7 @@ fn run_delegation(
     live: Option<LiveStreamCtx<'_>>,
     pricing: &std::collections::BTreeMap<String, records::ModelPrice>,
     run_usage: &mut records::RunUsage,
+    run_trace: &mut token_economy::RunTrace,
     budget_gate: Option<&BudgetGateCfg>,
 ) -> (String, bool, Option<String>) {
     let sub_id = args["subagent"].as_str().unwrap_or("");
@@ -2975,6 +3054,7 @@ fn run_delegation(
         live,
         pricing,
         run_usage,
+        run_trace,
         budget_gate,
         &[],
         None,
@@ -3435,7 +3515,7 @@ fn run_agent_inner(
         .filter(|i| matches!(i.kind.as_str(), "skill" | "tool") && !i.builtin)
         .map(|i| i.id.clone())
         .collect();
-    let mut system = system_prompt_for(cfg, Some(ctx), &suite_items);
+    let mut system = system_prompt_for(cfg, Some(ctx), &suite_items, Some(task));
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {
         system.push_str("\n\n         ");
         system.push_str(&guidance);
@@ -3499,6 +3579,7 @@ fn run_agent_inner(
         model_id: cfg.model_id.clone(),
         ..records::RunUsage::default()
     };
+    let mut run_trace = token_economy::RunTrace::default();
 
     let record_ledger = |usage: &records::RunUsage, finished: bool, answered: bool| {
         if usage.calls == 0 && !finished {
@@ -3597,6 +3678,7 @@ fn run_agent_inner(
         live_ctx,
         &pricing,
         &mut run_usage,
+        &mut run_trace,
         budget_gate_cfg.as_ref(),
         &prior_steps,
         persist_root,
@@ -3604,6 +3686,7 @@ fn run_agent_inner(
     ) {
         Ok(v) => v,
         Err(e) => {
+            token_economy::record_run_trace(&cfg.data_dir, &run_trace);
             // A run that stopped early still did visible things
             // (files written before the cap). Record it as
             // unfinished work — Today shows it; the brief and the
@@ -3685,6 +3768,7 @@ fn run_agent_inner(
             Some(&run_usage),
         );
         in_flight.finish("completed", &ledger.written, Some(summary.clone()), None);
+        token_economy::record_run_trace(&cfg.data_dir, &run_trace);
         if let Some(lctx) = live_ctx {
             lctx.events.publish(
                 "run_finished",
@@ -4013,6 +4097,7 @@ fn run_agent_inner(
         }
     }
     in_flight.finish("completed", &ledger.written, Some(summary.clone()), None);
+    token_economy::record_run_trace(&cfg.data_dir, &run_trace);
     if let Some(lctx) = live_ctx {
         lctx.events.publish(
             "run_finished",
