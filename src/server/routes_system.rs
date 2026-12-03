@@ -82,6 +82,7 @@ pub(super) fn try_route_system(
                 "authenticated": principal.is_some(),
                 "auth_required": auth_enforced,
                 "needs_setup": !state.auth.has_users(),
+                "setup_code_required": !state.auth.has_users() && !is_local(req),
                 "oidc_enabled": state.auth.oidc_enabled(),
                 "tls": tls_enabled,
                 "public_url": state.public_url,
@@ -101,6 +102,14 @@ pub(super) fn try_route_system(
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
+            let code = parsed["setup_code"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+            if !is_local(req) && (state.setup_code.is_empty() || !ct_eq(&code, &state.setup_code)) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "setup code required: it is printed in the server log when Ergon starts",
+                ));
+            }
             let username = parsed["username"].as_str().unwrap_or("").trim();
             let password = parsed["password"].as_str().unwrap_or("");
             let display_name = parsed["display_name"]
@@ -572,7 +581,7 @@ pub(super) fn try_route_system(
         ("GET", "/api/config") => {
             if !auth_enforced
                 && (state.gate_token.is_some()
-                    || !host_allowed(req.host.as_deref().unwrap_or(""), &[]))
+                    || !is_local(req))
             {
                 return Some(respond_json(
                     stream,
@@ -605,7 +614,7 @@ pub(super) fn try_route_system(
         ("PUT", "/api/config") | ("POST", "/api/config") => {
             if !auth_enforced
                 && (state.gate_token.is_some()
-                    || !host_allowed(req.host.as_deref().unwrap_or(""), &[]))
+                    || !is_local(req))
             {
                 return Some(respond_json(
                     stream,
@@ -1329,7 +1338,7 @@ pub(super) fn try_route_system(
                 .filter(|e| now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < 86_400_000)
                 .collect();
             let policy = tripwire::load_policy(&root_cfg.data_dir);
-            let local = state.gate_token.is_none() && host_allowed(req.host.as_deref().unwrap_or(""), &[]);
+            let local = state.gate_token.is_none() && is_local(req);
             respond_json(
                 stream,
                 200,
@@ -1354,7 +1363,7 @@ pub(super) fn try_route_system(
         }
         ("POST", "/api/security/policy") => {
             // Same rule as model settings: only from this machine.
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if state.gate_token.is_some() || !is_local(req) {
                 return Some(respond_json(
                     stream,
                     403,
@@ -1377,7 +1386,7 @@ pub(super) fn try_route_system(
             }
         }
         ("GET", "/api/backups") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if state.gate_token.is_some() || !(auth_enforced || is_local(req)) {
                 return Some(respond_json(
                     stream,
                     403,
@@ -1403,7 +1412,7 @@ pub(super) fn try_route_system(
             )
         }
         ("POST", "/api/backups/config") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if state.gate_token.is_some() || !(auth_enforced || is_local(req)) {
                 return Some(respond_json(
                     stream,
                     403,
@@ -1427,7 +1436,7 @@ pub(super) fn try_route_system(
             }
         }
         ("POST", "/api/backups/run") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if state.gate_token.is_some() || !(auth_enforced || is_local(req)) {
                 return Some(respond_json(
                     stream,
                     403,
@@ -1459,7 +1468,7 @@ pub(super) fn try_route_system(
             }
         }
         ("GET", "/api/backups/download") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if state.gate_token.is_some() || !(auth_enforced || is_local(req)) {
                 return Some(respond_json(
                     stream,
                     403,
@@ -1498,7 +1507,7 @@ pub(super) fn try_route_system(
             respond_bytes(stream, 200, "application/zip", &bytes, &headers)
         }
         ("POST", "/api/backups/restore") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if state.gate_token.is_some() || !(auth_enforced || is_local(req)) {
                 return Some(respond_json(
                     stream,
                     403,
@@ -1621,7 +1630,7 @@ pub(super) fn try_route_system(
         }
         ("GET", "/api/help/config") => {
             let local = state.gate_token.is_none()
-                && host_allowed(req.host.as_deref().unwrap_or(""), &[]);
+                && is_local(req);
             respond_json(
                 stream,
                 200,
@@ -1630,7 +1639,7 @@ pub(super) fn try_route_system(
         }
         ("PUT", "/api/help/config") | ("POST", "/api/help/config") => {
             let local = state.gate_token.is_none()
-                && host_allowed(req.host.as_deref().unwrap_or(""), &[]);
+                && (is_local(req) || (auth_enforced && principal.is_some_and(|p| p.role == auth::Role::Admin)));
             let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             if !parsed.is_object() {
                 return Some(respond_err(stream, 400, "JSON object body is required"));

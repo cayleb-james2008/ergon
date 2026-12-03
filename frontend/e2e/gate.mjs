@@ -508,7 +508,7 @@ await reset();
   const modelHeadingVisible = await p.locator("#settings-model-h").isVisible();
   await p.locator('#settings-model-presets [data-model-preset="opencode-go"]').click();
   const presetFilled =
-    (await p.locator("#cfg-base-url").inputValue()) === "https://opencode.ai/zen/go/v1" &&
+    (await p.locator("#cfg-base-url").inputValue()) === "https://opencode.ai/inference/go/openai/v1" &&
     (await p.locator("#cfg-model-id").inputValue()) === "deepseek-v4.1-flash";
   await p.locator("#personal-opencode-preset").click();
   await p.locator("#personal-api-key").fill("sk-opencode-gate-demo");

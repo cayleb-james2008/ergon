@@ -4,6 +4,17 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## Unreleased
+
+Company-deploy hardening found by a full review before the first real company rollout.
+
+- **First admin can't be claimed by a stranger.** From another computer, creating the first admin needs a one-time setup code (`ERGON_SETUP_CODE`, or the random code printed in the log).
+- **"Localhost" can't be faked.** Backups, update controls and the admin contact are admin-only, and the app trusts the real connection, not a `Host` header, to decide a request is local.
+- **Sign-in throttling** per account and per address, with one generic error for bad, disabled and SSO-only accounts.
+- **Coolify package:** app port no longer published, `ERGON_SECRET_KEY` required, nightly backups with S3 settings, release image on a base that matches the binary's glibc, connection limit raised to 512 (`ERGON_MAX_CONNECTIONS`).
+- **Restore works inside Docker** when the data folder's parent is read-only.
+- **Default model address** now OpenCode Go's official `https://opencode.ai/inference/go/openai/v1`.
+
 ## 0.47.0 - 2026-11-28
 
 Made **Coolify** a first-class self-hosted deployment option alongside the single-binary installers, added reverse-proxy HTTPS awareness, and introduced **per-employee encrypted AI seat keys** tailored for **OpenCode Go** (`$20`/employee plans defaulting to `deepseek-v4.1-flash`).

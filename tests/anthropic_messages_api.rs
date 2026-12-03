@@ -85,7 +85,7 @@ fn read_http_req(reader: &mut BufReader<std::net::TcpStream>) -> (String, HashMa
 fn anthropic_protocol_detection_env_and_payload_translation() {
     assert!(is_anthropic_url("https://api.anthropic.com/v1"));
     assert!(is_anthropic_url("http://127.0.0.1:9000/v1/messages"));
-    assert!(!is_anthropic_url("https://opencode.ai/zen/go/v1"));
+    assert!(!is_anthropic_url("https://opencode.ai/inference/go/openai/v1"));
     assert_eq!(
         ergon_rs::llm::anthropic_messages_url("https://api.anthropic.com"),
         "https://api.anthropic.com/v1/messages"

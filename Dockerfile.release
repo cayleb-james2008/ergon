@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 
-FROM debian:bookworm-slim
+# trixie matches the glibc (2.39+) of the ubuntu-24.04 release runners.
+FROM debian:trixie-slim
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates && \
@@ -24,7 +25,7 @@ ENV ERGON_HOST=0.0.0.0 \
     ERGON_NO_OPEN=1 \
     ERGON_TRUST_PROXY=1 \
     ERGON_DISABLE_HOST_APP_SCAN=1 \
-    ERGON_MODEL_BASE_URL=https://opencode.ai/zen/go/v1 \
+    ERGON_MODEL_BASE_URL=https://opencode.ai/inference/go/openai/v1 \
     ERGON_MODEL_ID=deepseek-v4.1-flash
 
 VOLUME ["/data"]

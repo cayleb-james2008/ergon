@@ -2459,9 +2459,24 @@ pub fn restore_backup(
     let now_ms = records::now_millis();
     let seq = BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let stage_dir = parent_dir.join(format!(".ergon-restore-stage-{pid}-{now_ms}-{seq}"));
-    std::fs::create_dir_all(&stage_dir)
-        .map_err(|e| format!("create staging directory: {e}"))?;
+    let stage_name = format!(".ergon-restore-stage-{pid}-{now_ms}-{seq}");
+    // Stage beside the data folder so the final swap is one atomic rename. When that parent
+    // is not writable (a Docker volume mounted at /data), stage inside the data folder and
+    // copy over instead.
+    let mut stage_dir = parent_dir.join(&stage_name);
+    let mut staged_inside = false;
+    if std::fs::create_dir_all(&stage_dir).is_err() {
+        if !target_exists {
+            return Err(format!(
+                "create staging directory: '{}' is not writable",
+                parent_dir.display()
+            ));
+        }
+        stage_dir = target_abs.join(&stage_name);
+        staged_inside = true;
+        std::fs::create_dir_all(&stage_dir)
+            .map_err(|e| format!("create staging directory: {e}"))?;
+    }
 
     // RAII cleanup guard for staging directory if anything fails before swap.
     struct DirCleanup(Option<PathBuf>);
@@ -2529,7 +2544,12 @@ pub fn restore_backup(
         stage_guard.0 = None;
     } else {
         let old_dir = parent_dir.join(format!(".ergon-pre-restore-old-{pid}-{now_ms}-{seq}"));
-        match std::fs::rename(&target_abs, &old_dir) {
+        let swapped = if staged_inside {
+            Err(std::io::Error::other("staged inside the data folder"))
+        } else {
+            std::fs::rename(&target_abs, &old_dir)
+        };
+        match swapped {
             Ok(()) => {
                 if let Err(e) = std::fs::rename(&stage_dir, &target_abs) {
                     // Roll back immediately on swap failure.
@@ -2555,7 +2575,7 @@ pub fn restore_backup(
                 if let Ok(rd) = std::fs::read_dir(&target_abs) {
                     for entry in rd.flatten() {
                         let name = entry.file_name().to_string_lossy().into_owned();
-                        if name == "backups" {
+                        if name == "backups" || name == stage_name {
                             continue;
                         }
                         let p = entry.path();

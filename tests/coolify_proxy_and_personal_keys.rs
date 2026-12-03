@@ -153,6 +153,7 @@ fn extract_set_cookie_token(head: &str) -> String {
 fn proxy_https_public_url_cookies_and_oauth_origin() {
     let _g_pub = EnvVarGuard::set("ERGON_PUBLIC_URL", "https://ergon.coolify.test/");
     let _g_tp = EnvVarGuard::set("ERGON_TRUST_PROXY", "1");
+    let _g_code = EnvVarGuard::set("ERGON_SETUP_CODE", "proxy-setup-1");
 
     let td = TestDir::new("puburl");
     let addr = spawn_server(td.cfg.clone());
@@ -191,7 +192,8 @@ fn proxy_https_public_url_cookies_and_oauth_origin() {
         &json!({
             "username": "admin",
             "password": "StrongPassword!123",
-            "display_name": "Admin"
+            "display_name": "Admin",
+            "setup_code": "proxy-setup-1"
         })
         .to_string(),
         &[("Host", "ergon.coolify.test"), ("X-Forwarded-Proto", "https")],
@@ -301,7 +303,7 @@ fn per_employee_encrypted_model_key_isolation_and_rbac() {
         addr,
         "POST",
         "/api/config",
-        r#"{"model_base_url":"https://opencode.ai/zen/go/v1","model_id":"deepseek-v4.1-flash"}"#,
+        r#"{"model_base_url":"https://opencode.ai/inference/go/openai/v1","model_id":"deepseek-v4.1-flash"}"#,
         &[("Authorization", &alice_auth)],
     );
     assert_eq!(st, 403);
@@ -313,7 +315,7 @@ fn per_employee_encrypted_model_key_isolation_and_rbac() {
         "POST",
         "/api/config/personal",
         &json!({
-            "model_base_url": "https://opencode.ai/zen/go/v1",
+            "model_base_url": "https://opencode.ai/inference/go/openai/v1",
             "model_id": "deepseek-v4.1-flash",
             "api_key": secret_seat_key
         })
