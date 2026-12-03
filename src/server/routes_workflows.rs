@@ -721,7 +721,7 @@ pub(super) fn try_route_knowledge_and_routines(
                 && parsed["rotate"].as_bool() != Some(true);
             if is_folder_watch
                 && (state.gate_token.is_some()
-                    || !host_allowed(req.host.as_deref().unwrap_or(""), &[]))
+                    || !is_local(req))
             {
                 return Some(respond_json(
                     stream,
@@ -871,7 +871,7 @@ pub(super) fn try_route_knowledge_and_routines(
                 .eq_ignore_ascii_case("stdio");
             if is_stdio
                 && (state.gate_token.is_some()
-                    || !host_allowed(req.host.as_deref().unwrap_or(""), &[]))
+                    || !is_local(req))
             {
                 return Some(respond_json(
                     stream,
@@ -936,7 +936,7 @@ pub(super) fn try_route_knowledge_and_routines(
         }
         ("POST", "/api/mcp/inbound/config") => {
             if state.gate_token.is_some()
-                || !host_allowed(req.host.as_deref().unwrap_or(""), &[])
+                || !is_local(req)
             {
                 return Some(respond_json(
                     stream,

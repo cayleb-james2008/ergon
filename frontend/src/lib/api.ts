@@ -2909,6 +2909,7 @@ export type AuthMePayload = {
   authenticated: boolean;
   auth_required: boolean;
   needs_setup: boolean;
+  setup_code_required?: boolean;
   oidc_enabled: boolean;
   tls: boolean;
   user: AuthPrincipal | null;
@@ -2952,6 +2953,7 @@ export async function setupInitialAdmin(body: {
   password: string;
   display_name?: string;
   email?: string;
+  setup_code?: string;
 }): Promise<Res<{ ok: boolean; user: AuthUserRecord; token: string; expires_at_ms: number }>> {
   return call("/api/auth/setup", { method: "POST", body });
 }

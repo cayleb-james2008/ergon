@@ -332,9 +332,12 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         // Admin-only system settings, updates, security, connectors, MCP & people creation
         ("GET" | "PUT" | "POST" | "DELETE", "/api/config/personal") => RouteAccess::AuthenticatedSelf,
         ("GET" | "PUT" | "POST", "/api/config") => RouteAccess::RequireAdmin,
-        ("POST", "/api/update/check" | "/api/update/apply" | "/api/update/restart") => {
-            RouteAccess::RequireAdmin
-        }
+        (
+            "POST",
+            "/api/update/check" | "/api/update/apply" | "/api/update/restart" | "/api/update/mode"
+            | "/api/update/install",
+        ) => RouteAccess::RequireAdmin,
+        (_, p) if p == "/api/backups" || p.starts_with("/api/backups/") => RouteAccess::RequireAdmin,
         ("GET", "/api/security") | ("POST", "/api/security/policy") => RouteAccess::RequireAdmin,
         ("POST", "/api/people") => RouteAccess::RequireAdmin,
         (_, p) if p == "/api/connectors" || p.starts_with("/api/connectors/") => {
@@ -1592,12 +1595,12 @@ impl AuthStore {
     // Local login & rate limiting
     // -----------------------------------------------------------------------
 
-    fn check_rate_limit(&self, key: &str) -> Result<(), (u16, String)> {
+    fn check_rate_limit(&self, key: &str, limit: usize) -> Result<(), (u16, String)> {
         let now = now_millis();
         let mut guard = self.failed_logins.lock().unwrap();
         let list = guard.entry(key.to_string()).or_default();
         list.retain(|&ts| now.saturating_sub(ts) < LOGIN_FAIL_WINDOW_MS);
-        if list.len() >= LOGIN_FAIL_LIMIT {
+        if list.len() >= limit {
             return Err((
                 429,
                 "too many failed sign-in attempts; wait a few minutes and try again".to_string(),
@@ -1612,6 +1615,15 @@ impl AuthStore {
         let list = guard.entry(key.to_string()).or_default();
         list.retain(|&ts| now.saturating_sub(ts) < LOGIN_FAIL_WINDOW_MS);
         list.push(now);
+        if guard.len() > 5_000 {
+            guard.retain(|_, l| l.iter().any(|&ts| now.saturating_sub(ts) < LOGIN_FAIL_WINDOW_MS));
+        }
+    }
+
+    fn note_login_failures(&self, keys: &[&str]) {
+        for k in keys {
+            self.note_login_failure(k);
+        }
     }
 
     fn clear_login_failures(&self, key: &str) {
@@ -1629,8 +1641,15 @@ impl AuthStore {
         if ident.is_empty() || password.is_empty() {
             return Err((400, "username and password are required".to_string()));
         }
+        // Three nets: this person from this address, this account from anywhere
+        // (password guessing from many addresses), and this address across all
+        // accounts (password spraying).
         let rl_key = format!("{client_key}|{ident}");
-        self.check_rate_limit(&rl_key)?;
+        let acct_key = format!("acct|{ident}");
+        let ip_key = format!("ip|{client_key}");
+        self.check_rate_limit(&rl_key, LOGIN_FAIL_LIMIT)?;
+        self.check_rate_limit(&acct_key, LOGIN_FAIL_LIMIT * 3)?;
+        self.check_rate_limit(&ip_key, LOGIN_FAIL_LIMIT * 6)?;
 
         let candidate = {
             let inner = self.inner.read().unwrap();
@@ -1644,26 +1663,24 @@ impl AuthStore {
         let Some(user) = candidate else {
             // Perform a dummy PBKDF2 hash to equalize timing against username enumeration.
             let _ = pbkdf2_hmac_sha256(password.as_bytes(), b"ergon-dummy-salt", PBKDF2_ITERATIONS);
-            self.note_login_failure(&rl_key);
+            self.note_login_failures(&[&rl_key, &acct_key, &ip_key]);
             return Err((401, "invalid username or password".to_string()));
         };
         if user.disabled {
-            self.note_login_failure(&rl_key);
-            return Err((403, "this account has been disabled by an administrator".to_string()));
+            self.note_login_failures(&[&rl_key, &acct_key, &ip_key]);
+            return Err((401, "invalid username or password".to_string()));
         }
         let Some(ref stored_hash) = user.password_hash else {
-            self.note_login_failure(&rl_key);
-            return Err((
-                401,
-                "this account uses SSO sign-in (no local password set)".to_string(),
-            ));
+            self.note_login_failures(&[&rl_key, &acct_key, &ip_key]);
+            return Err((401, "invalid username or password".to_string()));
         };
         if !verify_password(password, stored_hash) {
-            self.note_login_failure(&rl_key);
+            self.note_login_failures(&[&rl_key, &acct_key, &ip_key]);
             return Err((401, "invalid username or password".to_string()));
         }
 
         self.clear_login_failures(&rl_key);
+        self.clear_login_failures(&acct_key);
         let (raw_token, expires_at_ms) = self
             .create_session(&user, "password")
             .map_err(|e| (500, e))?;
