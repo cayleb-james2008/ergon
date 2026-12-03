@@ -2,7 +2,7 @@
 
 Three tools, three kinds of people, one shared company database. All data is made up. Every claim below is
 backed by `tests/desk_demo.rs` (run with `cargo test --test desk_demo`) and by a recorded run of the real
-program: `evidence/desk/run.txt`, `evidence/desk/transcript.txt` and `evidence/desk/screenshots/`.
+program: `evidence/desk/screenshots/run.txt`, `evidence/desk/transcript.txt` and `evidence/desk/screenshots/`.
 Re-record with `node evidence/desk/record.mjs <ergon-binary> <out-dir>`.
 
 Setup: an admin loads the demo with `POST /api/desk/demo/seed` and the mailbox to send from
