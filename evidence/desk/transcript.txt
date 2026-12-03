@@ -1,0 +1,114 @@
+
+=== Estimating, auto-send mode (estimator denies at the end) ===
+Seeded 5 employees, shared directory, price book, 2 contracts, 2 connectors (held / auto-send).
+
+INBOUND  treyes@westbrook-athletics.example -> dana@demo-furnishings.example
+  Subject: Change request: gym bleachers
+  Hi Dana, can we add 1 more bleacher section to the gym job? How much would it be?
+  -> AUTO-SENT reply:
+Hi Tom,
+
+Thanks for the change request on Gym bleacher replacement. Here is the price of the change against contract C-2026-0377:
+
+  Telescopic bleacher section (15 row): 5 -> 6 (+1): $16,350.00
+  Change-order handling fee: $327.00
+
+Change total: $16,677.00
+Contract total today: $81,750.00
+Contract total if you approve: $98,427.00
+
+Reply "approved" to this email and we will issue the amended contract right away. Lead times stay as quoted unless we tell you otherwise.
+
+Dana Whitfield
+Estimating, Demo Furnishings Co.
+(555) 010-0142
+[EST-0001]
+
+
+INBOUND  treyes@westbrook-athletics.example -> dana@demo-furnishings.example
+  Subject: Re: Change request: gym bleachers [EST-0001]
+  Sounds good, proceed.
+  dana-whitfield DENIED 'Verify amended contract C-2026-0377 v2 (EST-0001, $16,677.00)' -> Voided. Contract C-2026-0377 is back to its earlier terms (v3); a retraction email is waiting for your approval.
+
+=== Estimating, draft mode (reply held for approval) ===
+Seeded 5 employees, shared directory, price book, 2 contracts, 2 connectors (held / auto-send).
+
+INBOUND  kdoyle@maplegrove-schools.example -> joe@demo-furnishings.example
+  Subject: Change request: library order
+  Hi Joe,
+  
+  We need to change the chairs from 120 to 150 and add 2 more shelving units for the library. How much would that cost?
+  
+  Thanks,
+  Karen
+  -> ROUTED to Dana: Estimating and contracts is Dana Whitfield's job (matched: change request, how much, cost), so Joe Marino's agent handed it over.
+  -> DRAFT reply held for approval:
+Hi Karen,
+
+Thanks for the change request on Library and classroom refresh. Here is the price of the change against contract C-2026-0412:
+
+  Stackable classroom chair: 120 -> 150 (+30): $1,978.80
+  Library shelving unit (7 ft, double-faced): 14 -> 16 (+2): $1,160.00
+  Change-order handling fee: $75.00
+
+Change total: $3,213.80
+Contract total today: $21,080.00
+Contract total if you approve: $24,293.80
+
+Reply "approved" to this email and we will issue the amended contract right away. Lead times stay as quoted unless we tell you otherwise.
+
+Dana Whitfield
+Estimating, Demo Furnishings Co.
+(555) 010-0142
+[EST-0001]
+
+  dana-whitfield APPROVED 'Send outbound SMTP via "Estimating reply (held for approval)" (smtp://127.0.0.1:34339)' -> Approved and delivered via "Estimating reply (held for approval)" (HTTP 250, 1117 bytes).
+
+INBOUND  kdoyle@maplegrove-schools.example -> dana@demo-furnishings.example
+  Subject: Re: Change request: library order [EST-0001]
+  Approved, please go ahead.
+  dana-whitfield APPROVED 'Verify amended contract C-2026-0412 v2 (EST-0001, $3,213.80)' -> Verified. Contract C-2026-0412 v2 stands.
+
+=== Estimating, unclear requests are held, never auto-priced ===
+Seeded 5 employees, shared directory, price book, 2 contracts, 2 connectors (held / auto-send).
+
+INBOUND  kdoyle@maplegrove-schools.example -> dana@demo-furnishings.example
+  Subject: Change request: more chairs
+  Hi Dana, we need 40 chairs for the library. How much?
+
+INBOUND  someone@unknown.example -> dana@demo-furnishings.example
+  Subject: Change request
+  Add 5 more desks. How much?
+
+=== Company-wide mail routing and visibility ===
+Seeded 5 employees, shared directory, price book, 2 contracts, 2 connectors (held / auto-send).
+
+INBOUND  principal@oakridge-elem.example -> joe@demo-furnishings.example
+  Subject: Install date for library shelving
+  Hi Joe, can your crew install the shelving the week of Jan 12? Site access is through the loading dock and the elevator is reserved Tuesday.
+  
+  Thanks,
+  Pat
+  -> Installation scheduling is Sasha Petrov's job (matched: install, crew, site access, elevator), so Joe Marino's agent handed it over.
+
+INBOUND  ap@riverton-ps.example -> marcus@demo-furnishings.example
+  Subject: Invoice 4471 is past due
+  Hello, our records show invoice 4471 unpaid. Please send a remittance advice.
+  -> Invoices and payments is Lena Ortiz's job (matched: invoice, remittance, past due), so Marcus Bell's agent handed it over.
+
+INBOUND  carrier@northeast-freight.example -> lena@demo-furnishings.example
+  Subject: Pallets arrived damaged at the dock
+  Two pallets of shelving arrived damaged. Bill of lading attached.
+  -> Receiving and warehouse is Marcus Bell's job (matched: pallet, pallets, damaged, bill of lading, dock), so Lena Ortiz's agent handed it over.
+
+INBOUND  bids@town-of-eastford.example -> joe@demo-furnishings.example
+  Subject: New project: bid opening Dec 18
+  We would like you to bid on the new town hall project. Bid opening is Dec 18.
+
+INBOUND  pat@example.com -> joe@demo-furnishings.example
+  Subject: Quick question
+  Can you call me back?
+
+INBOUND  principal@oakridge-elem.example -> sasha@demo-furnishings.example
+  Subject: Invoice question: installation crew charges
+  Why does the invoice list four crew days?

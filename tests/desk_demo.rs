@@ -1,0 +1,305 @@
+//! Proof for the office desk: automatic estimating (draft and auto-send modes,
+//! contract amendment, estimator sign-off) and company-wide mail routing with
+//! per-person visibility. Mail leaves over real TCP SMTP to a loopback server
+//! that records the wire messages. Set ERGON_DESK_TRANSCRIPT=<file> to write
+//! the run as a readable transcript.
+
+use ergon_rs::desk::{estimating, mail, Mail};
+use ergon_rs::{serve, tripwire, Config};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+type Inbox = Arc<Mutex<Vec<String>>>;
+
+fn smtp_server() -> (SocketAddr, Inbox) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let got: Inbox = Arc::default();
+    let g = got.clone();
+    std::thread::spawn(move || {
+        for st in l.incoming().flatten() {
+            let g = g.clone();
+            std::thread::spawn(move || {
+                let mut w = st.try_clone().unwrap();
+                let mut r = BufReader::new(st);
+                let _ = w.write_all(b"220 mock ESMTP\r\n");
+                let (mut line, mut msg) = (String::new(), String::new());
+                loop {
+                    line.clear();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let up = line.trim_end().to_ascii_uppercase();
+                    if up.starts_with("EHLO") || up.starts_with("HELO") {
+                        let _ = w.write_all(b"250-mock\r\n250 AUTH PLAIN LOGIN\r\n");
+                    } else if up.starts_with("AUTH") {
+                        let _ = w.write_all(b"235 ok\r\n");
+                    } else if up == "DATA" {
+                        let _ = w.write_all(b"354 go\r\n");
+                        msg.clear();
+                        loop {
+                            let mut d = String::new();
+                            if r.read_line(&mut d).unwrap_or(0) == 0 || d == ".\r\n" {
+                                break;
+                            }
+                            msg.push_str(&d);
+                        }
+                        g.lock().unwrap().push(msg.clone());
+                        let _ = w.write_all(b"250 queued\r\n");
+                    } else if up == "QUIT" {
+                        let _ = w.write_all(b"221 bye\r\n");
+                        break;
+                    } else {
+                        let _ = w.write_all(b"250 ok\r\n");
+                    }
+                }
+            });
+        }
+    });
+    (addr, got)
+}
+
+fn call(addr: SocketAddr, method: &str, path: &str, body: &Value) -> (u16, Value) {
+    let body = if body.is_null() { String::new() } else { body.to_string() };
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    s.write_all(req.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    (status, serde_json::from_str(body).unwrap_or(Value::Null))
+}
+
+struct Desk {
+    addr: SocketAddr,
+    smtp: Inbox,
+    root: PathBuf,
+    cfg: Config,
+    log: Vec<String>,
+    _policy: tripwire::ScopedLocalPolicy,
+}
+
+impl Desk {
+    fn new(name: &str) -> Desk {
+        let root = std::env::temp_dir().join(format!("ergon-desk-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cfg = Config {
+            data_dir: root.join("data"),
+            workspace_dir: root.join("workspace"),
+            memory_path: root.join("data/memory.md"),
+            model_base_url: "http://127.0.0.1:9".into(),
+            model_id: "offline".into(),
+            api_key: None,
+        };
+        cfg.ensure_dirs().unwrap();
+        let policy = tripwire::ScopedLocalPolicy::new(&cfg.data_dir, Some(true), Some(true));
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let c = cfg.clone();
+        std::thread::spawn(move || {
+            let _ = serve(l, c);
+        });
+        std::thread::sleep(Duration::from_millis(60));
+        let (smtp_addr, smtp) = smtp_server();
+        let mut d = Desk { addr, smtp, root, cfg, log: vec![], _policy: policy };
+        let (st, _) = call(addr, "POST", "/api/desk/demo/seed", &json!({"smtp": {"host": "127.0.0.1", "port": smtp_addr.port(), "security": "plain_loopback_test", "username": "demo", "password": "demo-pass", "from": "estimating@demo-furnishings.example"}}));
+        assert_eq!(st, 201);
+        d.note("Seeded 5 employees, shared directory, price book, 2 contracts, 2 connectors (held / auto-send).");
+        d
+    }
+    fn note(&mut self, s: &str) {
+        self.log.push(s.to_string());
+    }
+    fn mail_in(&mut self, from: &str, to: &str, subject: &str, body: &str, mode: Option<&str>) -> Value {
+        let (st, v) = call(self.addr, "POST", "/api/desk/inbound", &json!({"from": from, "to": to, "subject": subject, "body": body, "mode": mode}));
+        assert_eq!(st, 201, "{v}");
+        self.note(&format!("\nINBOUND  {from} -> {to}\n  Subject: {subject}\n  {}", body.replace('\n', "\n  ")));
+        v
+    }
+    fn act_as(&self, id: &str) {
+        assert_eq!(call(self.addr, "POST", "/api/active-person", &json!({"id": id})).0, 200);
+    }
+    fn decisions(&self, who: &str) -> Vec<Value> {
+        self.act_as(who);
+        call(self.addr, "GET", "/api/decisions", &Value::Null).1["decisions"].as_array().cloned().unwrap_or_default()
+    }
+    fn settle(&mut self, who: &str, kind: &str, approve: bool) -> Value {
+        let d = self.decisions(who).into_iter().find(|d| d["kind"] == kind && d["status"] == "pending").unwrap_or_else(|| panic!("no pending {kind} for {who}"));
+        let (st, v) = call(self.addr, "POST", &format!("/api/decisions/{}/{}", d["id"].as_str().unwrap(), if approve { "approve" } else { "deny" }), &Value::Null);
+        assert_eq!(st, 200, "{v}");
+        self.note(&format!("  {who} {} '{}' -> {}", if approve { "APPROVED" } else { "DENIED" }, d["summary"].as_str().unwrap(), v["outcome"].as_str().unwrap_or("")));
+        v
+    }
+    fn sent(&self) -> Vec<String> {
+        self.smtp.lock().unwrap().clone()
+    }
+    fn view(&self, who: &str) -> Vec<Value> {
+        call(self.addr, "GET", &format!("/api/desk/mail?as={who}"), &Value::Null).1["mail"].as_array().cloned().unwrap_or_default()
+    }
+    fn estimates(&self) -> Value {
+        call(self.addr, "GET", "/api/desk/estimates", &Value::Null).1
+    }
+    fn finish(&self, name: &str) {
+        if let Ok(path) = std::env::var("ERGON_DESK_TRANSCRIPT") {
+            let mut out = std::fs::read_to_string(&path).unwrap_or_default();
+            out += &format!("\n=== {name} ===\n{}\n", self.log.join("\n"));
+            let _ = std::fs::write(path, out);
+        }
+    }
+}
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+const KAREN: &str = "kdoyle@maplegrove-schools.example";
+const REQ: &str = "Hi Joe,\n\nWe need to change the chairs from 120 to 150 and add 2 more shelving units for the library. How much would that cost?\n\nThanks,\nKaren";
+
+#[test]
+fn estimate_math_is_exact_in_cents() {
+    let book = estimating::demo_price_book();
+    let contract = json!({"total_cents": 2_108_000, "lines": [{"sku": "CH-STK", "qty": 120}, {"sku": "SH-LIB", "qty": 14}]});
+    let (ch, _) = estimating::parse_changes(&book, "change the chairs from 120 to 150 and add 2 more shelving units");
+    let e = estimating::estimate(&book, &contract, &ch).unwrap();
+    // 30 chairs at $68.00 less 3% volume discount = $1,978.80; 2 shelving at $580.00 = $1,160.00
+    assert_eq!(e["lines"][0]["amount_cents"], 197_880);
+    assert_eq!(e["lines"][1]["amount_cents"], 116_000);
+    assert_eq!(e["subtotal_cents"], 313_880);
+    assert_eq!(e["fee_cents"], 7_500); // 2% = $62.78, floor $75.00
+    assert_eq!(e["new_total_cents"], 2_108_000 + 313_880 + 7_500);
+    // Removal: credit minus 10% restocking on the unit price.
+    let (rm, _) = estimating::parse_changes(&book, "please remove 10 chairs");
+    let e = estimating::estimate(&book, &contract, &rm).unwrap();
+    assert_eq!(e["lines"][0]["amount_cents"], -(68_000 - 6_800));
+}
+
+#[test]
+fn parser_reads_real_phrasing_and_refuses_to_guess() {
+    let book = estimating::demo_price_book();
+    let p = |t: &str| estimating::parse_changes(&book, t);
+    assert_eq!(p("Can we bump the chairs up to 150?").0, vec![("CH-STK".into(), estimating::Op::Set, 150)]);
+    assert_eq!(p("add 20 additional student desks please").0, vec![("DK-ADJ".into(), estimating::Op::Add, 20)]);
+    assert_eq!(p("we want 15 fewer chairs").0, vec![("CH-STK".into(), estimating::Op::Remove, 15)]);
+    assert_eq!(p("reduce chairs by 12").0, vec![("CH-STK".into(), estimating::Op::Remove, 12)]);
+    // A quantity with no direction is not guessed.
+    let (found, unresolved) = p("we need 40 chairs");
+    assert!(found.is_empty() && unresolved == vec!["Stackable classroom chair".to_string()]);
+    assert!(p("what colours do you have?").0.is_empty());
+}
+
+#[test]
+fn draft_mode_estimate_to_signed_off_contract() {
+    let mut d = Desk::new("draft");
+    // Karen emails Joe (an account exec); Joe's agent sees it is estimating work.
+    let v = d.mail_in(KAREN, "joe@demo-furnishings.example", "Change request: library order", REQ, Some("draft"));
+    assert_eq!(v["routing"]["action"], "routed");
+    assert_eq!(v["routing"]["owner"], "dana-whitfield");
+    assert_eq!(v["estimating"]["status"], "reply_held");
+    d.note(&format!("  -> ROUTED to Dana: {}\n  -> DRAFT reply held for approval:\n{}", v["routing"]["reason"].as_str().unwrap(), v["estimating"]["reply"]["body"].as_str().unwrap()));
+    assert!(d.sent().is_empty(), "draft mode must not send before approval");
+    assert!(v["estimating"]["reply"]["body"].as_str().unwrap().contains("$3,213.80"));
+
+    // Dana approves the draft: only now does it leave over SMTP.
+    d.settle("dana-whitfield", "connector_delivery", true);
+    assert_eq!(d.sent().len(), 1);
+    assert!(d.sent()[0].contains("To: kdoyle@maplegrove-schools.example") && d.sent()[0].contains("[EST-0001]"));
+    assert_eq!(d.estimates()["cases"][0]["status"], "reply_sent");
+
+    // Karen says yes: contract amended, sent with attachment, one sign-off waits for Dana.
+    let r = d.mail_in(KAREN, "dana@demo-furnishings.example", "Re: Change request: library order [EST-0001]", "Approved, please go ahead.", None);
+    assert_eq!(r["case"]["status"], "amended");
+    assert_eq!(d.sent().len(), 2);
+    assert!(d.sent()[1].contains("Amended contract C-2026-0412 v2") && d.sent()[1].contains("filename=\"C-2026-0412-v2.md\""));
+    let c = &d.estimates()["contracts"]["C-2026-0412"];
+    assert_eq!((c["version"].clone(), c["status"].clone(), c["total_cents"].clone()), (json!(2), json!("issued"), json!(2_108_000 + 313_880 + 7_500)));
+    d.settle("dana-whitfield", "estimate_signoff", true);
+    assert_eq!(d.estimates()["contracts"]["C-2026-0412"]["status"], "verified");
+    assert_eq!(d.estimates()["cases"][0]["status"], "verified");
+    d.finish("Estimating, draft mode (reply held for approval)");
+}
+
+#[test]
+fn auto_mode_sends_immediately_and_deny_voids_the_amendment() {
+    let mut d = Desk::new("auto");
+    let v = d.mail_in("treyes@westbrook-athletics.example", "dana@demo-furnishings.example", "Change request: gym bleachers", "Hi Dana, can we add 1 more bleacher section to the gym job? How much would it be?", Some("auto"));
+    assert_eq!(v["estimating"]["status"], "reply_sent", "{v}");
+    assert_eq!(d.sent().len(), 1, "auto mode sends without approval");
+    d.note(&format!("  -> AUTO-SENT reply:\n{}", v["estimating"]["reply"]["body"].as_str().unwrap()));
+    d.mail_in("treyes@westbrook-athletics.example", "dana@demo-furnishings.example", "Re: Change request: gym bleachers [EST-0001]", "Sounds good, proceed.", None);
+    assert_eq!(d.sent().len(), 2);
+    let before = 8_175_000;
+    assert!(d.estimates()["contracts"]["C-2026-0377"]["total_cents"].as_i64().unwrap() > before);
+    // The estimator denies at the end: contract returns to its earlier terms, a retraction waits for approval.
+    d.settle("dana-whitfield", "estimate_signoff", false);
+    let c = &d.estimates()["contracts"]["C-2026-0377"];
+    assert_eq!((c["status"].clone(), c["total_cents"].clone(), c["lines"][0]["qty"].clone()), (json!("reverted"), json!(before), json!(5)));
+    assert_eq!(d.sent().len(), 2, "retraction is held, not sent");
+    assert!(d.decisions("dana-whitfield").iter().any(|x| x["kind"] == "connector_delivery" && x["status"] == "pending"));
+    d.finish("Estimating, auto-send mode (estimator denies at the end)");
+}
+
+#[test]
+fn unclear_requests_ask_a_human_instead_of_guessing_a_price() {
+    let mut d = Desk::new("unclear");
+    let v = d.mail_in(KAREN, "dana@demo-furnishings.example", "Change request: more chairs", "Hi Dana, we need 40 chairs for the library. How much?", Some("auto"));
+    assert_eq!(v["estimating"]["status"], "needs_review");
+    assert!(d.sent().is_empty(), "no price may be auto-sent for an unclear request");
+    assert_eq!(v["estimating"]["estimate"], Value::Null);
+    let v = d.mail_in("someone@unknown.example", "dana@demo-furnishings.example", "Change request", "Add 5 more desks. How much?", Some("auto"));
+    assert_eq!(v["estimating"]["status"], "needs_review");
+    assert!(d.sent().is_empty());
+    d.finish("Estimating, unclear requests are held, never auto-priced");
+}
+
+#[test]
+fn wrong_inbox_mail_is_routed_and_everyone_sees_only_what_they_need() {
+    let mut d = Desk::new("routing");
+    let a = d.mail_in("principal@oakridge-elem.example", "joe@demo-furnishings.example", "Install date for library shelving", "Hi Joe, can your crew install the shelving the week of Jan 12? Site access is through the loading dock and the elevator is reserved Tuesday.\n\nThanks,\nPat", None);
+    assert_eq!((a["routing"]["action"].clone(), a["routing"]["owner"].clone()), (json!("routed"), json!("sasha-petrov")));
+    d.note(&format!("  -> {}", a["routing"]["reason"].as_str().unwrap()));
+    let b = d.mail_in("ap@riverton-ps.example", "marcus@demo-furnishings.example", "Invoice 4471 is past due", "Hello, our records show invoice 4471 unpaid. Please send a remittance advice.", None);
+    assert_eq!(b["routing"]["owner"], "lena-ortiz");
+    d.note(&format!("  -> {}", b["routing"]["reason"].as_str().unwrap()));
+    let c = d.mail_in("carrier@northeast-freight.example", "lena@demo-furnishings.example", "Pallets arrived damaged at the dock", "Two pallets of shelving arrived damaged. Bill of lading attached.", None);
+    assert_eq!(c["routing"]["owner"], "marcus-bell");
+    d.note(&format!("  -> {}", c["routing"]["reason"].as_str().unwrap()));
+    // Correctly addressed mail stays put.
+    let e = d.mail_in("bids@town-of-eastford.example", "joe@demo-furnishings.example", "New project: bid opening Dec 18", "We would like you to bid on the new town hall project. Bid opening is Dec 18.", None);
+    assert_eq!((e["routing"]["action"].clone(), e["routing"]["owner"].clone()), (json!("kept"), json!("joe-marino")));
+    // Nothing points anywhere: stays with the recipient, not guessed.
+    let f = d.mail_in("pat@example.com", "joe@demo-furnishings.example", "Quick question", "Can you call me back?", None);
+    assert_eq!(f["routing"]["action"], "kept");
+    // Shared concern: Sasha keeps it, Lena gets a heads-up only.
+    let g = d.mail_in("principal@oakridge-elem.example", "sasha@demo-furnishings.example", "Invoice question: installation crew charges", "Why does the invoice list four crew days?", None);
+    assert_eq!((g["routing"]["owner"].clone(), g["routing"]["fyi"].clone()), (json!("sasha-petrov"), json!(["lena-ortiz"])));
+
+    // Visibility.
+    let ids = |who: &str| d.view(who).iter().map(|m| m["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(ids("sasha-petrov"), vec!["M-0001", "M-0006"]); // owns both
+    assert_eq!(ids("joe-marino"), vec!["M-0001", "M-0004", "M-0005"]); // original recipient, own mail
+    assert_eq!(ids("lena-ortiz"), vec!["M-0002", "M-0003", "M-0006"]);
+    assert!(!ids("dana-whitfield").iter().any(|_| true), "Dana has no part in any of these");
+    let heads_up = d.view("lena-ortiz").into_iter().find(|m| m["id"] == "M-0006").unwrap();
+    assert_eq!(heads_up["access"], "heads-up");
+    assert!(heads_up.get("body").is_none() && !heads_up.to_string().contains("four crew days"));
+    // Only admins can audit the whole log.
+    let (_, all) = call(d.addr, "GET", "/api/desk/mail?view=audit", &Value::Null);
+    assert_eq!(all["mail"].as_array().unwrap().len(), 6);
+    d.finish("Company-wide mail routing and visibility");
+}
+
+#[test]
+fn a_routed_mail_is_never_routed_twice() {
+    let d = Desk::new("hops");
+    let m = Mail { from: "x@example.com".into(), to: "sasha@demo-furnishings.example".into(), subject: "Invoice for installation".into(), body: String::new() };
+    let first = mail::route(&d.cfg, &m, 1).unwrap();
+    assert_eq!(first["action"], "kept");
+}

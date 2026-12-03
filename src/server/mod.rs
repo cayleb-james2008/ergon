@@ -348,6 +348,7 @@ mod background;
 mod handoff;
 mod http;
 mod routes_company;
+mod routes_desk;
 mod routes_files;
 mod routes_runs;
 mod routes_system;
@@ -358,6 +359,7 @@ pub(in crate::server) use handoff::*;
 pub(in crate::server) use http::*;
 pub(in crate::server) use routes_runs::{execute_resumed_run, pipeline_exec_env};
 use routes_company::try_route_company_work;
+use routes_desk::try_route_desk;
 use routes_files::try_route_files_and_audit;
 use routes_runs::try_route_runs_and_chat;
 use routes_system::try_route_system;
@@ -1026,6 +1028,8 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             principal.as_ref(),
             auth_enforced,
         ) {
+            res
+        } else if let Some(res) = try_route_desk(stream, state, &req, &person, principal.as_ref(), auth_enforced) {
             res
         } else if let Some(res) = try_route_company_work(
             stream,

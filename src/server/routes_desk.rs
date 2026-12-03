@@ -1,0 +1,71 @@
+use super::*;
+use crate::desk::{self, estimating, mail, Mail};
+
+/// Routes for the office desk: shared mail routing and automatic estimating.
+pub(super) fn try_route_desk(
+    stream: &mut ConnStream,
+    state: &AppState,
+    req: &Request,
+    person: &Person,
+    principal: Option<&auth::AuthPrincipal>,
+    auth_enforced: bool,
+) -> Option<std::io::Result<()>> {
+    if !req.path.starts_with("/api/desk/") {
+        return None;
+    }
+    let root = &state.cfg;
+    let is_admin = !auth_enforced || principal.is_some_and(|p| p.role.is_admin());
+    let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+    Some(match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/desk/directory") => respond_json(stream, 200, &json!({"employees": mail::directory(root)})),
+        ("GET", "/api/desk/mail") => {
+            let asked = query_param(&req.query, "as").unwrap_or_else(|| person.id.clone());
+            let own = principal.map(|p| p.home_person_id.clone()).unwrap_or_else(|| person.id.clone());
+            if auth_enforced && !is_admin && asked != own {
+                return Some(respond_err(stream, 403, "forbidden: you can only read your own mail view"));
+            }
+            let audit = query_param(&req.query, "view").as_deref() == Some("audit");
+            if audit && !is_admin {
+                return Some(respond_err(stream, 403, "forbidden: only admins can audit the whole mail log"));
+            }
+            respond_json(stream, 200, &json!({"person": asked, "mail": mail::view_for(root, &asked, audit)}))
+        }
+        ("POST", "/api/desk/inbound") => match Mail::from_json(&body) {
+            Err(e) => respond_err(stream, 400, &e),
+            Ok(m) => match desk::inbound(root, &m, body["mode"].as_str()) {
+                Ok(v) => respond_json(stream, 201, &v),
+                Err(e) => respond_err(stream, 400, &e),
+            },
+        },
+        ("GET", "/api/desk/estimates") => match desk::estimator_cfg(root) {
+            Ok(est) => respond_json(stream, 200, &estimating::list(root, &est)),
+            Err(e) => respond_err(stream, 404, &e),
+        },
+        ("POST", "/api/desk/demo/seed") if is_admin => {
+            if let Err(e) = mail::seed_demo(root) {
+                return Some(respond_err(stream, 500, &e));
+            }
+            for emp in mail::directory(root) {
+                let exists = state.people.read().unwrap().people.iter().any(|p| p.id == emp["id"].as_str().unwrap_or(""));
+                if !exists {
+                    let p = {
+                        let mut people = state.people.write().unwrap();
+                        let p = people.add(emp["name"].as_str().unwrap_or(""), emp["role"].as_str().unwrap_or(""));
+                        people.save(root);
+                        p
+                    };
+                    let _ = runtime_for(state, &p);
+                }
+            }
+            let est = match desk::estimator_cfg_for(root, "dana-whitfield") {
+                Ok(c) => c,
+                Err(e) => return Some(respond_err(stream, 500, &e)),
+            };
+            match estimating::seed_demo(root, &est, &body["smtp"]) {
+                Ok(cfg) => respond_json(stream, 201, &json!({"seeded": true, "estimating": cfg})),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        _ => respond_err(stream, 404, "not found"),
+    })
+}

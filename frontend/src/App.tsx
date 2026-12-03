@@ -18,6 +18,7 @@ import {
   FolderOpen,
   HelpCircle,
   Loader2,
+  Mail,
   LogOut,
   Menu,
   Minus,
@@ -62,6 +63,7 @@ const SkillsPanel = lazy(() => import("@/shell/SkillsPanel").then((mod) => ({ de
 const RoutinesPanel = lazy(() => import("@/shell/RoutinesPanel").then((mod) => ({ default: mod.RoutinesPanel })));
 const ConnectorsPanel = lazy(() => import("@/shell/ConnectorsPanel").then((mod) => ({ default: mod.ConnectorsPanel })));
 const PluginsPanel = lazy(() => import("@/shell/PluginsPanel").then((mod) => ({ default: mod.PluginsPanel })));
+const DeskPanel = lazy(() => import("@/shell/DeskPanel").then((mod) => ({ default: mod.DeskPanel })));
 const HelpPanel = lazy(() => import("@/shell/HelpPanel").then((mod) => ({ default: mod.HelpPanel })));
 const OnboardingModal = lazy(() => import("@/shell/OnboardingCard").then((mod) => ({ default: mod.OnboardingModal })));
 const CommandPalette = lazy(() => import("@/shell/CommandPalette").then((mod) => ({ default: mod.CommandPalette })));
@@ -360,6 +362,7 @@ function WorkspaceApp({
   const [routinesOpen, setRoutinesOpen] = useState(false);
   const [connectorsOpen, setConnectorsOpen] = useState(false);
   const [pluginsOpen, setPluginsOpen] = useState(false);
+  const [deskOpen, setDeskOpen] = useState(false);
   const [pluginsCount, setPluginsCount] = useState<number | undefined>(undefined);
   const [pluginsRecCount, setPluginsRecCount] = useState<number>(0);
   const [focusPluginId, setFocusPluginId] = useState<string | null>(null);
@@ -938,6 +941,15 @@ function WorkspaceApp({
             }}
           />
         )}
+        <RailPanelButton
+          id="desk-btn"
+          label="Office desk"
+          icon={<Mail className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden />}
+          onClick={() => {
+            setMobileOpen(false);
+            setDeskOpen(true);
+          }}
+        />
         <RailPanelButton
           id="plugins-btn"
           label="Connected apps"
@@ -1773,6 +1785,8 @@ function WorkspaceApp({
         onOpenToday={() => switchFace("paper")}
       />
       )}
+
+      {deskOpen && <DeskPanel open={deskOpen} onOpenChange={setDeskOpen} activePersonId={activePerson?.id ?? ""} />}
 
       {pluginsOpen && (
       <PluginsPanel

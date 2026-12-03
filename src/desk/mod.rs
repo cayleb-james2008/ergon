@@ -1,0 +1,139 @@
+//! Office desk: the shared-database tools that serve different people in one
+//! company. `estimating` turns a customer's change email into a priced reply
+//! and an amended contract; `mail` makes every employee's agent read the whole
+//! company's mail log and route it to whoever owns it. State lives under
+//! `<data_dir>/company/desk/` so every person's agent sees the same records.
+
+pub mod estimating;
+pub mod mail;
+
+use crate::Config;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+static DESK_LOCK: Mutex<()> = Mutex::new(());
+
+pub(crate) fn with_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _g = DESK_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
+pub fn desk_dir(root: &Config) -> PathBuf {
+    root.data_dir.join("company").join("desk")
+}
+
+pub(crate) fn read(path: &Path, default: Value) -> Value {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(default)
+}
+
+pub(crate) fn write(path: &Path, v: &Value) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?)
+        .and_then(|_| std::fs::rename(&tmp, path))
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+
+/// Whole dollars and cents, e.g. 1234567 -> "$12,345.67"; negatives get a leading "-".
+pub fn money(cents: i64) -> String {
+    let abs = cents.unsigned_abs();
+    let (d, c) = (abs / 100, abs % 100);
+    let digits = d.to_string();
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    format!("{}${out}.{c:02}", if cents < 0 { "-" } else { "" })
+}
+
+/// An inbound email as the mail connector hands it over.
+#[derive(Clone, Debug, Default)]
+pub struct Mail {
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+}
+
+impl Mail {
+    pub fn from_json(v: &Value) -> Result<Mail, String> {
+        let m = Mail {
+            from: s(v, "from").trim().to_string(),
+            to: s(v, "to").trim().to_string(),
+            subject: s(v, "subject").trim().to_string(),
+            body: s(v, "body").to_string(),
+        };
+        if m.from.is_empty() || m.to.is_empty() || (m.subject.is_empty() && m.body.is_empty()) {
+            return Err("mail needs from, to, and a subject or body".to_string());
+        }
+        Ok(m)
+    }
+    pub fn to_json(&self) -> Value {
+        json!({"from": self.from, "to": self.to, "subject": self.subject, "body": self.body})
+    }
+}
+
+fn person_of(root: &Config, id: &str) -> Option<crate::Person> {
+    let e = mail::directory(root).into_iter().find(|e| s(e, "id") == id)?;
+    Some(crate::Person { id: id.to_string(), name: s(&e, "name").to_string(), role: s(&e, "role").to_string() })
+}
+
+/// A directory member's own config (their data dir holds their connectors and approvals).
+pub fn estimator_cfg_for(root: &Config, id: &str) -> Result<Config, String> {
+    Ok(root.person_config(&person_of(root, id).ok_or("no such employee in the directory")?))
+}
+
+/// The configured estimator's config.
+pub fn estimator_cfg(root: &Config) -> Result<Config, String> {
+    let c = read(&desk_dir(root).join("estimating").join("config.json"), Value::Null);
+    estimator_cfg_for(root, s(&c, "estimator"))
+}
+
+/// One email arrives at someone's mailbox. A reply to a quote goes straight to
+/// the estimating case; anything else is routed to its owner, and if the owner
+/// is the estimator and it reads like a change request, estimating starts too.
+pub fn inbound(root: &Config, mail: &Mail, mode: Option<&str>) -> Result<Value, String> {
+    let est_cfg = estimator_cfg(root);
+    if let Ok(est) = &est_cfg {
+        if estimating::is_case_reply(root, mail) {
+            return Ok(json!({"kind": "estimate_reply", "case": estimating::handle_reply(root, est, mail)?}));
+        }
+    }
+    let entry = mail::route(root, mail, 0)?;
+    let mut out = json!({"kind": "mail", "routing": entry});
+    if let Ok(est) = est_cfg {
+        let cfg = read(&desk_dir(root).join("estimating").join("config.json"), Value::Null);
+        let book = read(&desk_dir(root).join("estimating").join("price_book.json"), Value::Null);
+        let (found, unclear) = estimating::parse_changes(&book, &format!("{} . {}", mail.subject, mail.body));
+        let reads_like_change = !found.is_empty() || !unclear.is_empty();
+        if s(&entry, "owner") == s(&cfg, "estimator") && reads_like_change {
+            let mode = mode.unwrap_or(s(&cfg, "default_mode"));
+            out["estimating"] = estimating::handle_request(root, &est, mode, mail)?;
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::money;
+    #[test]
+    fn money_groups_thousands_and_signs() {
+        assert_eq!(money(1234567), "$12,345.67");
+        assert_eq!(money(-7500), "-$75.00");
+        assert_eq!(money(5), "$0.05");
+    }
+}

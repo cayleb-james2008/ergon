@@ -1,0 +1,46 @@
+seed: HTTP 201
+draft mode: routed to dana-whitfield; case EST-0001 reply_held; mailbox has 0 messages
+screenshot 1-estimate-draft-held.png
+approve draft: Approved and delivered via "Estimating reply (held for approval)" (HTTP 250, 1113 bytes).; mailbox has 1 messages
+customer approved: mailbox has 2 messages (amended contract attached: true)
+screenshot 2-contract-amended-awaiting-signoff.png
+estimator sign-off: Verified. Contract C-2026-0412 v2 stands.
+screenshot 3-contract-verified.png
+auto mode: case EST-0002 reply_sent; mailbox has 3 messages
+screenshot 4-estimate-auto-sent.png
+screenshot 5-mail-sasha-sees-routed-install.png
+screenshot 6-mail-lena-sees-only-hers.png
+screenshot 7-mail-dana.png
+
+--- last message on the wire ---
+From: <estimating@demo-furnishings.example>
+To: treyes@westbrook-athletics.example
+Subject: Re: Change request: gym bleachers [EST-0002]
+Date: Thu, 03 Dec 2026 21:14:03 +0000
+Message-ID: <1796332443055.5@ergon.local>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="----=_ErgonBoundary_1796332443055_5"
+
+------=_ErgonBoundary_1796332443055_5
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Hi Tom,
+
+Thanks for the change request on Gym bleacher replacement. Here is the price of the change against contract C-2026-0377:
+
+  Telescopic bleacher section (15 row): 5 -> 6 (+1): $16,350.00
+  Change-order handling fee: $327.00
+
+Change total: $16,677.00
+Contract total today: $81,750.00
+Contract total if you approve: $98,427.00
+
+Reply "approved" to this email and we will issue the amended contract right away. Lead times stay as quoted unless we tell you otherwise.
+
+Dana Whitfield
+Estimating, Demo Furnishings Co.
+(555) 010-0142
+[EST-0002]
+
+------=_ErgonBoundary_1796332443055_5--

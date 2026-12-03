@@ -13,6 +13,7 @@ pub mod auth;
 pub mod backup;
 pub mod company_db;
 pub mod connectors;
+pub mod desk;
 pub mod docs;
 pub mod file_history;
 pub mod library;
