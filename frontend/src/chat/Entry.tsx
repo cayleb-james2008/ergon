@@ -1,10 +1,13 @@
 // Work Entry cards & inline Approval/File-Diff card for the central Conversation Thread.
 // Keeps clean typography, tabular-nums timestamps, inline file diff preview, 1-click Word/Excel & SHA-256 receipt export.
 import { memo, useEffect, useState } from "react";
-import { Check, ChevronDown, Copy, FileDown, FileSpreadsheet, FileText, Hourglass, PackageCheck, Repeat, ShieldCheck } from "lucide-react";
+import { Check, ChevronDown, FileDown, FileSpreadsheet, FileText, Hourglass, PackageCheck, Repeat, RotateCcw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/kibo-ui/pill";
+import { CopyButton } from "@/components/arc/copy-button";
+import { ApprovalGateCard, riskBadgeText } from "@/affect/ApprovalGateCard";
+import { CheckpointTimeline } from "@/affect/CheckpointTimeline";
 import { computeLineDiff } from "@/lib/diff";
 import {
   exportClientPackDownload,
@@ -240,6 +243,7 @@ export const FinishedEntry = memo(function FinishedEntry({
   useServerExport,
   uiMode = "simple",
   onOpenFile,
+  onRevise,
   onSaveRoutine,
 }: {
   time: string;
@@ -252,6 +256,7 @@ export const FinishedEntry = memo(function FinishedEntry({
   useServerExport?: boolean;
   uiMode?: "simple" | "advanced";
   onOpenFile?: (path: string) => void;
+  onRevise?: (prompt: string) => void;
   onSaveRoutine?: (
     name: string,
     prompt: string,
@@ -333,20 +338,12 @@ export const FinishedEntry = memo(function FinishedEntry({
     }
   };
 
-  const handleCopySummary = async () => {
-    const lines = [
-      `# ${task || "Completed deliverable"}`,
-      "",
-      result,
-      ...(files.length ? ["", "Saved workspace files:", ...files.map((f) => `- ${f}`)] : []),
-    ];
-    try {
-      await navigator.clipboard.writeText(lines.join("\n"));
-      toast.success("Copied client-ready summary.");
-    } catch {
-      toast.error("Could not access clipboard.");
-    }
-  };
+  const summaryText = [
+    `# ${task || "Completed deliverable"}`,
+    "",
+    result,
+    ...(files.length ? ["", "Saved workspace files:", ...files.map((f) => `- ${f}`)] : []),
+  ].join("\n");
 
   return (
     <EntryShell label="Finished work" time={time} title={task || "Completed task"} status={<FinishedPill />}>
@@ -500,16 +497,13 @@ export const FinishedEntry = memo(function FinishedEntry({
               )}
             </>
           )}
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            className="max-md:min-h-11 gap-1.5 text-xs text-ink-2 hover:text-ink"
-            onClick={() => void handleCopySummary()}
-          >
-            <Copy className="size-3.5" strokeWidth={1.5} aria-hidden />
-            {simpleMode ? "Copy" : "Copy summary"}
-          </Button>
+          <CopyButton
+            variant="plain"
+            value={summaryText}
+            label={simpleMode ? "Copy" : "Copy summary"}
+            className="max-md:min-h-11 text-xs text-ink-2 hover:text-ink"
+            onCopied={() => toast.success("Copied client-ready summary.")}
+          />
         </div>
         {simpleMode && (
           <Details label="Receipts & save as routine">
@@ -614,7 +608,7 @@ export const FinishedEntry = memo(function FinishedEntry({
             label={simpleMode ? `How Ergon did this (${steps.length} steps)` : `Inspect tool steps (${steps.length})`}
             ariaLabel={`Inspect tool steps (${steps.length})`}
           >
-            <StepList steps={steps} />
+            <CheckpointTimeline steps={steps} onOpenFile={onOpenFile} onRevise={onRevise} />
           </Details>
         )}
       </div>
@@ -689,8 +683,16 @@ export function WaitingEntry({
     }
   };
 
+  const riskMeta = riskBadgeText(matchedDecision?.kind, matchedDecision?.severity);
+
   return (
-    <EntryShell label="Waiting on you" time={time} title={name ? `Approve change to ${name}?` : "Waiting on your approval"} status={<WaitingPill />}>
+    <ApprovalGateCard
+      riskLabel={riskMeta.label}
+      riskTone={riskMeta.tone}
+      title={name ? `Approve change to ${name}?` : "Waiting on your approval"}
+      headerSlot={<WaitingPill />}
+      className="p-0 gap-0 overflow-hidden rounded-entry"
+    >
       <Cells>
         <Cell label="Waiting for"><span className="mono">{name || "your approval"}</span></Cell>
         <Cell label="Decision">Approve, hold, or revise</Cell>
@@ -803,11 +805,11 @@ export function WaitingEntry({
 
         {steps && steps.length > 0 && (
           <Details label={`Inspect tool steps (${steps.length})`}>
-            <StepList steps={steps} />
+            <CheckpointTimeline steps={steps} onOpenFile={onOpenFile} onRevise={onRevise} />
           </Details>
         )}
       </div>
-    </EntryShell>
+    </ApprovalGateCard>
   );
 }
 
@@ -837,10 +839,42 @@ export function Failure({ raw }: { raw: string }) {
   );
 }
 
-export function UserLine({ text }: { text: string }) {
+export function UserLine({
+  text,
+  onRevise,
+}: {
+  text: string;
+  onRevise?: (prompt: string) => void;
+}) {
+  // Clipboard feedback handled inline by Arc CopyButton.
+
   return (
-    <div className="flex justify-end">
-      <p className="max-w-[84%] whitespace-pre-wrap break-words rounded-card border border-hairline bg-board px-4 py-2.5 text-ui leading-6 text-ink">{text}</p>
+    <div className="group flex flex-col items-end gap-1">
+      <div
+        data-user-bubble
+        className="max-w-[84%] rounded-card border border-hairline bg-board px-4 py-2.5 text-ui leading-6 text-ink"
+      >
+        <p className="whitespace-pre-wrap break-words">{text}</p>
+      </div>
+      <div className="flex items-center gap-1 opacity-100 transition-opacity duration-(--dur-press) sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+        <CopyButton
+          variant="plain"
+          value={text}
+          label="Copy prompt"
+          className="min-h-7 px-2 py-0.5 text-xs text-ink-2 hover:bg-board hover:text-ink max-md:min-h-11 max-md:px-2.5"
+        />
+        {onRevise && (
+          <button
+            type="button"
+            aria-label="Reuse prompt in composer"
+            onClick={() => onRevise(text)}
+            className="focus-ring inline-flex min-h-7 min-w-7 cursor-pointer items-center gap-1 rounded-chip px-2 py-0.5 text-xs font-medium text-ink-2 hover:bg-board hover:text-ink max-md:min-h-11 max-md:px-2.5"
+          >
+            <RotateCcw className="size-3.5" strokeWidth={1.5} aria-hidden />
+            <span>Reuse</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 }

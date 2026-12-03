@@ -1,0 +1,22 @@
+{
+  "items": {
+    "illos/interface/task-board": {
+      "name": "illos/interface/task-board",
+      "source": "https://illos.dev/r/interface/task-board.json",
+      "page": "https://illos.dev/library/interface/task-board",
+      "license": "Illos Free (https://illos.dev/license)",
+      "dependencies": []
+    },
+    "illos/interface/no-assistants": {
+      "name": "illos/interface/no-assistants",
+      "source": "https://illos.dev/r/interface/no-assistants.json",
+      "page": "https://illos.dev/library/interface/no-assistants",
+      "license": "Illos Free (https://illos.dev/license)",
+      "dependencies": []
+    }
+  },
+  "registry": "https://illos.dev/catalog.json",
+  "license": "Illos Free (https://illos.dev/license)",
+  "bridgePreset": "ergon",
+  "updatedAt": "2026-12-02T19:36:50.510Z"
+}

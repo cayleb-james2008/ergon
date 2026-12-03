@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { PanelModal, usePanelModalClose } from "@/shell/PanelModal";
+import { IllosNoAssistants } from "@/components/illos/no-assistants";
 import { PipelineBuilder, makeDefaultStep, validatePipelineSteps } from "@/shell/PipelineBuilder";
 import { PipelineRunStrip } from "@/shell/CheckpointCard";
 import { StarterPlaybooksBar } from "@/shell/StarterPlaybooksBar";
@@ -1384,9 +1385,12 @@ function RoutinesBody({
                         </Button>
                       </div>
                     ) : runs.length === 0 ? (
-                      <p className="text-xs text-ink-2">
-                        No runs recorded yet. Click Run now or wait for the next scheduled tick.
-                      </p>
+                      <div className="flex flex-col items-center rounded-sm border border-hairline bg-surface px-3 py-3 text-center">
+                        <IllosNoAssistants className="mx-auto mb-2 w-40 max-w-full" />
+                        <p className="text-xs text-ink-2">
+                          No runs recorded yet. Click Run now or wait for the next scheduled tick.
+                        </p>
+                      </div>
                     ) : (
                       <ul className="divide-y divide-hairline rounded-sm border border-hairline bg-surface">
                         {runs.slice(0, 10).map((run) => {

@@ -1,0 +1,159 @@
+/* Ergon Pentelic Marble & Obsidian True Snell Optical Liquid Glass
+ * - Activated strictly when <html data-surface="glass"> (controlled via Settings).
+ * - Uses per-element userSpaceOnUse SVG Snell refraction (#ergon-lg-clear-* / #ergon-lg-sheet-*):
+ *   crystal-clear interiors (14-18% tint) with real curved lens edge bending,
+ *   fixed top-left Fresnel rim bevel, zero cursor-tracking glow, zero milky haze.
+ */
+
+/* Classical architectural cornice divider and card top accent (Marble & Glass) */
+.classical-rule {
+  height: 3px;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid color-mix(in oklab, var(--hairline) 55%, transparent);
+}
+
+.classical-card {
+  position: relative;
+}
+
+.classical-card::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 14px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--blue) 30%, var(--hairline)) 50%,
+    transparent
+  );
+}
+
+/* Subtle progressive scrollability shadow hints for #thread */
+.thread-scroller {
+  scroll-behavior: smooth;
+  background:
+    linear-gradient(var(--canvas) 24%, transparent) center top / 100% 24px no-repeat local,
+    linear-gradient(transparent, var(--canvas) 76%) center bottom / 100% 24px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, var(--scroll-hint-shade), transparent) center top / 100% 10px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, var(--scroll-hint-shade), transparent) center bottom / 100% 10px no-repeat scroll;
+}
+
+:root[data-surface="glass"] .thread-scroller {
+  background: none;
+}
+
+:root[data-surface="glass"] {
+  --glass-clear-bg: color-mix(in oklab, var(--surface) 40%, transparent);
+  --glass-pill-bg: color-mix(in oklab, var(--raised) 44%, transparent);
+  --glass-pill-hover-bg: color-mix(in oklab, var(--raised) 66%, transparent);
+  --glass-sheet-bg: color-mix(in oklab, var(--surface) 88%, transparent);
+  --glass-border: color-mix(in oklab, var(--ink) 12%, var(--glass-rim-tint));
+  --glass-fallback-filter: saturate(145%);
+  --glass-sheet-fallback: blur(12px) saturate(135%);
+}
+
+:root[data-theme="dark"][data-surface="glass"] {
+  --glass-clear-bg: color-mix(in oklab, var(--surface) 28%, transparent);
+  --glass-pill-bg: color-mix(in oklab, var(--raised) 30%, transparent);
+  --glass-pill-hover-bg: color-mix(in oklab, var(--raised) 46%, transparent);
+  --glass-sheet-bg: color-mix(in oklab, var(--surface) 86%, transparent);
+  --glass-border: color-mix(in oklab, var(--ink) 16%, var(--glass-rim-tint));
+}
+
+@supports not (backdrop-filter: url(#ergon-lg-clear-test)) {
+  :root[data-surface="glass"] {
+    --glass-fallback-filter: blur(8px) saturate(145%);
+  }
+}
+
+/* Clean Pentelic studio-lit luminous canvas (zero grid lines, zero cursor spotlight) */
+:root[data-surface="glass"] .bg-canvas {
+  background-color: var(--canvas);
+  background-image:
+    radial-gradient(ellipse 80% 54% at 50% -8%, var(--glass-canvas-glow-1), transparent 72%),
+    radial-gradient(ellipse 70% 50% at 86% 106%, var(--glass-canvas-glow-2), transparent 70%);
+}
+
+/* Declaration #1: Crystal-clear Snell-refractive Glass panels & pills */
+:root[data-surface="glass"] [data-glass-panel]:not([role="dialog"]),
+:root[data-surface="glass"] .classical-card:not([role="dialog"]),
+:root[data-surface="glass"] #composer-card,
+:root[data-surface="glass"] #decisions-list > section,
+:root[data-surface="glass"] [data-user-bubble],
+:root[data-surface="glass"] [data-glass-pill],
+:root[data-surface="glass"] [data-autonomy-trigger],
+:root[data-surface="glass"] [data-handoff-relay] [data-relay-pill],
+:root[data-surface="glass"] [data-starter-card] {
+  background-color: var(--glass-clear-bg);
+  background-image: linear-gradient(180deg, var(--glass-surface-sheen) 0%, transparent 52%);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-panel-shadow);
+  -webkit-backdrop-filter: var(--lg-filter, var(--glass-fallback-filter)) saturate(145%);
+  backdrop-filter: var(--lg-filter, var(--glass-fallback-filter)) saturate(145%);
+}
+
+:root[data-surface="glass"] [data-glass-pill],
+:root[data-surface="glass"] [data-autonomy-trigger],
+:root[data-surface="glass"] [data-handoff-relay] [data-relay-pill],
+:root[data-surface="glass"] [data-starter-card] {
+  background-color: var(--glass-pill-bg);
+  box-shadow: var(--glass-pill-shadow);
+}
+
+:root[data-surface="glass"] #composer-card,
+:root[data-surface="glass"] [data-approval-gate],
+:root[data-surface="glass"] #decisions-list > section {
+  position: relative;
+}
+
+/* Declaration #2: Floating reading sheets & dialogs (optical bezel + readable diffused interior) */
+:root[data-surface="glass"] [role="dialog"],
+:root[data-surface="glass"] [data-autonomy-dialog] {
+  background-color: var(--glass-sheet-bg);
+  background-image: linear-gradient(180deg, var(--glass-surface-sheen) 0%, transparent 52%);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-panel-shadow);
+  -webkit-backdrop-filter: var(--lg-filter, var(--glass-sheet-fallback)) saturate(135%);
+  backdrop-filter: var(--lg-filter, var(--glass-sheet-fallback)) saturate(135%);
+}
+
+/* Single pure glass composer capsule in Glass mode (no opaque inner box sticker) */
+:root[data-surface="glass"] #composer-card [data-slot="textarea-control"],
+:root[data-surface="glass"] #composer-input {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+:root[data-surface="glass"] #composer-card [data-slot="textarea-control"]::before {
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-surface="glass"] [data-glass-pill]:hover,
+  :root[data-surface="glass"] [data-autonomy-trigger]:hover,
+  :root[data-surface="glass"] [data-handoff-relay] [data-relay-pill]:hover,
+  :root[data-surface="glass"] [data-starter-card]:hover {
+    background-color: var(--glass-pill-hover-bg);
+  }
+}
+
+@media (forced-colors: active) {
+  :root[data-surface="glass"] * {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  :root[data-surface="glass"] [data-glass-panel],
+  :root[data-surface="glass"] .classical-card,
+  :root[data-surface="glass"] #composer-card,
+  :root[data-surface="glass"] #decisions-list > section,
+  :root[data-surface="glass"] [data-glass-pill] {
+    background-color: Canvas !important;
+    background-image: none !important;
+    color: CanvasText !important;
+    border-color: CanvasText !important;
+    box-shadow: none !important;
+  }
+}

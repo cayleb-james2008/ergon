@@ -29,6 +29,7 @@ import { toast } from "sonner";
 import { PanelModal, usePanelModalClose } from "@/shell/PanelModal";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
+import { ConfirmMorph } from "@/components/arc/confirm-morph";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
@@ -1175,16 +1176,18 @@ function ConnectorsBody({
                           ) : null}
                         </p>
                       </div>
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={`Delete webhook ${rule.name}`}
-                        className="max-md:min-h-11 max-md:min-w-11 text-ink-2 hover:text-destructive-foreground"
-                        onClick={() => void handleDeleteTrigger(rule)}
-                      >
-                        <Trash2 className="size-4" strokeWidth={1.5} aria-hidden />
-                      </Button>
+                      <ConfirmMorph
+                        label="Delete"
+                        icon={<Trash2 className="size-3.5" strokeWidth={1.5} aria-hidden />}
+                        prompt="Delete?"
+                        confirmLabel="Remove"
+                        cancelLabel="Cancel"
+                        pendingLabel="Removing"
+                        doneLabel="Removed"
+                        tone="danger"
+                        className="shrink-0 max-md:min-h-11"
+                        onConfirm={() => handleDeleteTrigger(rule)}
+                      />
                     </div>
 
                     <div className="flex min-w-0 w-full flex-wrap items-center gap-2 rounded-sm border border-hairline bg-board/50 px-2.5 py-1.5">
@@ -1723,16 +1726,18 @@ function ConnectorsBody({
                           )}
                         </p>
                       </div>
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={`Delete IMAP trigger ${rule.name}`}
-                        className="shrink-0 max-md:min-h-11 max-md:min-w-11 text-ink-2 hover:text-destructive-foreground"
-                        onClick={() => void handleDeleteTrigger(rule)}
-                      >
-                        <Trash2 className="size-4" strokeWidth={1.5} aria-hidden />
-                      </Button>
+                      <ConfirmMorph
+                        label="Delete"
+                        icon={<Trash2 className="size-3.5" strokeWidth={1.5} aria-hidden />}
+                        prompt="Delete?"
+                        confirmLabel="Remove"
+                        cancelLabel="Cancel"
+                        pendingLabel="Removing"
+                        doneLabel="Removed"
+                        tone="danger"
+                        className="shrink-0 max-md:min-h-11"
+                        onConfirm={() => handleDeleteTrigger(rule)}
+                      />
                     </li>
                   );
                 }
@@ -1769,16 +1774,18 @@ function ConnectorsBody({
                         )}
                       </p>
                     </div>
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={`Delete watched folder ${rule.name}`}
-                      className="shrink-0 max-md:min-h-11 max-md:min-w-11 text-ink-2 hover:text-destructive-foreground"
-                      onClick={() => void handleDeleteTrigger(rule)}
-                    >
-                      <Trash2 className="size-4" strokeWidth={1.5} aria-hidden />
-                    </Button>
+                    <ConfirmMorph
+                      label="Delete"
+                      icon={<Trash2 className="size-3.5" strokeWidth={1.5} aria-hidden />}
+                      prompt="Delete?"
+                      confirmLabel="Remove"
+                      cancelLabel="Cancel"
+                      pendingLabel="Removing"
+                      doneLabel="Removed"
+                      tone="danger"
+                      className="shrink-0 max-md:min-h-11"
+                      onConfirm={() => handleDeleteTrigger(rule)}
+                    />
                   </li>
                 );
               })}
@@ -2307,16 +2314,18 @@ function ConnectorsBody({
                           <Send className="size-3.5" strokeWidth={1.5} aria-hidden />
                           {testingOutboundId === c.id ? "Testing…" : "Test Delivery"}
                         </Button>
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={`Delete connector ${c.name}`}
-                          className="max-md:min-h-11 max-md:min-w-11 text-ink-2 hover:text-destructive-foreground"
-                          onClick={() => void handleDeleteOutbound(c)}
-                        >
-                          <Trash2 className="size-4" strokeWidth={1.5} aria-hidden />
-                        </Button>
+                        <ConfirmMorph
+                          label="Delete"
+                          icon={<Trash2 className="size-3.5" strokeWidth={1.5} aria-hidden />}
+                          prompt="Delete?"
+                          confirmLabel="Remove"
+                          cancelLabel="Cancel"
+                          pendingLabel="Removing"
+                          doneLabel="Removed"
+                          tone="danger"
+                          className="shrink-0 max-md:min-h-11"
+                          onConfirm={() => handleDeleteOutbound(c)}
+                        />
                       </div>
                     </div>
                   </li>

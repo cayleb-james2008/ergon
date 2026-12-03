@@ -22,6 +22,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { AutonomyControl, useAutonomyLevel } from "@/affect/AutonomyDial";
 import {
   buildItems,
   Failure,
@@ -171,6 +172,7 @@ export function Chat({
 }) {
   const simpleMode = uiMode === "simple";
   const firstName = String(personName || "").trim().split(/\s+/)[0] || "there";
+  const [autonomy, setAutonomy] = useAutonomyLevel();
   const bottomRef = useRef<HTMLDivElement>(null);
   const attachRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -608,8 +610,10 @@ export function Chat({
         </div>
       )}
       <div
+        id="composer-card"
+        data-glass-panel
         className={cn(
-          "flex flex-col gap-2 border border-hairline bg-board/45 p-2.5 shadow-card motion-safe:transition-[border-color] motion-safe:duration-(--dur-reveal) motion-safe:ease-(--ease-house)",
+          "relative z-30 flex flex-col gap-2 border border-hairline bg-board/45 p-2.5 shadow-card motion-safe:transition-[border-color] motion-safe:duration-(--dur-reveal) motion-safe:ease-(--ease-house)",
           simpleMode ? "rounded-2xl bg-surface p-3" : "rounded-dialog"
         )}
       >
@@ -633,10 +637,11 @@ export function Chat({
               : "Describe a task in plain words: write a report, spreadsheet, or audit…"
           }
           aria-label="Describe a task for your agent"
-          className="min-h-14 resize-none rounded-xl border border-input bg-surface px-1.5 py-1 text-ui leading-6 text-ink"
+          className="min-h-14 resize-none rounded-xl border border-input bg-surface px-2 py-1.5 text-ui leading-6 text-ink"
         />
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
+            <AutonomyControl value={autonomy} onChange={setAutonomy} />
             <input
               ref={attachRef}
               type="file"
@@ -696,7 +701,7 @@ export function Chat({
         if (e.dataTransfer?.files?.length) await handleFiles(e.dataTransfer.files);
       }}
     >
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+      <div className="thread-scroller min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
         <div
           className={cn(
             "mx-auto flex w-full flex-col",
@@ -864,7 +869,7 @@ export function Chat({
           ) : (
             <div id="thread" className="flex flex-col gap-4" aria-live="polite">
               {items.map((item, idx) => {
-                if (item.k === "user") return <UserLine key={idx} text={item.text} />;
+                if (item.k === "user") return <UserLine key={idx} text={item.text} onRevise={handleRevise} />;
                 if (item.k === "finished") {
                   return (
                     <FinishedEntry
@@ -879,6 +884,7 @@ export function Chat({
                       personName={personName}
                       useServerExport={useServerExport}
                       onOpenFile={onOpenFile}
+                      onRevise={handleRevise}
                       onSaveRoutine={onSaveRoutine}
                     />
                   );

@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Clock, GitBranch, Loader2, RefreshCw, Square, XCi
 import { Button } from "@/components/ui/button";
 import { BorderTrail } from "@/components/ui/border-trail";
 import { TextShimmer } from "@/components/ui/text-shimmer";
+import { HandoffRelay } from "@/affect/HandoffRelay";
 import type { LiveRun, LiveRunStep, PipelineChildItemState } from "@/lib/api";
 import { friendlyModeLabel, liveStepNarration, toolLabel } from "@/lib/words";
 
@@ -230,9 +231,14 @@ export function LiveRunTimeline({
       id="live-run-timeline"
       role="status"
       aria-live="polite"
-      className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-card border border-hairline bg-surface p-4 shadow-card"
+      data-glass-panel
+      className="classical-card relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-card border border-hairline bg-surface p-4 shadow-card"
     >
       <BorderTrail size={56} className="opacity-70" />
+      <HandoffRelay
+        steps={normalizedRuns.flatMap((r) => r.steps as LiveRunStep[])}
+        allDone={normalizedRuns.every((r) => !r.active)}
+      />
       {streamError && (
         <div
           role="alert"

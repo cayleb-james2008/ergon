@@ -30,7 +30,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Pill } from "@/components/kibo-ui/pill";
+import { TaskUnitStrip } from "@/components/telemetry/TaskUnitStrip";
 import { Details, FileGlyph, WaitingPill } from "@/chat/Entry";
+import { ApprovalClearState, riskBadgeText } from "@/affect/ApprovalGateCard";
 import { LiveRunTimeline } from "@/chat/LiveRunTimeline";
 import { CheckpointCard, PipelineRunStrip } from "@/shell/CheckpointCard";
 import { PanelModal } from "@/shell/PanelModal";
@@ -1307,6 +1309,7 @@ export const PaperFace = memo(function PaperFace({
                   )}
                   <span>{totalSavedFiles} {totalSavedFiles === 1 ? "file" : "files"} saved</span>
                 </div>
+                <TaskUnitStrip finished={n} waiting={w} stopped={stopped.length} files={totalSavedFiles} />
               </header>
 
               {(metering || liveRunUsage) && (
@@ -1579,11 +1582,15 @@ export const PaperFace = memo(function PaperFace({
                     onOpenFile={onOpenFile}
                   />
                 ))}
-                {lead ? (
+                {lead ? (() => {
+                  const leadRisk = riskBadgeText(lead.kind, lead.severity);
+                  return (
                   <section
                     key={lead.id}
+                    data-approval-gate
+                    data-glass-panel
                     aria-labelledby="lead-h"
-                    className="grid gap-3.5 rounded-card border border-hairline bg-blue-soft p-5"
+                    className="classical-card grid gap-3.5 rounded-card border border-hairline bg-blue-soft p-5"
                   >
                       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
                         <h2 id="lead-h" className="flex min-w-0 items-start gap-2 text-[22px] leading-snug font-medium tracking-[-0.025em] text-ink [overflow-wrap:anywhere]">
@@ -1620,7 +1627,21 @@ export const PaperFace = memo(function PaperFace({
                           ) : null}
                           <span className="min-w-0">{String(lead.summary ?? "Decision waiting on you")}</span>
                         </h2>
-                        <WaitingPill />
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span
+                            className={cn(
+                              "rounded-chip border px-2 py-0.5 text-xs font-medium",
+                              leadRisk.tone === "destructive"
+                                ? "border-status-stopped-fg/40 bg-status-stopped-bg text-status-stopped-fg"
+                                : leadRisk.tone === "risky"
+                                  ? "border-dot-amber/40 bg-pill-warn-bg text-pill-warn-fg"
+                                  : "border-hairline bg-surface text-ink-2",
+                            )}
+                          >
+                            {leadRisk.label}
+                          </span>
+                          <WaitingPill />
+                        </div>
                       </div>
                       <p className="max-w-[60ch] whitespace-pre-line text-sm leading-6 text-ink-2">{leadCopy?.body}</p>
                       {lead.kind === "budget_gate" && (
@@ -1737,13 +1758,9 @@ export const PaperFace = memo(function PaperFace({
                         </p>
                       )}
                     </section>
-                  ) : pausedPipelines.length === 0 && n > 0 ? (
-                    <p
-                      key="quiet"
-                      className="rounded-card border border-hairline bg-surface px-4 py-3 text-sm text-ink-2"
-                    >
-                      Nothing waits on you. Your agent asks here before it deletes anything.
-                    </p>
+                  );
+                })() : pausedPipelines.length === 0 && n > 0 ? (
+                    <ApprovalClearState key="quiet" />
                   ) : null}
                 {settled.length > 0 && (
                   <div className="mt-3">

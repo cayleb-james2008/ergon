@@ -6,7 +6,7 @@
 //    Browser IndexedDB Engine / BYOK OpenAI-compatible in sessionStorage / Connect to Local Ergon in Web mode)
 // 4. Version & Update check
 import { useEffect, useState } from "react";
-import { Coins, Cpu, Download, ExternalLink, FileCheck2, LifeBuoy, Monitor, Moon, Plus, SlidersHorizontal, Sun, Trash2, UserPlus, Users } from "lucide-react";
+import { Coins, Cpu, Download, ExternalLink, FileCheck2, Layers, LifeBuoy, Monitor, Moon, Plus, SlidersHorizontal, Sun, Trash2, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PanelModal, usePanelModalClose } from "@/shell/PanelModal";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
@@ -72,6 +72,7 @@ const NATIVE_PROVIDER_PRESETS: ReadonlyArray<{
 ];
 
 export type Theme = "system" | "light" | "dark";
+export type Surface = "marble" | "glass";
 
 type LnaRequestInit = RequestInit & {
   targetAddressSpace?: "loopback" | "local" | "public";
@@ -96,6 +97,8 @@ async function queryLnaPermissionSafe(
 function SettingsBody({
   theme,
   onTheme,
+  surface = "marble",
+  onSurface,
   uiMode = "simple",
   onUiMode,
   status,
@@ -116,6 +119,8 @@ function SettingsBody({
 }: {
   theme: Theme;
   onTheme: (t: Theme) => void;
+  surface?: Surface;
+  onSurface?: (s: Surface) => void;
   uiMode?: "simple" | "advanced";
   onUiMode?: (m: "simple" | "advanced") => void;
   status: Status | null | "error";
@@ -604,6 +609,38 @@ function SettingsBody({
             </SegmentedControlItem>
           </SegmentedControl>
         </div>
+
+        {onSurface && (
+          <>
+            <div className="classical-rule my-1" aria-hidden />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-medium text-ink">Surface style</h4>
+                <p className="text-xs text-ink-2">Choose warm marble surfaces or optical Liquid Glass panels and buttons.</p>
+              </div>
+              <SegmentedControl aria-label="Surface style">
+                <SegmentedControlItem
+                  data-id="marble"
+                  aria-pressed={surface === "marble"}
+                  data-checked={surface === "marble" ? "" : undefined}
+                  className="min-h-11 gap-1.5 px-3 md:min-h-8"
+                  onClick={() => onSurface("marble")}
+                >
+                  Marble
+                </SegmentedControlItem>
+                <SegmentedControlItem
+                  data-id="glass"
+                  aria-pressed={surface === "glass"}
+                  data-checked={surface === "glass" ? "" : undefined}
+                  className="min-h-11 gap-1.5 px-3 md:min-h-8"
+                  onClick={() => onSurface("glass")}
+                >
+                  <Layers className="size-3.5" strokeWidth={1.5} aria-hidden />Liquid Glass
+                </SegmentedControlItem>
+              </SegmentedControl>
+            </div>
+          </>
+        )}
       </section>
 
       {/* 2. Workspace Switcher */}
@@ -1240,6 +1277,8 @@ function SettingsBody({
 export function SettingsPanel({
   theme,
   onTheme,
+  surface = "marble",
+  onSurface,
   uiMode = "simple",
   onUiMode,
   status,
@@ -1263,6 +1302,8 @@ export function SettingsPanel({
 }: {
   theme: Theme;
   onTheme: (t: Theme) => void;
+  surface?: Surface;
+  onSurface?: (s: Surface) => void;
   uiMode?: "simple" | "advanced";
   onUiMode?: (m: "simple" | "advanced") => void;
   status: Status | null | "error";
@@ -1305,6 +1346,8 @@ export function SettingsPanel({
       <SettingsBody
         theme={theme}
         onTheme={onTheme}
+        surface={surface}
+        onSurface={onSurface}
         uiMode={uiMode}
         onUiMode={onUiMode}
         status={status}

@@ -44,7 +44,8 @@ import { RailPanelButton } from "@/shell/RailPanelButton";
 import type { InspectorTab } from "@/shell/InspectorDrawer";
 import { PersonSelect, WorkspaceSwitcherPanel } from "@/shell/PersonSelect";
 import { AuthScreen } from "@/shell/AuthScreen";
-import type { Theme } from "@/shell/SettingsPanel";
+import type { Surface, Theme } from "@/shell/SettingsPanel";
+import { LiquidGlassDefs } from "@/components/LiquidGlassDefs";
 import { UpdateStrip, VersionRow, useUpdate } from "@/shell/Update";
 import { ErgonLogo } from "@/shell/ErgonLogo";
 
@@ -126,6 +127,43 @@ function useUiMode(): [UiMode, (m: UiMode) => void] {
   }, []);
 
   return [uiMode, set];
+}
+
+function readStoredSurface(): Surface {
+  try {
+    const q = new URLSearchParams(window.location.search).get("surface");
+    if (q === "glass" || q === "marble") return q;
+    const saved = localStorage.getItem("ergon-surface");
+    if (saved === "glass" || saved === "marble") return saved;
+  } catch { /* ignore */ }
+  return "marble";
+}
+
+function useSurface(): [Surface, (s: Surface) => void] {
+  const [surface, setSurface] = useState<Surface>(readStoredSurface);
+
+  useEffect(() => {
+    document.documentElement.dataset.surface = surface;
+  }, [surface]);
+
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== null && e.key !== "ergon-surface") return;
+      setSurface(readStoredSurface());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  const set = useCallback((next: Surface) => {
+    setSurface(next);
+    document.documentElement.dataset.surface = next;
+    try {
+      localStorage.setItem("ergon-surface", next);
+    } catch { /* ignore */ }
+  }, []);
+
+  return [surface, set];
 }
 
 function readStoredTheme(): Theme {
@@ -271,6 +309,8 @@ function WorkspaceApp({
   auth,
   theme,
   setTheme,
+  surface,
+  setSurface,
   uiMode,
   setUiMode,
   onSignOut,
@@ -279,6 +319,8 @@ function WorkspaceApp({
   auth: AuthMePayload | null;
   theme: Theme;
   setTheme: (t: Theme) => void;
+  surface: Surface;
+  setSurface: (s: Surface) => void;
   uiMode: UiMode;
   setUiMode: (m: UiMode) => void;
   onSignOut: () => Promise<void>;
@@ -1020,6 +1062,7 @@ function WorkspaceApp({
     return (
       <LazyMotion features={domAnimation} strict>
         <MotionConfig reducedMotion="user">
+          <LiquidGlassDefs active={surface === "glass"} />
           <Toaster
             position="bottom-right"
             theme={theme}
@@ -1052,6 +1095,7 @@ function WorkspaceApp({
   return (
     <LazyMotion features={domAnimation} strict>
     <MotionConfig reducedMotion="user">
+    <LiquidGlassDefs active={surface === "glass"} />
     <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
       <Toaster
         position="bottom-right"
@@ -1750,6 +1794,8 @@ function WorkspaceApp({
       <SettingsPanel
         theme={theme}
         onTheme={setTheme}
+        surface={surface}
+        onSurface={setSurface}
         uiMode={uiMode}
         onUiMode={setUiMode}
         status={desk.status}
@@ -1842,6 +1888,7 @@ function WorkspaceApp({
 
 export function App() {
   const [theme, setTheme] = useTheme();
+  const [surface, setSurface] = useSurface();
   const [uiMode, setUiMode] = useUiMode();
   const [auth, setAuth] = useState<AuthMePayload | null>(null);
   const [authLoading, setAuthLoading] = useState(!isWebStandalone());
@@ -1902,6 +1949,8 @@ export function App() {
       auth={auth}
       theme={theme}
       setTheme={setTheme}
+      surface={surface}
+      setSurface={setSurface}
       uiMode={uiMode}
       setUiMode={setUiMode}
       onSignOut={handleSignOut}

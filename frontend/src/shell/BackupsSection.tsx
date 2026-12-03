@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Pill } from "@/components/kibo-ui/pill";
+import { IllosTaskBoard } from "@/components/illos/task-board";
 import {
   call,
   hasBackups,
@@ -351,9 +352,12 @@ export function BackupsSection({
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-ink">Available snapshots</span>
             {backups.length === 0 ? (
-              <p className="rounded-sm border border-hairline bg-surface px-3 py-2.5 text-xs text-ink-2">
-                No snapshots created yet. Click Run Backup Now to write your first verified archive.
-              </p>
+              <div className="flex flex-col items-center rounded-sm border border-hairline bg-surface px-3 py-3 text-center">
+                <IllosTaskBoard className="mx-auto mb-2 w-40 max-w-full" />
+                <p className="text-xs text-ink-2">
+                  No snapshots created yet. Click Run Backup Now to write your first verified archive.
+                </p>
+              </div>
             ) : (
               <ul
                 id="settings-backups-list"
