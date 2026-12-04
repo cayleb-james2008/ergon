@@ -5,6 +5,7 @@
 //! - `<root_data_dir>/company/desktop_nodes.json` (`0600` atomic JSON)
 //! - `<root_data_dir>/company/desktop_sessions.json` (`0600` atomic JSON, SHA-256 hash chain)
 
+use crate::desktop_driver;
 use crate::receipts::sha256_hex;
 use crate::records::now_millis;
 use crate::tools::{atomic_write_bytes_with_mode, truncate};
@@ -12,24 +13,14 @@ use crate::{auth, tripwire};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-#[cfg(not(windows))]
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 pub const TOKEN_PREFIX: &str = "ergd_";
 const DEFAULT_TOKEN_TTL_SECS: u64 = 3600;
-const MAX_AUDIT_ENTRIES: usize = 500;
 
 /// Valid 4x4 slate-blue PNG for deterministic simulated screenshots.
-const SIM_PNG_BYTES: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
-    0x52, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x02, 0x00, 0x00, 0x00, 0x26,
-    0x93, 0x09, 0x29, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60,
-    0xA0, 0x3D, 0x00, 0x82, 0x81, 0x81, 0xE1, 0xFF, 0x63, 0x60, 0x04, 0x00, 0x1E, 0xC6, 0x03,
-    0x03, 0x68, 0xC3, 0x45, 0x59, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42,
-    0x60, 0x82,
-];
+const SIM_PNG_BYTES: &[u8] = desktop_driver::SIM_PNG_BYTES;
 
 static DESKTOP_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -192,6 +183,11 @@ pub struct DesktopNode {
     pub paired_ms: u64,
     pub last_seen_ms: u64,
     pub capabilities: Vec<String>,
+    pub pubkey_hex: Option<String>,
+    pub x25519_pubkey_hex: Option<String>,
+    pub remote_active: bool,
+    pub lease_holder: Option<String>,
+    pub latency_ms: Option<u64>,
     pub sim_state: SimDesktopState,
 }
 
@@ -208,6 +204,11 @@ impl DesktopNode {
             "paired_ms": self.paired_ms,
             "last_seen_ms": self.last_seen_ms,
             "capabilities": self.capabilities,
+            "pubkey_hex": self.pubkey_hex,
+            "x25519_pubkey_hex": self.x25519_pubkey_hex,
+            "remote_active": self.remote_active,
+            "lease_holder": self.lease_holder,
+            "latency_ms": self.latency_ms,
             "active_window": self.sim_state.windows.iter().find(|w| w.focused).map(|w| w.title.clone()),
         })
     }
@@ -245,6 +246,11 @@ impl DesktopNode {
             paired_ms: v["paired_ms"].as_u64().unwrap_or(0),
             last_seen_ms: v["last_seen_ms"].as_u64().unwrap_or(0),
             capabilities: caps,
+            pubkey_hex: v["pubkey_hex"].as_str().map(str::to_string),
+            x25519_pubkey_hex: v["x25519_pubkey_hex"].as_str().map(str::to_string),
+            remote_active: v["remote_active"].as_bool().unwrap_or(false),
+            lease_holder: v["lease_holder"].as_str().map(str::to_string),
+            latency_ms: v["latency_ms"].as_u64(),
             sim_state: SimDesktopState::from_json(&v["sim_state"]),
         })
     }
@@ -254,6 +260,7 @@ fn default_capabilities() -> Vec<String> {
     [
         "screenshot",
         "list_windows",
+        "a11y_tree",
         "focus_window",
         "click",
         "double_click",
@@ -261,6 +268,10 @@ fn default_capabilities() -> Vec<String> {
         "hotkey",
         "scroll",
         "status",
+        "exec.run",
+        "fs.read",
+        "fs.write",
+        "diag.bundle",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -363,6 +374,9 @@ pub struct DesktopAuditEntry {
     pub action: String,
     pub params_summary: String,
     pub ok: bool,
+    pub before_snapshot_ref: Option<String>,
+    pub after_snapshot_ref: Option<String>,
+    pub ticket_id: Option<String>,
     pub prev_hash: String,
     pub hash: String,
 }
@@ -380,6 +394,9 @@ impl DesktopAuditEntry {
             "action": self.action,
             "params_summary": self.params_summary,
             "ok": self.ok,
+            "before_snapshot_ref": self.before_snapshot_ref,
+            "after_snapshot_ref": self.after_snapshot_ref,
+            "ticket_id": self.ticket_id,
             "prev_hash": self.prev_hash,
             "hash": self.hash,
         })
@@ -397,13 +414,16 @@ impl DesktopAuditEntry {
             action: v["action"].as_str().unwrap_or("").to_string(),
             params_summary: v["params_summary"].as_str().unwrap_or("").to_string(),
             ok: v["ok"].as_bool().unwrap_or(false),
+            before_snapshot_ref: v["before_snapshot_ref"].as_str().map(str::to_string),
+            after_snapshot_ref: v["after_snapshot_ref"].as_str().map(str::to_string),
+            ticket_id: v["ticket_id"].as_str().map(str::to_string),
             prev_hash: v["prev_hash"].as_str().unwrap_or("").to_string(),
             hash: v["hash"].as_str().unwrap_or("").to_string(),
         })
     }
 
     fn compute_hash(&self) -> String {
-        let canonical = format!(
+        let mut canonical = format!(
             "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
             self.seq,
             self.ts_ms,
@@ -417,6 +437,17 @@ impl DesktopAuditEntry {
             self.ok,
             self.prev_hash
         );
+        if self.before_snapshot_ref.is_some()
+            || self.after_snapshot_ref.is_some()
+            || self.ticket_id.is_some()
+        {
+            canonical.push_str(&format!(
+                "|{}|{}|{}",
+                self.before_snapshot_ref.as_deref().unwrap_or(""),
+                self.after_snapshot_ref.as_deref().unwrap_or(""),
+                self.ticket_id.as_deref().unwrap_or("")
+            ));
+        }
         sha256_hex(canonical.as_bytes())
     }
 }
@@ -513,6 +544,9 @@ impl SessionsStore {
         action: &str,
         params_summary: &str,
         ok: bool,
+        before_snapshot_ref: Option<String>,
+        after_snapshot_ref: Option<String>,
+        ticket_id: Option<String>,
     ) -> u64 {
         let ts_ms = now_millis();
         let (seq, prev_hash) = match self.audit.last() {
@@ -530,14 +564,14 @@ impl SessionsStore {
             action: action.to_string(),
             params_summary: params_summary.to_string(),
             ok,
+            before_snapshot_ref,
+            after_snapshot_ref,
+            ticket_id,
             prev_hash,
             hash: String::new(),
         };
         entry.hash = entry.compute_hash();
-        if self.audit.len() >= MAX_AUDIT_ENTRIES {
-            let drain = self.audit.len() + 1 - MAX_AUDIT_ENTRIES;
-            self.audit.drain(..drain);
-        }
+        // Unbounded append-only SHA-256 hash chain (never truncate genesis entries).
         self.audit.push(entry);
 
         if is_admin_remote {
@@ -573,11 +607,48 @@ pub fn verify_audit_chain(root_data_dir: &Path) -> (bool, usize) {
         if entry.hash != entry.compute_hash() {
             return (false, store.audit.len());
         }
+        if i == 0 && entry.prev_hash != "genesis" {
+            return (false, store.audit.len());
+        }
         if i > 0 && entry.prev_hash != store.audit[i - 1].hash {
             return (false, store.audit.len());
         }
     }
     (true, store.audit.len())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn record_audit_entry(
+    root_data_dir: &Path,
+    actor_person_id: &str,
+    actor_role: &str,
+    is_admin_remote: bool,
+    node_id: &str,
+    node_owner_person_id: &str,
+    action: &str,
+    params_summary: &str,
+    ok: bool,
+    before_snapshot_ref: Option<String>,
+    after_snapshot_ref: Option<String>,
+    ticket_id: Option<String>,
+) -> Result<u64, String> {
+    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut store = SessionsStore::load(root_data_dir);
+    let seq = store.append_audit(
+        actor_person_id,
+        actor_role,
+        is_admin_remote,
+        node_id,
+        node_owner_person_id,
+        action,
+        params_summary,
+        ok,
+        before_snapshot_ref,
+        after_snapshot_ref,
+        ticket_id,
+    );
+    store.save(root_data_dir)?;
+    Ok(seq)
 }
 
 pub fn is_caller_admin(root_data_dir: &Path, person_id: &str) -> bool {
@@ -658,6 +729,20 @@ pub fn pair_node_with_token(
     arch: &str,
     driver: Option<&str>,
 ) -> Result<DesktopNode, DesktopActionErr> {
+    pair_node_with_keys(root_data_dir, raw_token, name, os, arch, driver, None, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pair_node_with_keys(
+    root_data_dir: &Path,
+    raw_token: &str,
+    name: &str,
+    os: &str,
+    arch: &str,
+    driver: Option<&str>,
+    pubkey_hex: Option<&str>,
+    x25519_pubkey_hex: Option<&str>,
+) -> Result<DesktopNode, DesktopActionErr> {
     let raw = raw_token.trim();
     if !raw.starts_with(TOKEN_PREFIX) || raw.len() < TOKEN_PREFIX.len() + 32 {
         return Err(DesktopActionErr::Unauthorized(
@@ -726,6 +811,17 @@ pub fn pair_node_with_token(
         paired_ms: now,
         last_seen_ms: now,
         capabilities: default_capabilities(),
+        pubkey_hex: pubkey_hex
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        x25519_pubkey_hex: x25519_pubkey_hex
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        remote_active: false,
+        lease_holder: None,
+        latency_ms: None,
         sim_state: SimDesktopState::default(),
     };
     store.pairing_tokens[tok_idx].used_ms = Some(now);
@@ -735,6 +831,50 @@ pub fn pair_node_with_token(
         .save(root_data_dir)
         .map_err(DesktopActionErr::Internal)?;
     Ok(node)
+}
+
+pub fn register_node_direct(root_data_dir: &Path, node: DesktopNode) -> Result<DesktopNode, String> {
+    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut store = NodesStore::load(root_data_dir);
+    if let Some(existing) = store.nodes.iter_mut().find(|n| n.id == node.id) {
+        *existing = node.clone();
+    } else {
+        store.nodes.push(node.clone());
+    }
+    store.save(root_data_dir)?;
+    Ok(node)
+}
+
+pub fn set_node_remote_status(
+    root_data_dir: &Path,
+    node_id: &str,
+    status: &str,
+    remote_active: bool,
+    lease_holder: Option<String>,
+    latency_ms: Option<u64>,
+) {
+    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut store = NodesStore::load(root_data_dir);
+    if let Some(node) = store.nodes.iter_mut().find(|n| n.id == node_id) {
+        node.status = status.to_string();
+        node.remote_active = remote_active;
+        node.lease_holder = lease_holder;
+        node.latency_ms = latency_ms;
+        node.last_seen_ms = now_millis();
+        let _ = store.save(root_data_dir);
+    }
+}
+
+pub fn end_node_sessions(root_data_dir: &Path, node_id: &str) {
+    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut sstore = SessionsStore::load(root_data_dir);
+    for s in &mut sstore.sessions {
+        if s.node_id == node_id && s.active {
+            s.active = false;
+            s.last_action_ms = now_millis();
+        }
+    }
+    let _ = sstore.save(root_data_dir);
 }
 
 pub fn list_nodes_for(root_data_dir: &Path, person_id: &str, is_admin: bool) -> Vec<DesktopNode> {
@@ -759,6 +899,7 @@ pub fn get_sessions_and_audit(root_data_dir: &Path) -> Value {
     let mut chain_ok = true;
     for (i, entry) in store.audit.iter().enumerate() {
         if entry.hash != entry.compute_hash()
+            || (i == 0 && entry.prev_hash != "genesis")
             || (i > 0 && entry.prev_hash != store.audit[i - 1].hash)
         {
             chain_ok = false;
@@ -768,7 +909,7 @@ pub fn get_sessions_and_audit(root_data_dir: &Path) -> Value {
     json!({
         "ok": true,
         "sessions": store.sessions.iter().map(RemoteDesktopSession::to_json).collect::<Vec<_>>(),
-        "audit": store.audit.iter().rev().take(100).map(DesktopAuditEntry::to_json).collect::<Vec<_>>(),
+        "audit": store.audit.iter().rev().take(200).map(DesktopAuditEntry::to_json).collect::<Vec<_>>(),
         "audit_chain_verified": chain_ok,
         "audit_count": store.audit.len(),
     })
@@ -986,175 +1127,14 @@ fn run_sim_action(node: &mut DesktopNode, action: &str, args: &Value) -> Result<
     }
 }
 
-#[cfg(not(windows))]
 fn run_native_desktop_action(
     node: &DesktopNode,
     action: &str,
     args: &Value,
 ) -> Result<Value, DesktopActionErr> {
-    let has_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
-    let has_x11 = std::env::var_os("DISPLAY").is_some();
-    if !has_wayland && !has_x11 {
-        return Err(DesktopActionErr::Internal(
-            "no live desktop display (DISPLAY/WAYLAND_DISPLAY unset; set ERGON_DESKTOP_DRIVER=sim for simulated mode)"
-                .to_string(),
-        ));
-    }
-
-    let run_prog = |prog: &str, argv: &[&str]| -> Result<String, DesktopActionErr> {
-        let out = Command::new(prog)
-            .args(argv)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| DesktopActionErr::Internal(format!("{prog} unavailable: {e}")))?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(DesktopActionErr::Internal(format!(
-                "{prog} failed: {}",
-                truncate(err.trim(), 200)
-            )));
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    };
-
-    match action {
-        "status" => Ok(json!({
-            "driver": if has_wayland { "wayland" } else { "x11" },
-            "status": "online",
-            "node_id": node.id,
-            "name": node.name,
-            "os": node.os,
-        })),
-        "screenshot" => {
-            if has_wayland {
-                let out = Command::new("grim")
-                    .args(["-t", "png", "-"])
-                    .stdin(Stdio::null())
-                    .output()
-                    .map_err(|e| DesktopActionErr::Internal(format!("grim unavailable: {e}")))?;
-                if !out.status.success() || out.stdout.is_empty() {
-                    return Err(DesktopActionErr::Internal("grim screenshot failed".to_string()));
-                }
-                return Ok(json!({
-                    "driver": "wayland",
-                    "mime_type": "image/png",
-                    "image_base64": encode_base64(&out.stdout),
-                }));
-            }
-            // X11 via import (ImageMagick) stdout PNG
-            let out = Command::new("import")
-                .args(["-window", "root", "png:-"])
-                .stdin(Stdio::null())
-                .output()
-                .map_err(|e| DesktopActionErr::Internal(format!("import unavailable: {e}")))?;
-            if !out.status.success() || out.stdout.is_empty() {
-                return Err(DesktopActionErr::Internal("X11 screenshot failed".to_string()));
-            }
-            Ok(json!({
-                "driver": "x11",
-                "mime_type": "image/png",
-                "image_base64": encode_base64(&out.stdout),
-            }))
-        }
-        "list_windows" => {
-            let ids = run_prog("xdotool", &["search", "--onlyvisible", "--name", ".*"])?;
-            let mut windows = Vec::new();
-            for wid in ids.lines().take(25) {
-                let title = run_prog("xdotool", &["getwindowname", wid.trim()])
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string();
-                if !title.is_empty() {
-                    windows.push(json!({ "id": wid.trim(), "title": title }));
-                }
-            }
-            Ok(json!({ "driver": "x11", "windows": windows }))
-        }
-        "focus_window" => {
-            let target = args["window"]
-                .as_str()
-                .or_else(|| args["title"].as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| DesktopActionErr::BadRequest("focus_window needs window".to_string()))?;
-            let ids = run_prog("xdotool", &["search", "--name", target])?;
-            let first = ids
-                .lines()
-                .next()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| DesktopActionErr::NotFound(format!("window '{target}' not found")))?;
-            run_prog("xdotool", &["windowactivate", first])?;
-            Ok(json!({ "driver": "x11", "focused_window_id": first }))
-        }
-        "click" | "double_click" => {
-            let x = args["x"].as_i64().unwrap_or(0).to_string();
-            let y = args["y"].as_i64().unwrap_or(0).to_string();
-            let btn = match args["button"].as_str().unwrap_or("left") {
-                "right" => "3",
-                "middle" => "2",
-                _ => "1",
-            };
-            run_prog("xdotool", &["mousemove", &x, &y])?;
-            if action == "double_click" {
-                run_prog("xdotool", &["click", "--repeat", "2", btn])?;
-            } else {
-                run_prog("xdotool", &["click", btn])?;
-            }
-            Ok(json!({ "driver": "x11", "action": action, "x": x, "y": y }))
-        }
-        "type_text" => {
-            let text = args["text"]
-                .as_str()
-                .ok_or_else(|| DesktopActionErr::BadRequest("type_text needs text".to_string()))?;
-            run_prog("xdotool", &["type", "--clearmodifiers", "--", text])?;
-            Ok(json!({ "driver": "x11", "typed_chars": text.chars().count() }))
-        }
-        "hotkey" => {
-            let keys = args["hotkey"]
-                .as_str()
-                .or_else(|| args["keys"].as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| DesktopActionErr::BadRequest("hotkey needs keys".to_string()))?;
-            run_prog("xdotool", &["key", "--clearmodifiers", keys])?;
-            Ok(json!({ "driver": "x11", "hotkey": keys }))
-        }
-        "scroll" => {
-            let delta = args["delta_y"]
-                .as_i64()
-                .or_else(|| args["amount"].as_i64())
-                .unwrap_or(3);
-            let btn = if delta < 0 { "4" } else { "5" };
-            let count = delta.unsigned_abs().clamp(1, 20).to_string();
-            run_prog("xdotool", &["click", "--repeat", &count, btn])?;
-            Ok(json!({ "driver": "x11", "delta_y": delta }))
-        }
-        other => Err(DesktopActionErr::BadRequest(format!(
-            "unsupported desktop_action '{other}'"
-        ))),
-    }
-}
-
-#[cfg(windows)]
-fn run_native_desktop_action(
-    node: &DesktopNode,
-    action: &str,
-    _args: &Value,
-) -> Result<Value, DesktopActionErr> {
-    if action == "status" {
-        return Ok(json!({
-            "driver": "windows",
-            "status": "online",
-            "node_id": node.id,
-            "name": node.name,
-            "os": node.os,
-        }));
-    }
-    Err(DesktopActionErr::Internal(
-        "native Windows UIA requires interactive desktop session (use ERGON_DESKTOP_DRIVER=sim for headless)"
-            .to_string(),
-    ))
+    let drv_hint = Some(node.driver.as_str());
+    desktop_driver::execute_native_or_sim(drv_hint, action, args, None)
+        .map_err(DesktopActionErr::Internal)
 }
 
 pub fn execute_desktop_action(
@@ -1169,7 +1149,10 @@ pub fn execute_desktop_action(
     if !matches!(
         clean_action.as_str(),
         "screenshot"
+            | "screen.capture"
             | "list_windows"
+            | "a11y_tree"
+            | "a11y.tree"
             | "focus_window"
             | "click"
             | "double_click"
@@ -1183,60 +1166,165 @@ pub fn execute_desktop_action(
             "unsupported desktop_action '{clean_action}'"
         )));
     }
-    let exec_action = if clean_action == "view_screen" {
-        "screenshot"
-    } else {
-        clean_action.as_str()
+    let exec_action = match clean_action.as_str() {
+        "view_screen" | "screen.capture" => "screenshot",
+        "a11y.tree" => "a11y_tree",
+        other => other,
     };
+
+    let (idx, node_id, owner, driver, is_admin_remote, use_remote_tunnel) = {
+        let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let nodes_store = NodesStore::load(root_data_dir);
+        let mut sessions_store = SessionsStore::load(root_data_dir);
+
+        let idx = if let Some(nid) = node_id_opt.map(str::trim).filter(|s| !s.is_empty()) {
+            nodes_store
+                .nodes
+                .iter()
+                .position(|n| n.id == nid)
+                .ok_or_else(|| {
+                    DesktopActionErr::NotFound(format!("desktop node '{nid}' not found"))
+                })?
+        } else {
+            nodes_store
+                .nodes
+                .iter()
+                .position(|n| n.owner_person_id == caller_person_id)
+                .ok_or_else(|| {
+                    DesktopActionErr::NotFound(
+                        "no paired desktop workstation found for this employee".to_string(),
+                    )
+                })?
+        };
+
+        let node_id = nodes_store.nodes[idx].id.clone();
+        let owner = nodes_store.nodes[idx].owner_person_id.clone();
+        let actor_role = if caller_is_admin { "admin" } else { "employee" };
+
+        // STRICT ISOLATION: non-admin employees can ONLY control their own paired nodes.
+        if owner != caller_person_id && !caller_is_admin {
+            sessions_store.append_audit(
+                caller_person_id,
+                actor_role,
+                false,
+                &node_id,
+                &owner,
+                &format!("denied:{clean_action}"),
+                &summarize_action_params(exec_action, args),
+                false,
+                None,
+                None,
+                None,
+            );
+            let _ = sessions_store.save(root_data_dir);
+            return Err(DesktopActionErr::Forbidden(format!(
+                "403 forbidden: employee '{caller_person_id}' cannot access desktop node '{node_id}' owned by '{owner}'"
+            )));
+        }
+
+        let is_admin_remote = caller_is_admin && owner != caller_person_id;
+        let connected = crate::remote_tunnel::is_node_connected(&node_id);
+        (
+            idx,
+            node_id,
+            owner,
+            nodes_store.nodes[idx].driver.clone(),
+            is_admin_remote,
+            connected,
+        )
+    };
+
+    let actor_role = if caller_is_admin { "admin" } else { "employee" };
+    if use_remote_tunnel {
+        let rpc_method = match exec_action {
+            "screenshot" => "screen.capture",
+            "a11y_tree" | "list_windows" => "a11y.tree",
+            "status" => "session.status",
+            other => other,
+        };
+        let rpc_res = crate::remote_tunnel::rpc_call_from_control(
+            &node_id,
+            rpc_method,
+            args.clone(),
+            caller_person_id,
+            actor_role,
+            None,
+            10_000,
+        );
+        let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut nodes_store = NodesStore::load(root_data_dir);
+        let mut sessions_store = SessionsStore::load(root_data_dir);
+        return match rpc_res {
+            Ok(result) => {
+                if let Some(n) = nodes_store.nodes.iter_mut().find(|n| n.id == node_id) {
+                    n.last_seen_ms = now_millis();
+                    n.status = "online".to_string();
+                }
+                let _ = nodes_store.save(root_data_dir);
+                let audit_seq = sessions_store.append_audit(
+                    caller_person_id,
+                    actor_role,
+                    is_admin_remote,
+                    &node_id,
+                    &owner,
+                    &clean_action,
+                    &summarize_action_params(exec_action, args),
+                    true,
+                    None,
+                    None,
+                    None,
+                );
+                let _ = sessions_store.save(root_data_dir);
+                Ok(DesktopActionOutput {
+                    node_id,
+                    owner_person_id: owner,
+                    action: clean_action,
+                    is_admin_remote,
+                    audit_seq,
+                    result,
+                })
+            }
+            Err(e) => {
+                sessions_store.append_audit(
+                    caller_person_id,
+                    actor_role,
+                    is_admin_remote,
+                    &node_id,
+                    &owner,
+                    &clean_action,
+                    &summarize_action_params(exec_action, args),
+                    false,
+                    None,
+                    None,
+                    None,
+                );
+                let _ = sessions_store.save(root_data_dir);
+                Err(DesktopActionErr::Internal(e))
+            }
+        };
+    }
 
     let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut nodes_store = NodesStore::load(root_data_dir);
     let mut sessions_store = SessionsStore::load(root_data_dir);
-
-    let idx = if let Some(nid) = node_id_opt.map(str::trim).filter(|s| !s.is_empty()) {
-        nodes_store
-            .nodes
-            .iter()
-            .position(|n| n.id == nid)
-            .ok_or_else(|| DesktopActionErr::NotFound(format!("desktop node '{nid}' not found")))?
-    } else {
-        nodes_store
-            .nodes
-            .iter()
-            .position(|n| n.owner_person_id == caller_person_id)
-            .ok_or_else(|| {
-                DesktopActionErr::NotFound(
-                    "no paired desktop workstation found for this employee".to_string(),
-                )
-            })?
-    };
-
-    let node_id = nodes_store.nodes[idx].id.clone();
-    let owner = nodes_store.nodes[idx].owner_person_id.clone();
-    let actor_role = if caller_is_admin { "admin" } else { "employee" };
-
-    // STRICT ISOLATION: non-admin employees can ONLY control their own paired nodes.
-    if owner != caller_person_id && !caller_is_admin {
-        sessions_store.append_audit(
-            caller_person_id,
-            actor_role,
-            false,
-            &node_id,
-            &owner,
-            &format!("denied:{clean_action}"),
-            &summarize_action_params(exec_action, args),
-            false,
-        );
-        let _ = sessions_store.save(root_data_dir);
-        return Err(DesktopActionErr::Forbidden(format!(
-            "403 forbidden: employee '{caller_person_id}' cannot access desktop node '{node_id}' owned by '{owner}'"
-        )));
-    }
-
-    let is_admin_remote = caller_is_admin && owner != caller_person_id;
+    let _ = driver;
     let sim = use_sim_driver(&nodes_store.nodes[idx]);
     let res = if sim {
-        run_sim_action(&mut nodes_store.nodes[idx], exec_action, args)
+        if exec_action == "a11y_tree" {
+            let mut vd = desktop_driver::sim::VirtualDesktop {
+                cursor_x: nodes_store.nodes[idx].sim_state.cursor_x,
+                cursor_y: nodes_store.nodes[idx].sim_state.cursor_y,
+                scroll_y: nodes_store.nodes[idx].sim_state.scroll_y,
+                last_typed: nodes_store.nodes[idx].sim_state.last_typed.clone(),
+                last_hotkey: nodes_store.nodes[idx].sim_state.last_hotkey.clone(),
+                action_count: nodes_store.nodes[idx].sim_state.action_count,
+                ..Default::default()
+            };
+            desktop_driver::sim::execute_action(&mut vd, "a11y_tree", args)
+                .map_err(DesktopActionErr::Internal)
+        } else {
+            run_sim_action(&mut nodes_store.nodes[idx], exec_action, args)
+        }
     } else {
         run_native_desktop_action(&nodes_store.nodes[idx], exec_action, args)
     };
@@ -1257,6 +1345,9 @@ pub fn execute_desktop_action(
                 &clean_action,
                 &summarize_action_params(exec_action, args),
                 true,
+                None,
+                None,
+                None,
             );
             sessions_store
                 .save(root_data_dir)
@@ -1280,6 +1371,9 @@ pub fn execute_desktop_action(
                 &clean_action,
                 &summarize_action_params(exec_action, args),
                 false,
+                None,
+                None,
+                None,
             );
             let _ = sessions_store.save(root_data_dir);
             Err(e)
