@@ -1,17 +1,26 @@
-/* Shared UI design tokens: colour, radius, shadow, spacing, and typography roles.
+/* house-frontend tokens: the ONE source for colour, radius, shadow, spacing and type.
+ *
+ * Look: the "Square UI" kit, as measured and written down in
+ *   skill/references/square-ui-spec.md   (called SPEC below; the owner's notes and numbers, no kit artwork)
  * Light is the default. Dark is selected by [data-theme="dark"], or by the system
  * preference when no data-theme attribute is set on <html>.
+ *
+ * Source labels, used beside every value (the same words square-ui-spec.md uses):
+ *   MEASURED   read from the kit pictures by square-ui-spec.md (that file marks them "M")
+ *   ESTIMATED  1x CSS size derived from 2x-3x exports, +/- 1px (square-ui-spec.md marks them "E")
+ *   DERIVED    chosen here from the measured set; no kit picture shows it
+ *   OWNER      the owner's own rule, which overrides the kit where they differ
+ *
+ * OWNER type rule (2026-11-10, "TOO SMALL" about 8 to 13px text): body text is never
+ * below 14px and nothing a person reads is below 12px. square-ui-spec.md lists 11px labels and
+ * 9px kbd text; they are raised to 12px here and marked OWNER.
+ *
+ * Imported by starter/src/index.css (as ../../references/tokens.css) after `@import "tailwindcss"`.
  */
 
 /* ---------- 1. Light theme (default) ---------- */
 :root {
-  color-scheme: light dark;
-  &:has(> head > meta[name="color-scheme"][content="dark"]) {
-    color-scheme: dark;
-  }
-  &:has(> head > meta[name="color-scheme"][content="light"]) {
-    color-scheme: light;
-  }
+  color-scheme: light;
 
   /* Surfaces: three-tone stack */
   --canvas: #f0f2f5;     /* page behind the shell. MEASURED */
@@ -24,7 +33,7 @@
   /* Text roles */
   --ink: #13151a;        /* primary text. MEASURED (never #000) */
   --ink-2: #616a81;      /* secondary text. MEASURED #697289, darkened for 4.5 to 1 on --track */
-  --ink-3: #646977;      /* placeholder, section label: darkened slightly so AA >= 4.5:1 holds on --canvas (#f0f2f5) as well as --board and --surface */
+  --ink-3: #6c717f;      /* placeholder, section label. DERIVED, CHANGED FROM THE KIT'S MEASURED GREY (owner to confirm, reconcile.md item 13): the kit's #858c9d measured 3.37:1 on white and 3.14 on --board, under the 4.5 the small-text gate asks for (gates.md section 3). Darkened in proportion to #6c717f, the lightest step that reaches 4.5 on --board: 4.54 there, 4.88 on white. Use for placeholder and labels only */
   --icon: #828a9d;       /* icon stroke. MEASURED */
   --disabled: #c3c7ce;   /* disabled. MEASURED */
 
@@ -34,7 +43,7 @@
   --blue-hover: #0f52d6; /* one step darker for hover/press. ESTIMATED (SPEC: hover not shown) */
   --blue-soft: #e8f0ff;  /* selected-row tint, 8% blue on white. DERIVED */
   --ink-button: #111318; /* monochrome ink primary action. v2.0 (#111318 light / #F3F4F6 dark) */
-  --ink-button-fg: #fdfdfe; /* DERIVED (6-hex non-collapsible off-white) */
+  --ink-button-fg: #ffffff; /* DERIVED */
 
   /* Status dots (8px) */
   --dot-green: #4dc296;  /* MEASURED */
@@ -72,7 +81,7 @@
   --elev-card: 0 1px 2px rgba(16, 24, 40, 0.04);      /* ESTIMATED */
   --elev-raised: 0 1px 2px rgba(16, 24, 40, 0.08);    /* raised segment / secondary button. ESTIMATED */
   --elev-lift: 0 9px 24px rgba(16, 24, 40, 0.12);     /* dragged card, menus. ESTIMATED */
-  --elev-primary: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(17, 19, 24, 0.18); /* monochrome ink primary specular. v2.0 */
+  --elev-primary: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(17, 19, 24, 0.18); /* monochrome ink primary: subtle top specular border + soft shadow. v2.0 */
 
   /* Names the shadcn-style libraries read (COSS UI, Kibo UI, Cult UI) */
   --background: var(--surface);
@@ -92,15 +101,15 @@
   --destructive: var(--unread);
   --destructive-foreground: #b4232f; /* readable red text on a pale red wash. DERIVED */
   --border: var(--hairline);
-  --input: #7f8696;
-  --ring: var(--blue);
+  --input: var(--hairline);
+  --ring: var(--blue);          /* accent reserved strictly for focus rings, active selection, links, live indicators */
   --info: var(--blue);          --info-foreground: #1a56d6;     /* DERIVED from accent */
   --success: var(--dot-online); --success-foreground: #067a54;  /* text on the COSS success badge. DERIVED, CHANGED 2026-11-10 from the Active pill text #087d58 (MEASURED), which is 4.49:1 on the badge fill (success at 8% over white) and failed the render check's contrast sweep; #067a54 is 4.68:1 */
   --warning: var(--dot-amber);  --warning-foreground: #8a5a00;  /* DERIVED */
   --sidebar: var(--surface);
   --sidebar-foreground: var(--ink);
-  --sidebar-primary: var(--blue);
-  --sidebar-primary-foreground: var(--blue-fg);
+  --sidebar-primary: var(--ink-button);
+  --sidebar-primary-foreground: var(--ink-button-fg);
   --sidebar-accent: var(--board);
   --sidebar-accent-foreground: var(--ink);
   --sidebar-border: var(--hairline);
@@ -125,7 +134,7 @@
   --blue-fg: #0b1220;     /* DERIVED: dark text on the lighter dark-mode blue */
   --blue-hover: #6b9bff;  /* DERIVED */
   --blue-soft: rgba(74, 134, 255, 0.14); /* DERIVED */
-  --ink-button: #f3f4f6;  /* monochrome ink primary action inverted for dark. v2.0 */
+  --ink-button: #F3F4F6;  /* monochrome ink primary action inverted for dark. v2.0 */
   --ink-button-fg: #111318; /* DERIVED */
 
   --dot-green: #4dc296;   /* MEASURED value kept: reads on dark */
@@ -166,7 +175,6 @@
   --info-foreground: #86adff;
   --success-foreground: #56d8a9;
   --warning-foreground: #f5bd5a;
-  --input: #636b7c;
 }
 
 /* Same dark values when the system prefers dark and no theme attribute has been set. */
@@ -188,7 +196,7 @@
     --blue-fg: #0b1220;
     --blue-hover: #6b9bff;
     --blue-soft: rgba(74, 134, 255, 0.14);
-    --ink-button: #f3f4f6;
+    --ink-button: #F3F4F6;
     --ink-button-fg: #111318;
     --dot-red: #e0603a;
     --unread: #ef5a6b;
@@ -217,69 +225,43 @@
     --info-foreground: #86adff;
     --success-foreground: #56d8a9;
     --warning-foreground: #f5bd5a;
-    --input: #636b7c;
   }
 }
 
-@supports (color: light-dark(white, black)) {
-  :root {
-    --canvas: light-dark(#f0f2f5, #0e1013);
-    --board: light-dark(#f5f7fa, #12151a);
-    --surface: light-dark(#ffffff, #181b21);
-    --hairline: light-dark(#e3e7eb, #272b34);
-    --track: light-dark(#eceff5, #20242c);
-    --raised: light-dark(#ffffff, #2d323c);
-    --ink: light-dark(#13151a, #eceef2);
-    --ink-2: light-dark(#616a81, #9aa1b2);
-    --ink-3: light-dark(#646977, #80889a);
-    --icon: light-dark(#828a9d, #7c8496);
-    --disabled: light-dark(#c3c7ce, #4a505c);
-    --blue: light-dark(#1562fc, #4a86ff);
-    --blue-fg: light-dark(#ffffff, #0b1220);
-    --blue-hover: light-dark(#0f52d6, #6b9bff);
-    --blue-soft: light-dark(#e8f0ff, rgba(74, 134, 255, 0.14));
-    --ink-button: light-dark(#111318, #f3f4f6);
-    --ink-button-fg: light-dark(#fdfdfe, #111318);
-    --dot-red: light-dark(#bd411d, #e0603a);
-    --unread: light-dark(#d13143, #ef5a6b);
-    --tag-plan-bg: light-dark(#faf4df, rgba(232, 115, 76, 0.16));
-    --tag-plan-fg: light-dark(#bd411d, #f08c63);
-    --tag-ops-bg: light-dark(#dcf3f5, rgba(74, 134, 255, 0.16));
-    --tag-ops-fg: light-dark(#1a56d6, #86adff);
-    --tag-design-bg: light-dark(#f5e6f8, rgba(224, 92, 160, 0.16));
-    --tag-design-fg: light-dark(#bb2b74, #f08cc0);
-    --tag-research-bg: light-dark(#f1e9fb, rgba(150, 100, 240, 0.16));
-    --tag-research-fg: light-dark(#6e1ed8, #b99cf7);
-    --tag-mint-bg: light-dark(#dcf3ee, rgba(40, 190, 165, 0.16));
-    --tag-mint-fg: light-dark(#087565, #55d3bb);
-    --tag-dev-bg: light-dark(#efddde, rgba(200, 80, 140, 0.16));
-    --tag-dev-fg: light-dark(#84255e, #e68fbd);
-    --tag-neutral-bg: light-dark(#eceff5, rgba(255, 255, 255, 0.08));
-    --tag-neutral-fg: light-dark(#333642, #c3c8d4);
-    --tag-sky-bg: light-dark(#e3eefe, rgba(74, 134, 255, 0.16));
-    --tag-sky-fg: light-dark(#1a56d6, #86adff);
-    --pill-active-bg: light-dark(#dcf7e9, rgba(49, 184, 138, 0.16));
-    --pill-active-fg: light-dark(#087d58, #56d8a9);
-    --pill-pro-bg: light-dark(#f8e2ef, rgba(224, 92, 160, 0.16));
-    --pill-pro-fg: light-dark(#903632, #f0959c);
-    --pill-inactive-bg: light-dark(#ecedef, rgba(255, 255, 255, 0.08));
-    --pill-inactive-fg: light-dark(#454751, #b4b9c6);
-    --pill-warn-bg: light-dark(#fdf0d3, rgba(245, 165, 36, 0.16));
-    --pill-warn-fg: light-dark(#8a5a00, #f5bd5a);
-    --av-rose-bg: light-dark(#f7dada, rgba(232, 110, 110, 0.2));
-    --av-rose-fg: light-dark(#903632, #f2a3a0);
-    --av-violet-bg: light-dark(#e4e2fb, rgba(130, 110, 240, 0.22));
-    --av-violet-fg: light-dark(#5520b8, #b9aef8);
-    --av-sky-bg: light-dark(#cfedf8, rgba(74, 170, 230, 0.2));
-    --av-sky-fg: light-dark(#1a56d6, #8cc9f0);
-    --av-grey-bg: light-dark(#e2e7ed, rgba(255, 255, 255, 0.1));
-    --av-grey-fg: light-dark(#454751, #c3c8d4);
-    --destructive-foreground: light-dark(#b4232f, #f2848f);
-    --info-foreground: light-dark(#1a56d6, #86adff);
-    --success-foreground: light-dark(#067a54, #56d8a9);
-    --warning-foreground: light-dark(#8a5a00, #f5bd5a);
-    --input: light-dark(#7f8696, #636b7c);
-  }
+/* ---------- 2b. Four Material Worlds (Anti-Clone Rule, v2.0) ----------
+ * Set data-world="claude|codex|studio|terminal" on <html> so no two products share
+ * the same tonal ground or accent personality while sharing one token contract. */
+:root[data-world="claude"] {
+  --canvas: #FBF9F6; --board: #F4F0EA; --surface: #FFFFFF; --hairline: #E6E0D6; --track: #EDE7DD;
+  --blue: #C96442; --blue-hover: #B25233; --blue-soft: rgba(201, 100, 66, 0.12);
+}
+:root[data-world="claude"][data-theme="dark"] {
+  --canvas: #141311; --board: #1B1916; --surface: #22201C; --hairline: #312D27; --track: #292520; --raised: #35302A;
+  --blue: #E07A57; --blue-fg: #141311; --blue-hover: #EA9173; --blue-soft: rgba(224, 122, 87, 0.16);
+}
+:root[data-world="codex"] {
+  --canvas: #F6F7F9; --board: #EFF1F5; --surface: #FFFFFF; --hairline: #E2E5EC; --track: #EAECEF;
+  --blue: #4F46E5; --blue-hover: #4338CA; --blue-soft: rgba(79, 70, 229, 0.10);
+}
+:root[data-world="codex"][data-theme="dark"] {
+  --canvas: #0D0F12; --board: #13161B; --surface: #181C22; --hairline: #262B35; --track: #1F242D; --raised: #2B313D;
+  --blue: #818CF8; --blue-fg: #0D0F12; --blue-hover: #A5B4FC; --blue-soft: rgba(129, 140, 248, 0.16);
+}
+:root[data-world="studio"] {
+  --canvas: #F3F5F8; --board: #ECEFF4; --surface: #FFFFFF; --hairline: #DCE1EA; --track: #E6EBF2;
+  --blue: #1562FC; --blue-hover: #0F52D6; --blue-soft: rgba(21, 98, 252, 0.10);
+}
+:root[data-world="studio"][data-theme="dark"] {
+  --canvas: #0B0D10; --board: #111419; --surface: #161A20; --hairline: #252A33; --track: #1D222B; --raised: #29303C;
+  --blue: #4A86FF; --blue-fg: #0B1220; --blue-hover: #6B9BFF; --blue-soft: rgba(74, 134, 255, 0.14);
+}
+:root[data-world="terminal"] {
+  --canvas: #F8F9FA; --board: #F1F3F5; --surface: #FFFFFF; --hairline: #DEE2E6; --track: #E9ECEF;
+  --blue: #0D9488; --blue-hover: #0F766E; --blue-soft: rgba(13, 148, 136, 0.10);
+}
+:root[data-world="terminal"][data-theme="dark"] {
+  --canvas: #08090B; --board: #0E1013; --surface: #13161A; --hairline: #22262E; --track: #1A1E24; --raised: #252A33;
+  --blue: #2DD4BF; --blue-fg: #08090B; --blue-hover: #5EEAD4; --blue-soft: rgba(45, 212, 191, 0.14);
 }
 
 /* ---------- 3. Non-colour tokens (same in both themes) ---------- */
@@ -299,8 +281,8 @@
   --spacing: 0.25rem;
 
   /* Fonts. The names --font-sans, --font-mono and --font-heading are required by COSS UI. */
-  --font-sans: "Geist", ui-sans-serif, sans-serif; /* OWNER: Geist for all text */
-  --font-mono: "Geist Mono", ui-monospace, monospace; /* OWNER: ids, model names, times, counts and every figure that must line up */
+  --font-sans: "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; /* OWNER: Geist for all text (the kit uses an Inter-style sans; the owner's font wins) */
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; /* OWNER: ids, model names, times, counts and every figure that must line up */
   --font-heading: var(--font-sans);
 }
 
@@ -308,14 +290,16 @@
   --radius: 10px;          /* control base: input/button 9-10. ESTIMATED. rounded-sm|md|lg|xl derive from it (6/8/10/14) */
 }
 
-/* Motion timing tokens aligned with src/motion.ts and duration-(--dur-press) / ease-(--ease-house). */
+/* Motion: the same numbers as starter/src/motion.ts (scripts/motion-source.mjs checks they match). Tailwind takes them as
+   duration-(--dur-press) and ease-(--ease-house); a literal duration-200, delay-75 or ease-out in screen code fails the source check.
+   Each value's source is in references/motion.md (Emil Kowalski Motion Contract v2.0). */
 :root {
-  --dur-press: 150ms;      /* press feedback: scale(0.97) 150ms on :active. motion.md v2.0 */
-  --dur-reveal: 180ms;     /* hover / tooltips / small popovers: 180ms. motion.md v2.0 */
-  --dur-swap: 200ms;       /* view/panel swaps: 200ms. motion.md v2.0 */
-  --dur-enter: 220ms;      /* drawer/modal entrance: 220ms. motion.md v2.0 */
-  --dur-sheet: 220ms;      /* sheet/drawer travel: 220ms. motion.md v2.0 */
-  --ease-house: cubic-bezier(0.23, 1, 0.32, 1); /* strong exponential UI ease-out */
+  --dur-press: 150ms;      /* press feedback: scale(0.97) 150ms on :active. motion.md section 4 */
+  --dur-reveal: 180ms;     /* hover inside (hover: hover) and (pointer: fine), tooltips & small popovers: 180ms. motion.md section 4 */
+  --dur-swap: 200ms;       /* view/panel swaps and drawer/modal transitions: 180-220ms. motion.md section 4 */
+  --dur-enter: 220ms;      /* drawer/modal entrance: 220ms opacity + 4-6px translate. motion.md section 4 */
+  --dur-sheet: 220ms;      /* sheet/drawer travel: 220ms. motion.md section 4 */
+  --ease-house: cubic-bezier(0.23, 1, 0.32, 1); /* exponential UI ease-out. motion.md section 4 */
 }
 
 /* ---------- 4. Tailwind v4 theme mapping ---------- */
@@ -415,18 +399,35 @@
   --shadow-primary: var(--elev-primary);
 
   /* type */
-  --text-xs: 0.75rem;       --text-xs--line-height: 1.3333;   /* tags, descriptions, kbd, labels. OWNER minimum (SPEC 11px raised) */
-  --text-sm: 0.875rem;      --text-sm--line-height: 1.4286;   /* body, rows, tabs. OWNER minimum for body */
-  --text-ui: 0.9375rem;     --text-ui--line-height: 1.4667;   /* row labels, card titles. ESTIMATED (14-16) */
-  --text-base: 1rem;        --text-base--line-height: 1.5;    /* ESTIMATED */
-  --text-title: 1.25rem;    --text-title--line-height: 1.4;   /* page / dialog titles. ESTIMATED */
-  --text-stat: 1.75rem;     --text-stat--line-height: 1.2143; /* stat numbers. DERIVED (kit shows 36-52px only on marketing) */
+  --text-xs: 12px;          --text-xs--line-height: 16px;   /* tags, descriptions, kbd, labels. OWNER minimum (SPEC 11px raised) */
+  --text-sm: 14px;          --text-sm--line-height: 20px;   /* body, rows, tabs. OWNER minimum for body */
+  --text-ui: 15px;          --text-ui--line-height: 22px;   /* row labels, card titles. ESTIMATED (14-16) */
+  --text-base: 16px;        --text-base--line-height: 24px; /* ESTIMATED */
+  --text-title: 20px;       --text-title--line-height: 28px; /* page / dialog titles. ESTIMATED */
+  --text-stat: 28px;        --text-stat--line-height: 34px;  /* stat numbers. DERIVED (kit shows 36-52px only on marketing) */
+  --tracking-label: 0.04em;                                  /* uppercase labels (+0.04 to 0.06em). ESTIMATED */
 }
 
-/* ---------- 5. Base ---------- */
+/* ---------- 5. Base & Themed Browser Surfaces ---------- */
 @layer base {
   * {
     border-color: var(--hairline);
+    scrollbar-width: thin;
+    scrollbar-color: var(--hairline) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--hairline);
+    border-radius: 9999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: var(--icon);
   }
   html {
     -webkit-text-size-adjust: 100%;
@@ -435,13 +436,26 @@
     background: var(--canvas);
     color: var(--ink);
     font-family: var(--font-sans);
-    font-size: 0.875rem;   /* OWNER: body never below 14px */
-    line-height: 1.4286;
-    font-size-adjust: from-font;
+    font-size: 14px;       /* OWNER: body never below 14px */
+    line-height: 20px;
     font-weight: 400;      /* app UI uses only 400 and 500. MEASURED */
     -webkit-font-smoothing: antialiased;
   }
+  ::selection {
+    background: var(--blue-soft);
+    color: var(--ink);
+  }
+  input, textarea, [contenteditable] {
+    caret-color: var(--blue);
+  }
   ::placeholder {
     color: var(--ink-3);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  code, kbd, pre, .font-mono, .tabular-nums {
+    font-variant-numeric: tabular-nums;
   }
 }

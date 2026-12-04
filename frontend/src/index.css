@@ -1,91 +1,35 @@
-/* Ergon desk stylesheet */
+/* Ergon v0.50 stylesheet — House Frontend v2.0 (data-world="codex") */
 @import "./fonts.css";
 @import "tailwindcss";
-@import "./reset.css";
 @import "./tokens.css";
-@import "./theme.css";
-@import "./glass.css";
-@import "./components/arc/arc-bridge.css";
-@import "./components/illos/illos-bridge.css";
 
-@source "../src";
-@source "../vendor/ui/components/ui/avatar.tsx";
-@source "../vendor/ui/components/ui/badge.tsx";
-@source "../vendor/ui/components/ui/border-trail.tsx";
-@source "../vendor/ui/components/ui/button.tsx";
-@source "../vendor/ui/components/ui/command.tsx";
-@source "../vendor/ui/components/ui/dialog.tsx";
-@source "../vendor/ui/components/ui/input-group.tsx";
-@source "../vendor/ui/components/ui/input.tsx";
-@source "../vendor/ui/components/ui/kbd.tsx";
-@source "../vendor/ui/components/ui/segmented-control.tsx";
-@source "../vendor/ui/components/ui/spinner.tsx";
-@source "../vendor/ui/components/ui/tabs.tsx";
-@source "../vendor/ui/components/ui/text-shimmer.tsx";
-@source "../vendor/ui/components/ui/textarea.tsx";
-@source "../vendor/ui/components/kibo-ui/pill/index.tsx";
+@theme {
+  --animate-slide-down-and-fade: slideDownAndFade 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-slide-up-and-fade: slideUpAndFade 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-slide-left-and-fade: slideLeftAndFade 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-slide-right-and-fade: slideRightAndFade 150ms cubic-bezier(0.16, 1, 0.3, 1);
+
+  @keyframes slideDownAndFade {
+    from { opacity: 0; transform: translateY(-6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes slideUpAndFade {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes slideLeftAndFade {
+    from { opacity: 0; transform: translateX(6px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  @keyframes slideRightAndFade {
+    from { opacity: 0; transform: translateX(-6px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+}
 
 @layer base {
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--icon) transparent;
-  }
-  @media (prefers-contrast: more) {
-    * {
-      scrollbar-width: auto;
-      scrollbar-color: var(--ink) var(--surface);
-    }
-  }
-  @supports not (scrollbar-color: auto) {
-    * {
-      scrollbar-width: auto;
-    }
-    *::-webkit-scrollbar {
-      width: 6px;
-      height: 6px;
-    }
-    *::-webkit-scrollbar-track {
-      background: transparent;
-    }
-    *::-webkit-scrollbar-thumb {
-      background: var(--icon);
-      border-radius: 9999px;
-    }
-    *::-webkit-scrollbar-thumb:hover {
-      background: var(--ink-2);
-    }
-    @media (prefers-contrast: more) {
-      *::-webkit-scrollbar {
-        width: 12px;
-        height: 12px;
-      }
-      *::-webkit-scrollbar-track {
-        background: var(--surface);
-      }
-      *::-webkit-scrollbar-thumb {
-        background: var(--ink);
-      }
-    }
-  }
-  ::selection {
-    background: var(--blue-soft);
-    color: var(--ink);
-  }
-  input, textarea, [contenteditable] {
-    caret-color: var(--blue);
-  }
-  button, a, [role="button"], input, select, textarea, summary {
-    -webkit-tap-highlight-color: transparent;
-    touch-action: manipulation;
-  }
-  :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-  code, kbd, pre, .font-mono, .tabular-nums, .mono {
-    font-variant-numeric: tabular-nums;
-  }
-  html, body {
+  html,
+  body {
     overflow-x: clip;
   }
   body {
@@ -93,9 +37,23 @@
     background: var(--canvas);
     color: var(--ink);
     font-family: var(--font-sans);
-    font-size-adjust: from-font;
+    font-size: 14px;
+    line-height: 20px;
   }
-  h1, h2, h3, h4, h5, h6 {
+  button,
+  a,
+  [role="button"],
+  input,
+  select,
+  textarea,
+  summary {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
     text-wrap: balance;
   }
   #root {
@@ -103,97 +61,76 @@
   }
 }
 
-.mono {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size-adjust: from-font;
+/* Native scroll target on initial load (modern-web-guidance: scroll-target-on-load) */
+.chat-scroll-target {
+  scroll-initial-target: nearest;
 }
 
-.entry-head {
-  background-color: var(--entry-head);
-  color: var(--entry-head-ink);
+/* Native post-interaction form validation (:user-invalid) */
+.field-error {
+  display: none;
+  color: var(--destructive-foreground);
+  font-size: 12px;
+  line-height: 16px;
+  margin-top: 4px;
 }
 
-.entry-rule {
-  background-color: var(--entry-rule);
+:is(input, select, textarea):is(:user-invalid, .user-invalid-fallback) {
+  border-color: var(--unread);
 }
 
-.status-finished {
-  background-color: var(--status-finished-bg);
-  color: var(--status-finished-fg);
+.field-group:has(:is(input, select, textarea):is(:user-invalid, .user-invalid-fallback)) .field-error {
+  display: block;
 }
 
-.status-waiting {
-  background-color: var(--status-waiting-bg);
-  color: var(--status-waiting-fg);
-}
-
-.status-stopped {
-  background-color: var(--status-stopped-bg);
-  color: var(--status-stopped-fg);
-}
-
-.focus-ring:focus-visible {
+/* Focus ring helper for inputs inside COSS InputGroup */
+[data-slot="input-group"] [data-slot="input"]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .hover-surface:hover {
-    background-color: var(--board);
-    color: var(--ink);
-  }
+/* Native popover top-layer entry styling */
+[popover]:is(:popover-open, .\:popover-open) {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-lift);
 }
 
+/* Native dialog styling */
+dialog.ergon-native-dialog {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--elev-lift);
+  padding: 0;
+  max-width: min(560px, calc(100vw - 32px));
+  width: 100%;
+  margin: auto;
+}
+
+dialog.ergon-native-dialog::backdrop {
+  background: rgba(13, 15, 18, 0.48);
+}
+
+/* Theme-synced Sonner overrides (tokens only) */
+[data-sonner-toaster] {
+  font-family: var(--font-sans) !important;
+  font-size: 14px !important;
+}
+
+/* Vaul reduced-motion safety */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    scroll-behavior: auto !important;
+  [data-vaul-drawer],
+  [data-vaul-overlay] {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
   }
-}
-
-.safe-b {
-  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
-}
-
-.safe-t {
-  padding-top: max(0px, env(safe-area-inset-top));
-}
-
-@media (forced-colors: active) {
-  :focus-visible,
-  .focus-ring:focus-visible {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
-  }
-
-  .entry-head,
-  .status-finished,
-  .status-waiting,
-  .status-stopped,
-  .rounded-full,
-  [role="status"],
-  [role="dialog"],
-  [data-sonner-toast] {
-    border: 1px solid CanvasText;
-  }
-
-  .status-finished,
-  .status-waiting,
-  .status-stopped {
-    forced-color-adjust: auto;
-    background-color: Canvas;
-    color: CanvasText;
-  }
-
-  [data-slot="segmented-control-indicator"] {
-    border: 2px solid Highlight;
-    background-color: Canvas;
-  }
-
-  [data-checked],
-  [aria-pressed="true"],
-  [aria-selected="true"],
-  [aria-current="page"] {
-    border-color: Highlight;
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
   }
 }
