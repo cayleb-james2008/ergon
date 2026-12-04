@@ -195,6 +195,23 @@ fn maybe_mirror_hindsight(person_data_dir: &Path, item: &HindsightItem) {
     });
 }
 
+fn mental_models_overlap(old: &HindsightItem, new_content: &str, new_entities: &[String]) -> bool {
+    let old_toks: HashSet<String> = tokenize(&old.content).into_iter().collect();
+    let new_toks: HashSet<String> = tokenize(new_content).into_iter().collect();
+    if old_toks.is_empty() || new_toks.is_empty() {
+        return false;
+    }
+    let inter = old_toks.intersection(&new_toks).count();
+    let union = old_toks.union(&new_toks).count().max(1);
+    let jaccard = (inter as f64) / (union as f64);
+    let entity_hits = old
+        .entities
+        .iter()
+        .filter(|oe| new_entities.iter().any(|ne| oe.eq_ignore_ascii_case(ne)))
+        .count();
+    jaccard >= 0.40 || (entity_hits >= 2 && inter >= 3)
+}
+
 fn opinions_contradict_or_update(old: &HindsightItem, new_content: &str, new_entities: &[String]) -> bool {
     let new_low = new_content.to_ascii_lowercase();
     let old_low = old.content.to_ascii_lowercase();
@@ -288,6 +305,17 @@ pub fn memory_retain(
                 {
                     existing.superseded_by = Some(id.clone());
                     existing.confidence = (existing.confidence * 0.4).min(0.35);
+                    existing.updated_ms = now;
+                }
+            }
+        } else if kind == "mental_model" {
+            for existing in &mut items {
+                if existing.kind == "mental_model"
+                    && existing.superseded_by.is_none()
+                    && mental_models_overlap(existing, &item.content, &entities)
+                {
+                    existing.superseded_by = Some(id.clone());
+                    existing.confidence = (existing.confidence * 0.5).min(0.45);
                     existing.updated_ms = now;
                 }
             }
@@ -479,7 +507,113 @@ pub fn memory_counts(person_data_dir: &Path) -> Value {
     })
 }
 
+fn dedup_points<'a>(items: impl Iterator<Item = &'a HindsightItem>, max_items: usize, with_conf: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen_norm: Vec<HashSet<String>> = Vec::new();
+    for it in items {
+        let toks: HashSet<String> = tokenize(&it.content).into_iter().collect();
+        let is_dup = seen_norm.iter().any(|prev| {
+            if prev.is_empty() || toks.is_empty() {
+                return false;
+            }
+            let inter = prev.intersection(&toks).count();
+            let union = prev.union(&toks).count().max(1);
+            (inter as f64) / (union as f64) >= 0.75
+        });
+        if is_dup {
+            continue;
+        }
+        seen_norm.push(toks);
+        let text = if with_conf {
+            format!("{} (conf {:.2})", truncate(&it.content, 140), it.confidence)
+        } else {
+            truncate(&it.content, 160)
+        };
+        out.push(text);
+        if out.len() >= max_items {
+            break;
+        }
+    }
+    out
+}
+
+fn try_llm_synthesize_mental_model(
+    cfg: &crate::Config,
+    person_data_dir: &Path,
+    topic: &str,
+    candidates: &[HindsightItem],
+) -> Option<(String, Vec<String>)> {
+    if !cfg.model_configured() || candidates.is_empty() {
+        return None;
+    }
+    let digest: Vec<Value> = candidates
+        .iter()
+        .take(12)
+        .map(|c| {
+            let safe_txt = crate::tripwire::redact(&crate::connectors::redact_for_person(
+                person_data_dir,
+                &c.content,
+            ));
+            json!({
+                "kind": c.kind,
+                "confidence": c.confidence,
+                "entities": c.entities,
+                "content": truncate(&safe_txt, 240),
+            })
+        })
+        .collect();
+    let system = concat!(
+        "You consolidate an employee agent's Hindsight memories into one concise, durable mental model.\n",
+        "Rules:\n",
+        "- Never include secrets, tokens, or internal engine names.\n",
+        "- Resolve contradictions in favor of higher-confidence / newer preferences.\n",
+        "- Reply with strictly valid JSON: {\"summary\": \"<1-3 crisp sentences>\", \"entities\": [\"...\"]}"
+    );
+    let user = json!({
+        "topic": topic,
+        "memories": digest,
+    })
+    .to_string();
+    let messages = vec![
+        json!({ "role": "system", "content": system }),
+        json!({ "role": "user", "content": user }),
+    ];
+    let (reply, _) = crate::call_model_with_usage(cfg, "ergon-hindsight-reflect", &messages).ok()?;
+    let raw_summary = reply
+        .get("summary")
+        .or_else(|| reply.get("mental_model"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let clean_summary = crate::contracts::scrub_user_text(&crate::tripwire::redact(raw_summary));
+    if contains_secret_pattern(&clean_summary) || clean_summary.contains('\0') {
+        return None;
+    }
+    let entities: Vec<String> = reply
+        .get("entities")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|e| e.as_str().map(str::trim))
+                .filter(|s| !s.is_empty() && !contains_secret_pattern(s))
+                .take(12)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    Some((truncate(&clean_summary, 900), entities))
+}
+
 pub fn memory_reflect(
+    person_data_dir: &Path,
+    topic_opt: Option<&str>,
+    query_opt: Option<&str>,
+) -> Result<Value, (u16, String)> {
+    memory_reflect_with_cfg(None, person_data_dir, topic_opt, query_opt)
+}
+
+pub fn memory_reflect_with_cfg(
+    cfg: Option<&crate::Config>,
     person_data_dir: &Path,
     topic_opt: Option<&str>,
     query_opt: Option<&str>,
@@ -509,41 +643,6 @@ pub fn memory_reflect(
     };
 
     let source_count = candidates.len();
-    let world_pts: Vec<String> = candidates
-        .iter()
-        .filter(|i| i.kind == "world")
-        .take(4)
-        .map(|i| truncate(&i.content, 160))
-        .collect();
-    let exp_pts: Vec<String> = candidates
-        .iter()
-        .filter(|i| i.kind == "experience")
-        .take(4)
-        .map(|i| truncate(&i.content, 160))
-        .collect();
-    let op_pts: Vec<String> = candidates
-        .iter()
-        .filter(|i| i.kind == "opinion")
-        .take(4)
-        .map(|i| format!("{} (conf {:.2})", truncate(&i.content, 140), i.confidence))
-        .collect();
-
-    let mut sections = Vec::new();
-    if !world_pts.is_empty() {
-        sections.push(format!("Facts: {}", world_pts.join("; ")));
-    }
-    if !exp_pts.is_empty() {
-        sections.push(format!("Experience: {}", exp_pts.join("; ")));
-    }
-    if !op_pts.is_empty() {
-        sections.push(format!("Preferences & beliefs: {}", op_pts.join("; ")));
-    }
-    let summary = if sections.is_empty() {
-        format!("Mental model for {topic}: awaiting initial facts and run experiences.")
-    } else {
-        format!("Mental model ({topic}): {}", sections.join(" | "))
-    };
-
     let mut entity_set: Vec<String> = Vec::new();
     for c in &candidates {
         for e in &c.entities {
@@ -552,6 +651,38 @@ pub fn memory_reflect(
             }
         }
     }
+
+    let (summary, synthesized_by) = if let Some((llm_summary, llm_entities)) =
+        cfg.and_then(|c| try_llm_synthesize_mental_model(c, person_data_dir, topic, &candidates))
+    {
+        for e in llm_entities {
+            if !entity_set.iter().any(|x| x.eq_ignore_ascii_case(&e)) && entity_set.len() < 12 {
+                entity_set.push(e);
+            }
+        }
+        (llm_summary, "llm")
+    } else {
+        let world_pts = dedup_points(candidates.iter().filter(|i| i.kind == "world"), 4, false);
+        let exp_pts = dedup_points(candidates.iter().filter(|i| i.kind == "experience"), 4, false);
+        let op_pts = dedup_points(candidates.iter().filter(|i| i.kind == "opinion"), 4, true);
+
+        let mut sections = Vec::new();
+        if !world_pts.is_empty() {
+            sections.push(format!("Facts: {}", world_pts.join("; ")));
+        }
+        if !exp_pts.is_empty() {
+            sections.push(format!("Experience: {}", exp_pts.join("; ")));
+        }
+        if !op_pts.is_empty() {
+            sections.push(format!("Preferences & beliefs: {}", op_pts.join("; ")));
+        }
+        let det_summary = if sections.is_empty() {
+            format!("Mental model for {topic}: awaiting initial facts and run experiences.")
+        } else {
+            format!("Mental model ({topic}): {}", sections.join(" | "))
+        };
+        (crate::contracts::scrub_user_text(&det_summary), "deterministic")
+    };
 
     let model_item = memory_retain(
         person_data_dir,
@@ -564,10 +695,20 @@ pub fn memory_reflect(
         }),
     )?;
 
+    let superseded_count = {
+        let _g = HINDSIGHT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        load_unlocked(person_data_dir)
+            .into_iter()
+            .filter(|i| i.kind == "mental_model" && i.superseded_by.as_deref() == Some(model_item.id.as_str()))
+            .count()
+    };
+
     Ok(json!({
         "ok": true,
         "mental_model": model_item.to_json(),
         "source_count": source_count,
+        "synthesized_by": synthesized_by,
+        "superseded_count": superseded_count,
     }))
 }
 

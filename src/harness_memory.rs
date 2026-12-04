@@ -245,6 +245,11 @@ fn tokenize(text: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn all_lessons(root_data_dir: &Path) -> Vec<ExperienceLesson> {
+    let _g = LESSON_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    load_unlocked(root_data_dir)
+}
+
 pub fn recall_lessons(
     root_data_dir: &Path,
     query: &str,

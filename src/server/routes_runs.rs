@@ -1,5 +1,147 @@
 use super::*;
 
+static ASYNC_CHAT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn request_origin_from(req: &Request) -> String {
+    if let Some(host) = req.host.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        format!("http://{host}")
+    } else {
+        "http://127.0.0.1:8787".to_string()
+    }
+}
+
+fn settle_decision_for_card_action(
+    state: &Arc<AppState>,
+    person: &Person,
+    runtime: &Arc<PersonRuntime>,
+    decision_id: &str,
+    approve: bool,
+) -> Result<(Value, String), (u16, String)> {
+    let root_cfg = &state.cfg;
+    let (decision, outcome) = records::resolve_decision(&runtime.cfg, decision_id, approve)
+        .map_err(|e| {
+            let code = if e.contains("not found") { 404 } else { 400 };
+            (code, e)
+        })?;
+    let (decision, outcome) =
+        settle_tripwire_decision(state, runtime, person, &decision, approve)
+            .unwrap_or((decision, outcome));
+    let (decision, outcome) = if decision["kind"].as_str() == Some("mcp_tool_call") {
+        let final_outcome = if approve {
+            mcp::settle_mcp_decision(&runtime.cfg, &decision)
+        } else {
+            "You said no - MCP tool call was cancelled.".to_string()
+        };
+        let updated =
+            records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
+                .unwrap_or(decision);
+        (updated, final_outcome)
+    } else if decision["kind"].as_str() == Some("tool_offer") {
+        let final_outcome = {
+            let mut lib = state.library.lock().unwrap();
+            tool_builder::settle_tool_offer_decision(
+                &root_cfg.data_dir,
+                &runtime.cfg.data_dir,
+                &mut lib,
+                &decision,
+                approve,
+            )
+        };
+        let updated =
+            records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
+                .unwrap_or(decision);
+        (updated, final_outcome)
+    } else if decision["kind"].as_str() == Some("plugin_action") {
+        let final_outcome =
+            crate::plugins::settle_plugin_action_decision(&runtime.cfg, &decision, approve);
+        let updated =
+            records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
+                .unwrap_or(decision);
+        (updated, final_outcome)
+    } else if decision["kind"].as_str() == Some("cli_adapter") {
+        let final_outcome =
+            crate::cli_anything::settle_cli_adapter_decision(&runtime.cfg, &decision, approve);
+        let updated =
+            records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
+                .unwrap_or(decision);
+        (updated, final_outcome)
+    } else {
+        (decision, outcome)
+    };
+
+    if decision["kind"].as_str() == Some("checkpoint") {
+        if let Some(prun_id) = decision["pipeline_run_id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        {
+            let env = pipeline_exec_env(
+                state,
+                person,
+                runtime,
+                &ToolCtx {
+                    library: state.library.clone(),
+                    root_data_dir: root_cfg.data_dir.clone(),
+                    person_id: person.id.clone(),
+                },
+            );
+            let resume_body = json!({
+                "action": if approve { "approve" } else { "reject" }
+            });
+            let _ = pipelines::resume_pipeline(env, prun_id, &resume_body, true);
+        }
+    } else if decision["kind"].as_str() == Some("connector_delivery") {
+        if let Some(linked_run) =
+            pipelines::find_run_by_checkpoint_id(&runtime.cfg.data_dir, decision_id)
+        {
+            let env = pipeline_exec_env(
+                state,
+                person,
+                runtime,
+                &ToolCtx {
+                    library: state.library.clone(),
+                    root_data_dir: root_cfg.data_dir.clone(),
+                    person_id: person.id.clone(),
+                },
+            );
+            let resume_body = json!({
+                "action": if approve { "approve" } else { "reject" }
+            });
+            let _ = pipelines::resume_pipeline(env, &linked_run.run_id, &resume_body, true);
+        }
+    }
+
+    let tid = decision["thread_id"].as_str().unwrap_or("");
+    if !tid.is_empty() {
+        let mut store = runtime.store.lock().unwrap();
+        store.push(
+            tid,
+            "step",
+            &format!(
+                "Decision settled — {}: {}",
+                decision["summary"].as_str().unwrap_or(""),
+                outcome
+            ),
+        );
+        if let Some(path) = decision["path"]
+            .as_str()
+            .filter(|_| decision["kind"] == "delete")
+        {
+            let settled = if !approve {
+                format!("Note: {path} was kept because you declined the deletion.")
+            } else if outcome.starts_with("Approved and done") {
+                format!("Note: {path} was deleted after you approved it.")
+            } else if outcome.starts_with("Approved: ") {
+                format!("Note: {path} was already gone when you approved it.")
+            } else {
+                format!("Note: {path} was not deleted; see the decision settled above.")
+            };
+            store.settle_note(tid, &parked_note(path), &settled);
+        }
+    }
+    state.search_cache.invalidate(&person.id);
+    Ok((decision, outcome))
+}
+
 /// Build the shared execution environment for async pipeline workers.
 pub(super) fn pipeline_exec_env(
     state: &AppState,
@@ -978,6 +1120,65 @@ pub(super) fn try_route_runs_and_chat(
                     &json!({"error": NO_KEY_ERROR, "thread_id": thread_id}),
                 ));
             }
+            let async_mode = parsed["async"].as_bool().unwrap_or(false);
+            if async_mode {
+                let run_id = format!(
+                    "run-{}-{}",
+                    records::now_millis(),
+                    ASYNC_CHAT_SEQ.fetch_add(1, Ordering::SeqCst)
+                );
+                let st_bg = state.clone();
+                let person_bg = person.clone();
+                let rt_bg = runtime.clone();
+                let ctx_bg = ctx.clone();
+                let tid_bg = thread_id.clone();
+                let msg_bg = message.clone();
+                let hist_bg = history.clone();
+                let rid_bg = run_id.clone();
+                let _ = std::thread::Builder::new()
+                    .name("ergon-chat-run".to_string())
+                    .stack_size(2 * 1024 * 1024)
+                    .spawn(move || {
+                        let opts = AgentLoopOptions {
+                            preassigned_run_id: Some(rid_bg),
+                            ..AgentLoopOptions::default()
+                        };
+                        let res = run_agent_with_options(
+                            &cfg,
+                            &ctx_bg,
+                            &rt_bg.store,
+                            &tid_bg,
+                            &msg_bg,
+                            &hist_bg,
+                            Some((&st_bg.live_runs, &st_bg.events, &person_bg.id)),
+                            opts,
+                        );
+                        st_bg.search_cache.invalidate(&person_bg.id);
+                        match res {
+                            Ok(_) => {}
+                            Err(e) if e == "run cancelled by user" => {
+                                rt_bg.store.lock().unwrap().push(
+                                    &tid_bg,
+                                    "step",
+                                    "Run cancelled by user.",
+                                );
+                            }
+                            Err(e) => {
+                                rt_bg.store.lock().unwrap().push(&tid_bg, "error", &e);
+                            }
+                        }
+                    });
+                return Some(respond_json(
+                    stream,
+                    202,
+                    &json!({
+                        "ok": true,
+                        "run_id": run_id,
+                        "thread_id": thread_id,
+                        "queued": true,
+                    }),
+                ));
+            }
             let outcome = run_agent_live(
                 &cfg,
                 ctx,
@@ -1151,6 +1352,356 @@ pub(super) fn try_route_runs_and_chat(
                     respond_json(stream, 500, &json!({"error": e, "thread_id": thread_id}))
                 }
             }
+        }
+        ("GET", "/api/session/bootstrap") => {
+            let is_manager = std::env::var("ERGON_MODE").ok().as_deref() == Some("manager")
+                || desktop_control::is_caller_admin(&state.cfg.data_dir, &person.id);
+            let mode = if is_manager { "manager" } else { "employee" };
+            let (main_thread, tasks) = {
+                let mut store = runtime.store.lock().unwrap();
+                store.reload();
+                store.ensure_main_session();
+                let main_thread = store
+                    .thread_json("main")
+                    .unwrap_or_else(|| json!({ "id": "main", "kind": "main", "messages": [] }));
+                let tasks = store.list_json()["threads"].clone();
+                (main_thread, tasks)
+            };
+            let idx = person_idx(state, person, runtime);
+            let (_, files) = idx.list_files_scoped(0, Some(50), "", None, None);
+            let active_swarm = std::fs::read_to_string(runtime.cfg.data_dir.join("swarms.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .and_then(|v| {
+                    v["swarms"].as_array().and_then(|arr| {
+                        arr.iter()
+                            .rev()
+                            .find(|sw| matches!(sw["status"].as_str(), Some("running" | "active" | "waiting")))
+                            .or_else(|| arr.last())
+                            .cloned()
+                    })
+                })
+                .unwrap_or(Value::Null);
+            let harness_summary = harness_steward::status_summary_json(
+                &state.cfg.data_dir,
+                &runtime.cfg.data_dir,
+                &person.id,
+            );
+            let tickets: Vec<Value> = support_tickets::list_tickets(
+                &state.cfg.data_dir,
+                &person.id,
+                is_manager,
+            )
+            .into_iter()
+            .map(|t| t.to_json())
+            .collect();
+            let nodes: Vec<Value> = desktop_control::list_nodes_for(
+                &state.cfg.data_dir,
+                &person.id,
+                is_manager,
+            )
+            .into_iter()
+            .map(|n| n.to_json())
+            .collect();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "mode": mode,
+                    "person": {
+                        "id": person.id,
+                        "name": person.name,
+                        "role": person.role,
+                    },
+                    "main_thread": main_thread,
+                    "tasks": tasks,
+                    "files": files,
+                    "active_swarm": active_swarm,
+                    "harness_summary": harness_summary,
+                    "tickets": tickets,
+                    "nodes": nodes,
+                }),
+            )
+        }
+        ("GET", "/api/harness/status") => {
+            respond_json(
+                stream,
+                200,
+                &harness_steward::status_json(
+                    &state.cfg.data_dir,
+                    &runtime.cfg.data_dir,
+                    &person.id,
+                ),
+            )
+        }
+        ("POST", "/api/harness/reconcile") => {
+            let eff = effective_cfg(state, runtime);
+            let lib = state.library.lock().unwrap().clone();
+            match harness_steward::HarnessSteward::reconcile(
+                &state.cfg.data_dir,
+                &eff,
+                &person.id,
+                &lib,
+                Some(&state.events),
+            ) {
+                Ok(rep) => respond_json(stream, 200, &rep.to_json()),
+                Err(e) => respond_err(stream, 500, &e),
+            }
+        }
+        ("POST", path) if path.starts_with("/api/ui-cards/") && path.ends_with("/action") => {
+            let raw_id = path
+                .strip_prefix("/api/ui-cards/")
+                .and_then(|s| s.strip_suffix("/action"))
+                .unwrap_or("")
+                .trim();
+            let card_id = percent_decode(raw_id).trim().to_string();
+            if card_id.is_empty() || card_id.contains('/') || card_id.contains("..") {
+                return Some(respond_err(stream, 400, "invalid card id"));
+            }
+            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                json!({})
+            } else {
+                match serde_json::from_slice(&req.body) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return Some(respond_err(stream, 400, "request body is not valid JSON"))
+                    }
+                }
+            };
+            let action = parsed["action"].as_str().unwrap_or("").trim();
+            if !matches!(
+                action,
+                "approve" | "deny" | "revise" | "submit" | "choose" | "dismiss" | "oauth_complete"
+            ) {
+                return Some(respond_err(stream, 400, "unsupported card action"));
+            }
+            let stored = ui_cards::get_card(&runtime.cfg.data_dir, &card_id).or_else(|| {
+                let store = runtime.store.lock().unwrap();
+                for t in &store.threads {
+                    for m in &t.messages {
+                        if let Some(c) = m.ui_cards.iter().find(|c| c.id() == card_id) {
+                            return Some(ui_cards::StoredUiCard {
+                                thread_id: t.id.clone(),
+                                message_id: m.id.clone(),
+                                updated_ms: m.ts_ms,
+                                card: c.clone(),
+                            });
+                        }
+                    }
+                }
+                None
+            });
+            let Some(mut stored) = stored else {
+                return Some(respond_err(stream, 404, "ui card not found"));
+            };
+            let mut outcome_msg: Option<String> = None;
+            let origin = request_origin_from(req);
+            match &mut stored.card {
+                crate::contracts::UiCard::PermissionGateCard {
+                    decision_id,
+                    status,
+                    ..
+                } => {
+                    let target_dec = parsed["decision_id"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(decision_id.as_str())
+                        .to_string();
+                    match action {
+                        "approve" | "deny" => {
+                            let approve = action == "approve";
+                            let (_, out) = match settle_decision_for_card_action(
+                                state,
+                                person,
+                                runtime,
+                                &target_dec,
+                                approve,
+                            ) {
+                                Ok(v) => v,
+                                Err((code, msg)) => return Some(respond_err(stream, code, &msg)),
+                            };
+                            *status = if approve {
+                                "approved".to_string()
+                            } else {
+                                "denied".to_string()
+                            };
+                            outcome_msg = Some(out);
+                        }
+                        "revise" | "dismiss" => {
+                            *status = if action == "revise" {
+                                "revised".to_string()
+                            } else {
+                                "denied".to_string()
+                            };
+                            if let Some(note) = parsed["note"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                let clean_note = crate::contracts::scrub_user_text(note);
+                                if !stored.thread_id.is_empty() {
+                                    runtime.store.lock().unwrap().push(
+                                        &stored.thread_id,
+                                        "step",
+                                        &format!("Revision requested: {clean_note}"),
+                                    );
+                                }
+                                outcome_msg = Some(clean_note);
+                            }
+                        }
+                        _ => return Some(respond_err(stream, 400, "invalid action for PermissionGateCard")),
+                    }
+                }
+                crate::contracts::UiCard::SetupWizardCard {
+                    plugin_id,
+                    oauth_start_url,
+                    status,
+                    connected_label,
+                    ..
+                } => match action {
+                    "submit" => {
+                        let vals = &parsed["values"];
+                        let _ = crate::plugins::toggle_plugin(
+                            &runtime.cfg.data_dir,
+                            plugin_id,
+                            Some(true),
+                            None,
+                        );
+                        if let Some(provider) = crate::plugin_cloud::provider_for_plugin(plugin_id) {
+                            if let Some(cid) = vals["client_id"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                let app_cfg = json!({
+                                    "provider": provider,
+                                    "client_id": cid,
+                                    "client_secret": vals["client_secret"].as_str().unwrap_or(""),
+                                    "tenant": vals["tenant"].as_str().unwrap_or("common"),
+                                });
+                                if let Err((code, msg)) = crate::plugin_cloud::save_oauth_app_config(
+                                    &state.cfg.data_dir,
+                                    &app_cfg,
+                                ) {
+                                    return Some(respond_err(stream, code, &msg));
+                                }
+                            }
+                            if let Ok(live_url) = crate::plugin_cloud::start_oauth_flow(
+                                &state.cfg.data_dir,
+                                &person.id,
+                                &runtime.cfg.data_dir,
+                                provider,
+                                &origin,
+                                "/",
+                            ) {
+                                *oauth_start_url = Some(live_url);
+                                *status = "connecting".to_string();
+                                outcome_msg = Some("OAuth sign-in URL ready".to_string());
+                            } else {
+                                *status = "connected".to_string();
+                                *connected_label = Some("Configured".to_string());
+                                outcome_msg = Some("Plugin enabled".to_string());
+                            }
+                        } else {
+                            if let Some(key_val) = vals["api_key"]
+                                .as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                let sec_name = format!("plugin:{plugin_id}:api_key");
+                                if let Err(e) = crate::secret_store::set_secret(
+                                    &runtime.cfg.data_dir,
+                                    &sec_name,
+                                    key_val,
+                                ) {
+                                    return Some(respond_err(stream, 500, &e));
+                                }
+                            }
+                            *status = "connected".to_string();
+                            *connected_label = Some("Connected".to_string());
+                            outcome_msg = Some(format!("Configured {plugin_id}"));
+                        }
+                    }
+                    "oauth_complete" => {
+                        *status = "connected".to_string();
+                        *connected_label = Some("Connected".to_string());
+                        outcome_msg = Some("OAuth connection completed".to_string());
+                    }
+                    "dismiss" => {
+                        *status = "dismissed".to_string();
+                        outcome_msg = Some("Setup dismissed".to_string());
+                    }
+                    _ => return Some(respond_err(stream, 400, "invalid action for SetupWizardCard")),
+                },
+                crate::contracts::UiCard::QuickChoiceCard {
+                    choices,
+                    selected_id,
+                    ..
+                } => match action {
+                    "choose" => {
+                        let cid = parsed["choice_id"].as_str().unwrap_or("").trim();
+                        if cid.is_empty() || !choices.iter().any(|c| c.id == cid) {
+                            return Some(respond_err(stream, 400, "valid choice_id is required"));
+                        }
+                        *selected_id = Some(cid.to_string());
+                        outcome_msg = Some(format!("Selected {cid}"));
+                    }
+                    "dismiss" => {
+                        outcome_msg = Some("Choice dismissed".to_string());
+                    }
+                    _ => return Some(respond_err(stream, 400, "invalid action for QuickChoiceCard")),
+                },
+                crate::contracts::UiCard::SwarmProgressCard { status, .. } => {
+                    if action == "dismiss" {
+                        *status = "done".to_string();
+                    }
+                }
+                _ => {}
+            }
+
+            if let Err(e) = ui_cards::upsert_card(
+                &runtime.cfg.data_dir,
+                &stored.thread_id,
+                &stored.message_id,
+                &stored.card,
+            ) {
+                return Some(respond_err(stream, 500, &e));
+            }
+            if let Some((tid, mid)) = runtime.store.lock().unwrap().update_ui_card(&stored.card) {
+                if stored.thread_id.is_empty() {
+                    stored.thread_id = tid;
+                }
+                if stored.message_id.is_empty() {
+                    stored.message_id = mid;
+                }
+            }
+            let status_str = stored.card.to_json()["status"]
+                .as_str()
+                .unwrap_or("resolved")
+                .to_string();
+            state.events.publish(
+                "ui_card_resolve",
+                &person.id,
+                "",
+                &stored.thread_id,
+                json!({
+                    "thread_id": stored.thread_id,
+                    "card_id": stored.card.id(),
+                    "status": status_str,
+                    "card": stored.card.to_json(),
+                }),
+            );
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "card": stored.card.to_json(),
+                    "outcome": outcome_msg,
+                }),
+            )
         }
         ("GET", path) if path.starts_with("/api/threads/") => {
             let id = path.trim_start_matches("/api/threads/");
