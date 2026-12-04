@@ -169,7 +169,7 @@ export function LiveAgentView({
               </ul>
             </div>
 
-            <div className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card">
+            <div className="relative flex min-w-0 flex-col gap-3 overflow-clip rounded-lg border border-hairline bg-surface p-4 shadow-card">
               {isRunning && <BorderTrail size={48} className="bg-blue" />}
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
@@ -297,7 +297,7 @@ export function LiveAgentView({
             </div>
           </div>
 
-          <div className="relative flex min-w-0 flex-col gap-2.5 overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="relative flex min-w-0 flex-col gap-2.5 overflow-clip rounded-lg border border-hairline bg-surface p-4 shadow-card">
             {isRunning && <BorderTrail size={48} className="bg-blue" />}
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
@@ -315,7 +315,7 @@ export function LiveAgentView({
                   alt={scrubUserText(latestCapture.caption)}
                   className="h-32 w-full rounded-md border border-hairline object-cover"
                 />
-                <span className="text-xs text-ink-2">{scrubUserText(latestCapture.caption)}</span>
+                <span className="break-words text-xs text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(latestCapture.caption)}</span>
               </div>
             ) : (
               <p className="rounded-md bg-board px-3 py-5 text-center text-xs text-ink-3">

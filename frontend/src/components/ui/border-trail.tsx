@@ -32,7 +32,7 @@ export function BorderTrail({
     <div
       aria-hidden
       data-border-trail={reduce ? 'still' : 'moving'}
-      className='pointer-events-none absolute inset-0 rounded-[inherit] border border-transparent [mask-clip:padding-box,border-box] [mask-composite:intersect] [mask-image:linear-gradient(transparent,transparent),linear-gradient(CanvasText,CanvasText)]'
+      className='pointer-events-none absolute inset-0 overflow-clip rounded-[inherit] border border-transparent [mask-clip:padding-box,border-box] [mask-composite:intersect] [mask-image:linear-gradient(transparent,transparent),linear-gradient(CanvasText,CanvasText)]'
     >
       {reduce ? (
         <div className={cn('absolute inset-0 bg-blue', className)} />

@@ -157,7 +157,7 @@ export function ManageApp({
                   <div
                     key={node.node_id}
                     className={cn(
-                      "flex max-w-full items-center gap-2 rounded-lg border px-3 py-1.5",
+                      "flex max-w-full min-w-0 flex-wrap items-center gap-2 rounded-lg border px-3 py-1.5",
                       selected ? "border-blue bg-blue-soft" : "border-hairline bg-board"
                     )}
                   >
@@ -165,13 +165,13 @@ export function ManageApp({
                       variant="ghost"
                       size="xs"
                       onClick={() => setSelectedNodeId(node.node_id)}
-                      className="h-auto sm:h-auto min-w-0 px-1 py-0.5 hover:bg-transparent"
+                      className="h-auto sm:h-auto max-w-full min-w-0 flex-wrap justify-start px-1 py-0.5 text-left whitespace-normal hover:bg-transparent"
                     >
-                      <Pill className="h-5 sm:h-5">
+                      <Pill className="h-5 sm:h-5 max-w-full min-w-0">
                         <PillIndicator variant={online ? "success" : "warning"} pulse={node.remote_active} />
-                        <span className="font-mono text-xs">{node.owner_name || node.node_id}</span>
+                        <span className="truncate font-mono text-xs">{node.owner_name || node.node_id}</span>
                       </Pill>
-                      <span className="font-mono text-xs text-ink-2">
+                      <span className="truncate font-mono text-xs text-ink-2">
                         {node.os}/{node.arch}
                         {typeof node.latency_ms === "number" ? ` · ${node.latency_ms}ms` : ""}
                       </span>
@@ -283,6 +283,7 @@ export function ManageApp({
               </KanbanProvider>
             </div>
           ) : (
+            <div className="w-full min-w-0 overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -309,6 +310,7 @@ export function ManageApp({
                 ))}
               </TableBody>
             </Table>
+            </div>
           )}
         </div>
 
@@ -504,7 +506,7 @@ export function ManageApp({
                 No remote or ticket audit events recorded yet.
               </p>
             ) : (
-              <div className="max-h-72 min-w-0 overflow-y-auto">
+              <div className="max-h-72 w-full min-w-0 overflow-x-auto overflow-y-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
