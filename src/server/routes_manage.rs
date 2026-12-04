@@ -83,6 +83,56 @@ fn resolve_staged_windows_exe(root_data_dir: &Path) -> Option<PathBuf> {
     None
 }
 
+fn resolve_staged_windows_setup_exe(root_data_dir: &Path) -> Option<PathBuf> {
+    if let Ok(raw) = std::env::var("ERGON_WINDOWS_SETUP_EXE") {
+        let p = PathBuf::from(raw.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let staged = root_data_dir.join("installers").join("Ergon-Setup.exe");
+    if staged.is_file() {
+        return Some(staged);
+    }
+    if let Ok(cur) = std::env::current_exe() {
+        if let Some(dir) = cur.parent() {
+            let sibling = dir.join("Ergon-Setup.exe");
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    None
+}
+
+fn append_setup_trailer(
+    base: &[u8],
+    role: &str,
+    hub_url: &str,
+    token: &str,
+    port: u16,
+    phone_access: bool,
+) -> Result<Vec<u8>, String> {
+    const MAGIC: &[u8; 9] = b"ERGONCFG1";
+    let cfg_bytes = serde_json::to_vec(&json!({
+        "role": role,
+        "hub_url": hub_url.trim(),
+        "pair_token": token.trim(),
+        "port": port,
+        "phone_access": phone_access,
+    }))
+    .map_err(|e| format!("serialize setup trailer: {e}"))?;
+    if cfg_bytes.len() > 4096 {
+        return Err("setup trailer configuration exceeds 4096 bytes".to_string());
+    }
+    let mut out = Vec::with_capacity(base.len() + cfg_bytes.len() + 4 + MAGIC.len());
+    out.extend_from_slice(base);
+    out.extend_from_slice(&cfg_bytes);
+    out.extend_from_slice(&(cfg_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(MAGIC);
+    Ok(out)
+}
+
 fn sanitize_url_component(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 200 {
@@ -748,6 +798,14 @@ pub fn try_route_manage(
                         parsed["hub_url"].as_str().map(str::to_string),
                     );
                     let win_ready = resolve_staged_windows_exe(&root_cfg.data_dir).is_some();
+                    let setup_exe_ready =
+                        resolve_staged_windows_setup_exe(&root_cfg.data_dir).is_some();
+                    let win_emp_exe = format!(
+                        "{hub_url}/api/install/Ergon-Setup.exe?token={token}&role=employee&port={target_port}"
+                    );
+                    let win_host_exe = format!(
+                        "{hub_url}/api/install/Ergon-Setup.exe?token={token}&role=host&port={target_port}"
+                    );
                     let win_emp = format!(
                         "{hub_url}/api/install/windows?token={token}&role=employee&port={target_port}"
                     );
@@ -777,8 +835,11 @@ pub fn try_route_manage(
                             "hub_url": hub_url,
                             "hub_urls": hub_urls,
                             "windows_binary_ready": win_ready,
+                            "windows_setup_exe_ready": setup_exe_ready,
                             "phone_urls": phone_urls,
                             "installers": {
+                                "windows_employee_exe_url": win_emp_exe,
+                                "windows_host_exe_url": win_host_exe,
                                 "windows_employee_url": win_emp,
                                 "windows_host_url": win_host,
                                 "windows_employee_cmd": format!("irm \"{win_emp}\" | iex"),
@@ -792,6 +853,51 @@ pub fn try_route_manage(
                     )
                 }
                 Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("GET", "/api/install/Ergon-Setup.exe") => {
+            let tok = query_param(&req.query, "token").unwrap_or_default();
+            if !desktop_control::is_active_pair_token(&root_cfg.data_dir, &tok) {
+                return Some(respond_err(stream, 401, "valid active installer token required"));
+            }
+            let Some(setup_path) = resolve_staged_windows_setup_exe(&root_cfg.data_dir) else {
+                return Some(respond_err(
+                    stream,
+                    404,
+                    "Ergon-Setup.exe is not staged on this hub (set ERGON_WINDOWS_SETUP_EXE or place Ergon-Setup.exe in data/installers/)",
+                ));
+            };
+            let role = match query_param(&req.query, "role").as_deref() {
+                Some("host") | Some("manager") => "host",
+                _ => "employee",
+            };
+            let port = query_param(&req.query, "port")
+                .and_then(|s| s.parse::<u16>().ok())
+                .filter(|&p| p > 0)
+                .unwrap_or(8787);
+            let phone = query_param(&req.query, "phone").as_deref() != Some("0");
+            let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
+            let filename = if role == "host" {
+                "Ergon-Host-Setup.exe"
+            } else {
+                "Ergon-Setup.exe"
+            };
+            match std::fs::read(&setup_path)
+                .map_err(|e| format!("failed to read staged installer: {e}"))
+                .and_then(|base| {
+                    append_setup_trailer(&base, role, &hub_url, tok.trim(), port, phone)
+                }) {
+                Ok(bytes) => respond_bytes(
+                    stream,
+                    200,
+                    "application/octet-stream",
+                    &bytes,
+                    &[(
+                        "Content-Disposition",
+                        format!("attachment; filename=\"{filename}\""),
+                    )],
+                ),
+                Err(e) => respond_err(stream, 500, &e),
             }
         }
         ("GET", "/api/install/ergon.exe") => {

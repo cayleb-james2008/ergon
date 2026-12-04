@@ -189,9 +189,11 @@ export function ManageApp({
 
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
                       <span className="text-xs text-ink-2">
-                        {installerBundle?.windows_binary_ready
-                          ? "Windows runtime (ergon.exe) staged and ready for 1-click download."
-                          : "PowerShell setup will download from this host once ergon.exe is staged."}
+                        {installerBundle?.windows_setup_exe_ready
+                          ? "Standalone Ergon-Setup.exe ready — pre-configured with a single-use pairing code."
+                          : installerBundle?.windows_binary_ready
+                            ? "Windows runtime (ergon.exe) staged and ready for 1-click download."
+                            : "PowerShell setup will download from this host once ergon.exe is staged."}
                       </span>
                       <Button
                         variant="outline"
@@ -208,14 +210,31 @@ export function ManageApp({
                         <div className="flex flex-col gap-2 border-t border-hairline pt-3">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-medium text-ink">Employee Windows PC / VM</span>
-                            <a
-                              href={installerBundle.installers.windows_employee_url}
-                              download="Ergon-Install-employee.ps1"
-                              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-2.5 text-xs font-medium text-canvas hover:opacity-90"
-                            >
-                              <Download className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                              Download .ps1
-                            </a>
+                            <div className="flex items-center gap-1.5">
+                              {installerBundle.windows_setup_exe_ready &&
+                                installerBundle.installers.windows_employee_exe_url && (
+                                  <a
+                                    href={installerBundle.installers.windows_employee_exe_url}
+                                    download="Ergon-Setup.exe"
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-2.5 text-xs font-medium text-canvas hover:opacity-90"
+                                  >
+                                    <Download className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                                    Download Ergon-Setup.exe
+                                  </a>
+                                )}
+                              <a
+                                href={installerBundle.installers.windows_employee_url}
+                                download="Ergon-Install-employee.ps1"
+                                className={
+                                  installerBundle.windows_setup_exe_ready
+                                    ? "inline-flex h-7 items-center gap-1.5 rounded-md bg-board px-2.5 text-xs font-medium text-ink hover:bg-track"
+                                    : "inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-2.5 text-xs font-medium text-canvas hover:opacity-90"
+                                }
+                              >
+                                <Download className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                                .ps1
+                              </a>
+                            </div>
                           </div>
                           <div className="flex min-w-0 items-center gap-2">
                             <Input
@@ -240,14 +259,27 @@ export function ManageApp({
                         <div className="flex flex-col gap-2 border-t border-hairline pt-3">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-medium text-ink">Company Host / Management Box</span>
-                            <a
-                              href={installerBundle.installers.windows_host_url}
-                              download="Ergon-Install-host.ps1"
-                              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-board px-2.5 text-xs font-medium text-ink hover:bg-track"
-                            >
-                              <Download className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                              Download .ps1
-                            </a>
+                            <div className="flex items-center gap-1.5">
+                              {installerBundle.windows_setup_exe_ready &&
+                                installerBundle.installers.windows_host_exe_url && (
+                                  <a
+                                    href={installerBundle.installers.windows_host_exe_url}
+                                    download="Ergon-Host-Setup.exe"
+                                    className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-2.5 text-xs font-medium text-canvas hover:opacity-90"
+                                  >
+                                    <Download className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                                    Download .exe
+                                  </a>
+                                )}
+                              <a
+                                href={installerBundle.installers.windows_host_url}
+                                download="Ergon-Install-host.ps1"
+                                className="inline-flex h-7 items-center gap-1.5 rounded-md bg-board px-2.5 text-xs font-medium text-ink hover:bg-track"
+                              >
+                                <Download className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                                .ps1
+                              </a>
+                            </div>
                           </div>
                           <div className="flex min-w-0 items-center gap-2">
                             <Input

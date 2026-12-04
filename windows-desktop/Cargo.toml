@@ -1,0 +1,25 @@
+[package]
+name = "ergon-desktop"
+version = "0.50.0"
+edition = "2021"
+license = "MIT"
+
+[[bin]]
+name = "ergon-desktop"
+path = "src/main.rs"
+
+[dependencies]
+ureq = { version = "2", default-features = false, features = ["json"] }
+
+[target.'cfg(windows)'.dependencies]
+tao = "0.37"
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation"] }
+windows-core = "0.62"
+wry = "0.57"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"

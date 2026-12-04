@@ -291,8 +291,11 @@ export type InstallerBundlePayload = {
   hub_url: string;
   hub_urls: string[];
   windows_binary_ready: boolean;
+  windows_setup_exe_ready?: boolean;
   phone_urls: string[];
   installers: {
+    windows_employee_exe_url?: string;
+    windows_host_exe_url?: string;
     windows_employee_url: string;
     windows_host_url: string;
     windows_employee_cmd: string;

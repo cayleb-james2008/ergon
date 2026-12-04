@@ -423,7 +423,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             RouteAccess::AuthenticatedSelf
         }
         ("POST", "/api/desktop/pair") => RouteAccess::Public,
-        ("GET", "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe") => {
+        ("GET", "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe" | "/api/install/Ergon-Setup.exe") => {
             RouteAccess::Public
         }
         ("GET", "/api/desktop/sessions") => RouteAccess::RequireAdmin,

@@ -429,6 +429,20 @@ fn spawn_detached(program: &str, args: &[String]) -> bool {
 
 #[cfg(target_os = "windows")]
 fn launch_chromeless_window(url: &str) {
+    if let Ok(cur_exe) = std::env::current_exe() {
+        if let Some(dir) = cur_exe.parent() {
+            let desktop_exe = dir.join("ergon-desktop.exe");
+            if desktop_exe.is_file()
+                && spawn_detached(
+                    &desktop_exe.to_string_lossy(),
+                    &["--url".to_string(), url.to_string()],
+                )
+            {
+                return;
+            }
+        }
+    }
+
     let app_arg = format!("--app={url}");
     let app_args = vec![app_arg, "--new-window".to_string()];
 

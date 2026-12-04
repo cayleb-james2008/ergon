@@ -176,6 +176,29 @@ fn installer_hub_enforces_tokens_and_renders_host_and_employee_scripts() {
     assert!(exe_hdr.contains("filename=\"ergon.exe\""));
     assert_eq!(exe_bytes.as_slice(), fake_pe);
 
+    // Stage fake Ergon-Setup.exe and verify /api/install/Ergon-Setup.exe appends ERGONCFG1 trailer.
+    let fake_setup = b"MZ\x90\x00FAKE_SETUP_EXE_PAYLOAD";
+    std::fs::write(tmp.cfg.data_dir.join("installers").join("Ergon-Setup.exe"), fake_setup).unwrap();
+    let (st_setup_401, _, _) = http_req(addr, "GET", "/api/install/Ergon-Setup.exe", b"");
+    assert_eq!(st_setup_401, 401);
+    let (st_setup, setup_hdr, setup_bytes) = http_req(
+        addr,
+        "GET",
+        &format!("/api/install/Ergon-Setup.exe?token={token}&role=employee&port=8787"),
+        b"",
+    );
+    assert_eq!(st_setup, 200);
+    assert!(setup_hdr.contains("filename=\"Ergon-Setup.exe\""));
+    assert!(setup_bytes.starts_with(fake_setup));
+    assert!(setup_bytes.ends_with(b"ERGONCFG1"));
+    let len_off = setup_bytes.len() - 9 - 4;
+    let json_len = u32::from_le_bytes(setup_bytes[len_off..len_off + 4].try_into().unwrap()) as usize;
+    let trailer_v: Value =
+        serde_json::from_slice(&setup_bytes[len_off - json_len..len_off]).unwrap();
+    assert_eq!(trailer_v["role"].as_str(), Some("employee"));
+    assert_eq!(trailer_v["pair_token"].as_str(), Some(token));
+    assert_eq!(trailer_v["port"].as_u64(), Some(8787));
+
     // Enrolling via POST /api/desktop/pair preserves pubkey_hex and offline enrolled nodes
     // report status="offline" and return 503 instead of hitting the Hub's local desktop.
     let pair_body = serde_json::to_vec(&serde_json::json!({

@@ -898,7 +898,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         let is_install_token_req = req.method == "GET"
             && matches!(
                 req.path.as_str(),
-                "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe"
+                "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe" | "/api/install/Ergon-Setup.exe"
             )
             && query_param(&req.query, "token")
                 .is_some_and(|t| desktop_control::is_active_pair_token(&state.cfg.data_dir, &t));

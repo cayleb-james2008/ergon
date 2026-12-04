@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Install Ergon</title>
+<style>
+  :root {
+    --bg: #F6F7F9;
+    --surface: #FFFFFF;
+    --border: #E4E7EC;
+    --border-strong: #CBD2DC;
+    --ink: #111317;
+    --ink-2: #4B5563;
+    --ink-3: #6B7280;
+    --accent: #111317;
+    --accent-fg: #FFFFFF;
+    --ok-bg: #ECFDF5;
+    --ok-border: #A7F3D0;
+    --ok-ink: #065F46;
+    --err-bg: #FEF2F2;
+    --err-border: #FECACA;
+    --err-ink: #991B1B;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  .shell {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    padding: 28px 32px 24px;
+    gap: 18px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .mark {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: #111317;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+  .brand-title { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+  .brand-sub { font-size: 12px; color: var(--ink-3); margin-top: 1px; }
+  .ver {
+    font-size: 12px;
+    color: var(--ink-3);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 999px;
+  }
+  .banner {
+    background: var(--ok-bg);
+    border: 1px solid var(--ok-border);
+    color: var(--ok-ink);
+    border-radius: 12px;
+    padding: 10px 14px;
+    font-size: 13px;
+    line-height: 1.4;
+    display: none;
+  }
+  .banner.err {
+    background: var(--err-bg);
+    border-color: var(--err-border);
+    color: var(--err-ink);
+  }
+  .section-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    margin-bottom: 8px;
+  }
+  .roles {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .role-card {
+    text-align: left;
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 14px;
+    padding: 15px 16px;
+    cursor: pointer;
+    transition: border-color 0.12s ease, box-shadow 0.12s ease;
+  }
+  .role-card:hover { border-color: var(--border-strong); }
+  .role-card.active {
+    border-color: var(--ink);
+    box-shadow: 0 0 0 1px var(--ink);
+  }
+  .role-title { font-size: 14px; font-weight: 600; color: var(--ink); }
+  .role-desc { font-size: 12.5px; color: var(--ink-2); margin-top: 5px; line-height: 1.45; }
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .field-row {
+    display: grid;
+    grid-template-columns: 1fr 120px;
+    gap: 10px;
+  }
+  .field label {
+    display: block;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-2);
+    margin-bottom: 5px;
+  }
+  .field input {
+    width: 100%;
+    height: 36px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: #FFFFFF;
+    font-size: 13px;
+    color: var(--ink);
+    outline: none;
+  }
+  .field input:focus { border-color: var(--ink); }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 13px;
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .check input { width: 16px; height: 16px; accent-color: var(--ink); }
+  .progress-wrap {
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px;
+  }
+  .bar-track {
+    height: 8px;
+    background: #E5E7EB;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--ink);
+    transition: width 0.2s ease;
+  }
+  .progress-msg { font-size: 13px; color: var(--ink-2); }
+  .done-urls {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 12.5px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 11px;
+    color: var(--ink);
+    user-select: text;
+    word-break: break-all;
+  }
+  .footer {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    padding-top: 6px;
+  }
+  .btn {
+    height: 38px;
+    padding: 0 18px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="header">
+    <div class="brand">
+      <div class="mark">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+          <path d="M4.25 3h15.5c.69 0 1.25.56 1.25 1.25v1.5c0 .69-.56 1.25-1.25 1.25H7v3h6.25c.69 0 1.25.56 1.25 1.25v1.5c0 .69-.56 1.25-1.25 1.25H7v3h12.75c.69 0 1.25.56 1.25 1.25v1.5c0 .69-.56 1.25-1.25 1.25H4.25C3.56 21 3 20.44 3 19.75V4.25C3 3.56 3.56 3 4.25 3Z" fill="#FFF"/>
+          <rect x="17" y="10" width="4" height="4" rx="1.1" fill="#FFF"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title" id="pageTitle">Install Ergon</div>
+        <div class="brand-sub" id="pageSub">Standalone desktop app + background service setup</div>
+      </div>
+    </div>
+    <span class="ver">v0.50.0</span>
+  </div>
+
+  <div class="banner" id="banner"></div>
+
+  <div id="installForm">
+    <div class="section-label">Choose how this Windows PC will be used</div>
+    <div class="roles">
+      <button type="button" class="role-card active" id="roleEmp" onclick="selectRole('employee')">
+        <div class="role-title">Employee Desktop &amp; Phone Agent</div>
+        <div class="role-desc">Standalone Ergon desktop window, phone Wi-Fi access, and optional Company Host pairing.</div>
+      </button>
+      <button type="button" class="role-card" id="roleHost" onclick="selectRole('host')">
+        <div class="role-title">Company Host / Management Box</div>
+        <div class="role-desc">Run the IT Management Console, ticket triage, and 1-click workstation onboarding on this PC.</div>
+      </button>
+    </div>
+
+    <div class="panel" style="margin-top: 12px;">
+      <div class="field-row" id="hubFields">
+        <div class="field">
+          <label for="hubUrl">Company Host URL (optional)</label>
+          <input id="hubUrl" type="text" placeholder="http://192.168.1.50:8787" />
+        </div>
+        <div class="field">
+          <label for="port">Local Port</label>
+          <input id="port" type="number" value="8787" min="1" max="65535" />
+        </div>
+      </div>
+      <div class="field" id="tokenField">
+        <label for="pairToken">Pairing Code (optional)</label>
+        <input id="pairToken" type="text" placeholder="ergd_..." />
+      </div>
+      <label class="check">
+        <input id="phoneAccess" type="checkbox" checked />
+        <span>Allow phone and Wi-Fi access on this network (Windows Firewall rule)</span>
+      </label>
+    </div>
+  </div>
+
+  <div id="uninstallForm" class="panel hidden">
+    <div style="font-size:14px; font-weight:600;">Remove Ergon from this PC</div>
+    <div style="font-size:13px; color:var(--ink-2); line-height:1.45;">
+      Stops ErgonService, removes the desktop app, Start Menu shortcuts, background agent, and Windows Firewall rule.
+    </div>
+    <label class="check">
+      <input id="purgeData" type="checkbox" />
+      <span>Also delete workspace files, credentials, and installed voice models (ProgramData\Ergon)</span>
+    </label>
+  </div>
+
+  <div class="progress-wrap" id="progressBox">
+    <div style="display:flex; justify-content:space-between; font-size:13px; font-weight:600;">
+      <span id="progressTitle">Installing Ergon...</span>
+      <span id="progressPct">0%</span>
+    </div>
+    <div class="bar-track"><div class="bar-fill" id="barFill"></div></div>
+    <div class="progress-msg" id="progressMsg">Preparing...</div>
+    <div id="doneBlock" class="hidden" style="display:flex; flex-direction:column; gap:8px; margin-top:4px;">
+      <div style="font-size:12.5px; color:var(--ink-2);">Open on this PC or your phone on the same Wi-Fi:</div>
+      <div class="done-urls" id="doneUrls"></div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <button type="button" class="btn" id="cancelBtn" onclick="sendIpc({action:'close'})">Cancel</button>
+    <button type="button" class="btn primary" id="installBtn" onclick="startInstall()">Install Ergon</button>
+    <button type="button" class="btn primary hidden" id="uninstallBtn" onclick="startUninstall()">Uninstall Ergon</button>
+    <button type="button" class="btn primary hidden" id="launchBtn" onclick="sendIpc({action:'launch_ergon'})">Open Ergon</button>
+  </div>
+</div>
+
+<script>
+let selectedRole = "employee";
+
+function sendIpc(payload) {
+  window.ipc.postMessage(JSON.stringify(payload));
+}
+
+function selectRole(role) {
+  selectedRole = role === "host" ? "host" : "employee";
+  document.getElementById("roleEmp").classList.toggle("active", selectedRole === "employee");
+  document.getElementById("roleHost").classList.toggle("active", selectedRole === "host");
+  document.getElementById("tokenField").classList.toggle("hidden", selectedRole === "host");
+}
+
+function initSetup(cfg) {
+  if (cfg.uninstall) {
+    document.getElementById("pageTitle").textContent = "Uninstall Ergon";
+    document.getElementById("pageSub").textContent = "Clean removal of Ergon services and desktop app";
+    document.getElementById("installForm").classList.add("hidden");
+    document.getElementById("installBtn").classList.add("hidden");
+    document.getElementById("uninstallForm").classList.remove("hidden");
+    document.getElementById("uninstallBtn").classList.remove("hidden");
+    return;
+  }
+  selectRole(cfg.role || "employee");
+  if (cfg.hub_url) document.getElementById("hubUrl").value = cfg.hub_url;
+  if (cfg.pair_token) document.getElementById("pairToken").value = cfg.pair_token;
+  if (cfg.port) document.getElementById("port").value = String(cfg.port);
+  document.getElementById("phoneAccess").checked = cfg.phone_access !== false;
+  if (cfg.preconfigured && cfg.hub_url) {
+    const b = document.getElementById("banner");
+    b.textContent = "Pre-configured for Company Host: " + cfg.hub_url + " — click Install Ergon to finish setup.";
+    b.style.display = "block";
+  }
+}
+
+function startInstall() {
+  document.getElementById("installForm").classList.add("hidden");
+  document.getElementById("banner").style.display = "none";
+  document.getElementById("installBtn").disabled = true;
+  document.getElementById("cancelBtn").disabled = true;
+  document.getElementById("progressBox").style.display = "flex";
+  sendIpc({
+    action: "install",
+    role: selectedRole,
+    hub_url: document.getElementById("hubUrl").value.trim(),
+    pair_token: document.getElementById("pairToken").value.trim(),
+    port: Number(document.getElementById("port").value || 8787),
+    phone_access: document.getElementById("phoneAccess").checked
+  });
+}
+
+function startUninstall() {
+  document.getElementById("uninstallForm").classList.add("hidden");
+  document.getElementById("uninstallBtn").disabled = true;
+  document.getElementById("cancelBtn").disabled = true;
+  document.getElementById("progressTitle").textContent = "Removing Ergon...";
+  document.getElementById("progressBox").style.display = "flex";
+  sendIpc({
+    action: "uninstall",
+    purge: document.getElementById("purgeData").checked
+  });
+}
+
+window.onSetupEvent = function(ev) {
+  if (ev.type === "progress") {
+    document.getElementById("barFill").style.width = ev.percent + "%";
+    document.getElementById("progressPct").textContent = ev.percent + "%";
+    document.getElementById("progressMsg").textContent = ev.message;
+  } else if (ev.type === "done") {
+    document.getElementById("barFill").style.width = "100%";
+    document.getElementById("progressPct").textContent = "100%";
+    document.getElementById("cancelBtn").disabled = false;
+    document.getElementById("cancelBtn").textContent = "Close";
+    if (ev.mode === "uninstall") {
+      document.getElementById("progressTitle").textContent = "Ergon removed";
+      document.getElementById("progressMsg").textContent = "All Ergon components have been uninstalled.";
+      document.getElementById("uninstallBtn").classList.add("hidden");
+    } else {
+      document.getElementById("progressTitle").textContent = "Ergon is ready";
+      document.getElementById("progressMsg").textContent = "Installed desktop app, background service, and shortcuts.";
+      document.getElementById("installBtn").classList.add("hidden");
+      document.getElementById("launchBtn").classList.remove("hidden");
+      const urls = [ev.local_url].concat(ev.phone_urls || []).filter(Boolean);
+      document.getElementById("doneUrls").textContent = urls.join("\n");
+      document.getElementById("doneBlock").classList.remove("hidden");
+    }
+  } else if (ev.type === "error") {
+    const b = document.getElementById("banner");
+    b.textContent = ev.message || "Setup failed.";
+    b.classList.add("err");
+    b.style.display = "block";
+    document.getElementById("installBtn").disabled = false;
+    document.getElementById("uninstallBtn").disabled = false;
+    document.getElementById("cancelBtn").disabled = false;
+  }
+};
+
+window.addEventListener("DOMContentLoaded", function() {
+  if (window.__ERGON_INIT__) {
+    initSetup(window.__ERGON_INIT__);
+  }
+});
+</script>
+</body>
+</html>
