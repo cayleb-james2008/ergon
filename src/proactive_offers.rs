@@ -445,13 +445,12 @@ fn ensure_would_this_help(title: &str) -> String {
 
 fn sanitize_user_text(s: &str) -> String {
     // Never surface internal engine names to end users.
-    let mut out = s.to_string();
-    for bad in ["Rune", "rune"] {
-        if out.contains(bad) {
-            out = out.replace(bad, "workflow");
-        }
+    let scrubbed = crate::contracts::scrub_user_text(s);
+    if scrubbed.contains("rune") {
+        scrubbed.replace("rune", "workflow")
+    } else {
+        scrubbed
     }
-    out
 }
 
 fn redact_for_model(person_data_dir: &Path, raw: &str) -> String {

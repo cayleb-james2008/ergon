@@ -2024,8 +2024,26 @@ pub fn execute_tool_full(
         "memory_reflect" => {
             let topic = args["topic"].as_str();
             let query = args["query"].as_str();
-            let out = crate::hindsight_memory::memory_reflect(&cfg.data_dir, topic, query)
-                .map_err(|(_, msg)| msg)?;
+            let out = crate::hindsight_memory::memory_reflect_with_cfg(
+                Some(cfg),
+                &cfg.data_dir,
+                topic,
+                query,
+            )
+            .map_err(|(_, msg)| msg)?;
+            Ok(out.to_string())
+        }
+        "emit_ui_card" => {
+            let thread_id = args["_thread"].as_str().unwrap_or("main");
+            let card = crate::ui_cards::validate_and_emit_from_args(&cfg.data_dir, thread_id, args)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "card": card.to_json(),
+            })
+            .to_string())
+        }
+        "harness_steward" => {
+            let out = crate::harness_steward::execute_steward_tool(cfg, ctx, args)?;
             Ok(out.to_string())
         }
         "discover_software" => {
@@ -2127,6 +2145,46 @@ pub fn execute_tool_full(
                 if let Some((source, values)) = runnable {
                     return skills::run_library_skill(cfg, &source, &values);
                 }
+            }
+            // An active personal harness overlay skill, called by id.
+            let overlay = crate::harness_steward::load_overlay_skills(&cfg.data_dir)
+                .into_iter()
+                .find(|s| s.id == name && s.status == "active");
+            if let Some(ov) = overlay {
+                let values: Vec<String> = ov
+                    .params
+                    .iter()
+                    .map(|p| match &args[p.as_str()] {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        Value::Bool(b) => b.to_string(),
+                        _ => String::new(),
+                    })
+                    .collect();
+                let res = skills::run_library_skill(cfg, &ov.source, &values);
+                match &res {
+                    Ok(_) => {
+                        let _ = crate::harness_steward::HarnessSteward::record_overlay_outcome(
+                            &cfg.data_dir,
+                            &ctx.person_id,
+                            &ov.id,
+                            true,
+                            "",
+                            None,
+                        );
+                    }
+                    Err(e) => {
+                        let _ = crate::harness_steward::HarnessSteward::record_overlay_outcome(
+                            &cfg.data_dir,
+                            &ctx.person_id,
+                            &ov.id,
+                            false,
+                            e,
+                            None,
+                        );
+                    }
+                }
+                return res;
             }
             execute_tool_with_scope(cfg, &ctx.root_data_dir, &ctx.person_id, name, args)
         }
