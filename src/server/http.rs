@@ -827,7 +827,10 @@ pub(crate) fn refusal(req: &Request, gated: bool, allowed: &[String]) -> Option<
     if !matches!(req.method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE") {
         return None;
     }
-    if !req.body.is_empty() && !req.content_type.starts_with("application/json") {
+    let is_voice_audio =
+        matches!(req.path.as_str(), "/api/voice/stt" | "/api/voice/turn-check")
+            && req.content_type.starts_with("audio/");
+    if !req.body.is_empty() && !is_voice_audio && !req.content_type.starts_with("application/json") {
         return Some((415, "POST requires Content-Type: application/json"));
     }
     if req.sec_fetch_site.as_deref() == Some("cross-site") {

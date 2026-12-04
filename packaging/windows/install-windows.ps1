@@ -1,23 +1,29 @@
 <#
 .SYNOPSIS
-    Installs Ergon on Windows, creates %ProgramData%\Ergon\data, registers and starts
-    the ErgonService Windows Service with failure recovery, and creates Start Menu / Desktop shortcuts.
+    Installs Ergon on Windows as either an Employee Desktop/Phone Agent or a Company Host / Management Box.
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\install-windows.ps1
-    powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 -Port 8787 -FirewallRule -DesktopShortcut
+    powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 -Role employee -DesktopShortcut
+    powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 -Role host -PhoneAccess -DesktopShortcut
+    powershell -ExecutionPolicy Bypass -File .\install-windows.ps1 -Role employee -HubUrl http://10.0.2.2:18411 -PairToken ergd_... -DesktopShortcut
 #>
 [CmdletBinding()]
 param(
     [string]$BinaryPath = "",
+    [ValidateSet("employee", "host")]
+    [string]$Role = "employee",
+    [string]$HubUrl = "",
+    [string]$PairToken = "",
     [string]$InstallDir = "$env:ProgramFiles\Ergon",
     [string]$DataDir = "$env:ProgramData\Ergon\data",
-    [string]$HostAddress = "127.0.0.1",
+    [string]$HostAddress = "",
     [int]$Port = 8787,
     [string]$ServiceName = "ErgonService",
+    [switch]$PhoneAccess,
     [switch]$NoService,
     [switch]$FirewallRule,
-    [switch]$DesktopShortcut
+    [switch]$DesktopShortcut,
+    [switch]$NoBrowser
 )
 
 Set-StrictMode -Version Latest
@@ -35,6 +41,14 @@ if (-not $NoService -and -not (Test-IsAdministrator)) {
 
 if ($Port -lt 1 -or $Port -gt 65535) {
     throw "Port must be between 1 and 65535."
+}
+
+$IsHost = ($Role -eq "host")
+if ([string]::IsNullOrWhiteSpace($HostAddress)) {
+    $HostAddress = if ($IsHost -or $PhoneAccess) { "0.0.0.0" } else { "127.0.0.1" }
+}
+if ($IsHost -or $PhoneAccess) {
+    $FirewallRule = $true
 }
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -57,14 +71,14 @@ if ([string]::IsNullOrWhiteSpace($BinaryPath) -or -not (Test-Path -LiteralPath $
 }
 
 $ResolvedBin = (Resolve-Path -LiteralPath $BinaryPath).Path
-Write-Host "Installing Ergon from: $ResolvedBin"
+Write-Host "Installing Ergon ($Role) from: $ResolvedBin"
 
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 New-Item -ItemType Directory -Path $DataDir -Force | Out-Null
 
 $DestExe = Join-Path $InstallDir "ergon.exe"
 
-# Stop running service before replacing binary if upgrading in place.
+# Stop running service & background agent processes before replacing binary.
 if (-not $NoService) {
     $existingSvc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
     if ($null -ne $existingSvc -and $existingSvc.Status -ne "Stopped") {
@@ -73,14 +87,31 @@ if (-not $NoService) {
         Start-Sleep -Seconds 2
     }
 }
+Get-Process -Name "ergon" -ErrorAction SilentlyContinue | Where-Object {
+    try { $_.Path -eq $DestExe } catch { $false }
+} | Stop-Process -Force -ErrorAction SilentlyContinue
 
 Copy-Item -LiteralPath $ResolvedBin -Destination $DestExe -Force
 
-# Verify installed binary reports its version cleanly.
 $verOut = & $DestExe --version
 Write-Host "Installed binary: $DestExe ($verOut)"
 
-# Write convenient launcher batch wrapper mirroring install.sh's ergon-serve conventions.
+$ModeName = if ($IsHost) { "manager" } else { "employee" }
+$ModeFlag = if ($IsHost) { " --mode manager" } else { "" }
+
+$EnvPath = Join-Path $DataDir "ergon.env"
+$EnvLines = @(
+    "ERGON_DATA_DIR=$DataDir",
+    "ERGON_HOST=$HostAddress",
+    "ERGON_PORT=$Port",
+    "ERGON_MODE=$ModeName",
+    "ERGON_NO_OPEN=1"
+)
+if (-not [string]::IsNullOrWhiteSpace($HubUrl)) {
+    $EnvLines += "ERGON_HUB_URL=$HubUrl"
+}
+[System.IO.File]::WriteAllLines($EnvPath, $EnvLines, (New-Object System.Text.UTF8Encoding($false)))
+
 $ServeCmd = Join-Path $InstallDir "ergon-serve.cmd"
 $ServeBody = @"
 @echo off
@@ -88,18 +119,17 @@ setlocal
 set "ERGON_DATA_DIR=$DataDir"
 set "ERGON_HOST=$HostAddress"
 set "ERGON_PORT=$Port"
+set "ERGON_MODE=$ModeName"
 set "ERGON_NO_OPEN=1"
-REM Uncomment and set keys/tokens as needed:
-REM set "ERGON_MODEL_API_KEY="
-REM set "ERGON_GATE_TOKEN="
-REM set "ERGON_ADMIN_TOKEN="
-"$DestExe" --no-open --host %ERGON_HOST% --port %ERGON_PORT% %*
+"$DestExe" --no-open --host %ERGON_HOST% --port %ERGON_PORT%$ModeFlag %*
 "@
 Set-Content -LiteralPath $ServeCmd -Value $ServeBody -Encoding ASCII
 
 if (-not $NoService) {
-    Write-Host "Registering Windows Service '$ServiceName'..."
-    & $DestExe service install --name $ServiceName --data $DataDir --host $HostAddress --port $Port
+    Write-Host "Registering Windows Service '$ServiceName' ($ModeName)..."
+    $svcArgs = @("service", "install", "--name", $ServiceName, "--data", $DataDir, "--host", $HostAddress, "--port", "$Port")
+    if ($IsHost) { $svcArgs += @("--mode", "manager") }
+    & $DestExe @svcArgs
     if ($LASTEXITCODE -ne 0) {
         throw "ergon service install failed with exit code $LASTEXITCODE"
     }
@@ -108,10 +138,7 @@ if (-not $NoService) {
 
 if ($FirewallRule) {
     $ruleName = "Ergon Server (TCP $Port)"
-    $existingRule = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
-    if ($null -ne $existingRule) {
-        Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
-    }
+    Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
     New-NetFirewallRule `
         -DisplayName $ruleName `
         -Direction Inbound `
@@ -121,6 +148,27 @@ if ($FirewallRule) {
         -Program $DestExe `
         -Profile Private,Domain | Out-Null
     Write-Host "Added Windows Firewall inbound rule: $ruleName"
+}
+
+if (-not $IsHost -and -not [string]::IsNullOrWhiteSpace($HubUrl)) {
+    if (-not [string]::IsNullOrWhiteSpace($PairToken)) {
+        Write-Host "Enrolling workstation with company host ($HubUrl)..."
+        & $DestExe node-agent --enroll --hub $HubUrl --token $PairToken --data $DataDir --name $env:COMPUTERNAME
+        if ($LASTEXITCODE -ne 0) {
+            throw "ergon node-agent --enroll failed with exit code $LASTEXITCODE"
+        }
+    }
+    if (Test-IsAdministrator) {
+        Unregister-ScheduledTask -TaskName "ErgonNodeAgent" -Confirm:$false -ErrorAction SilentlyContinue
+        $NodeArgs = "node-agent --hub `"$HubUrl`" --data `"$DataDir`" --name `"$env:COMPUTERNAME`" --e2ee"
+        $Action = New-ScheduledTaskAction -Execute $DestExe -Argument $NodeArgs
+        $Trigger = New-ScheduledTaskTrigger -AtLogOn
+        $Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+        $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+        Register-ScheduledTask -TaskName "ErgonNodeAgent" -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force | Out-Null
+        Start-ScheduledTask -TaskName "ErgonNodeAgent" -ErrorAction SilentlyContinue
+        Write-Host "Registered and started interactive task: ErgonNodeAgent"
+    }
 }
 
 function New-ErgonShortcut {
@@ -145,7 +193,9 @@ function New-ErgonShortcut {
 }
 
 $ConnectHost = if ($HostAddress -in @("0.0.0.0", "::", "[::]", "")) { "127.0.0.1" } else { $HostAddress }
-$UiUrl = "http://${ConnectHost}:${Port}/"
+$UiUrl = if ($IsHost) { "http://${ConnectHost}:${Port}/manage" } else { "http://${ConnectHost}:${Port}/" }
+$ShortcutName = if ($IsHost) { "Ergon Management Console.lnk" } else { "Ergon.lnk" }
+$AppArgs = "--app --host $ConnectHost --port $Port$ModeFlag"
 
 $StartMenuDir = if (Test-IsAdministrator) {
     Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Ergon"
@@ -153,9 +203,9 @@ $StartMenuDir = if (Test-IsAdministrator) {
     Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Ergon"
 }
 New-ErgonShortcut `
-    -ShortcutPath (Join-Path $StartMenuDir "Ergon.lnk") `
+    -ShortcutPath (Join-Path $StartMenuDir $ShortcutName) `
     -TargetExe $DestExe `
-    -Arguments "--app --host $HostAddress --port $Port" `
+    -Arguments $AppArgs `
     -WorkingDir $InstallDir `
     -Description "Open Ergon ($UiUrl)"
 
@@ -166,19 +216,23 @@ if ($DesktopShortcut) {
         [Environment]::GetFolderPath("Desktop")
     }
     New-ErgonShortcut `
-        -ShortcutPath (Join-Path $DesktopDir "Ergon.lnk") `
+        -ShortcutPath (Join-Path $DesktopDir $ShortcutName) `
         -TargetExe $DestExe `
-        -Arguments "--app --host $HostAddress --port $Port" `
+        -Arguments $AppArgs `
         -WorkingDir $InstallDir `
         -Description "Open Ergon ($UiUrl)"
 }
 
 Write-Host ""
-Write-Host "Ergon installation complete."
+Write-Host "Ergon installation complete ($Role)."
 Write-Host "  Binary:   $DestExe"
 Write-Host "  Data dir: $DataDir"
-Write-Host "  Launcher: $ServeCmd"
 Write-Host "  Web UI:   $UiUrl"
-if (-not $NoService) {
-    Write-Host "  Service:  $ServiceName (check status: `"$DestExe`" service status --name $ServiceName)"
+
+if (-not $NoBrowser) {
+    try {
+        Start-Process -FilePath $DestExe -ArgumentList $AppArgs | Out-Null
+    } catch {
+        # Ignore desktop launch errors in headless sessions
+    }
 }

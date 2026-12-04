@@ -62,6 +62,7 @@ struct CliOpts {
     node_hub: Option<String>,
     node_e2ee: bool,
     node_once: bool,
+    node_enroll: bool,
     app_mode: Option<String>,
     json_output: bool,
     host: Option<String>,
@@ -95,6 +96,7 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
             "--system" => opts.service_system = true,
             "--e2ee" => opts.node_e2ee = true,
             "--once" => opts.node_once = true,
+            "--enroll" => opts.node_enroll = true,
             "verify" if no_subcmd => opts.verify_mode = true,
             "export-handoff" if no_subcmd => opts.export_handoff_mode = true,
             "backup" if no_subcmd => opts.backup_mode = true,
@@ -391,6 +393,15 @@ fn desktop_url_for_bind(host: &str, port: u16, tls: bool) -> String {
     format!("{scheme}://{connect_host}:{port}/")
 }
 
+fn desktop_url_for_mode(host: &str, port: u16, tls: bool, app_mode: Option<&str>) -> String {
+    let base = desktop_url_for_bind(host, port, tls);
+    if app_mode == Some("manager") {
+        format!("{base}manage")
+    } else {
+        base
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn has_desktop_display() -> bool {
     true
@@ -509,7 +520,7 @@ fn maybe_open_desktop_window(opts: &CliOpts, host: &str, port: u16, tls: bool) {
     ) {
         return;
     }
-    let url = desktop_url_for_bind(host, port, tls);
+    let url = desktop_url_for_mode(host, port, tls, opts.app_mode.as_deref());
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(150));
         launch_chromeless_window(&url);
@@ -656,6 +667,7 @@ fn run_pair_desktop_cli(opts: &CliOpts) -> i32 {
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| std::env::var("HOSTNAME").ok().filter(|s| !s.trim().is_empty()))
+        .or_else(|| std::env::var("COMPUTERNAME").ok().filter(|s| !s.trim().is_empty()))
         .unwrap_or_else(|| format!("{}-workstation", std::env::consts::OS));
     let url = format!("{}/api/desktop/pair", server.trim_end_matches('/'));
     let body = serde_json::json!({
@@ -735,7 +747,37 @@ fn run_node_agent_cli(opts: &CliOpts) -> i32 {
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| std::env::var("HOSTNAME").ok().filter(|s| !s.trim().is_empty()))
+        .or_else(|| std::env::var("COMPUTERNAME").ok().filter(|s| !s.trim().is_empty()))
         .unwrap_or_else(|| format!("{}-workstation", std::env::consts::OS));
+    if opts.node_enroll {
+        match ergon_rs::remote_tunnel::enroll_or_load_identity(
+            &data_dir,
+            &hub,
+            opts.pair_token.as_deref(),
+            &workstation_name,
+        ) {
+            Ok(id) => {
+                if opts.json_output {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "ok": true,
+                            "node_id": id.node_id,
+                            "hub_url": id.hub_url,
+                            "name": id.name,
+                        })
+                    );
+                } else {
+                    println!("ergon node-agent: enrolled '{}' ({})", id.name, id.node_id);
+                }
+                return 0;
+            }
+            Err(e) => {
+                eprintln!("ergon node-agent --enroll: {e}");
+                return 1;
+            }
+        }
+    }
     let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     ergon_rs::server::install_shutdown_handlers();
     let stop_watch = stop_flag.clone();
@@ -1426,6 +1468,14 @@ fn main() {
         print_help();
         return;
     }
+    if let Some(ref mode) = opts.app_mode {
+        let m = mode.trim().to_ascii_lowercase();
+        if !matches!(m.as_str(), "employee" | "manager") {
+            eprintln!("ergon: unsupported --mode '{mode}' (expected employee or manager)");
+            std::process::exit(2);
+        }
+        std::env::set_var("ERGON_MODE", &m);
+    }
     if opts.verify_mode {
         std::process::exit(run_verify_cli(&opts));
     }
@@ -1458,14 +1508,6 @@ fn main() {
     }
     if opts.node_agent_mode {
         std::process::exit(run_node_agent_cli(&opts));
-    }
-    if let Some(ref mode) = opts.app_mode {
-        let m = mode.trim().to_ascii_lowercase();
-        if !matches!(m.as_str(), "employee" | "manager") {
-            eprintln!("ergon: unsupported --mode '{mode}' (expected employee or manager)");
-            std::process::exit(2);
-        }
-        std::env::set_var("ERGON_MODE", &m);
     }
     if opts.test_crash {
         if !env_truthy("ERGON_ALLOW_TEST_CRASH") {
@@ -1514,6 +1556,28 @@ fn main() {
     let listener = match TcpListener::bind((host.as_str(), port)) {
         Ok(l) => l,
         Err(e) => {
+            if e.kind() == std::io::ErrorKind::AddrInUse
+                && (opts.force_open || (!opts.no_open && has_desktop_display()))
+            {
+                let base_url = desktop_url_for_bind(&host, port, tls_active);
+                let target_url =
+                    desktop_url_for_mode(&host, port, tls_active, opts.app_mode.as_deref());
+                let health_ok = if tls_active {
+                    opts.force_open
+                } else {
+                    let agent = ureq::AgentBuilder::new()
+                        .timeout(std::time::Duration::from_secs(2))
+                        .build();
+                    agent
+                        .get(&format!("{base_url}api/health"))
+                        .call()
+                        .is_ok_and(|r| r.status() == 200)
+                };
+                if health_ok {
+                    launch_chromeless_window(&target_url);
+                    std::process::exit(0);
+                }
+            }
             ergon_rs::logging::error("ergon::cli", &format!("ergon: cannot bind {host}:{port}: {e}"));
             std::process::exit(1);
         }
@@ -1616,6 +1680,15 @@ mod tests {
         assert_eq!(desktop_url_for_bind("127.0.0.1", 8787, false), "http://127.0.0.1:8787/");
         assert_eq!(desktop_url_for_bind("::1", 8787, false), "http://[::1]:8787/");
         assert_eq!(desktop_url_for_bind("127.0.0.1", 8787, true), "https://127.0.0.1:8787/");
+        assert_eq!(desktop_url_for_mode("127.0.0.1", 8787, false, None), "http://127.0.0.1:8787/");
+        assert_eq!(
+            desktop_url_for_mode("127.0.0.1", 8787, false, Some("employee")),
+            "http://127.0.0.1:8787/"
+        );
+        assert_eq!(
+            desktop_url_for_mode("127.0.0.1", 8787, false, Some("manager")),
+            "http://127.0.0.1:8787/manage"
+        );
     }
 
     #[test]

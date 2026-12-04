@@ -56,6 +56,7 @@ pub struct ServiceConfig {
     pub host: String,
     pub port: u16,
     pub system_wide: bool,
+    pub mode: String,
 }
 
 impl ServiceConfig {
@@ -140,6 +141,15 @@ impl ServiceConfig {
                     .and_then(|s| s.trim().parse::<u16>().ok())
             })
             .unwrap_or(8787);
+        let resolved_mode = if std::env::var("ERGON_MODE")
+            .ok()
+            .as_deref()
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("manager"))
+        {
+            "manager".to_string()
+        } else {
+            "employee".to_string()
+        };
         Self {
             service_name: service_name
                 .map(|s| s.trim().to_string())
@@ -152,6 +162,7 @@ impl ServiceConfig {
             host: resolved_host,
             port: resolved_port,
             system_wide,
+            mode: resolved_mode,
         }
     }
 }
@@ -217,6 +228,16 @@ pub fn render_systemd_unit(cfg: &ServiceConfig) -> Result<String, String> {
     } else {
         "default.target"
     };
+    let mode_flag = if cfg.mode.eq_ignore_ascii_case("manager") {
+        " --mode manager"
+    } else {
+        ""
+    };
+    let mode_env = if cfg.mode.eq_ignore_ascii_case("manager") {
+        "Environment=\"ERGON_MODE=manager\"\n"
+    } else {
+        ""
+    };
     Ok(format!(
         "[Unit]\n\
          Description={desc}\n\
@@ -225,6 +246,7 @@ pub fn render_systemd_unit(cfg: &ServiceConfig) -> Result<String, String> {
          \n\
          [Service]\n\
          Type=simple\n\
+         {mode_env}\
          Environment={data_env}\n\
          Environment={host_env}\n\
          Environment={port_env}\n\
@@ -232,7 +254,7 @@ pub fn render_systemd_unit(cfg: &ServiceConfig) -> Result<String, String> {
          # Environment=\"ERGON_MODEL_API_KEY=\"\n\
          # Environment=\"ERGON_GATE_TOKEN=\"\n\
          # Environment=\"ERGON_ADMIN_TOKEN=\"\n\
-         ExecStart={exe} service run --data {data_arg} --host {host} --port {port}\n\
+         ExecStart={exe} service run --data {data_arg} --host {host} --port {port}{mode_flag}\n\
          Restart=on-failure\n\
          RestartSec=5\n\
          \n\
@@ -315,8 +337,13 @@ pub fn render_windows_sc_commands(cfg: &ServiceConfig) -> Result<Vec<Vec<String>
     } else {
         raw_data
     };
+    let mode_flag = if cfg.mode.eq_ignore_ascii_case("manager") {
+        " --mode manager"
+    } else {
+        ""
+    };
     let bin_path = format!(
-        "\"{exe}\" service run --name {} --data \"{data}\" --host {} --port {}",
+        "\"{exe}\" service run --name {} --data \"{data}\" --host {} --port {}{mode_flag}",
         cfg.service_name,
         cfg.host.trim(),
         cfg.port
@@ -418,6 +445,9 @@ fn run_headless_server(cfg: &ServiceConfig) -> Result<(), String> {
     std::env::set_var("ERGON_HOST", cfg.host.trim());
     std::env::set_var("ERGON_PORT", cfg.port.to_string());
     std::env::set_var("ERGON_NO_OPEN", "1");
+    if cfg.mode.eq_ignore_ascii_case("manager") {
+        std::env::set_var("ERGON_MODE", "manager");
+    }
 
     let app_cfg = crate::Config::from_env();
     let listener = TcpListener::bind((cfg.host.trim(), cfg.port))
@@ -1023,6 +1053,7 @@ mod tests {
             host: "127.0.0.1".to_string(),
             port: 8787,
             system_wide,
+            mode: "employee".to_string(),
         }
     }
 

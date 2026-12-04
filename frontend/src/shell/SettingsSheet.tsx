@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Laptop, LogOut, Mic, Moon, Settings, Shield, SlidersHorizontal, Sun } from "lucide-react";
+import { Copy, Laptop, LogOut, Mic, Moon, Settings, Shield, SlidersHorizontal, Smartphone, Sun } from "lucide-react";
+import { toast } from "sonner";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { Button } from "@/components/ui/button";
 import { FocusSheet } from "@/chrome/FocusSheet";
@@ -184,6 +185,33 @@ export function SettingsSheet({
                   )}
                 </div>
               </div>
+              {status?.network_urls && status.network_urls.length > 0 && (
+                <div className="flex flex-col gap-1.5 border-t border-hairline pt-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs text-ink-3">
+                    <Smartphone className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    Open on phone / Wi-Fi
+                  </span>
+                  {status.network_urls.slice(0, 2).map((url) => (
+                    <div key={url} className="flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-xs text-ink">{url}</span>
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        aria-label={`Copy ${url}`}
+                        onClick={() => {
+                          if (typeof navigator !== "undefined" && navigator.clipboard) {
+                            void navigator.clipboard.writeText(url);
+                            toast.success("Copied phone URL");
+                          }
+                        }}
+                      >
+                        <Copy className="size-3" strokeWidth={1.5} aria-hidden="true" />
+                        Copy
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

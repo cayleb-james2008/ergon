@@ -1,11 +1,7 @@
 <#
 .SYNOPSIS
-    Stops and removes the ErgonService Windows Service, removes shortcuts and installed
-    binaries, and optionally purges %ProgramData%\Ergon\data when -PurgeData is passed.
-
-.EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\uninstall-windows.ps1
-    powershell -ExecutionPolicy Bypass -File .\uninstall-windows.ps1 -PurgeData
+    Stops and removes ErgonService, the interactive ErgonNodeAgent task, shortcuts,
+    and installed binaries; optionally purges %ProgramData%\Ergon\data with -PurgeData.
 #>
 [CmdletBinding()]
 param(
@@ -18,6 +14,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+Unregister-ScheduledTask -TaskName "ErgonNodeAgent" -Confirm:$false -ErrorAction SilentlyContinue
 
 $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
 if ($null -ne $svc) {
@@ -34,9 +32,14 @@ if ($null -ne $svc) {
     }
 }
 
+$TargetExe = Join-Path $InstallDir "ergon.exe"
+Get-Process -Name "ergon" -ErrorAction SilentlyContinue | Where-Object {
+    try { $_.Path -eq $TargetExe } catch { $false }
+} | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 300
+
 $ruleName = "Ergon Server (TCP $Port)"
-$rule = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
-if ($null -ne $rule) {
+if ($null -ne (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
     Write-Host "Removing Windows Firewall rule '$ruleName'..."
     Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
 }
@@ -45,7 +48,9 @@ $shortcutLocations = @(
     (Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Ergon"),
     (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Ergon"),
     (Join-Path ([Environment]::GetFolderPath("CommonDesktopDirectory")) "Ergon.lnk"),
-    (Join-Path ([Environment]::GetFolderPath("Desktop")) "Ergon.lnk")
+    (Join-Path ([Environment]::GetFolderPath("CommonDesktopDirectory")) "Ergon Management Console.lnk"),
+    (Join-Path ([Environment]::GetFolderPath("Desktop")) "Ergon.lnk"),
+    (Join-Path ([Environment]::GetFolderPath("Desktop")) "Ergon Management Console.lnk")
 )
 foreach ($item in $shortcutLocations) {
     if (Test-Path -LiteralPath $item) {

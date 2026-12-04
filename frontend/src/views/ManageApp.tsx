@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, Laptop, Monitor, Play, ShieldCheck, Terminal, X } from "lucide-react";
+import { Check, Copy, Download, Laptop, Monitor, Play, Plus, ShieldCheck, Smartphone, Terminal, X } from "lucide-react";
+import { toast } from "sonner";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,8 +21,9 @@ import {
 } from "@/components/kibo-ui/kanban";
 import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
+import { FocusSheet } from "@/chrome/FocusSheet";
 import { Count, PhasePill, Tag } from "@/parts";
-import type { SupportTicket } from "@/lib/api";
+import { mintInstallerBundle, type InstallerBundlePayload, type SupportTicket } from "@/lib/api";
 import {
   scrubUserText,
   type ManagementAuditEntry,
@@ -83,6 +85,26 @@ export function ManageApp({
   const [remoteCommand, setRemoteCommand] = useState("");
   const [remoteOutput, setRemoteOutput] = useState("");
   const [remoteImage, setRemoteImage] = useState<string | null>(null);
+  const [installerBundle, setInstallerBundle] = useState<InstallerBundlePayload | null>(null);
+  const [mintingInstaller, setMintingInstaller] = useState(false);
+
+  const handleMintInstaller = async () => {
+    setMintingInstaller(true);
+    const res = await mintInstallerBundle("workstation", 8787);
+    setMintingInstaller(false);
+    if (res.ok) {
+      setInstallerBundle(res.data);
+    } else {
+      toast.error(res.error);
+    }
+  };
+
+  const copyText = (text: string, label: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(text);
+      toast.success(`Copied ${label}`);
+    }
+  };
 
   useEffect(() => {
     void onLoad();
@@ -139,9 +161,149 @@ export function ManageApp({
               <h1 className="text-ui font-medium text-ink">Connected employee nodes</h1>
               <Count n={nodes.length} />
             </div>
-            <Button variant="outline" size="xs" onClick={() => void onLoad()}>
-              Refresh fleet
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <FocusSheet
+                thing="installer"
+                onOpen={() => {
+                  if (!installerBundle) void handleMintInstaller();
+                }}
+                trigger={
+                  <span className="inline-flex h-7 items-center gap-1.5 rounded-md bg-board px-2.5 text-xs font-medium text-ink hover:bg-track">
+                    <Plus className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                    <span>Add machine</span>
+                  </span>
+                }
+                body={(s) => (
+                  <div className="flex min-w-0 flex-col gap-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <s.Title className="text-title font-medium text-ink">
+                          Turn any device into an Ergon node
+                        </s.Title>
+                        <s.Desc className="mt-0.5 text-sm text-ink-2">
+                          Download a 1-click Windows installer or copy a setup command for an Employee workstation or a Company Host box.
+                        </s.Desc>
+                      </div>
+                      <s.Close />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
+                      <span className="text-xs text-ink-2">
+                        {installerBundle?.windows_binary_ready
+                          ? "Windows runtime (ergon.exe) staged and ready for 1-click download."
+                          : "PowerShell setup will download from this host once ergon.exe is staged."}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        loading={mintingInstaller}
+                        onClick={() => void handleMintInstaller()}
+                      >
+                        Mint fresh token
+                      </Button>
+                    </div>
+
+                    {installerBundle && (
+                      <div className="flex min-w-0 flex-col gap-3">
+                        <div className="flex flex-col gap-2 border-t border-hairline pt-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-medium text-ink">Employee Windows PC / VM</span>
+                            <a
+                              href={installerBundle.installers.windows_employee_url}
+                              download="Ergon-Install-employee.ps1"
+                              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-ink px-2.5 text-xs font-medium text-canvas hover:opacity-90"
+                            >
+                              <Download className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                              Download .ps1
+                            </a>
+                          </div>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Input
+                              readOnly
+                              aria-label="Employee Windows PowerShell command"
+                              value={installerBundle.installers.windows_employee_cmd}
+                              className="min-w-0 flex-1 font-mono text-xs"
+                            />
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              aria-label="Copy employee PowerShell command"
+                              onClick={() =>
+                                copyText(installerBundle.installers.windows_employee_cmd, "Employee command")
+                              }
+                            >
+                              <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-2 border-t border-hairline pt-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-medium text-ink">Company Host / Management Box</span>
+                            <a
+                              href={installerBundle.installers.windows_host_url}
+                              download="Ergon-Install-host.ps1"
+                              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-board px-2.5 text-xs font-medium text-ink hover:bg-track"
+                            >
+                              <Download className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                              Download .ps1
+                            </a>
+                          </div>
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Input
+                              readOnly
+                              aria-label="Host Windows PowerShell command"
+                              value={installerBundle.installers.windows_host_cmd}
+                              className="min-w-0 flex-1 font-mono text-xs"
+                            />
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              aria-label="Copy host PowerShell command"
+                              onClick={() =>
+                                copyText(installerBundle.installers.windows_host_cmd, "Host command")
+                              }
+                            >
+                              <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        {installerBundle.phone_urls.length > 0 && (
+                          <div className="flex flex-col gap-1.5 border-t border-hairline pt-3">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+                              <Smartphone className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                              Open on employee phone or LAN browser
+                            </span>
+                            {installerBundle.phone_urls.map((u) => (
+                              <div key={u} className="flex min-w-0 items-center gap-2">
+                                <Input
+                                  readOnly
+                                  aria-label={`Network URL ${u}`}
+                                  value={u}
+                                  className="min-w-0 flex-1 font-mono text-xs"
+                                />
+                                <Button
+                                  variant="outline"
+                                  size="xs"
+                                  aria-label={`Copy ${u}`}
+                                  onClick={() => copyText(u, "phone URL")}
+                                >
+                                  <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              />
+              <Button variant="outline" size="xs" onClick={() => void onLoad()}>
+                Refresh fleet
+              </Button>
+            </div>
           </div>
 
           {nodes.length === 0 ? (

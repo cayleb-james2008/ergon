@@ -721,6 +721,23 @@ pub fn mint_pair_token(
     }))
 }
 
+/// Checks whether a pairing token is well-formed, unused, and unexpired without consuming it.
+pub fn is_active_pair_token(root_data_dir: &Path, raw_token: &str) -> bool {
+    let raw = raw_token.trim();
+    if !raw.starts_with(TOKEN_PREFIX) || raw.len() < TOKEN_PREFIX.len() + 32 {
+        return false;
+    }
+    let presented_hash = sha256_hex(raw.as_bytes());
+    let now = now_millis();
+    let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let store = NodesStore::load(root_data_dir);
+    store.pairing_tokens.iter().any(|t| {
+        t.used_ms.is_none()
+            && t.expires_ms >= now
+            && tripwire::ct_eq(t.token_hash.as_bytes(), presented_hash.as_bytes())
+    })
+}
+
 pub fn pair_node_with_token(
     root_data_dir: &Path,
     raw_token: &str,

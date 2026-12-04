@@ -562,6 +562,7 @@ fn service_manifests_generate_and_validate_for_linux_macos_and_windows() {
         host: "127.0.0.1".to_string(),
         port: 8787,
         system_wide: true,
+        mode: "employee".to_string(),
     };
     assert!(validate_service_config(&linux_cfg).is_ok());
     let unit = render_systemd_unit(&linux_cfg).unwrap();
@@ -577,6 +578,7 @@ fn service_manifests_generate_and_validate_for_linux_macos_and_windows() {
         host: "127.0.0.1".to_string(),
         port: 8787,
         system_wide: false,
+        mode: "employee".to_string(),
     };
     let plist = render_launchd_plist(&mac_cfg).unwrap();
     assert!(plist.contains("<plist version=\"1.0\">"));
@@ -592,6 +594,7 @@ fn service_manifests_generate_and_validate_for_linux_macos_and_windows() {
         host: "127.0.0.1".to_string(),
         port: 8787,
         system_wide: true,
+        mode: "employee".to_string(),
     };
     let sc = render_windows_sc_commands(&win_cfg).unwrap();
     assert_eq!(sc.len(), 4);

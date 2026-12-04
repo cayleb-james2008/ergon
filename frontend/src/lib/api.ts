@@ -280,7 +280,48 @@ export type Status = {
   scheduler_enabled?: boolean;
   person?: Person;
   store_recovered?: string[];
+  network_urls?: string[];
 };
+
+export type InstallerBundlePayload = {
+  ok: boolean;
+  token: string;
+  token_id: string;
+  expires_ms: number;
+  hub_url: string;
+  hub_urls: string[];
+  windows_binary_ready: boolean;
+  phone_urls: string[];
+  installers: {
+    windows_employee_url: string;
+    windows_host_url: string;
+    windows_employee_cmd: string;
+    windows_host_cmd: string;
+    unix_employee_url: string;
+    unix_host_url: string;
+    unix_employee_cmd: string;
+    unix_host_cmd: string;
+  };
+};
+
+export async function mintInstallerBundle(
+  label = "workstation",
+  port = 8787
+): Promise<{ ok: true; data: InstallerBundlePayload } | { ok: false; error: string }> {
+  try {
+    const res = await fetch("/api/management/installer/token", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ label, port }),
+    });
+    const data = (await res.json().catch(() => ({}))) as InstallerBundlePayload & { error?: string };
+    if (!res.ok) return { ok: false, error: data?.error || `HTTP ${res.status}` };
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Network error" };
+  }
+}
 export type DetectedGateway = {
   base_url: string;
   model_id: string;

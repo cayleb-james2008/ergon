@@ -603,6 +603,15 @@ pub(super) fn try_route_system(
                     }
                     search::write_json_str(buf, item);
                 }
+                let scheme = if tls_enabled { "https" } else { "http" };
+                buf.extend_from_slice(br#"],"network_urls":["#);
+                for (i, ip) in state.local_ips.iter().enumerate() {
+                    if i > 0 {
+                        buf.push(b',');
+                    }
+                    let u = format!("{scheme}://{ip}:{}", state.listen_port);
+                    search::write_json_str(buf, &u);
+                }
                 buf.extend_from_slice(b"]}");
             })
         }

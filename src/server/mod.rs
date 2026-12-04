@@ -109,8 +109,34 @@ pub struct AppState {
     pub tripwire: Arc<tripwire::Perimeter>,
     /// Local frontier voice engine & runtime manager (`voice_sidecar.py`).
     pub voice: Arc<voice_engine::VoiceManager>,
+    /// Active listener TCP port and detected LAN/Tailscale IPv4 addresses.
+    pub listen_port: u16,
+    pub local_ips: Vec<String>,
     /// Server startup instant for uptime reporting in diagnostics.
     pub started_at: std::time::Instant,
+}
+
+/// Detects non-loopback local IPv4 addresses (LAN + Tailscale) via non-sending UDP probes.
+pub fn detect_local_ipv4_addrs() -> Vec<String> {
+    let mut addrs = Vec::new();
+    for target in ["100.100.100.100:80", "8.8.8.8:80", "1.1.1.1:80"] {
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect(target).is_ok() {
+                if let Ok(local) = sock.local_addr() {
+                    let ip = local.ip();
+                    if let std::net::IpAddr::V4(v4) = ip {
+                        if !v4.is_loopback() && !v4.is_unspecified() {
+                            let s = v4.to_string();
+                            if !addrs.contains(&s) {
+                                addrs.push(s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    addrs
 }
 
 pub(super) static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -415,13 +441,21 @@ pub(super) fn serve_inner(
     cfg.ensure_dirs()?;
     logging::init_if_unset(&cfg.data_dir);
     // The agent may never fetch this server's own API (egress guard).
-    let non_loopback_bind = listener
+    let (listen_port, non_loopback_bind) = listener
         .local_addr()
         .map(|addr| {
             tripwire::register_self_port(addr.port());
-            !addr.ip().is_loopback()
+            (addr.port(), !addr.ip().is_loopback())
         })
-        .unwrap_or(false);
+        .unwrap_or((8787, false));
+    let local_ips = detect_local_ipv4_addrs();
+    if non_loopback_bind {
+        for ip in &local_ips {
+            if !allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(ip)) {
+                allowed_hosts.push(ip.clone());
+            }
+        }
+    }
     let perimeter = tripwire::Perimeter::new(&cfg.data_dir);
     let gate_token_is_none = gate_token.is_none();
     let updater = custom_updater.unwrap_or_else(|| {
@@ -479,6 +513,8 @@ pub(super) fn serve_inner(
         backup_lock: Arc::new(Mutex::new(())),
         tripwire: perimeter,
         voice,
+        listen_port,
+        local_ips,
         started_at: std::time::Instant::now(),
     });
     // Recover any stale "running" pipeline runs left behind by a prior server exit.
@@ -859,6 +895,13 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         };
 
         let is_tunnel_ws = req.method == "GET" && req.path == "/api/tunnel/ws";
+        let is_install_token_req = req.method == "GET"
+            && matches!(
+                req.path.as_str(),
+                "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe"
+            )
+            && query_param(&req.query, "token")
+                .is_some_and(|t| desktop_control::is_active_pair_token(&state.cfg.data_dir, &t));
         let mut break_glass_verified = false;
         let principal: Option<auth::AuthPrincipal> = if !auth_enforced {
             // Classic single-user loopback dev/test mode (0 accounts, no TLS,
@@ -866,7 +909,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             // Hosting-layer gate: when a gate token is configured, every request
             // must present a valid gate or admin credential (`X-Ergon-Gate`,
             // `Authorization: Bearer`, or `X-Ergon-Token`).
-            if state.gate_token.is_some() && !is_tunnel_ws {
+            if state.gate_token.is_some() && !is_tunnel_ws && !is_install_token_req {
                 if !gate_authenticated(state, &req) {
                     state.tripwire.note_refusal("gate", &view, client);
                     KEEP_ALIVE_CONN.set(false);
@@ -926,9 +969,9 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         };
 
         let host_gate_exempt = if !auth_enforced {
-            state.gate_token.is_some() || api_key_verified || is_tunnel_ws
+            state.gate_token.is_some() || api_key_verified || is_tunnel_ws || is_install_token_req
         } else {
-            break_glass_verified || api_key_verified || is_tunnel_ws
+            break_glass_verified || api_key_verified || is_tunnel_ws || is_install_token_req
         };
         if let Some((status, message)) = refusal(&req, host_gate_exempt, &state.allowed_hosts) {
             // RE1: a page on another site (CSRF) or a rebound DNS name tried
