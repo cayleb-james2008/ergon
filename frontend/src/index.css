@@ -121,6 +121,25 @@ dialog.ergon-native-dialog::backdrop {
   font-size: 14px !important;
 }
 
+/* House rule (WCAG 2.5.5): every pointer target is at least 44x44 CSS px on phones.
+   min-height/min-width win over the components' fixed heights, so this needs no per-component edits.
+   Checkboxes and radios keep their own size: their wrapping <label> is the real target. */
+@media (max-width: 767px) {
+  :where(
+    button,
+    a[href],
+    summary,
+    select,
+    textarea,
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+    [role="tab"],
+    [role="button"]
+  ) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
 /* Vaul reduced-motion safety */
 @media (prefers-reduced-motion: reduce) {
   [data-vaul-drawer],

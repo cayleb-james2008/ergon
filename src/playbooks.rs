@@ -1,9 +1,9 @@
-//! Company Dojo & Sensei Day-1 Guide (`sensei.rs`).
+//! Shared Playbooks & Context-Aware Workflow Guide (`playbooks.rs`).
 //!
 //! Turns any employee's discovered workflow, skill, or winning experiment into
-//! a reusable Day-1 company breakthrough stored under `company/breakthroughs.json`
+//! a reusable company playbook stored under `company/breakthroughs.json`
 //! (`0600`), then ranks and explains the top personalized recommendations
-//! ("Sensei") based on the user's role, connected workplace apps, workspace files,
+//! based on the user's role, connected workplace apps, workspace files,
 //! recent chat topics, and active company economic bottlenecks.
 
 use crate::harness_memory::contains_secret_pattern;
@@ -35,6 +35,8 @@ pub struct CompanyBreakthrough {
     pub summary: String,
     pub prompt_template: String,
     pub category: String,
+    pub build_pattern: String,
+    pub lifecycle_stage: String,
     pub target_roles: Vec<String>,
     pub required_tools: Vec<String>,
     pub author_person_id: String,
@@ -53,6 +55,8 @@ impl CompanyBreakthrough {
             "summary": self.summary,
             "prompt_template": self.prompt_template,
             "category": self.category,
+            "build_pattern": self.build_pattern,
+            "lifecycle_stage": self.lifecycle_stage,
             "target_roles": self.target_roles,
             "required_tools": self.required_tools,
             "author_person_id": self.author_person_id,
@@ -76,6 +80,8 @@ impl CompanyBreakthrough {
             summary: v["summary"].as_str().unwrap_or("").to_string(),
             prompt_template: v["prompt_template"].as_str().unwrap_or("").to_string(),
             category: v["category"].as_str().unwrap_or("workflow").to_string(),
+            build_pattern: normalize_build_pattern(v["build_pattern"].as_str().unwrap_or("automate")).to_string(),
+            lifecycle_stage: normalize_lifecycle_stage(v["lifecycle_stage"].as_str().unwrap_or("personal")).to_string(),
             target_roles: str_array(&v["target_roles"]),
             required_tools: str_array(&v["required_tools"]),
             author_person_id: v["author_person_id"].as_str().unwrap_or("").to_string(),
@@ -88,21 +94,39 @@ impl CompanyBreakthrough {
     }
 }
 
+pub fn normalize_build_pattern(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "upgrade" => "upgrade",
+        "invent" => "invent",
+        _ => "automate",
+    }
+}
+
+pub fn normalize_lifecycle_stage(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "team_verified" | "verified" => "team_verified",
+        "production" | "prod" => "production",
+        _ => "personal",
+    }
+}
+
 #[derive(Clone, Debug)]
-pub struct SenseiRecommendation {
+pub struct PlaybookRecommendation {
     pub id: String,
     pub title: String,
     pub prompt: String,
     pub why_for_you: String,
     pub kind: String,
     pub category: String,
+    pub build_pattern: String,
+    pub lifecycle_stage: String,
     pub cadence_hint: Option<String>,
     pub adoption_count: usize,
     pub author_name: String,
     pub score: i32,
 }
 
-impl SenseiRecommendation {
+impl PlaybookRecommendation {
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id,
@@ -111,6 +135,8 @@ impl SenseiRecommendation {
             "why_for_you": self.why_for_you,
             "kind": self.kind,
             "category": self.category,
+            "build_pattern": self.build_pattern,
+            "lifecycle_stage": self.lifecycle_stage,
             "cadence_hint": self.cadence_hint,
             "adoption_count": self.adoption_count,
             "author_name": self.author_name,
@@ -259,11 +285,17 @@ pub fn share_breakthrough(
         adopted_by.push(author_trim.to_string());
     }
     let item = CompanyBreakthrough {
-        id: format!("dojo-{ts}-{seq}"),
+        id: format!("playbook-{ts}-{seq}"),
         title: clean_title,
         summary: clean_summary,
         prompt_template: clean_prompt,
         category: clean_cat,
+        build_pattern: "automate".to_string(),
+        lifecycle_stage: if source_experiment_id.is_some() {
+            "team_verified".to_string()
+        } else {
+            "personal".to_string()
+        },
         target_roles: clean_roles,
         required_tools: clean_tools,
         author_person_id: author_trim.to_string(),
@@ -279,6 +311,36 @@ pub fn share_breakthrough(
     list.push(item.clone());
     save_breakthroughs(root_data_dir, &list)?;
     Ok(item)
+}
+
+pub fn set_playbook_metadata(
+    root_data_dir: &Path,
+    breakthrough_id: &str,
+    build_pattern: Option<&str>,
+    lifecycle_stage: Option<&str>,
+) -> Result<CompanyBreakthrough, String> {
+    let bid = breakthrough_id.trim();
+    let mut list = load_breakthroughs(root_data_dir);
+    let item = list
+        .iter_mut()
+        .find(|b| b.id == bid)
+        .ok_or_else(|| format!("breakthrough '{bid}' not found"))?;
+    if let Some(bp) = build_pattern {
+        item.build_pattern = normalize_build_pattern(bp).to_string();
+    }
+    if let Some(ls) = lifecycle_stage {
+        let target = normalize_lifecycle_stage(ls);
+        if target == "team_verified" && item.adoption_count < 2 && item.source_experiment_id.is_none() {
+            return Err("team_verified stage requires >= 2 adopters or verified experiment source".to_string());
+        }
+        if target == "production" && item.adoption_count < 3 && item.source_experiment_id.is_none() {
+            return Err("production stage requires >= 3 adopters or verified experiment source".to_string());
+        }
+        item.lifecycle_stage = target.to_string();
+    }
+    let out = item.clone();
+    save_breakthroughs(root_data_dir, &list)?;
+    Ok(out)
 }
 
 pub fn record_adoption(
@@ -322,7 +384,7 @@ pub fn recommend_for_person(
     workspace_files: &[String],
     recent_messages: &[String],
     limit: usize,
-) -> Vec<SenseiRecommendation> {
+) -> Vec<PlaybookRecommendation> {
     let cap = limit.clamp(1, 12);
     let breakthroughs = load_breakthroughs(root_data_dir);
     let bottlenecks = crate::growth_engine::load_bottlenecks(root_data_dir);
@@ -336,7 +398,7 @@ pub fn recommend_for_person(
     let file_tokens = tokenize(&workspace_files.join(" "));
     let chat_tokens = tokenize(&recent_messages.join(" "));
 
-    let mut recs: Vec<SenseiRecommendation> = Vec::new();
+    let mut recs: Vec<PlaybookRecommendation> = Vec::new();
     for b in &breakthroughs {
         let mut score = 20i32 + (b.adoption_count as i32 * 4).min(24);
         let mut reasons: Vec<String> = Vec::new();
@@ -390,19 +452,21 @@ pub fn recommend_for_person(
             } else if !b.author_name.is_empty() {
                 format!("Shared by {}", b.author_name)
             } else {
-                "Recommended from company Dojo".to_string()
+                "Recommended from shared playbooks".to_string()
             }
         } else {
             reasons.join(" · ")
         };
 
-        recs.push(SenseiRecommendation {
+        recs.push(PlaybookRecommendation {
             id: b.id.clone(),
             title: b.title.clone(),
             prompt: b.prompt_template.clone(),
             why_for_you: why,
             kind: "breakthrough".to_string(),
             category: b.category.clone(),
+            build_pattern: b.build_pattern.clone(),
+            lifecycle_stage: b.lifecycle_stage.clone(),
             cadence_hint: None,
             adoption_count: b.adoption_count,
             author_name: b.author_name.clone(),
@@ -421,7 +485,7 @@ pub fn recommend_for_person(
         } else {
             format!("Active company leverage point · {}", bn.north_star_metric)
         };
-        recs.push(SenseiRecommendation {
+        recs.push(PlaybookRecommendation {
             id: format!("bn-{}", bn.id),
             title: format!("Advance: {}", bn.title),
             prompt: format!(
@@ -431,6 +495,8 @@ pub fn recommend_for_person(
             why_for_you: why,
             kind: "bottleneck".to_string(),
             category: bn.category.clone(),
+            build_pattern: "upgrade".to_string(),
+            lifecycle_stage: "team_verified".to_string(),
             cadence_hint: Some(bn.cadence.clone()),
             adoption_count: 0,
             author_name: "Company Priorities".to_string(),
@@ -448,7 +514,7 @@ pub fn recommend_for_person_dir(
     person_data_dir: &Path,
     person: &crate::Person,
     limit: usize,
-) -> Vec<SenseiRecommendation> {
+) -> Vec<PlaybookRecommendation> {
     let mut connected_plugins = Vec::new();
     if let Ok(raw) = std::fs::read_to_string(person_data_dir.join("plugins.json")) {
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
@@ -508,7 +574,7 @@ mod tests {
 
     #[test]
     fn share_breakthrough_blocks_secrets_and_tracks_idempotent_adoption() {
-        let dir = std::env::temp_dir().join(format!("ergon-sensei-test-{}", now_millis()));
+        let dir = std::env::temp_dir().join(format!("ergon-playbooks-test-{}", now_millis()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

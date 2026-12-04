@@ -465,6 +465,7 @@ mod background;
 mod handoff;
 mod http;
 mod routes_company;
+mod routes_enterprise;
 mod routes_files;
 #[cfg(feature = "management")]
 mod routes_manage;
@@ -477,6 +478,7 @@ pub(in crate::server) use handoff::*;
 pub(in crate::server) use http::*;
 pub(in crate::server) use routes_runs::{execute_resumed_run, pipeline_exec_env};
 use routes_company::try_route_company_work;
+use routes_enterprise::try_route_enterprise;
 use routes_files::try_route_files_and_audit;
 #[cfg(feature = "management")]
 use routes_manage::try_route_manage;
@@ -1221,6 +1223,16 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         } else if let Some(res) = try_route_files_and_audit(stream, state, &req, &person, &runtime) {
             res
         } else if let Some(res) = try_route_knowledge_and_routines(
+            stream,
+            state,
+            &req,
+            &person,
+            &runtime,
+            principal.as_ref(),
+            auth_enforced,
+        ) {
+            res
+        } else if let Some(res) = try_route_enterprise(
             stream,
             state,
             &req,

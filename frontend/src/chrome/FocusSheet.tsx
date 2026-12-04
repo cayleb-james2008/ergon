@@ -67,6 +67,7 @@ const SNAPS = [0.65, 1];
 
 export function FocusSheet({
   thing,
+  triggerLabel,
   trigger,
   body,
   footer,
@@ -78,6 +79,8 @@ export function FocusSheet({
   contentClassName,
 }: {
   thing: string;
+  /** Accessible name for the trigger, needed when the trigger renders icon-only (collapsed sidebar). */
+  triggerLabel?: string;
   trigger: ReactNode;
   body: (s: Slots) => ReactNode;
   footer?: (s: Slots) => ReactNode;
@@ -109,6 +112,7 @@ export function FocusSheet({
           <Button
             variant="ghost"
             data-thing={thing}
+            aria-label={triggerLabel}
             aria-describedby={describedBy}
             className={cn("h-auto sm:h-auto p-0 font-normal", triggerClassName)}
           >
@@ -135,6 +139,7 @@ export function FocusSheet({
     <MorphingDialog transition={reduced ? preset.instant : preset.open}>
       <MorphingDialogTrigger
         thing={thing}
+        ariaLabel={triggerLabel}
         className={triggerClassName}
         style={{ borderRadius: radius }}
         describedBy={describedBy}
@@ -187,7 +192,7 @@ export function VaulSideDrawer({
         <Drawer.Overlay className="fixed inset-0 z-50 bg-ink/40" />
         <Drawer.Content
           className={cn(
-            "fixed inset-y-0 z-50 flex flex-col bg-surface text-ink shadow-lift focus-visible:outline-2 focus-visible:outline-ring",
+            "fixed inset-y-0 z-50 flex flex-col overflow-x-hidden bg-surface text-ink shadow-lift focus-visible:outline-2 focus-visible:outline-ring",
             side === "left"
               ? "left-0 h-[100svh] w-[264px] border-r border-hairline"
               : "right-0 h-full w-full max-w-[540px] border-l border-hairline",

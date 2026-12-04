@@ -1508,7 +1508,7 @@ pub(super) fn try_route_runs_and_chat(
             .into_iter()
             .map(|n| n.to_json())
             .collect();
-            let sensei_recommendations: Vec<Value> = crate::sensei::recommend_for_person_dir(
+            let playbook_recommendations: Vec<Value> = crate::playbooks::recommend_for_person_dir(
                 &state.cfg.data_dir,
                 &runtime.cfg.data_dir,
                 person,
@@ -1537,7 +1537,7 @@ pub(super) fn try_route_runs_and_chat(
                     "files": files,
                     "active_swarm": active_swarm,
                     "harness_summary": harness_summary,
-                    "sensei_recommendations": sensei_recommendations,
+                    "playbook_recommendations": playbook_recommendations,
                     "context_digest": context_digest,
                     "tickets": tickets,
                     "nodes": nodes,

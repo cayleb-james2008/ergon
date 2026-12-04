@@ -33,7 +33,7 @@
   /* Text roles */
   --ink: #13151a;        /* primary text. MEASURED (never #000) */
   --ink-2: #616a81;      /* secondary text. MEASURED #697289, darkened for 4.5 to 1 on --track */
-  --ink-3: #6c717f;      /* placeholder, section label. DERIVED, CHANGED FROM THE KIT'S MEASURED GREY (owner to confirm, reconcile.md item 13): the kit's #858c9d measured 3.37:1 on white and 3.14 on --board, under the 4.5 the small-text gate asks for (gates.md section 3). Darkened in proportion to #6c717f, the lightest step that reaches 4.5 on --board: 4.54 there, 4.88 on white. Use for placeholder and labels only */
+  --ink-3: #636875;      /* placeholder, section label. DERIVED, CHANGED FROM THE KIT'S MEASURED GREY (owner to confirm, reconcile.md item 13): the kit's #858c9d measured 3.37:1 on white and 3.14 on --board, under the 4.5 the small-text gate asks for (gates.md section 3). Darkened in proportion to #6c717f, the lightest step that reaches 4.5 on --board: 4.54 there, 4.88 on white. Use for placeholder and labels only. v0.51.0: darkened to #636875, which also clears 4.5 on --canvas (4.97); the v0.50 step measured 4.31 there in the UI gate */
   --icon: #828a9d;       /* icon stroke. MEASURED */
   --disabled: #c3c7ce;   /* disabled. MEASURED */
 

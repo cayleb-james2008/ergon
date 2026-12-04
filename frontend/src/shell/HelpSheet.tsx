@@ -58,6 +58,7 @@ export function HelpSheet({
   return (
     <FocusSheet
       thing="help"
+      triggerLabel="Need help"
       trigger={
         <span
           className={cn(

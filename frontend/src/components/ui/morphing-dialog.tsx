@@ -100,6 +100,8 @@ export type MorphingDialogTriggerProps = {
   blocked?: boolean;
   /** Local edit: sets data-thing, so the island's search can open the sheet by clicking its trigger. */
   thing?: string;
+  /** Local edit: accessible name for icon-only (collapsed) triggers. */
+  ariaLabel?: string;
 };
 
 function MorphingDialogTrigger({
@@ -110,6 +112,7 @@ function MorphingDialogTrigger({
   describedBy,
   blocked,
   thing,
+  ariaLabel,
 }: MorphingDialogTriggerProps) {
   const { setIsOpen, isOpen, uniqueId } = useMorphingDialog();
   const reduced = useReducedMotion();
@@ -139,6 +142,7 @@ function MorphingDialogTrigger({
       onKeyDown={handleKeyDown}
       style={style}
       aria-haspopup='dialog'
+      aria-label={ariaLabel}
       data-thing={thing}
       aria-describedby={describedBy}
       aria-expanded={isOpen}

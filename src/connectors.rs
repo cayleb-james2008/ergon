@@ -2919,6 +2919,22 @@ fn format_rfc2822_utc(ms: u64) -> String {
     format!("{dow}, {d:02} {mon} {year:04} {hour:02}:{min:02}:{sec:02} +0000")
 }
 
+pub fn force_refresh_oauth_token(
+    person_data_dir: &Path,
+    connector_id: &str,
+) -> Result<Option<String>, String> {
+    with_connectors_lock(|| {
+        let mut store = ConnectorsStore::load_unlocked(person_data_dir);
+        if let Some(c) = store.outbound.iter_mut().find(|c| c.id == connector_id) {
+            if let Some(oc) = c.oauth_config.as_mut() {
+                oc.access_token_expires_ms = None;
+            }
+            let _ = store.save_unlocked(person_data_dir);
+        }
+    });
+    ensure_fresh_oauth_token(person_data_dir, connector_id)
+}
+
 /// Refresh an OAuth2 access token into `0o600` `connector_secrets.json` under
 /// key `"oauth_access_token"` if `connector_id` defines `oauth_config` and the
 /// cached token is missing or within 30 seconds of expiry.
@@ -3148,6 +3164,15 @@ fn execute_http_delivery(
     if connector.oauth_config.is_some() {
         if let Err(e) = ensure_fresh_oauth_token(&cfg.data_dir, &connector.id) {
             let safe_err = redact_with_store(&e, &secrets);
+            let _ = crate::self_heal::record_heal_event(
+                &cfg.data_dir,
+                &connector.name,
+                "connector",
+                &safe_err,
+                "failed",
+                1,
+                None,
+            );
             let log = DeliveryLog {
                 id: del_id,
                 connector_id: connector.id.clone(),
@@ -3214,9 +3239,54 @@ fn execute_http_delivery(
         req = req.set(k, v);
     }
 
-    let send_res = req.send_bytes(&payload_bytes);
+    let mut send_res = req.send_bytes(&payload_bytes);
+    let mut attempts = 1u32;
+    let mut oauth_healed = false;
+    if let Err(ureq::Error::Status(401, _)) = &send_res {
+        if connector.oauth_config.is_some()
+            && force_refresh_oauth_token(&cfg.data_dir, &connector.id).is_ok()
+        {
+            if let Ok(fresh_secrets) =
+                with_connectors_lock(|| ConnectorSecretsStore::load_result_unlocked(&cfg.data_dir))
+            {
+                if let Ok(fresh_headers) =
+                    substitute_header_secrets(&connector.headers_template, &fresh_secrets)
+                {
+                    secrets = fresh_secrets;
+                    let mut retry_req = if connector.method == "PUT" {
+                        agent.put(&connector.url)
+                    } else {
+                        agent.post(&connector.url)
+                    };
+                    if !fresh_headers
+                        .iter()
+                        .any(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                    {
+                        retry_req = retry_req.set("Content-Type", "application/json");
+                    }
+                    for (k, v) in &fresh_headers {
+                        retry_req = retry_req.set(k, v);
+                    }
+                    attempts = 2;
+                    oauth_healed = true;
+                    send_res = retry_req.send_bytes(&payload_bytes);
+                }
+            }
+        }
+    }
     match send_res {
         Ok(resp) => {
+            if oauth_healed {
+                let _ = crate::self_heal::record_heal_event(
+                    &cfg.data_dir,
+                    &connector.name,
+                    "connector",
+                    "HTTP 401 OAuth token expired",
+                    "recovered",
+                    attempts,
+                    None,
+                );
+            }
             let status_code = resp.status();
             let mut body_buf = Vec::new();
             let _ = resp.into_reader().take(4096).read_to_end(&mut body_buf);
@@ -3272,6 +3342,15 @@ fn execute_http_delivery(
                 ts_ms: now_ms,
             };
             record_delivery_log(&cfg.data_dir, &connector.id, log);
+            let _ = crate::self_heal::record_heal_event(
+                &cfg.data_dir,
+                &connector.name,
+                "connector",
+                &err_msg,
+                "failed",
+                attempts,
+                None,
+            );
             Err(err_msg)
         }
         Err(e) => {
@@ -3295,6 +3374,15 @@ fn execute_http_delivery(
                 ts_ms: now_ms,
             };
             record_delivery_log(&cfg.data_dir, &connector.id, log);
+            let _ = crate::self_heal::record_heal_event(
+                &cfg.data_dir,
+                &connector.name,
+                "connector",
+                &safe_err,
+                "failed",
+                attempts,
+                None,
+            );
             Err(safe_err)
         }
     }

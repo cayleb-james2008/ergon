@@ -6,6 +6,8 @@ import { TopBar } from "@/shell/TopBar";
 import { ManagementShell, type ManagementSection } from "@/shell/ManagementShell";
 import { CommandMenu } from "@/shell/CommandMenu";
 import { AuthGate } from "@/shell/AuthGate";
+import { ErrorBoundary } from "@/chrome/ErrorBoundary";
+import { Button } from "@/components/ui/button";
 import { IdentitySheet } from "@/shell/IdentitySheet";
 import { InspectorSheet } from "@/shell/InspectorSheet";
 import { ChatSpine } from "@/views/ChatSpine";
@@ -35,14 +37,19 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [mgmtSection, setMgmtSection] = useState<ManagementSection>("command");
 
-  const showManage =
+  // v0.51.0: the Management console only renders where the server allows it. Asking for /manage on an
+  // employee install used to render the console and fire eleven /api/management/* requests that all
+  // answered 403; now it says so plainly instead.
+  const canManage =
     ergon.managementCompiled &&
-    (ergon.serverMode === "manager" ||
-      Boolean(ergon.auth?.user?.is_admin) ||
-      (typeof window !== "undefined" && window.location.pathname.startsWith("/manage")));
-  const isManagementApp =
-    ergon.managementCompiled &&
-    (ergon.serverMode === "manager" || ergon.face === "manage");
+    (ergon.serverMode === "manager" || Boolean(ergon.auth?.user?.is_admin));
+  const wantsManage =
+    ergon.serverMode === "manager" ||
+    ergon.face === "manage" ||
+    (typeof window !== "undefined" && window.location.pathname.startsWith("/manage"));
+  const showManage = canManage;
+  const isManagementApp = canManage && wantsManage;
+  const manageBlocked = !canManage && wantsManage;
 
   useEffect(() => {
     const onOpenIdentity = () => setIdentityOpen(true);
@@ -103,6 +110,25 @@ export function App() {
     return <AuthGate auth={ergon.auth} onAuthenticated={ergon.reloadAuth} />;
   }
 
+  if (manageBlocked) {
+    return (
+      <div className="grid min-h-dvh place-items-center bg-canvas p-6 text-ink">
+        <div className="flex w-full max-w-md flex-col gap-3 rounded-lg border border-hairline bg-surface p-5 shadow-card">
+          <h1 className="text-title font-medium text-ink">
+            The Management console is not available on this device
+          </h1>
+          <p className="text-sm text-ink-2">
+            This install runs the Employee workspace. Open the Ergon Control Center on a manager
+            install, or sign in as an administrator.
+          </p>
+          <div>
+            <Button onClick={() => window.location.assign("/")}>Back to the workspace</Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const activeTaskLabel = ergon.busy
     ? ergon.thoughts[ergon.thoughts.length - 1]?.stage || "Working on task"
     : scrubUserText(
@@ -124,6 +150,7 @@ export function App() {
   const pendingPromosCount = ergon.promotions.filter((p) => p.status === "pending").length;
 
   return (
+    <ErrorBoundary>
     <TooltipProvider>
       {isManagementApp ? (
         <ManagementShell
@@ -244,7 +271,7 @@ export function App() {
                       busy={ergon.busy}
                       runStartedMs={ergon.runStartedMs}
                       thoughts={ergon.thoughts}
-                      onSend={() => ergon.sendMessage()}
+                      onSend={(text) => ergon.sendMessage(text)}
                       onCancel={ergon.cancelRun}
                       onUploadFiles={ergon.uploadFiles}
                       onCardAction={ergon.handleCardAction}
@@ -301,7 +328,7 @@ export function App() {
                   busy={ergon.busy}
                   runStartedMs={ergon.runStartedMs}
                   thoughts={ergon.thoughts}
-                  onSend={() => ergon.sendMessage()}
+                  onSend={(text) => ergon.sendMessage(text)}
                   onCancel={ergon.cancelRun}
                   onUploadFiles={ergon.uploadFiles}
                   onCardAction={ergon.handleCardAction}
@@ -369,6 +396,7 @@ export function App() {
         }}
       />
     </TooltipProvider>
+    </ErrorBoundary>
   );
 }
 

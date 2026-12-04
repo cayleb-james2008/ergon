@@ -4451,3 +4451,772 @@ export async function relayAppSession(
   }
   return call(url, { method: "POST", body });
 }
+
+// ---------------------------------------------------------------------------
+// Institutional AI: Team Playbooks, Living Context, Self-Heal & Management Growth
+// ---------------------------------------------------------------------------
+
+export type PlaybookRecommendation = {
+  id: string;
+  title: string;
+  prompt: string;
+  why_for_you: string;
+  kind: "breakthrough" | "starter" | string;
+  category: string;
+  cadence_hint?: string | null;
+  adoption_count: number;
+  author_name: string;
+  score: number;
+  build_pattern?: "automate" | "upgrade" | "invent" | string;
+  lifecycle_stage?: "personal" | "team_verified" | "production" | string;
+};
+
+export type CompanyBreakthrough = {
+  id: string;
+  title: string;
+  summary: string;
+  prompt_template: string;
+  category: string;
+  target_roles: string[];
+  required_tools: string[];
+  author_person_id: string;
+  author_name: string;
+  adoption_count: number;
+  adopted_by: string[];
+  source_experiment_id?: string | null;
+  created_ms: number;
+  build_pattern?: "automate" | "upgrade" | "invent" | string;
+  lifecycle_stage?: "personal" | "team_verified" | "production" | string;
+};
+
+export type ShareBreakthroughPayload = {
+  title: string;
+  summary: string;
+  prompt_template?: string;
+  prompt?: string;
+  category?: string;
+  target_roles?: string[];
+  required_tools?: string[];
+  source_experiment_id?: string;
+};
+
+export async function getPlaybookRecommendations(
+  limit?: number
+): Promise<
+  Res<{
+    ok?: boolean;
+    recommendations: PlaybookRecommendation[];
+    breakthroughs: CompanyBreakthrough[];
+  }>
+> {
+  const qs = typeof limit === "number" && Number.isFinite(limit) ? `?limit=${Math.max(1, Math.floor(limit))}` : "";
+  const r = await call<{
+    ok?: boolean;
+    recommendations?: PlaybookRecommendation[];
+    breakthroughs?: CompanyBreakthrough[];
+  }>(`/api/playbooks/recommendations${qs}`);
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      recommendations: Array.isArray(r.data.recommendations) ? r.data.recommendations : [],
+      breakthroughs: Array.isArray(r.data.breakthroughs) ? r.data.breakthroughs : [],
+    },
+  };
+}
+
+export async function shareBreakthrough(
+  payload: ShareBreakthroughPayload
+): Promise<Res<{ ok?: boolean; breakthrough: CompanyBreakthrough }>> {
+  return call("/api/playbooks/breakthroughs", { method: "POST", body: payload });
+}
+
+export async function adoptBreakthrough(
+  breakthroughId: string
+): Promise<Res<{ ok?: boolean; breakthrough: CompanyBreakthrough }>> {
+  return call("/api/playbooks/adopt", {
+    method: "POST",
+    body: { breakthrough_id: breakthroughId },
+  });
+}
+
+export type ContextDigestSummary = {
+  available?: boolean;
+  version?: number;
+  person_id?: string;
+  synthesized_at_ms: number;
+  next_due_ms: number;
+  active_projects: string[];
+  key_collaborators?: string[];
+  connected_apps: string[];
+  recent_outcomes: string[];
+  open_questions?: string[];
+  stale_pruned: number;
+  summary_markdown: string;
+};
+
+export type ContextLayerFile = {
+  name: string;
+  title: string;
+  markdown: string;
+  updated_ms: number;
+  read_only: boolean;
+};
+
+export type ContextPinnedEntry =
+  | string
+  | {
+      section?: string;
+      note?: string;
+      text?: string;
+      ts_ms?: number;
+    };
+
+export type ContextFilesPayload = {
+  ok?: boolean;
+  worm?: boolean;
+  synthesized_at_ms: number;
+  next_due_ms: number;
+  files: ContextLayerFile[];
+  pinned: ContextPinnedEntry[];
+  forgotten: string[];
+};
+
+export async function getContextDigest(): Promise<
+  Res<{ ok?: boolean; digest: ContextDigestSummary }>
+> {
+  return call("/api/context/digest");
+}
+
+export async function synthesizeContext(): Promise<
+  Res<{ ok?: boolean; digest: ContextDigestSummary }>
+> {
+  return call("/api/context/synthesize", { method: "POST", body: {} });
+}
+
+export async function getContextFiles(): Promise<Res<ContextFilesPayload>> {
+  const r = await call<Partial<ContextFilesPayload>>("/api/context/files");
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      worm: r.data.worm,
+      synthesized_at_ms: Number(r.data.synthesized_at_ms ?? 0),
+      next_due_ms: Number(r.data.next_due_ms ?? 0),
+      files: Array.isArray(r.data.files) ? r.data.files : [],
+      pinned: Array.isArray(r.data.pinned) ? r.data.pinned : [],
+      forgotten: Array.isArray(r.data.forgotten) ? r.data.forgotten : [],
+    },
+  };
+}
+
+export async function pinContextNote(
+  section: string,
+  note: string
+): Promise<
+  Res<{ ok?: boolean; digest?: ContextDigestSummary; pinned?: ContextPinnedEntry[] }>
+> {
+  return call("/api/context/pin", { method: "POST", body: { section, note } });
+}
+
+export async function forgetContextItem(
+  item: string
+): Promise<Res<{ ok?: boolean; digest?: ContextDigestSummary; forgotten?: string[] }>> {
+  return call("/api/context/forget", { method: "POST", body: { item } });
+}
+
+export type QuickSchedulePayload = {
+  prompt: string;
+  cadence: "daily" | "weekdays" | "weekly" | string;
+  name?: string;
+};
+
+export async function quickScheduleRoutine(
+  payload: QuickSchedulePayload
+): Promise<Res<{ ok?: boolean; routine: Record<string, unknown> }>> {
+  return call("/api/routines/quick-schedule", { method: "POST", body: payload });
+}
+
+export type SelfHealEvent = {
+  id?: string;
+  integration?: string;
+  category?: string;
+  recoverable?: boolean;
+  recovered?: boolean;
+  status?: string;
+  plain_english?: string;
+  recommended_action?: string;
+  ticket_id?: string | null;
+  ts_ms?: number;
+};
+
+export type SelfHealStatusPayload = {
+  ok?: boolean;
+  healthy: boolean;
+  auto_recovered_24h: number;
+  needs_attention: SelfHealEvent[];
+  events: SelfHealEvent[];
+};
+
+export async function getSelfHealStatus(): Promise<Res<SelfHealStatusPayload>> {
+  const r = await call<Partial<SelfHealStatusPayload>>("/api/self-heal/status");
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      healthy: r.data.healthy !== false,
+      auto_recovered_24h: Number(r.data.auto_recovered_24h ?? 0),
+      needs_attention: Array.isArray(r.data.needs_attention) ? r.data.needs_attention : [],
+      events: Array.isArray(r.data.events) ? r.data.events : [],
+    },
+  };
+}
+
+export type GrowthBottleneck = {
+  id: string;
+  title: string;
+  category: string;
+  north_star_metric: string;
+  unit: string;
+  baseline_value: number;
+  current_value: number;
+  target_value: number;
+  owner_role: string;
+  cadence: string;
+  auto_iterate: boolean;
+  status: string;
+  created_ms: number;
+  updated_ms: number;
+};
+
+export type GrowthExperiment = {
+  id: string;
+  bottleneck_id: string;
+  title: string;
+  hypothesis: string;
+  channel: string;
+  variants: string[];
+  metric_name: string;
+  metric_before: number;
+  metric_after?: number | null;
+  lift_pct?: number | null;
+  verdict: "winner" | "reverted" | "running" | "draft" | string;
+  swarm_id?: string | null;
+  deliverables: string[];
+  promoted_breakthrough_id?: string | null;
+  created_by: string;
+  created_ms: number;
+  updated_ms: number;
+};
+
+export type CoordinationOverlap = {
+  topic: string;
+  people: string[];
+  similarity_pct: number;
+  suggestion: string;
+};
+
+export type InstitutionalPulse = {
+  active_bottlenecks: number;
+  running_experiments: number;
+  winning_experiments: number;
+  avg_winning_lift_pct: number;
+  shared_breakthroughs: number;
+  floor_rising_pct: number;
+  coordination_overlaps: CoordinationOverlap[];
+};
+
+export type ManagementGrowthPayload = {
+  ok?: boolean;
+  bottlenecks: GrowthBottleneck[];
+  experiments: GrowthExperiment[];
+  pulse: InstitutionalPulse;
+  breakthroughs: CompanyBreakthrough[];
+};
+
+export type UpsertGrowthBottleneckPayload = {
+  id?: string;
+  title: string;
+  category?: string;
+  north_star_metric: string;
+  unit?: string;
+  baseline_value?: number;
+  current_value?: number;
+  target_value?: number;
+  owner_role?: string;
+  cadence?: string;
+  auto_iterate?: boolean;
+  status?: string;
+};
+
+export type LaunchGrowthSprintPayload = {
+  bottleneck_id: string;
+  title?: string;
+  hypothesis?: string;
+  channel?: string;
+  variants?: string[];
+  model?: string;
+};
+
+export type RecordExperimentOutcomePayload = {
+  metric_after: number;
+  verdict?: "winner" | "reverted" | "running" | "draft" | string;
+  promote_to_playbook?: boolean;
+  deliverables?: string[];
+};
+
+export async function getManagementGrowth(): Promise<Res<ManagementGrowthPayload>> {
+  const r = await call<Partial<ManagementGrowthPayload>>("/api/management/growth");
+  if (!r.ok) return r;
+  const p = r.data.pulse ?? ({} as Partial<InstitutionalPulse>);
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      bottlenecks: Array.isArray(r.data.bottlenecks) ? r.data.bottlenecks : [],
+      experiments: Array.isArray(r.data.experiments) ? r.data.experiments : [],
+      pulse: {
+        active_bottlenecks: Number(p.active_bottlenecks ?? 0),
+        running_experiments: Number(p.running_experiments ?? 0),
+        winning_experiments: Number(p.winning_experiments ?? 0),
+        avg_winning_lift_pct: Number(p.avg_winning_lift_pct ?? 0),
+        shared_breakthroughs: Number(p.shared_breakthroughs ?? 0),
+        floor_rising_pct: Number(p.floor_rising_pct ?? 0),
+        coordination_overlaps: Array.isArray(p.coordination_overlaps) ? p.coordination_overlaps : [],
+      },
+      breakthroughs: Array.isArray(r.data.breakthroughs) ? r.data.breakthroughs : [],
+    },
+  };
+}
+
+export async function upsertGrowthBottleneck(
+  payload: UpsertGrowthBottleneckPayload
+): Promise<Res<{ ok?: boolean; bottleneck: GrowthBottleneck }>> {
+  return call("/api/management/growth/bottlenecks", { method: "POST", body: payload });
+}
+
+export async function launchGrowthSprint(
+  payload: LaunchGrowthSprintPayload
+): Promise<
+  Res<{
+    ok?: boolean;
+    experiment: GrowthExperiment;
+    swarm_id: string;
+    swarm?: Record<string, unknown>;
+  }>
+> {
+  return call("/api/management/growth/sprint", { method: "POST", body: payload });
+}
+
+export async function recordExperimentOutcome(
+  id: string,
+  payload: RecordExperimentOutcomePayload
+): Promise<Res<{ ok?: boolean; experiment: GrowthExperiment }>> {
+  return call(`/api/management/growth/experiments/${encodeURIComponent(id)}/outcome`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export async function synthesizeAllContexts(): Promise<
+  Res<{ ok?: boolean; synthesized_count: number }>
+> {
+  return call("/api/management/context/synthesize-all", { method: "POST", body: {} });
+}
+
+// ---------------------------------------------------------------------------
+// Wave 2 Workflows: Goals, Delegation Audit, Interactive Pages, Team Assistants,
+// Decision Precedents, Event Triggers, Economics, Readiness & Blind Evals
+// ---------------------------------------------------------------------------
+
+export type GoalCriterion = {
+  metric: string;
+  target: number;
+  current: number;
+  passed: boolean;
+};
+
+export type GoalLoop = {
+  id: string;
+  title: string;
+  objective: string;
+  output_artifact?: string;
+  finish_criteria: GoalCriterion[];
+  max_cycles: number;
+  max_cost_usd: number;
+  status: "active" | "achieved" | "stopped" | "budget_capped" | string;
+  cycles_run: number;
+  cost_usd: number;
+  history?: Array<{ cycle?: number; note?: string; cost_usd?: number; ts_ms?: number }>;
+  created_ms?: number;
+  updated_ms?: number;
+};
+
+export async function getGoals(): Promise<Res<{ ok?: boolean; goals: GoalLoop[] }>> {
+  const r = await call<{ ok?: boolean; goals?: GoalLoop[] }>("/api/goals");
+  if (!r.ok) return r;
+  return { ok: true, data: { ok: r.data.ok, goals: Array.isArray(r.data.goals) ? r.data.goals : [] } };
+}
+
+export async function createGoal(payload: {
+  title: string;
+  objective: string;
+  output_artifact?: string;
+  finish_criteria: Array<{ metric: string; target: number; current?: number }>;
+  max_cycles?: number;
+  max_cost_usd?: number;
+}): Promise<Res<{ ok?: boolean; goal: GoalLoop }>> {
+  return call("/api/goals", { method: "POST", body: payload });
+}
+
+export async function tickGoal(
+  id: string,
+  payload?: { note?: string; cost_usd?: number; current_values?: Record<string, number> }
+): Promise<Res<{ ok?: boolean; goal: GoalLoop }>> {
+  return call(`/api/goals/${encodeURIComponent(id)}/tick`, {
+    method: "POST",
+    body: payload ?? {},
+  });
+}
+
+export async function stopGoal(id: string): Promise<Res<{ ok?: boolean; goal: GoalLoop }>> {
+  return call(`/api/goals/${encodeURIComponent(id)}/stop`, { method: "POST", body: {} });
+}
+
+export type DelegationAuditItem = {
+  id: string;
+  title: string;
+  value_frequency: number;
+  teachability: number;
+  verifiability: number;
+  reversibility: number;
+  low_personal_taste: number;
+  total_score: number;
+  tier: "auto_delegate" | "collaborative" | "human_led" | string;
+  blockers: string[];
+  converted?: boolean;
+  routine_id?: string | null;
+  created_ms?: number;
+};
+
+export async function getDelegationAudit(): Promise<
+  Res<{ ok?: boolean; items: DelegationAuditItem[] }>
+> {
+  const r = await call<{ ok?: boolean; items?: DelegationAuditItem[] }>("/api/delegation/audit");
+  if (!r.ok) return r;
+  return { ok: true, data: { ok: r.data.ok, items: Array.isArray(r.data.items) ? r.data.items : [] } };
+}
+
+export async function saveDelegationAudit(payload: {
+  title: string;
+  value_frequency: number;
+  teachability: number;
+  verifiability: number;
+  reversibility: number;
+  low_personal_taste: number;
+  blockers?: string[];
+}): Promise<Res<{ ok?: boolean; item: DelegationAuditItem }>> {
+  return call("/api/delegation/audit", { method: "POST", body: payload });
+}
+
+export async function convertDelegationItem(
+  id: string,
+  payload?: { cadence?: string }
+): Promise<Res<{ ok?: boolean; item?: DelegationAuditItem; routine?: Record<string, unknown> }>> {
+  return call(`/api/delegation/audit/${encodeURIComponent(id)}/convert`, {
+    method: "POST",
+    body: payload ?? { cadence: "weekdays" },
+  });
+}
+
+export type InteractiveArtifactPayload = {
+  id: string;
+  title?: string;
+  live_url: string;
+  markdown_url: string;
+  created_ms?: number;
+};
+
+export async function publishInteractiveArtifact(payload: {
+  title: string;
+  summary?: string;
+  markdown: string;
+  source_path?: string;
+}): Promise<Res<{ ok?: boolean } & InteractiveArtifactPayload>> {
+  return call("/api/artifacts/publish-interactive", { method: "POST", body: payload });
+}
+
+export type DeliverableAnnotation = {
+  id?: string;
+  path: string;
+  comment: string;
+  target_label?: string;
+  author_name?: string;
+  ts_ms?: number;
+};
+
+export async function annotateDeliverable(payload: {
+  path: string;
+  comment: string;
+  target_label?: string;
+}): Promise<Res<{ ok?: boolean; annotation: DeliverableAnnotation }>> {
+  return call("/api/deliverables/annotate", { method: "POST", body: payload });
+}
+
+export type SharedProposal = {
+  id: string;
+  title: string;
+  summary: string;
+  artifact_url?: string;
+  status: string;
+  author_name?: string;
+  created_ms?: number;
+};
+
+export async function getSharedProposals(): Promise<
+  Res<{ ok?: boolean; proposals: SharedProposal[] }>
+> {
+  const r = await call<{ ok?: boolean; proposals?: SharedProposal[] }>("/api/proposals/shared");
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: { ok: r.data.ok, proposals: Array.isArray(r.data.proposals) ? r.data.proposals : [] },
+  };
+}
+
+export async function submitSharedProposal(payload: {
+  title: string;
+  summary: string;
+  artifact_url?: string;
+}): Promise<Res<{ ok?: boolean; proposal: SharedProposal }>> {
+  return call("/api/proposals/shared", { method: "POST", body: payload });
+}
+
+export type TeamAgentRecord = {
+  id: string;
+  name: string;
+  archetype: "expert" | "common_work" | "bridge" | "coordinator" | string;
+  sharing_tier: "private" | "shared_knowledge" | "shared_agent" | string;
+  human_owner_id: string;
+  human_owner_name?: string;
+  description?: string;
+  donts_policy: string[];
+  member_ids?: string[];
+  created_ms?: number;
+};
+
+export async function getTeamAgents(): Promise<Res<{ ok?: boolean; agents: TeamAgentRecord[] }>> {
+  const r = await call<{ ok?: boolean; agents?: TeamAgentRecord[] }>("/api/team-agents");
+  if (!r.ok) return r;
+  return { ok: true, data: { ok: r.data.ok, agents: Array.isArray(r.data.agents) ? r.data.agents : [] } };
+}
+
+export async function createTeamAgent(payload: {
+  name: string;
+  archetype: string;
+  sharing_tier: string;
+  human_owner_id?: string;
+  description?: string;
+  donts_policy?: string[];
+}): Promise<Res<{ ok?: boolean; agent: TeamAgentRecord }>> {
+  return call("/api/team-agents", { method: "POST", body: payload });
+}
+
+export async function updateTeamAgentPolicy(
+  id: string,
+  payload: { sharing_tier?: string; donts_policy?: string[]; human_owner_id?: string }
+): Promise<Res<{ ok?: boolean; agent: TeamAgentRecord }>> {
+  return call(`/api/team-agents/${encodeURIComponent(id)}/policy`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export type DecisionPrecedent = {
+  id: string;
+  title: string;
+  rationale: string;
+  scope?: string;
+  category?: string;
+  author_name?: string;
+  created_ms?: number;
+};
+
+export async function getDecisionPrecedents(): Promise<
+  Res<{ ok?: boolean; precedents: DecisionPrecedent[] }>
+> {
+  const r = await call<{ ok?: boolean; precedents?: DecisionPrecedent[] }>(
+    "/api/decisions/precedents"
+  );
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: { ok: r.data.ok, precedents: Array.isArray(r.data.precedents) ? r.data.precedents : [] },
+  };
+}
+
+export async function createDecisionPrecedent(payload: {
+  title: string;
+  rationale: string;
+  scope?: string;
+  category?: string;
+}): Promise<Res<{ ok?: boolean; precedent: DecisionPrecedent }>> {
+  return call("/api/decisions/precedents", { method: "POST", body: payload });
+}
+
+export type SignalRule = {
+  id: string;
+  name: string;
+  event_kind: "invoice_received" | "support_spike" | "renewal_window" | "sla_breach" | "file_dropped" | string;
+  action_prompt: string;
+  enabled: boolean;
+  last_triggered_ms?: number | null;
+};
+
+export async function getSignalRules(): Promise<Res<{ ok?: boolean; rules: SignalRule[] }>> {
+  const r = await call<{ ok?: boolean; rules?: SignalRule[] }>("/api/signals/rules");
+  if (!r.ok) return r;
+  return { ok: true, data: { ok: r.data.ok, rules: Array.isArray(r.data.rules) ? r.data.rules : [] } };
+}
+
+export async function createSignalRule(payload: {
+  name: string;
+  event_kind: string;
+  action_prompt: string;
+  enabled?: boolean;
+}): Promise<Res<{ ok?: boolean; rule: SignalRule }>> {
+  return call("/api/signals/rules", { method: "POST", body: payload });
+}
+
+export type EconomicsSummary = {
+  ok?: boolean;
+  cost_per_accepted_usd: number;
+  accepted_deliverables: number;
+  total_cost_usd: number;
+  rework_ratio: number;
+  cache_hit_rate: number;
+  sovereignty_mode: "standard" | "zero_retention" | "local_only" | string;
+  daily_budget_usd?: number;
+  budget_alert?: boolean;
+  by_tier?: Array<{ tier: string; runs: number; cost_usd: number; share_pct?: number }>;
+};
+
+export async function getEconomicsSummary(): Promise<Res<EconomicsSummary>> {
+  return call("/api/economics/summary");
+}
+
+export async function getManagementEconomics(): Promise<Res<EconomicsSummary>> {
+  return call("/api/management/economics");
+}
+
+export async function updateRoutingPolicy(payload: {
+  sovereignty_mode: "standard" | "zero_retention" | "local_only" | string;
+  daily_budget_usd?: number;
+  default_tier?: string;
+}): Promise<Res<{ ok?: boolean; policy: Record<string, unknown> }>> {
+  return call("/api/management/routing-policy", { method: "POST", body: payload });
+}
+
+export type ReadinessDimension = {
+  key: string;
+  label: string;
+  score: number;
+  note?: string;
+};
+
+export type TeamChampion = {
+  id: string;
+  name: string;
+  role?: string;
+  focus_area?: string;
+  impact_note?: string;
+  created_ms?: number;
+};
+
+export type ManagementReadinessPayload = {
+  ok?: boolean;
+  overall_score: number;
+  dimensions: ReadinessDimension[];
+  champions: TeamChampion[];
+};
+
+export async function getManagementReadiness(): Promise<Res<ManagementReadinessPayload>> {
+  const r = await call<Partial<ManagementReadinessPayload>>("/api/management/readiness");
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      overall_score: Number(r.data.overall_score ?? 0),
+      dimensions: Array.isArray(r.data.dimensions) ? r.data.dimensions : [],
+      champions: Array.isArray(r.data.champions) ? r.data.champions : [],
+    },
+  };
+}
+
+export async function saveChampion(payload: {
+  name: string;
+  role?: string;
+  focus_area?: string;
+  impact_note?: string;
+}): Promise<Res<{ ok?: boolean; champion: TeamChampion }>> {
+  return call("/api/management/champions", { method: "POST", body: payload });
+}
+
+export type BlindEvalCandidate = {
+  label: string;
+  output_preview: string;
+  score?: number;
+  latency_ms?: number;
+  cost_usd?: number;
+  revealed_model?: string;
+};
+
+export type ManagementEvalRecord = {
+  id: string;
+  title: string;
+  task_prompt: string;
+  status: "draft" | "running" | "blind_ready" | "revealed" | string;
+  candidates: BlindEvalCandidate[];
+  winner_label?: string | null;
+  revealed_winner_model?: string | null;
+  created_ms?: number;
+};
+
+export async function getManagementEvals(): Promise<
+  Res<{ ok?: boolean; evals: ManagementEvalRecord[] }>
+> {
+  const r = await call<{ ok?: boolean; evals?: ManagementEvalRecord[] }>("/api/management/evals");
+  if (!r.ok) return r;
+  return { ok: true, data: { ok: r.data.ok, evals: Array.isArray(r.data.evals) ? r.data.evals : [] } };
+}
+
+export async function createManagementEval(payload: {
+  title: string;
+  task_prompt: string;
+  candidates?: string[];
+}): Promise<Res<{ ok?: boolean; eval: ManagementEvalRecord }>> {
+  return call("/api/management/evals", { method: "POST", body: payload });
+}
+
+export async function runManagementEval(
+  id: string
+): Promise<Res<{ ok?: boolean; eval: ManagementEvalRecord }>> {
+  return call(`/api/management/evals/${encodeURIComponent(id)}/run`, {
+    method: "POST",
+    body: {},
+  });
+}
+
+export async function revealManagementEval(
+  id: string,
+  winnerLabel?: string
+): Promise<Res<{ ok?: boolean; eval: ManagementEvalRecord }>> {
+  return call(`/api/management/evals/${encodeURIComponent(id)}/reveal`, {
+    method: "POST",
+    body: winnerLabel ? { winner_label: winnerLabel } : {},
+  });
+}

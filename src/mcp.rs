@@ -1153,6 +1153,15 @@ pub fn discover_mcp_server(
                     let _ = store.save_unlocked(&cfg.data_dir);
                 }
             });
+            let _ = crate::self_heal::record_heal_event(
+                &cfg.data_dir,
+                &server.name,
+                "mcp",
+                &safe_err,
+                "failed",
+                1,
+                None,
+            );
             let status = if safe_err.contains("egress guard") { 403 } else { 502 };
             Err((status, safe_err))
         }
@@ -1242,16 +1251,57 @@ fn execute_mcp_tool_call(
         }
         crate::truncate(&safe, MAX_MCP_RESPONSE_CHARS)
     };
-    let raw_res = run_mcp_session(
-        cfg,
-        server,
-        "tools/call",
-        json!({
-            "name": tool_name,
-            "arguments": clean_args,
-        }),
-    )
-    .map_err(redact_err)?;
+    let call_params = json!({
+        "name": tool_name,
+        "arguments": clean_args,
+    });
+    let raw_res = match run_mcp_session(cfg, server, "tools/call", call_params.clone()) {
+        Ok(r) => r,
+        Err(first_err) => {
+            let safe_first = redact_err(first_err);
+            let class = crate::self_heal::classify_integration_error(&server.name, &safe_first);
+            if server.transport == "stdio" && class.recoverable {
+                match run_mcp_session(cfg, server, "tools/call", call_params) {
+                    Ok(r2) => {
+                        let _ = crate::self_heal::record_heal_event(
+                            &cfg.data_dir,
+                            &server.name,
+                            "mcp",
+                            &safe_first,
+                            "recovered",
+                            2,
+                            None,
+                        );
+                        r2
+                    }
+                    Err(second_err) => {
+                        let safe_second = redact_err(second_err);
+                        let _ = crate::self_heal::record_heal_event(
+                            &cfg.data_dir,
+                            &server.name,
+                            "mcp",
+                            &safe_second,
+                            "failed",
+                            2,
+                            None,
+                        );
+                        return Err(safe_second);
+                    }
+                }
+            } else {
+                let _ = crate::self_heal::record_heal_event(
+                    &cfg.data_dir,
+                    &server.name,
+                    "mcp",
+                    &safe_first,
+                    "failed",
+                    1,
+                    None,
+                );
+                return Err(safe_first);
+            }
+        }
+    };
     let formatted = format_mcp_call_result(&raw_res).map_err(redact_err)?;
     let mut redacted = connectors::redact_for_person(&cfg.data_dir, &formatted);
     if policy.redact_host_paths {
@@ -1608,8 +1658,8 @@ fn legacy_inbound_tools_schema() -> Vec<Value> {
     inbound_read_tools_schema().into_iter().take(2).collect()
 }
 
-fn inbound_resources_list() -> Vec<Value> {
-    vec![
+fn inbound_resources_list(person_data_dir: &Path) -> Vec<Value> {
+    let mut resources = vec![
         json!({
             "uri": "ergon://company/memory",
             "name": "Shared Company Memory",
@@ -1628,7 +1678,16 @@ fn inbound_resources_list() -> Vec<Value> {
             "mimeType": "application/json",
             "description": "Files in the caller's isolated workspace."
         }),
-    ]
+    ];
+    for file in crate::context_synthesis::list_context_files(person_data_dir) {
+        resources.push(json!({
+            "uri": format!("ergon://context/{}", file.name),
+            "name": file.title,
+            "mimeType": "text/markdown",
+            "description": format!("Read-only WORM personal context layer: {}", file.title),
+        }));
+    }
+    resources
 }
 
 /// Handle gated inbound MCP JSON-RPC requests (`POST /api/mcp/inbound`).
@@ -1783,7 +1842,7 @@ pub fn handle_inbound_mcp_with_auth(
                 json!({
                     "jsonrpc": "2.0",
                     "id": req_id,
-                    "result": { "resources": inbound_resources_list() }
+                    "result": { "resources": inbound_resources_list(&cfg.data_dir) }
                 }),
             )
         }
@@ -1805,7 +1864,7 @@ pub fn handle_inbound_mcp_with_auth(
             let iso_scope = tools::active_isolation_scope(root_data_dir, &cfg.data_dir, person_id);
             let iso_eng_id = iso_scope.as_ref().map(|(eng, _)| eng.id.as_str());
 
-            let content_res: Result<String, (u16, i64, String)> = match uri {
+            let content_res: Result<(String, &'static str), (u16, i64, String)> = match uri {
                 "ergon://company/memory" => {
                     let allowed = company_db::allowed_client_ids_for_memory(
                         root_data_dir,
@@ -1818,6 +1877,7 @@ pub fn handle_inbound_mcp_with_auth(
                             .map(|e| e.to_json())
                             .collect();
                     serde_json::to_string_pretty(&json!({ "entries": entries }))
+                        .map(|s| (s, "application/json"))
                         .map_err(|e| (500, -32603, format!("serialize company memory: {e}")))
                 }
                 "ergon://company/tools" => {
@@ -1832,6 +1892,7 @@ pub fn handle_inbound_mcp_with_auth(
                         .map(|i| i.to_json())
                         .collect();
                     serde_json::to_string_pretty(&json!({ "tools": items }))
+                        .map(|s| (s, "application/json"))
                         .map_err(|e| (500, -32603, format!("serialize company tools: {e}")))
                 }
                 "ergon://workspace/files" => {
@@ -1844,13 +1905,35 @@ pub fn handle_inbound_mcp_with_auth(
                     );
                     let (total, files) = idx.list_files_scoped(0, Some(200), "", None, iso_eng_id);
                     serde_json::to_string_pretty(&json!({ "total": total, "files": files }))
+                        .map(|s| (s, "application/json"))
                         .map_err(|e| (500, -32603, format!("serialize workspace files: {e}")))
+                }
+                _ if uri.starts_with("ergon://context/") => {
+                    let name = uri.strip_prefix("ergon://context/").unwrap_or("");
+                    if name.is_empty()
+                        || name.contains("..")
+                        || name.contains('/')
+                        || name.contains('\\')
+                        || name.contains('%')
+                        || name.contains('\0')
+                        || !crate::context_synthesis::is_valid_context_filename(name)
+                    {
+                        Err((
+                            200,
+                            -32602,
+                            format!("invalid MCP context resource URI '{uri}': traversal or unknown layer rejected"),
+                        ))
+                    } else {
+                        crate::context_synthesis::read_context_file(&cfg.data_dir, name)
+                            .map(|entry| (entry.markdown, "text/markdown"))
+                            .map_err(|e| (200, -32602, e))
+                    }
                 }
                 _ => Err((200, -32602, format!("unknown MCP resource URI '{uri}'"))),
             };
 
             match content_res {
-                Ok(text) => {
+                Ok((text, mime_type)) => {
                     let mut safe_text = connectors::redact_for_person(&cfg.data_dir, &text);
                     if policy.redact_host_paths {
                         safe_text = crate::redact_host_paths(&safe_text);
@@ -1863,7 +1946,7 @@ pub fn handle_inbound_mcp_with_auth(
                             "result": {
                                 "contents": [{
                                     "uri": uri,
-                                    "mimeType": "application/json",
+                                    "mimeType": mime_type,
                                     "text": safe_text,
                                 }]
                             }

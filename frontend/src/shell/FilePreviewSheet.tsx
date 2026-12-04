@@ -59,6 +59,7 @@ export function FilePreviewTrigger({
   return (
     <FocusSheet
       thing={`file:${file.path}`}
+      triggerLabel={displayName}
       onOpen={() => void load()}
       trigger={
         <span className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink">

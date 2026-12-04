@@ -4,6 +4,7 @@ import {
   Copy,
   Download,
   GitBranch,
+  Gauge,
   Inbox,
   Laptop,
   LayoutDashboard,
@@ -16,6 +17,7 @@ import {
   Search,
   ShieldCheck,
   Smartphone,
+  TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -40,6 +42,8 @@ export type ManagementSection =
   | "delegations"
   | "tickets"
   | "fleet"
+  | "growth"
+  | "readiness"
   | "governance";
 
 const NAV_ITEMS: Array<{
@@ -71,6 +75,18 @@ const NAV_ITEMS: Array<{
     label: "Fleet & Nodes",
     desc: "Enrolled employee PCs & encrypted remote screen",
     Icon: Laptop,
+  },
+  {
+    id: "growth",
+    label: "Growth & Pulse",
+    desc: "Economic leverage priorities, experiment loops & team pulse",
+    Icon: TrendingUp,
+  },
+  {
+    id: "readiness",
+    label: "Readiness & Evals",
+    desc: "6-dimension maturity scorecard, champions & blind model benchmarks",
+    Icon: Gauge,
   },
   {
     id: "governance",

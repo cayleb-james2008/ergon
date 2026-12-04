@@ -13,6 +13,8 @@ export const E2E = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.res
 export const OUT = path.join(E2E, '.out'), RUN = path.join(OUT, 'run')
 const STATE = path.join(RUN, 'ports.json'), FIX = path.join(E2E, 'fixtures')
 const BIN = path.join(process.env.CARGO_TARGET_DIR || path.join(ROOT, 'target'), 'debug/ergon')
+// v0.51.0: the Management console is gated against a real manager server, not against /manage on an employee install.
+const BIN_MANAGER = path.join(process.env.CARGO_TARGET_DIR || path.join(ROOT, 'target'), 'debug/ergon-manager')
 // Playwright comes from the frontend's own devDependencies; the browser is the installed Chrome for Testing build.
 export const CHROME = process.env.E2E_CHROME || path.join(os.homedir(), '.cache/ms-playwright/chromium-1234/chrome-linux64/chrome')
 export const ZERO_GPU_ARGS = ['--disable-gpu', '--disable-gpu-compositing', '--disable-gpu-sandbox', '--disable-accelerated-2d-canvas', '--disable-accelerated-video-decode', '--num-raster-threads=1']
@@ -20,6 +22,7 @@ export const launch = (opts = {}) => chromium.launch({ headless: true, executabl
 
 let st = fs.existsSync(STATE) ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : null
 export let BASE = st && `http://127.0.0.1:${st.app}/`
+export let MANAGER_BASE = st && st.mgr && `http://127.0.0.1:${st.mgr}/`
 
 export const results = []
 export function report(name, checks) {
@@ -125,9 +128,34 @@ export async function start({ fresh = false } = {}) {
 }
 export const reset = () => start({ fresh: true })
 
+/** Starts the manager binary next to the employee app, on its own port, sharing the fixture data and stub model. */
+export async function startManager() {
+  fs.mkdirSync(RUN, { recursive: true })
+  if (!st) throw new Error('startManager: start the employee app first')
+  if (!st.mgr) { st.mgr = await pickPort([st.app, st.stub]); fs.writeFileSync(STATE, JSON.stringify(st)) }
+  const base = `http://127.0.0.1:${st.mgr}/`
+  await kill('mgr', BIN_MANAGER)
+  for (let i = 0; i < 20 && await listening(st.mgr); i++) await sleep(200)
+  if (await listening(st.mgr)) throw new Error(`port ${st.mgr} is still held`)
+  const env = { PATH: '/usr/bin:/bin', HOME: path.join(RUN, 'home'), TMPDIR: path.join(RUN, 'tmp'), TZ: 'UTC', LANG: 'C.UTF-8' }
+  launchProc('mgr', BIN_MANAGER, ['--mode', 'manager', '--no-open'], {
+    ...env,
+    ERGON_PORT: String(st.mgr),
+    ERGON_DATA_DIR: path.join(RUN, 'data'),
+    ERGON_MODEL_BASE_URL: `http://127.0.0.1:${st.stub}`,
+    ERGON_MODEL_API_KEY: 'stub',
+    ERGON_UPDATE_MODE: 'off',
+  })
+  for (let i = 0; i < 60; i++) {
+    if (await fetch(base + 'api/status').then(r => r.ok, () => false)) { MANAGER_BASE = base; return base }
+    await sleep(300)
+  }
+  throw new Error('Ergon manager did not come up:\n' + fs.readFileSync(path.join(RUN, 'mgr.log'), 'utf8').slice(-800))
+}
+
 export async function stop() {
-  await kill('app', BIN); await kill('stub', RUN)
-  fs.rmSync(STATE, { force: true }); st = null; BASE = null
+  await kill('mgr', BIN_MANAGER); await kill('app', BIN); await kill('stub', RUN)
+  fs.rmSync(STATE, { force: true }); st = null; BASE = null; MANAGER_BASE = null
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

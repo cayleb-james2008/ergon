@@ -350,13 +350,38 @@ export type HarnessEvent = {
   ts_ms: number;
 };
 
+export type HarnessOverlaySkill = {
+  id: string;
+  name: string;
+  version: number | string;
+  source: string;
+  status?: string;
+  baseline_passed?: boolean;
+  hits?: number;
+};
+
+/** Counters from GET /api/harness/status (src/harness_steward.rs::status_json). */
+export type HarnessMetrics = {
+  total_reconciles: number;
+  last_reconcile_ms: number;
+  auto_applied_count: number;
+  promotions_queued_count: number;
+  rollback_count: number;
+  active_overlay_count: number;
+  pending_promotions_count: number;
+};
+
+/** v0.51.0: matches the server payload; the v0.50 type claimed an array of metrics and a numeric
+ *  promotions_pending, which crashed the Inspector sheet on the real response. */
 export type HarnessStatusPayload = {
   ok?: boolean;
-  overlay_skills: Array<{ id: string; name: string; version: string; source: string; hits: number }>;
-  promotions_pending: number;
+  person_id?: string;
+  overlay_skills: HarnessOverlaySkill[];
+  /** Pending company promotions as records, not a count. */
+  promotions_pending: unknown[];
   radar_count: number;
   recent_events: HarnessEvent[];
-  metrics: Array<{ label: string; score: number; delta?: number }>;
+  metrics: HarnessMetrics;
 };
 
 export type ManagementNode = {

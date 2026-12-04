@@ -1,6 +1,7 @@
 import {
   Activity,
   FileText,
+  Gauge,
   GitBranch,
   Inbox,
   Laptop,
@@ -11,6 +12,7 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  TrendingUp,
 } from "lucide-react";
 import {
   CommandDialog,
@@ -87,6 +89,14 @@ export function CommandMenu({
             <CommandItem onSelect={() => run(() => onSelectManagementSection?.("fleet"))}>
               <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
               <span>Fleet &amp; Nodes</span>
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => onSelectManagementSection?.("growth"))}>
+              <TrendingUp className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Growth &amp; Pulse</span>
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => onSelectManagementSection?.("readiness"))}>
+              <Gauge className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Readiness &amp; Evals</span>
             </CommandItem>
             <CommandItem onSelect={() => run(() => onSelectManagementSection?.("governance"))}>
               <ShieldCheck className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />

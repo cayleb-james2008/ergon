@@ -3,12 +3,12 @@
 //! Stores company-wide Economic Leverage Points (`company/growth_bottlenecks.json`)
 //! and Rapid Experiment Loops (`company/growth_experiments.json`) with `0600` atomic
 //! writes, calculates measurable lift metrics, promotes winning tactics directly
-//! into the shared Company Dojo (`crate::sensei`), builds multi-agent Growth
+//! into the shared Company Playbooks (`crate::playbooks`), builds multi-agent Growth
 //! Sprint swarm briefs, and detects duplicated work across employee threads.
 
 use crate::harness_memory::contains_secret_pattern;
 use crate::records::now_millis;
-use crate::sensei::{contains_host_path, str_array};
+use crate::playbooks::{contains_host_path, str_array};
 use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -516,7 +516,7 @@ pub fn record_experiment_outcome(
     metric_after: f64,
     verdict: &str,
     deliverables: Vec<String>,
-    promote_to_dojo: bool,
+    promote_to_playbook: bool,
     author_person_id: &str,
     author_name: &str,
 ) -> Result<GrowthExperiment, String> {
@@ -561,7 +561,7 @@ pub fn record_experiment_outcome(
         let _ = update_bottleneck_metric(root_data_dir, &exp.bottleneck_id, metric_after, None);
     }
 
-    if promote_to_dojo && norm_verdict == "winner" {
+    if promote_to_playbook && norm_verdict == "winner" {
         let summary = format!(
             "Verified {} experiment lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
             exp.channel, exp.metric_name, exp.metric_before, metric_after, rounded_lift, exp.hypothesis
@@ -574,7 +574,7 @@ pub fn record_experiment_outcome(
             exp.metric_name,
             exp.variants.join(" | ")
         );
-        if let Ok(bt) = crate::sensei::share_breakthrough(
+        if let Ok(bt) = crate::playbooks::share_breakthrough(
             root_data_dir,
             &exp.title,
             &summary,
@@ -635,7 +635,7 @@ fn topic_tokens(s: &str) -> HashSet<String> {
 pub fn institutional_pulse(root_data_dir: &Path, people: &[crate::Person]) -> InstitutionalPulse {
     let bottlenecks = load_bottlenecks(root_data_dir);
     let experiments = load_experiments(root_data_dir);
-    let breakthroughs = crate::sensei::load_breakthroughs(root_data_dir);
+    let breakthroughs = crate::playbooks::load_breakthroughs(root_data_dir);
 
     let active_bottlenecks = bottlenecks.iter().filter(|b| b.status == "active").count();
     let running_experiments = experiments.iter().filter(|e| e.verdict == "running").count();
@@ -715,7 +715,7 @@ pub fn institutional_pulse(root_data_dir: &Path, people: &[crate::Person]) -> In
                         people: vec![pair[0].clone(), pair[1].clone()],
                         similarity_pct: sim_pct,
                         suggestion: format!(
-                            "{} and {} have parallel threads (~{}% overlap) — consider sharing a Dojo playbook or coordinating.",
+                            "{} and {} have parallel threads (~{}% overlap) — consider sharing a playbook or coordinating.",
                             pair[0], pair[1], sim_pct
                         ),
                     });
@@ -785,7 +785,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bottleneck_experiment_lift_and_dojo_promotion_work_end_to_end() {
+    fn bottleneck_experiment_lift_and_playbook_promotion_work_end_to_end() {
         let dir = std::env::temp_dir().join(format!("ergon-growth-test-{}", now_millis()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -839,7 +839,7 @@ mod tests {
 
         let updated_bn = load_bottlenecks(&dir).into_iter().next().unwrap();
         assert_eq!(updated_bn.current_value, 24.0);
-        assert_eq!(crate::sensei::load_breakthroughs(&dir).len(), 1);
+        assert_eq!(crate::playbooks::load_breakthroughs(&dir).len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

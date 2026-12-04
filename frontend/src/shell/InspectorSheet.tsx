@@ -11,7 +11,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { SparkAreaChart } from "@/components/SparkChart/SparkChart";
 import { BarList } from "@/components/BarList/BarList";
 import { NativeDialog } from "@/chrome/NativePrimitives";
 import { PhasePill, Tag } from "@/parts";
@@ -51,12 +50,24 @@ export function InspectorSheet({
     if (r.ok) setSelectedDiff(r.data);
   };
 
-  const metricsSeries = (harnessStatus?.metrics ?? []).map((m) => ({
-    label: scrubUserText(m.label),
-    score: m.score,
-  }));
+  // Defensive reads: a shape change on the server must degrade this sheet, never blank the app.
+  const overlaySkills = Array.isArray(harnessStatus?.overlay_skills) ? harnessStatus.overlay_skills : [];
+  const recentEvents = Array.isArray(harnessStatus?.recent_events) ? harnessStatus.recent_events : [];
+  const pendingPromotions = Array.isArray(harnessStatus?.promotions_pending)
+    ? harnessStatus.promotions_pending.length
+    : Number(harnessStatus?.promotions_pending ?? 0) || 0;
+  const metrics = harnessStatus?.metrics ?? null;
+  const metricTiles = metrics
+    ? [
+        { label: "Active overlays", value: metrics.active_overlay_count ?? 0 },
+        { label: "Pending promotions", value: metrics.pending_promotions_count ?? pendingPromotions },
+        { label: "Auto-applied", value: metrics.auto_applied_count ?? 0 },
+        { label: "Rollbacks", value: metrics.rollback_count ?? 0 },
+        { label: "Reconciles", value: metrics.total_reconciles ?? 0 },
+      ]
+    : [];
 
-  const barData = (harnessStatus?.overlay_skills ?? []).slice(0, 6).map((sk) => ({
+  const barData = overlaySkills.slice(0, 6).map((sk) => ({
     name: scrubUserText(sk.name),
     value: sk.hits || 1,
   }));
@@ -95,8 +106,8 @@ export function InspectorSheet({
                         Personal harness &amp; radar
                       </p>
                       <p className="text-xs text-ink-2">
-                        {harnessStatus?.overlay_skills.length ?? 0} overlay skills,{" "}
-                        {harnessStatus?.promotions_pending ?? 0} pending company promotions
+                        {overlaySkills.length} overlay skills, {pendingPromotions} pending company
+                        promotions
                       </p>
                     </div>
                     <Button
@@ -113,19 +124,17 @@ export function InspectorSheet({
                     </Button>
                   </div>
 
-                  {metricsSeries.length > 0 && (
-                    <div className="flex flex-col gap-2 rounded-lg border border-hairline p-3">
-                      <span className="text-xs font-medium text-ink-3">
-                        Reliability trend
-                      </span>
-                      <SparkAreaChart
-                        data={metricsSeries}
-                        index="label"
-                        categories={["score"]}
-                        colors={["blue"]}
-                        fill="none"
-                        className="h-24 w-full"
-                      />
+                  {metricTiles.length > 0 && (
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {metricTiles.map((tile) => (
+                        <div
+                          key={tile.label}
+                          className="flex flex-col gap-0.5 rounded-lg border border-hairline px-3 py-2"
+                        >
+                          <span className="font-mono text-sm text-ink tabular-nums">{tile.value}</span>
+                          <span className="text-xs text-ink-2">{tile.label}</span>
+                        </div>
+                      ))}
                     </div>
                   )}
 
@@ -142,13 +151,13 @@ export function InspectorSheet({
                     <span className="text-xs font-medium text-ink-3">
                       Recent evolution events
                     </span>
-                    {(harnessStatus?.recent_events ?? []).length === 0 ? (
+                    {recentEvents.length === 0 ? (
                       <p className="rounded-lg bg-board px-3 py-3 text-xs text-ink-2">
                         No automated updates recorded yet.
                       </p>
                     ) : (
                       <ul className="flex flex-col gap-2">
-                        {(harnessStatus?.recent_events ?? []).map((ev) => (
+                        {recentEvents.map((ev) => (
                           <li
                             key={ev.id}
                             className="flex items-start justify-between gap-3 rounded-lg border border-hairline px-3 py-2.5"

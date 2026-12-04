@@ -1,18 +1,30 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Activity,
+  Award,
+  Bell,
+  Bot,
   Check,
+  DollarSign,
+  Eye,
+  Gauge,
   GitBranch,
   Inbox,
   Laptop,
   Lock,
   Monitor,
   Play,
+  Plus,
+  RefreshCw,
+  Rocket,
   Send,
   ShieldCheck,
   Terminal,
+  TrendingUp,
+  Users,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { BorderTrail } from "@/components/ui/border-trail";
 import { Button } from "@/components/ui/button";
@@ -26,6 +38,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { BarList } from "@/components/BarList/BarList";
 import { ProgressCircle } from "@/components/ProgressCircle/ProgressCircle";
 import { SparkAreaChart } from "@/components/SparkChart/SparkChart";
 import { Tracker, type TrackerBlockProps } from "@/components/Tracker/Tracker";
@@ -40,7 +53,34 @@ import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
 import { Count, PhasePill, Tag } from "@/parts";
-import type { SupportTicket } from "@/lib/api";
+import {
+  createManagementEval,
+  createSignalRule,
+  createTeamAgent,
+  getManagementEconomics,
+  getManagementEvals,
+  getManagementGrowth,
+  getManagementReadiness,
+  getSignalRules,
+  getTeamAgents,
+  launchGrowthSprint,
+  recordExperimentOutcome,
+  revealManagementEval,
+  runManagementEval,
+  saveChampion,
+  synthesizeAllContexts,
+  updateRoutingPolicy,
+  updateTeamAgentPolicy,
+  upsertGrowthBottleneck,
+  type EconomicsSummary,
+  type GrowthExperiment,
+  type ManagementEvalRecord,
+  type ManagementGrowthPayload,
+  type ManagementReadinessPayload,
+  type SignalRule,
+  type SupportTicket,
+  type TeamAgentRecord,
+} from "@/lib/api";
 import {
   scrubUserText,
   type ManagementAuditEntry,
@@ -169,9 +209,83 @@ export function ManageApp({
   const [delegating, setDelegating] = useState(false);
   const [boardDraft, setBoardDraft] = useState("");
 
+  const [growthData, setGrowthData] = useState<ManagementGrowthPayload | null>(null);
+  const [growthLoading, setGrowthLoading] = useState(false);
+  const [showAddPriority, setShowAddPriority] = useState(false);
+  const [priorityTitle, setPriorityTitle] = useState("");
+  const [priorityCategory, setPriorityCategory] = useState("operations");
+  const [priorityMetric, setPriorityMetric] = useState("");
+  const [priorityUnit, setPriorityUnit] = useState("%");
+  const [priorityBaseline, setPriorityBaseline] = useState("0");
+  const [priorityTarget, setPriorityTarget] = useState("100");
+  const [priorityOwner, setPriorityOwner] = useState("all");
+  const [savingPriority, setSavingPriority] = useState(false);
+  const [launchingSprintId, setLaunchingSprintId] = useState<string | null>(null);
+  const [editingExp, setEditingExp] = useState<GrowthExperiment | null>(null);
+  const [outcomeMetric, setOutcomeMetric] = useState("");
+  const [outcomeVerdict, setOutcomeVerdict] = useState<"winner" | "reverted" | "running">("winner");
+  const [outcomePromote, setOutcomePromote] = useState(true);
+  const [savingOutcome, setSavingOutcome] = useState(false);
+  const [synthesizingAll, setSynthesizingAll] = useState(false);
+
+  const [economics, setEconomics] = useState<EconomicsSummary | null>(null);
+  const [sovereigntyMode, setSovereigntyMode] = useState("standard");
+  const [dailyBudget, setDailyBudget] = useState("25");
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
+  const [signalRules, setSignalRules] = useState<SignalRule[]>([]);
+  const [signalName, setSignalName] = useState("");
+  const [signalEventKind, setSignalEventKind] = useState("invoice_received");
+  const [signalPrompt, setSignalPrompt] = useState("");
+  const [savingSignal, setSavingSignal] = useState(false);
+
+  const [teamAgents, setTeamAgents] = useState<TeamAgentRecord[]>([]);
+  const [newAgentName, setNewAgentName] = useState("");
+  const [newAgentArchetype, setNewAgentArchetype] = useState("expert");
+  const [newAgentTier, setNewAgentTier] = useState("shared_knowledge");
+  const [newAgentDonts, setNewAgentDonts] = useState("");
+  const [savingAgent, setSavingAgent] = useState(false);
+
+  const [readiness, setReadiness] = useState<ManagementReadinessPayload | null>(null);
+  const [champName, setChampName] = useState("");
+  const [champRole, setChampRole] = useState("");
+  const [champFocus, setChampFocus] = useState("");
+  const [savingChamp, setSavingChamp] = useState(false);
+
+  const [evals, setEvals] = useState<ManagementEvalRecord[]>([]);
+  const [evalTitle, setEvalTitle] = useState("");
+  const [evalPrompt, setEvalPrompt] = useState("");
+  const [savingEval, setSavingEval] = useState(false);
+
+  const loadGrowth = useCallback(async () => {
+    setGrowthLoading(true);
+    const [gRes, econRes, sigRes, agRes, rRes, evRes] = await Promise.all([
+      getManagementGrowth(),
+      getManagementEconomics(),
+      getSignalRules(),
+      getTeamAgents(),
+      getManagementReadiness(),
+      getManagementEvals(),
+    ]);
+    setGrowthLoading(false);
+    if (gRes.ok) setGrowthData(gRes.data);
+    if (econRes.ok) {
+      setEconomics(econRes.data);
+      if (econRes.data.sovereignty_mode) setSovereigntyMode(econRes.data.sovereignty_mode);
+      if (typeof econRes.data.daily_budget_usd === "number") {
+        setDailyBudget(String(econRes.data.daily_budget_usd));
+      }
+    }
+    if (sigRes.ok) setSignalRules(sigRes.data.rules);
+    if (agRes.ok) setTeamAgents(agRes.data.agents);
+    if (rRes.ok) setReadiness(rRes.data);
+    if (evRes.ok) setEvals(evRes.data.evals);
+  }, []);
+
   useEffect(() => {
     void onLoad();
-  }, [onLoad]);
+    void loadGrowth();
+  }, [onLoad, loadGrowth]);
 
   const onlineNodes = useMemo(
     () => nodes.filter((n) => n.status === "online" || n.remote_active),
@@ -1197,6 +1311,1231 @@ export function ManageApp({
     </div>
   );
 
+  const handleAddPriority = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!priorityTitle.trim() || !priorityMetric.trim()) return;
+    setSavingPriority(true);
+    const baseline = Number.parseFloat(priorityBaseline);
+    const target = Number.parseFloat(priorityTarget);
+    const res = await upsertGrowthBottleneck({
+      title: priorityTitle.trim(),
+      category: priorityCategory,
+      north_star_metric: priorityMetric.trim(),
+      unit: priorityUnit.trim() || "%",
+      baseline_value: Number.isFinite(baseline) ? baseline : 0,
+      current_value: Number.isFinite(baseline) ? baseline : 0,
+      target_value: Number.isFinite(target) ? target : 100,
+      owner_role: priorityOwner.trim() || "all",
+      cadence: "weekly",
+      auto_iterate: true,
+      status: "active",
+    });
+    setSavingPriority(false);
+    if (res.ok) {
+      setPriorityTitle("");
+      setPriorityMetric("");
+      setShowAddPriority(false);
+      toast.success(`Saved priority "${res.data.bottleneck.title}".`);
+      await loadGrowth();
+    } else {
+      toast.error(res.error || "Could not save priority.");
+    }
+  };
+
+  const handleLaunchSprint = async (bottleneckId: string) => {
+    setLaunchingSprintId(bottleneckId);
+    const res = await launchGrowthSprint({ bottleneck_id: bottleneckId });
+    setLaunchingSprintId(null);
+    if (res.ok) {
+      toast.success(`Launched sprint "${res.data.experiment.title}".`);
+      await Promise.all([loadGrowth(), onLoad()]);
+      if (res.data.swarm_id) {
+        await onSelectSwarm?.(res.data.swarm_id);
+      }
+    } else {
+      toast.error(res.error || "Could not launch sprint.");
+    }
+  };
+
+  const handleRecordOutcome = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editingExp) return;
+    const metricVal = Number.parseFloat(outcomeMetric);
+    if (!Number.isFinite(metricVal)) {
+      toast.error("Enter a numeric measured result.");
+      return;
+    }
+    setSavingOutcome(true);
+    const res = await recordExperimentOutcome(editingExp.id, {
+      metric_after: metricVal,
+      verdict: outcomeVerdict,
+      promote_to_playbook: outcomePromote,
+    });
+    setSavingOutcome(false);
+    if (res.ok) {
+      setEditingExp(null);
+      setOutcomeMetric("");
+      toast.success(
+        outcomeVerdict === "winner" && outcomePromote
+          ? "Recorded winning outcome and promoted to team playbooks."
+          : "Recorded experiment outcome."
+      );
+      await loadGrowth();
+    } else {
+      toast.error(res.error || "Could not record outcome.");
+    }
+  };
+
+  const handleSynthesizeAll = async () => {
+    setSynthesizingAll(true);
+    const res = await synthesizeAllContexts();
+    setSynthesizingAll(false);
+    if (res.ok) {
+      toast.success(`Refreshed ${res.data.synthesized_count} team member contexts.`);
+      await loadGrowth();
+    } else {
+      toast.error(res.error || "Could not refresh team contexts.");
+    }
+  };
+
+  const renderGrowthPulse = () => {
+    const bottlenecks = growthData?.bottlenecks ?? [];
+    const experiments = growthData?.experiments ?? [];
+    const pulse = growthData?.pulse;
+    const breakthroughs = growthData?.breakthroughs ?? [];
+
+    return (
+      <div className="flex min-w-0 flex-col gap-5">
+        {/* Institutional Pulse KPIs & Cross-Employee Coordination */}
+        <div className="flex min-w-0 flex-col gap-4 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <h2 className="text-ui font-medium text-ink">Institutional Pulse</h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="xs"
+                loading={growthLoading}
+                onClick={() => void loadGrowth()}
+              >
+                Refresh metrics
+              </Button>
+              <Button
+                variant="default"
+                size="xs"
+                loading={synthesizingAll}
+                onClick={() => void handleSynthesizeAll()}
+              >
+                <RefreshCw className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                Refresh team contexts
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="rounded-md bg-board p-3">
+              <div className="text-xs text-ink-2">Active priorities</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">
+                <SlidingNumber value={pulse?.active_bottlenecks ?? bottlenecks.length} />
+              </div>
+            </div>
+            <div className="rounded-md bg-board p-3">
+              <div className="text-xs text-ink-2">Running loops</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">
+                <SlidingNumber value={pulse?.running_experiments ?? 0} />
+              </div>
+            </div>
+            <div className="rounded-md bg-board p-3">
+              <div className="text-xs text-ink-2">Winning experiments</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">
+                <SlidingNumber value={pulse?.winning_experiments ?? 0} />
+              </div>
+            </div>
+            <div className="rounded-md bg-board p-3">
+              <div className="text-xs text-ink-2">Avg winning lift</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">
+                +{Number(pulse?.avg_winning_lift_pct ?? 0).toFixed(1)}%
+              </div>
+            </div>
+            <div className="rounded-md bg-board p-3">
+              <div className="text-xs text-ink-2">Shared playbooks</div>
+              <div className="mt-1 flex items-baseline gap-2 font-mono text-xl font-semibold text-ink tabular-nums">
+                <SlidingNumber value={pulse?.shared_breakthroughs ?? breakthroughs.length} />
+                <span className="text-xs font-normal text-ink-2">
+                  +{Number(pulse?.floor_rising_pct ?? 0).toFixed(0)}% adoption
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ink-2">
+                  Cross-employee duplicated work overlaps
+                </span>
+                <Count n={pulse?.coordination_overlaps.length ?? 0} />
+              </div>
+              {!pulse || pulse.coordination_overlaps.length === 0 ? (
+                <p className="rounded-md bg-board px-3 py-4 text-xs text-ink-2">
+                  No overlapping workstreams detected across employee workspaces.
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-2">
+                  {pulse.coordination_overlaps.map((ov, idx) => (
+                    <li
+                      key={`${ov.topic}-${idx}`}
+                      className="flex flex-col gap-1.5 rounded-md border border-hairline bg-board p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-ink">
+                          {scrubUserText(ov.topic)}
+                        </span>
+                        <Tag k="ops">{ov.similarity_pct}% overlap</Tag>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Users className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                        {ov.people.map((personName) => (
+                          <span
+                            key={personName}
+                            className="rounded-chip bg-surface px-2 py-0.5 text-xs text-ink-2"
+                          >
+                            {personName}
+                          </span>
+                        ))}
+                      </div>
+                      <p className="text-xs text-ink-2">{scrubUserText(ov.suggestion)}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ink-2">Team playbook library</span>
+                <Count n={breakthroughs.length} />
+              </div>
+              {breakthroughs.length === 0 ? (
+                <p className="rounded-md bg-board px-3 py-4 text-xs text-ink-2">
+                  No team playbooks shared yet. Employees can share wins from chat, or promote winning experiments below.
+                </p>
+              ) : (
+                <ul className="flex max-h-64 flex-col gap-2 overflow-y-auto">
+                  {breakthroughs.slice(0, 8).map((bt) => (
+                    <li
+                      key={bt.id}
+                      className="flex items-center justify-between gap-3 rounded-md border border-hairline bg-board px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-ink">
+                          {scrubUserText(bt.title)}
+                        </div>
+                        <div className="truncate text-xs text-ink-2">
+                          {scrubUserText(bt.summary)}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Tag k="mint">{bt.category}</Tag>
+                        <span className="text-xs text-ink-2">
+                          <span className="font-mono tabular-nums">{bt.adoption_count}</span> used
+                        </span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Economic Leverage Priorities */}
+        <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-ui font-medium text-ink">Economic Leverage Priorities</h2>
+              <Count n={bottlenecks.length} />
+            </div>
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={() => setShowAddPriority((v) => !v)}
+            >
+              <Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+              {showAddPriority ? "Close form" : "Add priority"}
+            </Button>
+          </div>
+
+          {showAddPriority && (
+            <form
+              onSubmit={(e) => void handleAddPriority(e)}
+              className="flex flex-col gap-3 rounded-lg border border-hairline bg-board p-3"
+            >
+              <div className="grid min-w-0 gap-2 sm:grid-cols-3">
+                <Input
+                  value={priorityTitle}
+                  onChange={(e) => setPriorityTitle(e.target.value)}
+                  aria-label="Priority title"
+                  placeholder="Priority title (e.g. Trial-to-paid activation)"
+                  className="text-sm sm:col-span-2"
+                />
+                <select
+                  aria-label="Priority category"
+                  value={priorityCategory}
+                  onChange={(e) => setPriorityCategory(e.target.value)}
+                  className="h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <option value="operations">Operations</option>
+                  <option value="acquisition">Acquisition</option>
+                  <option value="conversion">Conversion</option>
+                  <option value="retention">Retention</option>
+                  <option value="delivery">Client Delivery</option>
+                </select>
+              </div>
+              <div className="grid min-w-0 gap-2 sm:grid-cols-5">
+                <Input
+                  value={priorityMetric}
+                  onChange={(e) => setPriorityMetric(e.target.value)}
+                  aria-label="North star metric"
+                  placeholder="Metric (e.g. Activated teams)"
+                  className="text-sm sm:col-span-2"
+                />
+                <Input
+                  value={priorityUnit}
+                  onChange={(e) => setPriorityUnit(e.target.value)}
+                  aria-label="Metric unit"
+                  placeholder="Unit (e.g. %)"
+                  className="text-sm"
+                />
+                <Input
+                  type="number"
+                  step="any"
+                  value={priorityBaseline}
+                  onChange={(e) => setPriorityBaseline(e.target.value)}
+                  aria-label="Baseline value"
+                  placeholder="Baseline"
+                  className="font-mono text-sm"
+                />
+                <Input
+                  type="number"
+                  step="any"
+                  value={priorityTarget}
+                  onChange={(e) => setPriorityTarget(e.target.value)}
+                  aria-label="Target value"
+                  placeholder="Target"
+                  className="font-mono text-sm"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Input
+                  value={priorityOwner}
+                  onChange={(e) => setPriorityOwner(e.target.value)}
+                  aria-label="Owner team or role"
+                  placeholder="Owner role (e.g. growth, ops, all)"
+                  className="text-sm sm:max-w-xs"
+                />
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    onClick={() => setShowAddPriority(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="xs"
+                    loading={savingPriority}
+                    disabled={!priorityTitle.trim() || !priorityMetric.trim()}
+                  >
+                    Save priority
+                  </Button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {bottlenecks.length === 0 ? (
+            <p className="rounded-md bg-board px-3 py-6 text-center text-xs text-ink-2">
+              No economic leverage priorities defined yet. Add one above to anchor rapid sprints.
+            </p>
+          ) : (
+            <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {bottlenecks.map((bn) => {
+                const span = bn.target_value - bn.baseline_value;
+                const progressPct =
+                  Math.abs(span) > 1e-9
+                    ? Math.max(
+                        0,
+                        Math.min(100, Math.round(((bn.current_value - bn.baseline_value) / span) * 100))
+                      )
+                    : bn.current_value >= bn.target_value
+                      ? 100
+                      : 0;
+                return (
+                  <div
+                    key={bn.id}
+                    className="flex min-w-0 flex-col justify-between gap-3 rounded-lg border border-hairline bg-board p-3.5"
+                  >
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="break-words text-sm font-medium text-ink [overflow-wrap:anywhere]">
+                            {scrubUserText(bn.title)}
+                          </div>
+                          <div className="mt-0.5 text-xs text-ink-2">
+                            {scrubUserText(bn.north_star_metric)}
+                          </div>
+                        </div>
+                        <ProgressCircle value={progressPct} radius={20} strokeWidth={4} variant="success">
+                          <span className="font-mono text-xs font-medium text-ink tabular-nums">
+                            {progressPct}%
+                          </span>
+                        </ProgressCircle>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Tag k="plan">{bn.category}</Tag>
+                        <PhasePill
+                          phase={bn.status}
+                          tone={bn.status === "active" ? "active" : "info"}
+                        />
+                        <span className="rounded-chip bg-surface px-2 py-0.5 text-xs text-ink-2">
+                          {bn.owner_role}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-2.5">
+                      <span className="font-mono text-xs text-ink-2 tabular-nums">
+                        {bn.current_value} / {bn.target_value} {bn.unit}
+                      </span>
+                      <Button
+                        size="xs"
+                        loading={launchingSprintId === bn.id}
+                        onClick={() => void handleLaunchSprint(bn.id)}
+                      >
+                        <Rocket className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                        Launch Sprint
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Rapid Experiment Loops */}
+        <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-ui font-medium text-ink">Rapid Experiment Loops</h2>
+              <Count n={experiments.length} />
+            </div>
+            <span className="text-xs text-ink-2">
+              Measure each sprint and promote winners directly into team playbooks
+            </span>
+          </div>
+
+          {editingExp && (
+            <form
+              onSubmit={(e) => void handleRecordOutcome(e)}
+              className="flex flex-col gap-2.5 rounded-lg border border-hairline bg-board p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-ink">
+                  Record outcome for: {scrubUserText(editingExp.title)}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="Close outcome editor"
+                  onClick={() => setEditingExp(null)}
+                >
+                  <X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                </Button>
+              </div>
+              <div className="grid min-w-0 gap-2 sm:grid-cols-3">
+                <Input
+                  type="number"
+                  step="any"
+                  value={outcomeMetric}
+                  onChange={(e) => setOutcomeMetric(e.target.value)}
+                  aria-label="Measured metric after experiment"
+                  placeholder={`Measured ${editingExp.metric_name || "value"} (baseline ${editingExp.metric_before})`}
+                  className="font-mono text-sm"
+                />
+                <select
+                  aria-label="Experiment verdict"
+                  value={outcomeVerdict}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === "winner" || v === "reverted" || v === "running") {
+                      setOutcomeVerdict(v);
+                    }
+                  }}
+                  className="h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <option value="winner">Winner</option>
+                  <option value="reverted">Reverted</option>
+                  <option value="running">Still running</option>
+                </select>
+                <label className="flex items-center gap-2 rounded-md border border-hairline bg-surface px-3 text-xs text-ink">
+                  <input
+                    type="checkbox"
+                    checked={outcomePromote}
+                    onChange={(e) => setOutcomePromote(e.target.checked)}
+                    className="size-4 accent-blue"
+                  />
+                  <span>Promote to team playbook</span>
+                </label>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="ghost" size="xs" onClick={() => setEditingExp(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" size="xs" loading={savingOutcome}>
+                  Save outcome
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {experiments.length === 0 ? (
+            <p className="rounded-md bg-board px-3 py-6 text-center text-xs text-ink-2">
+              No experiment loops launched yet. Click &ldquo;Launch Sprint&rdquo; on any priority above to start one.
+            </p>
+          ) : (
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Rapid experiment loops table"
+              className="max-h-96 w-full min-w-0 overflow-auto"
+            >
+              <Table>
+                <TableHeader className="sticky top-0 z-10 bg-surface">
+                  <TableRow>
+                    <TableHead className="text-xs text-ink-2">Experiment</TableHead>
+                    <TableHead className="text-xs text-ink-2">Channel</TableHead>
+                    <TableHead className="text-xs text-ink-2">Metric</TableHead>
+                    <TableHead className="text-xs text-ink-2">Lift</TableHead>
+                    <TableHead className="text-xs text-ink-2">Verdict</TableHead>
+                    <TableHead className="text-right text-xs text-ink-2">Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {experiments.map((exp) => {
+                    const bn = bottlenecks.find((b) => b.id === exp.bottleneck_id);
+                    const verdictTone =
+                      exp.verdict === "winner"
+                        ? "active"
+                        : exp.verdict === "reverted"
+                          ? "warn"
+                          : exp.verdict === "running"
+                            ? "info"
+                            : "inactive";
+                    return (
+                      <TableRow key={exp.id}>
+                        <TableCell>
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-ink">
+                              {scrubUserText(exp.title)}
+                            </div>
+                            <div className="text-xs text-ink-2">
+                              {bn ? scrubUserText(bn.title) : scrubUserText(exp.hypothesis)}
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Tag k="neutral">{exp.channel}</Tag>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-ink tabular-nums">
+                          {exp.metric_before}
+                          {typeof exp.metric_after === "number" ? ` → ${exp.metric_after}` : ""}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-ink tabular-nums">
+                          {typeof exp.lift_pct === "number"
+                            ? `${exp.lift_pct >= 0 ? "+" : ""}${exp.lift_pct.toFixed(1)}%`
+                            : "—"}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <PhasePill phase={exp.verdict} tone={verdictTone} />
+                            {exp.promoted_breakthrough_id && (
+                              <Tag k="mint">Team playbook</Tag>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            onClick={() => {
+                              setEditingExp(exp);
+                              setOutcomeMetric(
+                                typeof exp.metric_after === "number"
+                                  ? String(exp.metric_after)
+                                  : String(exp.metric_before)
+                              );
+                              setOutcomeVerdict(
+                                exp.verdict === "reverted" || exp.verdict === "running"
+                                  ? exp.verdict
+                                  : "winner"
+                              );
+                              setOutcomePromote(true);
+                            }}
+                          >
+                            Record outcome
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </div>
+
+        {/* AI Economics & Data Sovereignty Routing */}
+        <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <DollarSign className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <h2 className="text-ui font-medium text-ink">AI Economics &amp; Routing</h2>
+            </div>
+            <PhasePill
+              phase={
+                sovereigntyMode === "local_only"
+                  ? "Local Only"
+                  : sovereigntyMode === "zero_retention"
+                    ? "Zero Data Retention"
+                    : "Standard"
+              }
+              tone="info"
+            />
+          </div>
+
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-md bg-board p-3">
+              <div className="text-xs text-ink-2">Cost / accepted deliverable</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">
+                ${Number(economics?.cost_per_accepted_usd ?? 0).toFixed(3)}
+              </div>
+            </div>
+            <div className="rounded-md bg-board p-3">
+              <div className="text-xs text-ink-2">Accepted deliverables</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">
+                <SlidingNumber value={economics?.accepted_deliverables ?? 0} />
+              </div>
+            </div>
+            <div className="rounded-md bg-board p-3">
+              <div className="text-xs text-ink-2">Rework ratio</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">
+                {Math.round((economics?.rework_ratio ?? 0) * 100)}%
+              </div>
+            </div>
+            <div className="rounded-md bg-board p-3">
+              <div className="text-xs text-ink-2">Cache hit rate</div>
+              <div className="mt-1 font-mono text-xl font-semibold text-ink tabular-nums">
+                {Math.round((economics?.cache_hit_rate ?? 0) * 100)}%
+              </div>
+            </div>
+          </div>
+
+          {economics?.by_tier && economics.by_tier.length > 0 && (
+            <div className="grid min-w-0 gap-2 sm:grid-cols-3">
+              {economics.by_tier.map((t) => (
+                <div
+                  key={t.tier}
+                  className="flex items-center justify-between gap-2 rounded-md border border-hairline bg-board px-3 py-2 text-xs"
+                >
+                  <span className="font-medium capitalize text-ink">{t.tier} tier</span>
+                  <span className="text-ink-2">
+                    <span className="font-mono tabular-nums">{t.runs}</span> runs{" "}
+                    <span className="font-mono tabular-nums">${Number(t.cost_usd ?? 0).toFixed(2)}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingPolicy(true);
+              const budget = Number.parseFloat(dailyBudget);
+              const res = await updateRoutingPolicy({
+                sovereignty_mode: sovereigntyMode,
+                daily_budget_usd: Number.isFinite(budget) && budget > 0 ? budget : 25,
+              });
+              setSavingPolicy(false);
+              if (res.ok) {
+                toast.success("Updated workspace routing & data sovereignty policy.");
+                await loadGrowth();
+              } else {
+                toast.error(res.error || "Could not update routing policy.");
+              }
+            }}
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Workspace data sovereignty"
+                value={sovereigntyMode}
+                onChange={(e) => setSovereigntyMode(e.target.value)}
+                className="h-9 rounded-md border border-hairline bg-board px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <option value="standard">Standard cloud routing</option>
+                <option value="zero_retention">Zero Data Retention</option>
+                <option value="local_only">Local Only</option>
+              </select>
+              <Input
+                type="number"
+                step="1"
+                min="1"
+                value={dailyBudget}
+                onChange={(e) => setDailyBudget(e.target.value)}
+                aria-label="Daily budget cap USD"
+                className="w-28 font-mono text-sm"
+              />
+              <span className="text-xs text-ink-2">USD daily cap</span>
+            </div>
+            <Button type="submit" size="xs" loading={savingPolicy}>
+              Save routing policy
+            </Button>
+          </form>
+        </div>
+
+        {/* Event Triggers & Team Assistants Governance */}
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bell className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                <h2 className="text-ui font-medium text-ink">Automatic Event Triggers</h2>
+              </div>
+              <Count n={signalRules.length} />
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!signalName.trim() || !signalPrompt.trim()) return;
+                setSavingSignal(true);
+                const res = await createSignalRule({
+                  name: signalName.trim(),
+                  event_kind: signalEventKind,
+                  action_prompt: signalPrompt.trim(),
+                  enabled: true,
+                });
+                setSavingSignal(false);
+                if (res.ok) {
+                  setSignalRules((prev) => [res.data.rule, ...prev]);
+                  setSignalName("");
+                  setSignalPrompt("");
+                  toast.success("Added event trigger.");
+                } else {
+                  toast.error(res.error || "Could not create trigger.");
+                }
+              }}
+              className="flex flex-col gap-2 rounded-md bg-board p-3"
+            >
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Input
+                  value={signalName}
+                  onChange={(e) => setSignalName(e.target.value)}
+                  aria-label="Trigger name"
+                  placeholder="Rule name (e.g. Check new invoices)"
+                  className="text-sm"
+                />
+                <select
+                  aria-label="Business event kind"
+                  value={signalEventKind}
+                  onChange={(e) => setSignalEventKind(e.target.value)}
+                  className="h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <option value="invoice_received">Invoice received</option>
+                  <option value="support_spike">Support spike</option>
+                  <option value="renewal_window">Renewal window</option>
+                  <option value="sla_breach">SLA breach</option>
+                  <option value="file_dropped">File dropped</option>
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  value={signalPrompt}
+                  onChange={(e) => setSignalPrompt(e.target.value)}
+                  aria-label="Trigger action instructions"
+                  placeholder="Action to run automatically when triggered"
+                  className="min-w-0 flex-1 text-sm"
+                />
+                <Button
+                  type="submit"
+                  size="xs"
+                  loading={savingSignal}
+                  disabled={!signalName.trim() || !signalPrompt.trim()}
+                >
+                  Add
+                </Button>
+              </div>
+            </form>
+
+            {signalRules.length === 0 ? (
+              <p className="rounded-md bg-board px-3 py-4 text-xs text-ink-2">
+                No event triggers configured yet.
+              </p>
+            ) : (
+              <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+                {signalRules.map((rule) => (
+                  <li
+                    key={rule.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-hairline bg-board px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium text-ink">{scrubUserText(rule.name)}</div>
+                      <div className="truncate text-ink-2">{scrubUserText(rule.action_prompt)}</div>
+                    </div>
+                    <Tag k="ops">{rule.event_kind}</Tag>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Bot className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                <h2 className="text-ui font-medium text-ink">Team Assistants Governance</h2>
+              </div>
+              <Count n={teamAgents.length} />
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newAgentName.trim()) return;
+                setSavingAgent(true);
+                const donts = newAgentDonts
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+                const res = await createTeamAgent({
+                  name: newAgentName.trim(),
+                  archetype: newAgentArchetype,
+                  sharing_tier: newAgentTier,
+                  donts_policy: donts,
+                });
+                setSavingAgent(false);
+                if (res.ok) {
+                  setTeamAgents((prev) => [res.data.agent, ...prev]);
+                  setNewAgentName("");
+                  setNewAgentDonts("");
+                  toast.success("Registered team assistant.");
+                } else {
+                  toast.error(res.error || "Could not register team assistant.");
+                }
+              }}
+              className="flex flex-col gap-2 rounded-md bg-board p-3"
+            >
+              <div className="grid gap-2 sm:grid-cols-3">
+                <Input
+                  value={newAgentName}
+                  onChange={(e) => setNewAgentName(e.target.value)}
+                  aria-label="Team assistant name"
+                  placeholder="Assistant name"
+                  className="text-sm"
+                />
+                <select
+                  aria-label="Assistant archetype"
+                  value={newAgentArchetype}
+                  onChange={(e) => setNewAgentArchetype(e.target.value)}
+                  className="h-9 rounded-md border border-hairline bg-surface px-2 text-sm text-ink"
+                >
+                  <option value="expert">Subject expert</option>
+                  <option value="common_work">Common work</option>
+                  <option value="bridge">Cross-team bridge</option>
+                  <option value="coordinator">Coordinator</option>
+                </select>
+                <select
+                  aria-label="Sharing tier"
+                  value={newAgentTier}
+                  onChange={(e) => setNewAgentTier(e.target.value)}
+                  className="h-9 rounded-md border border-hairline bg-surface px-2 text-sm text-ink"
+                >
+                  <option value="private">Private</option>
+                  <option value="shared_knowledge">Shared knowledge</option>
+                  <option value="shared_agent">Shared assistant</option>
+                </select>
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  value={newAgentDonts}
+                  onChange={(e) => setNewAgentDonts(e.target.value)}
+                  aria-label="Hard boundary rules"
+                  placeholder="Hard boundaries (comma-separated, e.g. Never send external contracts)"
+                  className="min-w-0 flex-1 text-sm"
+                />
+                <Button type="submit" size="xs" loading={savingAgent} disabled={!newAgentName.trim()}>
+                  Create
+                </Button>
+              </div>
+            </form>
+
+            {teamAgents.length === 0 ? (
+              <p className="rounded-md bg-board px-3 py-4 text-xs text-ink-2">
+                No team assistants registered yet.
+              </p>
+            ) : (
+              <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+                {teamAgents.map((ag) => (
+                  <li
+                    key={ag.id}
+                    className="flex flex-col gap-1.5 rounded-md border border-hairline bg-board p-2.5 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-ink">{scrubUserText(ag.name)}</span>
+                      <div className="flex items-center gap-1.5">
+                        <Tag k="neutral">{ag.archetype}</Tag>
+                        <select
+                          aria-label={`Sharing tier for ${ag.name}`}
+                          value={ag.sharing_tier}
+                          onChange={async (e) => {
+                            const tier = e.target.value;
+                            const r = await updateTeamAgentPolicy(ag.id, { sharing_tier: tier });
+                            if (r.ok) {
+                              setTeamAgents((prev) => prev.map((x) => (x.id === ag.id ? r.data.agent : x)));
+                              toast.success("Updated assistant sharing tier.");
+                            }
+                          }}
+                          className="rounded border border-hairline bg-surface px-1.5 py-0.5 text-xs text-ink"
+                        >
+                          <option value="private">Private</option>
+                          <option value="shared_knowledge">Shared knowledge</option>
+                          <option value="shared_agent">Shared assistant</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="text-ink-2">
+                      Owner: <span className="font-medium text-ink">{ag.human_owner_name || ag.human_owner_id}</span>
+                    </div>
+                    {ag.donts_policy.length > 0 && (
+                      <div className="text-ink-2">
+                        Boundaries: {ag.donts_policy.map(scrubUserText).join("; ")}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderReadinessEvals = () => {
+    const dims = readiness?.dimensions ?? [];
+    const champions = readiness?.champions ?? [];
+    const overallScore = Math.round(readiness?.overall_score ?? 0);
+
+    return (
+      <div className="flex min-w-0 flex-col gap-5">
+        {/* 6-Dimension Readiness Scorecard & Champions */}
+        <div className="grid min-w-0 gap-4 lg:grid-cols-3">
+          <div className="flex min-w-0 flex-col gap-4 rounded-lg border border-hairline bg-surface p-4 shadow-card lg:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Gauge className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                <h2 className="text-ui font-medium text-ink">6-Dimension Workspace Readiness</h2>
+              </div>
+              <ProgressCircle value={overallScore} radius={22} strokeWidth={5} variant="success">
+                <span className="font-mono text-xs font-medium text-ink tabular-nums">
+                  {overallScore}%
+                </span>
+              </ProgressCircle>
+            </div>
+
+            {dims.length === 0 ? (
+              <p className="rounded-md bg-board px-3 py-6 text-center text-xs text-ink-2">
+                Readiness scorecard will populate as context, verification checks, and playbooks grow.
+              </p>
+            ) : (
+              <BarList
+                data={dims.map((d) => ({
+                  name: d.label,
+                  value: Math.round(d.score),
+                }))}
+                valueFormatter={(v) => `${v}%`}
+              />
+            )}
+          </div>
+
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Award className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                <h2 className="text-ui font-medium text-ink">Team Champions</h2>
+              </div>
+              <Count n={champions.length} />
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!champName.trim()) return;
+                setSavingChamp(true);
+                const res = await saveChampion({
+                  name: champName.trim(),
+                  role: champRole.trim() || undefined,
+                  focus_area: champFocus.trim() || undefined,
+                });
+                setSavingChamp(false);
+                if (res.ok) {
+                  setChampName("");
+                  setChampRole("");
+                  setChampFocus("");
+                  toast.success("Added team champion.");
+                  await loadGrowth();
+                } else {
+                  toast.error(res.error || "Could not save champion.");
+                }
+              }}
+              className="flex flex-col gap-2 rounded-md bg-board p-3"
+            >
+              <Input
+                value={champName}
+                onChange={(e) => setChampName(e.target.value)}
+                aria-label="Champion name"
+                placeholder="Champion name"
+                className="text-sm"
+              />
+              <div className="flex gap-2">
+                <Input
+                  value={champRole}
+                  onChange={(e) => setChampRole(e.target.value)}
+                  aria-label="Champion team or role"
+                  placeholder="Team (e.g. Ops)"
+                  className="min-w-0 flex-1 text-sm"
+                />
+                <Input
+                  value={champFocus}
+                  onChange={(e) => setChampFocus(e.target.value)}
+                  aria-label="Champion focus area"
+                  placeholder="Focus area"
+                  className="min-w-0 flex-1 text-sm"
+                />
+              </div>
+              <Button type="submit" size="xs" loading={savingChamp} disabled={!champName.trim()}>
+                <Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                Add champion
+              </Button>
+            </form>
+
+            {champions.length === 0 ? (
+              <p className="rounded-md bg-board px-3 py-4 text-xs text-ink-2">
+                No team champions named yet.
+              </p>
+            ) : (
+              <ul className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
+                {champions.map((c) => (
+                  <li
+                    key={c.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-hairline bg-board px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-ink">{scrubUserText(c.name)}</div>
+                      {c.focus_area && (
+                        <div className="truncate text-ink-2">{scrubUserText(c.focus_area)}</div>
+                      )}
+                    </div>
+                    {c.role && <Tag k="mint">{c.role}</Tag>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+
+        {/* Private Blind Benchmarks */}
+        <div className="flex min-w-0 flex-col gap-4 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Eye className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <h2 className="text-ui font-medium text-ink">Private Blind Benchmarks</h2>
+              <Count n={evals.length} />
+            </div>
+            <span className="text-xs text-ink-2">
+              Compare anonymized candidate outputs (Candidate A vs B) before revealing model winners
+            </span>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!evalTitle.trim() || !evalPrompt.trim()) return;
+              setSavingEval(true);
+              const res = await createManagementEval({
+                title: evalTitle.trim(),
+                task_prompt: evalPrompt.trim(),
+              });
+              setSavingEval(false);
+              if (res.ok) {
+                setEvals((prev) => [res.data.eval, ...prev]);
+                setEvalTitle("");
+                setEvalPrompt("");
+                toast.success("Created blind benchmark.");
+              } else {
+                toast.error(res.error || "Could not create benchmark.");
+              }
+            }}
+            className="grid min-w-0 gap-2 rounded-md bg-board p-3 sm:grid-cols-4"
+          >
+            <Input
+              value={evalTitle}
+              onChange={(e) => setEvalTitle(e.target.value)}
+              aria-label="Benchmark title"
+              placeholder="Benchmark name (e.g. Client brief clarity)"
+              className="text-sm"
+            />
+            <Input
+              value={evalPrompt}
+              onChange={(e) => setEvalPrompt(e.target.value)}
+              aria-label="Benchmark task prompt"
+              placeholder="Real workspace task to compare across candidates"
+              className="text-sm sm:col-span-2"
+            />
+            <Button
+              type="submit"
+              size="sm"
+              loading={savingEval}
+              disabled={!evalTitle.trim() || !evalPrompt.trim()}
+            >
+              <Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+              New benchmark
+            </Button>
+          </form>
+
+          {evals.length === 0 ? (
+            <p className="rounded-md bg-board px-3 py-6 text-center text-xs text-ink-2">
+              No private blind benchmarks created yet.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              {evals.map((ev) => (
+                <div
+                  key={ev.id}
+                  className="flex flex-col gap-3 rounded-lg border border-hairline bg-board p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium text-ink">
+                          {scrubUserText(ev.title)}
+                        </span>
+                        <PhasePill
+                          phase={ev.status}
+                          tone={ev.status === "revealed" ? "active" : "info"}
+                        />
+                        {ev.revealed_winner_model && (
+                          <Tag k="mint">Winner: {ev.revealed_winner_model}</Tag>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-xs text-ink-2">{scrubUserText(ev.task_prompt)}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {ev.status !== "revealed" && (
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          onClick={async () => {
+                            const r = await runManagementEval(ev.id);
+                            if (r.ok) {
+                              setEvals((prev) => prev.map((x) => (x.id === ev.id ? r.data.eval : x)));
+                              toast.success("Ran blind comparison.");
+                            } else {
+                              toast.error(r.error || "Could not run benchmark.");
+                            }
+                          }}
+                        >
+                          <Play className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                          Run comparison
+                        </Button>
+                      )}
+                      {ev.candidates.length > 0 && ev.status !== "revealed" && (
+                        <Button
+                          size="xs"
+                          onClick={async () => {
+                            const r = await revealManagementEval(ev.id);
+                            if (r.ok) {
+                              setEvals((prev) => prev.map((x) => (x.id === ev.id ? r.data.eval : x)));
+                              toast.success("Revealed benchmark winner.");
+                            }
+                          }}
+                        >
+                          Reveal winner
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {ev.candidates.length > 0 && (
+                    <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                      {ev.candidates.map((cand) => (
+                        <div
+                          key={cand.label}
+                          className="flex flex-col gap-1.5 rounded-md border border-hairline bg-surface p-3 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-medium text-ink">
+                              {cand.label}
+                              {cand.revealed_model ? ` (${cand.revealed_model})` : ""}
+                            </span>
+                            {typeof cand.score === "number" && (
+                              <span className="text-ink-2">
+                                Score <span className="font-mono tabular-nums">{cand.score}</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="whitespace-pre-wrap text-ink-2">
+                            {scrubUserText(cand.output_preview)}
+                          </p>
+                          {ev.status !== "revealed" && (
+                            <div className="pt-1">
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={async () => {
+                                  const r = await revealManagementEval(ev.id, cand.label);
+                                  if (r.ok) {
+                                    setEvals((prev) =>
+                                      prev.map((x) => (x.id === ev.id ? r.data.eval : x))
+                                    );
+                                    toast.success(`Picked ${cand.label} and revealed model.`);
+                                  }
+                                }}
+                              >
+                                Pick {cand.label} &amp; reveal
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <section
       id="manage-app-view"
@@ -1209,6 +2548,8 @@ export function ManageApp({
         {section === "delegations" && renderDelegations()}
         {section === "tickets" && renderTickets()}
         {section === "fleet" && renderFleet()}
+        {section === "growth" && renderGrowthPulse()}
+        {section === "readiness" && renderReadinessEvals()}
         {section === "governance" && renderGovernance()}
       </div>
     </section>

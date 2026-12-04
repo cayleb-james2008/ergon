@@ -1422,12 +1422,12 @@ pub(super) fn try_route_company_work(
         ("GET", "/api/library/methods") => {
             respond_json(stream, 200, &library::default_method_pack_json())
         }
-        // Sensei Day-1 Guide & Company Dojo (/api/sensei/*)
-        ("GET", "/api/sensei/recommendations") => {
+        // Shared Playbooks & Context-Aware Recommendations (/api/playbooks/*)
+        ("GET", "/api/playbooks/recommendations") => {
             let limit = query_param(&req.query, "limit")
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(6);
-            let recommendations = crate::sensei::recommend_for_person_dir(
+            let recommendations = crate::playbooks::recommend_for_person_dir(
                 &root_cfg.data_dir,
                 &runtime.cfg.data_dir,
                 person,
@@ -1436,7 +1436,7 @@ pub(super) fn try_route_company_work(
             .into_iter()
             .map(|r| r.to_json())
             .collect::<Vec<_>>();
-            let breakthroughs = crate::sensei::load_breakthroughs(&root_cfg.data_dir)
+            let breakthroughs = crate::playbooks::load_breakthroughs(&root_cfg.data_dir)
                 .into_iter()
                 .map(|b| b.to_json())
                 .collect::<Vec<_>>();
@@ -1450,7 +1450,7 @@ pub(super) fn try_route_company_work(
                 }),
             )
         }
-        ("POST", "/api/sensei/breakthroughs") => {
+        ("POST", "/api/playbooks/breakthroughs") => {
             let parsed: Value = match serde_json::from_slice(&req.body) {
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
@@ -1469,7 +1469,7 @@ pub(super) fn try_route_company_work(
                 .as_array()
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                 .unwrap_or_default();
-            match crate::sensei::share_breakthrough(
+            match crate::playbooks::share_breakthrough(
                 &root_cfg.data_dir,
                 title,
                 summary,
@@ -1487,7 +1487,7 @@ pub(super) fn try_route_company_work(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
-        ("POST", "/api/sensei/adopt") => {
+        ("POST", "/api/playbooks/adopt") => {
             let parsed: Value = match serde_json::from_slice(&req.body) {
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
@@ -1496,7 +1496,7 @@ pub(super) fn try_route_company_work(
                 .as_str()
                 .or_else(|| parsed["id"].as_str())
                 .unwrap_or("");
-            match crate::sensei::record_adoption(&root_cfg.data_dir, id, &person.id) {
+            match crate::playbooks::record_adoption(&root_cfg.data_dir, id, &person.id) {
                 Ok(item) => {
                     respond_json(stream, 200, &json!({ "ok": true, "breakthrough": item.to_json() }))
                 }
@@ -1518,6 +1518,125 @@ pub(super) fn try_route_company_work(
                 Err(e) => respond_err(stream, 500, &e),
             }
         }
+        ("GET", "/api/context/files") => {
+            let payload = crate::context_synthesis::context_files_payload(&runtime.cfg.data_dir);
+            respond_json(stream, 200, &payload)
+        }
+        ("POST", "/api/context/pin") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let section = parsed["section"].as_str().unwrap_or("brief");
+            let note = parsed["note"].as_str().unwrap_or("");
+            match crate::context_synthesis::pin_context_note(&runtime.cfg.data_dir, section, note) {
+                Ok(ov) => match crate::context_synthesis::synthesize_person_context(
+                    &root_cfg.data_dir,
+                    &runtime.cfg.data_dir,
+                    person,
+                ) {
+                    Ok(d) => respond_json(
+                        stream,
+                        200,
+                        &json!({
+                            "ok": true,
+                            "digest": d.to_json(),
+                            "pinned": ov.pinned.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
+                        }),
+                    ),
+                    Err(e) => respond_err(stream, 500, &e),
+                },
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", "/api/context/forget") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let item = parsed["item"].as_str().unwrap_or("");
+            match crate::context_synthesis::forget_context_item(&runtime.cfg.data_dir, item) {
+                Ok(ov) => match crate::context_synthesis::synthesize_person_context(
+                    &root_cfg.data_dir,
+                    &runtime.cfg.data_dir,
+                    person,
+                ) {
+                    Ok(d) => respond_json(
+                        stream,
+                        200,
+                        &json!({
+                            "ok": true,
+                            "digest": d.to_json(),
+                            "forgotten": ov.forgotten,
+                        }),
+                    ),
+                    Err(e) => respond_err(stream, 500, &e),
+                },
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        // Self-Healing Integration & Resilience (/api/self-heal/*)
+        ("GET", "/api/self-heal/status") => {
+            let status = crate::self_heal::self_heal_status_json(&runtime.cfg.data_dir);
+            respond_json(stream, 200, &status)
+        }
+        ("POST", "/api/self-heal/recover") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let integration = parsed["integration"].as_str().unwrap_or("").trim();
+            let raw_err = parsed["error"].as_str().unwrap_or("").trim();
+            if integration.is_empty() || raw_err.is_empty() {
+                return Some(respond_err(
+                    stream,
+                    400,
+                    "integration and error fields are required",
+                ));
+            }
+            let create_ticket = parsed["create_ticket"].as_bool().unwrap_or(false);
+            let explicit_kind = parsed["kind"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let is_mcp = explicit_kind == "mcp"
+                || (explicit_kind.is_empty()
+                    && (raw_err.to_ascii_lowercase().contains("mcp")
+                        || raw_err.to_ascii_lowercase().contains("stdio")
+                        || mcp::list_mcp_servers_json(
+                            &runtime.cfg.data_dir,
+                            &crate::load_workspace_policy(&runtime.cfg.data_dir),
+                        )["servers"]
+                            .as_array()
+                            .map(|arr| {
+                                arr.iter().any(|s| {
+                                    s["id"].as_str() == Some(integration)
+                                        || s["name"].as_str() == Some(integration)
+                                })
+                            })
+                            .unwrap_or(false)));
+            let outcome = if is_mcp {
+                crate::self_heal::attempt_mcp_self_heal(
+                    &root_cfg.data_dir,
+                    &runtime.cfg,
+                    Some(person),
+                    integration,
+                    raw_err,
+                    create_ticket,
+                )
+            } else {
+                crate::self_heal::attempt_connector_self_heal(
+                    &root_cfg.data_dir,
+                    &runtime.cfg,
+                    Some(person),
+                    integration,
+                    raw_err,
+                    create_ticket,
+                )
+            };
+            respond_json(stream, 200, &outcome.to_json())
+        }
         // Employee Growth Visibility & Experiment Submissions (/api/growth/*)
         ("GET", "/api/growth/overview") => {
             let bottlenecks = crate::growth_engine::load_bottlenecks(&root_cfg.data_dir)
@@ -1528,7 +1647,7 @@ pub(super) fn try_route_company_work(
                 .into_iter()
                 .map(|e| e.to_json())
                 .collect::<Vec<_>>();
-            let breakthroughs = crate::sensei::load_breakthroughs(&root_cfg.data_dir)
+            let breakthroughs = crate::playbooks::load_breakthroughs(&root_cfg.data_dir)
                 .into_iter()
                 .map(|b| b.to_json())
                 .collect::<Vec<_>>();

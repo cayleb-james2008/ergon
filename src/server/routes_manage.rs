@@ -25,7 +25,7 @@ impl crate::remote_tunnel::TunnelIo for ServerTunnelIo<'_> {
     }
 }
 
-fn is_manage_admin(
+pub(super) fn is_manage_admin(
     state: &AppState,
     req: &Request,
     person: &Person,
@@ -732,7 +732,7 @@ pub fn try_route_manage(
                 .collect::<Vec<_>>();
             let pulse =
                 crate::growth_engine::institutional_pulse(&root_cfg.data_dir, &people).to_json();
-            let breakthroughs = crate::sensei::load_breakthroughs(&root_cfg.data_dir)
+            let breakthroughs = crate::playbooks::load_breakthroughs(&root_cfg.data_dir)
                 .into_iter()
                 .map(|b| b.to_json())
                 .collect::<Vec<_>>();
@@ -979,7 +979,7 @@ pub fn try_route_manage(
                 return Some(respond_err(stream, 400, "numeric metric_after is required"));
             };
             let verdict = parsed["verdict"].as_str().unwrap_or("winner");
-            let promote_to_dojo = parsed["promote_to_dojo"].as_bool().unwrap_or(true);
+            let promote_to_playbook = parsed["promote_to_playbook"].as_bool().unwrap_or(true);
             let deliverables: Vec<String> = parsed["deliverables"]
                 .as_array()
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -990,7 +990,7 @@ pub fn try_route_manage(
                 metric_after,
                 verdict,
                 deliverables,
-                promote_to_dojo,
+                promote_to_playbook,
                 &person.id,
                 &person.name,
             ) {

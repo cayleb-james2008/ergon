@@ -2115,13 +2115,13 @@ pub fn execute_tool_full(
                         args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
                         args["verdict"].as_str().unwrap_or("winner"),
                         deliverables,
-                        args["promote_to_dojo"].as_bool().unwrap_or(true),
+                        args["promote_to_playbook"].as_bool().unwrap_or(true),
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
                     json!({ "ok": true, "experiment": exp.to_json() })
                 }
-                "list_sensei" => {
+                "list_playbooks" => {
                     let people = crate::PeopleState::load(cfg);
                     let person = people
                         .people
@@ -2133,7 +2133,7 @@ pub fn execute_tool_full(
                             name: ctx.person_id.clone(),
                             role: "member".to_string(),
                         });
-                    let recs = crate::sensei::recommend_for_person_dir(
+                    let recs = crate::playbooks::recommend_for_person_dir(
                         &ctx.root_data_dir,
                         &cfg.data_dir,
                         &person,
@@ -2150,7 +2150,7 @@ pub fn execute_tool_full(
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                         .unwrap_or_default();
-                    let item = crate::sensei::share_breakthrough(
+                    let item = crate::playbooks::share_breakthrough(
                         &ctx.root_data_dir,
                         args["title"].as_str().ok_or("needs title")?,
                         args["summary"].as_str().ok_or("needs summary")?,

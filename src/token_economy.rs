@@ -319,6 +319,11 @@ pub struct TokenEconomyState {
     pub total_est_tokens_saved: u64,
     pub total_loop_redirects: u64,
     pub total_cache_hits: u64,
+    pub accepted_deliverables: u64,
+    pub rework_count: u64,
+    pub total_cost_micro_usd: u64,
+    pub tier_cost_micro_usd: BTreeMap<String, u64>,
+    pub tier_runs: BTreeMap<String, u64>,
     pub tool_last_used_run: BTreeMap<String, u64>,
     pub micro_skills: Vec<MicroSkill>,
 }
@@ -331,6 +336,11 @@ impl TokenEconomyState {
             "total_est_tokens_saved": self.total_est_tokens_saved,
             "total_loop_redirects": self.total_loop_redirects,
             "total_cache_hits": self.total_cache_hits,
+            "accepted_deliverables": self.accepted_deliverables,
+            "rework_count": self.rework_count,
+            "total_cost_micro_usd": self.total_cost_micro_usd,
+            "tier_cost_micro_usd": self.tier_cost_micro_usd,
+            "tier_runs": self.tier_runs,
             "tool_last_used_run": self.tool_last_used_run,
             "micro_skills": self.micro_skills.iter().map(MicroSkill::to_json).collect::<Vec<_>>(),
         })
@@ -345,6 +355,22 @@ impl TokenEconomyState {
                 }
             }
         }
+        let mut tier_cost_micro_usd = BTreeMap::new();
+        if let Some(obj) = v["tier_cost_micro_usd"].as_object() {
+            for (k, val) in obj {
+                if let Some(n) = val.as_u64() {
+                    tier_cost_micro_usd.insert(k.clone(), n);
+                }
+            }
+        }
+        let mut tier_runs = BTreeMap::new();
+        if let Some(obj) = v["tier_runs"].as_object() {
+            for (k, val) in obj {
+                if let Some(n) = val.as_u64() {
+                    tier_runs.insert(k.clone(), n);
+                }
+            }
+        }
         let micro_skills = v["micro_skills"]
             .as_array()
             .map(|arr| arr.iter().filter_map(MicroSkill::from_json).collect())
@@ -355,6 +381,11 @@ impl TokenEconomyState {
             total_est_tokens_saved: v["total_est_tokens_saved"].as_u64().unwrap_or(0),
             total_loop_redirects: v["total_loop_redirects"].as_u64().unwrap_or(0),
             total_cache_hits: v["total_cache_hits"].as_u64().unwrap_or(0),
+            accepted_deliverables: v["accepted_deliverables"].as_u64().unwrap_or(0),
+            rework_count: v["rework_count"].as_u64().unwrap_or(0),
+            total_cost_micro_usd: v["total_cost_micro_usd"].as_u64().unwrap_or(0),
+            tier_cost_micro_usd,
+            tier_runs,
             tool_last_used_run,
             micro_skills,
         }
@@ -619,6 +650,129 @@ pub fn economy_stats_json(person_data_dir: &Path) -> Value {
         "active_micro_skills": active_facts,
         "advisor_model_id": advisor_model_id_from_env(),
     })
+}
+
+pub fn record_deliverable_economics(
+    person_data_dir: &Path,
+    tier: &str,
+    cost_usd: f64,
+    accepted: bool,
+    rework: bool,
+) -> Result<(), String> {
+    let norm_tier = crate::model_router::ModelTier::parse(tier).as_str().to_string();
+    let micro = if cost_usd.is_finite() && cost_usd >= 0.0 {
+        (cost_usd * 1_000_000.0).round() as u64
+    } else {
+        0
+    };
+    with_economy_lock(|| {
+        let mut st = load_state_unlocked(person_data_dir);
+        if accepted {
+            st.accepted_deliverables = st.accepted_deliverables.saturating_add(1);
+        }
+        if rework {
+            st.rework_count = st.rework_count.saturating_add(1);
+        }
+        st.total_cost_micro_usd = st.total_cost_micro_usd.saturating_add(micro);
+        *st.tier_cost_micro_usd.entry(norm_tier.clone()).or_insert(0) += micro;
+        *st.tier_runs.entry(norm_tier).or_insert(0) += 1;
+        save_state_unlocked(person_data_dir, &st)
+    })
+}
+
+fn format_economics_from_state(
+    st: &TokenEconomyState,
+    policy: &crate::model_router::RoutingPolicy,
+) -> Value {
+    let total_cost_usd = ((st.total_cost_micro_usd as f64 / 1_000_000.0) * 10_000.0).round() / 10_000.0;
+    let denom = st.accepted_deliverables.max(1) as f64;
+    let cost_per_accepted_usd = ((total_cost_usd / denom) * 10_000.0).round() / 10_000.0;
+    let runs_denom = st.total_runs.max(1) as f64;
+    let rework_ratio = (((st.rework_count as f64) / runs_denom) * 1_000.0).round() / 1_000.0;
+    let cache_hit_rate = (((st.total_cache_hits as f64) / runs_denom) * 1_000.0).round() / 1_000.0;
+    let soft_budget_alert = total_cost_usd >= (policy.soft_budget_usd * 0.85);
+
+    let mut tier_breakdown = serde_json::Map::new();
+    let mut by_tier = Vec::new();
+    let total_tier_runs: u64 = ["fast", "balanced", "deep"]
+        .iter()
+        .map(|t| st.tier_runs.get(*t).copied().unwrap_or(0))
+        .sum();
+    for tier in ["fast", "balanced", "deep"] {
+        let runs = st.tier_runs.get(tier).copied().unwrap_or(0);
+        let micro = st.tier_cost_micro_usd.get(tier).copied().unwrap_or(0);
+        let cost = ((micro as f64 / 1_000_000.0) * 10_000.0).round() / 10_000.0;
+        let share_pct = if total_tier_runs > 0 {
+            (((runs as f64 / total_tier_runs as f64) * 1000.0).round()) / 10.0
+        } else {
+            0.0
+        };
+        tier_breakdown.insert(tier.to_string(), json!({ "runs": runs, "cost_usd": cost, "share_pct": share_pct }));
+        by_tier.push(json!({ "tier": tier, "runs": runs, "cost_usd": cost, "share_pct": share_pct }));
+    }
+
+    json!({
+        "ok": true,
+        "total_runs": st.total_runs,
+        "accepted_deliverables": st.accepted_deliverables,
+        "rework_count": st.rework_count,
+        "rework_ratio": rework_ratio,
+        "cache_hits": st.total_cache_hits,
+        "cache_hit_rate": cache_hit_rate,
+        "est_tokens_saved": st.total_est_tokens_saved,
+        "total_cost_usd": total_cost_usd,
+        "cost_per_accepted_usd": cost_per_accepted_usd,
+        "sovereignty_mode": policy.sovereignty_policy,
+        "daily_budget_usd": policy.soft_budget_usd,
+        "soft_budget_usd": policy.soft_budget_usd,
+        "budget_alert": soft_budget_alert,
+        "soft_budget_alert": soft_budget_alert,
+        "by_tier": by_tier,
+        "tier_breakdown": Value::Object(tier_breakdown),
+        "routing_policy": policy.to_json(),
+    })
+}
+
+pub fn economics_summary_json(root_data_dir: &Path, person_data_dir: &Path) -> Value {
+    let st = load_state(person_data_dir);
+    let policy = crate::model_router::load_routing_policy(root_data_dir);
+    format_economics_from_state(&st, &policy)
+}
+
+pub fn management_economics_json(root_data_dir: &Path, people: &[crate::Person]) -> Value {
+    let policy = crate::model_router::load_routing_policy(root_data_dir);
+    let mut agg = TokenEconomyState::default();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if people.is_empty() {
+        dirs.push(root_data_dir.to_path_buf());
+    } else {
+        for p in people {
+            let p_dir = root_data_dir.join("people").join(&p.id);
+            if p_dir.exists() {
+                dirs.push(p_dir);
+            } else if p.id == "default" {
+                dirs.push(root_data_dir.to_path_buf());
+            }
+        }
+    }
+    for dir in dirs {
+        let st = load_state(&dir);
+        agg.total_runs = agg.total_runs.saturating_add(st.total_runs);
+        agg.total_chars_saved = agg.total_chars_saved.saturating_add(st.total_chars_saved);
+        agg.total_est_tokens_saved = agg.total_est_tokens_saved.saturating_add(st.total_est_tokens_saved);
+        agg.total_loop_redirects = agg.total_loop_redirects.saturating_add(st.total_loop_redirects);
+        agg.total_cache_hits = agg.total_cache_hits.saturating_add(st.total_cache_hits);
+        agg.accepted_deliverables = agg.accepted_deliverables.saturating_add(st.accepted_deliverables);
+        agg.rework_count = agg.rework_count.saturating_add(st.rework_count);
+        agg.total_cost_micro_usd = agg.total_cost_micro_usd.saturating_add(st.total_cost_micro_usd);
+        for (k, v) in st.tier_cost_micro_usd {
+            *agg.tier_cost_micro_usd.entry(k).or_insert(0) += v;
+        }
+        for (k, v) in st.tier_runs {
+            *agg.tier_runs.entry(k).or_insert(0) += v;
+        }
+    }
+    format_economics_from_state(&agg, &policy)
 }
 
 #[derive(Clone, Debug)]

@@ -103,6 +103,7 @@ function SidebarInner({
             variant={face === "chat" ? "secondary" : "ghost"}
             size="sm"
             title={`${identity.name} — ${identity.tagline}`}
+            aria-label={identity.tagline ? `${identity.name} — ${identity.tagline}` : identity.name}
             aria-current={face === "chat" ? "page" : undefined}
             onClick={onSelectMainThread}
             className={cn(
@@ -168,6 +169,7 @@ function SidebarInner({
                     <Button
                       variant="ghost"
                       size="sm"
+                      aria-label={scrubUserText(t.title) || t.id}
                       onClick={() => onSelectTask(t.id)}
                       className={cn(
                         "h-auto sm:h-auto w-full justify-between gap-2 px-2 py-1.5 font-normal text-ink-2 hover:bg-board hover:text-ink",

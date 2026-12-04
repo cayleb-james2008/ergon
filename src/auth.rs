@@ -453,14 +453,22 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             RouteAccess::AuthenticatedSelf
         }
         ("GET", "/api/library/methods" | "/api/economy/stats") => RouteAccess::AuthenticatedSelf,
-        ("GET", "/api/sensei/recommendations" | "/api/context/digest" | "/api/growth/overview") => {
-            RouteAccess::AuthenticatedSelf
-        }
+        (
+            "GET",
+            "/api/playbooks/recommendations"
+                | "/api/context/digest"
+                | "/api/context/files"
+                | "/api/self-heal/status"
+                | "/api/growth/overview",
+        ) => RouteAccess::AuthenticatedSelf,
         (
             "POST",
-            "/api/sensei/breakthroughs"
-                | "/api/sensei/adopt"
+            "/api/playbooks/breakthroughs"
+                | "/api/playbooks/adopt"
                 | "/api/context/synthesize"
+                | "/api/context/pin"
+                | "/api/context/forget"
+                | "/api/self-heal/recover"
                 | "/api/growth/experiments"
                 | "/api/routines/quick-schedule",
         ) => RouteAccess::AuthenticatedSelf,
@@ -475,6 +483,35 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         // Every other /api/* route requires authentication and is strictly scoped to caller's workspace
         _ => RouteAccess::AuthenticatedSelf,
     }
+}
+
+pub fn check_peer_privilege_escalation(
+    actor_id: &str,
+    actor_role: Role,
+    actor_is_peer_agent: bool,
+    requested_role: Role,
+    requested_scopes: &[String],
+) -> Result<(), String> {
+    if actor_is_peer_agent {
+        return Err(format!(
+            "forbidden: peer agent '{actor_id}' cannot grant roles or scopes"
+        ));
+    }
+    if !actor_role.is_admin() {
+        let wants_admin = requested_role.is_admin()
+            || requested_scopes.iter().any(|s| {
+                matches!(
+                    s.trim().to_ascii_lowercase().as_str(),
+                    "admin" | "keys" | "policy" | "write_company_policy"
+                )
+            });
+        if wants_admin {
+            return Err(format!(
+                "forbidden: non-admin '{actor_id}' cannot grant admin role or escalated scopes"
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn access_denied_reason(access: RouteAccess, role: Role) -> String {

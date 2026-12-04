@@ -4,6 +4,21 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## 0.51.0 - 2026-12-04
+
+Adds the company-level layer: how work gets delegated, measured and kept safe, in plain language.
+
+### Added
+- Goal loops that check their own result before reporting done, and playbooks shared across a team.
+- Decision triage with a log of past decisions, and an audit of what work is delegated to agents.
+- Team assistants, business signal triggers, and annotatable briefs that can be shared as proposals.
+- Model routing with a data-sovereignty policy, private blind benchmarks, and a readiness scorecard.
+- Self-healing messages for broken integrations, written in plain English.
+- An error boundary so a failing panel can no longer blank the whole workspace.
+
+### Known limits
+- Opening a plain task can log one background 404 for its swarm lookup. Nothing visible breaks.
+
 ## 0.50.0 - 2026-12-04
 
 Full end-to-end rebuild splitting Employee Edition from the isolated Management Control Plane, introducing a personalized single-companion desktop experience, native multi-agent swarms with Live Agent View, optional frontier local neural voice chat, and a standalone Management Operations Hub.

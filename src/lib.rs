@@ -18,14 +18,19 @@ pub mod company_db;
 pub mod connectors;
 pub mod context_synthesis;
 pub mod contracts;
+pub mod decision_classifier;
+pub mod decision_log;
+pub mod delegation_audit;
 pub mod desktop_control;
 pub mod desktop_driver;
 pub mod docs;
 pub mod file_history;
+pub mod goal_loops;
 pub mod growth_engine;
 pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_memory;
+pub mod interactive_briefs;
 pub mod library;
 pub mod live_runs;
 pub mod llm;
@@ -36,13 +41,16 @@ pub use llm::{
 };
 pub mod logging;
 pub mod mcp;
+pub mod model_router;
 pub mod pipelines;
 pub mod plugin_cloud;
 pub mod plugin_detect;
 pub mod plugin_registry;
 pub mod plugins;
+pub mod private_evals;
 pub mod proactive_offers;
 pub mod quality_bar;
+pub mod readiness;
 pub mod receipts;
 pub mod records;
 pub mod remote_tunnel;
@@ -50,11 +58,13 @@ pub mod routines;
 pub mod scheduler;
 pub mod search;
 pub mod secret_store;
+pub mod self_heal;
 pub mod self_improve;
-pub mod sensei;
+pub mod playbooks;
 pub mod service;
 pub mod server;
 pub mod session_manager;
+pub mod signal_triggers;
 pub mod support_tickets;
 pub mod swarm;
 pub use server::{
@@ -66,6 +76,7 @@ pub mod skill_catalog;
 pub mod skills;
 pub mod sse;
 pub mod tables;
+pub mod team_agents;
 pub mod ticket_solver;
 pub mod tls;
 pub mod token_economy;
@@ -2132,7 +2143,7 @@ fn system_prompt_for_session(
          - emit_ui_card {{\"card\": {{\"kind\": \"DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard\", ...}}}} — render a validated inline interactive card in chat (no HTML/script).\n\
          - update_identity {{\"name\": \"optional\", \"tagline\": \"optional\", \"tone\": \"warm|crisp|playful|analytical\", \"personality\": \"optional\", \"traits\": [...], \"add_traits\": [...], \"greeting\": \"optional\", \"source\": \"user|agent\"}} — shape your own evolving name, tagline, tone, or personality traits, or persist a name/vibe your user gave you.\n\
          - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.
-         - growth_loop {{\"action\": \"list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|list_sensei|share_breakthrough\", ...}} — inspect or advance company economic leverage bottlenecks, log rapid experiments with measured lift, or browse/share Company Dojo breakthroughs.{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         - growth_loop {{\"action\": \"list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|list_playbooks|share_breakthrough\", ...}} — inspect or advance company economic leverage bottlenecks, log rapid experiments with measured lift, or browse/share Company Playbook breakthroughs.{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\

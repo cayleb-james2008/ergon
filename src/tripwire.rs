@@ -646,6 +646,21 @@ pub fn verify_events(anchor: &str, events: &[Value]) -> (bool, usize, String, Op
     (true, events.len(), prev, None)
 }
 
+pub fn record_privilege_escalation_attempt(root: &Path, actor_id: &str, detail: &str) {
+    let safe_actor = crate::contracts::scrub_user_text(actor_id.trim());
+    let safe_detail = crate::contracts::scrub_user_text(detail.trim());
+    let _ = record(
+        root,
+        &Trip::new(
+            "AU3-PRIV-ESC",
+            Severity::Warning,
+            "Blocked peer or non-admin privilege escalation attempt",
+            format!("Actor '{safe_actor}': {safe_detail}"),
+        )
+        .action("blocked_privilege_escalation"),
+    );
+}
+
 /// Append a trip to the log. Returns the stored event, or `None` when it
 /// was coalesced into a recent identical one (a scanner firing 500 probes
 /// produces a handful of entries with `repeats` counts, not 500).
