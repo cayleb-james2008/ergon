@@ -14,7 +14,7 @@ ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = "1"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
-webpki-roots = "0.26"
+webpki-roots = "1.0"
 rune = { version = "0.14", default-features = false, features = ["std"] }
 sha2 = "0.10"
 ring = "0.17"
