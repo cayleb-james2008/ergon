@@ -4,12 +4,16 @@
 //! with `idempotency_keys` written BEFORE any upstream hub relay so retries never
 //! produce duplicate tickets.
 
+use crate::contracts::scrub_user_text;
 use crate::desktop_control;
+use crate::desktop_driver;
+use crate::receipts::sha256_hex;
 use crate::records::now_millis;
+use crate::remote_tunnel;
 use crate::sse::RunEventBus;
 use crate::tools::{atomic_write_bytes_with_mode, truncate};
 use crate::tripwire::{self, ct_eq, hmac_sha256};
-use crate::{call_model_with_usage, Config};
+use crate::{Config, Store};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -117,12 +121,19 @@ pub struct SupportTicket {
     pub idempotency_key: String,
     pub person_id: String,
     pub person_name: String,
+    pub filed_by: String, // "employee" | "agent"
+    pub thread_id: Option<String>,
+    pub node_id: Option<String>,
+    pub remote_active: bool,
     pub title: String,
     pub description: String,
     pub category: String,
     pub severity: String,
-    pub status: String,
+    pub status: String, // open | triaging | in_progress | verifying | resolved | escalated_human
     pub diagnostics: Value,
+    pub screenshot_ref: Option<String>,
+    pub diagnostic_bundle_ref: Option<String>,
+    pub swarm_id: Option<String>,
     pub comments: Vec<TicketComment>,
     pub resolution: Option<String>,
     pub resolved_by: Option<String>,
@@ -140,12 +151,19 @@ impl SupportTicket {
             "idempotency_key": self.idempotency_key,
             "person_id": self.person_id,
             "person_name": self.person_name,
+            "filed_by": self.filed_by,
+            "thread_id": self.thread_id,
+            "node_id": self.node_id,
+            "remote_active": self.remote_active,
             "title": self.title,
             "description": self.description,
             "category": self.category,
             "severity": self.severity,
             "status": self.status,
             "diagnostics": self.diagnostics,
+            "screenshot_ref": self.screenshot_ref,
+            "diagnostic_bundle_ref": self.diagnostic_bundle_ref,
+            "swarm_id": self.swarm_id,
             "comments": self.comments.iter().map(TicketComment::to_json).collect::<Vec<_>>(),
             "resolution": self.resolution,
             "resolved_by": self.resolved_by,
@@ -176,11 +194,35 @@ impl SupportTicket {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        let filed_by = match v["filed_by"].as_str().unwrap_or("employee") {
+            "agent" => "agent".to_string(),
+            _ => "employee".to_string(),
+        };
+        let node_id = v["node_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                v["diagnostics"]["paired_node_id"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
         Some(Self {
             id,
             idempotency_key,
             person_id: v["person_id"].as_str().unwrap_or("").to_string(),
             person_name: v["person_name"].as_str().unwrap_or("").to_string(),
+            filed_by,
+            thread_id: v["thread_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+            node_id,
+            remote_active: v["remote_active"].as_bool().unwrap_or(false),
             title: v["title"].as_str().unwrap_or("Support Request").to_string(),
             description: v["description"].as_str().unwrap_or("").to_string(),
             category: v["category"].as_str().unwrap_or("other").to_string(),
@@ -191,6 +233,9 @@ impl SupportTicket {
             } else {
                 json!({})
             },
+            screenshot_ref: v["screenshot_ref"].as_str().map(str::to_string),
+            diagnostic_bundle_ref: v["diagnostic_bundle_ref"].as_str().map(str::to_string),
+            swarm_id: v["swarm_id"].as_str().map(str::to_string),
             comments,
             resolution: v["resolution"].as_str().map(str::to_string),
             resolved_by: v["resolved_by"].as_str().map(str::to_string),
@@ -201,6 +246,27 @@ impl SupportTicket {
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
         })
     }
+}
+
+pub fn publish_ticket_updated(events: Option<&RunEventBus>, t: &SupportTicket) {
+    let Some(bus) = events else { return };
+    let mut payload = json!({
+        "ticket_id": t.id,
+        "status": t.status,
+        "filed_by": t.filed_by,
+        "person_id": t.person_id,
+        "remote_active": t.remote_active,
+    });
+    if let Some(ref res) = t.resolution {
+        payload["resolution"] = json!(scrub_user_text(res));
+    }
+    bus.publish(
+        "ticket_updated",
+        &t.person_id,
+        "",
+        t.thread_id.as_deref().unwrap_or("main"),
+        payload,
+    );
 }
 
 #[derive(Default)]
@@ -466,6 +532,58 @@ fn relay_ticket_to_hub(ticket: &SupportTicket) -> Result<(), String> {
     }
 }
 
+fn capture_ticket_snapshot(
+    root_data_dir: &Path,
+    ticket_id: &str,
+    person_id: &str,
+    node_id: Option<&str>,
+) -> Option<(String, String)> {
+    let mut b64_opt: Option<String> = None;
+    if let Some(nid) = node_id {
+        if let Ok(out) = desktop_control::execute_desktop_action(
+            root_data_dir,
+            person_id,
+            false,
+            Some(nid),
+            "screenshot",
+            &json!({}),
+        ) {
+            b64_opt = out.result["image_base64"].as_str().map(str::to_string);
+        }
+    }
+    if b64_opt.is_none() && desktop_driver::should_use_sim(None) {
+        b64_opt = Some(desktop_driver::encode_base64(desktop_driver::SIM_PNG_BYTES));
+    }
+    let b64 = b64_opt?;
+    let bytes = desktop_driver::decode_base64(&b64).ok()?;
+    let hash = sha256_hex(&bytes);
+    let snap_dir = root_data_dir.join("company").join("ticket_snapshots");
+    let _ = std::fs::create_dir_all(&snap_dir);
+    let rel = format!("company/ticket_snapshots/{ticket_id}.png");
+    let abs = root_data_dir.join(&rel);
+    atomic_write_bytes_with_mode(&abs, &bytes, Some(0o600)).ok()?;
+    Some((rel, hash))
+}
+
+fn write_ticket_diag_bundle(
+    root_data_dir: &Path,
+    ticket_id: &str,
+    diagnostics: &Value,
+) -> Option<String> {
+    let dir = root_data_dir.join("company").join("ticket_diagnostics");
+    let _ = std::fs::create_dir_all(&dir);
+    let rel = format!("company/ticket_diagnostics/{ticket_id}.json");
+    let abs = root_data_dir.join(&rel);
+    let payload = json!({
+        "ticket_id": ticket_id,
+        "generated_ms": now_millis(),
+        "diagnostics": diagnostics,
+    });
+    let bytes = serde_json::to_vec_pretty(&payload).ok()?;
+    atomic_write_bytes_with_mode(&abs, &bytes, Some(0o600)).ok()?;
+    Some(rel)
+}
+
 pub fn create_ticket(
     root_data_dir: &Path,
     person_data_dir: &Path,
@@ -501,12 +619,25 @@ pub fn create_ticket(
         "low" | "normal" | "high" | "urgent" => raw_sev,
         _ => "normal".to_string(),
     };
+    let filed_by = match args["filed_by"].as_str().unwrap_or("employee") {
+        "agent" => "agent".to_string(),
+        _ => "employee".to_string(),
+    };
+    let thread_id = args["thread_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
     let include_diag = args["include_diagnostics"].as_bool().unwrap_or(true);
+    let include_screen = args["include_screen"]
+        .as_bool()
+        .or_else(|| args["include_screenshot"].as_bool())
+        .unwrap_or(false);
     let recent_failure = args["recent_failure"]
         .as_str()
         .or_else(|| args["recent_failure_summary"].as_str());
 
-    let diagnostics = if include_diag {
+    let mut diagnostics = if include_diag {
         let mut base = build_sanitized_diagnostics(root_data_dir, person_id, recent_failure);
         if let Some(extra_diag) = args.get("diagnostics").filter(|v| v.is_object()) {
             let clean_extra = sanitize_diagnostics_value(extra_diag);
@@ -520,6 +651,19 @@ pub fn create_ticket(
     } else {
         json!({})
     };
+
+    let explicit_node_id = args["node_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            diagnostics["paired_node_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
 
     let now = now_millis();
     let seq = NEXT_TKT_SEQ.fetch_add(1, Ordering::SeqCst);
@@ -544,17 +688,43 @@ pub fn create_ticket(
                 }
             } else {
                 let id = format!("tkt-{now}-{seq}");
+                let (screenshot_ref, diag_bundle_ref) = (
+                    if include_screen {
+                        capture_ticket_snapshot(root_data_dir, &id, person_id, explicit_node_id.as_deref())
+                            .map(|(rel, hash)| {
+                                if let Some(obj) = diagnostics.as_object_mut() {
+                                    obj.insert("screen_snapshot_ref".to_string(), json!(rel));
+                                    obj.insert("screen_sha256".to_string(), json!(hash));
+                                }
+                                rel
+                            })
+                    } else {
+                        None
+                    },
+                    if include_diag {
+                        write_ticket_diag_bundle(root_data_dir, &id, &diagnostics)
+                    } else {
+                        None
+                    },
+                );
                 let t = SupportTicket {
                     id: id.clone(),
                     idempotency_key: key.clone(),
                     person_id: person_id.to_string(),
                     person_name: person_name.to_string(),
+                    filed_by,
+                    thread_id,
+                    node_id: explicit_node_id,
+                    remote_active: false,
                     title: sanitize_diagnostics_text(title),
                     description: sanitize_diagnostics_text(&description),
                     category,
                     severity,
                     status: "open".to_string(),
                     diagnostics,
+                    screenshot_ref,
+                    diagnostic_bundle_ref: diag_bundle_ref,
+                    swarm_id: None,
                     comments: Vec::new(),
                     resolution: None,
                     resolved_by: None,
@@ -572,17 +742,43 @@ pub fn create_ticket(
         } else {
             let id = format!("tkt-{now}-{seq}");
             let idem = format!("idem-{id}");
+            let (screenshot_ref, diag_bundle_ref) = (
+                if include_screen {
+                    capture_ticket_snapshot(root_data_dir, &id, person_id, explicit_node_id.as_deref())
+                        .map(|(rel, hash)| {
+                            if let Some(obj) = diagnostics.as_object_mut() {
+                                obj.insert("screen_snapshot_ref".to_string(), json!(rel));
+                                obj.insert("screen_sha256".to_string(), json!(hash));
+                            }
+                            rel
+                        })
+                } else {
+                    None
+                },
+                if include_diag {
+                    write_ticket_diag_bundle(root_data_dir, &id, &diagnostics)
+                } else {
+                    None
+                },
+            );
             let t = SupportTicket {
                 id: id.clone(),
                 idempotency_key: idem.clone(),
                 person_id: person_id.to_string(),
                 person_name: person_name.to_string(),
+                filed_by,
+                thread_id,
+                node_id: explicit_node_id,
+                remote_active: false,
                 title: sanitize_diagnostics_text(title),
                 description: sanitize_diagnostics_text(&description),
                 category,
                 severity,
                 status: "open".to_string(),
                 diagnostics,
+                screenshot_ref,
+                diagnostic_bundle_ref: diag_bundle_ref,
+                swarm_id: None,
                 comments: Vec::new(),
                 resolution: None,
                 resolved_by: None,
@@ -601,21 +797,27 @@ pub fn create_ticket(
 
     let policy = crate::load_workspace_policy(person_data_dir);
     let mut final_ticket = ticket.clone();
-    if !already_relayed
-        && !policy.block_outbound_fetch
-        && policy.profile != "air_gapped"
-        && relay_ticket_to_hub(&ticket).is_ok()
-        && std::env::var("ERGON_SUPPORT_HUB_URL")
+    if !already_relayed && !policy.block_outbound_fetch && policy.profile != "air_gapped" {
+        let has_hub_url = std::env::var("ERGON_SUPPORT_HUB_URL")
             .ok()
-            .is_some_and(|u| !u.trim().is_empty())
-    {
-        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let mut store = TicketsStore::load(root_data_dir);
-        if let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket.id) {
-            t.relayed_to_hub = true;
-            t.updated_ms = now_millis();
-            final_ticket = t.clone();
-            let _ = store.save(root_data_dir);
+            .is_some_and(|u| !u.trim().is_empty());
+        if has_hub_url && relay_ticket_to_hub(&ticket).is_ok() {
+            let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            let mut store = TicketsStore::load(root_data_dir);
+            if let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket.id) {
+                t.relayed_to_hub = true;
+                t.updated_ms = now_millis();
+                final_ticket = t.clone();
+                let _ = store.save(root_data_dir);
+            }
+        } else if !already_existed {
+            // Queue in durable local outbox for reliable sync when tunnel/hub connects
+            let _ = remote_tunnel::enqueue_outbox(
+                root_data_dir,
+                "ticket.sync",
+                "hub",
+                json!({ "idempotency_key": ticket.idempotency_key, "ticket": ticket.to_json() }),
+            );
         }
     }
 
@@ -659,6 +861,14 @@ pub fn ingest_ticket(root_data_dir: &Path, payload: &Value) -> Result<(SupportTi
     Ok((t, false))
 }
 
+pub fn get_ticket(root_data_dir: &Path, ticket_id: &str) -> Option<SupportTicket> {
+    let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    TicketsStore::load(root_data_dir)
+        .tickets
+        .into_iter()
+        .find(|t| t.id == ticket_id)
+}
+
 pub fn list_tickets(root_data_dir: &Path, person_id: &str, is_admin: bool) -> Vec<SupportTicket> {
     let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let mut items = TicketsStore::load(root_data_dir).tickets;
@@ -667,6 +877,194 @@ pub fn list_tickets(root_data_dir: &Path, person_id: &str, is_admin: bool) -> Ve
     }
     items.sort_by(|a, b| b.created_ms.cmp(&a.created_ms));
     items
+}
+
+pub fn push_ticket_to_remote_node_or_outbox(root_data_dir: &Path, ticket: &SupportTicket) {
+    let payload = json!({
+        "idempotency_key": ticket.idempotency_key,
+        "ticket": ticket.to_json(),
+    });
+    if let Some(ref nid) = ticket.node_id {
+        if remote_tunnel::is_node_connected(nid)
+            && remote_tunnel::rpc_call_from_control(
+                nid,
+                "ticket.sync",
+                payload.clone(),
+                "hub",
+                "admin",
+                Some(&ticket.id),
+                5_000,
+            )
+            .is_ok()
+        {
+            return;
+        }
+        let _ = remote_tunnel::enqueue_outbox(root_data_dir, "ticket.sync", nid, payload);
+    }
+}
+
+pub fn notify_employee_thread_of_ticket(data_dir: &Path, saved: &SupportTicket) {
+    let Some(ref res_text) = saved.resolution else {
+        return;
+    };
+    let clean_res = scrub_user_text(res_text);
+    let prefix = format!("IT Support Update for \"{}\" ({})", saved.title, saved.id);
+    let msg = format!("{prefix}: {clean_res}");
+    let person_dir = data_dir.join("people").join(&saved.person_id);
+    let person_threads = person_dir.join("threads.json");
+    let root_threads = data_dir.join("threads.json");
+    let target_path = if person_threads.is_file()
+        || (!saved.person_id.is_empty() && saved.person_id != "default" && person_dir.is_dir())
+    {
+        person_threads
+    } else {
+        root_threads
+    };
+    let mut thread_store = Store::load(&target_path);
+    let target_tid = saved.thread_id.as_deref().unwrap_or("main");
+    let ensured = thread_store.ensure_thread(target_tid);
+    let already_posted = thread_store
+        .thread_json(&ensured)
+        .and_then(|tj| tj["messages"].as_array().cloned())
+        .is_some_and(|msgs| {
+            msgs.iter()
+                .any(|m| m["content"].as_str().unwrap_or("").contains(&prefix))
+        });
+    if !already_posted {
+        thread_store.push(&ensured, "assistant", &msg);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn update_ticket_lifecycle(
+    root_data_dir: &Path,
+    ticket_id: &str,
+    status: &str,
+    remote_active: Option<bool>,
+    swarm_id: Option<&str>,
+    steps: Option<Vec<Value>>,
+    resolution: Option<&str>,
+    resolved_by: Option<&str>,
+    events: Option<&RunEventBus>,
+) -> Result<SupportTicket, (u16, String)> {
+    let updated = {
+        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut store = TicketsStore::load(root_data_dir);
+        let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket_id) else {
+            return Err((404, format!("ticket '{ticket_id}' not found")));
+        };
+        let now = now_millis();
+        t.status = status.to_string();
+        if let Some(ra) = remote_active {
+            t.remote_active = ra;
+        }
+        if let Some(sid) = swarm_id {
+            t.swarm_id = Some(sid.to_string());
+        }
+        if let Some(st) = steps {
+            t.support_agent_steps = st;
+        }
+        if let Some(res) = resolution {
+            t.resolution = Some(scrub_user_text(res));
+        }
+        if let Some(rb) = resolved_by {
+            t.resolved_by = Some(rb.to_string());
+        }
+        if status == "resolved" {
+            t.resolved_ms = Some(now);
+            t.remote_active = false;
+        }
+        t.updated_ms = now;
+        let copy = t.clone();
+        store.save(root_data_dir).map_err(|e| (500, e))?;
+        copy
+    };
+    if matches!(updated.status.as_str(), "resolved" | "escalated_human") {
+        notify_employee_thread_of_ticket(root_data_dir, &updated);
+    }
+    publish_ticket_updated(events, &updated);
+    Ok(updated)
+}
+
+/// Apply bidirectional ticket sync received over the reverse tunnel (Hub <-> Employee).
+/// Also posts plain-English resolutions directly into the employee's main thread.
+pub fn apply_hub_ticket_sync(
+    data_dir: &Path,
+    payload: &Value,
+    events: Option<&RunEventBus>,
+) -> Result<SupportTicket, String> {
+    let raw_ticket = if payload.get("ticket").is_some_and(|v| v.is_object()) {
+        &payload["ticket"]
+    } else {
+        payload
+    };
+    let mut incoming = SupportTicket::from_json(raw_ticket)
+        .ok_or("ticket.sync requires ticket object with id")?;
+    incoming.title = sanitize_diagnostics_text(&incoming.title);
+    incoming.description = sanitize_diagnostics_text(&incoming.description);
+    if let Some(ref res) = incoming.resolution {
+        incoming.resolution = Some(scrub_user_text(res));
+    }
+
+    let (saved, should_notify_thread) = {
+        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut store = TicketsStore::load(data_dir);
+        let mut newly_resolved = false;
+        if let Some(existing) = store.tickets.iter_mut().find(|t| t.id == incoming.id) {
+            let prev_status = existing.status.clone();
+            existing.status = incoming.status.clone();
+            existing.remote_active = incoming.remote_active;
+            if incoming.swarm_id.is_some() {
+                existing.swarm_id = incoming.swarm_id.clone();
+            }
+            if !incoming.support_agent_steps.is_empty() {
+                existing.support_agent_steps = incoming.support_agent_steps.clone();
+            }
+            if incoming.resolution.is_some() {
+                existing.resolution = incoming.resolution.clone();
+            }
+            if incoming.resolved_by.is_some() {
+                existing.resolved_by = incoming.resolved_by.clone();
+            }
+            if incoming.resolved_ms.is_some() {
+                existing.resolved_ms = incoming.resolved_ms;
+            }
+            for c in &incoming.comments {
+                if !existing.comments.iter().any(|ec| ec.id == c.id) {
+                    existing.comments.push(c.clone());
+                }
+            }
+            existing.updated_ms = incoming.updated_ms.max(now_millis());
+            if prev_status != "resolved"
+                && (existing.status == "resolved" || existing.status == "escalated_human")
+                && existing.resolution.is_some()
+            {
+                newly_resolved = true;
+            }
+            let copy = existing.clone();
+            store.save(data_dir)?;
+            (copy, newly_resolved)
+        } else {
+            store
+                .idempotency_keys
+                .insert(incoming.idempotency_key.clone(), incoming.id.clone());
+            if (incoming.status == "resolved" || incoming.status == "escalated_human")
+                && incoming.resolution.is_some()
+            {
+                newly_resolved = true;
+            }
+            store.tickets.push(incoming.clone());
+            store.save(data_dir)?;
+            (incoming, newly_resolved)
+        }
+    };
+
+    if should_notify_thread {
+        notify_employee_thread_of_ticket(data_dir, &saved);
+    }
+
+    publish_ticket_updated(events, &saved);
+    Ok(saved)
 }
 
 pub fn add_comment(
@@ -716,23 +1114,28 @@ pub fn resolve_ticket(
     resolved_by: &str,
     resolution: &str,
 ) -> Result<SupportTicket, (u16, String)> {
-    let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut store = TicketsStore::load(root_data_dir);
-    let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket_id) else {
-        return Err((404, format!("ticket '{ticket_id}' not found")));
+    let updated = {
+        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut store = TicketsStore::load(root_data_dir);
+        let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket_id) else {
+            return Err((404, format!("ticket '{ticket_id}' not found")));
+        };
+        let now = now_millis();
+        t.status = "resolved".to_string();
+        t.remote_active = false;
+        t.resolution = Some(scrub_user_text(if resolution.trim().is_empty() {
+            "Resolved by support administrator."
+        } else {
+            resolution.trim()
+        }));
+        t.resolved_by = Some(resolved_by.to_string());
+        t.resolved_ms = Some(now);
+        t.updated_ms = now;
+        let copy = t.clone();
+        store.save(root_data_dir).map_err(|e| (500, e))?;
+        copy
     };
-    let now = now_millis();
-    t.status = "resolved".to_string();
-    t.resolution = Some(if resolution.trim().is_empty() {
-        "Resolved by support administrator.".to_string()
-    } else {
-        resolution.trim().to_string()
-    });
-    t.resolved_by = Some(resolved_by.to_string());
-    t.resolved_ms = Some(now);
-    t.updated_ms = now;
-    let updated = t.clone();
-    store.save(root_data_dir).map_err(|e| (500, e))?;
+    push_ticket_to_remote_node_or_outbox(root_data_dir, &updated);
     Ok(updated)
 }
 
@@ -743,193 +1146,12 @@ pub fn run_support_agent(
     admin_person_id: &str,
     events: Option<&RunEventBus>,
 ) -> Result<Value, (u16, String)> {
-    let ticket = {
-        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let mut store = TicketsStore::load(root_data_dir);
-        let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket_id) else {
-            return Err((404, format!("ticket '{ticket_id}' not found")));
-        };
-        t.status = "in_progress".to_string();
-        t.updated_ms = now_millis();
-        let copy = t.clone();
-        store.save(root_data_dir).map_err(|e| (500, e))?;
-        copy
-    };
-
-    let mut steps: Vec<Value> = Vec::new();
-    steps.push(json!({
-        "step": "read_diagnostics",
-        "ok": true,
-        "summary": format!(
-            "Checked sanitized diagnostics for {} (OS {}, app v{}).",
-            ticket.person_name,
-            ticket.diagnostics["os"].as_str().unwrap_or("unknown"),
-            ticket.diagnostics["app_version"].as_str().unwrap_or("unknown")
-        ),
-    }));
-
-    // Locate employee's paired desktop node (preferring diagnostics.paired_node_id)
-    let emp_nodes = desktop_control::list_nodes_for(root_data_dir, &ticket.person_id, false);
-    let target_node_id = ticket.diagnostics["paired_node_id"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| emp_nodes.first().map(|n| n.id.clone()));
-
-    let mut desktop_summary = String::new();
-    if let Some(ref nid) = target_node_id {
-        for (act, act_args) in [
-            ("status", json!({})),
-            ("list_windows", json!({})),
-            ("screenshot", json!({})),
-        ] {
-            match desktop_control::execute_desktop_action(
-                root_data_dir,
-                admin_person_id,
-                true,
-                Some(nid),
-                act,
-                &act_args,
-            ) {
-                Ok(out) => {
-                    if let Some(bus) = events {
-                        bus.publish(
-                            "desktop_action",
-                            &out.owner_person_id,
-                            ticket_id,
-                            "",
-                            json!({
-                                "node_id": out.node_id,
-                                "action": out.action,
-                                "actor_person_id": admin_person_id,
-                                "is_admin_remote": out.is_admin_remote,
-                                "audit_seq": out.audit_seq,
-                                "source": "support_agent",
-                                "ts_ms": now_millis(),
-                            }),
-                        );
-                    }
-                    steps.push(json!({
-                        "step": format!("desktop_{act}"),
-                        "node_id": nid,
-                        "ok": true,
-                        "is_admin_remote": out.is_admin_remote,
-                        "audit_seq": out.audit_seq,
-                        "summary": format!("Ran remote workstation check '{act}' on {nid}."),
-                    }));
-                    if act == "list_windows" {
-                        if let Some(wins) = out.result["windows"].as_array() {
-                            let titles: Vec<&str> = wins
-                                .iter()
-                                .filter_map(|w| w["title"].as_str())
-                                .collect();
-                            if !titles.is_empty() {
-                                desktop_summary = format!("Open windows: {}.", titles.join(", "));
-                            }
-                        }
-                    }
-                }
-                Err(e) => {
-                    steps.push(json!({
-                        "step": format!("desktop_{act}"),
-                        "node_id": nid,
-                        "ok": false,
-                        "summary": format!("Remote check '{act}' note: {}", e.message()),
-                    }));
-                }
-            }
-        }
-    }
-
-    // Try operator's configured model if available; otherwise deterministic plain-English fallback.
-    let mut mode = "deterministic_fallback";
-    let mut resolution_text = String::new();
-    if cfg.model_configured() {
-        let prompt_messages = vec![
-            json!({
-                "role": "system",
-                "content": "You are the Ergon IT Support Agent. Write a concise, warm, plain-English diagnosis and fix summary for an employee. Never mention internal scripting engine names or raw technical jargon."
-            }),
-            json!({
-                "role": "user",
-                "content": format!(
-                    "Ticket: {} ({})\nCategory: {}\nSeverity: {}\nDescription: {}\nDiagnostics: {}\nRemote workstation check: {}\nSteps completed: {}\n\nProvide a clear 2-4 sentence plain-English resolution explaining what was checked and fixed.",
-                    ticket.title,
-                    ticket.id,
-                    ticket.category,
-                    ticket.severity,
-                    ticket.description,
-                    ticket.diagnostics,
-                    desktop_summary,
-                    serde_json::to_string(&steps).unwrap_or_default()
-                )
-            }),
-        ];
-        if let Ok((reply, _usage)) = call_model_with_usage(cfg, ticket_id, &prompt_messages) {
-            let trimmed = reply["content"]
-                .as_str()
-                .or_else(|| reply.as_str())
-                .unwrap_or("")
-                .trim();
-            if !trimmed.is_empty() {
-                mode = "live";
-                resolution_text = trimmed.replace("Rune", "workflow");
-            }
-        }
-    }
-
-    if resolution_text.is_empty() {
-        let diag_note = ticket.diagnostics["recent_failure_summary"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(|s| format!(" Reviewed reported error: {s}."))
-            .unwrap_or_default();
-        let node_note = match (&target_node_id, desktop_summary.is_empty()) {
-            (Some(nid), false) => format!(
-                " Connected remotely to workstation {nid} (logged in the remote session audit trail) and verified screen and window health ({desktop_summary})."
-            ),
-            (Some(nid), true) => format!(
-                " Checked paired workstation {nid} status and confirmed it is online and responsive."
-            ),
-            (None, _) => " No paired desktop workstation was attached, so diagnostics were reviewed directly.".to_string(),
-        };
-        let guidance = match ticket.category.as_str() {
-            "permission" => "Verified workspace permissions and cleared the blocked action queue so the employee can continue safely.",
-            "software" => "Checked local tool availability and refreshed the workstation helper path.",
-            "machine" => "Verified workstation health, active windows, and local connectivity.",
-            "network" => "Checked connection health and confirmed local services are reachable.",
-            _ => "Reviewed the issue details and verified workstation readiness.",
-        };
-        resolution_text = format!(
-            "Support check complete for \"{}\".{}{} {} Everything is ready to continue.",
-            ticket.title, diag_note, node_note, guidance
-        );
-    }
-
-    let now = now_millis();
-    let updated = {
-        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let mut store = TicketsStore::load(root_data_dir);
-        let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket_id) else {
-            return Err((404, format!("ticket '{ticket_id}' not found")));
-        };
-        t.status = "resolved".to_string();
-        t.support_agent_steps = steps.clone();
-        t.resolution = Some(resolution_text.clone());
-        t.resolved_by = Some("support-agent".to_string());
-        t.resolved_ms = Some(now);
-        t.updated_ms = now;
-        let copy = t.clone();
-        store.save(root_data_dir).map_err(|e| (500, e))?;
-        copy
-    };
-
-    Ok(json!({
-        "ok": true,
-        "mode": mode,
-        "ticket": updated.to_json(),
-        "steps": steps,
-        "resolution": resolution_text,
-    }))
+    crate::ticket_solver::solve_ticket_sync(
+        root_data_dir,
+        cfg,
+        ticket_id,
+        admin_person_id,
+        events,
+        None,
+    )
 }

@@ -58,6 +58,11 @@ struct CliOpts {
     pair_server: Option<String>,
     pair_token: Option<String>,
     pair_name: Option<String>,
+    node_agent_mode: bool,
+    node_hub: Option<String>,
+    node_e2ee: bool,
+    node_once: bool,
+    app_mode: Option<String>,
     json_output: bool,
     host: Option<String>,
     port: Option<u16>,
@@ -76,7 +81,8 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
             && !opts.service_mode
             && !opts.user_mode
             && !opts.tls_init_mode
-            && !opts.pair_desktop_mode;
+            && !opts.pair_desktop_mode
+            && !opts.node_agent_mode;
         match args[i].as_str() {
             "--version" | "-V" => opts.show_version = true,
             "--help" | "-h" => opts.show_help = true,
@@ -87,6 +93,8 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
             "--force" => opts.export_force = true,
             "--test-crash" => opts.test_crash = true,
             "--system" => opts.service_system = true,
+            "--e2ee" => opts.node_e2ee = true,
+            "--once" => opts.node_once = true,
             "verify" if no_subcmd => opts.verify_mode = true,
             "export-handoff" if no_subcmd => opts.export_handoff_mode = true,
             "backup" if no_subcmd => opts.backup_mode = true,
@@ -96,6 +104,7 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
             "service" if no_subcmd => opts.service_mode = true,
             "user" if no_subcmd => opts.user_mode = true,
             "pair-desktop" if no_subcmd => opts.pair_desktop_mode = true,
+            "node-agent" if no_subcmd => opts.node_agent_mode = true,
             "tls" if no_subcmd => {
                 if args.get(i + 1).map(String::as_str) == Some("init") {
                     opts.tls_init_mode = true;
@@ -150,7 +159,7 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
                 if let Some(v) = args.get(i + 1) {
                     if opts.user_mode {
                         opts.user_name = Some(v.clone());
-                    } else if opts.pair_desktop_mode {
+                    } else if opts.pair_desktop_mode || opts.node_agent_mode {
                         opts.pair_name = Some(v.clone());
                     } else {
                         opts.service_name = Some(v.clone());
@@ -161,6 +170,18 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
             "--server" => {
                 if let Some(v) = args.get(i + 1) {
                     opts.pair_server = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--hub" => {
+                if let Some(v) = args.get(i + 1) {
+                    opts.node_hub = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--mode" => {
+                if let Some(v) = args.get(i + 1) {
+                    opts.app_mode = Some(v.clone());
                     i += 1;
                 }
             }
@@ -261,7 +282,7 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
                     if !v.is_empty() {
                         if opts.user_mode {
                             opts.user_name = Some(v.to_string());
-                        } else if opts.pair_desktop_mode {
+                        } else if opts.pair_desktop_mode || opts.node_agent_mode {
                             opts.pair_name = Some(v.to_string());
                         } else {
                             opts.service_name = Some(v.to_string());
@@ -270,6 +291,14 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
                 } else if let Some(v) = other.strip_prefix("--server=") {
                     if !v.is_empty() {
                         opts.pair_server = Some(v.to_string());
+                    }
+                } else if let Some(v) = other.strip_prefix("--hub=") {
+                    if !v.is_empty() {
+                        opts.node_hub = Some(v.to_string());
+                    }
+                } else if let Some(v) = other.strip_prefix("--mode=") {
+                    if !v.is_empty() {
+                        opts.app_mode = Some(v.to_string());
                     }
                 } else if let Some(v) = other.strip_prefix("--token=") {
                     if !v.is_empty() {
@@ -680,6 +709,72 @@ fn run_pair_desktop_cli(opts: &CliOpts) -> i32 {
 }
 
 #[cold]
+fn run_node_agent_cli(opts: &CliOpts) -> i32 {
+    let data_dir = resolve_cli_data_dir(opts);
+    let existing_hub = ergon_rs::remote_tunnel::NodeIdentity::load(&data_dir).map(|i| i.hub_url);
+    let hub_url = opts
+        .node_hub
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("ERGON_HUB_URL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
+        .or(existing_hub);
+    let Some(hub) = hub_url else {
+        eprintln!("ergon node-agent: --hub <url> is required on first enrollment");
+        return 2;
+    };
+    let workstation_name = opts
+        .pair_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| std::env::var("HOSTNAME").ok().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| format!("{}-workstation", std::env::consts::OS));
+    let stop_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    ergon_rs::server::install_shutdown_handlers();
+    let stop_watch = stop_flag.clone();
+    std::thread::spawn(move || {
+        while !ergon_rs::server::shutdown_requested() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        stop_watch.store(true, std::sync::atomic::Ordering::Release);
+    });
+    match ergon_rs::remote_tunnel::run_node_agent_loop(
+        &data_dir,
+        &hub,
+        opts.pair_token.as_deref(),
+        &workstation_name,
+        opts.node_e2ee,
+        opts.node_once,
+        stop_flag,
+    ) {
+        Ok(()) => {
+            if opts.json_output {
+                println!(
+                    "{}",
+                    serde_json::json!({"ok": true, "hub": hub, "name": workstation_name})
+                );
+            }
+            0
+        }
+        Err(e) => {
+            if opts.json_output {
+                println!("{}", serde_json::json!({"ok": false, "error": e}));
+            } else {
+                eprintln!("ergon node-agent: {e}");
+            }
+            1
+        }
+    }
+}
+
+#[cold]
 fn run_diagnostics_cli(opts: &CliOpts) -> i32 {
     let cfg = load_cli_config(opts);
     ergon_rs::logging::init(&cfg.data_dir);
@@ -959,7 +1054,8 @@ fn run_tls_init_cli(opts: &CliOpts) -> i32 {
 fn print_help() {
     println!(
         "ergon {} - Personal Employee Agent Desk\n\n\
-         USAGE:\n  ergon [--app | --no-open] [--host HOST] [--port PORT] [--data DIR] [--tls] [--tls-cert FILE --tls-key FILE] [--version] [--help]\n  \
+         USAGE:\n  ergon [--app | --no-open] [--mode employee|manager] [--host HOST] [--port PORT] [--data DIR] [--tls] [--tls-cert FILE --tls-key FILE] [--version] [--help]\n  \
+         ergon node-agent --hub URL [--token ergd_...] [--name NAME] [--data DIR] [--e2ee] [--once] [--json]\n  \
          ergon user <list | add USERNAME | passwd USERNAME> [--password PASS] [--role ROLE] [--name NAME] [--email EMAIL] [--json]\n  \
          ergon tls init [--sans HOST1,HOST2] [--json]\n  \
          ergon service <install|uninstall|status|run|print-manifest> [--name NAME] [--data DIR] [--host HOST] [--port PORT] [--system] [--format systemd|launchd|windows] [--json]\n  \
@@ -1360,6 +1456,17 @@ fn main() {
     if opts.pair_desktop_mode {
         std::process::exit(run_pair_desktop_cli(&opts));
     }
+    if opts.node_agent_mode {
+        std::process::exit(run_node_agent_cli(&opts));
+    }
+    if let Some(ref mode) = opts.app_mode {
+        let m = mode.trim().to_ascii_lowercase();
+        if !matches!(m.as_str(), "employee" | "manager") {
+            eprintln!("ergon: unsupported --mode '{mode}' (expected employee or manager)");
+            std::process::exit(2);
+        }
+        std::env::set_var("ERGON_MODE", &m);
+    }
     if opts.test_crash {
         if !env_truthy("ERGON_ALLOW_TEST_CRASH") {
             eprintln!("ergon: --test-crash is disabled unless ERGON_ALLOW_TEST_CRASH=1 is set");
@@ -1693,5 +1800,36 @@ mod tests {
         assert_eq!(opts.service_format.as_deref(), Some("windows"));
         assert!(opts.service_system);
         assert!(opts.json_output);
+    }
+
+    #[test]
+    fn cli_parses_manager_mode_and_node_agent() {
+        let mgr = parse_cli_args(&["--mode", "manager", "--no-open"].map(String::from));
+        assert_eq!(mgr.app_mode.as_deref(), Some("manager"));
+        assert!(mgr.no_open);
+
+        let na = parse_cli_args(
+            &[
+                "node-agent",
+                "--hub",
+                "https://hub.example.ts.net:8443",
+                "--token",
+                "ergd_test123",
+                "--name",
+                "alice-laptop",
+                "--e2ee",
+                "--once",
+            ]
+            .map(String::from),
+        );
+        assert!(na.node_agent_mode);
+        assert_eq!(
+            na.node_hub.as_deref(),
+            Some("https://hub.example.ts.net:8443")
+        );
+        assert_eq!(na.pair_token.as_deref(), Some("ergd_test123"));
+        assert_eq!(na.pair_name.as_deref(), Some("alice-laptop"));
+        assert!(na.node_e2ee);
+        assert!(na.node_once);
     }
 }
