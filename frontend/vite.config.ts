@@ -1,6 +1,6 @@
-// Ergon frontend build: React + Tailwind 4, shared UI primitives live in vendor/ui.
-// Standard builds emit a slim embedded shell at ../assets/index.html plus lazy-loaded /chunks/* assets
-// embedded at compile time; VITE_WEB_STANDALONE=1 inlines everything into dist/ergon-web.html.
+// Ergon v0.50 frontend build: React + Tailwind 4 + House Frontend v2.0 (8/8 libraries).
+// Emits a slim embedded shell at ../assets/index.html plus lazy-loaded /chunks/* assets;
+// VITE_WEB_STANDALONE=1 inlines everything into dist/ergon-web.html.
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
@@ -8,25 +8,15 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 const root = import.meta.dirname;
-const used = path.resolve(root, "vendor/ui");
 const isStandaloneWeb = process.env.VITE_WEB_STANDALONE === "1";
 
-// "@/x" is the app's own src/x first, then the shared vendor UI library vendor/ui/x.
-function vendorUi(): Plugin {
-  const exts = ["", ".tsx", ".ts", ".css", "/index.tsx", "/index.ts"];
+function ergonBoot(): Plugin {
   const VIRTUAL_BOOT = "\0ergon-boot";
   return {
-    name: "vendor-ui",
+    name: "ergon-boot",
     enforce: "pre",
     resolveId(id) {
       if (id === "virtual:ergon-boot") return VIRTUAL_BOOT;
-      if (!id.startsWith("@/")) return null;
-      for (const base of [path.resolve(root, "src"), used]) {
-        for (const e of exts) {
-          const p = path.join(base, id.slice(2) + e);
-          if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
-        }
-      }
       return null;
     },
     load(id) {
@@ -39,7 +29,6 @@ function vendorUi(): Plugin {
   };
 }
 
-// Inline the entry script + stylesheet into one HTML shell; copy lazy /chunks/* into ../assets/chunks/.
 function singleFile(): Plugin {
   return {
     name: "single-file",
@@ -60,10 +49,9 @@ function singleFile(): Plugin {
         const css = fs.readFileSync(path.join(dist, rel), "utf8");
         return `<style>${css}</style>`;
       });
-      // Two build-time token substitutions in the library CSS: the ring offset literal becomes the surface token,
-      // and the system fallback family leaves the font list (the three house faces are the family list).
-      html = html.replace(/\.transition\{[^}]*\}/g, "");
-      html = html.replace(/--tw-ring-offset-color:#fff/g, "--tw-ring-offset-color:var(--surface)").replace(/(-apple-system|BlinkMacSystemFont|"Segoe UI"|Roboto|"Helvetica Neue"|"Noto Sans"),\s*/gi, "");
+      html = html
+        .replace(/--tw-ring-offset-color:#fff/g, "--tw-ring-offset-color:var(--surface)")
+        .replace(/(-apple-system|BlinkMacSystemFont|"Segoe UI"|Roboto|"Helvetica Neue"|"Noto Sans"),\s*/gi, "");
       const webOut = process.env.ERGON_WEB_OUT || (isStandaloneWeb ? path.resolve(root, "dist/ergon-web.html") : "");
       if (webOut) {
         fs.mkdirSync(path.dirname(webOut), { recursive: true });
@@ -97,7 +85,12 @@ function singleFile(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [vendorUi(), react(), tailwindcss(), singleFile()],
+  plugins: [ergonBoot(), react(), tailwindcss(), singleFile()],
+  resolve: {
+    alias: {
+      "@": path.resolve(root, "src"),
+    },
+  },
   base: isStandaloneWeb ? "./" : "/",
   build: {
     target: "es2023",
@@ -116,17 +109,16 @@ export default defineConfig({
               const normalized = id.replaceAll("\\", "/");
               if (
                 normalized.includes("/node_modules/") ||
-                normalized.includes("/vendor/ui/") ||
-                normalized.includes("/src/lib/") ||
                 normalized.includes("/src/components/") ||
+                normalized.includes("/src/cards/") ||
+                normalized.includes("/src/lib/") ||
+                normalized.includes("/src/utils/") ||
+                normalized.includes("/src/hooks/") ||
+                normalized.includes("/src/chrome/") ||
+                normalized.includes("/src/state/") ||
+                normalized.endsWith("/src/parts.tsx") ||
                 normalized.endsWith("/src/motion.ts") ||
-                normalized.endsWith("/src/chat/Entry.tsx") ||
-                normalized.endsWith("/src/chat/LiveRunTimeline.tsx") ||
-                normalized.endsWith("/src/shell/PersonSelect.tsx") ||
-                normalized.endsWith("/src/shell/CheckpointCard.tsx") ||
-                normalized.endsWith("/src/shell/OnboardingCard.tsx") ||
-                normalized.endsWith("/src/shell/Update.tsx") ||
-                normalized.endsWith("/src/views/usePaper.ts")
+                normalized.endsWith("/src/shell/ErgonLogo.tsx")
               ) {
                 return "shared";
               }
@@ -134,5 +126,16 @@ export default defineConfig({
           },
         },
   },
-  server: { fs: { allow: [path.resolve(root, "..")] }, proxy: process.env.API_PORT ? { "/api": { target: `http://127.0.0.1:${process.env.API_PORT}`, changeOrigin: true, headers: { Origin: `http://127.0.0.1:${process.env.API_PORT}` } } } : undefined },
+  server: {
+    fs: { allow: [path.resolve(root, "..")] },
+    proxy: process.env.API_PORT
+      ? {
+          "/api": {
+            target: `http://127.0.0.1:${process.env.API_PORT}`,
+            changeOrigin: true,
+            headers: { Origin: `http://127.0.0.1:${process.env.API_PORT}` },
+          },
+        }
+      : undefined,
+  },
 });

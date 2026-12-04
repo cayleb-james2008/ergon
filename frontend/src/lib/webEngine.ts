@@ -10,7 +10,7 @@
 // ZERO hardcoded fixture replies, ZERO fixture demo pills, ZERO Rune jargon.
 import type { PluginRecommendation, PluginRegistrySource, PluginRegistryStatus, PluginSpecItem } from "@/lib/api";
 import { WEB_BASELINE_PLUGINS, WEB_COMMUNITY_DIRECTORY, type BaselinePluginEntry } from "@/lib/pluginsBaseline";
-import { inspectDelimited, parseCsv, parseDelimited } from "@/shell/FileEditor";
+import { inspectDelimited, parseCsv, parseDelimited } from "@/lib/tableParse";
 import { CANONICAL_SKILLS, CANONICAL_STARTER_PLAYBOOKS } from "@/lib/skillsCatalog";
 import { buildDeterministicPlaybookPreview, buildSignedPlaybookPack, buildSignedReceipt, sha256Hex, verifyAndParsePlaybookPack } from "@/lib/receiptExport";
 import { extractCitations } from "@/lib/words";
