@@ -104,10 +104,10 @@ export function TopBar({
   ];
 
   return (
-    <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-hairline bg-surface px-3 sm:px-4">
-      <div className="flex items-center gap-2">
+    <header className="flex h-12 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-hairline bg-surface px-2.5 sm:px-4">
+      <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
         <MobileSidebarButton onOpen={onOpenMobileSidebar} />
-        <ErgonLogo size="sm" className="sm:hidden" />
+        <ErgonLogo size="sm" markOnly className="sm:hidden" />
 
         <Tabs
           value={face}
@@ -117,7 +117,7 @@ export function TopBar({
             }
           }}
         >
-          <TabsList variant="underline" size="sm" className="gap-1">
+          <TabsList variant="underline" size="sm" className="gap-0.5 sm:gap-1">
             {navTabs.map((t) => {
               const active = face === t.id;
               return (
@@ -125,7 +125,7 @@ export function TopBar({
                   key={t.id}
                   value={t.id}
                   data-answers-via={t.id === "live" ? "2" : t.id === "manage" ? "3" : undefined}
-                  className="relative px-2.5"
+                  className="relative px-2 sm:px-2.5"
                 >
                   <span className="relative z-10 inline-flex items-center gap-1.5">
                     <span>{t.label}</span>
@@ -155,7 +155,7 @@ export function TopBar({
         />
       </DynamicIslandProvider>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
         <NativePopover
           triggerLabel="Status"
           triggerIcon={<Info className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />}
