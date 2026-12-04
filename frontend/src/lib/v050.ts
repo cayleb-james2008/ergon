@@ -580,7 +580,13 @@ export async function reconcileHarness(): Promise<
 export async function fetchManagementNodes(): Promise<Res<{ ok?: boolean; nodes: ManagementNode[] }>> {
   const r = await call<{ ok?: boolean; nodes?: ManagementNode[] }>("/api/management/nodes");
   if (!r.ok) return r;
-  return { ok: true, data: { ok: r.data.ok, nodes: Array.isArray(r.data.nodes) ? r.data.nodes : [] } };
+  // The hub names these `id` and `name`; the screens read `node_id` and `owner_name`.
+  const nodes = (Array.isArray(r.data.nodes) ? r.data.nodes : []).map((n: ManagementNode & { id?: string; name?: string }) => ({
+    ...n,
+    node_id: n.node_id || n.id || "",
+    owner_name: n.owner_name || n.name,
+  }));
+  return { ok: true, data: { ok: r.data.ok, nodes } };
 }
 
 export async function delegateTicketSolver(
