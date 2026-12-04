@@ -228,12 +228,16 @@ fn voice_download_allowlist_and_hardware_catalog() {
     assert!(voice_engine::validate_model_download_url(
         "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx"
     ).is_ok());
+    assert!(voice_engine::validate_model_download_url(
+        "https://us.aws.cdn.hf.co/xet-bridge-us/model.onnx"
+    ).is_ok());
 
     assert!(voice_engine::validate_model_download_url(
         "http://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
     ).is_err());
     assert!(voice_engine::validate_model_download_url("https://169.254.169.254/latest/meta-data").is_err());
     assert!(voice_engine::validate_model_download_url("https://evil.example/model.onnx").is_err());
+    assert!(voice_engine::validate_model_download_url("https://evil-hf.co/model.onnx").is_err());
 
     let hw = voice_engine::detect_hardware();
     assert!(hw.cpu_cores >= 1);

@@ -25,6 +25,20 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+_DLL_DIR_HANDLES = []
+if sys.platform == "win32" and hasattr(os, "add_dll_directory"):
+    for _dll_dir in (
+        Path(sys.prefix) / "Scripts",
+        Path(sys.prefix),
+        Path(sys.base_prefix),
+    ):
+        if _dll_dir.is_dir():
+            try:
+                _DLL_DIR_HANDLES.append(os.add_dll_directory(str(_dll_dir)))
+            except OSError:
+                pass
 
 import numpy as np
 import soundfile as sf

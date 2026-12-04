@@ -40,6 +40,21 @@ const ALLOWED_MODEL_HOSTS: &[&str] = &[
     "cdn-lfs-us-1.huggingface.co",
 ];
 
+fn is_allowed_model_host(host: &str) -> bool {
+    if host.is_empty()
+        || host.contains("..")
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    {
+        return false;
+    }
+    ALLOWED_MODEL_HOSTS.contains(&host)
+        || host.ends_with(".hf.co")
+        || host.ends_with(".huggingface.co")
+        || host.ends_with(".githubusercontent.com")
+}
+
 #[derive(Clone, Debug)]
 pub struct HardwareProfile {
     pub os: String,
@@ -406,6 +421,9 @@ impl VoiceManager {
             "soundfile",
             "numpy",
         ];
+        if cfg!(windows) {
+            pip_args.push("msvc-runtime");
+        }
         if profile == PROFILE_STUDIO && self.hardware.cuda_available {
             pip_args.push("qwen-tts");
         }
@@ -620,6 +638,35 @@ impl VoiceManager {
             .stdout
             .take()
             .ok_or("voice sidecar stdout unavailable")?;
+        let stderr = child.stderr.take();
+        let err_tail: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+        if let Some(err_stream) = stderr {
+            let err_sink = err_tail.clone();
+            std::thread::Builder::new()
+                .name("ergon-voice-stderr".into())
+                .spawn(move || {
+                    let mut reader = BufReader::new(err_stream);
+                    let mut line = String::new();
+                    while let Ok(n) = reader.read_line(&mut line) {
+                        if n == 0 {
+                            break;
+                        }
+                        if let Ok(mut buf) = err_sink.lock() {
+                            buf.push_str(&line);
+                            if buf.len() > 1500 {
+                                let mut keep_from = buf.len().saturating_sub(1500);
+                                while keep_from < buf.len() && !buf.is_char_boundary(keep_from) {
+                                    keep_from += 1;
+                                }
+                                let drained = buf.split_off(keep_from);
+                                *buf = drained;
+                            }
+                        }
+                        line.clear();
+                    }
+                })
+                .ok();
+        }
 
         let (tx, rx) = std::sync::mpsc::channel::<Result<u16, String>>();
         std::thread::Builder::new()
@@ -643,17 +690,25 @@ impl VoiceManager {
             })
             .ok();
 
-        let port = match rx.recv_timeout(Duration::from_secs(20)) {
+        let port = match rx.recv_timeout(Duration::from_secs(30)) {
             Ok(Ok(port)) => port,
             Ok(Err(e)) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(e);
+                let detail = err_tail.lock().map(|s| s.trim().to_string()).unwrap_or_default();
+                if detail.is_empty() {
+                    return Err(e);
+                }
+                return Err(format!("{e}: {detail}"));
             }
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("timed out waiting for local voice sidecar port".into());
+                let detail = err_tail.lock().map(|s| s.trim().to_string()).unwrap_or_default();
+                if detail.is_empty() {
+                    return Err("timed out waiting for local voice sidecar port".into());
+                }
+                return Err(format!("timed out waiting for local voice sidecar port: {detail}"));
             }
         };
 
@@ -733,7 +788,7 @@ pub fn validate_model_download_url(raw: &str) -> Result<(), String> {
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    if host.is_empty() || !ALLOWED_MODEL_HOSTS.contains(&host.as_str()) {
+    if !is_allowed_model_host(&host) {
         return Err(format!("disallowed voice model host: {host}"));
     }
     Ok(())

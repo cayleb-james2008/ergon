@@ -175,5 +175,51 @@ fn installer_hub_enforces_tokens_and_renders_host_and_employee_scripts() {
     assert_eq!(st_exe, 200);
     assert!(exe_hdr.contains("filename=\"ergon.exe\""));
     assert_eq!(exe_bytes.as_slice(), fake_pe);
+
+    // Enrolling via POST /api/desktop/pair preserves pubkey_hex and offline enrolled nodes
+    // report status="offline" and return 503 instead of hitting the Hub's local desktop.
+    let pair_body = serde_json::to_vec(&serde_json::json!({
+        "token": token,
+        "name": "WIN11-WORKSTATION",
+        "os": "windows",
+        "arch": "x86_64",
+        "driver": "windows",
+        "pubkey_hex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "x25519_pubkey_hex": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+    }))
+    .unwrap();
+    let (st_pair, _, pair_bytes) = http_req(addr, "POST", "/api/desktop/pair", &pair_body);
+    assert_eq!(st_pair, 201);
+    let paired_v: Value = serde_json::from_slice(&pair_bytes).unwrap();
+    let paired_id = paired_v["node"]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        paired_v["node"]["pubkey_hex"].as_str(),
+        Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
+    );
+    assert_eq!(
+        paired_v["node"]["x25519_pubkey_hex"].as_str(),
+        Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+    );
+
+    let (st_nodes, _, nodes_bytes) = http_req(addr, "GET", "/api/management/nodes", b"");
+    assert_eq!(st_nodes, 200);
+    let nodes_v: Value = serde_json::from_slice(&nodes_bytes).unwrap();
+    let found = nodes_v["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"].as_str() == Some(paired_id.as_str()))
+        .expect("paired node missing from /api/management/nodes");
+    assert_eq!(found["status"].as_str(), Some("offline"));
+
+    let (st_act, _, act_bytes) = http_req(
+        addr,
+        "POST",
+        &format!("/api/management/nodes/{paired_id}/action"),
+        br#"{"action":"screenshot"}"#,
+    );
+    assert_eq!(st_act, 503);
+    assert!(String::from_utf8_lossy(&act_bytes).contains("offline"));
+
     std::env::remove_var("ERGON_MODE");
 }

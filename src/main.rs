@@ -1556,8 +1556,10 @@ fn main() {
     let listener = match TcpListener::bind((host.as_str(), port)) {
         Ok(l) => l,
         Err(e) => {
-            if e.kind() == std::io::ErrorKind::AddrInUse
-                && (opts.force_open || (!opts.no_open && has_desktop_display()))
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+            ) && (opts.force_open || (!opts.no_open && has_desktop_display()))
             {
                 let base_url = desktop_url_for_bind(&host, port, tls_active);
                 let target_url =

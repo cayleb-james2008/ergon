@@ -166,6 +166,7 @@ fn render_windows_bootstrap_ps1(hub_url: &str, token: &str, role: &str, port: u1
         "#Requires -Version 5.1\r\n\
          # Ergon One-Click Windows Installer (Role: {role})\r\n\
          $ErrorActionPreference = \"Stop\"\r\n\
+         $ProgressPreference = \"SilentlyContinue\"\r\n\
          if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {{\r\n\
              $ScriptCopy = Join-Path $env:TEMP (\"Ergon-Install-\" + [Guid]::NewGuid().ToString(\"N\") + \".ps1\")\r\n\
              if ($MyInvocation.MyCommand.Path) {{ Copy-Item -LiteralPath $MyInvocation.MyCommand.Path -Destination $ScriptCopy -Force }}\r\n\
@@ -178,12 +179,15 @@ fn render_windows_bootstrap_ps1(hub_url: &str, token: &str, role: &str, port: u1
          $DestExe = Join-Path $InstallDir \"ergon.exe\"\r\n\
          New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null\r\n\
          New-Item -ItemType Directory -Path $DataDir -Force | Out-Null\r\n\
-         $ExistingSvc = Get-Service -Name \"ErgonService\" -ErrorAction SilentlyContinue\r\n\
-         if ($null -ne $ExistingSvc -and $ExistingSvc.Status -ne \"Stopped\") {{ Stop-Service -Name \"ErgonService\" -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }}\r\n\
-         Get-Process -Name \"ergon\" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\r\n\
          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12\r\n\
          Write-Host \"Downloading Ergon runtime from {hub_url}...\"\r\n\
          Invoke-WebRequest -UseBasicParsing -Uri \"{hub_url}/api/install/ergon.exe?token={token}\" -OutFile \"$DestExe.tmp\"\r\n\
+         $ExistingSvc = Get-Service -Name \"ErgonService\" -ErrorAction SilentlyContinue\r\n\
+         if ($null -ne $ExistingSvc -and $ExistingSvc.Status -ne \"Stopped\") {{ Stop-Service -Name \"ErgonService\" -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }}\r\n\
+         Stop-ScheduledTask -TaskName \"ErgonNodeAgent\" -ErrorAction SilentlyContinue\r\n\
+         Get-Process -Name \"ergon\" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\r\n\
+         Start-Sleep -Milliseconds 400\r\n\
+         if (Test-Path -LiteralPath $DestExe) {{ Remove-Item -LiteralPath $DestExe -Force }}\r\n\
          Move-Item -LiteralPath \"$DestExe.tmp\" -Destination $DestExe -Force\r\n\
          $verOut = & $DestExe --version\r\n\
          Write-Host \"Installed: $DestExe ($verOut)\"\r\n\
@@ -302,6 +306,8 @@ pub fn try_route_manage(
                         v["lease_holder"] = live["lease_holder"].clone();
                         v["latency_ms"] = live["latency_ms"].clone();
                         v["status"] = json!("online");
+                    } else if n.pubkey_hex.is_some() {
+                        v["status"] = json!("offline");
                     }
                     v
                 })
@@ -497,6 +503,18 @@ pub fn try_route_manage(
                     Err(e) => respond_err(stream, 502, &e),
                 }
             } else {
+                if let Some(node) = desktop_control::get_node(&root_cfg.data_dir, node_id) {
+                    let is_remote_node = node.pubkey_hex.is_some()
+                        || (node.driver != "sim"
+                            && !node.os.eq_ignore_ascii_case(std::env::consts::OS));
+                    if is_remote_node {
+                        return Some(respond_err(
+                            stream,
+                            503,
+                            "remote workstation is offline (tunnel not connected)",
+                        ));
+                    }
+                }
                 match desktop_control::execute_desktop_action(
                     &root_cfg.data_dir,
                     &person.id,

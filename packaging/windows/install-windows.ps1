@@ -28,6 +28,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 
 function Test-IsAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -87,9 +88,12 @@ if (-not $NoService) {
         Start-Sleep -Seconds 2
     }
 }
+Stop-ScheduledTask -TaskName "ErgonNodeAgent" -ErrorAction SilentlyContinue
 Get-Process -Name "ergon" -ErrorAction SilentlyContinue | Where-Object {
     try { $_.Path -eq $DestExe } catch { $false }
 } | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
+if (Test-Path -LiteralPath $DestExe) { Remove-Item -LiteralPath $DestExe -Force }
 
 Copy-Item -LiteralPath $ResolvedBin -Destination $DestExe -Force
 

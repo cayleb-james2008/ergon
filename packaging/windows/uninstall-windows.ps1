@@ -36,7 +36,10 @@ $TargetExe = Join-Path $InstallDir "ergon.exe"
 Get-Process -Name "ergon" -ErrorAction SilentlyContinue | Where-Object {
     try { $_.Path -eq $TargetExe } catch { $false }
 } | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 300
+Get-Process -Name "python","python3","uv" -ErrorAction SilentlyContinue | Where-Object {
+    try { $_.Path -and $_.Path.StartsWith($DataDir, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
+} | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
 
 $ruleName = "Ergon Server (TCP $Port)"
 if ($null -ne (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
@@ -67,6 +70,13 @@ if ($PurgeData) {
     if (Test-Path -LiteralPath $DataDir) {
         Write-Host "Purging data directory: $DataDir"
         Remove-Item -LiteralPath $DataDir -Recurse -Force
+    }
+    $DataParent = Split-Path -Parent $DataDir
+    if ($DataParent -and ((Split-Path -Leaf $DataParent) -eq "Ergon") -and (Test-Path -LiteralPath $DataParent)) {
+        $remaining = Get-ChildItem -LiteralPath $DataParent -Force -ErrorAction SilentlyContinue
+        if ($null -eq $remaining -or @($remaining).Count -eq 0) {
+            Remove-Item -LiteralPath $DataParent -Force -ErrorAction SilentlyContinue
+        }
     }
 } else {
     Write-Host "Preserved data directory: $DataDir (pass -PurgeData to delete workspace data)."

@@ -1858,13 +1858,19 @@ pub(super) fn try_route_system(
             let os = parsed["os"].as_str().unwrap_or("");
             let arch = parsed["arch"].as_str().unwrap_or("");
             let driver = parsed["driver"].as_str();
-            match desktop_control::pair_node_with_token(
+            let pubkey_hex = parsed["pubkey_hex"]
+                .as_str()
+                .or_else(|| parsed["ed25519_pubkey_hex"].as_str());
+            let x25519_pubkey_hex = parsed["x25519_pubkey_hex"].as_str();
+            match desktop_control::pair_node_with_keys(
                 &root_cfg.data_dir,
                 token,
                 name,
                 os,
                 arch,
                 driver,
+                pubkey_hex,
+                x25519_pubkey_hex,
             ) {
                 Ok(node) => respond_json(
                     stream,

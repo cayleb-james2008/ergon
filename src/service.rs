@@ -757,6 +757,16 @@ pub fn install_service(cfg: &ServiceConfig) -> Result<String, String> {
     let _ = Command::new("sc.exe")
         .args(["delete", &cfg.service_name])
         .output();
+    for _ in 0..15 {
+        let still_there = Command::new("sc.exe")
+            .args(["query", &cfg.service_name])
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !still_there {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
     for args in &cmds {
         run_sc(args)?;
     }
