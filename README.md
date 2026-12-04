@@ -145,7 +145,7 @@ Ergon separates probabilistic LLM routing from deterministic computation (`i128`
 
 ![Ergon Architecture](docs/architecture.svg)
 
-- **Deep dives:** [`docs/COOLIFY.md`](docs/COOLIFY.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`SECURITY.md`](SECURITY.md) · [`docs/BACKEND_API.md`](docs/BACKEND_API.md) · [`evals/README.md`](evals/README.md) · [`CLAIMS.md`](CLAIMS.md) · [`MVP.md`](MVP.md) · [`CHANGELOG.md`](CHANGELOG.md)
+- **Deep dives:** [`docs/COOLIFY.md`](docs/COOLIFY.md) · [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`SECURITY.md`](SECURITY.md) · [`docs/BACKEND_API.md`](docs/BACKEND_API.md) · [`evals/README.md`](evals/README.md) · [`CLAIMS.md`](CLAIMS.md) · [`docs/MVP.md`](docs/MVP.md) · [`CHANGELOG.md`](CHANGELOG.md)
 
 ## License
 
