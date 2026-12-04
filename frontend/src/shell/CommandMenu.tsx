@@ -1,4 +1,17 @@
-import { Activity, FileText, LifeBuoy, MessageSquare, Pencil, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import {
+  Activity,
+  FileText,
+  GitBranch,
+  Inbox,
+  Laptop,
+  LayoutDashboard,
+  LifeBuoy,
+  MessageSquare,
+  Pencil,
+  Settings,
+  ShieldCheck,
+  SlidersHorizontal,
+} from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -10,6 +23,7 @@ import {
 import { openThing } from "@/chrome/FocusSheet";
 import type { WorkspaceFile } from "@/lib/api";
 import { scrubUserText, type SwarmSummary } from "@/lib/v050";
+import type { ManagementSection } from "@/shell/ManagementShell";
 import type { AppFace, UiMode } from "@/state/useErgonState";
 
 export function CommandMenu({
@@ -18,6 +32,8 @@ export function CommandMenu({
   agentName = "Companion",
   uiMode,
   showManage,
+  inManagement = false,
+  onSelectManagementSection,
   tasks,
   files,
   onNavigate,
@@ -29,6 +45,8 @@ export function CommandMenu({
   agentName?: string;
   uiMode: UiMode;
   showManage: boolean;
+  inManagement?: boolean;
+  onSelectManagementSection?: (s: ManagementSection) => void;
   tasks: SwarmSummary[];
   files: WorkspaceFile[];
   onNavigate: (face: AppFace) => void;
@@ -41,50 +59,86 @@ export function CommandMenu({
   };
 
   return (
-    <CommandDialog
-      open={open}
-      onOpenChange={onOpenChange}
-    >
-      <CommandInput placeholder="Search tasks, files, or jump to a view..." />
+    <CommandDialog open={open} onOpenChange={onOpenChange}>
+      <CommandInput
+        placeholder={
+          inManagement
+            ? "Search delegations, workstations, or operations sections..."
+            : "Search tasks, files, or jump to a view..."
+        }
+      />
       <CommandList>
-        <CommandEmpty>No matching tasks or commands found.</CommandEmpty>
+        <CommandEmpty>No matching items found.</CommandEmpty>
 
-        <CommandGroup heading="Workspace">
-          <CommandItem onSelect={() => run(() => onNavigate("chat"))}>
-            <MessageSquare className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <span>Open {agentName} chat</span>
-          </CommandItem>
-          <CommandItem onSelect={() => run(() => openThing("identity"))}>
-            <Pencil className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <span>Name or customize {agentName}</span>
-          </CommandItem>
-          <CommandItem onSelect={() => run(() => onNavigate("live"))}>
-            <Activity className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <span>Open Live View</span>
-          </CommandItem>
-          {showManage && (
-            <CommandItem onSelect={() => run(() => onNavigate("manage"))}>
+        {inManagement ? (
+          <CommandGroup heading="Ergon Control">
+            <CommandItem onSelect={() => run(() => onSelectManagementSection?.("command"))}>
+              <LayoutDashboard className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Command Center</span>
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => onSelectManagementSection?.("delegations"))}>
+              <GitBranch className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Agent Delegations</span>
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => onSelectManagementSection?.("tickets"))}>
+              <Inbox className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>IT Triage</span>
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => onSelectManagementSection?.("fleet"))}>
+              <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Fleet &amp; Nodes</span>
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => onSelectManagementSection?.("governance"))}>
               <ShieldCheck className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>Open Management</span>
+              <span>Governance &amp; Audit</span>
             </CommandItem>
-          )}
-          {uiMode === "advanced" && (
-            <CommandItem onSelect={() => run(onOpenInspector)}>
-              <SlidersHorizontal className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>Open Inspector &amp; Harness</span>
+            <CommandItem onSelect={() => run(() => openThing("installer"))}>
+              <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Enroll Employee Workstation</span>
             </CommandItem>
-          )}
-          <CommandItem onSelect={() => run(() => openThing("help"))}>
-            <LifeBuoy className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <span>Need help (IT ticket)</span>
-          </CommandItem>
-          <CommandItem onSelect={() => run(() => openThing("settings"))}>
-            <Settings className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <span>Settings</span>
-          </CommandItem>
-        </CommandGroup>
+            <CommandItem onSelect={() => run(() => openThing("settings"))}>
+              <Settings className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Settings</span>
+            </CommandItem>
+          </CommandGroup>
+        ) : (
+          <CommandGroup heading="Workspace">
+            <CommandItem onSelect={() => run(() => onNavigate("chat"))}>
+              <MessageSquare className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Open {agentName} chat</span>
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => openThing("identity"))}>
+              <Pencil className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Name or customize {agentName}</span>
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => onNavigate("live"))}>
+              <Activity className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Open Live View</span>
+            </CommandItem>
+            {showManage && (
+              <CommandItem onSelect={() => run(() => onNavigate("manage"))}>
+                <ShieldCheck className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                <span>Open Control Center</span>
+              </CommandItem>
+            )}
+            {uiMode === "advanced" && (
+              <CommandItem onSelect={() => run(onOpenInspector)}>
+                <SlidersHorizontal className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                <span>Open Inspector &amp; Harness</span>
+              </CommandItem>
+            )}
+            <CommandItem onSelect={() => run(() => openThing("help"))}>
+              <LifeBuoy className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Need help (IT ticket)</span>
+            </CommandItem>
+            <CommandItem onSelect={() => run(() => openThing("settings"))}>
+              <Settings className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <span>Settings</span>
+            </CommandItem>
+          </CommandGroup>
+        )}
 
-        {tasks.length > 0 && (
+        {!inManagement && tasks.length > 0 && (
           <CommandGroup heading="Tasks">
             {tasks.slice(0, 6).map((t) => (
               <CommandItem key={t.id} onSelect={() => run(() => onOpenSwarm(t.id))}>
@@ -95,7 +149,7 @@ export function CommandMenu({
           </CommandGroup>
         )}
 
-        {files.length > 0 && (
+        {!inManagement && files.length > 0 && (
           <CommandGroup heading="Files">
             {files.slice(0, 6).map((f) => (
               <CommandItem key={f.path} onSelect={() => run(() => openThing(`file:${f.path}`))}>

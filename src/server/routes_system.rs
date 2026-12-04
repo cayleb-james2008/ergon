@@ -42,6 +42,7 @@ fn personal_config_json(state: &AppState, runtime: &PersonRuntime) -> Value {
     })
 }
 
+#[cfg(feature = "management")]
 fn desktop_pair_rate_allowed(client: Option<std::net::IpAddr>) -> bool {
     static ATTEMPTS: Mutex<Option<HashMap<String, Vec<u64>>>> = Mutex::new(None);
     let key = client
@@ -84,12 +85,19 @@ pub(super) fn try_route_system(
         .unwrap_or(12 * 3600)
         .clamp(300, 30 * 86_400);
     Some(match (req.method.as_str(), req.path.as_str()) {
+        #[cfg(feature = "management")]
         ("GET" | "HEAD", "/" | "/phone" | "/manage") => {
+            serve_page(stream, state, req, person, ui::index_html(), auth_enforced)
+        }
+        #[cfg(not(feature = "management"))]
+        ("GET" | "HEAD", "/" | "/phone") => {
             serve_page(stream, state, req, person, ui::index_html(), auth_enforced)
         }
         ("GET" | "HEAD", path) if path.starts_with("/chunks/") => serve_chunk(stream, req, path),
         ("GET" | "HEAD", "/api/health") => {
-            let mode = if std::env::var("ERGON_MODE").ok().as_deref() == Some("manager") {
+            let mode = if cfg!(feature = "management")
+                && std::env::var("ERGON_MODE").ok().as_deref() == Some("manager")
+            {
                 "manager"
             } else {
                 "employee"
@@ -99,6 +107,7 @@ pub(super) fn try_route_system(
                 "name": "ergon",
                 "version": env!("CARGO_PKG_VERSION"),
                 "mode": mode,
+                "management_compiled": cfg!(feature = "management"),
                 "auth_required": auth_enforced,
                 "needs_setup": !state.auth.has_users(),
                 "oidc_enabled": state.auth.oidc_enabled(),
@@ -588,6 +597,8 @@ pub(super) fn try_route_system(
                 search::write_json_bool(buf, oidc_enabled);
                 buf.extend_from_slice(br#","tls":"#);
                 search::write_json_bool(buf, tls_enabled);
+                buf.extend_from_slice(br#","management_compiled":"#);
+                search::write_json_bool(buf, cfg!(feature = "management"));
                 buf.extend_from_slice(br#"},"scheduler_enabled":"#);
                 search::write_json_bool(buf, state.scheduler_enabled);
                 buf.extend_from_slice(br#","person":{"id":"#);
@@ -1841,6 +1852,7 @@ pub(super) fn try_route_system(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
+        #[cfg(feature = "management")]
         ("POST", "/api/desktop/pair") => {
             if !desktop_pair_rate_allowed(client_ip) {
                 return Some(respond_err(
@@ -1862,6 +1874,7 @@ pub(super) fn try_route_system(
                 .as_str()
                 .or_else(|| parsed["ed25519_pubkey_hex"].as_str());
             let x25519_pubkey_hex = parsed["x25519_pubkey_hex"].as_str();
+            let hub_id = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir).ok();
             match desktop_control::pair_node_with_keys(
                 &root_cfg.data_dir,
                 token,
@@ -1875,7 +1888,12 @@ pub(super) fn try_route_system(
                 Ok(node) => respond_json(
                     stream,
                     201,
-                    &json!({ "ok": true, "node": node.to_json() }),
+                    &json!({
+                        "ok": true,
+                        "node": node.to_json(),
+                        "hub_pubkey_hex": hub_id.as_ref().map(|h| h.ed25519_pubkey_hex.as_str()),
+                        "hub_fingerprint": hub_id.as_ref().map(|h| h.fingerprint.as_str()),
+                    }),
                 ),
                 Err(e) => respond_err(stream, e.status_code(), e.message()),
             }
@@ -2090,6 +2108,7 @@ pub(super) fn try_route_system(
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
+        #[cfg(feature = "management")]
         ("POST", "/api/management/tickets/ingest") => {
             let is_admin = if auth_enforced {
                 principal.is_some_and(|p| p.role.is_admin())
@@ -2142,6 +2161,7 @@ pub(super) fn try_route_system(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
+        #[cfg(feature = "management")]
         ("GET", "/api/management/tickets") => {
             let is_admin = if auth_enforced {
                 principal.is_some_and(|p| p.role.is_admin())
@@ -2162,6 +2182,7 @@ pub(super) fn try_route_system(
                 .collect();
             respond_json(stream, 200, &json!({ "ok": true, "tickets": tickets }))
         }
+        #[cfg(feature = "management")]
         ("POST", path)
             if path.starts_with("/api/management/tickets/") && path.ends_with("/resolve") =>
         {
@@ -2193,6 +2214,7 @@ pub(super) fn try_route_system(
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
+        #[cfg(feature = "management")]
         ("POST", path)
             if path.starts_with("/api/management/tickets/")
                 && path.ends_with("/run-support-agent") =>

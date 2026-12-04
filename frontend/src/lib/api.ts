@@ -274,6 +274,7 @@ export type Status = {
   model_base_url?: string;
   is_loopback_model?: boolean;
   auto_detected?: boolean;
+  management_compiled?: boolean;
   engine_mode?: "native" | "browser" | "byok";
   capabilities?: ServerCapabilities;
   scheduler?: SchedulerStatus;
@@ -290,20 +291,17 @@ export type InstallerBundlePayload = {
   expires_ms: number;
   hub_url: string;
   hub_urls: string[];
+  hub_pubkey_hex?: string;
+  hub_fingerprint?: string;
   windows_binary_ready: boolean;
   windows_setup_exe_ready?: boolean;
   phone_urls: string[];
   installers: {
     windows_employee_exe_url?: string;
-    windows_host_exe_url?: string;
     windows_employee_url: string;
-    windows_host_url: string;
     windows_employee_cmd: string;
-    windows_host_cmd: string;
     unix_employee_url: string;
-    unix_host_url: string;
     unix_employee_cmd: string;
-    unix_host_cmd: string;
   };
 };
 

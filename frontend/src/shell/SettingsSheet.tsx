@@ -115,40 +115,42 @@ export function SettingsSheet({
             </div>
           </div>
 
-          <div className="flex flex-col gap-2 border-t border-hairline pt-4">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
-              <SlidersHorizontal className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-              Experience mode
-            </span>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {modeOptions.map((opt) => {
-                const active = uiMode === opt.id;
-                return (
-                  <Button
-                    key={opt.id}
-                    variant={active ? "default" : "outline"}
-                    className="h-auto sm:h-auto flex-col items-start gap-0.5 px-3 py-2.5 text-left"
-                    onClick={() => setUiMode(opt.id)}
-                  >
-                    <span className="text-sm font-medium">{opt.label}</span>
-                    <span className="text-xs font-normal opacity-80">{opt.desc}</span>
-                  </Button>
-                );
-              })}
+          {serverMode !== "manager" && (
+            <div className="flex flex-col gap-2 border-t border-hairline pt-4">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+                <SlidersHorizontal className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                Experience mode
+              </span>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {modeOptions.map((opt) => {
+                  const active = uiMode === opt.id;
+                  return (
+                    <Button
+                      key={opt.id}
+                      variant={active ? "default" : "outline"}
+                      className="h-auto sm:h-auto flex-col items-start gap-0.5 px-3 py-2.5 text-left"
+                      onClick={() => setUiMode(opt.id)}
+                    >
+                      <span className="text-sm font-medium">{opt.label}</span>
+                      <span className="text-xs font-normal opacity-80">{opt.desc}</span>
+                    </Button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
               <Shield className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-              Account &amp; device
+              {serverMode === "manager" ? "Hub & admin session" : "Account & device"}
             </span>
             <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-sm">
-              {identity && (
+              {serverMode !== "manager" && identity && (
                 <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2">
                   <div className="min-w-0">
                     <div className="font-medium text-ink">Companion: {identity.name}</div>
-                    <div className="truncate text-xs text-ink-3">{identity.tagline}</div>
+                    <div className="truncate text-xs text-ink-2">{identity.tagline}</div>
                   </div>
                   <Button
                     variant="outline"
@@ -167,7 +169,7 @@ export function SettingsSheet({
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Role</span>
-                <PhasePill phase={serverMode === "manager" ? "Manager" : auth?.user?.role || "Employee"} tone="info" />
+                <PhasePill phase={serverMode === "manager" ? "Admin Hub" : auth?.user?.role || "Employee"} tone="info" />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Model</span>
@@ -179,30 +181,32 @@ export function SettingsSheet({
                 <span className="text-ink-2">Engine version</span>
                 <span className="font-mono text-xs text-ink-2">{status?.version || "0.50.0"}</span>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-ink-2">
-                  <Mic className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  Local voice chat
-                </span>
-                <div className="flex items-center gap-2">
-                  <PhasePill
-                    phase={voiceStatus?.installed ? voiceStatus.profile : "Not installed"}
-                    tone={voiceStatus?.installed ? "active" : "inactive"}
-                  />
-                  {voiceStatus?.installed && (
-                    <ConfirmMorph
-                      label="Remove"
-                      prompt="Remove local voice models?"
-                      confirmLabel="Remove"
-                      size="xs"
-                      onConfirm={async () => {
-                        const r = await uninstallVoiceModels();
-                        if (r.ok) setVoiceStatus(r.data);
-                      }}
+              {serverMode !== "manager" && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-ink-2">
+                    <Mic className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    Local voice chat
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <PhasePill
+                      phase={voiceStatus?.installed ? voiceStatus.profile : "Not installed"}
+                      tone={voiceStatus?.installed ? "active" : "inactive"}
                     />
-                  )}
+                    {voiceStatus?.installed && (
+                      <ConfirmMorph
+                        label="Remove"
+                        prompt="Remove local voice models?"
+                        confirmLabel="Remove"
+                        size="xs"
+                        onConfirm={async () => {
+                          const r = await uninstallVoiceModels();
+                          if (r.ok) setVoiceStatus(r.data);
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
               {status?.network_urls && status.network_urls.length > 0 && (
                 <div className="flex flex-col gap-1.5 border-t border-hairline pt-2">
                   <span className="inline-flex items-center gap-1.5 text-xs text-ink-3">

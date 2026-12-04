@@ -453,6 +453,17 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             RouteAccess::AuthenticatedSelf
         }
         ("GET", "/api/library/methods" | "/api/economy/stats") => RouteAccess::AuthenticatedSelf,
+        ("GET", "/api/sensei/recommendations" | "/api/context/digest" | "/api/growth/overview") => {
+            RouteAccess::AuthenticatedSelf
+        }
+        (
+            "POST",
+            "/api/sensei/breakthroughs"
+                | "/api/sensei/adopt"
+                | "/api/context/synthesize"
+                | "/api/growth/experiments"
+                | "/api/routines/quick-schedule",
+        ) => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/library/apps") => RouteAccess::RequireAdmin,
         ("POST", p)
             if p.starts_with("/api/apps/")

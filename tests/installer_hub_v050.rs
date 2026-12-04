@@ -136,10 +136,13 @@ fn installer_hub_enforces_tokens_and_renders_host_and_employee_scripts() {
     let mv: Value = serde_json::from_slice(&mint_body).unwrap();
     assert_eq!(mv["ok"], true);
     assert_eq!(mv["windows_binary_ready"], true);
+    assert!(mv["hub_pubkey_hex"].as_str().is_some_and(|s| s.len() >= 32));
+    assert!(mv["installers"].get("windows_host_url").is_none());
+    assert!(mv["installers"].get("windows_host_exe_url").is_none());
     let token = mv["token"].as_str().unwrap();
     assert!(desktop_control::is_active_pair_token(&tmp.cfg.data_dir, token));
 
-    // Employee PowerShell script downloads staged exe + registers ErgonService + ErgonNodeAgent.
+    // Employee PowerShell script downloads staged exe + registers ErgonService + ErgonNodeAgent pinned to hub_pubkey_hex.
     let (st_emp, _, emp_bytes) = http_req(
         addr,
         "GET",
@@ -149,21 +152,25 @@ fn installer_hub_enforces_tokens_and_renders_host_and_employee_scripts() {
     assert_eq!(st_emp, 200);
     let emp_ps1 = String::from_utf8(emp_bytes).unwrap();
     assert!(emp_ps1.contains("node-agent --enroll"));
+    assert!(emp_ps1.contains("--hub-pubkey"));
     assert!(emp_ps1.contains("ErgonNodeAgent"));
     assert!(emp_ps1.contains("ERGON_MODE=employee"));
 
-    // Host Box PowerShell script binds 0.0.0.0 and installs manager service without node-agent.
-    let (st_host, _, host_bytes) = http_req(
+    // Network download of role=host or role=manager MUST be blocked (403 Forbidden).
+    let (st_host_ps, _, _) = http_req(
         addr,
         "GET",
         &format!("/api/install/windows?token={token}&role=host&port=8787"),
         b"",
     );
-    assert_eq!(st_host, 200);
-    let host_ps1 = String::from_utf8(host_bytes).unwrap();
-    assert!(host_ps1.contains("--mode manager"));
-    assert!(host_ps1.contains("ERGON_MODE=manager"));
-    assert!(host_ps1.contains("Ergon Management Console.lnk"));
+    assert_eq!(st_host_ps, 403);
+    let (st_host_exe, _, _) = http_req(
+        addr,
+        "GET",
+        &format!("/api/install/Ergon-Setup.exe?token={token}&role=manager&port=8787"),
+        b"",
+    );
+    assert_eq!(st_host_exe, 403);
 
     // Staged ergon.exe serves exact bytes with active token.
     let (st_exe, exe_hdr, exe_bytes) = http_req(

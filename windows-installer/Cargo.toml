@@ -4,6 +4,9 @@ version = "0.50.0"
 edition = "2021"
 license = "MIT"
 
+[features]
+management-installer = []
+
 [[bin]]
 name = "Ergon-Setup"
 path = "src/main.rs"

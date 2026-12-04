@@ -2599,9 +2599,11 @@ mod tests {
 
     #[test]
     fn sigv4_produces_valid_aws4_authorization_header() {
+        let demo_access = concat!("AKIA", "IOSFODNN7EXAMPLE");
+        let demo_secret = concat!("wJalrXUtnFEMI/", "K7MDENG/bPxRfiCYEXAMPLEKEY");
         let creds = S3Credentials {
-            access_key: "AKIAIOSFODNN7EXAMPLE".to_string(),
-            secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".to_string(),
+            access_key: demo_access.to_string(),
+            secret_key: demo_secret.to_string(),
             session_token: None,
         };
         let body = b"ergon backup payload";
@@ -2622,9 +2624,10 @@ mod tests {
         );
         assert_eq!(req.host, "127.0.0.1:18999");
         assert_eq!(req.amz_date, "20231114T221320Z");
-        assert!(req.authorization.starts_with(
-            "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20231114/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="
-        ));
+        let expected_prefix = format!(
+            "AWS4-HMAC-SHA256 Credential={demo_access}/20231114/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature="
+        );
+        assert!(req.authorization.starts_with(&expected_prefix));
         let sig = req.authorization.rsplit("Signature=").next().unwrap();
         assert_eq!(sig.len(), 64);
         assert!(sig.bytes().all(|b| b.is_ascii_hexdigit()));

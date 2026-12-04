@@ -1444,8 +1444,9 @@ pub(super) fn try_route_runs_and_chat(
             }
         }
         ("GET", "/api/session/bootstrap") => {
-            let is_manager = std::env::var("ERGON_MODE").ok().as_deref() == Some("manager")
-                || desktop_control::is_caller_admin(&state.cfg.data_dir, &person.id);
+            let is_manager = cfg!(feature = "management")
+                && (std::env::var("ERGON_MODE").ok().as_deref() == Some("manager")
+                    || desktop_control::is_caller_admin(&state.cfg.data_dir, &person.id));
             let mode = if is_manager { "manager" } else { "employee" };
             let identity = crate::agent_identity::load_or_init(&runtime.cfg.data_dir, &person.id);
             let (main_thread, tasks) = {
@@ -1507,12 +1508,24 @@ pub(super) fn try_route_runs_and_chat(
             .into_iter()
             .map(|n| n.to_json())
             .collect();
+            let sensei_recommendations: Vec<Value> = crate::sensei::recommend_for_person_dir(
+                &state.cfg.data_dir,
+                &runtime.cfg.data_dir,
+                person,
+                4,
+            )
+            .into_iter()
+            .map(|r| r.to_json())
+            .collect();
+            let context_digest =
+                crate::context_synthesis::digest_summary_json(&runtime.cfg.data_dir);
             respond_json(
                 stream,
                 200,
                 &json!({
                     "ok": true,
                     "mode": mode,
+                    "management_compiled": cfg!(feature = "management"),
                     "person": {
                         "id": person.id,
                         "name": person.name,
@@ -1524,6 +1537,8 @@ pub(super) fn try_route_runs_and_chat(
                     "files": files,
                     "active_swarm": active_swarm,
                     "harness_summary": harness_summary,
+                    "sensei_recommendations": sensei_recommendations,
+                    "context_digest": context_digest,
                     "tickets": tickets,
                     "nodes": nodes,
                 }),

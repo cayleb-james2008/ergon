@@ -4,6 +4,22 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## 0.50.0 - 2026-12-04
+
+Full end-to-end rebuild splitting Employee Edition from the isolated Management Control Plane, introducing a personalized single-companion desktop experience, native multi-agent swarms with Live Agent View, optional frontier local neural voice chat, and a standalone Management Operations Hub.
+
+- **4-Layer Employee vs. Management Separation (`Cargo.toml`, `src/cli_app.rs`, `src/bin/ergon_manager.rs`, `src/remote_tunnel.rs`, `src/server/mod.rs`, `src/server/routes_manage.rs`, `windows-installer/`):**
+  - Added Cargo feature `management` (`default = ["management"]`) and dedicated `ergon-manager` binary; public `ergon` binaries built with `--no-default-features` strip `/manage`, `/api/management/*`, and `/api/tunnel/ws` at compile time (`404`) and exit `2` on `--mode manager`.
+  - Enforced pre-auth loopback + `ERGON_MGMT_ALLOW_IPS` CIDR IP boundary on Management surfaces (`403` to untrusted LAN peers, with `ERGON_TRUST_PROXY` anti-spoofing guard).
+  - Implemented persistent `0600` Ed25519 Hub identity (`hub_identity.json`) signing WS upgrade nonces verified by employee nodes via `--hub-pubkey` / `ERGON_HUB_PUBKEY`.
+  - Split `Ergon-Setup.exe` (Employee-only) from `Ergon-Management-Setup.exe` (`--features management-installer`, private release channel) and blocked `?role=host` downloads (`403`).
+- **Standalone Management Control Plane UI (`frontend/src/shell/ManagementShell.tsx`, `frontend/src/views/ManageApp.tsx`, `frontend/src/App.tsx`):**
+  - Replaced employee-facing chrome in Management mode with dedicated navigation (`Command Center`, `Agent Delegations`, `IT Triage`, `Fleet & Nodes`, `Governance & Audit`), executive swarm delegation bar (`POST /api/management/delegate`, `GET /api/management/swarms`), fleet health metrics, IT TicketSolver orchestration, and live Hub security posture (`GET /api/management/security`).
+- **Companion Workspace, Personalized Naming, Native Swarms & Frontier Voice (`frontend/src/views/ChatSpine.tsx`, `frontend/src/views/LiveAgentView.tsx`, `frontend/src/shell/VoiceDrawer.tsx`, `src/swarm/`, `src/voice.rs`, `windows-desktop/`):**
+  - Simplified employee home UI around one persistent named companion with inline permission cards, guided app setup cards, live streaming working thoughts, Live Agent View, opt-in local neural voice tiers (`Frontier Standard` & `Frontier Studio Pro`), and standalone `ergon-desktop.exe` desktop windowing.
+- **Documentation & Repository Hygiene (`README.md`, `ARCHITECTURE.md`, `SECURITY.md`, `.github/workflows/*`):**
+  - Added governance templates, pinned all third-party GitHub Actions to 40-hex commit SHAs with `persist-credentials: false` and job-scoped permissions, refreshed high-DPI UI screenshots, and verified `gitleaks --no-git`, `actionlint`, and `zizmor` clean.
+
 ## 0.47.0 - 2026-11-28
 
 Made **Coolify** a first-class self-hosted deployment option alongside the single-binary installers, added reverse-proxy HTTPS awareness, and introduced **per-employee encrypted AI seat keys** tailored for **OpenCode Go** (`$20`/employee plans defaulting to `deepseek-v4.1-flash`).

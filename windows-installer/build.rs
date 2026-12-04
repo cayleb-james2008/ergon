@@ -35,10 +35,17 @@ fn main() {
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let is_management = env::var_os("CARGO_FEATURE_MANAGEMENT_INSTALLER").is_some();
 
-    let cli_exe = resolve_payload("ERGON_PAYLOAD_CLI_EXE", "ergon.exe", &manifest_dir);
+    let default_cli_name = if is_management {
+        "ergon-manager.exe"
+    } else {
+        "ergon.exe"
+    };
+    let cli_exe = resolve_payload("ERGON_PAYLOAD_CLI_EXE", default_cli_name, &manifest_dir);
     let desk_exe = resolve_payload("ERGON_PAYLOAD_DESKTOP_EXE", "ergon-desktop.exe", &manifest_dir);
 
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_MANAGEMENT_INSTALLER");
     println!("cargo:rerun-if-env-changed=ERGON_PAYLOAD_CLI_EXE");
     println!("cargo:rerun-if-env-changed=ERGON_PAYLOAD_DESKTOP_EXE");
     println!("cargo:rerun-if-changed={}", cli_exe.display());
@@ -99,6 +106,16 @@ fn main() {
 
     let ico_escaped = ico_path.to_string_lossy().replace('\\', "/");
     let man_escaped = win_manifest.to_string_lossy().replace('\\', "/");
+    let file_desc = if is_management {
+        "Ergon Management Console Setup"
+    } else {
+        "Ergon Employee Desktop Setup"
+    };
+    let product_name = if is_management {
+        "Ergon Management Console"
+    } else {
+        "Ergon"
+    };
     let rc_path = out_dir.join("setup.rc");
     fs::write(
         &rc_path,
@@ -114,9 +131,9 @@ fn main() {
                  BLOCK \"040904b0\"\n\
                  BEGIN\n\
                    VALUE \"CompanyName\", \"Ergon\"\n\
-                   VALUE \"FileDescription\", \"Ergon Installer & Role Setup\"\n\
+                   VALUE \"FileDescription\", \"{file_desc}\"\n\
                    VALUE \"FileVersion\", \"0.50.0\"\n\
-                   VALUE \"ProductName\", \"Ergon\"\n\
+                   VALUE \"ProductName\", \"{product_name}\"\n\
                    VALUE \"ProductVersion\", \"0.50.0\"\n\
                  END\n\
                END\n\

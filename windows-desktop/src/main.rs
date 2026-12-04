@@ -98,18 +98,44 @@ fn parse_args(args: &[String]) -> DesktopOpts {
     opts
 }
 
-fn find_sibling_ergon_cli() -> PathBuf {
+fn find_sibling_ergon_cli(is_manager: bool) -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let name = if cfg!(windows) { "ergon.exe" } else { "ergon" };
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return cand;
+            if is_manager {
+                let mgr_name = if cfg!(windows) {
+                    "ergon-manager.exe"
+                } else {
+                    "ergon-manager"
+                };
+                let mgr_cand = dir.join(mgr_name);
+                if mgr_cand.is_file() {
+                    return mgr_cand;
+                }
+            }
+            let emp_name = if cfg!(windows) { "ergon.exe" } else { "ergon" };
+            let emp_cand = dir.join(emp_name);
+            if emp_cand.is_file() {
+                return emp_cand;
+            }
+            let mgr_name = if cfg!(windows) {
+                "ergon-manager.exe"
+            } else {
+                "ergon-manager"
+            };
+            let mgr_cand = dir.join(mgr_name);
+            if mgr_cand.is_file() {
+                return mgr_cand;
             }
         }
     }
     PathBuf::from(if cfg!(windows) {
-        r"C:\Program Files\Ergon\ergon.exe"
+        if is_manager {
+            r"C:\Program Files\Ergon Management\ergon-manager.exe"
+        } else {
+            r"C:\Program Files\Ergon\ergon.exe"
+        }
+    } else if is_manager {
+        "ergon-manager"
     } else {
         "ergon"
     })
@@ -200,7 +226,7 @@ fn open_external_url(url: &str) {
 }
 
 fn run_node_agent_wrapper(extra_args: &[String]) -> i32 {
-    let cli = find_sibling_ergon_cli();
+    let cli = find_sibling_ergon_cli(false);
     let mut cmd = Command::new(&cli);
     cmd.arg("node-agent")
         .args(extra_args)
@@ -219,7 +245,8 @@ fn ensure_backend_running(opts: &DesktopOpts, origin: &str) -> (Option<Child>, O
         return (None, Some(live_mode));
     }
 
-    let cli = find_sibling_ergon_cli();
+    let is_mgr = opts.mode.as_deref() == Some("manager");
+    let cli = find_sibling_ergon_cli(is_mgr);
     if !cli.exists() {
         return (None, opts.mode.clone());
     }
@@ -270,7 +297,7 @@ fn run_windows_window(target_url: &str, origin: &str, is_manager: bool, mut owne
 
     let event_loop = EventLoop::new();
     let title = if is_manager {
-        "Ergon Management Console"
+        "Ergon Control Center"
     } else {
         "Ergon"
     };

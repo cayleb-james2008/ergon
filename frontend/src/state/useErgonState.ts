@@ -20,11 +20,14 @@ import {
 } from "@/lib/api";
 import {
   approvePromotion,
+  delegateManagementSwarm,
   delegateTicketSolver,
   disconnectManagementNode,
   fetchHarnessStatus,
   fetchManagementAudit,
   fetchManagementNodes,
+  fetchManagementSecurity,
+  fetchManagementSwarms,
   fetchPromotions,
   fetchSessionBootstrap,
   fetchSwarmDelta,
@@ -50,6 +53,8 @@ import {
   type HarnessStatusPayload,
   type ManagementAuditEntry,
   type ManagementNode,
+  type ManagementSecurityPayload,
+  type ManagementSwarmSummary,
   type PromotionItem,
   type SwarmBoardMessage,
   type SwarmCapture,
@@ -181,6 +186,7 @@ export function useErgonState() {
   const [authLoading, setAuthLoading] = useState(true);
   const [status, setStatus] = useState<Status | null>(null);
   const [serverMode, setServerMode] = useState<"employee" | "manager">("employee");
+  const [managementCompiled, setManagementCompiled] = useState<boolean>(false);
   const [identity, setIdentity] = useState<AgentIdentity>(DEFAULT_IDENTITY);
   const [face, setFace] = useState<AppFace>(() => initialFaceFromLocation());
   const [splitPane, setSplitPane] = useState(false);
@@ -210,6 +216,9 @@ export function useErgonState() {
   const [harnessStatus, setHarnessStatus] = useState<HarnessStatusPayload | null>(null);
   const [promotions, setPromotions] = useState<PromotionItem[]>([]);
   const [auditEntries, setAuditEntries] = useState<ManagementAuditEntry[]>([]);
+  const [auditChainVerified, setAuditChainVerified] = useState<boolean>(true);
+  const [managementSwarms, setManagementSwarms] = useState<ManagementSwarmSummary[]>([]);
+  const [managementSecurity, setManagementSecurity] = useState<ManagementSecurityPayload | null>(null);
   const [solverSwarm, setSolverSwarm] = useState<SwarmDetailPayload | null>(null);
 
   const [streamStatus, setStreamStatus] = useState<"connected" | "reconnecting" | "offline">("offline");
@@ -268,16 +277,25 @@ export function useErgonState() {
       call<Status>("/api/status"),
       fetchSessionBootstrap(),
     ]);
-    if (stRes.ok) setStatus(stRes.data);
+    if (stRes.ok) {
+      setStatus(stRes.data);
+      if (typeof stRes.data.management_compiled === "boolean") {
+        setManagementCompiled(stRes.data.management_compiled);
+      }
+    }
 
     if (bootRes.ok) {
       const b = bootRes.data;
-      setServerMode(b.mode === "manager" ? "manager" : "employee");
+      const compiled = b.management_compiled !== false;
+      setManagementCompiled(compiled);
+      setServerMode(compiled && b.mode === "manager" ? "manager" : "employee");
       if (b.identity) {
         setIdentity(normalizeIdentity(b.identity));
       }
-      if (window.location.pathname.startsWith("/manage") || b.mode === "manager") {
+      if (compiled && (window.location.pathname.startsWith("/manage") || b.mode === "manager")) {
         setFace((cur) => (cur === "chat" && b.mode === "manager" ? "manage" : cur));
+      } else if (!compiled) {
+        setFace((cur) => (cur === "manage" ? "chat" : cur));
       }
       if (b.main_thread) {
         setThreadId(b.main_thread.id || "main");
@@ -347,16 +365,25 @@ export function useErgonState() {
   }, []);
 
   const loadManagementData = useCallback(async () => {
-    const [nodesRes, ticketsRes, auditRes, promoRes] = await Promise.all([
+    const [nodesRes, ticketsRes, auditRes, promoRes, swarmsRes, secRes] = await Promise.all([
       fetchManagementNodes(),
       fetchManagementTickets(),
       fetchManagementAudit(),
       fetchPromotions(),
+      fetchManagementSwarms(),
+      fetchManagementSecurity(),
     ]);
     if (nodesRes.ok) setNodes(nodesRes.data.nodes);
     if (ticketsRes.ok) setTickets(ticketsRes.data.tickets);
-    if (auditRes.ok) setAuditEntries(auditRes.data.entries);
+    if (auditRes.ok) {
+      setAuditEntries(auditRes.data.entries);
+      if (typeof auditRes.data.audit_chain_verified === "boolean") {
+        setAuditChainVerified(auditRes.data.audit_chain_verified);
+      }
+    }
     if (promoRes.ok) setPromotions(promoRes.data.promotions);
+    if (swarmsRes.ok) setManagementSwarms(swarmsRes.data.swarms);
+    if (secRes.ok) setManagementSecurity(secRes.data);
   }, []);
 
   // Unified SSE stream (/api/runs/stream), gated behind a clean JSON /api/health check
@@ -837,6 +864,32 @@ export function useErgonState() {
     await loadManagementData();
   }, [loadManagementData]);
 
+  const handleDelegateManagementSwarm = useCallback(
+    async (input: {
+      title?: string;
+      objective: string;
+      scope?: string;
+      target_node_id?: string;
+      model?: string;
+    }) => {
+      const r = await delegateManagementSwarm(input);
+      if (!r.ok) {
+        toast.error(r.error || "Could not delegate operational swarm.");
+        return null;
+      }
+      const swId = r.data.swarm_id || r.data.swarm?.id || "";
+      toast.success("Delegated operational swarm to specialists.");
+      announce("Delegated operational swarm");
+      if (swId) {
+        setSelectedSwarmId(swId);
+        await loadSwarm(swId);
+      }
+      await loadManagementData();
+      return swId || null;
+    },
+    [loadManagementData, loadSwarm]
+  );
+
   const handleLoadTicketSwarm = useCallback(async (ticketId: string) => {
     const sRes = await fetchTicketSolverSwarm(ticketId);
     if (sRes.ok) setSolverSwarm(sRes.data);
@@ -988,6 +1041,7 @@ export function useErgonState() {
     reloadAuth: loadBootstrap,
     status,
     serverMode,
+    managementCompiled,
     identity,
     saveIdentity,
     rerollIdentity,
@@ -1017,6 +1071,9 @@ export function useErgonState() {
     handleReconcileHarness,
     promotions,
     auditEntries,
+    auditChainVerified,
+    managementSwarms,
+    managementSecurity,
     solverSwarm,
     streamStatus,
     sendMessage,
@@ -1026,6 +1083,7 @@ export function useErgonState() {
     fileSupportTicket,
     loadManagementData,
     handleDelegateTicket,
+    handleDelegateManagementSwarm,
     handleLoadTicketSwarm,
     handleSwarmMessage,
     handleSwitchWorkerModel,

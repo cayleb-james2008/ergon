@@ -2050,6 +2050,124 @@ pub fn execute_tool_full(
             let out = crate::harness_steward::execute_steward_tool(cfg, ctx, args)?;
             Ok(out.to_string())
         }
+        "growth_loop" => {
+            let action = args["action"].as_str().unwrap_or("list_bottlenecks");
+            let out = match action {
+                "list_bottlenecks" => json!({
+                    "ok": true,
+                    "bottlenecks": crate::growth_engine::load_bottlenecks(&ctx.root_data_dir).iter().map(|b| b.to_json()).collect::<Vec<_>>(),
+                    "experiments": crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
+                }),
+                "create_bottleneck" => {
+                    let bn = crate::growth_engine::upsert_bottleneck(
+                        &ctx.root_data_dir,
+                        args["id"].as_str(),
+                        args["title"].as_str().ok_or("growth_loop create_bottleneck needs title")?,
+                        args["category"].as_str().unwrap_or("operations"),
+                        args["north_star_metric"].as_str().ok_or("growth_loop create_bottleneck needs north_star_metric")?,
+                        args["unit"].as_str().unwrap_or("units"),
+                        args["baseline_value"].as_f64().unwrap_or(0.0),
+                        args["current_value"].as_f64(),
+                        args["target_value"].as_f64().unwrap_or(100.0),
+                        args["owner_role"].as_str(),
+                        args["cadence"].as_str(),
+                        args["auto_iterate"].as_bool().unwrap_or(true),
+                        args["status"].as_str(),
+                    )?;
+                    json!({ "ok": true, "bottleneck": bn.to_json() })
+                }
+                "update_metric" => {
+                    let bn = crate::growth_engine::update_bottleneck_metric(
+                        &ctx.root_data_dir,
+                        args["bottleneck_id"].as_str().ok_or("needs bottleneck_id")?,
+                        args["current_value"].as_f64().ok_or("needs numeric current_value")?,
+                        args["status"].as_str(),
+                    )?;
+                    json!({ "ok": true, "bottleneck": bn.to_json() })
+                }
+                "create_experiment" => {
+                    let variants: Vec<String> = args["variants"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    let exp = crate::growth_engine::create_experiment(
+                        &ctx.root_data_dir,
+                        args["bottleneck_id"].as_str().unwrap_or(""),
+                        args["title"].as_str().ok_or("needs experiment title")?,
+                        args["hypothesis"].as_str().ok_or("needs hypothesis")?,
+                        args["channel"].as_str().unwrap_or("workflow"),
+                        variants,
+                        args["metric_name"].as_str(),
+                        args["metric_before"].as_f64(),
+                        args["swarm_id"].as_str(),
+                        &ctx.person_id,
+                    )?;
+                    json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "record_experiment_result" => {
+                    let deliverables: Vec<String> = args["deliverables"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    let exp = crate::growth_engine::record_experiment_outcome(
+                        &ctx.root_data_dir,
+                        args["experiment_id"].as_str().ok_or("needs experiment_id")?,
+                        args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
+                        args["verdict"].as_str().unwrap_or("winner"),
+                        deliverables,
+                        args["promote_to_dojo"].as_bool().unwrap_or(true),
+                        &ctx.person_id,
+                        &ctx.person_id,
+                    )?;
+                    json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "list_sensei" => {
+                    let people = crate::PeopleState::load(cfg);
+                    let person = people
+                        .people
+                        .iter()
+                        .find(|p| p.id == ctx.person_id)
+                        .cloned()
+                        .unwrap_or(crate::Person {
+                            id: ctx.person_id.clone(),
+                            name: ctx.person_id.clone(),
+                            role: "member".to_string(),
+                        });
+                    let recs = crate::sensei::recommend_for_person_dir(
+                        &ctx.root_data_dir,
+                        &cfg.data_dir,
+                        &person,
+                        6,
+                    );
+                    json!({ "ok": true, "recommendations": recs.iter().map(|r| r.to_json()).collect::<Vec<_>>() })
+                }
+                "share_breakthrough" => {
+                    let roles: Vec<String> = args["target_roles"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_else(|| vec!["all".to_string()]);
+                    let tools: Vec<String> = args["required_tools"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    let item = crate::sensei::share_breakthrough(
+                        &ctx.root_data_dir,
+                        args["title"].as_str().ok_or("needs title")?,
+                        args["summary"].as_str().ok_or("needs summary")?,
+                        args["prompt_template"].as_str().ok_or("needs prompt_template")?,
+                        args["category"].as_str(),
+                        roles,
+                        tools,
+                        &ctx.person_id,
+                        &ctx.person_id,
+                        args["source_experiment_id"].as_str(),
+                    )?;
+                    json!({ "ok": true, "breakthrough": item.to_json() })
+                }
+                other => return Err(format!("unknown growth_loop action: {other}")),
+            };
+            Ok(out.to_string())
+        }
         "update_identity" => {
             let (id, notes) =
                 crate::agent_identity::apply_update(&cfg.data_dir, &ctx.person_id, args, "agent")?;

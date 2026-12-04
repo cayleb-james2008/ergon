@@ -205,6 +205,33 @@ fn resolve_existing_swarm_dir(
             }
         }
     }
+    #[cfg(feature = "management")]
+    if std::env::var("ERGON_MODE").ok().as_deref() == Some("manager") {
+        let root_sw = board::person_swarm_dir(root_data_dir, &clean_id);
+        if let Ok(d) = root_sw {
+            if d.exists() {
+                return Ok(Some(ResolvedSwarmDir {
+                    dir: d,
+                    swarm_id: clean_id,
+                    ticket_id: None,
+                }));
+            }
+        }
+        let people_dir = root_data_dir.join("people");
+        if let Ok(ppl) = std::fs::read_dir(&people_dir) {
+            for entry in ppl.flatten() {
+                if let Ok(d) = board::person_swarm_dir(&entry.path(), &clean_id) {
+                    if d.exists() {
+                        return Ok(Some(ResolvedSwarmDir {
+                            dir: d,
+                            swarm_id: clean_id,
+                            ticket_id: None,
+                        }));
+                    }
+                }
+            }
+        }
+    }
     Ok(None)
 }
 

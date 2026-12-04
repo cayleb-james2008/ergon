@@ -995,6 +995,7 @@ fn http_routes_over_tcp_and_zero_rpg_ranks_in_session_manager() {
         voice: ergon_rs::voice_engine::VoiceManager::new(&env.cfg.data_dir),
         listen_port: 0,
         local_ips: vec![],
+        mgmt_allow_ips: vec![],
         started_at: std::time::Instant::now(),
     };
 

@@ -107,16 +107,17 @@ fn resolve_staged_windows_setup_exe(root_data_dir: &Path) -> Option<PathBuf> {
 
 fn append_setup_trailer(
     base: &[u8],
-    role: &str,
     hub_url: &str,
+    hub_pubkey_hex: &str,
     token: &str,
     port: u16,
     phone_access: bool,
 ) -> Result<Vec<u8>, String> {
     const MAGIC: &[u8; 9] = b"ERGONCFG1";
     let cfg_bytes = serde_json::to_vec(&json!({
-        "role": role,
+        "role": "employee",
         "hub_url": hub_url.trim(),
+        "hub_pubkey_hex": hub_pubkey_hex.trim(),
         "pair_token": token.trim(),
         "port": port,
         "phone_access": phone_access,
@@ -180,11 +181,15 @@ fn derive_hub_urls(state: &AppState, req: &Request, override_hub: Option<String>
     (primary, urls)
 }
 
-fn render_windows_bootstrap_ps1(hub_url: &str, token: &str, role: &str, port: u16, phone_access: bool) -> String {
-    let is_host = role == "host";
-    let role_mode = if is_host { "manager" } else { "employee" };
-    let bind_host = if is_host || phone_access { "0.0.0.0" } else { "127.0.0.1" };
-    let firewall_block = if is_host || phone_access {
+fn render_windows_bootstrap_ps1(
+    hub_url: &str,
+    hub_pubkey_hex: &str,
+    token: &str,
+    port: u16,
+    phone_access: bool,
+) -> String {
+    let bind_host = if phone_access { "0.0.0.0" } else { "127.0.0.1" };
+    let firewall_block = if phone_access {
         format!(
             "Get-NetFirewallRule -DisplayName \"Ergon Server (TCP {port})\" -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue\r\n\
              New-NetFirewallRule -DisplayName \"Ergon Server (TCP {port})\" -Direction Inbound -Action Allow -Protocol TCP -LocalPort {port} -Program $DestExe -Profile Private,Domain | Out-Null\r\n"
@@ -192,35 +197,34 @@ fn render_windows_bootstrap_ps1(hub_url: &str, token: &str, role: &str, port: u1
     } else {
         String::new()
     };
-    let mode_flag = if is_host { " --mode manager" } else { "" };
-    let shortcut_label = if is_host { "Ergon Management Console" } else { "Ergon" };
-    let agent_task_block = if is_host {
+    let pub_flag = if hub_pubkey_hex.trim().is_empty() {
         String::new()
     } else {
-        format!(
-            "# Enroll identity once without storing pairing token in Task Scheduler XML\r\n\
-             & $DestExe node-agent --enroll --hub \"{hub_url}\" --token \"{token}\" --data $DataDir --name $env:COMPUTERNAME\r\n\
-             if ($LASTEXITCODE -ne 0) {{ throw \"ergon node-agent enrollment failed ($LASTEXITCODE)\" }}\r\n\
-             Unregister-ScheduledTask -TaskName \"ErgonNodeAgent\" -Confirm:$false -ErrorAction SilentlyContinue\r\n\
-             $NodeArgs = 'node-agent --hub \"{hub_url}\" --data \"' + $DataDir + '\" --name \"' + $env:COMPUTERNAME + '\" --e2ee'\r\n\
-             $Action = New-ScheduledTaskAction -Execute $DestExe -Argument $NodeArgs\r\n\
-             $Trigger = New-ScheduledTaskTrigger -AtLogOn\r\n\
-             $Principal = New-ScheduledTaskPrincipal -UserId \"$env:USERDOMAIN\\$env:USERNAME\" -LogonType Interactive -RunLevel Highest\r\n\
-             $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)\r\n\
-             Register-ScheduledTask -TaskName \"ErgonNodeAgent\" -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force | Out-Null\r\n\
-             Start-ScheduledTask -TaskName \"ErgonNodeAgent\" -ErrorAction SilentlyContinue\r\n"
-        )
+        format!(" --hub-pubkey \"{}\"", hub_pubkey_hex.trim())
     };
+    let agent_task_block = format!(
+        "# Enroll identity once with pinned Hub key without storing pairing token in Task Scheduler XML\r\n\
+         & $DestExe node-agent --enroll --hub \"{hub_url}\"{pub_flag} --token \"{token}\" --data $DataDir --name $env:COMPUTERNAME\r\n\
+         if ($LASTEXITCODE -ne 0) {{ throw \"ergon node-agent enrollment failed ($LASTEXITCODE)\" }}\r\n\
+         Unregister-ScheduledTask -TaskName \"ErgonNodeAgent\" -Confirm:$false -ErrorAction SilentlyContinue\r\n\
+         $NodeArgs = 'node-agent --hub \"{hub_url}\"{pub_flag} --data \"' + $DataDir + '\" --name \"' + $env:COMPUTERNAME + '\" --e2ee'\r\n\
+         $Action = New-ScheduledTaskAction -Execute $DestExe -Argument $NodeArgs\r\n\
+         $Trigger = New-ScheduledTaskTrigger -AtLogOn\r\n\
+         $Principal = New-ScheduledTaskPrincipal -UserId \"$env:USERDOMAIN\\$env:USERNAME\" -LogonType Interactive -RunLevel Highest\r\n\
+         $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)\r\n\
+         Register-ScheduledTask -TaskName \"ErgonNodeAgent\" -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force | Out-Null\r\n\
+         Start-ScheduledTask -TaskName \"ErgonNodeAgent\" -ErrorAction SilentlyContinue\r\n"
+    );
 
     format!(
         "#Requires -Version 5.1\r\n\
-         # Ergon One-Click Windows Installer (Role: {role})\r\n\
+         # Ergon Employee Workstation Installer (pinned to Management Hub)\r\n\
          $ErrorActionPreference = \"Stop\"\r\n\
          $ProgressPreference = \"SilentlyContinue\"\r\n\
          if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {{\r\n\
              $ScriptCopy = Join-Path $env:TEMP (\"Ergon-Install-\" + [Guid]::NewGuid().ToString(\"N\") + \".ps1\")\r\n\
              if ($MyInvocation.MyCommand.Path) {{ Copy-Item -LiteralPath $MyInvocation.MyCommand.Path -Destination $ScriptCopy -Force }}\r\n\
-             else {{ Invoke-WebRequest -UseBasicParsing -Uri \"{hub_url}/api/install/windows?token={token}&role={role}&port={port}\" -OutFile $ScriptCopy }}\r\n\
+             else {{ Invoke-WebRequest -UseBasicParsing -Uri \"{hub_url}/api/install/windows?token={token}&role=employee&port={port}\" -OutFile $ScriptCopy }}\r\n\
              Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList @(\"-NoProfile\",\"-ExecutionPolicy\",\"Bypass\",\"-File\",$ScriptCopy)\r\n\
              exit $LASTEXITCODE\r\n\
          }}\r\n\
@@ -230,7 +234,7 @@ fn render_windows_bootstrap_ps1(hub_url: &str, token: &str, role: &str, port: u1
          New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null\r\n\
          New-Item -ItemType Directory -Path $DataDir -Force | Out-Null\r\n\
          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12\r\n\
-         Write-Host \"Downloading Ergon runtime from {hub_url}...\"\r\n\
+         Write-Host \"Downloading Ergon Employee runtime from {hub_url}...\"\r\n\
          Invoke-WebRequest -UseBasicParsing -Uri \"{hub_url}/api/install/ergon.exe?token={token}\" -OutFile \"$DestExe.tmp\"\r\n\
          $ExistingSvc = Get-Service -Name \"ErgonService\" -ErrorAction SilentlyContinue\r\n\
          if ($null -ne $ExistingSvc -and $ExistingSvc.Status -ne \"Stopped\") {{ Stop-Service -Name \"ErgonService\" -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }}\r\n\
@@ -241,37 +245,147 @@ fn render_windows_bootstrap_ps1(hub_url: &str, token: &str, role: &str, port: u1
          Move-Item -LiteralPath \"$DestExe.tmp\" -Destination $DestExe -Force\r\n\
          $verOut = & $DestExe --version\r\n\
          Write-Host \"Installed: $DestExe ($verOut)\"\r\n\
-         $EnvLines = @(\"ERGON_DATA_DIR=$DataDir\",\"ERGON_HOST={bind_host}\",\"ERGON_PORT={port}\",\"ERGON_MODE={role_mode}\",\"ERGON_HUB_URL={hub_url}\",\"ERGON_NO_OPEN=1\")\r\n\
+         $EnvLines = @(\"ERGON_DATA_DIR=$DataDir\",\"ERGON_HOST={bind_host}\",\"ERGON_PORT={port}\",\"ERGON_MODE=employee\",\"ERGON_HUB_URL={hub_url}\",\"ERGON_HUB_PUBKEY={hub_pubkey_hex}\",\"ERGON_NO_OPEN=1\")\r\n\
          [System.IO.File]::WriteAllLines((Join-Path $DataDir \"ergon.env\"), $EnvLines, (New-Object System.Text.UTF8Encoding($false)))\r\n\
-         & $DestExe service install --name \"ErgonService\" --data $DataDir --host \"{bind_host}\" --port {port}{mode_flag}\r\n\
+         & $DestExe service install --name \"ErgonService\" --data $DataDir --host \"{bind_host}\" --port {port}\r\n\
          if ($LASTEXITCODE -ne 0) {{ throw \"ergon service install failed ($LASTEXITCODE)\" }}\r\n\
          {firewall_block}\
          {agent_task_block}\
          $WshShell = New-Object -ComObject WScript.Shell\r\n\
          foreach ($ScDir in @((Join-Path $env:ProgramData \"Microsoft\\Windows\\Start Menu\\Programs\\Ergon\"), ([Environment]::GetFolderPath(\"CommonDesktopDirectory\")))) {{\r\n\
              if (-not (Test-Path -LiteralPath $ScDir)) {{ New-Item -ItemType Directory -Path $ScDir -Force | Out-Null }}\r\n\
-             $sc = $WshShell.CreateShortcut((Join-Path $ScDir \"{shortcut_label}.lnk\"))\r\n\
+             $sc = $WshShell.CreateShortcut((Join-Path $ScDir \"Ergon.lnk\"))\r\n\
              $sc.TargetPath = $DestExe\r\n\
-             $sc.Arguments = \"--app --host 127.0.0.1 --port {port}{mode_flag}\"\r\n\
+             $sc.Arguments = \"--app --host 127.0.0.1 --port {port}\"\r\n\
              $sc.WorkingDirectory = $InstallDir\r\n\
              $sc.Save()\r\n\
          }}\r\n\
          Start-Sleep -Seconds 2\r\n\
          try {{ $h = Invoke-WebRequest -UseBasicParsing -Uri \"http://127.0.0.1:{port}/api/health\" -TimeoutSec 5; Write-Host \"HEALTH_OK=$($h.StatusCode)\" }} catch {{ Write-Host \"HEALTH_WARN=$($_.Exception.Message)\" }}\r\n\
-         Write-Host \"ERGON_INSTALL_COMPLETE role={role} url=http://127.0.0.1:{port}/\"\r\n"
+         Write-Host \"ERGON_INSTALL_COMPLETE role=employee url=http://127.0.0.1:{port}/\"\r\n"
     )
 }
 
-fn render_unix_bootstrap_sh(hub_url: &str, token: &str, role: &str, port: u16, phone_access: bool) -> String {
-    let bind_host = if role == "host" || phone_access { "0.0.0.0" } else { "127.0.0.1" };
-    let mode_val = if role == "host" { "manager" } else { "employee" };
+fn render_unix_bootstrap_sh(
+    hub_url: &str,
+    hub_pubkey_hex: &str,
+    token: &str,
+    port: u16,
+    phone_access: bool,
+) -> String {
+    let bind_host = if phone_access { "0.0.0.0" } else { "127.0.0.1" };
     format!(
         "#!/usr/bin/env bash\nset -euo pipefail\n\
-         echo \"Ergon setup ({role}) -> Hub: {hub_url}\"\n\
+         echo \"Ergon Employee setup -> Hub: {hub_url}\"\n\
          DATA_DIR=\"${{ERGON_DATA_DIR:-$HOME/.local/share/ergon}}\"\n\
          mkdir -p \"$DATA_DIR\"\n\
-         echo \"Configure local binary install or run: ERGON_MODE={mode_val} ERGON_HOST={bind_host} ERGON_PORT={port} ERGON_HUB_URL={hub_url} ERGON_PAIR_TOKEN={token}\"\n"
+         echo \"Configure local binary install or run: ERGON_MODE=employee ERGON_HOST={bind_host} ERGON_PORT={port} ERGON_HUB_URL={hub_url} ERGON_HUB_PUBKEY={hub_pubkey_hex} ERGON_PAIR_TOKEN={token}\"\n"
     )
+}
+
+fn is_forbidden_network_role(req: &Request) -> bool {
+    matches!(
+        query_param(&req.query, "role")
+            .map(|r| r.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("host" | "manager" | "admin")
+    )
+}
+
+fn collect_management_swarms(root_data_dir: &Path, runtime_data_dir: &Path) -> Vec<Value> {
+    use crate::swarm::board;
+    let mut seen = std::collections::HashSet::<String>::new();
+    let mut out = Vec::new();
+
+    let mut push_swarm_dir = |dir: &Path, id: String, scope: &str, ticket_id: Option<String>| {
+        if !dir.exists() || !seen.insert(id.clone()) {
+            return;
+        }
+        let Some(meta) = board::load_meta(dir) else {
+            return;
+        };
+        let members_map = board::load_members(dir);
+        let plan = board::load_plan(dir);
+        let total_workers = members_map
+            .iter()
+            .filter(|(n, m)| *n != "coordinator" && m.state != "killed")
+            .count();
+        let active_workers = members_map
+            .iter()
+            .filter(|(n, m)| *n != "coordinator" && m.state == "working")
+            .count();
+        let mut item = meta.to_json();
+        item["id"] = json!(meta.swarm_id);
+        item["scope"] = json!(scope);
+        item["ticket_id"] = json!(ticket_id.or(meta.ticket_id));
+        item["worker_count"] = json!(total_workers);
+        item["active_workers"] = json!(active_workers);
+        item["plan_version"] = json!(plan.version);
+        item["goal"] = json!({ "title": plan.goal.title, "line": plan.goal.line });
+        let members_summary: Vec<Value> = members_map
+            .iter()
+            .filter(|(n, _)| *n != "coordinator")
+            .map(|(n, m)| {
+                json!({
+                    "name": n,
+                    "role": m.role,
+                    "state": m.state,
+                    "model": m.model,
+                    "workspace_mode": m.workspace_mode,
+                })
+            })
+            .collect();
+        item["members"] = json!(members_summary);
+        out.push(item);
+    };
+
+    for base in [root_data_dir, runtime_data_dir] {
+        let sw_dir = board::person_swarms_dir(base);
+        if let Ok(entries) = std::fs::read_dir(&sw_dir) {
+            for entry in entries.flatten() {
+                if entry.path().is_dir() {
+                    let id = entry.file_name().to_string_lossy().into_owned();
+                    let scope = if id.starts_with("sw-mgmt-") {
+                        "management"
+                    } else {
+                        "workspace"
+                    };
+                    push_swarm_dir(&entry.path(), id, scope, None);
+                }
+            }
+        }
+    }
+
+    let people_dir = root_data_dir.join("people");
+    if let Ok(ppl) = std::fs::read_dir(&people_dir) {
+        for p_ent in ppl.flatten() {
+            let sw_dir = board::person_swarms_dir(&p_ent.path());
+            if let Ok(entries) = std::fs::read_dir(&sw_dir) {
+                for entry in entries.flatten() {
+                    if entry.path().is_dir() {
+                        let id = entry.file_name().to_string_lossy().into_owned();
+                        push_swarm_dir(&entry.path(), id, "employee", None);
+                    }
+                }
+            }
+        }
+    }
+
+    let t_root = root_data_dir.join("management").join("tickets");
+    if let Ok(entries) = std::fs::read_dir(&t_root) {
+        for entry in entries.flatten() {
+            let tid = entry.file_name().to_string_lossy().into_owned();
+            let sw_dir = entry.path().join("swarm");
+            push_swarm_dir(&sw_dir, format!("ticket-{tid}"), "ticket", Some(tid));
+        }
+    }
+
+    out.sort_by(|a, b| {
+        let ta = a["updated_ms"].as_u64().unwrap_or(0);
+        let tb = b["updated_ms"].as_u64().unwrap_or(0);
+        tb.cmp(&ta)
+    });
+    out
 }
 
 /// Routes Management App (`/api/management/*`), Installer Hub (`/api/install/*`), and Reverse Tunnel WebSocket (`/api/tunnel/ws`).
@@ -328,9 +442,10 @@ pub fn try_route_manage(
                 &nonce,
                 &sig,
             ) {
-                Ok(node) => crate::remote_tunnel::upgrade_and_serve_tunnel_io(
+                Ok(node) => crate::remote_tunnel::upgrade_and_serve_tunnel_io_with_nonce(
                     ServerTunnelIo(stream),
                     &ws_key,
+                    &nonce,
                     root_cfg.data_dir.clone(),
                     node,
                     Some(state.events.clone()),
@@ -338,6 +453,576 @@ pub fn try_route_manage(
                 ),
                 Err(msg) => respond_err(stream, 401, &msg),
             }
+        }
+        ("GET", "/api/management/security") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to inspect management security posture",
+                ));
+            }
+            let hub_id = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir).ok();
+            let boundary_mode = if state.mgmt_allow_ips.is_empty() {
+                "loopback_only"
+            } else {
+                "allowlist"
+            };
+            let allowed_ips: Vec<String> = state
+                .mgmt_allow_ips
+                .iter()
+                .map(|e| format!("{}/{}", e.network, e.prefix_len))
+                .collect();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "edition": "management",
+                    "management_compiled": cfg!(feature = "management"),
+                    "hub_pubkey_hex": hub_id.as_ref().map(|h| h.ed25519_pubkey_hex.as_str()),
+                    "hub_fingerprint": hub_id.as_ref().map(|h| h.fingerprint.as_str()),
+                    "mgmt_ip_boundary": boundary_mode,
+                    "allowed_ips": allowed_ips,
+                    "auth_enforced": auth_enforced,
+                    "has_admin_users": state.auth.has_users(),
+                    "tls_enabled": state.tls.is_some(),
+                    "e2ee_enforced": true,
+                    "network_host_installers_disabled": true,
+                }),
+            )
+        }
+        ("GET", "/api/management/swarms") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to list management swarms",
+                ));
+            }
+            let swarms = collect_management_swarms(&root_cfg.data_dir, &runtime.cfg.data_dir);
+            respond_json(stream, 200, &json!({ "ok": true, "swarms": swarms }))
+        }
+        ("POST", "/api/management/delegate") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to delegate operational swarms",
+                ));
+            }
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let objective = parsed["objective"]
+                .as_str()
+                .or_else(|| parsed["brief"].as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if objective.is_empty() {
+                return Some(respond_err(stream, 400, "delegation objective is required"));
+            }
+            let title = parsed["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| crate::tools::truncate(objective, 64));
+            let scope = parsed["scope"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("company");
+            let target_node_id = parsed["target_node_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let requested_model = parsed["model"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+
+            static MGMT_SWARM_SEQ: AtomicU64 = AtomicU64::new(1);
+            let sw_id = format!(
+                "sw-mgmt-{}-{}",
+                records::now_millis(),
+                MGMT_SWARM_SEQ.fetch_add(1, Ordering::SeqCst)
+            );
+            let sw_dir = match crate::swarm::board::person_swarm_dir(&runtime.cfg.data_dir, &sw_id) {
+                Ok(d) => d,
+                Err(e) => return Some(respond_err(stream, 400, &e)),
+            };
+            let eff_cfg = effective_cfg(state, runtime);
+            let handle = match crate::swarm::scheduler::open_or_create_swarm(
+                &sw_dir,
+                &sw_id,
+                &title,
+                &person.id,
+                None,
+                &eff_cfg,
+                &root_cfg.data_dir,
+                Some(state.events.clone()),
+                None,
+            ) {
+                Ok(h) => h,
+                Err(e) => return Some(respond_err(stream, 500, &e)),
+            };
+
+            let node_note = target_node_id
+                .map(|nid| format!(" (target workstation: {nid})"))
+                .unwrap_or_default();
+            let plan_patch = json!({
+                "goal": {
+                    "title": title,
+                    "line": format!("[scope:{scope}]{node_note} {objective}"),
+                },
+                "tasks": [
+                    { "id": "t-scout", "title": "Gather live fleet & workspace context", "owner": "scout", "status": "in_progress" },
+                    { "id": "t-execute", "title": "Execute delegated operational workflow", "owner": "operator", "status": "pending", "depends_on": ["t-scout"] },
+                    { "id": "t-verify", "title": "Cold verify outputs & audit integrity", "owner": "verifier", "status": "pending", "depends_on": ["t-execute"] },
+                ],
+                "threads": [
+                    { "id": "main", "title": title, "channel": "main", "owner": "coordinator", "status": "active" }
+                ]
+            });
+            if let Ok(updated_plan) =
+                crate::swarm::board::update_plan_cas(&handle.swarm_dir, None, &plan_patch)
+            {
+                let mut st = handle.lock_state();
+                st.plan = updated_plan;
+            }
+
+            let custom_workers = parsed["workers"].as_array().cloned().unwrap_or_default();
+            if custom_workers.is_empty() {
+                let _ = handle.add_workers(
+                    "coordinator",
+                    "scout",
+                    &format!("Scout context for management directive [{scope}]{node_note}: {objective}. Summarize state cleanly to @operator."),
+                    None,
+                    Some("inherit"),
+                    None,
+                    None,
+                    None,
+                    requested_model,
+                    None,
+                    target_node_id,
+                    Some("scout"),
+                );
+                let _ = handle.add_workers(
+                    "coordinator",
+                    "operator",
+                    &format!("Carry out management directive [{scope}]{node_note}: {objective}. Coordinate with @scout and hand off verification to @verifier."),
+                    None,
+                    Some("share"),
+                    None,
+                    None,
+                    None,
+                    requested_model,
+                    None,
+                    target_node_id,
+                    Some("worker"),
+                );
+                let _ = handle.add_workers(
+                    "coordinator",
+                    "verifier",
+                    &format!("Cold-verify results for [{scope}]{node_note}: {objective}. Confirm evidence and edge cases before signoff."),
+                    None,
+                    Some("inherit"),
+                    None,
+                    None,
+                    None,
+                    requested_model,
+                    None,
+                    target_node_id,
+                    Some("verifier"),
+                );
+            } else {
+                for (idx, w) in custom_workers.iter().enumerate() {
+                    let fallback_name = format!("worker-{}", idx + 1);
+                    let w_name = w["name"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&fallback_name);
+                    let w_brief = w["brief"].as_str().unwrap_or(objective);
+                    let _ = handle.add_workers(
+                        "coordinator",
+                        w_name,
+                        w_brief,
+                        None,
+                        w["workspace"].as_str(),
+                        None,
+                        None,
+                        None,
+                        w["model"].as_str().or(requested_model),
+                        None,
+                        target_node_id,
+                        w["role"].as_str(),
+                    );
+                }
+            }
+
+            let _ = desktop_control::record_audit_entry(
+                &root_cfg.data_dir,
+                &person.id,
+                "admin",
+                true,
+                target_node_id.unwrap_or("hub"),
+                &person.id,
+                "management.delegate",
+                &format!("Delegated swarm {sw_id} [{scope}]: {}", crate::tools::truncate(objective, 120)),
+                true,
+                None,
+                None,
+                None,
+            );
+
+            let st = handle.lock_state();
+            let members: serde_json::Map<String, Value> = st
+                .members
+                .iter()
+                .map(|(k, m)| (k.clone(), m.to_json()))
+                .collect();
+            let board_vals: Vec<Value> = st.board.iter().map(|m| m.to_json()).collect();
+            let captures: Vec<Value> = st
+                .board
+                .iter()
+                .flat_map(|m| m.captures.iter().map(|c| c.to_json()))
+                .collect();
+            let channels: Vec<Value> = st
+                .channels
+                .channels
+                .values()
+                .map(|c| c.to_json())
+                .collect();
+            respond_json(
+                stream,
+                201,
+                &json!({
+                    "ok": true,
+                    "swarm_id": sw_id,
+                    "scope": scope,
+                    "target_node_id": target_node_id,
+                    "swarm": st.meta.to_json(),
+                    "plan": st.plan.to_json(),
+                    "members": Value::Object(members),
+                    "board": board_vals,
+                    "captures": captures,
+                    "channels": channels,
+                }),
+            )
+        }
+        ("GET", "/api/management/growth") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to inspect company growth engine",
+                ));
+            }
+            let people = state.people.read().unwrap().people.clone();
+            let bottlenecks = crate::growth_engine::load_bottlenecks(&root_cfg.data_dir)
+                .into_iter()
+                .map(|b| b.to_json())
+                .collect::<Vec<_>>();
+            let experiments = crate::growth_engine::load_experiments(&root_cfg.data_dir)
+                .into_iter()
+                .map(|e| e.to_json())
+                .collect::<Vec<_>>();
+            let pulse =
+                crate::growth_engine::institutional_pulse(&root_cfg.data_dir, &people).to_json();
+            let breakthroughs = crate::sensei::load_breakthroughs(&root_cfg.data_dir)
+                .into_iter()
+                .map(|b| b.to_json())
+                .collect::<Vec<_>>();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "bottlenecks": bottlenecks,
+                    "experiments": experiments,
+                    "pulse": pulse,
+                    "breakthroughs": breakthroughs,
+                }),
+            )
+        }
+        ("POST", "/api/management/growth/bottlenecks") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to manage economic leverage bottlenecks",
+                ));
+            }
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            match crate::growth_engine::upsert_bottleneck(
+                &root_cfg.data_dir,
+                parsed["id"].as_str(),
+                parsed["title"].as_str().unwrap_or(""),
+                parsed["category"].as_str().unwrap_or("operations"),
+                parsed["north_star_metric"].as_str().unwrap_or(""),
+                parsed["unit"].as_str().unwrap_or("units"),
+                parsed["baseline_value"].as_f64().unwrap_or(0.0),
+                parsed["current_value"].as_f64(),
+                parsed["target_value"].as_f64().unwrap_or(100.0),
+                parsed["owner_role"].as_str(),
+                parsed["cadence"].as_str(),
+                parsed["auto_iterate"].as_bool().unwrap_or(true),
+                parsed["status"].as_str(),
+            ) {
+                Ok(bn) => {
+                    respond_json(stream, 200, &json!({ "ok": true, "bottleneck": bn.to_json() }))
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", "/api/management/growth/sprint") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to launch growth sprint swarms",
+                ));
+            }
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let bottleneck_id = parsed["bottleneck_id"].as_str().unwrap_or("").trim();
+            let bn = crate::growth_engine::load_bottlenecks(&root_cfg.data_dir)
+                .into_iter()
+                .find(|b| b.id == bottleneck_id)
+                .ok_or_else(|| format!("bottleneck '{bottleneck_id}' not found"));
+            let bn = match bn {
+                Ok(b) => b,
+                Err(e) => return Some(respond_err(stream, 404, &e)),
+            };
+            let variants: Vec<String> = parsed["variants"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            let exp_title = parsed["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("{} Sprint", bn.title));
+            let exp_hyp = parsed["hypothesis"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    format!(
+                        "Remove the highest-friction conversion step blocking {} and test challenger assets.",
+                        bn.north_star_metric
+                    )
+                });
+            let exp = match crate::growth_engine::create_experiment(
+                &root_cfg.data_dir,
+                &bn.id,
+                &exp_title,
+                &exp_hyp,
+                parsed["channel"].as_str().unwrap_or("landing_page"),
+                variants,
+                Some(&bn.north_star_metric),
+                Some(bn.current_value),
+                None,
+                &person.id,
+            ) {
+                Ok(e) => e,
+                Err(e) => return Some(respond_err(stream, 400, &e)),
+            };
+
+            static GROWTH_SWARM_SEQ: AtomicU64 = AtomicU64::new(1);
+            let sw_id = format!(
+                "sw-growth-{}-{}",
+                records::now_millis(),
+                GROWTH_SWARM_SEQ.fetch_add(1, Ordering::SeqCst)
+            );
+            let sw_dir = match crate::swarm::board::person_swarm_dir(&runtime.cfg.data_dir, &sw_id) {
+                Ok(d) => d,
+                Err(e) => return Some(respond_err(stream, 400, &e)),
+            };
+            let eff_cfg = effective_cfg(state, runtime);
+            let handle = match crate::swarm::scheduler::open_or_create_swarm(
+                &sw_dir,
+                &sw_id,
+                &exp.title,
+                &person.id,
+                None,
+                &eff_cfg,
+                &root_cfg.data_dir,
+                Some(state.events.clone()),
+                None,
+            ) {
+                Ok(h) => h,
+                Err(e) => return Some(respond_err(stream, 500, &e)),
+            };
+            let brief = crate::growth_engine::build_growth_sprint_brief(&bn, &exp);
+            let plan_patch = json!({
+                "goal": { "title": exp.title, "line": exp.hypothesis },
+                "tasks": [
+                    { "id": "t-scout", "title": "Audit funnel friction & baseline metrics", "owner": "research-scout", "status": "in_progress" },
+                    { "id": "t-build", "title": "Draft challenger copy/assets in workspace", "owner": "variant-builder", "status": "pending", "depends_on": ["t-scout"] },
+                    { "id": "t-critic", "title": "Score clarity & conversion lift likelihood", "owner": "conversion-critic", "status": "pending", "depends_on": ["t-build"] },
+                    { "id": "t-verify", "title": "Verify citations, claims & measurement setup", "owner": "cold-verifier", "status": "pending", "depends_on": ["t-critic"] },
+                ],
+                "threads": [{ "id": "main", "title": exp.title, "channel": "main", "owner": "coordinator", "status": "active" }]
+            });
+            if let Ok(updated_plan) =
+                crate::swarm::board::update_plan_cas(&handle.swarm_dir, None, &plan_patch)
+            {
+                let mut st = handle.lock_state();
+                st.plan = updated_plan;
+            }
+            let req_model = parsed["model"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let _ = handle.add_workers(
+                "coordinator",
+                "research-scout",
+                &brief,
+                None,
+                Some("inherit"),
+                None,
+                None,
+                None,
+                req_model,
+                None,
+                None,
+                Some("scout"),
+            );
+            let _ = handle.add_workers(
+                "coordinator",
+                "variant-builder",
+                &format!("Build concrete challenger variants for {} and hand off to @conversion-critic.", exp.title),
+                None,
+                Some("share"),
+                None,
+                None,
+                None,
+                req_model,
+                None,
+                None,
+                Some("worker"),
+            );
+            let _ = handle.add_workers(
+                "coordinator",
+                "conversion-critic",
+                &format!("Critique challenger variants against {} ({}) and select top candidates.", bn.north_star_metric, exp.hypothesis),
+                None,
+                Some("inherit"),
+                None,
+                None,
+                None,
+                req_model,
+                None,
+                None,
+                Some("reviewer"),
+            );
+            let _ = handle.add_workers(
+                "coordinator",
+                "cold-verifier",
+                &format!("Cold-verify assets, claims, and readiness before testing {}.", exp.title),
+                None,
+                Some("inherit"),
+                None,
+                None,
+                None,
+                req_model,
+                None,
+                None,
+                Some("verifier"),
+            );
+            let exp = crate::growth_engine::attach_experiment_swarm(&root_cfg.data_dir, &exp.id, &sw_id)
+                .unwrap_or(exp);
+            let st = handle.lock_state();
+            respond_json(
+                stream,
+                201,
+                &json!({
+                    "ok": true,
+                    "experiment": exp.to_json(),
+                    "swarm_id": sw_id,
+                    "swarm": st.meta.to_json(),
+                }),
+            )
+        }
+        ("POST", path)
+            if path.starts_with("/api/management/growth/experiments/")
+                && path.ends_with("/outcome") =>
+        {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to record experiment outcomes",
+                ));
+            }
+            let exp_id = path
+                .strip_prefix("/api/management/growth/experiments/")
+                .and_then(|s| s.strip_suffix("/outcome"))
+                .map(percent_decode)
+                .unwrap_or_default();
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let Some(metric_after) = parsed["metric_after"].as_f64() else {
+                return Some(respond_err(stream, 400, "numeric metric_after is required"));
+            };
+            let verdict = parsed["verdict"].as_str().unwrap_or("winner");
+            let promote_to_dojo = parsed["promote_to_dojo"].as_bool().unwrap_or(true);
+            let deliverables: Vec<String> = parsed["deliverables"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            match crate::growth_engine::record_experiment_outcome(
+                &root_cfg.data_dir,
+                &exp_id,
+                metric_after,
+                verdict,
+                deliverables,
+                promote_to_dojo,
+                &person.id,
+                &person.name,
+            ) {
+                Ok(exp) => {
+                    respond_json(stream, 200, &json!({ "ok": true, "experiment": exp.to_json() }))
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", "/api/management/context/synthesize-all") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to synthesize workspace contexts",
+                ));
+            }
+            let ppl = state.people.read().unwrap().people.clone();
+            let mut updated = 0usize;
+            for p in &ppl {
+                let p_cfg = root_cfg.person_config(p);
+                if crate::context_synthesis::synthesize_person_context(
+                    &root_cfg.data_dir,
+                    &p_cfg.data_dir,
+                    p,
+                )
+                .is_ok()
+                {
+                    updated += 1;
+                }
+            }
+            respond_json(stream, 200, &json!({ "ok": true, "synthesized_count": updated }))
         }
         ("GET", "/api/management/nodes") => {
             if !is_manage_admin(state, req, person, principal, auth_enforced) {
@@ -783,6 +1468,7 @@ pub fn try_route_manage(
             let label = parsed["label"].as_str().unwrap_or("workstation");
             let expires_secs = parsed["expires_secs"].as_u64().unwrap_or(86_400);
             let target_port = parsed["port"].as_u64().map(|p| p.clamp(1, 65535) as u16).unwrap_or(8787);
+            let hub_id = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir).ok();
             match desktop_control::mint_pair_token(
                 &root_cfg.data_dir,
                 &person.id,
@@ -803,20 +1489,11 @@ pub fn try_route_manage(
                     let win_emp_exe = format!(
                         "{hub_url}/api/install/Ergon-Setup.exe?token={token}&role=employee&port={target_port}"
                     );
-                    let win_host_exe = format!(
-                        "{hub_url}/api/install/Ergon-Setup.exe?token={token}&role=host&port={target_port}"
-                    );
                     let win_emp = format!(
                         "{hub_url}/api/install/windows?token={token}&role=employee&port={target_port}"
                     );
-                    let win_host = format!(
-                        "{hub_url}/api/install/windows?token={token}&role=host&port={target_port}"
-                    );
                     let unix_emp = format!(
                         "{hub_url}/api/install/unix?token={token}&role=employee&port={target_port}"
-                    );
-                    let unix_host = format!(
-                        "{hub_url}/api/install/unix?token={token}&role=host&port={target_port}"
                     );
                     let scheme = if state.tls.is_some() { "https" } else { "http" };
                     let phone_urls: Vec<String> = state
@@ -834,20 +1511,17 @@ pub fn try_route_manage(
                             "expires_ms": tok_json["expires_ms"],
                             "hub_url": hub_url,
                             "hub_urls": hub_urls,
+                            "hub_pubkey_hex": hub_id.as_ref().map(|h| h.ed25519_pubkey_hex.as_str()),
+                            "hub_fingerprint": hub_id.as_ref().map(|h| h.fingerprint.as_str()),
                             "windows_binary_ready": win_ready,
                             "windows_setup_exe_ready": setup_exe_ready,
                             "phone_urls": phone_urls,
                             "installers": {
                                 "windows_employee_exe_url": win_emp_exe,
-                                "windows_host_exe_url": win_host_exe,
                                 "windows_employee_url": win_emp,
-                                "windows_host_url": win_host,
                                 "windows_employee_cmd": format!("irm \"{win_emp}\" | iex"),
-                                "windows_host_cmd": format!("irm \"{win_host}\" | iex"),
                                 "unix_employee_url": unix_emp,
-                                "unix_host_url": unix_host,
                                 "unix_employee_cmd": format!("curl -fsSL \"{unix_emp}\" | bash"),
-                                "unix_host_cmd": format!("curl -fsSL \"{unix_host}\" | bash"),
                             }
                         }),
                     )
@@ -856,6 +1530,13 @@ pub fn try_route_manage(
             }
         }
         ("GET", "/api/install/Ergon-Setup.exe") => {
+            if is_forbidden_network_role(req) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: management console installers are never served over the network",
+                ));
+            }
             let tok = query_param(&req.query, "token").unwrap_or_default();
             if !desktop_control::is_active_pair_token(&root_cfg.data_dir, &tok) {
                 return Some(respond_err(stream, 401, "valid active installer token required"));
@@ -867,25 +1548,26 @@ pub fn try_route_manage(
                     "Ergon-Setup.exe is not staged on this hub (set ERGON_WINDOWS_SETUP_EXE or place Ergon-Setup.exe in data/installers/)",
                 ));
             };
-            let role = match query_param(&req.query, "role").as_deref() {
-                Some("host") | Some("manager") => "host",
-                _ => "employee",
-            };
+            let hub_pubkey_hex = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir)
+                .map(|h| h.ed25519_pubkey_hex)
+                .unwrap_or_default();
             let port = query_param(&req.query, "port")
                 .and_then(|s| s.parse::<u16>().ok())
                 .filter(|&p| p > 0)
                 .unwrap_or(8787);
             let phone = query_param(&req.query, "phone").as_deref() != Some("0");
             let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
-            let filename = if role == "host" {
-                "Ergon-Host-Setup.exe"
-            } else {
-                "Ergon-Setup.exe"
-            };
             match std::fs::read(&setup_path)
                 .map_err(|e| format!("failed to read staged installer: {e}"))
                 .and_then(|base| {
-                    append_setup_trailer(&base, role, &hub_url, tok.trim(), port, phone)
+                    append_setup_trailer(
+                        &base,
+                        &hub_url,
+                        &hub_pubkey_hex,
+                        tok.trim(),
+                        port,
+                        phone,
+                    )
                 }) {
                 Ok(bytes) => respond_bytes(
                     stream,
@@ -894,7 +1576,7 @@ pub fn try_route_manage(
                     &bytes,
                     &[(
                         "Content-Disposition",
-                        format!("attachment; filename=\"{filename}\""),
+                        "attachment; filename=\"Ergon-Setup.exe\"".to_string(),
                     )],
                 ),
                 Err(e) => respond_err(stream, 500, &e),
@@ -927,21 +1609,33 @@ pub fn try_route_manage(
             }
         }
         ("GET", "/api/install/windows") => {
+            if is_forbidden_network_role(req) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: management console installers are never served over the network",
+                ));
+            }
             let tok = query_param(&req.query, "token").unwrap_or_default();
             if !desktop_control::is_active_pair_token(&root_cfg.data_dir, &tok) {
                 return Some(respond_err(stream, 401, "valid active installer token required"));
             }
-            let role = match query_param(&req.query, "role").as_deref() {
-                Some("host") | Some("manager") => "host",
-                _ => "employee",
-            };
+            let hub_pubkey_hex = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir)
+                .map(|h| h.ed25519_pubkey_hex)
+                .unwrap_or_default();
             let port = query_param(&req.query, "port")
                 .and_then(|s| s.parse::<u16>().ok())
                 .filter(|&p| p > 0)
                 .unwrap_or(8787);
             let phone = query_param(&req.query, "phone").as_deref() != Some("0");
             let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
-            let script = render_windows_bootstrap_ps1(&hub_url, tok.trim(), role, port, phone);
+            let script = render_windows_bootstrap_ps1(
+                &hub_url,
+                &hub_pubkey_hex,
+                tok.trim(),
+                port,
+                phone,
+            );
             respond_bytes(
                 stream,
                 200,
@@ -949,26 +1643,38 @@ pub fn try_route_manage(
                 script.as_bytes(),
                 &[(
                     "Content-Disposition",
-                    format!("attachment; filename=\"Ergon-Install-{role}.ps1\""),
+                    "attachment; filename=\"Ergon-Install-employee.ps1\"".to_string(),
                 )],
             )
         }
         ("GET", "/api/install/unix") => {
+            if is_forbidden_network_role(req) {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: management console installers are never served over the network",
+                ));
+            }
             let tok = query_param(&req.query, "token").unwrap_or_default();
             if !desktop_control::is_active_pair_token(&root_cfg.data_dir, &tok) {
                 return Some(respond_err(stream, 401, "valid active installer token required"));
             }
-            let role = match query_param(&req.query, "role").as_deref() {
-                Some("host") | Some("manager") => "host",
-                _ => "employee",
-            };
+            let hub_pubkey_hex = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir)
+                .map(|h| h.ed25519_pubkey_hex)
+                .unwrap_or_default();
             let port = query_param(&req.query, "port")
                 .and_then(|s| s.parse::<u16>().ok())
                 .filter(|&p| p > 0)
                 .unwrap_or(8787);
             let phone = query_param(&req.query, "phone").as_deref() != Some("0");
             let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
-            let script = render_unix_bootstrap_sh(&hub_url, tok.trim(), role, port, phone);
+            let script = render_unix_bootstrap_sh(
+                &hub_url,
+                &hub_pubkey_hex,
+                tok.trim(),
+                port,
+                phone,
+            );
             respond_bytes(
                 stream,
                 200,
@@ -976,7 +1682,7 @@ pub fn try_route_manage(
                 script.as_bytes(),
                 &[(
                     "Content-Disposition",
-                    format!("attachment; filename=\"ergon-install-{role}.sh\""),
+                    "attachment; filename=\"ergon-install-employee.sh\"".to_string(),
                 )],
             )
         }

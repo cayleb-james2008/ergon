@@ -103,7 +103,7 @@ curl -s -X POST http://127.0.0.1:8787/api/keys \
 ```bash
 # Authenticate with a scoped API key
 curl -s http://127.0.0.1:8787/api/company/db?table=summary \
-  -H 'X-Ergon-Api-Key: ergk_your_key_here'
+  -H "X-Ergon-Api-Key: $ERGON_KEY"
 ```
 
 ## Company database and company memory

@@ -236,22 +236,14 @@
   <div class="banner" id="banner"></div>
 
   <div id="installForm">
-    <div class="section-label">Choose how this Windows PC will be used</div>
-    <div class="roles">
-      <button type="button" class="role-card active" id="roleEmp" onclick="selectRole('employee')">
-        <div class="role-title">Employee Desktop &amp; Phone Agent</div>
-        <div class="role-desc">Standalone Ergon desktop window, phone Wi-Fi access, and optional Company Host pairing.</div>
-      </button>
-      <button type="button" class="role-card" id="roleHost" onclick="selectRole('host')">
-        <div class="role-title">Company Host / Management Box</div>
-        <div class="role-desc">Run the IT Management Console, ticket triage, and 1-click workstation onboarding on this PC.</div>
-      </button>
-    </div>
-
-    <div class="panel" style="margin-top: 12px;">
+    <div class="panel" id="employeeForm">
+      <div style="font-size:14px; font-weight:600;">Employee Companion &amp; Workstation Agent</div>
+      <div style="font-size:12.5px; color:var(--ink-2); line-height:1.45;">
+        Installs the standalone Ergon desktop app, local phone Wi-Fi access, and optional pinned workstation agent.
+      </div>
       <div class="field-row" id="hubFields">
         <div class="field">
-          <label for="hubUrl">Company Host URL (optional)</label>
+          <label for="hubUrl">Management Hub URL (optional)</label>
           <input id="hubUrl" type="text" placeholder="http://192.168.1.50:8787" />
         </div>
         <div class="field">
@@ -263,10 +255,35 @@
         <label for="pairToken">Pairing Code (optional)</label>
         <input id="pairToken" type="text" placeholder="ergd_..." />
       </div>
+      <div class="field" id="pubkeyField">
+        <label for="hubPubkey">Pinned Hub Ed25519 Key (optional)</label>
+        <input id="hubPubkey" type="text" placeholder="64-char hex key (auto-filled from hub installer)" />
+      </div>
       <label class="check">
         <input id="phoneAccess" type="checkbox" checked />
         <span>Allow phone and Wi-Fi access on this network (Windows Firewall rule)</span>
       </label>
+    </div>
+
+    <div class="panel hidden" id="managementForm">
+      <div style="font-size:14px; font-weight:600;">Ergon Management Console (Admin Hub)</div>
+      <div style="font-size:12.5px; color:var(--ink-2); line-height:1.45;">
+        Runs the executive multi-agent delegation console, ticket triage, and encrypted workstation fleet hub. Admin UI is restricted to localhost (127.0.0.1) by default.
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="adminUser">Initial Admin Username (recommended)</label>
+          <input id="adminUser" type="text" placeholder="admin" />
+        </div>
+        <div class="field">
+          <label for="mgmtPort">Hub Port</label>
+          <input id="mgmtPort" type="number" value="8787" min="1" max="65535" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="adminPassword">Initial Admin Password (min 8 chars, optional)</label>
+        <input id="adminPassword" type="password" placeholder="Create local admin password" />
+      </div>
     </div>
   </div>
 
@@ -303,22 +320,17 @@
 </div>
 
 <script>
-let selectedRole = "employee";
+let selectedEdition = "employee";
 
 function sendIpc(payload) {
   window.ipc.postMessage(JSON.stringify(payload));
 }
 
-function selectRole(role) {
-  selectedRole = role === "host" ? "host" : "employee";
-  document.getElementById("roleEmp").classList.toggle("active", selectedRole === "employee");
-  document.getElementById("roleHost").classList.toggle("active", selectedRole === "host");
-  document.getElementById("tokenField").classList.toggle("hidden", selectedRole === "host");
-}
-
 function initSetup(cfg) {
+  selectedEdition = cfg.edition === "management" ? "management" : "employee";
   if (cfg.uninstall) {
-    document.getElementById("pageTitle").textContent = "Uninstall Ergon";
+    document.getElementById("pageTitle").textContent =
+      selectedEdition === "management" ? "Uninstall Ergon Management Console" : "Uninstall Ergon";
     document.getElementById("pageSub").textContent = "Clean removal of Ergon services and desktop app";
     document.getElementById("installForm").classList.add("hidden");
     document.getElementById("installBtn").classList.add("hidden");
@@ -326,14 +338,24 @@ function initSetup(cfg) {
     document.getElementById("uninstallBtn").classList.remove("hidden");
     return;
   }
-  selectRole(cfg.role || "employee");
+  if (selectedEdition === "management") {
+    document.getElementById("pageTitle").textContent = "Install Ergon Management Console";
+    document.getElementById("pageSub").textContent = "Executive multi-agent hub + encrypted fleet control plane";
+    document.getElementById("installBtn").textContent = "Install Management Console";
+    document.getElementById("employeeForm").classList.add("hidden");
+    document.getElementById("managementForm").classList.remove("hidden");
+    if (cfg.port) document.getElementById("mgmtPort").value = String(cfg.port);
+    return;
+  }
   if (cfg.hub_url) document.getElementById("hubUrl").value = cfg.hub_url;
+  if (cfg.hub_pubkey_hex) document.getElementById("hubPubkey").value = cfg.hub_pubkey_hex;
   if (cfg.pair_token) document.getElementById("pairToken").value = cfg.pair_token;
   if (cfg.port) document.getElementById("port").value = String(cfg.port);
   document.getElementById("phoneAccess").checked = cfg.phone_access !== false;
   if (cfg.preconfigured && cfg.hub_url) {
     const b = document.getElementById("banner");
-    b.textContent = "Pre-configured for Company Host: " + cfg.hub_url + " — click Install Ergon to finish setup.";
+    const fpHint = cfg.hub_pubkey_hex ? " (pinned Ed25519 Hub key)" : "";
+    b.textContent = "Pre-configured for Management Hub: " + cfg.hub_url + fpHint + " — click Install Ergon to finish setup.";
     b.style.display = "block";
   }
 }
@@ -344,10 +366,22 @@ function startInstall() {
   document.getElementById("installBtn").disabled = true;
   document.getElementById("cancelBtn").disabled = true;
   document.getElementById("progressBox").style.display = "flex";
+  if (selectedEdition === "management") {
+    sendIpc({
+      action: "install",
+      role: "host",
+      port: Number(document.getElementById("mgmtPort").value || 8787),
+      phone_access: true,
+      admin_user: document.getElementById("adminUser").value.trim(),
+      admin_password: document.getElementById("adminPassword").value
+    });
+    return;
+  }
   sendIpc({
     action: "install",
-    role: selectedRole,
+    role: "employee",
     hub_url: document.getElementById("hubUrl").value.trim(),
+    hub_pubkey_hex: document.getElementById("hubPubkey").value.trim(),
     pair_token: document.getElementById("pairToken").value.trim(),
     port: Number(document.getElementById("port").value || 8787),
     phone_access: document.getElementById("phoneAccess").checked
@@ -381,12 +415,18 @@ window.onSetupEvent = function(ev) {
       document.getElementById("progressMsg").textContent = "All Ergon components have been uninstalled.";
       document.getElementById("uninstallBtn").classList.add("hidden");
     } else {
-      document.getElementById("progressTitle").textContent = "Ergon is ready";
+      document.getElementById("progressTitle").textContent =
+        ev.edition === "management" ? "Ergon Management Console is ready" : "Ergon is ready";
       document.getElementById("progressMsg").textContent = "Installed desktop app, background service, and shortcuts.";
       document.getElementById("installBtn").classList.add("hidden");
+      document.getElementById("launchBtn").textContent =
+        ev.edition === "management" ? "Open Control Center" : "Open Ergon";
       document.getElementById("launchBtn").classList.remove("hidden");
-      const urls = [ev.local_url].concat(ev.phone_urls || []).filter(Boolean);
-      document.getElementById("doneUrls").textContent = urls.join("\n");
+      const lines = [ev.local_url].concat(ev.phone_urls || []).filter(Boolean);
+      if (ev.hub_fingerprint) {
+        lines.push("Hub Ed25519 Fingerprint: " + ev.hub_fingerprint);
+      }
+      document.getElementById("doneUrls").textContent = lines.join("\n");
       document.getElementById("doneBlock").classList.remove("hidden");
     }
   } else if (ev.type === "error") {

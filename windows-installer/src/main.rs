@@ -4,7 +4,7 @@ mod config;
 mod install;
 
 #[cfg(target_os = "windows")]
-use config::normalize_role;
+use config::{is_management_edition, normalize_role};
 use config::{load_self_trailer, merge_config, parse_cli_args, PreconfiguredSetup};
 use install::{
     default_data_dir, default_install_dir, launch_desktop_app, run_install, run_uninstall,
@@ -44,7 +44,13 @@ fn run_gui_wizard(
     let proxy = event_loop.create_proxy();
 
     let title = if uninstall_mode {
-        "Uninstall Ergon"
+        if is_management_edition() {
+            "Uninstall Ergon Management Console"
+        } else {
+            "Uninstall Ergon"
+        }
+    } else if is_management_edition() {
+        "Install Ergon Management Console"
     } else {
         "Install Ergon"
     };
@@ -72,8 +78,10 @@ fn run_gui_wizard(
     let mut web_ctx = WebContext::new(Some(wv_dir));
 
     let init_payload = json!({
+        "edition": if is_management_edition() { "management" } else { "employee" },
         "role": initial.role,
         "hub_url": initial.hub_url,
+        "hub_pubkey_hex": initial.hub_pubkey_hex,
         "pair_token": initial.pair_token,
         "port": initial.port,
         "phone_access": initial.phone_access,
@@ -116,6 +124,11 @@ fn run_gui_wizard(
                     let cfg = PreconfiguredSetup {
                         role: normalize_role(v["role"].as_str().unwrap_or("employee")),
                         hub_url: v["hub_url"].as_str().unwrap_or("").trim().to_string(),
+                        hub_pubkey_hex: v["hub_pubkey_hex"]
+                            .as_str()
+                            .unwrap_or("")
+                            .trim()
+                            .to_ascii_lowercase(),
                         pair_token: v["pair_token"].as_str().unwrap_or("").trim().to_string(),
                         port: v["port"]
                             .as_u64()
@@ -123,6 +136,8 @@ fn run_gui_wizard(
                             .filter(|&p| p > 0)
                             .unwrap_or(8787),
                         phone_access: v["phone_access"].as_bool().unwrap_or(true),
+                        admin_user: v["admin_user"].as_str().unwrap_or("").trim().to_string(),
+                        admin_password: v["admin_password"].as_str().unwrap_or("").to_string(),
                     };
                     let p_bg = proxy_ipc.clone();
                     let inst = inst_dir_ipc.clone();
@@ -145,8 +160,10 @@ fn run_gui_wizard(
                                 let _ = p_bg.send_event(UserEvent::JsEvent(json!({
                                     "type": "done",
                                     "mode": "install",
+                                    "edition": if is_management_edition() { "management" } else { "employee" },
                                     "local_url": info.local_url,
                                     "phone_urls": info.phone_urls,
+                                    "hub_fingerprint": info.hub_fingerprint,
                                 })));
                             }
                             Err(err) => {

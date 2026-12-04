@@ -3,6 +3,7 @@ import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar } from "@/shell/Sidebar";
 import { TopBar } from "@/shell/TopBar";
+import { ManagementShell, type ManagementSection } from "@/shell/ManagementShell";
 import { CommandMenu } from "@/shell/CommandMenu";
 import { AuthGate } from "@/shell/AuthGate";
 import { IdentitySheet } from "@/shell/IdentitySheet";
@@ -32,11 +33,16 @@ export function App() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [identityOpen, setIdentityOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [mgmtSection, setMgmtSection] = useState<ManagementSection>("command");
 
   const showManage =
-    ergon.serverMode === "manager" ||
-    Boolean(ergon.auth?.user?.is_admin) ||
-    (typeof window !== "undefined" && window.location.pathname.startsWith("/manage"));
+    ergon.managementCompiled &&
+    (ergon.serverMode === "manager" ||
+      Boolean(ergon.auth?.user?.is_admin) ||
+      (typeof window !== "undefined" && window.location.pathname.startsWith("/manage")));
+  const isManagementApp =
+    ergon.managementCompiled &&
+    (ergon.serverMode === "manager" || ergon.face === "manage");
 
   useEffect(() => {
     const onOpenIdentity = () => setIdentityOpen(true);
@@ -82,8 +88,8 @@ export function App() {
 
   useEffect(() => {
     if (typeof document === "undefined") return;
-    document.title = ergon.face === "manage" ? "Ergon Management" : `${agentName} — Ergon`;
-  }, [agentName, ergon.face]);
+    document.title = isManagementApp ? "Ergon Control Center" : `${agentName} — Ergon`;
+  }, [agentName, isManagementApp]);
 
   if (ergon.authLoading) {
     return (
@@ -106,165 +112,212 @@ export function App() {
       );
 
   const showSplit =
-    uiMode === "advanced" && ergon.splitPane && ergon.face !== "manage";
+    uiMode === "advanced" && ergon.splitPane && !isManagementApp;
+
+  const openTicketsCount = ergon.tickets.filter((t) => {
+    const s = String(t.status || "open").toLowerCase();
+    return s !== "resolved" && s !== "closed" && s !== "fixed";
+  }).length;
+  const onlineNodesCount = ergon.nodes.filter(
+    (n) => n.status === "online" || n.remote_active
+  ).length;
+  const pendingPromosCount = ergon.promotions.filter((p) => p.status === "pending").length;
 
   return (
     <TooltipProvider>
-      <div className="flex h-dvh w-full max-w-full overflow-hidden bg-canvas text-ink">
-        <Sidebar
-          expanded={sidebarExpanded}
-          onToggleExpanded={() => setSidebarExpanded((v) => !v)}
-          mobileOpen={mobileSidebarOpen}
-          onMobileOpenChange={setMobileSidebarOpen}
-          face={ergon.face}
-          busy={ergon.busy}
-          identity={ergon.identity}
-          tasks={ergon.tasks}
-          files={ergon.files}
-          tickets={ergon.tickets}
+      {isManagementApp ? (
+        <ManagementShell
+          section={mgmtSection}
+          onSelectSection={setMgmtSection}
+          counts={{
+            swarms: ergon.managementSwarms.length,
+            tickets: openTicketsCount,
+            onlineNodes: onlineNodesCount,
+            promotions: pendingPromosCount,
+          }}
+          security={ergon.managementSecurity}
+          streamStatus={ergon.streamStatus}
+          serverMode={ergon.serverMode}
           theme={theme}
           setTheme={setTheme}
           uiMode={uiMode}
           setUiMode={setUiMode}
           auth={ergon.auth}
           status={ergon.status}
-          serverMode={ergon.serverMode}
           onSignedOut={ergon.reloadAuth}
-          onSelectMainThread={() => {
-            navigateFace("chat");
-            announce(`Focused ${agentName} conversation`);
-            window.setTimeout(() => {
-              document.querySelector<HTMLTextAreaElement>('textarea[data-composer-input="1"]')?.focus();
-            }, 0);
-          }}
-          onSelectTask={(swarmId) => {
-            void ergon.loadSwarm(swarmId);
-            navigateFace("live");
-          }}
-          onSubmitTicket={ergon.fileSupportTicket}
-        />
-
-        <div className="flex min-w-0 max-w-full flex-1 flex-col overflow-hidden">
-          <TopBar
+          onOpenCommandMenu={() => setCommandOpen(true)}
+          onExitManagement={
+            ergon.serverMode !== "manager" ? () => navigateFace("chat") : undefined
+          }
+        >
+          <ManageApp
+            section={mgmtSection}
+            onSelectSection={setMgmtSection}
+            nodes={ergon.nodes}
+            tickets={ergon.tickets}
+            auditEntries={ergon.auditEntries}
+            auditChainVerified={ergon.auditChainVerified}
+            promotions={ergon.promotions}
+            managementSwarms={ergon.managementSwarms}
+            managementSecurity={ergon.managementSecurity}
+            activeSwarm={ergon.activeSwarm}
+            solverSwarm={ergon.solverSwarm}
+            onLoad={ergon.loadManagementData}
+            onDelegateSwarm={ergon.handleDelegateManagementSwarm}
+            onSelectSwarm={ergon.loadSwarm}
+            onPostSwarmMessage={ergon.handleSwarmMessage}
+            onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
+            onKillSwarm={ergon.handleKillSwarm}
+            onDelegateTicket={ergon.handleDelegateTicket}
+            onSelectTicketSwarm={ergon.handleLoadTicketSwarm}
+            onNodeAction={ergon.handleNodeAction}
+            onDisconnectNode={ergon.handleDisconnectNode}
+            onApprovePromotion={ergon.handleApprovePromotion}
+            onRejectPromotion={ergon.handleRejectPromotion}
+          />
+        </ManagementShell>
+      ) : (
+        <div className="flex h-dvh w-full max-w-full overflow-hidden bg-canvas text-ink">
+          <Sidebar
+            expanded={sidebarExpanded}
+            onToggleExpanded={() => setSidebarExpanded((v) => !v)}
+            mobileOpen={mobileSidebarOpen}
+            onMobileOpenChange={setMobileSidebarOpen}
             face={ergon.face}
-            onFaceChange={navigateFace}
-            uiMode={uiMode}
-            showManage={showManage}
-            splitPane={ergon.splitPane}
-            onToggleSplit={() => ergon.setSplitPane((v) => !v)}
             busy={ergon.busy}
-            activeTaskLabel={activeTaskLabel}
-            streamStatus={ergon.streamStatus}
-            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-            onOpenCommandMenu={() => setCommandOpen(true)}
-            onOpenInspector={() => setInspectorOpen(true)}
+            identity={ergon.identity}
+            tasks={ergon.tasks}
+            files={ergon.files}
+            tickets={ergon.tickets}
+            theme={theme}
+            setTheme={setTheme}
+            uiMode={uiMode}
+            setUiMode={setUiMode}
+            auth={ergon.auth}
+            status={ergon.status}
+            serverMode={ergon.serverMode}
+            onSignedOut={ergon.reloadAuth}
+            onSelectMainThread={() => {
+              navigateFace("chat");
+              announce(`Focused ${agentName} conversation`);
+              window.setTimeout(() => {
+                document.querySelector<HTMLTextAreaElement>('textarea[data-composer-input="1"]')?.focus();
+              }, 0);
+            }}
+            onSelectTask={(swarmId) => {
+              void ergon.loadSwarm(swarmId);
+              navigateFace("live");
+            }}
+            onSubmitTicket={ergon.fileSupportTicket}
           />
 
-          <main className="flex min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
-            {ergon.face === "manage" ? (
-              <ManageApp
-                nodes={ergon.nodes}
-                tickets={ergon.tickets}
-                auditEntries={ergon.auditEntries}
-                promotions={ergon.promotions}
-                solverSwarm={ergon.solverSwarm}
-                onLoad={ergon.loadManagementData}
-                onDelegateTicket={ergon.handleDelegateTicket}
-                onSelectTicketSwarm={ergon.handleLoadTicketSwarm}
-                onNodeAction={ergon.handleNodeAction}
-                onDisconnectNode={ergon.handleDisconnectNode}
-                onApprovePromotion={ergon.handleApprovePromotion}
-                onRejectPromotion={ergon.handleRejectPromotion}
-              />
-            ) : showSplit ? (
-              <div className="grid min-h-0 min-w-0 flex-1 xl:grid-cols-2">
-                <div className="flex min-h-0 min-w-0 flex-col border-r border-hairline">
-                  <ChatSpine
-                    threadId={ergon.threadId}
-                    identity={ergon.identity}
-                    messages={ergon.messages}
-                    draft={ergon.draft}
-                    setDraft={ergon.setDraft}
-                    attachments={ergon.attachments}
-                    onRemoveAttachment={(path) =>
-                      ergon.setAttachments((prev) => prev.filter((p) => p !== path))
-                    }
-                    busy={ergon.busy}
-                    runStartedMs={ergon.runStartedMs}
-                    thoughts={ergon.thoughts}
-                    onSend={() => ergon.sendMessage()}
-                    onCancel={ergon.cancelRun}
-                    onUploadFiles={ergon.uploadFiles}
-                    onCardAction={ergon.handleCardAction}
-                    onOpenLiveView={(swarmId) => {
-                      void ergon.loadSwarm(swarmId);
-                      navigateFace("live");
-                    }}
-                    onVoiceTranscript={() => void ergon.reloadAuth()}
-                  />
-                </div>
-                <div className="hidden min-h-0 min-w-0 flex-col xl:flex">
-                  <LiveAgentView
-                    uiMode={uiMode}
-                    busy={ergon.busy}
-                    runStartedMs={ergon.runStartedMs}
-                    thoughts={ergon.thoughts}
-                    toolActivities={ergon.toolActivities}
-                    tasks={ergon.tasks}
-                    activeSwarm={ergon.activeSwarm}
-                    onSelectSwarm={ergon.loadSwarm}
-                    onPostBoardMessage={ergon.handleSwarmMessage}
-                    onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
-                    onKillSwarm={ergon.handleKillSwarm}
-                    onOpenInspector={() => setInspectorOpen(true)}
-                  />
-                </div>
-              </div>
-            ) : ergon.face === "live" ? (
-              <LiveAgentView
-                uiMode={uiMode}
-                busy={ergon.busy}
-                runStartedMs={ergon.runStartedMs}
-                thoughts={ergon.thoughts}
-                toolActivities={ergon.toolActivities}
-                tasks={ergon.tasks}
-                activeSwarm={ergon.activeSwarm}
-                onSelectSwarm={ergon.loadSwarm}
-                onPostBoardMessage={ergon.handleSwarmMessage}
-                onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
-                onKillSwarm={ergon.handleKillSwarm}
-                onOpenInspector={() => setInspectorOpen(true)}
-              />
-            ) : (
-              <ChatSpine
-                threadId={ergon.threadId}
-                identity={ergon.identity}
-                messages={ergon.messages}
-                draft={ergon.draft}
-                setDraft={ergon.setDraft}
-                attachments={ergon.attachments}
-                onRemoveAttachment={(path) =>
-                  ergon.setAttachments((prev) => prev.filter((p) => p !== path))
-                }
-                busy={ergon.busy}
-                runStartedMs={ergon.runStartedMs}
-                thoughts={ergon.thoughts}
-                onSend={() => ergon.sendMessage()}
-                onCancel={ergon.cancelRun}
-                onUploadFiles={ergon.uploadFiles}
-                onCardAction={ergon.handleCardAction}
-                onOpenLiveView={(swarmId) => {
-                  void ergon.loadSwarm(swarmId);
-                  navigateFace("live");
-                }}
-                onVoiceTranscript={() => void ergon.reloadAuth()}
-              />
-            )}
-          </main>
-        </div>
-      </div>
+          <div className="flex min-w-0 max-w-full flex-1 flex-col overflow-hidden">
+            <TopBar
+              face={ergon.face}
+              onFaceChange={navigateFace}
+              uiMode={uiMode}
+              showManage={showManage}
+              splitPane={ergon.splitPane}
+              onToggleSplit={() => ergon.setSplitPane((v) => !v)}
+              busy={ergon.busy}
+              activeTaskLabel={activeTaskLabel}
+              streamStatus={ergon.streamStatus}
+              onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+              onOpenCommandMenu={() => setCommandOpen(true)}
+              onOpenInspector={() => setInspectorOpen(true)}
+            />
 
-      {identityOpen && (
+            <main className="flex min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
+              {showSplit ? (
+                <div className="grid min-h-0 min-w-0 flex-1 xl:grid-cols-2">
+                  <div className="flex min-h-0 min-w-0 flex-col border-r border-hairline">
+                    <ChatSpine
+                      threadId={ergon.threadId}
+                      identity={ergon.identity}
+                      messages={ergon.messages}
+                      draft={ergon.draft}
+                      setDraft={ergon.setDraft}
+                      attachments={ergon.attachments}
+                      onRemoveAttachment={(path) =>
+                        ergon.setAttachments((prev) => prev.filter((p) => p !== path))
+                      }
+                      busy={ergon.busy}
+                      runStartedMs={ergon.runStartedMs}
+                      thoughts={ergon.thoughts}
+                      onSend={() => ergon.sendMessage()}
+                      onCancel={ergon.cancelRun}
+                      onUploadFiles={ergon.uploadFiles}
+                      onCardAction={ergon.handleCardAction}
+                      onOpenLiveView={(swarmId) => {
+                        void ergon.loadSwarm(swarmId);
+                        navigateFace("live");
+                      }}
+                      onVoiceTranscript={() => void ergon.reloadAuth()}
+                    />
+                  </div>
+                  <div className="hidden min-h-0 min-w-0 flex-col xl:flex">
+                    <LiveAgentView
+                      uiMode={uiMode}
+                      busy={ergon.busy}
+                      runStartedMs={ergon.runStartedMs}
+                      thoughts={ergon.thoughts}
+                      toolActivities={ergon.toolActivities}
+                      tasks={ergon.tasks}
+                      activeSwarm={ergon.activeSwarm}
+                      onSelectSwarm={ergon.loadSwarm}
+                      onPostBoardMessage={ergon.handleSwarmMessage}
+                      onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
+                      onKillSwarm={ergon.handleKillSwarm}
+                      onOpenInspector={() => setInspectorOpen(true)}
+                    />
+                  </div>
+                </div>
+              ) : ergon.face === "live" ? (
+                <LiveAgentView
+                  uiMode={uiMode}
+                  busy={ergon.busy}
+                  runStartedMs={ergon.runStartedMs}
+                  thoughts={ergon.thoughts}
+                  toolActivities={ergon.toolActivities}
+                  tasks={ergon.tasks}
+                  activeSwarm={ergon.activeSwarm}
+                  onSelectSwarm={ergon.loadSwarm}
+                  onPostBoardMessage={ergon.handleSwarmMessage}
+                  onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
+                  onKillSwarm={ergon.handleKillSwarm}
+                  onOpenInspector={() => setInspectorOpen(true)}
+                />
+              ) : (
+                <ChatSpine
+                  threadId={ergon.threadId}
+                  identity={ergon.identity}
+                  messages={ergon.messages}
+                  draft={ergon.draft}
+                  setDraft={ergon.setDraft}
+                  attachments={ergon.attachments}
+                  onRemoveAttachment={(path) =>
+                    ergon.setAttachments((prev) => prev.filter((p) => p !== path))
+                  }
+                  busy={ergon.busy}
+                  runStartedMs={ergon.runStartedMs}
+                  thoughts={ergon.thoughts}
+                  onSend={() => ergon.sendMessage()}
+                  onCancel={ergon.cancelRun}
+                  onUploadFiles={ergon.uploadFiles}
+                  onCardAction={ergon.handleCardAction}
+                  onOpenLiveView={(swarmId) => {
+                    void ergon.loadSwarm(swarmId);
+                    navigateFace("live");
+                  }}
+                  onVoiceTranscript={() => void ergon.reloadAuth()}
+                />
+              )}
+            </main>
+          </div>
+        </div>
+      )}
+
+      {!isManagementApp && identityOpen && (
         <IdentitySheet
           open={identityOpen}
           onOpenChange={setIdentityOpen}
@@ -280,6 +333,8 @@ export function App() {
         agentName={agentName}
         uiMode={uiMode}
         showManage={showManage}
+        inManagement={isManagementApp}
+        onSelectManagementSection={setMgmtSection}
         tasks={ergon.tasks}
         files={ergon.files}
         onNavigate={navigateFace}
@@ -290,7 +345,7 @@ export function App() {
         onOpenInspector={() => setInspectorOpen(true)}
       />
 
-      {inspectorOpen && (
+      {!isManagementApp && inspectorOpen && (
         <InspectorSheet
           open={inspectorOpen}
           onOpenChange={setInspectorOpen}

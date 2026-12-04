@@ -83,6 +83,7 @@ fn enroll_test_node(
         owner_person_id: owner.to_string(),
         name: name.to_string(),
         hub_url: hub_ws_url.to_string(),
+        hub_pubkey_hex: None,
         ed25519_pkcs8_hex: pkcs8_hex,
         ed25519_pubkey_hex: pub_hex,
         device_cert_pem: cert_pem,

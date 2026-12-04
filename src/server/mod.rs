@@ -112,8 +112,97 @@ pub struct AppState {
     /// Active listener TCP port and detected LAN/Tailscale IPv4 addresses.
     pub listen_port: u16,
     pub local_ips: Vec<String>,
+    /// Explicit admin IPs/CIDRs permitted to access `/manage` and `/api/management/*` beyond loopback.
+    pub mgmt_allow_ips: Vec<IpAllowEntry>,
     /// Server startup instant for uptime reporting in diagnostics.
     pub started_at: std::time::Instant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IpAllowEntry {
+    pub network: std::net::IpAddr,
+    pub prefix_len: u8,
+}
+
+pub fn normalize_boundary_ip(ip: std::net::IpAddr) -> std::net::IpAddr {
+    match ip {
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => std::net::IpAddr::V4(v4),
+            None => std::net::IpAddr::V6(v6),
+        },
+        other => other,
+    }
+}
+
+pub fn parse_mgmt_allow_ips(raw: &str) -> Vec<IpAllowEntry> {
+    let mut out = Vec::new();
+    for item in raw.split(',') {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((ip_str, mask_str)) = trimmed.split_once('/') {
+            let Ok(ip) = ip_str.trim().parse::<std::net::IpAddr>() else {
+                continue;
+            };
+            let ip = normalize_boundary_ip(ip);
+            let max_bits = if ip.is_ipv4() { 32u8 } else { 128u8 };
+            let Ok(prefix) = mask_str.trim().parse::<u8>() else {
+                continue;
+            };
+            out.push(IpAllowEntry {
+                network: ip,
+                prefix_len: prefix.min(max_bits),
+            });
+        } else if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+            let ip = normalize_boundary_ip(ip);
+            let max_bits = if ip.is_ipv4() { 32u8 } else { 128u8 };
+            out.push(IpAllowEntry {
+                network: ip,
+                prefix_len: max_bits,
+            });
+        }
+    }
+    out
+}
+
+impl IpAllowEntry {
+    pub fn matches(&self, candidate: std::net::IpAddr) -> bool {
+        let cand = normalize_boundary_ip(candidate);
+        match (normalize_boundary_ip(self.network), cand) {
+            (std::net::IpAddr::V4(net), std::net::IpAddr::V4(addr)) => {
+                if self.prefix_len == 0 {
+                    return true;
+                }
+                let mask = u32::MAX.checked_shl(32 - self.prefix_len.min(32) as u32).unwrap_or(0);
+                (u32::from(net) & mask) == (u32::from(addr) & mask)
+            }
+            (std::net::IpAddr::V6(net), std::net::IpAddr::V6(addr)) => {
+                if self.prefix_len == 0 {
+                    return true;
+                }
+                let mask = u128::MAX
+                    .checked_shl(128 - self.prefix_len.min(128) as u32)
+                    .unwrap_or(0);
+                (u128::from(net) & mask) == (u128::from(addr) & mask)
+            }
+            _ => false,
+        }
+    }
+}
+
+pub fn is_management_peer_allowed(
+    peer: Option<std::net::IpAddr>,
+    allowlist: &[IpAllowEntry],
+) -> bool {
+    let Some(raw_ip) = peer else {
+        return false;
+    };
+    let ip = normalize_boundary_ip(raw_ip);
+    if ip.is_loopback() {
+        return true;
+    }
+    allowlist.iter().any(|entry| entry.matches(ip))
 }
 
 /// Detects non-loopback local IPv4 addresses (LAN + Tailscale) via non-sending UDP probes.
@@ -377,6 +466,7 @@ mod handoff;
 mod http;
 mod routes_company;
 mod routes_files;
+#[cfg(feature = "management")]
 mod routes_manage;
 mod routes_runs;
 mod routes_system;
@@ -388,6 +478,7 @@ pub(in crate::server) use http::*;
 pub(in crate::server) use routes_runs::{execute_resumed_run, pipeline_exec_env};
 use routes_company::try_route_company_work;
 use routes_files::try_route_files_and_audit;
+#[cfg(feature = "management")]
 use routes_manage::try_route_manage;
 use routes_runs::try_route_runs_and_chat;
 use routes_system::try_route_system;
@@ -488,6 +579,8 @@ pub(super) fn serve_inner(
     let scheduler_disabled = tripwire::scheduler_disabled_override(&cfg.data_dir)
         .unwrap_or_else(scheduler::is_scheduler_disabled_by_env);
     let voice = voice_engine::VoiceManager::new(&cfg.data_dir);
+    let mgmt_allow_ips =
+        parse_mgmt_allow_ips(&std::env::var("ERGON_MGMT_ALLOW_IPS").unwrap_or_default());
     let state = Arc::new(AppState {
         cfg,
         model_cfg,
@@ -515,6 +608,7 @@ pub(super) fn serve_inner(
         voice,
         listen_port,
         local_ips,
+        mgmt_allow_ips,
         started_at: std::time::Instant::now(),
     });
     // Recover any stale "running" pipeline runs left behind by a prior server exit.
@@ -587,6 +681,7 @@ pub(super) fn serve_inner(
         start_folder_watch_thread(&state);
         start_imap_poll_thread(&state);
         start_backup_scheduler_thread(&state);
+        start_context_synthesis_thread(&state);
     }
     const MAX_ACTIVE_CONNS: usize = 128;
     const WARM_WORKER_FLOOR: usize = 2;
@@ -894,8 +989,10 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             raw_auth_token.and_then(|t| state.auth.validate_session_token(t))
         };
 
-        let is_tunnel_ws = req.method == "GET" && req.path == "/api/tunnel/ws";
-        let is_install_token_req = req.method == "GET"
+        let is_tunnel_ws =
+            cfg!(feature = "management") && req.method == "GET" && req.path == "/api/tunnel/ws";
+        let is_install_token_req = cfg!(feature = "management")
+            && req.method == "GET"
             && matches!(
                 req.path.as_str(),
                 "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe" | "/api/install/Ergon-Setup.exe"
@@ -982,6 +1079,39 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             return respond_err(reader.get_mut(), status, message);
         }
 
+        // Enforce compile-time feature boundary + loopback-only Admin IP boundary on Management surfaces
+        // BEFORE auth prompts so non-admin LAN peers never receive auth/setup metadata.
+        let is_manager_runtime = cfg!(feature = "management")
+            && std::env::var("ERGON_MODE").ok().as_deref() == Some("manager");
+        let is_hmac_ticket_ingest = req.method == "POST"
+            && req.path == "/api/management/tickets/ingest"
+            && management_ingest_hmac_valid(&req);
+        let is_mgmt_surface = req.path == "/manage"
+            || req.path.starts_with("/manage/")
+            || (req.path.starts_with("/api/management/") && !is_hmac_ticket_ingest)
+            || (is_manager_runtime && matches!(req.path.as_str(), "/" | "/phone"));
+        if is_mgmt_surface {
+            if cfg!(not(feature = "management")) {
+                KEEP_ALIVE_CONN.set(false);
+                return respond_err(reader.get_mut(), 404, "not found");
+            }
+            let boundary_ip = if state.trust_proxy
+                && peer.is_some_and(|ip| normalize_boundary_ip(ip).is_loopback())
+            {
+                client.or(peer)
+            } else {
+                peer
+            };
+            if !is_management_peer_allowed(boundary_ip, &state.mgmt_allow_ips) {
+                KEEP_ALIVE_CONN.set(false);
+                return respond_err(
+                    reader.get_mut(),
+                    403,
+                    "forbidden: management console is restricted to local admin access (configure ERGON_MGMT_ALLOW_IPS for explicit admin hosts)",
+                );
+            }
+        }
+
         // Centralized authentication & RBAC guard for ALL routes.
         if auth_enforced {
             let access = auth::route_access(&req.method, &req.path);
@@ -1057,15 +1187,25 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         };
         let runtime = runtime_for(state, &person);
         let stream = reader.get_mut();
-        let res = if let Some(res) = try_route_manage(
-            stream,
-            state,
-            &req,
-            &person,
-            &runtime,
-            principal.as_ref(),
-            auth_enforced,
-        ) {
+        let manage_res = {
+            #[cfg(feature = "management")]
+            {
+                try_route_manage(
+                    stream,
+                    state,
+                    &req,
+                    &person,
+                    &runtime,
+                    principal.as_ref(),
+                    auth_enforced,
+                )
+            }
+            #[cfg(not(feature = "management"))]
+            {
+                None
+            }
+        };
+        let res = if let Some(res) = manage_res {
             res
         } else if let Some(res) = try_route_system(
             stream,

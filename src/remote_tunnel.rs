@@ -34,6 +34,7 @@ const DEFAULT_LEASE_TTL_MS: u64 = 120_000;
 static RPC_SEQ: AtomicU64 = AtomicU64::new(1);
 static OUTBOX_LOCK: Mutex<()> = Mutex::new(());
 static NODE_AUDIT_LOCK: Mutex<()> = Mutex::new(());
+static HUB_IDENTITY_LOCK: Mutex<()> = Mutex::new(());
 static WS_NONCE_CACHE: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 
 // ---------------------------------------------------------------------------
@@ -325,6 +326,153 @@ pub fn open_e2ee_envelope(session_key: &[u8; 32], envelope: &Value) -> Result<Ve
 }
 
 // ---------------------------------------------------------------------------
+// Hub Identity (`hub_identity.json` at 0600) + Mutual Ed25519 Hub Pinning
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+pub struct HubIdentity {
+    pub ed25519_pkcs8_hex: String,
+    pub ed25519_pubkey_hex: String,
+    pub fingerprint: String,
+    pub created_ms: u64,
+}
+
+pub fn format_ed25519_fingerprint(pubkey_hex: &str) -> String {
+    let raw = hex_decode(pubkey_hex).unwrap_or_else(|_| pubkey_hex.as_bytes().to_vec());
+    let mut hasher = Sha256::new();
+    hasher.update(&raw);
+    let digest = hasher.finalize();
+    format!(
+        "{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}",
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7]
+    )
+}
+
+impl HubIdentity {
+    pub fn path(root_data_dir: &Path) -> PathBuf {
+        root_data_dir.join("hub_identity.json")
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "ed25519_pkcs8_hex": self.ed25519_pkcs8_hex,
+            "ed25519_pubkey_hex": self.ed25519_pubkey_hex,
+            "fingerprint": self.fingerprint,
+            "created_ms": self.created_ms,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let pkcs8 = v["ed25519_pkcs8_hex"].as_str()?.trim().to_string();
+        let pubkey = v["ed25519_pubkey_hex"].as_str()?.trim().to_ascii_lowercase();
+        if pkcs8.is_empty() || pubkey.is_empty() {
+            return None;
+        }
+        let fp = v["fingerprint"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format_ed25519_fingerprint(&pubkey));
+        Some(Self {
+            ed25519_pkcs8_hex: pkcs8,
+            ed25519_pubkey_hex: pubkey,
+            fingerprint: fp,
+            created_ms: v["created_ms"].as_u64().unwrap_or(0),
+        })
+    }
+
+    pub fn keypair(&self) -> Result<Ed25519KeyPair, String> {
+        let pkcs8 = hex_decode(&self.ed25519_pkcs8_hex)?;
+        Ed25519KeyPair::from_pkcs8(&pkcs8)
+            .map_err(|_| "invalid stored Hub Ed25519 PKCS#8 key".to_string())
+    }
+
+    pub fn sign_ws_upgrade(
+        &self,
+        node_id: &str,
+        ws_key: &str,
+        client_nonce: &str,
+        e2ee_pub_hex: &str,
+    ) -> Result<String, String> {
+        let kp = self.keypair()?;
+        let msg = format!(
+            "hub-v1.{}.{}.{}.{}",
+            node_id.trim(),
+            ws_key.trim(),
+            client_nonce.trim(),
+            e2ee_pub_hex.trim()
+        );
+        let sig = kp.sign(msg.as_bytes());
+        Ok(format!("ed25519={}", hex_encode(sig.as_ref())))
+    }
+}
+
+pub fn load_or_init_hub_identity(root_data_dir: &Path) -> Result<HubIdentity, String> {
+    let _guard = HUB_IDENTITY_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let path = HubIdentity::path(root_data_dir);
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            if let Some(id) = HubIdentity::from_json(&v) {
+                if id.keypair().is_ok() {
+                    return Ok(id);
+                }
+            }
+        }
+    }
+    let rng = SystemRandom::new();
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng)
+        .map_err(|_| "Hub Ed25519 keygen failed".to_string())?;
+    let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref())
+        .map_err(|_| "Hub Ed25519 parse failed".to_string())?;
+    let pub_hex = hex_encode(kp.public_key().as_ref());
+    let ident = HubIdentity {
+        ed25519_pkcs8_hex: hex_encode(pkcs8.as_ref()),
+        ed25519_pubkey_hex: pub_hex.clone(),
+        fingerprint: format_ed25519_fingerprint(&pub_hex),
+        created_ms: now_millis(),
+    };
+    let bytes = serde_json::to_vec_pretty(&ident.to_json())
+        .map_err(|e| format!("serialize hub_identity: {e}"))?;
+    atomic_write_bytes_with_mode(&path, &bytes, Some(0o600))
+        .map_err(|e| format!("save hub_identity: {e}"))?;
+    Ok(ident)
+}
+
+pub fn verify_hub_ws_signature(
+    hub_pubkey_hex: &str,
+    node_id: &str,
+    ws_key: &str,
+    client_nonce: &str,
+    e2ee_pub_hex: &str,
+    sig_str: &str,
+) -> Result<(), String> {
+    let pub_clean = hub_pubkey_hex.trim().to_ascii_lowercase();
+    if pub_clean.is_empty() {
+        return Err("missing hub public key".to_string());
+    }
+    let sig_hex = sig_str
+        .trim()
+        .strip_prefix("ed25519=")
+        .unwrap_or(sig_str.trim());
+    if sig_hex.is_empty() {
+        return Err("missing X-Ergon-Hub-Signature from hub".to_string());
+    }
+    let pub_bytes = hex_decode(&pub_clean)?;
+    let sig_bytes = hex_decode(sig_hex)?;
+    let msg = format!(
+        "hub-v1.{}.{}.{}.{}",
+        node_id.trim(),
+        ws_key.trim(),
+        client_nonce.trim(),
+        e2ee_pub_hex.trim()
+    );
+    let pk = UnparsedPublicKey::new(&ED25519, &pub_bytes);
+    pk.verify(msg.as_bytes(), &sig_bytes)
+        .map_err(|_| "Hub Ed25519 handshake signature verification failed".to_string())
+}
+
+// ---------------------------------------------------------------------------
 // Node Identity (`node_identity.json` at 0600) + Ed25519 Device Auth
 // ---------------------------------------------------------------------------
 
@@ -334,6 +482,7 @@ pub struct NodeIdentity {
     pub owner_person_id: String,
     pub name: String,
     pub hub_url: String,
+    pub hub_pubkey_hex: Option<String>,
     pub ed25519_pkcs8_hex: String,
     pub ed25519_pubkey_hex: String,
     pub device_cert_pem: String,
@@ -351,6 +500,7 @@ impl NodeIdentity {
             "owner_person_id": self.owner_person_id,
             "name": self.name,
             "hub_url": self.hub_url,
+            "hub_pubkey_hex": self.hub_pubkey_hex,
             "ed25519_pkcs8_hex": self.ed25519_pkcs8_hex,
             "ed25519_pubkey_hex": self.ed25519_pubkey_hex,
             "device_cert_pem": self.device_cert_pem,
@@ -364,6 +514,11 @@ impl NodeIdentity {
             owner_person_id: v["owner_person_id"].as_str().unwrap_or("").to_string(),
             name: v["name"].as_str().unwrap_or("").to_string(),
             hub_url: v["hub_url"].as_str().unwrap_or("").to_string(),
+            hub_pubkey_hex: v["hub_pubkey_hex"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_ascii_lowercase()),
             ed25519_pkcs8_hex: v["ed25519_pkcs8_hex"].as_str()?.to_string(),
             ed25519_pubkey_hex: v["ed25519_pubkey_hex"].as_str()?.to_string(),
             device_cert_pem: v["device_cert_pem"].as_str().unwrap_or("").to_string(),
@@ -427,8 +582,32 @@ pub fn enroll_or_load_identity(
     token: Option<&str>,
     name: &str,
 ) -> Result<NodeIdentity, String> {
-    if let Some(existing) = NodeIdentity::load(data_dir) {
+    enroll_or_load_identity_pinned(data_dir, hub_url, token, name, None)
+}
+
+pub fn enroll_or_load_identity_pinned(
+    data_dir: &Path,
+    hub_url: &str,
+    token: Option<&str>,
+    name: &str,
+    expected_hub_pubkey: Option<&str>,
+) -> Result<NodeIdentity, String> {
+    let expected_norm = expected_hub_pubkey
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+    if let Some(mut existing) = NodeIdentity::load(data_dir) {
         if token.is_none() && (existing.hub_url == hub_url || !hub_url.is_empty()) {
+            if let Some(ref exp) = expected_norm {
+                if let Some(ref cur) = existing.hub_pubkey_hex {
+                    if !tripwire::ct_eq(exp.as_bytes(), cur.as_bytes()) {
+                        return Err("pinned hub public key mismatch for enrolled workstation".to_string());
+                    }
+                } else {
+                    existing.hub_pubkey_hex = Some(exp.clone());
+                    let _ = existing.save(data_dir);
+                }
+            }
             return Ok(existing);
         }
     }
@@ -457,6 +636,20 @@ pub fn enroll_or_load_identity(
     let v: Value = resp
         .into_json()
         .map_err(|e| format!("invalid enrollment JSON: {e}"))?;
+    let returned_hub_pub = v["hub_pubkey_hex"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+    if let Some(ref exp) = expected_norm {
+        let Some(ref ret) = returned_hub_pub else {
+            return Err("hub did not present hub_pubkey_hex during pinned enrollment — refusing unverified hub".to_string());
+        };
+        if !tripwire::ct_eq(exp.as_bytes(), ret.as_bytes()) {
+            return Err("hub public key mismatch during enrollment — refusing rogue hub".to_string());
+        }
+    }
+    let pinned_hub_pub = returned_hub_pub.or(expected_norm);
     let node_id = v["node"]["id"]
         .as_str()
         .map(str::trim)
@@ -473,6 +666,7 @@ pub fn enroll_or_load_identity(
         owner_person_id: owner,
         name: node_name,
         hub_url: hub_url.trim_end_matches('/').to_string(),
+        hub_pubkey_hex: pinned_hub_pub,
         ed25519_pkcs8_hex: pkcs8_hex,
         ed25519_pubkey_hex: pub_hex,
         device_cert_pem: cert_pem,
@@ -1334,8 +1528,30 @@ fn decode_ws_json(payload: &[u8], e2ee_key: Option<&[u8; 32]>) -> Result<Value, 
 /// Full-duplex RFC 6455 WebSocket upgrade + session loop using `TunnelIo`.
 #[allow(clippy::too_many_arguments)]
 pub fn upgrade_and_serve_tunnel_io<S: TunnelIo>(
+    stream: S,
+    ws_key: &str,
+    root_data_dir: PathBuf,
+    node: desktop_control::DesktopNode,
+    events: Option<RunEventBus>,
+    peer_e2ee_pub_hex: Option<&str>,
+) -> std::io::Result<()> {
+    upgrade_and_serve_tunnel_io_with_nonce(
+        stream,
+        ws_key,
+        "",
+        root_data_dir,
+        node,
+        events,
+        peer_e2ee_pub_hex,
+    )
+}
+
+/// Full-duplex RFC 6455 WebSocket upgrade signing the Hub Ed25519 identity challenge.
+#[allow(clippy::too_many_arguments)]
+pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
     mut stream: S,
     ws_key: &str,
+    client_nonce: &str,
     root_data_dir: PathBuf,
     node: desktop_control::DesktopNode,
     events: Option<RunEventBus>,
@@ -1343,6 +1559,7 @@ pub fn upgrade_and_serve_tunnel_io<S: TunnelIo>(
 ) -> std::io::Result<()> {
     let accept = ws_accept_key(ws_key);
     let mut e2ee_key: Option<[u8; 32]> = None;
+    let mut my_e2ee_pub_hex = String::new();
     let mut extra_headers = String::new();
     if let Some(peer_hex) = peer_e2ee_pub_hex.map(str::trim).filter(|s| !s.is_empty()) {
         if let Ok(peer_bytes) = hex_decode(peer_hex) {
@@ -1353,10 +1570,21 @@ pub fn upgrade_and_serve_tunnel_io<S: TunnelIo>(
                         derive_x25519_session_key(my_priv, &peer_bytes, node.id.as_bytes())
                     {
                         e2ee_key = Some(k);
-                        extra_headers = format!("X-Ergon-E2EE-Pub: {my_pub_hex}\r\n");
+                        my_e2ee_pub_hex = my_pub_hex.clone();
+                        extra_headers.push_str(&format!("X-Ergon-E2EE-Pub: {my_pub_hex}\r\n"));
                     }
                 }
             }
+        }
+    }
+    if let Ok(hub_id) = load_or_init_hub_identity(&root_data_dir) {
+        if let Ok(hub_sig) =
+            hub_id.sign_ws_upgrade(&node.id, ws_key, client_nonce, &my_e2ee_pub_hex)
+        {
+            extra_headers.push_str(&format!(
+                "X-Ergon-Hub-Pub: {}\r\nX-Ergon-Hub-Signature: {}\r\n",
+                hub_id.ed25519_pubkey_hex, hub_sig
+            ));
         }
     }
     let upgrade_resp = format!(
@@ -1636,9 +1864,10 @@ pub fn accept_standalone_tunnel_connection(
         return Ok(());
     }
     match verify_node_ws_auth(&root_data_dir, &node_id, &ts_str, &nonce, &sig) {
-        Ok(node) => upgrade_and_serve_tunnel_io(
+        Ok(node) => upgrade_and_serve_tunnel_io_with_nonce(
             stream,
             &ws_key,
+            &nonce,
             root_data_dir,
             node,
             events,
@@ -1967,6 +2196,34 @@ pub fn connect_and_serve_node_once(
         return Err("invalid Sec-WebSocket-Accept from hub".to_string());
     }
 
+    let hub_e2ee_pub_str = resp_headers
+        .get("x-ergon-e2ee-pub")
+        .map(String::as_str)
+        .unwrap_or("");
+    if let Some(ref pinned_pub) = identity.hub_pubkey_hex {
+        let got_hub_pub = resp_headers
+            .get("x-ergon-hub-pub")
+            .map(String::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !tripwire::ct_eq(pinned_pub.as_bytes(), got_hub_pub.as_bytes()) {
+            return Err("rogue hub rejected: X-Ergon-Hub-Pub does not match pinned Hub key".to_string());
+        }
+        let got_hub_sig = resp_headers
+            .get("x-ergon-hub-signature")
+            .map(String::as_str)
+            .unwrap_or("");
+        verify_hub_ws_signature(
+            pinned_pub,
+            &identity.node_id,
+            &ws_key,
+            &nonce_hex,
+            hub_e2ee_pub_str,
+            got_hub_sig,
+        )?;
+    }
+
     let mut e2ee_key: Option<[u8; 32]> = None;
     if let (Some(priv_k), Some(hub_pub_hex)) = (e2ee_priv, resp_headers.get("x-ergon-e2ee-pub")) {
         let peer_bytes = hex_decode(hub_pub_hex)?;
@@ -2113,9 +2370,24 @@ pub fn run_node_agent_loop(
     once: bool,
     stop_flag: Arc<AtomicBool>,
 ) -> Result<(), String> {
+    run_node_agent_loop_pinned(data_dir, hub_url, token, name, None, use_e2ee, once, stop_flag)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_node_agent_loop_pinned(
+    data_dir: &Path,
+    hub_url: &str,
+    token: Option<&str>,
+    name: &str,
+    expected_hub_pubkey: Option<&str>,
+    use_e2ee: bool,
+    once: bool,
+    stop_flag: Arc<AtomicBool>,
+) -> Result<(), String> {
     std::fs::create_dir_all(data_dir)
         .map_err(|e| format!("create node data dir: {e}"))?;
-    let identity = enroll_or_load_identity(data_dir, hub_url, token, name)?;
+    let identity =
+        enroll_or_load_identity_pinned(data_dir, hub_url, token, name, expected_hub_pubkey)?;
     let tracker = ActiveChildTracker::new();
     loop {
         if stop_flag.load(Ordering::Acquire) {
@@ -2173,5 +2445,44 @@ mod tests {
         let env = seal_e2ee_envelope(&key_a, b"secret remote frame").unwrap();
         let plain = open_e2ee_envelope(&key_b, &env).unwrap();
         assert_eq!(plain, b"secret remote frame");
+    }
+
+    #[test]
+    fn hub_identity_signs_and_verifies_upgrade_challenge() {
+        let base = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"));
+        let dir = base.join("test-data").join(format!("hubid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let id1 = load_or_init_hub_identity(&dir).unwrap();
+        let id2 = load_or_init_hub_identity(&dir).unwrap();
+        assert_eq!(id1.ed25519_pubkey_hex, id2.ed25519_pubkey_hex);
+        assert_eq!(id1.fingerprint.len(), 19);
+
+        let sig = id1
+            .sign_ws_upgrade("node-1", "wskey123", "nonce456", "e2eepub789")
+            .unwrap();
+        assert!(verify_hub_ws_signature(
+            &id1.ed25519_pubkey_hex,
+            "node-1",
+            "wskey123",
+            "nonce456",
+            "e2eepub789",
+            &sig
+        )
+        .is_ok());
+        assert!(verify_hub_ws_signature(
+            &id1.ed25519_pubkey_hex,
+            "node-1",
+            "wskey123",
+            "tampered",
+            "e2eepub789",
+            &sig
+        )
+        .is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

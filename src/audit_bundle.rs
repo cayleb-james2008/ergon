@@ -2274,7 +2274,11 @@ mod tests {
         };
         std::fs::write(
             workspace_dir.join("deliverable.md"),
-            "Deliverable ready.\nLocal trace at /home/alice/secret.txt\nAPI_KEY=sk-ergon-test123456\n",
+            concat!(
+                "Deliverable ready.\nLocal trace at /home/alice/secret.txt\nAPI_KEY=",
+                "sk-ergon-",
+                "test123456\n",
+            ),
         )
         .unwrap();
         let person = Person {

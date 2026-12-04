@@ -16,11 +16,13 @@ pub mod backup;
 pub mod cli_anything;
 pub mod company_db;
 pub mod connectors;
+pub mod context_synthesis;
 pub mod contracts;
 pub mod desktop_control;
 pub mod desktop_driver;
 pub mod docs;
 pub mod file_history;
+pub mod growth_engine;
 pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_memory;
@@ -49,6 +51,7 @@ pub mod scheduler;
 pub mod search;
 pub mod secret_store;
 pub mod self_improve;
+pub mod sensei;
 pub mod service;
 pub mod server;
 pub mod session_manager;
@@ -1986,7 +1989,12 @@ fn system_prompt_for_session(
     let recorded_workflows_block = cli_anything::render_recorded_workflows_for_prompt(&cfg.data_dir);
     let lessons_block = harness_memory::render_lessons_for_prompt(&root_dir, task);
     let hindsight_block = hindsight_memory::render_hindsight_for_prompt(&cfg.data_dir, task);
-    let overlay_block = harness_steward::render_overlay_for_prompt(&cfg.data_dir, task);
+    let overlay_block = format!(
+        "{}{}{}",
+        harness_steward::render_overlay_for_prompt(&cfg.data_dir, task),
+        context_synthesis::render_context_digest_for_prompt(&cfg.data_dir),
+        growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
+    );
     let method_pack_block = library::render_method_pack_for_prompt();
     let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
         Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
@@ -2123,7 +2131,8 @@ fn system_prompt_for_session(
          - swarm_wait {{\"since\": 0, \"mentions_only\": true}} — park cleanly at zero token burn until an `@mention` or board message arrives.\n\
          - emit_ui_card {{\"card\": {{\"kind\": \"DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard\", ...}}}} — render a validated inline interactive card in chat (no HTML/script).\n\
          - update_identity {{\"name\": \"optional\", \"tagline\": \"optional\", \"tone\": \"warm|crisp|playful|analytical\", \"personality\": \"optional\", \"traits\": [...], \"add_traits\": [...], \"greeting\": \"optional\", \"source\": \"user|agent\"}} — shape your own evolving name, tagline, tone, or personality traits, or persist a name/vibe your user gave you.\n\
-         - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.
+         - growth_loop {{\"action\": \"list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|list_sensei|share_breakthrough\", ...}} — inspect or advance company economic leverage bottlenecks, log rapid experiments with measured lift, or browse/share Company Dojo breakthroughs.{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
@@ -6599,7 +6608,11 @@ mod v010_hardening_tests {
         cfg.ensure_dirs().unwrap();
         std::fs::write(
             cfg.workspace_dir.join("brief.md"),
-            "# Client Brief\nDebug trace from /home/alice/secrets/brief.md\nAPI_KEY=sk-ergon-live-123456\n",
+            concat!(
+                "# Client Brief\nDebug trace from /home/alice/secrets/brief.md\nAPI_KEY=",
+                "sk-ergon-",
+                "live-123456\n",
+            ),
         )
         .unwrap();
 

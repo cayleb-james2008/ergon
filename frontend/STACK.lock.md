@@ -1,6 +1,6 @@
 # STACK.lock (Ergon v0.50)
 
-Locked component inventory sourced from `/home/cayleb/.agents/skills/house-frontend/starter` (`2026-11-10` verified registry state) and `references/tokens.css` (`data-world="codex"`).
+Locked component inventory sourced from House Frontend v2.0 starter registry (`2026-11-10` verified registry state) and `references/tokens.css` (`data-world="codex"`).
 
 - **Base**: React 19.3.1, Vite 8.3.7, Tailwind CSS 4.3.5, TypeScript 7.0.2, `lucide-react` 1.71.0 (1.5px stroke), `cmdk` 1.1.1, `"overrides": { "react-is": "^19.3.1" }`.
 - **COSS UI**: `@base-ui/react` 1.9.0 — `button.tsx` (updated with `--elev-primary` + `active:scale-[0.97]`), `spinner.tsx`, `input-group.tsx`, `input.tsx`, `textarea.tsx`, `kbd.tsx`, `tabs.tsx`, `segmented-control.tsx`, `badge.tsx`, `avatar.tsx`, `table.tsx`, `tooltip.tsx`.

@@ -1,4 +1,4 @@
-use crate::config::PreconfiguredSetup;
+use crate::config::{is_management_edition, PreconfiguredSetup};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -17,6 +17,30 @@ const CLI_PAYLOAD_DEFLATE: &[u8] = &[];
 #[cfg(not(target_os = "windows"))]
 const DESKTOP_PAYLOAD_DEFLATE: &[u8] = &[];
 
+fn service_name() -> &'static str {
+    if is_management_edition() {
+        "ErgonManagementService"
+    } else {
+        "ErgonService"
+    }
+}
+
+fn cli_exe_name() -> &'static str {
+    if is_management_edition() {
+        "ergon-manager.exe"
+    } else {
+        "ergon.exe"
+    }
+}
+
+fn arp_reg_key() -> &'static str {
+    if is_management_edition() {
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ErgonManagement"
+    } else {
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Ergon"
+    }
+}
+
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct InstallResult {
@@ -26,22 +50,33 @@ pub struct InstallResult {
     pub port: u16,
     pub local_url: String,
     pub phone_urls: Vec<String>,
+    pub hub_fingerprint: Option<String>,
     pub enrolled_node: bool,
     pub health_ok: bool,
 }
 
 pub fn default_install_dir() -> PathBuf {
+    let folder = if is_management_edition() {
+        "Ergon Management"
+    } else {
+        "Ergon"
+    };
     std::env::var_os("ProgramFiles")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\Program Files"))
-        .join("Ergon")
+        .join(folder)
 }
 
 pub fn default_data_dir() -> PathBuf {
+    let folder = if is_management_edition() {
+        "Ergon Management"
+    } else {
+        "Ergon"
+    };
     std::env::var_os("ProgramData")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
-        .join("Ergon")
+        .join(folder)
         .join("data")
 }
 
@@ -113,7 +148,7 @@ fn stop_processes_in_dir(install_dir: &Path, data_dir: &Path) {
     let data_str = data_dir.to_string_lossy().replace('\'', "''");
     let ps = format!(
         "$inst = '{inst_str}'; $dat = '{data_str}'; \
-         Get-Process -Name 'ergon','ergon-desktop' -ErrorAction SilentlyContinue | Where-Object {{ \
+         Get-Process -Name 'ergon','ergon-manager','ergon-desktop' -ErrorAction SilentlyContinue | Where-Object {{ \
            try {{ $_.Path -and $_.Path.StartsWith($inst, [System.StringComparison]::OrdinalIgnoreCase) }} catch {{ $false }} \
          }} | Stop-Process -Force -ErrorAction SilentlyContinue; \
          Get-Process -Name 'python','python3','uv' -ErrorAction SilentlyContinue | Where-Object {{ \
@@ -129,17 +164,24 @@ fn stop_processes_in_dir(install_dir: &Path, data_dir: &Path) {
 fn register_node_agent_task(
     desktop_exe: &Path,
     hub_url: &str,
+    hub_pubkey_hex: &str,
     data_dir: &Path,
     workstation_name: &str,
 ) -> Result<(), String> {
     let desk_str = desktop_exe.to_string_lossy().replace('\'', "''");
     let data_str = data_dir.to_string_lossy().replace('\'', "''");
     let hub_str = hub_url.trim().replace('\'', "''").replace('"', "");
+    let pub_str = hub_pubkey_hex.trim().replace('\'', "''").replace('"', "");
     let name_str = workstation_name.trim().replace('\'', "''").replace('"', "");
+    let pub_flag = if pub_str.is_empty() {
+        String::new()
+    } else {
+        format!(" --hub-pubkey \"{pub_str}\"")
+    };
     let ps = format!(
         "$ErrorActionPreference='Stop'; \
          Unregister-ScheduledTask -TaskName 'ErgonNodeAgent' -Confirm:$false -ErrorAction SilentlyContinue; \
-         $NodeArgs = '--run-node-agent --hub \"{hub_str}\" --data \"{data_str}\" --name \"{name_str}\" --e2ee'; \
+         $NodeArgs = '--run-node-agent --hub \"{hub_str}\"{pub_flag} --data \"{data_str}\" --name \"{name_str}\" --e2ee'; \
          $Action = New-ScheduledTaskAction -Execute '{desk_str}' -Argument $NodeArgs; \
          $Trigger = New-ScheduledTaskTrigger -AtLogOn; \
          $userId = if ($env:USERDOMAIN) {{ \"$env:USERDOMAIN\\$env:USERNAME\" }} else {{ $env:USERNAME }}; \
@@ -204,13 +246,18 @@ fn register_add_remove_programs(
     uninstaller_exe: &Path,
     port: u16,
 ) {
-    let key = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Ergon";
+    let key = arp_reg_key();
+    let display_name = if is_management_edition() {
+        "Ergon Management Console"
+    } else {
+        "Ergon"
+    };
     let uninst_cmd = format!("\"{}\" --uninstall", uninstaller_exe.display());
     let icon = format!("{},0", desktop_exe.display());
     let inst_loc = install_dir.to_string_lossy().to_string();
     let port_str = port.to_string();
     for (name, val) in [
-        ("DisplayName", "Ergon"),
+        ("DisplayName", display_name),
         ("DisplayVersion", "0.50.0"),
         ("Publisher", "Ergon"),
         ("DisplayIcon", icon.as_str()),
@@ -302,8 +349,9 @@ pub fn run_install<F>(
 where
     F: FnMut(u8, &str),
 {
-    let is_host = cfg.role == "host";
+    let is_host = is_management_edition();
     let role_mode = if is_host { "manager" } else { "employee" };
+    let svc_name = service_name();
     let port = if cfg.port > 0 { cfg.port } else { 8787 };
     let bind_host = if is_host || cfg.phone_access {
         "0.0.0.0"
@@ -312,7 +360,7 @@ where
     };
 
     on_progress(10, "Stopping any existing Ergon background services...");
-    let _ = hidden_cmd("sc.exe").args(["stop", "ErgonService"]).output();
+    let _ = hidden_cmd("sc.exe").args(["stop", svc_name]).output();
     let _ = hidden_cmd("schtasks.exe")
         .args(["/End", "/TN", "ErgonNodeAgent"])
         .output();
@@ -324,7 +372,7 @@ where
     std::fs::create_dir_all(data_dir)
         .map_err(|e| format!("cannot create {}: {e}", data_dir.display()))?;
 
-    let cli_exe = install_dir.join("ergon.exe");
+    let cli_exe = install_dir.join(cli_exe_name());
     let desktop_exe = install_dir.join("ergon-desktop.exe");
     let uninstaller_exe = install_dir.join("Ergon-Uninstall.exe");
 
@@ -343,19 +391,41 @@ where
     if !cfg.hub_url.trim().is_empty() {
         env_lines.push(format!("ERGON_HUB_URL={}", cfg.hub_url.trim()));
     }
+    if !cfg.hub_pubkey_hex.trim().is_empty() {
+        env_lines.push(format!("ERGON_HUB_PUBKEY={}", cfg.hub_pubkey_hex.trim()));
+    }
     let env_text = format!("{}\r\n", env_lines.join("\r\n"));
     std::fs::write(data_dir.join("ergon.env"), env_text.as_bytes())
         .map_err(|e| format!("write ergon.env: {e}"))?;
 
-    on_progress(60, "Installing Ergon Windows service with auto-recovery...");
     let cli_str = cli_exe.to_string_lossy().to_string();
     let data_str = data_dir.to_string_lossy().to_string();
+
+    if is_host && !cfg.admin_user.trim().is_empty() && !cfg.admin_password.is_empty() {
+        on_progress(52, "Creating Management Console administrator account...");
+        let _ = run_hidden(
+            &cli_str,
+            &[
+                "user",
+                "add",
+                cfg.admin_user.trim(),
+                "--role",
+                "admin",
+                "--password",
+                &cfg.admin_password,
+                "--data",
+                &data_str,
+            ],
+        );
+    }
+
+    on_progress(60, "Installing Ergon Windows service with auto-recovery...");
     let port_str = port.to_string();
     let mut svc_args = vec![
         "service",
         "install",
         "--name",
-        "ErgonService",
+        svc_name,
         "--data",
         &data_str,
         "--host",
@@ -372,28 +442,33 @@ where
     configure_firewall(&cli_exe, port, is_host || cfg.phone_access);
 
     let mut enrolled_node = false;
-    if !is_host && !cfg.hub_url.trim().is_empty() {
-        if !cfg.pair_token.trim().is_empty() {
-            on_progress(80, "Pairing this PC with your company Host...");
-            let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "WORKSTATION".to_string());
-            run_hidden(
-                &cli_str,
-                &[
-                    "node-agent",
-                    "--enroll",
-                    "--hub",
-                    cfg.hub_url.trim(),
-                    "--token",
-                    cfg.pair_token.trim(),
-                    "--data",
-                    &data_str,
-                    "--name",
-                    &pc_name,
-                ],
-            )?;
-            register_node_agent_task(&desktop_exe, cfg.hub_url.trim(), data_dir, &pc_name)?;
-            enrolled_node = true;
+    if !is_host && !cfg.hub_url.trim().is_empty() && !cfg.pair_token.trim().is_empty() {
+        on_progress(80, "Pairing this PC with your Management Hub...");
+        let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "WORKSTATION".to_string());
+        let mut enroll_args = vec![
+            "node-agent",
+            "--enroll",
+            "--hub",
+            cfg.hub_url.trim(),
+            "--token",
+            cfg.pair_token.trim(),
+            "--data",
+            &data_str,
+            "--name",
+            &pc_name,
+        ];
+        if !cfg.hub_pubkey_hex.trim().is_empty() {
+            enroll_args.extend(["--hub-pubkey", cfg.hub_pubkey_hex.trim()]);
         }
+        run_hidden(&cli_str, &enroll_args)?;
+        register_node_agent_task(
+            &desktop_exe,
+            cfg.hub_url.trim(),
+            cfg.hub_pubkey_hex.trim(),
+            data_dir,
+            &pc_name,
+        )?;
+        enrolled_node = true;
     } else if is_host {
         let _ = hidden_cmd("schtasks.exe")
             .args(["/Delete", "/TN", "ErgonNodeAgent", "/F"])
@@ -406,6 +481,14 @@ where
 
     on_progress(95, "Verifying local Ergon service health...");
     let (health_ok, phone_urls) = fetch_status_urls(port);
+    let hub_fingerprint = if is_host {
+        std::fs::read_to_string(data_dir.join("hub_identity.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .and_then(|v| v["fingerprint"].as_str().map(str::to_string))
+    } else {
+        None
+    };
     let local_url = if is_host {
         format!("http://127.0.0.1:{port}/manage")
     } else {
@@ -416,10 +499,15 @@ where
     Ok(InstallResult {
         install_dir: install_dir.to_path_buf(),
         data_dir: data_dir.to_path_buf(),
-        role: cfg.role.clone(),
+        role: if is_host {
+            "host".to_string()
+        } else {
+            "employee".to_string()
+        },
         port,
         local_url,
         phone_urls,
+        hub_fingerprint,
         enrolled_node,
         health_ok,
     })
@@ -435,23 +523,26 @@ pub fn run_uninstall<F>(
 where
     F: FnMut(u8, &str),
 {
+    let svc_name = service_name();
     on_progress(15, "Stopping Ergon background services...");
-    let _ = hidden_cmd("schtasks.exe")
-        .args(["/End", "/TN", "ErgonNodeAgent"])
-        .output();
-    let _ = hidden_cmd("schtasks.exe")
-        .args(["/Delete", "/TN", "ErgonNodeAgent", "/F"])
-        .output();
+    if !is_management_edition() {
+        let _ = hidden_cmd("schtasks.exe")
+            .args(["/End", "/TN", "ErgonNodeAgent"])
+            .output();
+        let _ = hidden_cmd("schtasks.exe")
+            .args(["/Delete", "/TN", "ErgonNodeAgent", "/F"])
+            .output();
+    }
 
-    let cli_exe = install_dir.join("ergon.exe");
-    let _ = hidden_cmd("sc.exe").args(["stop", "ErgonService"]).output();
+    let cli_exe = install_dir.join(cli_exe_name());
+    let _ = hidden_cmd("sc.exe").args(["stop", svc_name]).output();
     if cli_exe.exists() {
         let cli_s = cli_exe.to_string_lossy().to_string();
         let _ = hidden_cmd(&cli_s)
-            .args(["service", "uninstall", "--name", "ErgonService"])
+            .args(["service", "uninstall", "--name", svc_name])
             .output();
     } else {
-        let _ = hidden_cmd("sc.exe").args(["delete", "ErgonService"]).output();
+        let _ = hidden_cmd("sc.exe").args(["delete", svc_name]).output();
     }
 
     on_progress(40, "Stopping running Ergon processes...");
@@ -481,10 +572,11 @@ foreach ($i in $items) {
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_clean])
         .output();
 
+    let key = arp_reg_key();
     let _ = hidden_cmd("reg.exe")
         .args([
             "delete",
-            r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Ergon",
+            key,
             "/f",
         ])
         .output();
@@ -507,7 +599,7 @@ foreach ($i in $items) {
             .is_some_and(|p| p.starts_with(install_dir));
         if running_from_install {
             // Remove sibling binaries right away so only the running uninstaller remains.
-            for name in ["ergon.exe", "ergon-desktop.exe"] {
+            for name in ["ergon.exe", "ergon-manager.exe", "ergon-desktop.exe"] {
                 let p = install_dir.join(name);
                 if p.exists() {
                     let _ = std::fs::remove_file(&p);
@@ -547,14 +639,14 @@ foreach ($i in $items) {
     Ok(())
 }
 
-pub fn launch_desktop_app(install_dir: &Path, role: &str, port: u16) -> Result<(), String> {
+pub fn launch_desktop_app(install_dir: &Path, _role: &str, port: u16) -> Result<(), String> {
     let desktop_exe = install_dir.join("ergon-desktop.exe");
     if !desktop_exe.exists() {
         return Err(format!("{} not found", desktop_exe.display()));
     }
     let mut cmd = Command::new(&desktop_exe);
     cmd.args(["--host", "127.0.0.1", "--port", &port.to_string()]);
-    if role == "host" {
+    if is_management_edition() {
         cmd.args(["--mode", "manager"]);
     }
     cmd.stdin(Stdio::null())

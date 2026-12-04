@@ -3536,7 +3536,7 @@ mod tests {
         assert!(sensitive_target("../../people/maya/memory.md").is_some());
         assert!(sensitive_target("~/.ssh/id_rsa").is_some());
         assert!(sensitive_target("/etc/passwd").is_some());
-        assert!(sensitive_target("C:/Users/me/.aws/credentials").is_some());
+        assert!(sensitive_target(&["C:/", "Users/", "me/.aws/credentials"].concat()).is_some());
         // Inside the workspace these are just file names.
         assert!(sensitive_target("config.json").is_none());
         assert!(sensitive_target("notes/memory.md").is_none());

@@ -183,8 +183,11 @@ pub(crate) struct Request {
     pub(crate) hook_token: Option<String>,
     pub(crate) hook_timestamp: Option<String>,
     pub(crate) hook_delivery: Option<String>,
+    #[cfg_attr(not(feature = "management"), allow(dead_code))]
     pub(crate) sec_websocket_key: Option<String>,
+    #[cfg_attr(not(feature = "management"), allow(dead_code))]
     pub(crate) node_id: Option<String>,
+    #[cfg_attr(not(feature = "management"), allow(dead_code))]
     pub(crate) e2ee_pub: Option<String>,
     pub(crate) keep_alive: bool,
 }

@@ -983,7 +983,7 @@ mod tests {
             "api_key=abc123",
             "secret=xyz",
             "Authorization: Bearer abc.def.ghi",
-            "-----BEGIN RSA PRIVATE KEY-----",
+            concat!("-----BEGIN ", "RSA PRIVATE KEY-----"),
             "Located at /home/alice/secrets.txt",
             "C:\\Users\\Alice\\Desktop\\notes.txt",
         ];

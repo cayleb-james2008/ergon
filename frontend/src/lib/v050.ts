@@ -383,6 +383,35 @@ export type ManagementAuditEntry = {
   prev_hash: string;
 };
 
+export type ManagementSecurityPayload = {
+  ok?: boolean;
+  edition: string;
+  management_compiled: boolean;
+  hub_pubkey_hex?: string | null;
+  hub_fingerprint?: string | null;
+  mgmt_ip_boundary: "loopback_only" | "allowlist" | string;
+  allowed_ips: string[];
+  auth_enforced: boolean;
+  has_admin_users: boolean;
+  tls_enabled: boolean;
+  e2ee_enforced: boolean;
+  network_host_installers_disabled: boolean;
+};
+
+export type ManagementSwarmSummary = SwarmSummary & {
+  scope?: "management" | "ticket" | "employee" | "workspace" | string;
+  ticket_id?: string | null;
+  person_id?: string;
+  goal?: { title?: string; line?: string };
+  members?: Array<{
+    name: string;
+    role: string;
+    state: string;
+    model?: string;
+    workspace_mode?: string;
+  }>;
+};
+
 export type PromotionItem = {
   id: string;
   item_id: string;
@@ -455,6 +484,7 @@ export function normalizeIdentity(raw: unknown): AgentIdentity {
 export type BootstrapPayload = {
   ok?: boolean;
   mode: "employee" | "manager";
+  management_compiled?: boolean;
   person: Person | null;
   identity?: AgentIdentity | null;
   main_thread: {
@@ -563,11 +593,38 @@ export async function disconnectManagementNode(
 }
 
 export async function fetchManagementAudit(): Promise<
-  Res<{ ok?: boolean; entries: ManagementAuditEntry[] }>
+  Res<{ ok?: boolean; entries: ManagementAuditEntry[]; audit_chain_verified?: boolean }>
 > {
-  const r = await call<{ ok?: boolean; entries?: ManagementAuditEntry[] }>("/api/management/audit");
+  const r = await call<{
+    ok?: boolean;
+    entries?: Array<Record<string, unknown>>;
+    audit?: Array<Record<string, unknown>>;
+    audit_chain_verified?: boolean;
+  }>("/api/management/audit");
   if (!r.ok) return r;
-  return { ok: true, data: { ok: r.data.ok, entries: Array.isArray(r.data.entries) ? r.data.entries : [] } };
+  const raw = Array.isArray(r.data.entries)
+    ? r.data.entries
+    : Array.isArray(r.data.audit)
+      ? r.data.audit
+      : [];
+  const entries: ManagementAuditEntry[] = raw.map((e, idx) => ({
+    seq: Number(e.seq ?? idx + 1),
+    ts_ms: Number(e.ts_ms ?? 0),
+    actor: String(e.actor ?? e.actor_person_id ?? "admin"),
+    node_id: typeof e.node_id === "string" ? e.node_id : undefined,
+    action: String(e.action ?? "event"),
+    detail: String(e.detail ?? e.params_summary ?? ""),
+    hash: String(e.hash ?? ""),
+    prev_hash: String(e.prev_hash ?? ""),
+  }));
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      entries,
+      audit_chain_verified: r.data.audit_chain_verified,
+    },
+  };
 }
 
 export async function fetchPromotions(): Promise<
@@ -597,5 +654,35 @@ export async function rejectPromotion(
   return call(`/api/management/promotions/${encodeURIComponent(id)}/reject`, {
     method: "POST",
     body: reason ? { reason } : {},
+  });
+}
+
+export async function fetchManagementSecurity(): Promise<Res<ManagementSecurityPayload>> {
+  return call<ManagementSecurityPayload>("/api/management/security");
+}
+
+export async function fetchManagementSwarms(): Promise<
+  Res<{ ok?: boolean; swarms: ManagementSwarmSummary[] }>
+> {
+  const r = await call<{ ok?: boolean; swarms?: ManagementSwarmSummary[] }>(
+    "/api/management/swarms"
+  );
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: { ok: r.data.ok, swarms: Array.isArray(r.data.swarms) ? r.data.swarms : [] },
+  };
+}
+
+export async function delegateManagementSwarm(body: {
+  title?: string;
+  objective: string;
+  scope?: string;
+  target_node_id?: string;
+  model?: string;
+}): Promise<Res<SwarmDetailPayload & { swarm_id?: string }>> {
+  return call("/api/management/delegate", {
+    method: "POST",
+    body,
   });
 }

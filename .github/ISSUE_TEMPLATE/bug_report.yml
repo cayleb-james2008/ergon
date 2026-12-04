@@ -1,0 +1,25 @@
+name: Bug report
+description: Report reproducible unexpected behavior in Ergon
+labels: [bug]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Concise description of the observed behavior vs. expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands or UI steps to reproduce the issue.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version & OS
+      placeholder: "v0.50.0 / Windows 11 x86_64 or Ubuntu 24.04"
+    validations:
+      required: true
