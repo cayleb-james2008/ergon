@@ -1,9 +1,8 @@
-//! Managed Sub-Chats & Internal Swarm/Fleet Board (`<person_data_dir>/session_board.json`).
-//!
-//! Coordinates the employee's persistent `main` teammate session with spawned
-//! `sub_chat` sessions while keeping full tool & memory access across every chat.
+//! Compatibility shim bridging legacy `/api/sessions/*` and `session_board`
+//! calls cleanly to `crate::swarm`, using clean role names without RPG ranks.
 
 use crate::records::now_millis;
+use crate::swarm::board::{self, BoardMessage};
 use crate::tools::{atomic_write_bytes_with_mode, truncate};
 use crate::{Config, Store};
 use serde_json::{json, Value};
@@ -11,17 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const MAX_BOARD_MESSAGES: usize = 300;
-static BOARD_LOCK: Mutex<()> = Mutex::new(());
+const LEGACY_SWARM_ID: &str = "legacy-sessions";
+static LEGACY_SHIM_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn board_path(person_data_dir: &Path) -> PathBuf {
     person_data_dir.join("session_board.json")
 }
 
-pub fn valid_rank(rank: &str) -> bool {
-    matches!(
-        rank.trim().to_ascii_lowercase().as_str(),
-        "commander" | "knight" | "scout" | "sentinel" | "tactician"
-    )
+fn legacy_swarm_dir(person_data_dir: &Path) -> PathBuf {
+    board::person_swarms_dir(person_data_dir).join(LEGACY_SWARM_ID)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +52,10 @@ impl SessionBoardMessage {
             seq,
             from_session: v["from_session"].as_str().unwrap_or("main").to_string(),
             to_session: v["to_session"].as_str().unwrap_or("main").to_string(),
-            rank: v["rank"].as_str().map(str::to_string),
+            rank: v["rank"]
+                .as_str()
+                .or_else(|| v["role"].as_str())
+                .map(str::to_string),
             tag: v["tag"].as_str().unwrap_or("update").to_string(),
             text,
             ts_ms: v["ts_ms"].as_u64().unwrap_or(0),
@@ -78,7 +78,63 @@ impl SessionBoard {
     }
 }
 
-fn load_board_unlocked(person_data_dir: &Path) -> SessionBoard {
+fn encode_swarm_text(to_session: &str, role: Option<&str>, tag: &str, text: &str) -> String {
+    let role_part = role.unwrap_or("worker");
+    format!("@{to_session} [{tag}] ({role_part}) {text}")
+}
+
+fn decode_swarm_msg(m: &BoardMessage) -> SessionBoardMessage {
+    // Expected format: "@<to> [<tag>] (<role>) <body...>"
+    let mut to_session = "main".to_string();
+    let mut tag = if m.kind == "brief" {
+        "brief".to_string()
+    } else {
+        "update".to_string()
+    };
+    let mut role: Option<String> = None;
+    let mut body = m.text.as_str();
+
+    if let Some(after_at) = body.strip_prefix('@') {
+        if let Some((to_tok, rest1)) = after_at.split_once(' ') {
+            to_session = to_tok.to_string();
+            let rest1 = rest1.trim_start();
+            if let Some(after_lbr) = rest1.strip_prefix('[') {
+                if let Some((tag_tok, rest2)) = after_lbr.split_once(']') {
+                    tag = tag_tok.to_string();
+                    let rest2 = rest2.trim_start();
+                    if let Some(after_lp) = rest2.strip_prefix('(') {
+                        if let Some((role_tok, rest3)) = after_lp.split_once(')') {
+                            if !role_tok.is_empty() {
+                                role = Some(role_tok.to_string());
+                            }
+                            body = rest3.trim_start();
+                        } else {
+                            body = rest2;
+                        }
+                    } else {
+                        body = rest2;
+                    }
+                } else {
+                    body = rest1;
+                }
+            } else {
+                body = rest1;
+            }
+        }
+    }
+
+    SessionBoardMessage {
+        seq: m.seq,
+        from_session: m.agent.clone(),
+        to_session,
+        rank: role,
+        tag,
+        text: body.to_string(),
+        ts_ms: m.ts_ms,
+    }
+}
+
+fn load_legacy_file_unlocked(person_data_dir: &Path) -> SessionBoard {
     let path = board_path(person_data_dir);
     let Ok(text) = std::fs::read_to_string(&path) else {
         return SessionBoard::default();
@@ -99,7 +155,7 @@ fn load_board_unlocked(person_data_dir: &Path) -> SessionBoard {
     SessionBoard { head, messages }
 }
 
-fn save_board_unlocked(person_data_dir: &Path, board: &SessionBoard) -> Result<(), String> {
+fn save_legacy_file_unlocked(person_data_dir: &Path, board: &SessionBoard) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&board.to_json())
         .map_err(|e| format!("serialize session_board: {e}"))?;
     atomic_write_bytes_with_mode(&board_path(person_data_dir), &bytes, Some(0o600))
@@ -107,8 +163,15 @@ fn save_board_unlocked(person_data_dir: &Path, board: &SessionBoard) -> Result<(
 }
 
 pub fn load_board(person_data_dir: &Path) -> SessionBoard {
-    let _g = BOARD_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    load_board_unlocked(person_data_dir)
+    let _g = LEGACY_SHIM_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let sw_dir = legacy_swarm_dir(person_data_dir);
+    let sw_msgs = board::load_board(&sw_dir);
+    if !sw_msgs.is_empty() {
+        let msgs: Vec<SessionBoardMessage> = sw_msgs.iter().map(decode_swarm_msg).collect();
+        let head = msgs.iter().map(|m| m.seq).max().unwrap_or(0);
+        return SessionBoard { head, messages: msgs };
+    }
+    load_legacy_file_unlocked(person_data_dir)
 }
 
 pub fn read_board_since(
@@ -116,8 +179,7 @@ pub fn read_board_since(
     since: u64,
     limit: usize,
 ) -> (u64, Vec<SessionBoardMessage>) {
-    let _g = BOARD_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let board = load_board_unlocked(person_data_dir);
+    let board = load_board(person_data_dir);
     let cap = limit.clamp(1, 200);
     let mut msgs: Vec<SessionBoardMessage> = board
         .messages
@@ -135,7 +197,7 @@ pub fn post_board_message(
     person_data_dir: &Path,
     from_session: &str,
     to_session: &str,
-    rank: Option<&str>,
+    role_or_rank: Option<&str>,
     tag: &str,
     text: &str,
 ) -> Result<SessionBoardMessage, String> {
@@ -153,17 +215,10 @@ pub fn post_board_message(
     } else {
         to_session.trim()
     };
-    let clean_rank = rank
+    let clean_role = role_or_rank
         .map(str::trim)
         .filter(|r| !r.is_empty())
-        .map(|r| {
-            let low = r.to_ascii_lowercase();
-            if valid_rank(&low) {
-                low
-            } else {
-                "knight".to_string()
-            }
-        });
+        .map(|r| truncate(&r.to_ascii_lowercase(), 32));
     let clean_tag = {
         let t = tag.trim().trim_matches(['[', ']']);
         if t.is_empty() {
@@ -173,25 +228,61 @@ pub fn post_board_message(
         }
     };
 
-    let _g = BOARD_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut board = load_board_unlocked(person_data_dir);
-    board.head += 1;
-    let msg = SessionBoardMessage {
-        seq: board.head,
+    let _g = LEGACY_SHIM_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let sw_dir = legacy_swarm_dir(person_data_dir);
+    let io_lock = board::swarm_io_lock(&sw_dir);
+    let _io = io_lock.lock().unwrap_or_else(|p| p.into_inner());
+
+    let mut sw_msgs = board::load_board_unlocked(&sw_dir);
+    let mut legacy = load_legacy_file_unlocked(person_data_dir);
+    let next_seq = sw_msgs
+        .iter()
+        .map(|m| m.seq)
+        .max()
+        .unwrap_or(0)
+        .max(legacy.head)
+        .saturating_add(1);
+    let ts = now_millis();
+
+    let kind = if clean_tag == "brief" { "brief" } else { "post" };
+    let sw_msg = BoardMessage {
+        seq: next_seq,
+        ts_ms: ts,
+        agent: truncate(clean_from, 64),
+        channel: "main".to_string(),
+        kind: kind.to_string(),
+        text: encode_swarm_text(
+            &truncate(clean_to, 64),
+            clean_role.as_deref(),
+            &clean_tag,
+            &truncate(clean_text, 2000),
+        ),
+        captures: Vec::new(),
+    };
+    sw_msgs.push(sw_msg);
+    if sw_msgs.len() > MAX_BOARD_MESSAGES {
+        let drop_n = sw_msgs.len() - MAX_BOARD_MESSAGES;
+        sw_msgs.drain(..drop_n);
+    }
+    board::save_board_unlocked(&sw_dir, &sw_msgs)?;
+
+    let compat_msg = SessionBoardMessage {
+        seq: next_seq,
         from_session: truncate(clean_from, 64),
         to_session: truncate(clean_to, 64),
-        rank: clean_rank,
+        rank: clean_role,
         tag: clean_tag,
         text: truncate(clean_text, 2000),
-        ts_ms: now_millis(),
+        ts_ms: ts,
     };
-    board.messages.push(msg.clone());
-    if board.messages.len() > MAX_BOARD_MESSAGES {
-        let drop_n = board.messages.len() - MAX_BOARD_MESSAGES;
-        board.messages.drain(..drop_n);
+    legacy.head = next_seq;
+    legacy.messages.push(compat_msg.clone());
+    if legacy.messages.len() > MAX_BOARD_MESSAGES {
+        let drop_n = legacy.messages.len() - MAX_BOARD_MESSAGES;
+        legacy.messages.drain(..drop_n);
     }
-    save_board_unlocked(person_data_dir, &board)?;
-    Ok(msg)
+    save_legacy_file_unlocked(person_data_dir, &legacy)?;
+    Ok(compat_msg)
 }
 
 pub fn spawn_sub_session(cfg: &Config, args: &Value) -> Result<Value, String> {
@@ -202,29 +293,23 @@ pub fn spawn_sub_session(cfg: &Config, args: &Value) -> Result<Value, String> {
         .unwrap_or("Focused Sub-Chat");
     let scope = args["scope"].as_str().map(str::trim).unwrap_or("");
     let task = args["task"].as_str().map(str::trim).unwrap_or("");
-    let rank = args["rank"]
+    let role = args["role"]
         .as_str()
+        .or_else(|| args["rank"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|r| {
-            let low = r.to_ascii_lowercase();
-            if valid_rank(&low) {
-                low
-            } else {
-                "knight".to_string()
-            }
-        })
-        .or_else(|| Some("knight".to_string()));
+        .map(|r| truncate(&r.to_ascii_lowercase(), 32))
+        .unwrap_or_else(|| "worker".to_string());
 
     let threads_path = cfg.data_dir.join("threads.json");
     let mut store = Store::load(&threads_path);
-    let (id, session_val) = store.create_sub_session(title, scope, rank.as_deref(), task);
+    let (id, session_val) = store.create_sub_session(title, scope, Some(role.as_str()), task);
     if !task.is_empty() {
         let _ = post_board_message(
             &cfg.data_dir,
             "main",
             &id,
-            rank.as_deref(),
+            Some(role.as_str()),
             "brief",
             &format!("Assigned sub-chat '{title}': {}", truncate(task, 300)),
         );
@@ -294,12 +379,12 @@ pub fn send_to_sub_session(cfg: &Config, args: &Value) -> Result<Value, String> 
         .find(|t| t.id == target_id)
         .map(crate::thread_summary_json)
         .unwrap_or(Value::Null);
-    let rank = session["rank"].as_str().map(str::to_string);
+    let role = session["rank"].as_str().map(str::to_string);
     let board_msg = post_board_message(
         &cfg.data_dir,
         from_session,
         target_id,
-        rank.as_deref(),
+        role.as_deref(),
         "directive",
         message,
     )?;
@@ -321,7 +406,7 @@ pub fn render_main_coordination_prompt(person_data_dir: &Path) -> String {
         .rev()
         .take(10)
         .map(|t| {
-            let rk = t.rank.as_deref().unwrap_or("knight");
+            let role = t.rank.as_deref().unwrap_or("worker");
             let sum = if t.summary.trim().is_empty() {
                 format!("{} msgs", t.messages.len())
             } else {
@@ -334,7 +419,7 @@ pub fn render_main_coordination_prompt(person_data_dir: &Path) -> String {
             };
             format!(
                 "         - {} [{} | {}]{}: {} ({})",
-                t.id, t.status, rk, scope, t.title, sum
+                t.id, t.status, role, scope, t.title, sum
             )
         })
         .collect();
@@ -373,15 +458,15 @@ pub fn render_sub_chat_prompt(
     session_id: &str,
     parent_id: &str,
     scope: &str,
-    rank: Option<&str>,
+    role: Option<&str>,
 ) -> String {
-    let rk = rank.unwrap_or("knight");
+    let r = role.unwrap_or("worker");
     let scope_note = if scope.trim().is_empty() {
         String::new()
     } else {
         format!(" Focus scope: {}.", scope.trim())
     };
     format!(
-        "\n\n         MANAGED SUB-CHAT IDENTITY:\n         You are a managed sub-chat (`{session_id}`) under the main agent session (`{parent_id}`, rank: `{rk}`).{scope_note} You keep full access to all tools and shared memory. Report `[done]`, `[verified]`, or `[blocked]` back to `main` via `post_session_board`."
+        "\n\n         MANAGED SUB-CHAT IDENTITY:\n         You are a managed sub-chat (`{session_id}`) under the main agent session (`{parent_id}`, role: `{r}`).{scope_note} You keep full access to all tools and shared memory. Report `[done]`, `[verified]`, or `[blocked]` back to `main` via `post_session_board`."
     )
 }

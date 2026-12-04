@@ -49,6 +49,7 @@ pub mod service;
 pub mod server;
 pub mod session_manager;
 pub mod support_tickets;
+pub mod swarm;
 pub use server::{
     allowed_hosts_from, parked_note, serve, serve_with_gate, serve_with_hosts, serve_with_tls,
     serve_with_updater,
