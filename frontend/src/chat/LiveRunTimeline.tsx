@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, Clock, GitBranch, Loader2, RefreshCw, Square, XCircle } from "lucide-react";
+import { AlertTriangle, Check, Clock, Eye, GitBranch, Loader2, Monitor, RefreshCw, Square, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { BorderTrail } from "@/components/ui/border-trail";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { HandoffRelay } from "@/affect/HandoffRelay";
 import type { LiveRun, LiveRunStep, PipelineChildItemState } from "@/lib/api";
-import { friendlyModeLabel, liveStepNarration, toolLabel } from "@/lib/words";
+import { friendlyModeLabel, liveStepNarration, savedFile, toolLabel } from "@/lib/words";
+
+type LiveDesktopPreview = {
+  action?: string;
+  window_title?: string;
+  summary?: string;
+  image_base64?: string;
+  screenshot_url?: string;
+  mime_type?: string;
+  ts_ms?: number;
+};
 
 const MAX_TOKEN_PREVIEW_CHARS = 1000;
 const MAX_CHILD_ITEMS_PER_STEP = 50;
@@ -85,12 +95,14 @@ export function LiveRunTimeline({
 }) {
   const simpleMode = uiMode === "simple";
   const [tokenPreviewByRun, setTokenPreviewByRun] = useState<Record<string, string>>({});
+  const [desktopPreviewByRun, setDesktopPreviewByRun] = useState<Record<string, LiveDesktopPreview>>({});
   const [childItemsByKey, setChildItemsByKey] = useState<Record<string, PipelineChildItemState[]>>({});
   const [retryingSync, setRetryingSync] = useState(false);
   const cancelLockRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setTokenPreviewByRun({});
+    setDesktopPreviewByRun({});
     setChildItemsByKey({});
     cancelLockRef.current.clear();
   }, [startedMs]);
@@ -167,6 +179,48 @@ export function LiveRunTimeline({
       };
       es.addEventListener("pipeline_step_started", handleChildUpdate);
       es.addEventListener("pipeline_step_done", handleChildUpdate);
+      es.addEventListener("desktop_action", (ev) => {
+        if (closed) return;
+        try {
+          const parsed = JSON.parse((ev as MessageEvent).data) as {
+            run_id?: unknown;
+            action?: unknown;
+            window_title?: unknown;
+            active_window?: unknown;
+            summary?: unknown;
+            detail?: unknown;
+            image_base64?: unknown;
+            screenshot_url?: unknown;
+            mime_type?: unknown;
+          };
+          const key = typeof parsed.run_id === "string" && parsed.run_id ? parsed.run_id : "__default__";
+          const nextPreview: LiveDesktopPreview = {
+            action: typeof parsed.action === "string" ? parsed.action : undefined,
+            window_title:
+              typeof parsed.window_title === "string"
+                ? parsed.window_title
+                : typeof parsed.active_window === "string"
+                  ? parsed.active_window
+                  : undefined,
+            summary:
+              typeof parsed.summary === "string"
+                ? parsed.summary
+                : typeof parsed.detail === "string"
+                  ? parsed.detail
+                  : undefined,
+            image_base64: typeof parsed.image_base64 === "string" ? parsed.image_base64 : undefined,
+            screenshot_url: typeof parsed.screenshot_url === "string" ? parsed.screenshot_url : undefined,
+            mime_type: typeof parsed.mime_type === "string" ? parsed.mime_type : undefined,
+            ts_ms: Date.now(),
+          };
+          setDesktopPreviewByRun((prev) => ({
+            ...prev,
+            [key]: { ...prev[key], ...nextPreview },
+          }));
+        } catch {
+          // Ignore malformed desktop_action frames
+        }
+      });
       es.onerror = () => {
         if (es) {
           es.close();
@@ -281,9 +335,16 @@ export function LiveRunTimeline({
           (normalizedRuns.length === 1
             ? tokenPreviewByRun.__default__ || Object.values(tokenPreviewByRun)[0] || ""
             : "");
+        const desktopPreview =
+          desktopPreviewByRun[run.run_id] ||
+          (normalizedRuns.length === 1
+            ? desktopPreviewByRun.__default__ || Object.values(desktopPreviewByRun)[0]
+            : undefined);
+        const latestStep = activeStep || runSteps[runSteps.length - 1];
+        const latestSavedFile = latestStep ? savedFile(latestStep.tool, latestStep.raw) : "";
         const baseTitle =
           run.routine_name ||
-          (run.task && run.task !== "Active run" ? run.task : "Agent is working on it");
+          (run.task && run.task !== "Active run" ? run.task : simpleMode ? "Your teammate is working right now" : "Agent is working on it");
         const displayTitle = simpleMode
           ? activeStep
             ? liveStepNarration(activeStep.tool, activeStep.raw, activeStep.plugin_name, "running")
@@ -291,8 +352,20 @@ export function LiveRunTimeline({
               ? "Putting your answer together…"
               : run.task && run.task !== "Active run" && run.task !== "Agent is working on it"
                 ? run.task
-                : "Working on your request…"
+                : "Your teammate is working right now"
           : baseTitle;
+        const previewCaption =
+          desktopPreview?.summary ||
+          (desktopPreview?.window_title ? `Screen: ${desktopPreview.window_title}` : "") ||
+          (latestSavedFile ? `Working on file: ${latestSavedFile}` : "") ||
+          (latestStep
+            ? liveStepNarration(latestStep.tool, latestStep.label || latestStep.raw, latestStep.plugin_name, latestStep.status)
+            : "Getting everything ready for you…");
+        const previewImgSrc = desktopPreview?.image_base64
+          ? desktopPreview.image_base64.startsWith("data:")
+            ? desktopPreview.image_base64
+            : `data:${desktopPreview.mime_type || "image/png"};base64,${desktopPreview.image_base64}`
+          : desktopPreview?.screenshot_url || "";
         const sourceBadge =
           run.kind === "routine" || run.routine_id
             ? "Scheduled"
@@ -308,6 +381,11 @@ export function LiveRunTimeline({
             data-live-run={run.run_id}
             className={runIdx > 0 ? "flex min-w-0 flex-col gap-2.5 border-t border-hairline pt-3" : "flex min-w-0 flex-col gap-2.5"}
           >
+            {simpleMode && runIdx === 0 && (
+              <div className="flex items-center justify-between gap-2 text-xs font-medium text-ink-2">
+                <span>Your teammate is working right now</span>
+              </div>
+            )}
             <div aria-hidden className="h-0.5 w-full overflow-hidden rounded-full bg-track">
               <div
                 className="h-full w-full origin-left rounded-full bg-blue motion-safe:transition-transform motion-safe:duration-300"
@@ -415,6 +493,41 @@ export function LiveRunTimeline({
                   );
                 })}
               </ul>
+            )}
+
+            {(simpleMode || Boolean(desktopPreview)) && (
+              <div
+                data-live-work-preview="true"
+                className="flex flex-col gap-2 rounded-sm border border-hairline bg-board/50 px-3 py-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink">
+                    {desktopPreview ? (
+                      <Monitor className="size-3.5 text-blue" strokeWidth={1.5} aria-hidden />
+                    ) : (
+                      <Eye className="size-3.5 text-blue" strokeWidth={1.5} aria-hidden />
+                    )}
+                    <span>Live Work Preview</span>
+                  </span>
+                  {desktopPreview?.action && (
+                    <span className="rounded-chip border border-hairline bg-surface px-2 py-0.5 text-xs text-ink-2">
+                      {desktopPreview.action.replace(/_/g, " ")}
+                    </span>
+                  )}
+                </div>
+                <p className="min-w-0 text-xs leading-5 text-ink-2 [overflow-wrap:anywhere]">
+                  {previewCaption}
+                </p>
+                {previewImgSrc && (
+                  <div className="overflow-hidden rounded-sm border border-hairline bg-surface">
+                    <img
+                      src={previewImgSrc}
+                      alt={desktopPreview?.window_title ? `Live preview of ${desktopPreview.window_title}` : "Live teammate screen preview"}
+                      className="max-h-48 w-full object-contain"
+                    />
+                  </div>
+                )}
+              </div>
             )}
 
             {tokenPreview && (

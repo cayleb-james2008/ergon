@@ -17,9 +17,11 @@ import {
   Command as CommandIcon,
   FolderOpen,
   HelpCircle,
+  Layers,
   Loader2,
   LogOut,
   Menu,
+  MessageSquare,
   Minus,
   PanelLeft,
   PanelRight,
@@ -27,6 +29,7 @@ import {
   Play,
   Plus,
   Search,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   UserPlus,
@@ -55,6 +58,7 @@ const GraphFace = lazy(() => import("@/views/Graph").then((mod) => ({ default: m
 const AddPersonPanel = lazy(() => import("@/shell/Panels").then((mod) => ({ default: mod.AddPersonPanel })));
 const LearnedPanel = lazy(() => import("@/shell/Panels").then((mod) => ({ default: mod.LearnedPanel })));
 const SuitePanel = lazy(() => import("@/shell/Panels").then((mod) => ({ default: mod.SuitePanel })));
+const EmbeddedAppModal = lazy(() => import("@/shell/Panels").then((mod) => ({ default: mod.EmbeddedAppModal })));
 const FileViewerModal = lazy(() => import("@/shell/WorkspaceFiles").then((mod) => ({ default: mod.FileViewerModal })));
 const InspectorDrawer = lazy(() => import("@/shell/InspectorDrawer").then((mod) => ({ default: mod.InspectorDrawer })));
 const SettingsPanel = lazy(() => import("@/shell/SettingsPanel").then((mod) => ({ default: mod.SettingsPanel })));
@@ -63,6 +67,9 @@ const RoutinesPanel = lazy(() => import("@/shell/RoutinesPanel").then((mod) => (
 const ConnectorsPanel = lazy(() => import("@/shell/ConnectorsPanel").then((mod) => ({ default: mod.ConnectorsPanel })));
 const PluginsPanel = lazy(() => import("@/shell/PluginsPanel").then((mod) => ({ default: mod.PluginsPanel })));
 const HelpPanel = lazy(() => import("@/shell/HelpPanel").then((mod) => ({ default: mod.HelpPanel })));
+const VoiceCallDrawer = lazy(() => import("@/shell/VoiceCallDrawer").then((mod) => ({ default: mod.VoiceCallDrawer })));
+const SupportManagementModal = lazy(() => import("@/shell/SupportManagementModal").then((mod) => ({ default: mod.SupportManagementModal })));
+const SessionHubModal = lazy(() => import("@/shell/SessionHubModal").then((mod) => ({ default: mod.SessionHubModal })));
 const OnboardingModal = lazy(() => import("@/shell/OnboardingCard").then((mod) => ({ default: mod.OnboardingModal })));
 const CommandPalette = lazy(() => import("@/shell/CommandPalette").then((mod) => ({ default: mod.CommandPalette })));
 import { useErgon } from "@/state";
@@ -80,6 +87,7 @@ import {
   type AuthMePayload,
   type HelpConfigPayload,
   type Routine,
+  type SuiteItem,
 } from "@/lib/api";
 import { exportAuditBundleDownload } from "@/lib/auditBundle";
 import { exportReceiptDownload } from "@/lib/receiptExport";
@@ -328,6 +336,8 @@ function WorkspaceApp({
 }) {
   const simpleMode = uiMode === "simple";
   const isAdminOrLegacy = !auth?.auth_required || Boolean(auth?.user?.is_admin);
+  const isStrictAdmin =
+    auth?.user?.role === "admin" || (auth as { role?: string } | null)?.role === "admin";
   const desk = useErgon({
     authRequired: Boolean(auth?.auth_required),
     role: auth?.user?.role,
@@ -353,6 +363,9 @@ function WorkspaceApp({
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [voiceCallOpen, setVoiceCallOpen] = useState(false);
+  const [managementOpen, setManagementOpen] = useState(false);
+  const [sessionHubOpen, setSessionHubOpen] = useState(false);
   const [onboardingModalOpen, setOnboardingModalOpen] = useState(false);
   const [helpConfig, setHelpConfig] = useState<HelpConfigPayload | null>(null);
   const [onboardingSaving, setOnboardingSaving] = useState(false);
@@ -366,6 +379,7 @@ function WorkspaceApp({
   const [liveActivityOpen, setLiveActivityOpen] = useState(false);
   const [learnedOpen, setLearnedOpen] = useState(false);
   const [suiteOpen, setSuiteOpen] = useState(false);
+  const [embeddedApp, setEmbeddedApp] = useState<SuiteItem | null>(null);
   const [addPersonOpen, setAddPersonOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [viewerPath, setViewerPath] = useState<string | null>(null);
@@ -465,8 +479,12 @@ function WorkspaceApp({
 
   const filteredThreads = useMemo(() => {
     const q = threadFilter.trim().toLowerCase();
-    if (!q) return threadList;
-    return threadList.filter((t) => String(t.title ?? "").toLowerCase().includes(q));
+    const matched = q
+      ? threadList.filter((t) => String(t.title ?? "").toLowerCase().includes(q))
+      : threadList;
+    const mainRows = matched.filter((t) => t.id === "main" || t.kind === "main");
+    const subRows = matched.filter((t) => t.id !== "main" && t.kind !== "main");
+    return [...mainRows, ...subRows];
   }, [threadList, threadFilter]);
 
   const totalThreadPages = Math.max(1, Math.ceil(filteredThreads.length / THREADS_PAGE_SIZE));
@@ -769,11 +787,13 @@ function WorkspaceApp({
         ) : (
           <ul id="thread-list" className="flex flex-col gap-0.5">
             {visibleThreads.map((t) => {
+              const isMain = t.id === "main" || t.kind === "main";
               const active = desk.threadId === t.id && face === "chat";
               const st = desk.states[t.id];
+              const subStatus = t.status || "";
               const ms = threadMs(t.id);
               return (
-                <li key={t.id} className="relative">
+                <li key={t.id} className="relative" data-thread-kind={isMain ? "main" : "sub_chat"}>
                   {active && (
                     <span
                       aria-hidden
@@ -794,23 +814,33 @@ function WorkspaceApp({
                     )}
                   >
                     <span className="flex w-full items-center gap-2">
-                      {st === "waiting" ? (
+                      {isMain ? (
+                        <ShieldCheck className="size-3.5 shrink-0 text-blue" strokeWidth={1.75} aria-label="Main Teammate" />
+                      ) : st === "waiting" || subStatus === "waiting" ? (
                         <Clock className="size-3 shrink-0 text-dot-amber" strokeWidth={1.75} aria-label="Waiting on you" />
-                      ) : st === "finished" ? (
+                      ) : st === "finished" || subStatus === "done" ? (
                         <Check className="size-3 shrink-0 text-dot-green" strokeWidth={1.75} aria-label="Finished" />
+                      ) : subStatus === "active" ? (
+                        <MessageSquare className="size-3 shrink-0 text-blue" strokeWidth={1.75} aria-label="Active" />
                       ) : (
                         <Minus className="size-3 shrink-0 text-ink-3/60" strokeWidth={1.5} aria-hidden />
                       )}
-                      <span className={cn("min-w-0 flex-1 truncate text-sm", active && "font-medium text-ink")}>
-                        {String(t.title ?? "Conversation")}
+                      <span className={cn("min-w-0 flex-1 truncate text-sm", (active || isMain) && "font-medium text-ink")}>
+                        {String(t.title ?? (isMain ? "Main Teammate" : "Conversation"))}
                       </span>
                     </span>
-                    <span className="mono flex items-center gap-2 pl-4 text-xs text-ink-3">
-                      {ms ? <span>{relTime(ms)}</span> : null}
-                      {!simpleMode && typeof t.messages === "number" && (
-                        <span>{t.messages === 1 ? "1 msg" : `${t.messages} msgs`}</span>
-                      )}
-                    </span>
+                    {isMain ? (
+                      <span className="truncate pl-5 text-xs text-ink-2">
+                        Remembers everything · manages chats
+                      </span>
+                    ) : (
+                      <span className="mono flex items-center gap-2 pl-4 text-xs text-ink-3">
+                        {ms ? <span>{relTime(ms)}</span> : null}
+                        {!simpleMode && typeof t.messages === "number" && (
+                          <span>{t.messages === 1 ? "1 msg" : `${t.messages} msgs`}</span>
+                        )}
+                      </span>
+                    )}
                   </button>
                 </li>
               );
@@ -917,6 +947,17 @@ function WorkspaceApp({
       <div className="flex shrink-0 flex-col gap-0.5 border-t border-hairline p-2">
         {!simpleMode && (
           <RailPanelButton
+            id="session-hub-btn"
+            label="Agent Hub"
+            icon={<Layers className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden />}
+            onClick={() => {
+              setMobileOpen(false);
+              setSessionHubOpen(true);
+            }}
+          />
+        )}
+        {!simpleMode && (
+          <RailPanelButton
             id="skills-btn"
             label="Workflows"
             icon={<Workflow className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden />}
@@ -985,6 +1026,17 @@ function WorkspaceApp({
             onClick={() => {
               setMobileOpen(false);
               setAddPersonOpen(true);
+            }}
+          />
+        )}
+        {isStrictAdmin && (
+          <RailPanelButton
+            id="management-btn"
+            label="Ergon Management"
+            icon={<ShieldAlert className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden />}
+            onClick={() => {
+              setMobileOpen(false);
+              setManagementOpen(true);
             }}
           />
         )}
@@ -1403,6 +1455,7 @@ function WorkspaceApp({
               onCompleteOnboarding={() => void handleCompleteOnboarding()}
               onOpenSkills={() => setSkillsOpen(true)}
               onOpenHelp={() => setHelpOpen(true)}
+              onOpenVoiceCall={() => setVoiceCallOpen(true)}
               onOpenOnboardingModal={() => setOnboardingModalOpen(true)}
               uiMode={uiMode}
               inputRef={inputRef}
@@ -1683,6 +1736,7 @@ function WorkspaceApp({
         onOpenChange={setSuiteOpen}
         hideTrigger
         count={desk.suiteCount}
+        onOpenApp={(item) => setEmbeddedApp(item)}
         onChanged={() => {
           desk.refreshCounts();
           desk.loadStarters(String(activePerson?.role ?? ""));
@@ -1693,6 +1747,30 @@ function WorkspaceApp({
           setFace("chat");
           desk.showRun(id, msgs);
           desk.refreshCounts();
+        }}
+      />
+      )}
+
+      {embeddedApp && (
+      <EmbeddedAppModal
+        open={Boolean(embeddedApp)}
+        onOpenChange={(v) => {
+          if (!v) setEmbeddedApp(null);
+        }}
+        app={embeddedApp}
+        theme={
+          theme === "dark"
+            ? "dark"
+            : theme === "light"
+              ? "light"
+              : typeof document !== "undefined" && document.documentElement.dataset.theme === "dark"
+                ? "dark"
+                : "light"
+        }
+        onRelayed={() => {
+          desk.loadThreads();
+          if (desk.threadId === "main") void desk.openThread("main");
+          paper.load();
         }}
       />
       )}
@@ -1823,6 +1901,7 @@ function WorkspaceApp({
         }}
         onOpenHelp={() => setHelpOpen(true)}
         onHelpConfigSaved={(cfg) => setHelpConfig(cfg)}
+        onOpenManagement={isStrictAdmin ? () => setManagementOpen(true) : undefined}
         u={u}
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
@@ -1839,6 +1918,39 @@ function WorkspaceApp({
         onOpenSettings={() => setSettingsOpen(true)}
         onReplayOnboarding={() => setOnboardingModalOpen(true)}
         onOpenToday={() => switchFace("paper")}
+      />
+      )}
+
+      {voiceCallOpen && (
+      <VoiceCallDrawer
+        open={voiceCallOpen}
+        onOpenChange={setVoiceCallOpen}
+        personName={personName}
+        threadId={desk.threadId}
+        onThreadUpdated={(tid) => {
+          void desk.openThread(tid);
+          desk.loadThreads();
+        }}
+      />
+      )}
+
+      {isStrictAdmin && managementOpen && (
+      <SupportManagementModal
+        open={managementOpen}
+        onOpenChange={setManagementOpen}
+        people={peopleList}
+      />
+      )}
+
+      {sessionHubOpen && (
+      <SessionHubModal
+        open={sessionHubOpen}
+        onOpenChange={setSessionHubOpen}
+        onOpenThread={(tid) => {
+          desk.openThread(tid);
+          setFace("chat");
+        }}
+        onSessionsChanged={() => desk.loadThreads()}
       />
       )}
 

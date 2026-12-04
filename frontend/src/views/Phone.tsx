@@ -13,6 +13,7 @@ import {
   MessageSquare,
   Monitor,
   Moon,
+  Phone,
   Play,
   Plus,
   Radio,
@@ -34,6 +35,7 @@ import { Pill } from "@/components/kibo-ui/pill";
 import { PanelModal } from "@/shell/PanelModal";
 import { QualityBarControls, matchQualityBar } from "@/shell/QualityBarControl";
 import { ErgonMark } from "@/shell/ErgonLogo";
+import { VoiceCallDrawer } from "@/shell/VoiceCallDrawer";
 import {
   addCompanyMemory,
   analyzeOffers,
@@ -192,6 +194,7 @@ export function PhoneFace({
   const [busyOfferId, setBusyOfferId] = useState<string | null>(null);
   const [scanningOffers, setScanningOffers] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [runTarget, setRunTarget] = useState<RunTarget | null>(null);
   const [runInputs, setRunInputs] = useState<Record<string, string>>({});
   const [runningTool, setRunningTool] = useState(false);
@@ -1069,10 +1072,23 @@ export function PhoneFace({
           <div id="phone-tab-chat" className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h1 className="text-title font-medium text-ink">Chat</h1>
-              <Button type="button" size="sm" variant="outline" className="min-h-11 gap-1.5" onClick={() => void handleNewChat()}>
-                <Plus className="size-4" strokeWidth={1.5} aria-hidden />
-                <span>New chat</span>
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  id="phone-call-teammate-btn"
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="min-h-11 gap-1.5"
+                  onClick={() => setVoiceOpen(true)}
+                >
+                  <Phone className="size-4" strokeWidth={1.5} aria-hidden />
+                  <span>Call teammate</span>
+                </Button>
+                <Button type="button" size="sm" variant="outline" className="min-h-11 gap-1.5" onClick={() => void handleNewChat()}>
+                  <Plus className="size-4" strokeWidth={1.5} aria-hidden />
+                  <span>New chat</span>
+                </Button>
+              </div>
             </div>
 
             {threads.length > 0 && (
@@ -1510,6 +1526,17 @@ export function PhoneFace({
           </form>
         )}
       </PanelModal>
+      <VoiceCallDrawer
+        open={voiceOpen}
+        onOpenChange={setVoiceOpen}
+        personName={employeeName}
+        threadId={activeThreadId || undefined}
+        onThreadUpdated={(tid) => {
+          setActiveThreadId(tid);
+          void loadThreads();
+          void loadThreadMessages(tid);
+        }}
+      />
     </div>
   );
 }

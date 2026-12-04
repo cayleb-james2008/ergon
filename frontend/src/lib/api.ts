@@ -893,7 +893,18 @@ export type ReceiptRecord = {
   engagement_id?: string;
   usage?: RunUsage;
 };
-export type ThreadRow = { id: string; title?: string; messages?: number; state?: "waiting" | "finished" | "none" };
+export type ThreadRow = {
+  id: string;
+  title?: string;
+  messages?: number;
+  state?: "waiting" | "finished" | "none";
+  kind?: "main" | "sub_chat" | string;
+  parent_session_id?: string | null;
+  rank?: "commander" | "knight" | "scout" | "sentinel" | "tactician" | string | null;
+  status?: "active" | "waiting" | "done" | "paused" | string;
+  summary?: string;
+  scope?: string;
+};
 export type Thread = { id: string; title?: string; messages: Msg[] };
 export type Update = {
   current?: string;
@@ -973,7 +984,18 @@ export type Offer = {
   setup_kind?: string;
   setup_label?: string;
 };
-export type SuiteItem = { id: string; kind: string; name: string; description: string; fields?: string[]; params?: string[] };
+export type SuiteItem = {
+  id: string;
+  kind: string;
+  name: string;
+  description: string;
+  fields?: string[];
+  params?: string[];
+  template?: string;
+  url?: string;
+  agent_tools_url?: string;
+  auto_install?: boolean;
+};
 export type LibraryItem = {
   id: string;
   kind: string;
@@ -985,6 +1007,10 @@ export type LibraryItem = {
   tests?: ToolTestCase[];
   test_report?: ToolTestReport | null;
   version?: number;
+  template?: string;
+  url?: string;
+  agent_tools_url?: string;
+  auto_install?: boolean;
 };
 export type BriefJob = {
   id?: string;
@@ -3782,4 +3808,604 @@ export async function disconnectPluginOAuth(
     method: "POST",
     body: { provider },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Voice Calls, 1-Click Support Tickets, Remote Desktop & Recorded Workflows
+// ---------------------------------------------------------------------------
+
+export type VoiceConfigPayload = {
+  ok?: boolean;
+  enabled: boolean;
+  person_id?: string;
+  person_name?: string;
+  default_voice?: string;
+  supports_browser_speech?: boolean;
+};
+
+export type VoiceTurnPayload = {
+  ok?: boolean;
+  thread_id?: string;
+  reply_text: string;
+  spoken_text: string;
+  steps?: string[];
+  actions_taken?: string[];
+};
+
+export async function fetchVoiceConfig(): Promise<Res<VoiceConfigPayload>> {
+  return call<VoiceConfigPayload>("/api/voice/config");
+}
+
+export async function sendVoiceTurn(body: {
+  transcript: string;
+  thread_id?: string;
+}): Promise<Res<VoiceTurnPayload>> {
+  return call<VoiceTurnPayload>("/api/voice/turn", {
+    method: "POST",
+    body,
+  });
+}
+
+export type SupportTicketStatus =
+  | "open"
+  | "being_fixed"
+  | "in_progress"
+  | "investigating"
+  | "fixed"
+  | "resolved"
+  | "closed"
+  | string;
+
+export type SupportTicketComment = {
+  id?: string;
+  author?: string;
+  role?: string;
+  text: string;
+  ts_ms?: number;
+};
+
+export type SupportTicket = {
+  id: string;
+  title?: string;
+  summary?: string;
+  description?: string;
+  details?: string;
+  category?: string;
+  severity?: string;
+  status: SupportTicketStatus;
+  person_id?: string;
+  person_name?: string;
+  node_id?: string | null;
+  include_diagnostics?: boolean;
+  include_screen?: boolean;
+  diagnostics?: Record<string, unknown> | null;
+  diagnostics_summary?: string;
+  resolution?: string | null;
+  resolution_note?: string | null;
+  resolved_by?: string | null;
+  resolved_ms?: number | null;
+  agent_summary?: string;
+  agent_steps?: unknown[];
+  support_agent_steps?: unknown[];
+  comments?: SupportTicketComment[];
+  created_ms?: number;
+  updated_ms?: number;
+};
+
+export async function fetchSupportTickets(): Promise<Res<{ tickets: SupportTicket[] }>> {
+  const r = await call<{ tickets?: SupportTicket[] }>("/api/support/tickets");
+  if (!r.ok) return r;
+  return { ok: true, data: { tickets: Array.isArray(r.data.tickets) ? r.data.tickets : [] } };
+}
+
+export async function createSupportTicket(body: {
+  summary: string;
+  title?: string;
+  details?: string;
+  description?: string;
+  include_diagnostics?: boolean;
+  include_screen?: boolean;
+}): Promise<Res<{ ok?: boolean; ticket: SupportTicket }>> {
+  return call<{ ok?: boolean; ticket: SupportTicket }>("/api/support/tickets", {
+    method: "POST",
+    body: {
+      title: body.title ?? body.summary,
+      summary: body.summary,
+      description: body.description ?? body.details,
+      details: body.details,
+      include_diagnostics: body.include_diagnostics,
+      include_screen: body.include_screen,
+    },
+  });
+}
+
+export async function commentSupportTicket(
+  ticketId: string,
+  text: string
+): Promise<Res<{ ok?: boolean; ticket?: SupportTicket }>> {
+  return call<{ ok?: boolean; ticket?: SupportTicket }>(
+    `/api/support/tickets/${encodeURIComponent(ticketId)}/comment`,
+    { method: "POST", body: { body: text, text } }
+  );
+}
+
+export async function fetchManagementTickets(): Promise<Res<{ tickets: SupportTicket[] }>> {
+  const r = await call<{ tickets?: SupportTicket[] }>("/api/management/tickets");
+  if (!r.ok) return r;
+  return { ok: true, data: { tickets: Array.isArray(r.data.tickets) ? r.data.tickets : [] } };
+}
+
+export async function runSupportAgentOnTicket(ticketId: string): Promise<
+  Res<{
+    ok?: boolean;
+    ticket?: SupportTicket;
+    steps?: unknown[];
+    support_agent_steps?: unknown[];
+    resolution?: string;
+    summary?: string;
+  }>
+> {
+  return call(`/api/management/tickets/${encodeURIComponent(ticketId)}/run-support-agent`, {
+    method: "POST",
+    body: {},
+  });
+}
+
+export async function resolveManagementTicket(
+  ticketId: string,
+  resolution?: string
+): Promise<Res<{ ok?: boolean; ticket?: SupportTicket }>> {
+  return call(`/api/management/tickets/${encodeURIComponent(ticketId)}/resolve`, {
+    method: "POST",
+    body: resolution ? { resolution, resolution_note: resolution } : {},
+  });
+}
+
+export type DesktopWindowItem =
+  | string
+  | { id?: string; title?: string; app?: string; focused?: boolean };
+
+export type DesktopNode = {
+  id: string;
+  name?: string;
+  label?: string;
+  hostname?: string;
+  os?: string;
+  arch?: string;
+  status?: string;
+  driver?: string;
+  owner_person_id?: string;
+  owner_name?: string;
+  online?: boolean;
+  last_seen_ms?: number;
+  active_window?: string | null;
+  windows?: DesktopWindowItem[];
+};
+
+export type DesktopScreenPayload = {
+  ok?: boolean;
+  node_id?: string;
+  window_title?: string;
+  active_window?: string;
+  windows?: DesktopWindowItem[];
+  image_base64?: string;
+  screenshot_url?: string;
+  mime_type?: string;
+  preview_text?: string;
+  note?: string;
+  captured_ms?: number;
+  result?: unknown;
+};
+
+export type DesktopActionPayload = {
+  action:
+    | "focus_window"
+    | "click"
+    | "double_click"
+    | "type_text"
+    | "hotkey"
+    | "scroll"
+    | "screenshot"
+    | "list_windows"
+    | "status";
+  window?: string;
+  title?: string;
+  x?: number;
+  y?: number;
+  text?: string;
+  keys?: string;
+  hotkey?: string;
+  direction?: string;
+};
+
+export type DesktopPairTokenPayload = {
+  ok?: boolean;
+  token: string;
+  token_id?: string;
+  expires_ms?: number;
+  expires_at_ms?: number;
+  owner_person_id?: string;
+  command?: string;
+};
+
+export type DesktopSessionAudit = {
+  id?: string;
+  node_id?: string;
+  actor?: string;
+  action?: string;
+  detail?: string;
+  ts_ms?: number;
+};
+
+export async function fetchDesktopNodes(): Promise<Res<{ nodes: DesktopNode[] }>> {
+  const r = await call<{ nodes?: DesktopNode[] }>("/api/desktop/nodes");
+  if (!r.ok) return r;
+  return { ok: true, data: { nodes: Array.isArray(r.data.nodes) ? r.data.nodes : [] } };
+}
+
+export async function createDesktopPairToken(
+  ownerPersonId?: string
+): Promise<Res<DesktopPairTokenPayload>> {
+  return call<DesktopPairTokenPayload>("/api/desktop/pair-token", {
+    method: "POST",
+    body: ownerPersonId ? { owner_person_id: ownerPersonId } : {},
+  });
+}
+
+export async function fetchDesktopNodeScreen(
+  nodeId: string
+): Promise<Res<DesktopScreenPayload>> {
+  return call<DesktopScreenPayload>(
+    `/api/desktop/nodes/${encodeURIComponent(nodeId)}/screen`
+  );
+}
+
+export async function runDesktopNodeAction(
+  nodeId: string,
+  body: DesktopActionPayload
+): Promise<Res<{ ok?: boolean; result?: unknown; output?: string; screen?: DesktopScreenPayload }>> {
+  return call(`/api/desktop/nodes/${encodeURIComponent(nodeId)}/action`, {
+    method: "POST",
+    body,
+  });
+}
+
+export async function fetchDesktopSessions(): Promise<Res<{ sessions: DesktopSessionAudit[] }>> {
+  const r = await call<{ sessions?: DesktopSessionAudit[] }>("/api/desktop/sessions");
+  if (!r.ok) return r;
+  return { ok: true, data: { sessions: Array.isArray(r.data.sessions) ? r.data.sessions : [] } };
+}
+
+export type RecordedWorkflow = {
+  id: string;
+  title: string;
+  trigger_pattern?: string;
+  steps: string[];
+  conventions?: string[];
+  confirmation_count?: number;
+  auto_takeover?: boolean;
+  dismissed?: boolean;
+  updated_ms?: number;
+};
+
+export async function fetchRecordedWorkflows(): Promise<Res<{ workflows: RecordedWorkflow[] }>> {
+  const r = await call<{ workflows?: RecordedWorkflow[] }>("/api/workflows/recorded");
+  if (!r.ok) return r;
+  return { ok: true, data: { workflows: Array.isArray(r.data.workflows) ? r.data.workflows : [] } };
+}
+
+export async function toggleRecordedWorkflow(
+  workflowId: string,
+  body: { auto_takeover?: boolean; dismissed?: boolean }
+): Promise<Res<{ ok?: boolean; workflow?: RecordedWorkflow }>> {
+  return call(`/api/workflows/recorded/${encodeURIComponent(workflowId)}/toggle`, {
+    method: "POST",
+    body,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Persistent Main Session, Managed Sub-Chats/Board, Hindsight, Lessons & Economy
+// ---------------------------------------------------------------------------
+
+export type SessionRank = "commander" | "knight" | "scout" | "sentinel" | "tactician" | string;
+export type SessionStatus = "active" | "waiting" | "done" | "paused" | string;
+
+export type ManagedSession = {
+  id: string;
+  title?: string;
+  kind?: "main" | "sub_chat" | string;
+  parent_session_id?: string | null;
+  rank?: SessionRank | null;
+  status?: SessionStatus;
+  summary?: string;
+  scope?: string;
+  messages?: number;
+};
+
+export type SessionBoardMessage = {
+  seq: number;
+  from_session?: string;
+  to_session?: string;
+  rank?: SessionRank;
+  tag?: string;
+  text: string;
+  ts_ms?: number;
+};
+
+export type SessionsOverviewPayload = {
+  ok?: boolean;
+  main_session: ManagedSession | null;
+  sub_sessions: ManagedSession[];
+  board_messages: SessionBoardMessage[];
+};
+
+export async function fetchSessionsOverview(): Promise<Res<SessionsOverviewPayload>> {
+  const r = await call<Partial<SessionsOverviewPayload>>("/api/sessions/overview");
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      main_session: r.data.main_session ?? null,
+      sub_sessions: Array.isArray(r.data.sub_sessions) ? r.data.sub_sessions : [],
+      board_messages: Array.isArray(r.data.board_messages) ? r.data.board_messages : [],
+    },
+  };
+}
+
+export async function createSubSession(body: {
+  title?: string;
+  scope?: string;
+  rank?: SessionRank;
+  task?: string;
+}): Promise<Res<{ ok?: boolean; id?: string; session?: ManagedSession }>> {
+  return call("/api/sessions/sub", { method: "POST", body });
+}
+
+export async function fetchSessionBoard(
+  since?: number
+): Promise<Res<{ ok?: boolean; head: number; messages: SessionBoardMessage[] }>> {
+  const qs = typeof since === "number" ? `?since=${since}` : "";
+  const r = await call<{ ok?: boolean; head?: number; messages?: SessionBoardMessage[] }>(
+    `/api/sessions/board${qs}`
+  );
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      head: typeof r.data.head === "number" ? r.data.head : 0,
+      messages: Array.isArray(r.data.messages) ? r.data.messages : [],
+    },
+  };
+}
+
+export async function postSessionBoard(body: {
+  from_session?: string;
+  to_session?: string;
+  rank?: SessionRank;
+  tag?: string;
+  text: string;
+}): Promise<Res<{ ok?: boolean; message?: SessionBoardMessage }>> {
+  return call("/api/sessions/board", { method: "POST", body });
+}
+
+export type HindsightKind = "world" | "experience" | "opinion" | "mental_model";
+
+export type HindsightMemoryItem = {
+  id: string;
+  kind: HindsightKind | string;
+  content: string;
+  entities?: string[];
+  confidence?: number;
+  source_session_id?: string | null;
+  created_ms?: number;
+  updated_ms?: number;
+};
+
+export type HindsightCounts = {
+  world: number;
+  experience: number;
+  opinion: number;
+  mental_model: number;
+};
+
+export async function fetchHindsightMemory(opts?: {
+  query?: string;
+  kind?: string;
+  top?: number;
+}): Promise<Res<{ ok?: boolean; items: HindsightMemoryItem[]; counts: HindsightCounts }>> {
+  const params = new URLSearchParams();
+  if (opts?.query?.trim()) params.set("query", opts.query.trim());
+  if (opts?.kind?.trim()) params.set("kind", opts.kind.trim());
+  if (typeof opts?.top === "number") params.set("top", String(opts.top));
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const r = await call<{
+    ok?: boolean;
+    items?: HindsightMemoryItem[];
+    counts?: Partial<HindsightCounts>;
+  }>(`/api/memory/hindsight${qs}`);
+  if (!r.ok) return r;
+  const c = r.data.counts ?? {};
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      items: Array.isArray(r.data.items) ? r.data.items : [],
+      counts: {
+        world: Number(c.world ?? 0),
+        experience: Number(c.experience ?? 0),
+        opinion: Number(c.opinion ?? 0),
+        mental_model: Number(c.mental_model ?? 0),
+      },
+    },
+  };
+}
+
+export async function retainHindsightMemory(body: {
+  kind: HindsightKind;
+  content: string;
+  entities?: string[];
+  confidence?: number;
+  source_session_id?: string;
+}): Promise<Res<{ ok?: boolean; item?: HindsightMemoryItem }>> {
+  return call("/api/memory/hindsight/retain", { method: "POST", body });
+}
+
+export async function reflectHindsightMemory(body?: {
+  topic?: string;
+  query?: string;
+}): Promise<Res<{ ok?: boolean; mental_model?: HindsightMemoryItem | string; source_count?: number }>> {
+  return call("/api/memory/hindsight/reflect", { method: "POST", body: body ?? {} });
+}
+
+export type CompanyLesson = {
+  id: string;
+  domain?: string;
+  slug?: string;
+  cue: string;
+  lesson: string;
+  evidence?: string;
+  confidence?: number;
+  verdict?: string;
+  author_person_id?: string;
+  created_ms?: number;
+};
+
+export async function fetchCompanyLessons(opts?: {
+  query?: string;
+  domain?: string;
+  top?: number;
+}): Promise<Res<{ ok?: boolean; count?: number; lessons: CompanyLesson[] }>> {
+  const params = new URLSearchParams();
+  if (opts?.query?.trim()) params.set("query", opts.query.trim());
+  if (opts?.domain?.trim()) params.set("domain", opts.domain.trim());
+  if (typeof opts?.top === "number") params.set("top", String(opts.top));
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const r = await call<{ ok?: boolean; count?: number; lessons?: CompanyLesson[] }>(
+    `/api/company/lessons${qs}`
+  );
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      count: r.data.count,
+      lessons: Array.isArray(r.data.lessons) ? r.data.lessons : [],
+    },
+  };
+}
+
+export async function createCompanyLesson(body: {
+  cue: string;
+  lesson: string;
+  domain?: string;
+  evidence?: string;
+}): Promise<Res<{ ok?: boolean; lesson?: CompanyLesson }>> {
+  return call("/api/company/lessons", { method: "POST", body });
+}
+
+export type EconomyStatsPayload = {
+  ok?: boolean;
+  chars_saved: number;
+  est_tokens_saved: number;
+  cache_hits: number;
+  loop_redirects: number;
+  active_micro_skills: string[] | number;
+  advisor_model_id?: string | null;
+};
+
+export async function fetchEconomyStats(): Promise<Res<EconomyStatsPayload>> {
+  const r = await call<Partial<EconomyStatsPayload>>("/api/economy/stats");
+  if (!r.ok) return r;
+  return {
+    ok: true,
+    data: {
+      ok: r.data.ok,
+      chars_saved: Number(r.data.chars_saved ?? 0),
+      est_tokens_saved: Number(r.data.est_tokens_saved ?? 0),
+      cache_hits: Number(r.data.cache_hits ?? 0),
+      loop_redirects: Number(r.data.loop_redirects ?? 0),
+      active_micro_skills: Array.isArray(r.data.active_micro_skills)
+        ? r.data.active_micro_skills
+        : Number(r.data.active_micro_skills ?? 0),
+      advisor_model_id: r.data.advisor_model_id ?? null,
+    },
+  };
+}
+
+export async function sendAppAgentMessage(
+  appId: string,
+  body: { message: string; context?: unknown }
+): Promise<
+  Res<{
+    ok?: boolean;
+    mode?: string;
+    app_id?: string;
+    reply?: string;
+    actions?: unknown[];
+    latency_ms?: number;
+  }>
+> {
+  return call(`/api/apps/${encodeURIComponent(appId)}/agent-message`, {
+    method: "POST",
+    body,
+  });
+}
+
+export async function relayAppSession(
+  appId: string,
+  body: { session_id: string; actions: unknown[]; summary?: string },
+  opts?: { keepalive?: boolean }
+): Promise<
+  Res<{
+    ok?: boolean;
+    relayed?: boolean;
+    duplicate?: boolean;
+    reason?: string;
+    session_id?: string;
+    action_count?: number;
+  }>
+> {
+  const url = `/api/apps/${encodeURIComponent(appId)}/relay`;
+  if (opts?.keepalive) {
+    try {
+      const r = await fetch(url, {
+        method: "POST",
+        cache: "no-store",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const raw = await r.text();
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      } catch {
+        parsed = {};
+      }
+      if (!r.ok) {
+        return {
+          ok: false,
+          error: typeof parsed.error === "string" ? parsed.error : "Could not relay app session.",
+          status: r.status,
+        };
+      }
+      return {
+        ok: true,
+        data: parsed as {
+          ok?: boolean;
+          relayed?: boolean;
+          duplicate?: boolean;
+          reason?: string;
+          session_id?: string;
+          action_count?: number;
+        },
+      };
+    } catch {
+      return { ok: false, error: "Could not reach the Ergon server.", status: 0 };
+    }
+  }
+  return call(url, { method: "POST", body });
 }

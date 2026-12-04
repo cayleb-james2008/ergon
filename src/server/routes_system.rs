@@ -1,5 +1,18 @@
 use super::*;
 
+fn admin_local_or_auth(
+    state: &AppState,
+    req: &Request,
+    principal: Option<&auth::AuthPrincipal>,
+    auth_enforced: bool,
+) -> bool {
+    if auth_enforced {
+        principal.is_some_and(|p| p.role.is_admin())
+    } else {
+        state.gate_token.is_none() && host_allowed(req.host.as_deref().unwrap_or(""), &[])
+    }
+}
+
 fn personal_config_json(state: &AppState, runtime: &PersonRuntime) -> Value {
     let eff = effective_cfg(state, runtime);
     let company = state.model_cfg.lock().unwrap().clone();
@@ -29,6 +42,27 @@ fn personal_config_json(state: &AppState, runtime: &PersonRuntime) -> Value {
     })
 }
 
+fn desktop_pair_rate_allowed(client: Option<std::net::IpAddr>) -> bool {
+    static ATTEMPTS: Mutex<Option<HashMap<String, Vec<u64>>>> = Mutex::new(None);
+    let key = client
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let now = records::now_millis();
+    let cutoff = now.saturating_sub(60_000);
+    let mut guard = ATTEMPTS.lock().unwrap_or_else(|p| p.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    if map.len() > 2048 {
+        map.retain(|_, ts| ts.iter().any(|&t| t >= cutoff));
+    }
+    let entry = map.entry(key).or_default();
+    entry.retain(|&t| t >= cutoff);
+    if entry.len() >= 10 {
+        return false;
+    }
+    entry.push(now);
+    true
+}
+
 /// Routes UI pages, auth/OIDC/RBAC, server status/config, updates, people, library/suite, and security.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_route_system(
@@ -50,10 +84,7 @@ pub(super) fn try_route_system(
         .unwrap_or(12 * 3600)
         .clamp(300, 30 * 86_400);
     Some(match (req.method.as_str(), req.path.as_str()) {
-        ("GET" | "HEAD", "/") => {
-            serve_page(stream, state, req, person, ui::index_html(), auth_enforced)
-        }
-        ("GET" | "HEAD", "/phone") => {
+        ("GET" | "HEAD", "/" | "/phone" | "/manage") => {
             serve_page(stream, state, req, person, ui::index_html(), auth_enforced)
         }
         ("GET" | "HEAD", path) if path.starts_with("/chunks/") => serve_chunk(stream, req, path),
@@ -923,6 +954,9 @@ pub(super) fn try_route_system(
         ("GET", "/api/token-economy") => {
             respond_json(stream, 200, &crate::token_economy::summary_json(&runtime.cfg.data_dir))
         }
+        ("GET", "/api/economy/stats") => {
+            respond_json(stream, 200, &crate::token_economy::economy_stats_json(&runtime.cfg.data_dir))
+        }
         ("GET", "/api/plugins/recommendations") => {
             respond_json(stream, 200, &crate::plugins::recommendations_json(&runtime.cfg.data_dir, false))
         }
@@ -1315,10 +1349,62 @@ pub(super) fn try_route_system(
             let id = parsed["item_id"].as_str().unwrap_or("");
             library::with_suite_lock(|| {
                 let mut suite = library::load_suite(&runtime.cfg.data_dir);
-                suite.installed.retain(|i| i != id);
+                suite.remove(id);
                 library::save_suite(&runtime.cfg.data_dir, &suite);
             });
             respond_json(stream, 200, &json!({"removed": id}))
+        }
+        ("POST", "/api/library/apps") => {
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                admin_local_or_auth(state, req, principal, auth_enforced)
+                    && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            if !is_admin {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to register company apps",
+                ));
+            }
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            if !parsed.is_object() {
+                return Some(respond_err(stream, 400, "JSON object body is required"));
+            }
+            let id = parsed["id"].as_str();
+            let name = parsed["name"].as_str().unwrap_or("");
+            let description = parsed["description"].as_str().unwrap_or("");
+            let url = parsed["url"].as_str().unwrap_or("");
+            let agent_tools_url = parsed["agent_tools_url"].as_str().unwrap_or("");
+            let template = parsed["template"].as_str().unwrap_or("").to_string();
+            let fields: Vec<String> = parsed["fields"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let auto_install = parsed["auto_install"].as_bool().unwrap_or(false);
+            let mut lib = state.library.lock().unwrap();
+            match lib.publish_hosted_app(
+                id,
+                name,
+                description,
+                url,
+                agent_tools_url,
+                template,
+                fields,
+                &person.name,
+                auto_install,
+            ) {
+                Ok(item) => {
+                    lib.save(&root_cfg.data_dir);
+                    respond_json(stream, 200, &json!({ "item": item.to_json() }))
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
         }
         ("GET", "/api/security") => {
             let (ok, len, head) = tripwire::check_log_integrity(&root_cfg.data_dir);
@@ -1329,7 +1415,7 @@ pub(super) fn try_route_system(
                 .filter(|e| now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < 86_400_000)
                 .collect();
             let policy = tripwire::load_policy(&root_cfg.data_dir);
-            let local = state.gate_token.is_none() && host_allowed(req.host.as_deref().unwrap_or(""), &[]);
+            let local = admin_local_or_auth(state, req, principal, auth_enforced);
             respond_json(
                 stream,
                 200,
@@ -1353,12 +1439,11 @@ pub(super) fn try_route_system(
             )
         }
         ("POST", "/api/security/policy") => {
-            // Same rule as model settings: only from this machine.
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
                 return Some(respond_json(
                     stream,
                     403,
-                    &json!({"error": "security settings can only be changed from this machine, not through a shared address"}),
+                    &json!({"error": "security settings can only be changed from this machine or by an authenticated admin"}),
                 ));
             }
             let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
@@ -1377,11 +1462,11 @@ pub(super) fn try_route_system(
             }
         }
         ("GET", "/api/backups") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
                 return Some(respond_json(
                     stream,
                     403,
-                    &json!({"error": "backups can only be managed directly from this machine, not through a shared address"}),
+                    &json!({"error": "backups can only be managed directly from this machine or by an authenticated admin"}),
                 ));
             }
             let bcfg = backup::load_backup_config(&root_cfg.data_dir);
@@ -1403,11 +1488,11 @@ pub(super) fn try_route_system(
             )
         }
         ("POST", "/api/backups/config") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
                 return Some(respond_json(
                     stream,
                     403,
-                    &json!({"error": "backup settings can only be changed directly from this machine, not through a shared address"}),
+                    &json!({"error": "backup settings can only be changed directly from this machine or by an authenticated admin"}),
                 ));
             }
             let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
@@ -1427,11 +1512,11 @@ pub(super) fn try_route_system(
             }
         }
         ("POST", "/api/backups/run") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
                 return Some(respond_json(
                     stream,
                     403,
-                    &json!({"error": "running backups is only allowed directly from this machine, not through a shared address"}),
+                    &json!({"error": "running backups is only allowed directly from this machine or by an authenticated admin"}),
                 ));
             }
             let _guard = state.backup_lock.lock().unwrap_or_else(|p| p.into_inner());
@@ -1459,11 +1544,11 @@ pub(super) fn try_route_system(
             }
         }
         ("GET", "/api/backups/download") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
                 return Some(respond_json(
                     stream,
                     403,
-                    &json!({"error": "downloading backups is only allowed directly from this machine, not through a shared address"}),
+                    &json!({"error": "downloading backups is only allowed directly from this machine or by an authenticated admin"}),
                 ));
             }
             let Some(name) = query_param(&req.query, "name").filter(|s| !s.is_empty()) else {
@@ -1498,11 +1583,11 @@ pub(super) fn try_route_system(
             respond_bytes(stream, 200, "application/zip", &bytes, &headers)
         }
         ("POST", "/api/backups/restore") => {
-            if state.gate_token.is_some() || !host_allowed(req.host.as_deref().unwrap_or(""), &[]) {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
                 return Some(respond_json(
                     stream,
                     403,
-                    &json!({"error": "restoring backups is only allowed directly from this machine, not through a shared address"}),
+                    &json!({"error": "restoring backups is only allowed directly from this machine or by an authenticated admin"}),
                 ));
             }
             let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
@@ -1620,8 +1705,7 @@ pub(super) fn try_route_system(
             }
         }
         ("GET", "/api/help/config") => {
-            let local = state.gate_token.is_none()
-                && host_allowed(req.host.as_deref().unwrap_or(""), &[]);
+            let local = admin_local_or_auth(state, req, principal, auth_enforced);
             respond_json(
                 stream,
                 200,
@@ -1629,8 +1713,7 @@ pub(super) fn try_route_system(
             )
         }
         ("PUT", "/api/help/config") | ("POST", "/api/help/config") => {
-            let local = state.gate_token.is_none()
-                && host_allowed(req.host.as_deref().unwrap_or(""), &[]);
+            let local = admin_local_or_auth(state, req, principal, auth_enforced);
             let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             if !parsed.is_object() {
                 return Some(respond_err(stream, 400, "JSON object body is required"));
@@ -1685,6 +1768,446 @@ pub(super) fn try_route_system(
                 200,
                 &logging::help_config_json(&root_cfg.data_dir, &runtime.cfg.data_dir, local),
             )
+        }
+        // -------------------------------------------------------------------
+        // Desktop / Workstation Control + Admin Remote Control
+        // -------------------------------------------------------------------
+        ("GET", "/api/desktop/nodes") => {
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            let nodes: Vec<Value> = desktop_control::list_nodes_for(&root_cfg.data_dir, &person.id, is_admin)
+                .into_iter()
+                .map(|n| n.to_json())
+                .collect();
+            respond_json(stream, 200, &json!({ "ok": true, "nodes": nodes }))
+        }
+        ("POST", "/api/desktop/pair-token") => {
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                json!({})
+            } else {
+                serde_json::from_slice(&req.body).unwrap_or(Value::Null)
+            };
+            if !parsed.is_object() {
+                return Some(respond_err(stream, 400, "JSON object body is required"));
+            }
+            let owner = parsed["owner_person_id"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&person.id);
+            if owner != person.id && !is_admin {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: only admins can mint pairing tokens for another employee",
+                ));
+            }
+            let label = parsed["label"]
+                .as_str()
+                .or_else(|| parsed["name"].as_str())
+                .unwrap_or("");
+            let expires_secs = parsed["expires_secs"].as_u64();
+            match desktop_control::mint_pair_token(
+                &root_cfg.data_dir,
+                owner,
+                &person.id,
+                label,
+                expires_secs,
+            ) {
+                Ok(v) => respond_json(stream, 201, &v),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", "/api/desktop/pair") => {
+            if !desktop_pair_rate_allowed(client_ip) {
+                return Some(respond_err(
+                    stream,
+                    429,
+                    "too many desktop pairing attempts; try again in a minute",
+                ));
+            }
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            if !parsed.is_object() {
+                return Some(respond_err(stream, 400, "JSON object body is required"));
+            }
+            let token = parsed["token"].as_str().unwrap_or("");
+            let name = parsed["name"].as_str().unwrap_or("");
+            let os = parsed["os"].as_str().unwrap_or("");
+            let arch = parsed["arch"].as_str().unwrap_or("");
+            let driver = parsed["driver"].as_str();
+            match desktop_control::pair_node_with_token(
+                &root_cfg.data_dir,
+                token,
+                name,
+                os,
+                arch,
+                driver,
+            ) {
+                Ok(node) => respond_json(
+                    stream,
+                    201,
+                    &json!({ "ok": true, "node": node.to_json() }),
+                ),
+                Err(e) => respond_err(stream, e.status_code(), e.message()),
+            }
+        }
+        ("GET", "/api/desktop/sessions") => {
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                admin_local_or_auth(state, req, principal, auth_enforced)
+                    && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            if !is_admin {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to view desktop remote sessions",
+                ));
+            }
+            respond_json(
+                stream,
+                200,
+                &desktop_control::get_sessions_and_audit(&root_cfg.data_dir),
+            )
+        }
+        ("GET", path) if path.starts_with("/api/desktop/nodes/") && path.ends_with("/screen") => {
+            let node_id = path
+                .strip_prefix("/api/desktop/nodes/")
+                .and_then(|s| s.strip_suffix("/screen"))
+                .unwrap_or("")
+                .trim();
+            if node_id.is_empty() {
+                return Some(respond_err(stream, 400, "node id is required"));
+            }
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            match desktop_control::execute_desktop_action(
+                &root_cfg.data_dir,
+                &person.id,
+                is_admin,
+                Some(node_id),
+                "view_screen",
+                &json!({}),
+            ) {
+                Ok(out) => {
+                    let ts_ms = records::now_millis();
+                    state.events.publish(
+                        "desktop_action",
+                        &out.owner_person_id,
+                        "",
+                        "",
+                        json!({
+                            "node_id": out.node_id,
+                            "action": "view_screen",
+                            "actor_person_id": person.id,
+                            "is_admin_remote": out.is_admin_remote,
+                            "audit_seq": out.audit_seq,
+                            "ts_ms": ts_ms,
+                        }),
+                    );
+                    let mut resp = out.result.clone();
+                    if let Some(obj) = resp.as_object_mut() {
+                        obj.insert("ok".to_string(), json!(true));
+                        obj.insert("node_id".to_string(), json!(out.node_id));
+                        obj.insert("owner_person_id".to_string(), json!(out.owner_person_id));
+                        obj.insert("is_admin_remote".to_string(), json!(out.is_admin_remote));
+                        obj.insert("audit_seq".to_string(), json!(out.audit_seq));
+                        obj.insert("ts_ms".to_string(), json!(ts_ms));
+                        obj.insert("result".to_string(), out.result);
+                    }
+                    respond_json(stream, 200, &resp)
+                }
+                Err(e) => respond_err(stream, e.status_code(), e.message()),
+            }
+        }
+        ("POST", path) if path.starts_with("/api/desktop/nodes/") && path.ends_with("/action") => {
+            let node_id = path
+                .strip_prefix("/api/desktop/nodes/")
+                .and_then(|s| s.strip_suffix("/action"))
+                .unwrap_or("")
+                .trim();
+            if node_id.is_empty() {
+                return Some(respond_err(stream, 400, "node id is required"));
+            }
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let Some(action) = parsed["action"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                return Some(respond_err(stream, 400, "action is required"));
+            };
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            match desktop_control::execute_desktop_action(
+                &root_cfg.data_dir,
+                &person.id,
+                is_admin,
+                Some(node_id),
+                action,
+                &parsed,
+            ) {
+                Ok(out) => {
+                    let ts_ms = records::now_millis();
+                    state.events.publish(
+                        "desktop_action",
+                        &out.owner_person_id,
+                        "",
+                        "",
+                        json!({
+                            "node_id": out.node_id,
+                            "action": out.action,
+                            "actor_person_id": person.id,
+                            "is_admin_remote": out.is_admin_remote,
+                            "audit_seq": out.audit_seq,
+                            "ts_ms": ts_ms,
+                        }),
+                    );
+                    respond_json(
+                        stream,
+                        200,
+                        &json!({
+                            "ok": true,
+                            "node_id": out.node_id,
+                            "owner_person_id": out.owner_person_id,
+                            "action": out.action,
+                            "is_admin_remote": out.is_admin_remote,
+                            "audit_seq": out.audit_seq,
+                            "result": out.result,
+                            "ts_ms": ts_ms,
+                        }),
+                    )
+                }
+                Err(e) => respond_err(stream, e.status_code(), e.message()),
+            }
+        }
+        // -------------------------------------------------------------------
+        // Employee Support Tickets & Management Hub + Support Agent
+        // -------------------------------------------------------------------
+        ("GET", "/api/support/tickets") => {
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            let scope_mine = query_param(&req.query, "scope").as_deref() == Some("mine");
+            let tickets: Vec<Value> = support_tickets::list_tickets(
+                &root_cfg.data_dir,
+                &person.id,
+                is_admin && !scope_mine,
+            )
+            .into_iter()
+            .map(|t| t.to_json())
+            .collect();
+            respond_json(stream, 200, &json!({ "ok": true, "tickets": tickets }))
+        }
+        ("POST", "/api/support/tickets") => {
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            if !parsed.is_object() {
+                return Some(respond_err(stream, 400, "JSON object body is required"));
+            }
+            match support_tickets::create_ticket(
+                &root_cfg.data_dir,
+                &runtime.cfg.data_dir,
+                &person.id,
+                &person.name,
+                &parsed,
+            ) {
+                Ok((ticket, deduplicated)) => respond_json(
+                    stream,
+                    if deduplicated { 200 } else { 201 },
+                    &json!({
+                        "ok": true,
+                        "deduplicated": deduplicated,
+                        "ticket": ticket.to_json(),
+                    }),
+                ),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", path)
+            if path.starts_with("/api/support/tickets/") && path.ends_with("/comment") =>
+        {
+            let ticket_id = path
+                .strip_prefix("/api/support/tickets/")
+                .and_then(|s| s.strip_suffix("/comment"))
+                .unwrap_or("")
+                .trim();
+            if ticket_id.is_empty() {
+                return Some(respond_err(stream, 400, "ticket id is required"));
+            }
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let body_txt = parsed["body"]
+                .as_str()
+                .or_else(|| parsed["comment"].as_str())
+                .unwrap_or("");
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            match support_tickets::add_comment(
+                &root_cfg.data_dir,
+                ticket_id,
+                &person.id,
+                &person.name,
+                is_admin,
+                body_txt,
+            ) {
+                Ok(t) => respond_json(stream, 200, &json!({ "ok": true, "ticket": t.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("POST", "/api/management/tickets/ingest") => {
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                admin_local_or_auth(state, req, principal, auth_enforced)
+                    && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            let hub_secret = std::env::var("ERGON_SUPPORT_HUB_SECRET")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if let Some(ref secret) = hub_secret {
+                let sig_ok = req.hook_signature.as_deref().is_some_and(|sig| {
+                    support_tickets::verify_hub_signature_with_replay(
+                        secret,
+                        sig,
+                        req.hook_timestamp.as_deref(),
+                        req.hook_delivery.as_deref(),
+                        &req.body,
+                    )
+                });
+                if !sig_ok && !is_admin {
+                    return Some(respond_err(
+                        stream,
+                        401,
+                        "unauthorized: missing, expired, replayed, or invalid X-Ergon-Signature",
+                    ));
+                }
+            } else if !is_admin {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to ingest management tickets",
+                ));
+            }
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            if !parsed.is_object() {
+                return Some(respond_err(stream, 400, "JSON object body is required"));
+            }
+            match support_tickets::ingest_ticket(&root_cfg.data_dir, &parsed) {
+                Ok((t, deduplicated)) => respond_json(
+                    stream,
+                    if deduplicated { 200 } else { 201 },
+                    &json!({
+                        "ok": true,
+                        "deduplicated": deduplicated,
+                        "ticket": t.to_json(),
+                    }),
+                ),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("GET", "/api/management/tickets") => {
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                admin_local_or_auth(state, req, principal, auth_enforced)
+                    && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            if !is_admin {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to view management tickets",
+                ));
+            }
+            let tickets: Vec<Value> = support_tickets::list_tickets(&root_cfg.data_dir, &person.id, true)
+                .into_iter()
+                .map(|t| t.to_json())
+                .collect();
+            respond_json(stream, 200, &json!({ "ok": true, "tickets": tickets }))
+        }
+        ("POST", path)
+            if path.starts_with("/api/management/tickets/") && path.ends_with("/resolve") =>
+        {
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                admin_local_or_auth(state, req, principal, auth_enforced)
+                    && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            if !is_admin {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to resolve management tickets",
+                ));
+            }
+            let ticket_id = path
+                .strip_prefix("/api/management/tickets/")
+                .and_then(|s| s.strip_suffix("/resolve"))
+                .unwrap_or("")
+                .trim();
+            if ticket_id.is_empty() {
+                return Some(respond_err(stream, 400, "ticket id is required"));
+            }
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let resolution = parsed["resolution"].as_str().unwrap_or("");
+            match support_tickets::resolve_ticket(&root_cfg.data_dir, ticket_id, &person.id, resolution) {
+                Ok(t) => respond_json(stream, 200, &json!({ "ok": true, "ticket": t.to_json() })),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("POST", path)
+            if path.starts_with("/api/management/tickets/")
+                && path.ends_with("/run-support-agent") =>
+        {
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                admin_local_or_auth(state, req, principal, auth_enforced)
+                    && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            if !is_admin {
+                return Some(respond_err(
+                    stream,
+                    403,
+                    "forbidden: admin role required to run support agent",
+                ));
+            }
+            let ticket_id = path
+                .strip_prefix("/api/management/tickets/")
+                .and_then(|s| s.strip_suffix("/run-support-agent"))
+                .unwrap_or("")
+                .trim();
+            if ticket_id.is_empty() {
+                return Some(respond_err(stream, 400, "ticket id is required"));
+            }
+            let eff_cfg = effective_cfg(state, runtime);
+            match support_tickets::run_support_agent(
+                &root_cfg.data_dir,
+                &eff_cfg,
+                ticket_id,
+                &person.id,
+                Some(&state.events),
+            ) {
+                Ok(res) => respond_json(stream, 200, &res),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
         }
         _ => return None,
     })

@@ -318,6 +318,7 @@ pub struct TokenEconomyState {
     pub total_chars_saved: u64,
     pub total_est_tokens_saved: u64,
     pub total_loop_redirects: u64,
+    pub total_cache_hits: u64,
     pub tool_last_used_run: BTreeMap<String, u64>,
     pub micro_skills: Vec<MicroSkill>,
 }
@@ -329,6 +330,7 @@ impl TokenEconomyState {
             "total_chars_saved": self.total_chars_saved,
             "total_est_tokens_saved": self.total_est_tokens_saved,
             "total_loop_redirects": self.total_loop_redirects,
+            "total_cache_hits": self.total_cache_hits,
             "tool_last_used_run": self.tool_last_used_run,
             "micro_skills": self.micro_skills.iter().map(MicroSkill::to_json).collect::<Vec<_>>(),
         })
@@ -352,6 +354,7 @@ impl TokenEconomyState {
             total_chars_saved: v["total_chars_saved"].as_u64().unwrap_or(0),
             total_est_tokens_saved: v["total_est_tokens_saved"].as_u64().unwrap_or(0),
             total_loop_redirects: v["total_loop_redirects"].as_u64().unwrap_or(0),
+            total_cache_hits: v["total_cache_hits"].as_u64().unwrap_or(0),
             tool_last_used_run,
             micro_skills,
         }
@@ -367,6 +370,7 @@ pub struct RunTrace {
     pub chars_saved: usize,
     pub est_tokens_saved: usize,
     pub loop_redirects: usize,
+    pub cache_hits: usize,
 }
 
 impl RunTrace {
@@ -441,6 +445,9 @@ pub fn record_run_trace(person_data_dir: &Path, trace: &RunTrace) {
         st.total_loop_redirects = st
             .total_loop_redirects
             .saturating_add(trace.loop_redirects as u64);
+        st.total_cache_hits = st
+            .total_cache_hits
+            .saturating_add(trace.cache_hits as u64);
 
         for t in &trace.tools_called {
             st.tool_last_used_run.insert(t.clone(), run_idx);
@@ -581,9 +588,168 @@ pub fn summary_json(person_data_dir: &Path) -> Value {
         "total_chars_saved": st.total_chars_saved,
         "total_est_tokens_saved": st.total_est_tokens_saved,
         "total_loop_redirects": st.total_loop_redirects,
+        "total_cache_hits": st.total_cache_hits,
         "active_micro_skills": active_facts,
         "tracked_tools": st.tool_last_used_run.len(),
+        "advisor_model_id": advisor_model_id_from_env(),
     })
+}
+
+pub fn advisor_model_id_from_env() -> Option<String> {
+    std::env::var("ERGON_ADVISOR_MODEL_ID")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn economy_stats_json(person_data_dir: &Path) -> Value {
+    let st = load_state(person_data_dir);
+    let active_facts: Vec<Value> = st
+        .micro_skills
+        .iter()
+        .filter(|m| m.active)
+        .map(MicroSkill::to_json)
+        .collect();
+    json!({
+        "ok": true,
+        "chars_saved": st.total_chars_saved,
+        "est_tokens_saved": st.total_est_tokens_saved,
+        "cache_hits": st.total_cache_hits,
+        "loop_redirects": st.total_loop_redirects,
+        "active_micro_skills": active_facts,
+        "advisor_model_id": advisor_model_id_from_env(),
+    })
+}
+
+#[derive(Clone, Debug)]
+pub struct CachedReadEntry {
+    pub step_index: usize,
+    pub orig_chars: usize,
+    pub result_preview: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SessionReadCache {
+    entries: HashMap<String, CachedReadEntry>,
+    pub cache_hits: usize,
+    pub chars_saved: usize,
+}
+
+impl SessionReadCache {
+    pub fn is_cacheable_read_tool(tool: &str) -> bool {
+        matches!(tool, "read_file" | "list_dir" | "search_files" | "search_vault")
+    }
+
+    pub fn is_mutating_workspace_tool(tool: &str) -> bool {
+        !Self::is_cacheable_read_tool(tool)
+            && !matches!(
+                tool,
+                "recall_lessons"
+                    | "memory_recall"
+                    | "inspect_library_item"
+                    | "browse_library"
+                    | "list_plugins"
+                    | "list_sub_sessions"
+                    | "read_session_board"
+                    | "read_company_memory"
+                    | "query_company_db"
+                    | "discover_software"
+                    | "query_table"
+                    | "aggregate_vault"
+            )
+    }
+
+    fn cache_key(tool: &str, args: &Value) -> String {
+        format!("{tool}|{args}")
+    }
+
+    pub fn check_hit(&mut self, tool: &str, args: &Value) -> Option<String> {
+        if !Self::is_cacheable_read_tool(tool) {
+            return None;
+        }
+        let key = Self::cache_key(tool, args);
+        let entry = self.entries.get(&key)?;
+        self.cache_hits = self.cache_hits.saturating_add(1);
+        let note = format!(
+            "[session read-cache hit: unchanged `{tool}` result from step {} ({} chars previously delivered); preview: {}]",
+            entry.step_index, entry.orig_chars, entry.result_preview
+        );
+        let saved = entry.orig_chars.saturating_sub(note.chars().count());
+        self.chars_saved = self.chars_saved.saturating_add(saved);
+        Some(note)
+    }
+
+    pub fn record(&mut self, tool: &str, args: &Value, step_index: usize, result_text: &str) {
+        if !Self::is_cacheable_read_tool(tool) {
+            return;
+        }
+        let key = Self::cache_key(tool, args);
+        let orig_chars = result_text.chars().count();
+        self.entries.insert(
+            key,
+            CachedReadEntry {
+                step_index,
+                orig_chars,
+                result_preview: truncate(result_text.trim(), 160),
+            },
+        );
+    }
+
+    pub fn invalidate_if_mutated(&mut self, tool: &str) {
+        if Self::is_mutating_workspace_tool(tool) {
+            self.entries.clear();
+        }
+    }
+}
+
+/// Citation-safe rolling old-tool-output folding for model conversation history.
+/// Preserves system prompt (`messages[0]`), recent turns (`keep_recent_messages`),
+/// and any `[file:L##]` citation lines inside folded older tool results.
+pub fn compact_history_tool_outputs(messages: &mut [Value], keep_recent_messages: usize) -> usize {
+    if messages.len() <= 1 + keep_recent_messages {
+        return 0;
+    }
+    let cutoff = messages.len().saturating_sub(keep_recent_messages);
+    let mut saved_total = 0usize;
+    for msg in messages.iter_mut().take(cutoff).skip(1) {
+        if msg["role"].as_str() != Some("user") {
+            continue;
+        }
+        let Some(content) = msg["content"].as_str() else {
+            continue;
+        };
+        let is_tool_blob = content.starts_with("<tool_output")
+            || content.starts_with("Tool result for ")
+            || content.starts_with("[session read-cache hit:");
+        if !is_tool_blob || content.chars().count() <= 420 {
+            continue;
+        }
+        let orig_len = content.chars().count();
+        let mut preserved: Vec<String> = Vec::new();
+        if let Some(first_line) = content.lines().next() {
+            preserved.push(truncate(first_line.trim(), 160));
+        }
+        for line in content.lines().skip(1) {
+            let trimmed = line.trim();
+            if trimmed.contains(":L") && (trimmed.contains('[') || trimmed.contains(".")) {
+                preserved.push(truncate(trimmed, 180));
+                if preserved.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        let folded = format!(
+            "{}\n…[older tool output folded; {} chars compacted while preserving citations]",
+            preserved.join("\n"),
+            orig_len
+        );
+        let new_len = folded.chars().count();
+        if new_len < orig_len {
+            saved_total = saved_total.saturating_add(orig_len - new_len);
+            msg["content"] = json!(folded);
+        }
+    }
+    saved_total
 }
 
 #[cfg(test)]
@@ -769,6 +935,9 @@ mod tests {
                 instructions: String::new(),
                 template: String::new(),
                 fields: vec![],
+                url: String::new(),
+                agent_tools_url: String::new(),
+                auto_install: false,
                 tests: vec![],
                 test_report: None,
             })

@@ -1,0 +1,60 @@
+{
+  "version": "0.50.0",
+  "project": "ergon",
+  "gates": [
+    {
+      "id": "B1-security-v048-closure",
+      "owner": "backend-verifier",
+      "description": "RBAC on improve_library_item, delegated blocklist, Tripwire memory_retain/record_lesson guards, strict CSP frame-src, desktop pair rate limit & HMAC replay protection, zero Rune jargon",
+      "status": "FAIL"
+    },
+    {
+      "id": "B2-native-swarm-engine",
+      "owner": "backend-verifier",
+      "description": "Real OS-thread Antigravity-style swarm execution, @mention Condvar wakeup from swarm_wait, channel routing, fork, workspace isolation, cold verifier, stall monitor",
+      "status": "FAIL"
+    },
+    {
+      "id": "B3-a2ui-and-thought-streaming",
+      "owner": "backend-verifier",
+      "description": "Validated 7-card UiCard emission & action resolution inline in chat, scrubbed plain-English thought_delta SSE events, verbatim read_file/search_vault exemption planted-bug proof",
+      "status": "FAIL"
+    },
+    {
+      "id": "B4-per-agent-harness-steward",
+      "owner": "backend-verifier",
+      "description": "Personal overlay auto-apply + regression auto-rollback, company DB/library sync, vetted OSS radar intake, non-admin shared promotion queue to Management App",
+      "status": "FAIL"
+    },
+    {
+      "id": "B5-remote-tunnel-and-ticket-solver",
+      "owner": "backend-verifier",
+      "description": "Dual-server outbound WebSocket reverse tunnel, pre-authorized remote screen/shell over tunnel, multi-worker TicketSolver swarm (diag-scout/fixer/verifier), bidirectional resolution sync, emergency disconnect, unbounded SHA-256 audit",
+      "status": "FAIL"
+    },
+    {
+      "id": "B6-rust-quality-and-windows-parity",
+      "owner": "backend-verifier",
+      "description": "cargo test full pass, cargo clippy --all-targets 0 warnings, cargo xwin check --target x86_64-pc-windows-msvc pass",
+      "status": "FAIL"
+    },
+    {
+      "id": "U1-house-frontend-8-of-8-and-modern-web",
+      "owner": "ui-verifier",
+      "description": "role-coverage.mjs 8/8 PASS, render-check.mjs PASS at 1440x900 & 390x844 light/dark, #67 Settings-only theme switch, #155 zero Rune/RHL",
+      "status": "FAIL"
+    },
+    {
+      "id": "U2-deterministic-anti-slop-and-probe",
+      "owner": "ui-verifier",
+      "description": "detect.js 0 findings, sloplint.mjs 0 FAIL, probe.mjs PASS, replay.mjs PASS against live compiled Rust binary (no --skip-build)",
+      "status": "FAIL"
+    },
+    {
+      "id": "U3-ergon-ux-live-flows-and-visuals",
+      "owner": "ui-verifier",
+      "description": "Active collapsible sidebar, Chat + mandatory Live View tab, compact plain-English WorkingThoughtStrip, inline A2UI permission/setup/swarm cards, Management App (/manage) live screenshots verified",
+      "status": "FAIL"
+    }
+  ]
+}

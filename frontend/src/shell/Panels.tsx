@@ -2,11 +2,11 @@
 // 1. LearnedPanel ("What my agent has learned" + count chip)
 // 2. SuitePanel ("My suite and the library" + count chip, install/remove/run built-in workflows)
 // 3. AddPersonPanel ("Add a person" MorphingDialog form with clean close & focus return)
-import { useEffect, useState } from "react";
-import { Blocks, BookOpen, CheckCircle2, Database, Lock, ShieldAlert, UserPlus } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Blocks, BookOpen, CheckCircle2, Database, ExternalLink, Lock, ShieldAlert, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { PanelModal, usePanelModalClose } from "@/shell/PanelModal";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
@@ -14,6 +14,8 @@ import { Details } from "@/chat/Entry";
 import {
   call,
   fetchCompanyMemory,
+  relayAppSession,
+  sendAppAgentMessage,
   type CompanyMemoryEntry,
   type LibraryItem,
   type MemoryHealth,
@@ -21,6 +23,28 @@ import {
   type Person,
   type SuiteItem,
 } from "@/lib/api";
+import { cn } from "@/lib/utils";
+
+export function safeAppUrl(raw?: string): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (/[\r\n\0]/.test(trimmed)) return "";
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol === "http:" || u.protocol === "https:") return u.toString();
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function makeAppSessionId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `app-${crypto.randomUUID()}`;
+  }
+  return `app-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 const TRIGGER = "focus-ring flex w-full min-h-11 md:min-h-9 items-center justify-between gap-1.5 rounded-sm px-1.5 text-left text-sm text-ink hover:bg-board cursor-pointer";
 
@@ -434,7 +458,15 @@ function LearnedList({
   );
 }
 
-function SuiteBody({ onRun, onChanged }: { onRun: (id: string, msgs: Msg[]) => void; onChanged: () => void }) {
+function SuiteBody({
+  onRun,
+  onOpenApp,
+  onChanged,
+}: {
+  onRun: (id: string, msgs: Msg[]) => void;
+  onOpenApp?: (item: SuiteItem) => void;
+  onChanged: () => void;
+}) {
   const { isOpen, setIsOpen } = usePanelModalClose();
   const [suite, setSuite] = useState<SuiteItem[] | null>(null);
   const [lib, setLib] = useState<LibraryItem[]>([]);
@@ -473,6 +505,14 @@ function SuiteBody({ onRun, onChanged }: { onRun: (id: string, msgs: Msg[]) => v
           <SuiteRow
             key={item.id}
             item={item}
+            onOpenApp={
+              onOpenApp
+                ? (appItem) => {
+                    setIsOpen(false);
+                    onOpenApp(appItem);
+                  }
+                : undefined
+            }
             onRemove={async () => {
               const r = await call("/api/suite/remove", { method: "POST", body: { item_id: item.id } });
               if (r.ok) {
@@ -528,6 +568,7 @@ function SuiteBody({ onRun, onChanged }: { onRun: (id: string, msgs: Msg[]) => v
 export function SuitePanel({
   count,
   onRun,
+  onOpenApp,
   onChanged,
   open,
   onOpenChange,
@@ -535,6 +576,7 @@ export function SuitePanel({
 }: {
   count: number;
   onRun: (id: string, msgs: Msg[]) => void;
+  onOpenApp?: (item: SuiteItem) => void;
   onChanged: () => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -551,15 +593,28 @@ export function SuitePanel({
       onOpenChange={onOpenChange}
       hideTrigger={hideTrigger}
     >
-      <SuiteBody onRun={onRun} onChanged={onChanged} />
+      <SuiteBody onRun={onRun} onOpenApp={onOpenApp} onChanged={onChanged} />
     </PanelShell>
   );
 }
 
-function SuiteRow({ item, onRemove, onRun }: { item: SuiteItem; onRemove: () => void; onRun: (id: string, msgs: Msg[]) => void }) {
+function SuiteRow({
+  item,
+  onRemove,
+  onRun,
+  onOpenApp,
+}: {
+  item: SuiteItem;
+  onRemove: () => void;
+  onRun: (id: string, msgs: Msg[]) => void;
+  onOpenApp?: (item: SuiteItem) => void;
+}) {
   const [fields, setFields] = useState<Record<string, string>>({});
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState("");
+  const appUrl = item.kind === "app" ? safeAppUrl(item.url) : "";
+  const canRunTemplate =
+    item.kind === "app" && (Boolean(item.template && item.template.trim()) || !appUrl);
 
   const run = async () => {
     setRunning(true);
@@ -584,7 +639,7 @@ function SuiteRow({ item, onRemove, onRun }: { item: SuiteItem; onRemove: () => 
         <span className="mono text-xs text-ink-3">{item.id}</span>
       </div>
       <p className="text-sm text-ink-2">{item.description}</p>
-      {item.kind === "app" && Array.isArray(item.fields) && item.fields.map((f) => (
+      {canRunTemplate && Array.isArray(item.fields) && item.fields.map((f) => (
         <Input
           key={f}
           aria-label={f}
@@ -595,14 +650,265 @@ function SuiteRow({ item, onRemove, onRun }: { item: SuiteItem; onRemove: () => 
       ))}
       {err && <p role="alert" className="text-sm text-destructive-foreground">{err}</p>}
       <div className="flex flex-wrap gap-2">
-        {item.kind === "app" && (
-          <Button size="sm" className="max-md:min-h-11" disabled={running} onClick={run}>
+        {appUrl && onOpenApp && (
+          <Button
+            type="button"
+            size="sm"
+            data-open-app={item.id}
+            className="max-md:min-h-11 gap-1.5"
+            onClick={() => onOpenApp(item)}
+          >
+            <ExternalLink className="size-3.5" strokeWidth={1.5} aria-hidden />
+            <span>Open app</span>
+          </Button>
+        )}
+        {canRunTemplate && (
+          <Button
+            type="button"
+            size="sm"
+            variant={appUrl ? "outline" : "default"}
+            className="max-md:min-h-11"
+            disabled={running}
+            onClick={run}
+          >
             {running ? "Running…" : "Run"}
           </Button>
         )}
-        <Button size="sm" variant="outline" className="max-md:min-h-11" onClick={onRemove}>Remove</Button>
+        <Button type="button" size="sm" variant="outline" className="max-md:min-h-11" onClick={onRemove}>Remove</Button>
       </div>
     </div>
+  );
+}
+
+export function EmbeddedAppModal({
+  open,
+  onOpenChange,
+  app,
+  theme = "light",
+  onRelayed,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  app: SuiteItem | null;
+  theme?: "light" | "dark";
+  onRelayed?: () => void;
+}) {
+  const safeUrl = app ? safeAppUrl(app.url) : "";
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const portRef = useRef<MessagePort | null>(null);
+  const pendingActionsRef = useRef<unknown[]>([]);
+  const sessionIdRef = useRef<string>(makeAppSessionId());
+  const [queuedCount, setQueuedCount] = useState(0);
+
+  const flushRelay = useCallback(
+    async (opts?: { keepalive?: boolean }) => {
+      if (!app) return;
+      const current = pendingActionsRef.current;
+      if (!current || current.length === 0) return;
+      // Synchronously snapshot, clear queue, and rotate session_id before fetch so
+      // overlapping close, Escape, visibilitychange, pagehide, or unmount events never double-relay.
+      const snapshot = [...current];
+      const sid = sessionIdRef.current;
+      pendingActionsRef.current = [];
+      sessionIdRef.current = makeAppSessionId();
+      setQueuedCount(0);
+
+      const summary = `${app.name}: ${snapshot.length} ${snapshot.length === 1 ? "update" : "updates"}`;
+      const res = await relayAppSession(
+        app.id,
+        { session_id: sid, actions: snapshot, summary },
+        { keepalive: opts?.keepalive }
+      );
+      if (res.ok && res.data?.relayed) {
+        toast.success(`Synced ${snapshot.length} ${snapshot.length === 1 ? "update" : "updates"} from ${app.name} to Main Teammate.`);
+        onRelayed?.();
+      }
+    },
+    [app, onRelayed]
+  );
+
+  useEffect(() => {
+    if (!open || !app) return;
+    pendingActionsRef.current = [];
+    sessionIdRef.current = makeAppSessionId();
+    setQueuedCount(0);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        void flushRelay({ keepalive: true });
+      }
+    };
+    const onPageHide = () => {
+      void flushRelay({ keepalive: true });
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      if (portRef.current) {
+        try {
+          portRef.current.close();
+        } catch {
+          // ignore
+        }
+        portRef.current = null;
+      }
+      void flushRelay({ keepalive: true });
+    };
+  }, [open, app, flushRelay]);
+
+  useEffect(() => {
+    if (!open || !portRef.current) return;
+    try {
+      portRef.current.postMessage({ type: "ergon.host.theme", theme });
+    } catch {
+      // ignore
+    }
+  }, [open, theme]);
+
+  const handleIframeLoad = () => {
+    if (!app || !safeUrl || !iframeRef.current?.contentWindow) return;
+    if (portRef.current) {
+      try {
+        portRef.current.close();
+      } catch {
+        // ignore
+      }
+      portRef.current = null;
+    }
+
+    const channel = new MessageChannel();
+    portRef.current = channel.port1;
+    channel.port1.onmessage = (ev: MessageEvent) => {
+      const msg = ev.data && typeof ev.data === "object" ? (ev.data as Record<string, unknown>) : null;
+      if (!msg) return;
+      const type = typeof msg.type === "string" ? msg.type : "";
+      if (type === "ergon.app.activity") {
+        const entry = msg.action ?? msg.payload ?? msg;
+        pendingActionsRef.current = [...pendingActionsRef.current, entry];
+        setQueuedCount(pendingActionsRef.current.length);
+        return;
+      }
+      if (type === "ergon.app.agent_request") {
+        const requestId = msg.requestId;
+        const payload =
+          msg.payload && typeof msg.payload === "object"
+            ? (msg.payload as Record<string, unknown>)
+            : msg;
+        const message = typeof payload.message === "string" ? payload.message : "";
+        const context = payload.context;
+        void sendAppAgentMessage(app.id, { message, context }).then((res) => {
+          if (res.ok && Array.isArray(res.data.actions) && res.data.actions.length > 0) {
+            pendingActionsRef.current = [...pendingActionsRef.current, ...res.data.actions];
+            setQueuedCount(pendingActionsRef.current.length);
+          }
+          try {
+            channel.port1.postMessage({
+              type: "ergon.host.agent_response",
+              requestId,
+              ok: res.ok,
+              ...(res.ok ? { data: res.data } : { error: res.error }),
+            });
+          } catch {
+            // port closed
+          }
+        });
+        return;
+      }
+      if (type === "ergon.app.flush_relay") {
+        void flushRelay();
+      }
+    };
+    channel.port1.start();
+
+    let targetOrigin = window.location.origin;
+    try {
+      targetOrigin = new URL(safeUrl, window.location.origin).origin;
+    } catch {
+      targetOrigin = window.location.origin;
+    }
+
+    try {
+      iframeRef.current.contentWindow.postMessage(
+        {
+          type: "ergon.host.connect",
+          appId: app.id,
+          appName: app.name,
+          sessionId: sessionIdRef.current,
+          theme,
+        },
+        targetOrigin,
+        [channel.port2]
+      );
+    } catch {
+      // Fallback if cross-origin frame has not finished initializing
+    }
+  };
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      void flushRelay();
+    }
+    onOpenChange(next);
+  };
+
+  return (
+    <PanelModal
+      open={open && Boolean(app && safeUrl)}
+      onOpenChange={handleOpenChange}
+      title={app?.name || "App"}
+      description={app?.description}
+      panelId="embedded-app-modal"
+      className="max-w-6xl"
+    >
+      {app && safeUrl && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {queuedCount > 0 && (
+                <span
+                  data-embedded-queued={queuedCount}
+                  className="rounded-chip border border-hairline bg-blue-soft px-2.5 py-0.5 text-xs font-medium text-ink"
+                >
+                  {queuedCount} {queuedCount === 1 ? "update" : "updates"} · relays on close
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={safeUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cn(buttonVariants({ size: "xs", variant: "outline" }), "max-md:min-h-11 gap-1.5")}
+              >
+                <ExternalLink className="size-3.5" strokeWidth={1.5} aria-hidden />
+                <span>Open in new tab</span>
+              </a>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="max-md:min-h-11"
+                onClick={() => handleOpenChange(false)}
+              >
+                Close
+              </Button>
+            </div>
+          </div>
+
+          <iframe
+            ref={iframeRef}
+            src={safeUrl}
+            title={app.name}
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+            onLoad={handleIframeLoad}
+            className="h-[75dvh] w-full rounded-card border border-hairline bg-surface"
+          />
+        </div>
+      )}
+    </PanelModal>
   );
 }
 

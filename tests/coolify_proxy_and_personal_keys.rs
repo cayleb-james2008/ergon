@@ -12,31 +12,36 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-struct EnvVarGuard {
-    key: &'static str,
-    prev: Option<std::ffi::OsString>,
+/// Multi-env RAII guard holding `ENV_LOCK` across env var mutations.
+struct MultiEnvGuard {
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    _lock: std::sync::MutexGuard<'static, ()>,
 }
 
-impl EnvVarGuard {
-    fn set(key: &'static str, val: &str) -> Self {
-        let prev = std::env::var_os(key);
-        unsafe { std::env::set_var(key, val) };
-        Self { key, prev }
-    }
-
-    fn unset(key: &'static str) -> Self {
-        let prev = std::env::var_os(key);
-        unsafe { std::env::remove_var(key) };
-        Self { key, prev }
+impl MultiEnvGuard {
+    fn apply(pairs: &[(&'static str, Option<&str>)]) -> Self {
+        let lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let mut saved = Vec::with_capacity(pairs.len());
+        for (k, v) in pairs {
+            saved.push((*k, std::env::var_os(k)));
+            match v {
+                Some(val) => unsafe { std::env::set_var(k, val) },
+                None => unsafe { std::env::remove_var(k) },
+            }
+        }
+        Self { saved, _lock: lock }
     }
 }
 
-impl Drop for EnvVarGuard {
+impl Drop for MultiEnvGuard {
     fn drop(&mut self) {
-        match &self.prev {
-            Some(v) => unsafe { std::env::set_var(self.key, v) },
-            None => unsafe { std::env::remove_var(self.key) },
+        for (k, prev) in &self.saved {
+            match prev {
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                None => unsafe { std::env::remove_var(k) },
+            }
         }
     }
 }
@@ -151,8 +156,10 @@ fn extract_set_cookie_token(head: &str) -> String {
 
 #[test]
 fn proxy_https_public_url_cookies_and_oauth_origin() {
-    let _g_pub = EnvVarGuard::set("ERGON_PUBLIC_URL", "https://ergon.coolify.test/");
-    let _g_tp = EnvVarGuard::set("ERGON_TRUST_PROXY", "1");
+    let _env = MultiEnvGuard::apply(&[
+        ("ERGON_PUBLIC_URL", Some("https://ergon.coolify.test/")),
+        ("ERGON_TRUST_PROXY", Some("1")),
+    ]);
 
     let td = TestDir::new("puburl");
     let addr = spawn_server(td.cfg.clone());
@@ -206,9 +213,11 @@ fn proxy_https_public_url_cookies_and_oauth_origin() {
 
 #[test]
 fn ignores_forwarded_proto_when_trust_proxy_disabled() {
-    let _g_pub = EnvVarGuard::unset("ERGON_PUBLIC_URL");
-    let _g_srv = EnvVarGuard::unset("SERVICE_URL_ERGON");
-    let _g_tp = EnvVarGuard::set("ERGON_TRUST_PROXY", "0");
+    let _env = MultiEnvGuard::apply(&[
+        ("ERGON_PUBLIC_URL", None),
+        ("SERVICE_URL_ERGON", None),
+        ("ERGON_TRUST_PROXY", Some("0")),
+    ]);
 
     let td = TestDir::new("noproxy");
     let addr = spawn_server(td.cfg.clone());
@@ -230,9 +239,11 @@ fn ignores_forwarded_proto_when_trust_proxy_disabled() {
 
 #[test]
 fn per_employee_encrypted_model_key_isolation_and_rbac() {
-    let _g_pub = EnvVarGuard::unset("ERGON_PUBLIC_URL");
-    let _g_srv = EnvVarGuard::unset("SERVICE_URL_ERGON");
-    let _g_tp = EnvVarGuard::unset("ERGON_TRUST_PROXY");
+    let _env = MultiEnvGuard::apply(&[
+        ("ERGON_PUBLIC_URL", None),
+        ("SERVICE_URL_ERGON", None),
+        ("ERGON_TRUST_PROXY", None),
+    ]);
 
     let td = TestDir::new("personal");
     let addr = spawn_server(td.cfg.clone());
@@ -395,4 +406,130 @@ fn healthcheck_cli_exits_zero_when_healthy_and_nonzero_when_down() {
         .output()
         .unwrap();
     assert!(!fail_out.status.success(), "expected non-zero exit when port is down");
+}
+
+#[test]
+fn coolify_admin_rbac_for_backups_diagnostics_and_security() {
+    let _env = MultiEnvGuard::apply(&[
+        ("ERGON_PUBLIC_URL", Some("https://ergon.coolify.test")),
+        ("ERGON_TRUST_PROXY", Some("1")),
+    ]);
+
+    let td = TestDir::new("coolify-rbac");
+    let addr = spawn_server(td.cfg.clone());
+    let host_hdr = ("Host", "ergon.coolify.test");
+
+    // Setup admin
+    let (st, head_admin, _, raw) = http_req_with_headers(
+        addr,
+        "POST",
+        "/api/auth/setup",
+        &json!({
+            "username": "admin",
+            "password": "StrongAdminPassword!123",
+            "display_name": "Admin"
+        })
+        .to_string(),
+        &[host_hdr, ("X-Forwarded-Proto", "https")],
+    );
+    assert_eq!(st, 201, "{raw}");
+    let admin_auth = format!("Bearer {}", extract_set_cookie_token(&head_admin));
+
+    // Create regular member employee
+    let (st, _, _, raw) = http_req_with_headers(
+        addr,
+        "POST",
+        "/api/auth/users",
+        &json!({
+            "username": "emp",
+            "password": "EmployeePassword!123",
+            "role": "member",
+            "display_name": "Employee"
+        })
+        .to_string(),
+        &[host_hdr, ("Authorization", &admin_auth)],
+    );
+    assert_eq!(st, 201, "{raw}");
+    let (st, head_emp, _, raw) = http_req_with_headers(
+        addr,
+        "POST",
+        "/api/auth/login",
+        &json!({"username": "emp", "password": "EmployeePassword!123"}).to_string(),
+        &[host_hdr, ("X-Forwarded-Proto", "https")],
+    );
+    assert_eq!(st, 200, "{raw}");
+    let emp_auth = format!("Bearer {}", extract_set_cookie_token(&head_emp));
+
+    // Member gets 403 on backups, diagnostics, and security endpoints
+    for (method, path, body) in [
+        ("GET", "/api/backups", ""),
+        ("POST", "/api/backups/run", "{}"),
+        ("POST", "/api/backups/config", r#"{"enabled":true}"#),
+        ("POST", "/api/backups/restore", r#"{"name":"x.zip","confirm":true}"#),
+        ("GET", "/api/diagnostics/summary", ""),
+        ("GET", "/api/diagnostics/bundle", ""),
+        ("GET", "/api/security", ""),
+        ("POST", "/api/security/policy", r#"{"list":"block","host":"bad.example","add":true}"#),
+    ] {
+        let (st, _, _, raw) = http_req_with_headers(
+            addr,
+            method,
+            path,
+            body,
+            &[host_hdr, ("Authorization", &emp_auth)],
+        );
+        assert_eq!(st, 403, "member must get 403 on {method} {path}: {raw}");
+    }
+
+    // Authenticated admin over Coolify domain succeeds on backups, diagnostics, and security
+    let (st, _, sec, raw) = http_req_with_headers(
+        addr,
+        "GET",
+        "/api/security",
+        "",
+        &[host_hdr, ("Authorization", &admin_auth)],
+    );
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(sec["can_edit"], json!(true));
+
+    let (st, _, diag, raw) = http_req_with_headers(
+        addr,
+        "GET",
+        "/api/diagnostics/summary",
+        "",
+        &[host_hdr, ("Authorization", &admin_auth)],
+    );
+    assert_eq!(st, 200, "{raw}");
+    assert!(diag["app_version"].is_string());
+
+    let (st, _, run_res, raw) = http_req_with_headers(
+        addr,
+        "POST",
+        "/api/backups/run",
+        "{}",
+        &[host_hdr, ("Authorization", &admin_auth)],
+    );
+    assert_eq!(st, 200, "{raw}");
+    let snap_name = run_res["backup"]["filename"].as_str().unwrap().to_string();
+
+    let (st, _, list_res, raw) = http_req_with_headers(
+        addr,
+        "GET",
+        "/api/backups",
+        "",
+        &[host_hdr, ("Authorization", &admin_auth)],
+    );
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(list_res["can_edit"], json!(true));
+    assert!(!list_res["backups"].as_array().unwrap().is_empty());
+
+    let (st, _, rest_res, raw) = http_req_with_headers(
+        addr,
+        "POST",
+        "/api/backups/restore",
+        &json!({"name": snap_name, "confirm": true}).to_string(),
+        &[host_hdr, ("Authorization", &admin_auth)],
+    );
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(rest_res["ok"], json!(true));
 }

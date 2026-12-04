@@ -1368,11 +1368,9 @@ pub(super) fn respond_safety_stop(
     respond_json(stream, 200, &v)
 }
 
-/// The CSP for the embedded desk page, computed once from its own inline
-/// scripts (see `tripwire::csp_for_html`).
-pub(super) fn page_csp(page: &'static str) -> String {
-    static INDEX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    INDEX.get_or_init(|| tripwire::csp_for_html(page)).clone()
+pub(super) fn page_csp_for_state(state: &AppState, page: &'static str) -> String {
+    let origins = state.library.lock().unwrap().allowed_app_origins();
+    tripwire::csp_for_html_with_origins(page, &origins)
 }
 
 pub(super) fn accepts_gzip(header: Option<&str>) -> bool {
@@ -1451,7 +1449,7 @@ pub(super) fn serve_page(
     let wants_gzip = accepts_gzip(req.accept_encoding.as_deref());
     let etag = if wants_gzip { &bundle.etag_gzip } else { &bundle.etag_raw };
     let mut headers: Vec<(&str, String)> = vec![
-        ("Content-Security-Policy", page_csp(page)),
+        ("Content-Security-Policy", page_csp_for_state(state, page)),
         (
             "Content-Security-Policy-Report-Only",
             "require-trusted-types-for 'script'".to_string(),
@@ -1570,6 +1568,26 @@ pub(super) fn mcp_inbound_bearer_valid(authorization: Option<&str>) -> bool {
     tripwire::ct_eq(&h1, &h2)
 }
 
+pub(super) fn management_ingest_hmac_valid(req: &Request) -> bool {
+    let Ok(secret) = std::env::var("ERGON_SUPPORT_HUB_SECRET") else {
+        return false;
+    };
+    let secret = secret.trim();
+    if secret.is_empty() {
+        return false;
+    }
+    let Some(sig) = req.hook_signature.as_deref() else {
+        return false;
+    };
+    crate::support_tickets::verify_hub_signature_with_timestamp(
+        secret,
+        sig,
+        req.hook_timestamp.as_deref(),
+        req.hook_delivery.as_deref(),
+        &req.body,
+    )
+}
+
 pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path: &str) -> Result<(), String> {
     if p.api_key_scopes.is_none() {
         return Ok(());
@@ -1596,9 +1614,20 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
         || path == "/api/mcp/servers"
         || path.starts_with("/api/mcp/servers/")
         || path == "/api/mcp/inbound/config"
+        || path == "/api/backups"
+        || path.starts_with("/api/backups/")
+        || path == "/api/desktop/sessions"
+        || path == "/api/library/apps"
+        || path.starts_with("/api/management/")
         || matches!(
             path,
-            "/api/update/check" | "/api/update/apply" | "/api/update/restart" | "/api/security" | "/api/security/policy"
+            "/api/update/check"
+                | "/api/update/apply"
+                | "/api/update/restart"
+                | "/api/security"
+                | "/api/security/policy"
+                | "/api/diagnostics/summary"
+                | "/api/diagnostics/bundle"
         )
     {
         return if p.has_scope("admin") {
@@ -1643,6 +1672,20 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
             Ok(())
         } else {
             Err("forbidden: API key lacks required scope 'company_db'".to_string())
+        };
+    }
+
+    if path == "/api/company/lessons" {
+        return if method == "GET" {
+            if p.has_scope("read") || p.has_scope("company_db") {
+                Ok(())
+            } else {
+                Err("forbidden: API key lacks required scope 'read' or 'company_db'".to_string())
+            }
+        } else if p.has_scope("write") || p.has_scope("company_db") {
+            Ok(())
+        } else {
+            Err("forbidden: API key lacks required scope 'write' or 'company_db'".to_string())
         };
     }
 

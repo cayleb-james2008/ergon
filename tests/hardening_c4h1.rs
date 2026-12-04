@@ -61,12 +61,16 @@ impl Drop for TestDir {
     }
 }
 
+static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct EnvGuard {
     saved: Vec<(&'static str, Option<String>)>,
+    _lock: std::sync::MutexGuard<'static, ()>,
 }
 
 impl EnvGuard {
     fn set(pairs: &[(&'static str, Option<&str>)]) -> Self {
+        let lock = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let mut saved = Vec::with_capacity(pairs.len());
         for (k, v) in pairs {
             saved.push((*k, std::env::var(k).ok()));
@@ -75,7 +79,7 @@ impl EnvGuard {
                 None => std::env::remove_var(k),
             }
         }
-        Self { saved }
+        Self { saved, _lock: lock }
     }
 }
 

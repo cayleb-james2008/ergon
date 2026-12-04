@@ -6,7 +6,7 @@
 //    Browser IndexedDB Engine / BYOK OpenAI-compatible in sessionStorage / Connect to Local Ergon in Web mode)
 // 4. Version & Update check
 import { useEffect, useState } from "react";
-import { Coins, Cpu, Download, ExternalLink, FileCheck2, Layers, LifeBuoy, Monitor, Moon, Plus, SlidersHorizontal, Sun, Trash2, UserPlus, Users } from "lucide-react";
+import { Coins, Cpu, Download, ExternalLink, FileCheck2, Layers, LifeBuoy, Monitor, Moon, Plus, ShieldAlert, SlidersHorizontal, Sun, Trash2, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PanelModal, usePanelModalClose } from "@/shell/PanelModal";
 import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
@@ -115,6 +115,7 @@ function SettingsBody({
   onRestored,
   onOpenHelp,
   onHelpConfigSaved,
+  onOpenManagement,
   u,
 }: {
   theme: Theme;
@@ -137,11 +138,14 @@ function SettingsBody({
   onRestored?: () => void;
   onOpenHelp?: () => void;
   onHelpConfigSaved?: (cfg: HelpConfigPayload) => void;
+  onOpenManagement?: () => void;
   u: ReturnType<typeof useUpdate>;
 }) {
   const { isOpen, setIsOpen } = usePanelModalClose();
   const webMode = isWebStandalone();
   const isAdminOrLegacy = !auth?.auth_required || Boolean(auth?.user?.is_admin);
+  const isStrictAdmin =
+    auth?.user?.role === "admin" || (auth as { role?: string } | null)?.role === "admin";
   const [cfg, setCfg] = useState<ModelConfigPayload | null>(null);
   const [baseUrl, setBaseUrl] = useState("");
   const [modelId, setModelId] = useState("");
@@ -537,6 +541,38 @@ function SettingsBody({
         onRefreshAuth={onRefreshAuth ?? (() => {})}
         onUsersChanged={onRefreshPeople}
       />
+
+      {/* 0a. Admin-Only Ergon Management (Support Tickets & Remote Computers) */}
+      {isStrictAdmin && onOpenManagement && (
+        <section
+          id="settings-management-section"
+          aria-labelledby="settings-management-h"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-hairline bg-board/40 p-3.5"
+        >
+          <div className="min-w-0 flex-1">
+            <h3 id="settings-management-h" className="text-sm font-medium text-ink">
+              Ergon Management
+            </h3>
+            <p className="text-xs text-ink-2">
+              Admin console for employee support tickets, Support Agent triage, and paired remote workstations.
+            </p>
+          </div>
+          <Button
+            id="settings-open-management-btn"
+            type="button"
+            size="sm"
+            variant="outline"
+            className="min-h-11 shrink-0 gap-1.5 md:min-h-9"
+            onClick={() => {
+              setIsOpen(false);
+              setTimeout(onOpenManagement, 30);
+            }}
+          >
+            <ShieldAlert className="size-3.5" strokeWidth={1.5} aria-hidden />
+            <span>Ergon Management</span>
+          </Button>
+        </section>
+      )}
 
       {/* 0b. Interface Mode (Simple default vs Advanced workbench) */}
       {onUiMode && (
@@ -1295,6 +1331,7 @@ export function SettingsPanel({
   onRestored,
   onOpenHelp,
   onHelpConfigSaved,
+  onOpenManagement,
   u,
   open,
   onOpenChange,
@@ -1320,6 +1357,7 @@ export function SettingsPanel({
   onRestored?: () => void;
   onOpenHelp?: () => void;
   onHelpConfigSaved?: (cfg: HelpConfigPayload) => void;
+  onOpenManagement?: () => void;
   u: ReturnType<typeof useUpdate>;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -1364,6 +1402,7 @@ export function SettingsPanel({
         onRestored={onRestored}
         onOpenHelp={onOpenHelp}
         onHelpConfigSaved={onHelpConfigSaved}
+        onOpenManagement={onOpenManagement}
         u={u}
       />
     </PanelModal>

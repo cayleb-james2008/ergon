@@ -827,8 +827,106 @@ pub(super) fn try_route_runs_and_chat(
             }
         }
         ("GET", "/api/threads") => {
-            let store = runtime.store.lock().unwrap();
+            let mut store = runtime.store.lock().unwrap();
+            store.reload();
             respond_json(stream, 200, &store.list_json())
+        }
+        ("GET", "/api/sessions/overview") => {
+            let mut store = runtime.store.lock().unwrap();
+            store.reload();
+            store.ensure_main_session();
+            let main_session = store
+                .threads
+                .iter()
+                .find(|t| t.id == "main")
+                .map(crate::thread_summary_json)
+                .unwrap_or_else(|| json!({ "id": "main", "kind": "main", "title": "Main Teammate" }));
+            let sub_sessions: Vec<Value> = store
+                .threads
+                .iter()
+                .filter(|t| t.id != "main")
+                .rev()
+                .map(crate::thread_summary_json)
+                .collect();
+            let (_, board_msgs) = session_manager::read_board_since(&runtime.cfg.data_dir, 0, 50);
+            let board_messages: Vec<Value> = board_msgs.iter().map(|m| m.to_json()).collect();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "main_session": main_session,
+                    "sub_sessions": sub_sessions,
+                    "board_messages": board_messages,
+                }),
+            )
+        }
+        ("POST", "/api/sessions/sub") => {
+            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                json!({})
+            } else {
+                match serde_json::from_slice(&req.body) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return Some(respond_err(stream, 400, "request body is not valid JSON"))
+                    }
+                }
+            };
+            match session_manager::spawn_sub_session(&runtime.cfg, &parsed) {
+                Ok(v) => {
+                    runtime.store.lock().unwrap().reload();
+                    respond_json(stream, 201, &v)
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("GET", "/api/sessions/board") => {
+            let since = query_param(&req.query, "since")
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            let limit = query_param(&req.query, "limit")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(50);
+            let (head, msgs) = session_manager::read_board_since(&runtime.cfg.data_dir, since, limit);
+            let messages: Vec<Value> = msgs.iter().map(|m| m.to_json()).collect();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "head": head,
+                    "messages": messages,
+                }),
+            )
+        }
+        ("POST", "/api/sessions/board") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let from = parsed["from_session"].as_str().unwrap_or("main");
+            let to = parsed["to_session"].as_str().unwrap_or("main");
+            let rank = parsed["rank"].as_str();
+            let tag = parsed["tag"].as_str().unwrap_or("update");
+            let text = parsed["text"]
+                .as_str()
+                .or_else(|| parsed["message"].as_str())
+                .unwrap_or("");
+            match session_manager::post_board_message(
+                &runtime.cfg.data_dir,
+                from,
+                to,
+                rank,
+                tag,
+                text,
+            ) {
+                Ok(msg) => respond_json(
+                    stream,
+                    201,
+                    &json!({ "ok": true, "message": msg.to_json() }),
+                ),
+                Err(e) => respond_err(stream, 400, &e),
+            }
         }
         ("POST", "/api/threads") => {
             let mut store = runtime.store.lock().unwrap();
@@ -936,6 +1034,124 @@ pub(super) fn try_route_runs_and_chat(
                 }
             }
         }
+        ("GET", "/api/voice/config") => respond_json(
+            stream,
+            200,
+            &json!({
+                "ok": true,
+                "enabled": true,
+                "person_id": person.id,
+                "person_name": person.name,
+                "default_voice": "calm",
+                "supports_browser_speech": true,
+            }),
+        ),
+        ("POST", "/api/voice/turn") => {
+            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                Value::Null
+            } else {
+                match serde_json::from_slice(&req.body) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return Some(respond_err(stream, 400, "request body is not valid JSON"))
+                    }
+                }
+            };
+            let transcript = parsed["transcript"].as_str().unwrap_or("").trim().to_string();
+            if transcript.is_empty() {
+                return Some(respond_err(stream, 400, "transcript is required"));
+            }
+            let cfg = effective_cfg(state, runtime);
+            let (thread_id, history) = {
+                let mut store = runtime.store.lock().unwrap();
+                let requested = parsed["thread_id"].as_str().unwrap_or("");
+                if !requested.is_empty() && store.thread_json(requested).is_none() {
+                    return Some(respond_err(stream, 404, "no such thread"));
+                }
+                let tid = store.ensure_thread(requested);
+                let history = store.history_json(&tid);
+                store.push(&tid, "user", &transcript);
+                (tid, history)
+            };
+
+            if !cfg.model_configured() {
+                let wf_count =
+                    crate::cli_anything::list_recorded_workflows(&runtime.cfg.data_dir).len();
+                let node_count = crate::desktop_control::list_nodes_for(
+                    &state.cfg.data_dir,
+                    &person.id,
+                    false,
+                )
+                .len();
+                let reply_text = format!(
+                    "Got it, {}. I noted your request: \"{}\". I am ready to help with your workspace ({} saved workflows, {} paired computers).",
+                    if person.name.trim().is_empty() { "there" } else { person.name.trim() },
+                    truncate(&transcript, 140),
+                    wf_count,
+                    node_count
+                );
+                let spoken_text = strip_markdown_for_speech(&reply_text);
+                runtime
+                    .store
+                    .lock()
+                    .unwrap()
+                    .push(&thread_id, "assistant", &reply_text);
+                return Some(respond_json(
+                    stream,
+                    200,
+                    &json!({
+                        "ok": true,
+                        "thread_id": thread_id,
+                        "reply_text": reply_text,
+                        "spoken_text": spoken_text,
+                        "steps": ["Recorded voice turn in conversation thread"],
+                        "actions_taken": [],
+                    }),
+                ));
+            }
+
+            let outcome = run_agent_live(
+                &cfg,
+                ctx,
+                &runtime.store,
+                &thread_id,
+                &transcript,
+                &history,
+                Some((&state.live_runs, &state.events, &person.id)),
+            );
+            state.search_cache.invalidate(&person.id);
+            match outcome {
+                Ok(outcome) => {
+                    let reply_text = outcome.summary.replace("Rune", "workflow");
+                    let spoken_text = strip_markdown_for_speech(&reply_text);
+                    let mut actions_taken = outcome.written_files.clone();
+                    for s in &outcome.steps {
+                        if !actions_taken.contains(s) {
+                            actions_taken.push(s.clone());
+                        }
+                    }
+                    respond_json(
+                        stream,
+                        200,
+                        &json!({
+                            "ok": true,
+                            "thread_id": thread_id,
+                            "reply_text": reply_text,
+                            "spoken_text": spoken_text,
+                            "steps": outcome.steps,
+                            "actions_taken": actions_taken,
+                        }),
+                    )
+                }
+                Err(e) if e.starts_with(tripwire::HALT_PREFIX) => {
+                    respond_safety_stop(stream, runtime, &thread_id, &e)
+                }
+                Err(e) => {
+                    runtime.store.lock().unwrap().push(&thread_id, "error", &e);
+                    respond_json(stream, 500, &json!({"error": e, "thread_id": thread_id}))
+                }
+            }
+        }
         ("GET", path) if path.starts_with("/api/threads/") => {
             let id = path.trim_start_matches("/api/threads/");
             let store = runtime.store.lock().unwrap();
@@ -944,7 +1160,117 @@ pub(super) fn try_route_runs_and_chat(
                 None => respond_err(stream, 404, "thread not found"),
             }
         }
+        ("POST", path) if path.starts_with("/api/apps/") && path.ends_with("/agent-message") => {
+            let app_id = path
+                .strip_prefix("/api/apps/")
+                .and_then(|s| s.strip_suffix("/agent-message"))
+                .unwrap_or("")
+                .trim();
+            if app_id.is_empty() || app_id.contains('/') || !crate::valid_person_id(app_id) {
+                return Some(respond_err(stream, 404, "app not found"));
+            }
+            let app = {
+                let lib = state.library.lock().unwrap();
+                lib.get(app_id).filter(|i| i.kind == "app")
+            };
+            let Some(app) = app else {
+                return Some(respond_err(stream, 404, "app not found"));
+            };
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    return Some(respond_err(stream, 400, "request body is not valid JSON"))
+                }
+            };
+            let cfg = effective_cfg(state, runtime);
+            match crate::app_relay::run_app_agent_message(&cfg, &app, &parsed) {
+                Ok(resp) => respond_json(stream, 200, &resp),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("POST", path) if path.starts_with("/api/apps/") && path.ends_with("/relay") => {
+            let app_id = path
+                .strip_prefix("/api/apps/")
+                .and_then(|s| s.strip_suffix("/relay"))
+                .unwrap_or("")
+                .trim();
+            if app_id.is_empty() || app_id.contains('/') || !crate::valid_person_id(app_id) {
+                return Some(respond_err(stream, 404, "app not found"));
+            }
+            let app = {
+                let lib = state.library.lock().unwrap();
+                lib.get(app_id).filter(|i| i.kind == "app")
+            };
+            let Some(app) = app else {
+                return Some(respond_err(stream, 404, "app not found"));
+            };
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => {
+                    return Some(respond_err(stream, 400, "request body is not valid JSON"))
+                }
+            };
+            match crate::app_relay::relay_app_session(
+                &runtime.cfg.data_dir,
+                &runtime.store,
+                &app,
+                &parsed,
+            ) {
+                Ok(resp) => respond_json(stream, 200, &resp),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
         _ => return None,
     })
+}
+
+fn strip_markdown_for_speech(input: &str) -> String {
+    let mut no_fences = String::with_capacity(input.len());
+    let mut in_fence = false;
+    for line in input.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let mut l = trimmed
+            .trim_start_matches('#')
+            .trim_start()
+            .to_string();
+        if l.starts_with("- ") || l.starts_with("* ") {
+            l = l[2..].to_string();
+        }
+        no_fences.push_str(&l);
+        no_fences.push(' ');
+    }
+    // Strip markdown links [label](url) -> label
+    let mut link_cleaned = String::with_capacity(no_fences.len());
+    let mut rest = no_fences.as_str();
+    while let Some(open_br) = rest.find('[') {
+        link_cleaned.push_str(&rest[..open_br]);
+        let after_br = &rest[open_br + 1..];
+        if let Some(close_br) = after_br.find("](") {
+            let label = &after_br[..close_br];
+            let after_paren = &after_br[close_br + 2..];
+            if let Some(close_paren) = after_paren.find(')') {
+                link_cleaned.push_str(label);
+                rest = &after_paren[close_paren + 1..];
+                continue;
+            }
+        }
+        link_cleaned.push('[');
+        rest = after_br;
+    }
+    link_cleaned.push_str(rest);
+
+    let stripped: String = link_cleaned
+        .chars()
+        .filter(|c| !matches!(c, '`' | '*' | '_'))
+        .collect();
+    let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed.replace("Rune", "workflow")
 }
 

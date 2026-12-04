@@ -12,7 +12,9 @@ import {
   FileText,
   FolderOpen,
   FolderPlus,
+  LifeBuoy,
   Paperclip,
+  Phone,
   RotateCcw,
   Send,
   ShieldCheck,
@@ -106,6 +108,7 @@ export function Chat({
   onCompleteOnboarding,
   onOpenSkills,
   onOpenHelp,
+  onOpenVoiceCall,
   onOpenOnboardingModal,
   uiMode = "simple",
   inputRef,
@@ -166,6 +169,7 @@ export function Chat({
   onCompleteOnboarding?: () => void;
   onOpenSkills?: () => void;
   onOpenHelp?: () => void;
+  onOpenVoiceCall?: () => void;
   onOpenOnboardingModal?: () => void;
   uiMode?: "simple" | "advanced";
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -327,7 +331,7 @@ export function Chat({
           active: true,
           run_id: "__primary__",
           thread_id: threadId || "",
-          task: "Agent is working on it",
+          task: simpleMode ? "Your teammate is working right now" : "Agent is working on it",
           started_ms: runStartedMs || Date.now(),
           elapsed_ms: liveElapsedMs,
           steps: liveTimeline,
@@ -336,7 +340,7 @@ export function Chat({
       }
     }
     return Array.from(map.values());
-  }, [liveRuns, polledRuns, busy, threadId, liveTimeline, liveElapsedMs, runStartedMs]);
+  }, [liveRuns, polledRuns, busy, threadId, liveTimeline, liveElapsedMs, runStartedMs, simpleMode]);
 
   const mergedCancellingIds = useMemo(
     () => ({ ...(cancellingRunIds ?? {}), ...localCancellingIds }),
@@ -633,15 +637,15 @@ export function Chat({
           }}
           placeholder={
             simpleMode
-              ? "Just ask in plain English — clean up a spreadsheet, draft a document, review a contract…"
+              ? "Ask in plain English — fix a spreadsheet, write a note, or check a file…"
               : "Describe a task in plain words: write a report, spreadsheet, or audit…"
           }
-          aria-label="Describe a task for your agent"
+          aria-label={simpleMode ? "Ask your teammate for help" : "Describe a task for your agent"}
           className="min-h-14 resize-none rounded-xl border border-input bg-surface px-2 py-1.5 text-ui leading-6 text-ink"
         />
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            <AutonomyControl value={autonomy} onChange={setAutonomy} />
+            {!simpleMode && <AutonomyControl value={autonomy} onChange={setAutonomy} />}
             <input
               ref={attachRef}
               type="file"
@@ -663,9 +667,35 @@ export function Chat({
               <Paperclip className="size-3.5" strokeWidth={1.5} aria-hidden />
               Attach files
             </Button>
-            {empty && (
+            {simpleMode && onOpenVoiceCall && (
+              <Button
+                id={empty ? undefined : "composer-call-teammate-btn"}
+                type="button"
+                size="sm"
+                variant="outline"
+                className="min-h-11 gap-1.5 px-3 text-ink"
+                onClick={onOpenVoiceCall}
+              >
+                <Phone className="size-4 text-blue" strokeWidth={1.5} aria-hidden />
+                <span>Call teammate</span>
+              </Button>
+            )}
+            {simpleMode && onOpenHelp && (
+              <Button
+                id={empty ? undefined : "composer-need-help-btn"}
+                type="button"
+                size="sm"
+                variant="outline"
+                className="min-h-11 gap-1.5 px-3 text-ink"
+                onClick={onOpenHelp}
+              >
+                <LifeBuoy className="size-4 text-icon" strokeWidth={1.5} aria-hidden />
+                <span>Need help</span>
+              </Button>
+            )}
+            {empty && !simpleMode && (
               <span className="hidden text-xs text-ink-3 sm:inline">
-                {simpleMode ? "Drop any file anywhere" : "Drop spreadsheets or documents anywhere"}
+                Drop spreadsheets or documents anywhere
               </span>
             )}
           </div>
@@ -675,7 +705,7 @@ export function Chat({
             size="sm"
             disabled={busy || !draft.trim()}
             onClick={onSend}
-            className="max-md:min-h-11 gap-1.5"
+            className="min-h-11 gap-1.5 px-4 md:min-h-9"
           >
             <Send className="size-3.5" strokeWidth={1.5} aria-hidden />
             {busy ? "Working…" : "Send"}
@@ -720,13 +750,49 @@ export function Chat({
                 </span>
                 <p className="text-xs font-medium text-ink-2" aria-label={`Working for ${personName}`}>
                   {simpleMode
-                    ? `Hi ${firstName}`
+                    ? `Hi ${firstName} — your teammate is ready`
                     : `Working for ${personName}${role ? ` (${role})` : ""}`}
                 </p>
                 <h1 className="text-[24px] leading-8 font-medium tracking-[-0.02em] text-ink sm:text-[28px] sm:leading-9">
                   {simpleMode ? "What can I handle for you?" : "What would you like finished today?"}
                 </h1>
+                {simpleMode && (
+                  <p className="max-w-md text-sm leading-5 text-ink-2">
+                    Type a quick request below, attach a file, or tap Call teammate to talk out loud.
+                  </p>
+                )}
               </div>
+
+              {simpleMode && (onOpenVoiceCall || onOpenHelp) && (
+                <div className="flex flex-wrap items-center gap-2.5 sm:justify-center">
+                  {onOpenVoiceCall && (
+                    <Button
+                      id="call-teammate-btn"
+                      type="button"
+                      size="lg"
+                      variant="default"
+                      className="min-h-11 gap-2 rounded-full px-5 text-sm font-medium shadow-card"
+                      onClick={onOpenVoiceCall}
+                    >
+                      <Phone className="size-4" strokeWidth={1.75} aria-hidden />
+                      <span>Call teammate</span>
+                    </Button>
+                  )}
+                  {onOpenHelp && (
+                    <Button
+                      id="need-help-btn"
+                      type="button"
+                      size="lg"
+                      variant="outline"
+                      className="min-h-11 gap-2 rounded-full bg-surface px-5 text-sm font-medium text-ink"
+                      onClick={onOpenHelp}
+                    >
+                      <LifeBuoy className="size-4 text-icon" strokeWidth={1.75} aria-hidden />
+                      <span>Need help</span>
+                    </Button>
+                  )}
+                </div>
+              )}
 
               {composerNode}
 

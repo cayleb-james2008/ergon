@@ -1,6 +1,6 @@
 // Persistent Employee Help, Plain-Language Troubleshooting, Contact Your Admin card,
 // and One-Click IT Diagnostic Bundle download modal.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
   BookOpen,
@@ -10,19 +10,40 @@ import {
   HelpCircle,
   LifeBuoy,
   Mail,
+  MessageSquarePlus,
+  PenLine,
   Phone,
+  RefreshCw,
+  Send,
   ShieldAlert,
   SlidersHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { PanelModal } from "@/shell/PanelModal";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import {
+  createSupportTicket,
   downloadDiagnosticBundle,
   fetchDiagnosticsSummary,
+  fetchSupportTickets,
   type DiagnosticsSummary,
   type HelpConfigPayload,
+  type SupportTicket,
 } from "@/lib/api";
+import { cn } from "@/lib/utils";
+import { relTime } from "@/lib/words";
+
+function formatTicketStatus(raw: string): { label: string; cls: string } {
+  const s = String(raw || "open").toLowerCase();
+  if (s === "fixed" || s === "resolved" || s === "closed") {
+    return { label: "Fixed", cls: "bg-status-running-bg text-status-running-fg" };
+  }
+  if (s === "being_fixed" || s === "in_progress" || s === "investigating" || s === "assigned") {
+    return { label: "Being Fixed", cls: "bg-status-waiting-bg text-status-waiting-fg" };
+  }
+  return { label: "Open", cls: "bg-board text-ink" };
+}
 
 function formatUptime(secs: number): string {
   if (secs < 60) return `${secs}s`;
@@ -104,15 +125,75 @@ export function HelpPanel({
   const [downloading, setDownloading] = useState(false);
   const [lastDownload, setLastDownload] = useState<{ filename: string; sha256: string; bytes: number } | null>(null);
   const [downloadErr, setDownloadErr] = useState("");
+  const [ticketSummary, setTicketSummary] = useState("");
+  const [ticketDetails, setTicketDetails] = useState("");
+  const [includeScreenHealth, setIncludeScreenHealth] = useState(true);
+  const [submittingTicket, setSubmittingTicket] = useState(false);
+  const [ticketErr, setTicketErr] = useState("");
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [loadingTickets, setLoadingTickets] = useState(false);
+
+  const loadTickets = useCallback(async () => {
+    setLoadingTickets(true);
+    const r = await fetchSupportTickets();
+    setLoadingTickets(false);
+    if (r.ok) setTickets(r.data.tickets);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
     setDownloadErr("");
+    setTicketErr("");
     void onRefreshHelpConfig();
+    void loadTickets();
     fetchDiagnosticsSummary().then((r) => {
       if (r.ok) setSummary(r.data);
     });
-  }, [open, onRefreshHelpConfig]);
+  }, [open, onRefreshHelpConfig, loadTickets]);
+
+  const handleDraftTicketDetails = () => {
+    const base = ticketSummary.trim() || "Something is stuck and I need a hand.";
+    const healthLine = summary
+      ? `App v${summary.app_version} (${summary.os}), running ${formatUptime(summary.uptime_secs)}, ${summary.model_configured ? "AI connection ready" : "AI connection needs setup"}.`
+      : "Automatic workspace health check attached.";
+    setTicketSummary(base);
+    setTicketDetails((prev) =>
+      prev.trim()
+        ? prev
+        : `What happened: ${base}\n\nWhat was checked: ${healthLine}`
+    );
+    toast.success("Teammate drafted the details for you.");
+  };
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = ticketSummary.trim();
+    if (!clean) {
+      setTicketErr("Tell us briefly what's stuck before sending.");
+      return;
+    }
+    setTicketErr("");
+    setSubmittingTicket(true);
+    const res = await createSupportTicket({
+      summary: clean,
+      details: ticketDetails.trim() || undefined,
+      include_diagnostics: includeScreenHealth,
+      include_screen: includeScreenHealth,
+    });
+    setSubmittingTicket(false);
+    if (!res.ok) {
+      setTicketErr(res.error || "Could not send your help ticket right now.");
+      return;
+    }
+    setTicketSummary("");
+    setTicketDetails("");
+    toast.success("Help ticket sent! Your support team can see it now.");
+    if (res.data?.ticket) {
+      setTickets((prev) => [res.data.ticket, ...prev.filter((t) => t.id !== res.data.ticket.id)]);
+    } else {
+      void loadTickets();
+    }
+  };
 
   const handleDownloadDiagnostics = async () => {
     setDownloading(true);
@@ -144,6 +225,155 @@ export function HelpPanel({
       className="max-w-2xl"
     >
       <div className="flex flex-col gap-4 pt-1">
+        {/* 0. Send a Help Ticket (1-click support) */}
+        <section
+          id="help-ticket-section"
+          aria-labelledby="help-ticket-h"
+          className="flex flex-col gap-3 rounded-card border border-hairline bg-board/40 p-3.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MessageSquarePlus className="size-4 text-blue" strokeWidth={1.5} aria-hidden />
+              <h3 id="help-ticket-h" className="text-sm font-medium text-ink">
+                Send a Help Ticket
+              </h3>
+            </div>
+            <Button
+              id="help-ticket-draft-btn"
+              type="button"
+              size="xs"
+              variant="outline"
+              className="min-h-9 gap-1.5 max-md:min-h-11"
+              onClick={handleDraftTicketDetails}
+            >
+              <PenLine className="size-3.5 text-blue" strokeWidth={1.5} aria-hidden />
+              <span>Let my teammate write the details</span>
+            </Button>
+          </div>
+
+          <form id="help-ticket-form" onSubmit={(e) => void handleSubmitTicket(e)} className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="help-ticket-summary" className="text-xs font-medium text-ink">
+                What&rsquo;s stuck?
+              </label>
+              <Textarea
+                id="help-ticket-summary"
+                rows={2}
+                value={ticketSummary}
+                onChange={(e) => {
+                  setTicketSummary(e.target.value);
+                  if (ticketErr) setTicketErr("");
+                }}
+                placeholder="Example: My spreadsheet won't open, or my printer stopped working…"
+                className="bg-surface text-sm text-ink"
+              />
+            </div>
+
+            {ticketDetails && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="help-ticket-details" className="text-xs font-medium text-ink-2">
+                  Extra details for support
+                </label>
+                <Textarea
+                  id="help-ticket-details"
+                  rows={3}
+                  value={ticketDetails}
+                  onChange={(e) => setTicketDetails(e.target.value)}
+                  className="bg-surface text-xs text-ink"
+                />
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <label
+                htmlFor="help-ticket-include-diag"
+                className="flex min-h-11 cursor-pointer items-center gap-2 text-xs text-ink"
+              >
+                <input
+                  id="help-ticket-include-diag"
+                  type="checkbox"
+                  checked={includeScreenHealth}
+                  onChange={(e) => setIncludeScreenHealth(e.target.checked)}
+                  className="size-4 accent-blue"
+                />
+                <span>Include my screen &amp; health check</span>
+              </label>
+
+              <Button
+                id="help-ticket-submit-btn"
+                type="submit"
+                size="sm"
+                disabled={submittingTicket}
+                className="min-h-11 gap-1.5 px-4"
+              >
+                <Send className="size-3.5" strokeWidth={1.5} aria-hidden />
+                <span>{submittingTicket ? "Sending…" : "Send Help Ticket"}</span>
+              </Button>
+            </div>
+
+            {ticketErr && (
+              <p role="alert" className="text-xs text-destructive-foreground">
+                {ticketErr}
+              </p>
+            )}
+          </form>
+
+          {/* Live Ticket Status List */}
+          <div id="help-tickets-list" className="flex flex-col gap-2 border-t border-hairline pt-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-ink-2">
+                Your help requests ({tickets.length})
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={loadingTickets}
+                className="max-md:min-h-11 gap-1 text-ink-2"
+                onClick={() => void loadTickets()}
+              >
+                <RefreshCw className={cn("size-3", loadingTickets && "motion-safe:animate-spin")} strokeWidth={1.5} aria-hidden />
+                <span>Refresh</span>
+              </Button>
+            </div>
+            {tickets.length === 0 ? (
+              <p className="text-xs text-ink-2">No help tickets sent yet.</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {tickets.slice(0, 6).map((t) => {
+                  const badge = formatTicketStatus(t.status);
+                  const resolutionNote = t.resolution_note || t.resolution || t.agent_summary;
+                  return (
+                    <li
+                      key={t.id}
+                      data-support-ticket={t.id}
+                      className="flex flex-col gap-1 rounded-sm border border-hairline bg-surface p-2.5 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="min-w-0 flex-1 font-medium text-ink [overflow-wrap:anywhere]">
+                          {t.title || t.summary || "Support request"}
+                        </span>
+                        <span className={cn("shrink-0 rounded-chip px-2 py-0.5 text-xs font-medium", badge.cls)}>
+                          {badge.label}
+                        </span>
+                      </div>
+                      {t.created_ms ? (
+                        <span className="mono text-xs text-ink-3">{relTime(t.created_ms)}</span>
+                      ) : null}
+                      {resolutionNote && (
+                        <p className="mt-1 rounded-sm border border-hairline bg-board/50 px-2.5 py-1.5 text-xs leading-5 text-ink">
+                          <span className="font-medium">Update: </span>
+                          {resolutionNote}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
+
         {/* 1. Contact your admin */}
         <section
           id="help-admin-contact-card"

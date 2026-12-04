@@ -1036,6 +1036,7 @@ mod tests {
         };
         let suite = Suite {
             installed: vec!["installed-invoice-csv".to_string()],
+            ..Default::default()
         };
         let bus = RunEventBus::new();
 

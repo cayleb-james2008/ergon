@@ -8,13 +8,19 @@
 //! sandboxed workspace folder, and uses Rune scripts (see `skills`) for
 //! the document-writing and memory-update skills.
 
+pub mod app_relay;
 pub mod audit_bundle;
 pub mod auth;
 pub mod backup;
+pub mod cli_anything;
 pub mod company_db;
 pub mod connectors;
+pub mod contracts;
+pub mod desktop_control;
 pub mod docs;
 pub mod file_history;
+pub mod harness_memory;
+pub mod hindsight_memory;
 pub mod library;
 pub mod live_runs;
 pub mod llm;
@@ -41,6 +47,8 @@ pub mod secret_store;
 pub mod self_improve;
 pub mod service;
 pub mod server;
+pub mod session_manager;
+pub mod support_tickets;
 pub use server::{
     allowed_hosts_from, parked_note, serve, serve_with_gate, serve_with_hosts, serve_with_tls,
     serve_with_updater,
@@ -1090,6 +1098,12 @@ pub struct ChatMessage {
 pub struct Thread {
     pub id: String,
     pub title: String,
+    pub kind: String, // "main" | "sub_chat"
+    pub parent_session_id: Option<String>,
+    pub rank: Option<String>, // "commander" | "knight" | "scout" | "sentinel" | "tactician"
+    pub status: String,       // "active" | "waiting" | "done" | "paused"
+    pub summary: String,
+    pub scope: String,
     pub messages: Vec<ChatMessage>,
 }
 
@@ -1097,13 +1111,63 @@ pub fn thread_to_json(t: &Thread) -> Value {
     json!({
         "id": t.id,
         "title": t.title,
+        "kind": t.kind,
+        "parent_session_id": t.parent_session_id,
+        "rank": t.rank,
+        "status": t.status,
+        "summary": t.summary,
+        "scope": t.scope,
         "messages": t.messages.iter().map(|m| json!({"role": m.role, "content": m.content})).collect::<Vec<_>>(),
+    })
+}
+
+pub fn thread_summary_json(t: &Thread) -> Value {
+    json!({
+        "id": t.id,
+        "title": t.title,
+        "kind": t.kind,
+        "parent_session_id": t.parent_session_id,
+        "rank": t.rank,
+        "status": t.status,
+        "summary": t.summary,
+        "scope": t.scope,
+        "messages": t.messages.len(),
     })
 }
 
 pub fn thread_from_json(v: &Value) -> Option<Thread> {
     let id = v["id"].as_str()?.to_string();
-    let title = v["title"].as_str().unwrap_or("New chat").to_string();
+    let default_kind = if id == "main" { "main" } else { "sub_chat" };
+    let kind = v["kind"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| matches!(*s, "main" | "sub_chat"))
+        .unwrap_or(default_kind)
+        .to_string();
+    let title = v["title"]
+        .as_str()
+        .unwrap_or(if kind == "main" { "Main Teammate" } else { "New chat" })
+        .to_string();
+    let parent_session_id = v["parent_session_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| if kind == "sub_chat" { Some("main".to_string()) } else { None });
+    let rank = v["rank"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| if kind == "main" { Some("commander".to_string()) } else { None });
+    let status = v["status"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| matches!(*s, "active" | "waiting" | "done" | "paused"))
+        .unwrap_or("active")
+        .to_string();
+    let summary = v["summary"].as_str().unwrap_or("").to_string();
+    let scope = v["scope"].as_str().unwrap_or("").to_string();
     let mut messages = Vec::new();
     if let Some(items) = v["messages"].as_array() {
         for m in items {
@@ -1115,7 +1179,17 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
             }
         }
     }
-    Some(Thread { id, title, messages })
+    Some(Thread {
+        id,
+        title,
+        kind,
+        parent_session_id,
+        rank,
+        status,
+        summary,
+        scope,
+        messages,
+    })
 }
 
 #[derive(Default)]
@@ -1159,7 +1233,46 @@ impl Store {
                 }
             }
         }
+        store.ensure_main_session();
         store
+    }
+
+    pub fn reload(&mut self) {
+        let Some(path) = self.save_path.clone() else { return };
+        let loaded = Self::load(&path);
+        self.threads = loaded.threads;
+    }
+
+    pub fn ensure_main_session(&mut self) {
+        if let Some(pos) = self.threads.iter().position(|t| t.id == "main") {
+            self.threads[pos].kind = "main".to_string();
+            self.threads[pos].parent_session_id = None;
+            if self.threads[pos].rank.is_none() {
+                self.threads[pos].rank = Some("commander".to_string());
+            }
+            if self.threads[pos].title.trim().is_empty() {
+                self.threads[pos].title = "Main Teammate".to_string();
+            }
+            if pos != 0 {
+                let main_t = self.threads.remove(pos);
+                self.threads.insert(0, main_t);
+            }
+        } else {
+            self.threads.insert(
+                0,
+                Thread {
+                    id: "main".to_string(),
+                    title: "Main Teammate".to_string(),
+                    kind: "main".to_string(),
+                    parent_session_id: None,
+                    rank: Some("commander".to_string()),
+                    status: "active".to_string(),
+                    summary: String::new(),
+                    scope: "primary".to_string(),
+                    messages: Vec::new(),
+                },
+            );
+        }
     }
 
     pub fn save(&self) {
@@ -1186,17 +1299,68 @@ pub fn new_thread_id() -> String {
 
 impl Store {
     pub fn create_thread(&mut self) -> String {
+        self.ensure_main_session();
         let id = new_thread_id();
         self.threads.push(Thread {
             id: id.clone(),
             title: "New chat".to_string(),
+            kind: "sub_chat".to_string(),
+            parent_session_id: Some("main".to_string()),
+            rank: None,
+            status: "active".to_string(),
+            summary: String::new(),
+            scope: String::new(),
             messages: Vec::new(),
         });
         self.save();
         id
     }
 
+    pub fn create_sub_session(
+        &mut self,
+        title: &str,
+        scope: &str,
+        rank: Option<&str>,
+        initial_task: &str,
+    ) -> (String, Value) {
+        self.ensure_main_session();
+        let id = new_thread_id();
+        let mut messages = Vec::new();
+        if !initial_task.trim().is_empty() {
+            messages.push(ChatMessage {
+                role: "user".to_string(),
+                content: initial_task.trim().to_string(),
+            });
+        }
+        let t = Thread {
+            id: id.clone(),
+            title: truncate(title.trim(), 80),
+            kind: "sub_chat".to_string(),
+            parent_session_id: Some("main".to_string()),
+            rank: rank.map(str::to_string),
+            status: "active".to_string(),
+            summary: String::new(),
+            scope: truncate(scope.trim(), 160),
+            messages,
+        };
+        let summary_val = thread_summary_json(&t);
+        self.threads.push(t);
+        self.save();
+        (id, summary_val)
+    }
+
+    pub fn set_thread_status(&mut self, id: &str, status: &str) {
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == id) {
+            t.status = status.to_string();
+            self.save();
+        }
+    }
+
     pub fn ensure_thread(&mut self, id: &str) -> String {
+        if id == "main" {
+            self.ensure_main_session();
+            return "main".to_string();
+        }
         if id.is_empty() || !self.threads.iter().any(|t| t.id == id) {
             return self.create_thread();
         }
@@ -1212,6 +1376,9 @@ impl Store {
                 self.push(&tid, "user", fallback_user_msg);
             }
             return tid;
+        }
+        if id == "main" {
+            self.ensure_main_session();
         }
         if self.threads.iter().any(|t| t.id == id) {
             return id.to_string();
@@ -1231,6 +1398,12 @@ impl Store {
         self.threads.push(Thread {
             id: id.to_string(),
             title,
+            kind: if id == "main" { "main" } else { "sub_chat" }.to_string(),
+            parent_session_id: if id == "main" { None } else { Some("main".to_string()) },
+            rank: if id == "main" { Some("commander".to_string()) } else { None },
+            status: "active".to_string(),
+            summary: String::new(),
+            scope: String::new(),
             messages,
         });
         self.save();
@@ -1258,8 +1431,18 @@ impl Store {
     pub fn push(&mut self, thread_id: &str, role: &str, content: &str) {
         let mut changed = false;
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-            if role == "user" && t.messages.is_empty() {
+            if role == "user" && t.messages.is_empty() && t.id != "main" {
                 t.title = truncate(&content.chars().take(60).collect::<String>(), 60);
+            }
+            if role == "assistant" {
+                t.summary = truncate(content, 240);
+                if t.id != "main" {
+                    t.status = if content.contains("Paused at human checkpoint") {
+                        "waiting".to_string()
+                    } else {
+                        "done".to_string()
+                    };
+                }
             }
             t.messages.push(ChatMessage {
                 role: role.to_string(),
@@ -1304,7 +1487,7 @@ impl Store {
 
     pub fn list_json(&self) -> Value {
         json!({
-            "threads": self.threads.iter().rev().map(|t| {
+            "threads": self.threads.iter().rev().filter(|t| t.id != "main" || !t.messages.is_empty()).map(|t| {
                 let has_parked = t.messages.iter().any(|m| {
                     m.role == "step" && (m.content.contains("parked for your person") || m.content.contains("has NOT been deleted yet"))
                 });
@@ -1318,7 +1501,18 @@ impl Store {
                 } else {
                     "none"
                 };
-                json!({"id": t.id, "title": t.title, "messages": t.messages.len(), "state": state})
+                json!({
+                    "id": t.id,
+                    "title": t.title,
+                    "kind": t.kind,
+                    "parent_session_id": t.parent_session_id,
+                    "rank": t.rank,
+                    "status": t.status,
+                    "summary": t.summary,
+                    "scope": t.scope,
+                    "messages": t.messages.len(),
+                    "state": state
+                })
             }).collect::<Vec<_>>(),
         })
     }
@@ -1524,14 +1718,34 @@ pub fn active_engagement_prompt_block(
 }
 
 pub fn system_prompt(cfg: &Config, suite_items: &[library::LibraryItem]) -> String {
-    system_prompt_for(cfg, None, suite_items, None)
+    system_prompt_for_session(cfg, None, suite_items, None, None)
 }
 
-fn system_prompt_for(
+pub fn system_prompt_for_thread(
+    cfg: &Config,
+    suite_items: &[library::LibraryItem],
+    thread_id: &str,
+    task: Option<&str>,
+) -> String {
+    system_prompt_for_session(cfg, None, suite_items, task, Some(thread_id))
+}
+
+#[cfg(test)]
+pub(crate) fn system_prompt_for(
     cfg: &Config,
     ctx: Option<&ToolCtx>,
     suite_items: &[library::LibraryItem],
     task: Option<&str>,
+) -> String {
+    system_prompt_for_session(cfg, ctx, suite_items, task, None)
+}
+
+fn system_prompt_for_session(
+    cfg: &Config,
+    ctx: Option<&ToolCtx>,
+    suite_items: &[library::LibraryItem],
+    task: Option<&str>,
+    thread_id: Option<&str>,
 ) -> String {
     let root_dir = ctx
         .map(|c| c.root_data_dir.clone())
@@ -1636,6 +1850,31 @@ fn system_prompt_for(
         )
     };
     let micro_skills_block = token_economy::render_micro_skills_for_prompt(&cfg.data_dir);
+    let recorded_workflows_block = cli_anything::render_recorded_workflows_for_prompt(&cfg.data_dir);
+    let lessons_block = harness_memory::render_lessons_for_prompt(&root_dir, task);
+    let hindsight_block = hindsight_memory::render_hindsight_for_prompt(&cfg.data_dir, task);
+    let method_pack_block = library::render_method_pack_for_prompt();
+    let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
+        Some(tid) => {
+            let store = Store::load(&cfg.data_dir.join("threads.json"));
+            if let Some(t) = store.threads.iter().find(|t| t.id == tid) {
+                if t.kind == "main" {
+                    session_manager::render_main_coordination_prompt(&cfg.data_dir)
+                } else {
+                    session_manager::render_sub_chat_prompt(
+                        tid,
+                        t.parent_session_id.as_deref().unwrap_or("main"),
+                        &t.scope,
+                        t.rank.as_deref(),
+                    )
+                }
+            } else {
+                session_manager::render_sub_chat_prompt(tid, "main", "", None)
+            }
+        }
+        None => String::new(),
+    };
     let subagents: Vec<&library::LibraryItem> = suite_items
         .iter()
         .filter(|i| i.kind == "subagent")
@@ -1696,24 +1935,24 @@ fn system_prompt_for(
          - fetch_url {{\"url\": \"https://...\"}} — fetch a URL and read its text.\n\
          - invoke_connector {{\"connector_id\": \"...\", \"payload\": {{...}}, \"file\": \"optional-workspace-file.pdf\"}} — deliver JSON or a workspace file to a configured outbound connector (secrets are injected only by the host; may park for approval depending on workspace policy).\n\
          - export_file {{\"path\": \"Weekly Report.md\", \"format\": \"pdf\"}} — turn a finished Markdown/text file into a Word document (.docx) or native PDF (.pdf, optional \"brand_header\"), or a CSV/TSV (or multi-sheet \"sheets\": [{{\"name\": \"...\", \"path\": \"...\", \"totals_row\": true}}]) into an Excel workbook (.xlsx) with live SUM formulas, ready to share.\n\
-         - write_document {{\"title\": \"Summary\", \"sections\": [\"section text\", ...]}} — produce a finished markdown document in the workspace (a Rune skill formats and writes it).\n\
+         - write_document {{\"title\": \"Summary\", \"sections\": [\"section text\", ...]}} — produce a finished markdown document in the workspace (a built-in workflow formats and writes it).\n\
          - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]]}} (or deterministic quote/BOM build from a workspace CSV: {{\"title\": \"Quote\", \"from_csv\": \"pricing.csv\", \"dedup_key\": \"SKU\", \"append_total\": true}}) — produce a finished CSV spreadsheet in the workspace.\n\
-         - research {{\"topic\": \"Local Prices\", \"urls\": [\"https://...\", \"https://...\"]}} — fetch several pages and compile them into one research notes document in the workspace (a Rune skill).\n\
+         - research {{\"topic\": \"Local Prices\", \"urls\": [\"https://...\", \"https://...\"]}} — fetch several pages and compile them into one research notes document in the workspace (built-in workflow).\n\
          - search_files {{\"query\": \"quarterly\", \"path\": \".\"}} — search the workspace's text files for a phrase; returns matching lines with file and line number.\n\
          - search_vault {{\"query\": \"renewal notice period\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic search across 100% of every page, slide, section, and Excel sheet in the workspace, returning ranked chunks cited with [path:Lstart-Lend], #Sheet, and Page N.\n\
          - move_file {{\"from\": \"a.txt\", \"to\": \"archive/a.txt\"}} — move or rename a workspace file.\n\
-         - update_memory {{\"note\": \"...\"}} — record something you learned about this person (a preference or fact) into their long-term memory (a Rune skill).\n\
-         - reconcile_ledger {{\"source_files\": [\"expenses.csv\"], \"output_title\": \"Q4 Reconciliation\"}} — reconcile one or more expense/invoice ledgers (CSV or Excel; \"book.xlsx#Sheet\" for a sheet) with penny-exact totals, duplicate-reference, possible-double-charge and missing-receipt flags, and vendor rollups (Rune skill).\n\
-         - summarize_meeting {{\"notes_file\": \"notes.md\", \"output_title\": \"Meeting Summary\"}} — extract decisions, owners, due dates, blockers, and follow-up drafts from meeting notes (.md, .txt, Word, PDF or a PowerPoint deck) (Rune skill).\n\
-         - audit_contract {{\"contract_file\": \"msa.md\", \"required_clauses\": [\"termination\", \"liability\"], \"output_title\": \"Contract Audit\"}} — audit a contract (.md, Word or PDF) for renewal dates, missing clauses, and line-cited risk redlines (Rune skill).\n\
-         - triage_inbox {{\"inbox_file\": \"inbox.md\", \"output_title\": \"Inbox Triage\"}} — classify tickets/messages into Urgent / Action / FYI queues with next steps (Rune skill).\n\
-         - clean_dataset {{\"input_file\": \"raw.csv\", \"key_column\": \"id\", \"output_title\": \"Cleaned Data\"}} — normalize CSV/JSON columns, deduplicate rows, flag outliers, and write clean CSV + diff report (Rune skill).\n\
-         - compare_documents {{\"left_file\": \"v1.md\", \"right_file\": \"v2.md\", \"output_title\": \"Diff Report\"}} — produce a line-by-line comparison and change summary between two workspace files (Rune skill).\n\
-         - draft_brief {{\"topic\": \"...\", \"source_files\": [\"a.md\"], \"audience\": \"Leadership\", \"output_title\": \"Brief\"}} — draft a source-cited executive brief grounded strictly in workspace files and memory (Rune skill).\n\
-         - extract_tables {{\"source_file\": \"notes.md\", \"output_title\": \"Extracted Table\"}} — extract Markdown tables, TSV, or structured logs into RFC-4180 CSV spreadsheet(s) (Rune skill).\n\
+         - update_memory {{\"note\": \"...\"}} — record something you learned about this person (a preference or fact) into their long-term memory (built-in workflow).\n\
+         - reconcile_ledger {{\"source_files\": [\"expenses.csv\"], \"output_title\": \"Q4 Reconciliation\"}} — reconcile one or more expense/invoice ledgers (CSV or Excel; \"book.xlsx#Sheet\" for a sheet) with penny-exact totals, duplicate-reference, possible-double-charge and missing-receipt flags, and vendor rollups (built-in workflow).\n\
+         - summarize_meeting {{\"notes_file\": \"notes.md\", \"output_title\": \"Meeting Summary\"}} — extract decisions, owners, due dates, blockers, and follow-up drafts from meeting notes (.md, .txt, Word, PDF or a PowerPoint deck) (built-in workflow).\n\
+         - audit_contract {{\"contract_file\": \"msa.md\", \"required_clauses\": [\"termination\", \"liability\"], \"output_title\": \"Contract Audit\"}} — audit a contract (.md, Word or PDF) for renewal dates, missing clauses, and line-cited risk redlines (built-in workflow).\n\
+         - triage_inbox {{\"inbox_file\": \"inbox.md\", \"output_title\": \"Inbox Triage\"}} — classify tickets/messages into Urgent / Action / FYI queues with next steps (built-in workflow).\n\
+         - clean_dataset {{\"input_file\": \"raw.csv\", \"key_column\": \"id\", \"output_title\": \"Cleaned Data\"}} — normalize CSV/JSON columns, deduplicate rows, flag outliers, and write clean CSV + diff report (built-in workflow).\n\
+         - compare_documents {{\"left_file\": \"v1.md\", \"right_file\": \"v2.md\", \"output_title\": \"Diff Report\"}} — produce a line-by-line comparison and change summary between two workspace files (built-in workflow).\n\
+         - draft_brief {{\"topic\": \"...\", \"source_files\": [\"a.md\"], \"audience\": \"Leadership\", \"output_title\": \"Brief\"}} — draft a source-cited executive brief grounded strictly in workspace files and memory (built-in workflow).\n\
+         - extract_tables {{\"source_file\": \"notes.md\", \"output_title\": \"Extracted Table\"}} — extract Markdown tables, TSV, or structured logs into RFC-4180 CSV spreadsheet(s) (built-in workflow).\n\
          - browse_library {{\"query\": \"spreadsheet\"}} — search the company-wide library of skills, subagents and apps shared by every person's agent.\n\
          - install_item {{\"item_id\": \"daily-log\"}} — add a library item to this person's suite, so it is yours to use from the next task on.\n\
-         - publish_skill {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"entry\"], \"source\": \"<Rune script>\"}} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are Rune scripts whose main takes the declared params as strings in order and returns a string (or \"file:<name>\" after writing a file through host_workspace_write). A script that does not compile is refused.\n\
+         - publish_skill {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"entry\"], \"source\": \"<workflow script>\"}} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are workflow scripts whose main takes the declared params as strings in order and returns a string (or \"file:<name>\" after writing a file through host_workspace_write). A script that does not compile is refused.\n\
          - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
          - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
@@ -1724,14 +1963,46 @@ fn system_prompt_for(
          - delegate {{\"subagent\": \"researcher\", \"task\": \"...\"}} — hand a focused sub-task to a specialist subagent from the suite; it works with the same tools and returns its result to you.\n\
          - delete_file {{\"path\": \"old.txt\"}} — CONSEQUENTIAL: deleting is permanent, so this does not delete immediately — it parks the deletion as a decision for your person to approve. Never claim a file was deleted when it was only parked.\n\
          - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
-         - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.{suite_block}\n\n\
+         - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
+         - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
+         - discover_software {{\"binary\": \"git\"}} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n\
+         - run_cli_adapter {{\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15}} — run a workspace-confined local CLI command using strict array arguments (mutating/unknown commands respect workspace approval gates unless pre-approved in recorded_workflows).\n\
+         - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
+         - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
+         - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
+         - record_lesson {{\"domain\": \"...\", \"slug\": \"...\", \"cue\": \"when X happens\", \"lesson\": \"do Y\", \"evidence\": \"verified run/test output\", \"confidence\": 0.9, \"verdict\": \"helped|hurt|no_observed_effect\"}} — save a verified, secret-free lesson to the company experience library.\n\
+         - inspect_library_item {{\"item_id\": \"...\"}} — inspect the implementation, parameters, instructions, version history, recent outcomes, and replay tests of any shared company tool, skill, or specialist subagent.\n\
+         - improve_library_item {{\"item_id\": \"...\", \"description\": \"optional\", \"source\": \"optional\", \"instructions\": \"optional\", \"tests\": [...], \"note\": \"what bug was fixed or improved\"}} — iterate, debug, and upgrade a shared company tool, skill, or specialist subagent in place; runs all existing + new regression tests in sandbox and promotes v(N+1) across the company only on zero regressions.\n\
+         - spawn_sub_session {{\"title\": \"...\", \"scope\": \"...\", \"rank\": \"knight|scout|sentinel|tactician\", \"task\": \"...\"}} — create a managed sub-chat under `main` (keeps 100% of tools & memory) for parallel focused work.\n\
+         - list_sub_sessions {{}} — inspect `main` and all managed sub-chats with their rank, status, scope, and summary.\n\
+         - post_session_board {{\"to_session\": \"main\", \"tag\": \"done|verified|blocked|update\", \"text\": \"...\"}} — post a structured update or handoff message onto the employee's internal session board.\n\
+         - read_session_board {{\"since\": 0}} — read internal coordination updates across `main` and sub-chats.\n\
+         - send_to_sub_session {{\"session_id\": \"...\", \"message\": \"...\"}} — send a directive or follow-up task into a managed sub-chat.\n\
+         - memory_retain {{\"kind\": \"world|experience|opinion|mental_model\", \"content\": \"...\", \"entities\": [...], \"confidence\": 0.9}} — persist a structured Hindsight memory fact, experience, or opinion.\n\
+         - memory_recall {{\"query\": \"...\", \"kind\": \"optional\", \"top\": 5}} — recall structured Hindsight memories using 4-way RRF ranking.\n\
+         - memory_reflect {{\"topic\": \"...\", \"query\": \"optional\"}} — consolidate retained facts, experiences, and opinions into a durable mental model.{suite_block}{method_pack_block}{session_block}\n\n\
+         PROACTIVE TEAMMATE & TACT CHARTER:\n\
+         - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
+         - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
+         - Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n\
+         - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
+         CORE WORKFLOW & QUALITY DEFAULTS:\n\
+         - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson and memory_retain.\n\
+         - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
+         - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
+         - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. Finish with done only when the task is actually complete.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
-         WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{memory}{company_memory_block}{micro_skills_block}",
+         WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{memory}{company_memory_block}{micro_skills_block}{recorded_workflows_block}{lessons_block}{hindsight_block}",
         security_block = security_block(),
         engagement_block = engagement_block,
         company_memory_block = company_memory_block,
-        micro_skills_block = micro_skills_block
+        micro_skills_block = micro_skills_block,
+        recorded_workflows_block = recorded_workflows_block,
+        lessons_block = lessons_block,
+        hindsight_block = hindsight_block,
+        method_pack_block = method_pack_block,
+        session_block = session_block
     )
 }
 
@@ -2502,6 +2773,7 @@ fn run_loop(
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
+    let mut read_cache = token_economy::SessionReadCache::default();
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -2527,6 +2799,11 @@ fn run_loop(
         }
         local_steps += 1;
         *budget += 1;
+        let folded_chars = token_economy::compact_history_tool_outputs(&mut messages, 6);
+        if folded_chars > 0 {
+            run_trace.chars_saved = run_trace.chars_saved.saturating_add(folded_chars);
+            run_trace.est_tokens_saved = run_trace.est_tokens_saved.saturating_add(folded_chars / 4);
+        }
         let _ = compact_messages_if_needed(
             &mut messages,
             ledger,
@@ -2687,6 +2964,15 @@ fn run_loop(
                     | "write_company_memory"
                     | "build_tool"
                     | "test_tool"
+                    | "improve_library_item"
+                    | "record_lesson"
+                    | "desktop_action"
+                    | "run_cli_adapter"
+                    | "memory_retain"
+                    | "file_support_ticket"
+                    | "spawn_sub_session"
+                    | "send_to_sub_session"
+                    | "post_session_board"
             )
         {
             // The subagent toolset restriction is enforced HERE, not
@@ -2711,7 +2997,12 @@ fn run_loop(
                     | "request_checkpoint"
                     | "invoke_connector"
                     | "run_plugin_action"
+                    | "run_cli_adapter"
                     | "build_tool"
+                    | "post_session_board"
+                    | "spawn_sub_session"
+                    | "send_to_sub_session"
+                    | "memory_retain"
             ) || tool.starts_with("mcp.")
             {
                 args["_thread"] = json!(thread_id);
@@ -2719,22 +3010,38 @@ fn run_loop(
             if tool == "request_checkpoint" {
                 args["_defer_decision"] = json!(true);
             }
-            // Tripwire: refuse calls carrying the bait key or a secret,
-            // calls reaching outside the workspace for credentials, and
-            // hold suspicious memory notes / library publishes.
-            let library_skill = dynamic_skills.contains(&tool);
-            match tripwire::pre_tool(&tool, &args, library_skill) {
-                tripwire::PreTool::Refuse(msg) => (format!("error: {msg}"), false),
-                tripwire::PreTool::Hold(msg) => {
-                    held = true;
-                    (msg, true)
-                }
-                tripwire::PreTool::Proceed => {
-                    let res = execute_tool_full(cfg, ctx, &tool, &args);
-                    tripwire::post_tool(&tool, &args, &res);
-                    match res {
-                        Ok(r) => (r, true),
-                        Err(e) => (format!("error: {e}"), false),
+            let prev_cache_saved = read_cache.chars_saved;
+            if let Some(cached_note) = read_cache.check_hit(&tool, &args) {
+                run_trace.cache_hits = read_cache.cache_hits;
+                let delta = read_cache.chars_saved.saturating_sub(prev_cache_saved);
+                run_trace.chars_saved = run_trace.chars_saved.saturating_add(delta);
+                run_trace.est_tokens_saved = run_trace.est_tokens_saved.saturating_add(delta / 4);
+                (cached_note, true)
+            } else {
+                // Tripwire: refuse calls carrying the bait key or a secret,
+                // calls reaching outside the workspace for credentials, and
+                // hold suspicious memory notes / library publishes.
+                let library_skill = dynamic_skills.contains(&tool);
+                match tripwire::pre_tool(&tool, &args, library_skill) {
+                    tripwire::PreTool::Refuse(msg) => (format!("error: {msg}"), false),
+                    tripwire::PreTool::Hold(msg) => {
+                        held = true;
+                        (msg, true)
+                    }
+                    tripwire::PreTool::Proceed => {
+                        let res = execute_tool_full(cfg, ctx, &tool, &args);
+                        tripwire::post_tool(&tool, &args, &res);
+                        match res {
+                            Ok(r) => {
+                                read_cache.invalidate_if_mutated(&tool);
+                                read_cache.record(&tool, &args, local_steps, &r);
+                                if matches!(tool.as_str(), "spawn_sub_session" | "send_to_sub_session") {
+                                    store.lock().unwrap().reload();
+                                }
+                                (r, true)
+                            }
+                            Err(e) => (format!("error: {e}"), false),
+                        }
                     }
                 }
             }
@@ -2772,7 +3079,9 @@ fn run_loop(
             && ((tool == "delete_file"
                 && result_text.starts_with("parked for your person's approval"))
                 || matches!(tool.as_str(), "flag_decision" | "build_tool")
-                || ((tool == "invoke_connector" || tool.starts_with("mcp."))
+                || ((tool == "invoke_connector"
+                    || tool == "run_cli_adapter"
+                    || tool.starts_with("mcp."))
                     && result_text.starts_with("parked for your person's approval")));
         if newly_parked_decision {
             let notif_title = match tool.as_str() {
@@ -2815,6 +3124,22 @@ fn run_loop(
                     }),
                 );
             }
+            if ok && tool == "desktop_action" {
+                lctx.events.publish(
+                    "desktop_action",
+                    lctx.person_id,
+                    lctx.run_id,
+                    thread_id,
+                    json!({
+                        "action": args["action"].as_str().unwrap_or(""),
+                        "node_id": args["node_id"].as_str().unwrap_or(""),
+                        "actor_person_id": ctx.person_id,
+                        "is_admin_remote": false,
+                        "summary": truncate(&result_text, 240),
+                        "ts_ms": records::now_millis(),
+                    }),
+                );
+            }
             if ok
                 && (matches!(
                     tool.as_str(),
@@ -2822,6 +3147,7 @@ fn run_loop(
                 )
                     || ((tool == "invoke_connector"
                         || tool == "run_plugin_action"
+                        || tool == "run_cli_adapter"
                         || tool.starts_with("mcp."))
                         && result_text.starts_with("parked for your person's approval")))
             {
@@ -3515,7 +3841,7 @@ fn run_agent_inner(
         .filter(|i| matches!(i.kind.as_str(), "skill" | "tool") && !i.builtin)
         .map(|i| i.id.clone())
         .collect();
-    let mut system = system_prompt_for(cfg, Some(ctx), &suite_items, Some(task));
+    let mut system = system_prompt_for_session(cfg, Some(ctx), &suite_items, Some(task), Some(thread_id));
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {
         system.push_str("\n\n         ");
         system.push_str(&guidance);
@@ -3892,6 +4218,22 @@ fn run_agent_inner(
         .lock()
         .unwrap()
         .push(thread_id, "assistant", &summary);
+    if thread_id != "main" && !summary.trim().is_empty() {
+        let digest = format!(
+            "Sub-chat '{}' completed: {}",
+            truncate(task, 120),
+            truncate(&summary, 300)
+        );
+        let _ = hindsight_memory::memory_retain(
+            &cfg.data_dir,
+            &json!({
+                "kind": "experience",
+                "content": digest,
+                "source_session_id": thread_id,
+                "confidence": 0.85,
+            }),
+        );
+    }
     // Honesty gate, checked against the run's own write ledger —
     // WHICH files this run wrote, never the summary's verbs or nouns
     // (verb/noun lists flagged honest inline answers and waved

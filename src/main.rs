@@ -54,6 +54,10 @@ struct CliOpts {
     service_name: Option<String>,
     service_format: Option<String>,
     service_system: bool,
+    pair_desktop_mode: bool,
+    pair_server: Option<String>,
+    pair_token: Option<String>,
+    pair_name: Option<String>,
     json_output: bool,
     host: Option<String>,
     port: Option<u16>,
@@ -71,7 +75,8 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
             && !opts.healthcheck_mode
             && !opts.service_mode
             && !opts.user_mode
-            && !opts.tls_init_mode;
+            && !opts.tls_init_mode
+            && !opts.pair_desktop_mode;
         match args[i].as_str() {
             "--version" | "-V" => opts.show_version = true,
             "--help" | "-h" => opts.show_help = true,
@@ -90,6 +95,7 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
             "healthcheck" if no_subcmd => opts.healthcheck_mode = true,
             "service" if no_subcmd => opts.service_mode = true,
             "user" if no_subcmd => opts.user_mode = true,
+            "pair-desktop" if no_subcmd => opts.pair_desktop_mode = true,
             "tls" if no_subcmd => {
                 if args.get(i + 1).map(String::as_str) == Some("init") {
                     opts.tls_init_mode = true;
@@ -144,9 +150,23 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
                 if let Some(v) = args.get(i + 1) {
                     if opts.user_mode {
                         opts.user_name = Some(v.clone());
+                    } else if opts.pair_desktop_mode {
+                        opts.pair_name = Some(v.clone());
                     } else {
                         opts.service_name = Some(v.clone());
                     }
+                    i += 1;
+                }
+            }
+            "--server" => {
+                if let Some(v) = args.get(i + 1) {
+                    opts.pair_server = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--token" => {
+                if let Some(v) = args.get(i + 1) {
+                    opts.pair_token = Some(v.clone());
                     i += 1;
                 }
             }
@@ -241,9 +261,19 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
                     if !v.is_empty() {
                         if opts.user_mode {
                             opts.user_name = Some(v.to_string());
+                        } else if opts.pair_desktop_mode {
+                            opts.pair_name = Some(v.to_string());
                         } else {
                             opts.service_name = Some(v.to_string());
                         }
+                    }
+                } else if let Some(v) = other.strip_prefix("--server=") {
+                    if !v.is_empty() {
+                        opts.pair_server = Some(v.to_string());
+                    }
+                } else if let Some(v) = other.strip_prefix("--token=") {
+                    if !v.is_empty() {
+                        opts.pair_token = Some(v.to_string());
                     }
                 } else if let Some(v) = other.strip_prefix("--format=") {
                     if !v.is_empty() {
@@ -581,6 +611,75 @@ fn load_cli_config(opts: &CliOpts) -> ergon_rs::Config {
 }
 
 #[cold]
+fn run_pair_desktop_cli(opts: &CliOpts) -> i32 {
+    let Some(server) = opts.pair_server.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        eprintln!("ergon pair-desktop: --server <url> is required");
+        return 2;
+    };
+    let Some(token) = opts.pair_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        eprintln!("ergon pair-desktop: --token <ergd_...> is required");
+        return 2;
+    };
+    let workstation_name = opts
+        .pair_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| std::env::var("HOSTNAME").ok().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| format!("{}-workstation", std::env::consts::OS));
+    let url = format!("{}/api/desktop/pair", server.trim_end_matches('/'));
+    let body = serde_json::json!({
+        "token": token,
+        "name": workstation_name,
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+    });
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(10))
+        .build();
+    match agent
+        .post(&url)
+        .set("Content-Type", "application/json")
+        .send_json(body)
+    {
+        Ok(resp) => {
+            let v: serde_json::Value = resp.into_json().unwrap_or_else(|_| serde_json::json!({"ok": true}));
+            if opts.json_output {
+                println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+            } else {
+                println!(
+                    "ergon pair-desktop: paired node '{}' ({}) for {}",
+                    v["node"]["name"].as_str().unwrap_or(&workstation_name),
+                    v["node"]["id"].as_str().unwrap_or(""),
+                    v["node"]["owner_person_id"].as_str().unwrap_or("")
+                );
+            }
+            0
+        }
+        Err(ureq::Error::Status(code, resp)) => {
+            let text = resp.into_string().unwrap_or_default();
+            if opts.json_output {
+                println!("{}", serde_json::json!({"ok": false, "status": code, "error": text}));
+            } else {
+                eprintln!("ergon pair-desktop: server returned HTTP {code}: {text}");
+            }
+            1
+        }
+        Err(ureq::Error::Transport(t)) => {
+            let msg = format!("connection error: {}", t.kind());
+            if opts.json_output {
+                println!("{}", serde_json::json!({"ok": false, "error": msg}));
+            } else {
+                eprintln!("ergon pair-desktop: {msg}");
+            }
+            1
+        }
+    }
+}
+
+#[cold]
 fn run_diagnostics_cli(opts: &CliOpts) -> i32 {
     let cfg = load_cli_config(opts);
     ergon_rs::logging::init(&cfg.data_dir);
@@ -869,6 +968,7 @@ fn print_help() {
          ergon restore <ARCHIVE.ZIP> [--data DIR] [--force] [--json]\n  \
          ergon diagnostics [--data DIR] [--out BUNDLE.zip] [--json]\n  \
          ergon healthcheck [--port PORT] [--json]\n  \
+         ergon pair-desktop --server URL --token TOKEN [--name NAME] [--json]\n  \
          ergon export-handoff [--out PATH] [--title TITLE] [--workspace DIR] [--force] [--json]\n\n\
          FLAGS:\n  --app, --open       Open chromeless desktop app window (Chromium/Edge --app)\n  \
          --no-open           Run headless without opening a desktop window\n  \
@@ -1256,6 +1356,9 @@ fn main() {
     }
     if opts.diagnostics_mode {
         std::process::exit(run_diagnostics_cli(&opts));
+    }
+    if opts.pair_desktop_mode {
+        std::process::exit(run_pair_desktop_cli(&opts));
     }
     if opts.test_crash {
         if !env_truthy("ERGON_ALLOW_TEST_CRASH") {

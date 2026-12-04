@@ -1496,6 +1496,33 @@ pub fn evaluate_and_maybe_promote(
     author: &str,
     note: &str,
 ) -> Result<EvaluationOutcome, String> {
+    evaluate_and_maybe_promote_inner(
+        root_data_dir,
+        sandbox_root_cfg,
+        library,
+        artifact_id,
+        kind,
+        candidate_content,
+        candidate_params,
+        author,
+        note,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_and_maybe_promote_inner(
+    root_data_dir: &Path,
+    sandbox_root_cfg: &Config,
+    library: Option<&mut Library>,
+    artifact_id: &str,
+    kind: &str,
+    candidate_content: &str,
+    candidate_params: Vec<String>,
+    author: &str,
+    note: &str,
+    allow_tie_when_changed: bool,
+) -> Result<EvaluationOutcome, String> {
     let artifact_id = artifact_id.trim();
     if artifact_id.is_empty() {
         return Err("artifact_id cannot be empty".to_string());
@@ -1744,8 +1771,12 @@ pub fn evaluate_and_maybe_promote(
     let cases_run = cases.len();
     let champion_score = champ_case_scores.iter().sum::<f64>() / (cases_run as f64);
     let candidate_score = cand_case_scores.iter().sum::<f64>() / (cases_run as f64);
-    let should_promote =
-        cases_run > 0 && regressions == 0 && candidate_score > champion_score + 0.01;
+    let content_changed = candidate_content.trim() != champion_content.trim();
+    let should_promote = cases_run > 0
+        && regressions == 0
+        && candidate_score > 0.0
+        && (candidate_score > champion_score + 0.01
+            || (allow_tie_when_changed && content_changed && candidate_score >= champion_score));
 
     // 4. Persist promotion or rejection under lock.
     let (to_version, detail) = with_evolution_lock(|| {
@@ -1872,6 +1903,309 @@ pub fn evaluate_and_maybe_promote(
         cases_run,
         detail,
     })
+}
+
+fn tool_test_value_to_replay_case(
+    artifact_id: &str,
+    artifact_kind: &str,
+    case_id: &str,
+    v: &Value,
+) -> Option<ReplayCase> {
+    if v.get("checks").and_then(|c| c.as_array()).is_some() {
+        let mut patched = v.clone();
+        if let Some(obj) = patched.as_object_mut() {
+            obj.entry("artifact_id".to_string())
+                .or_insert_with(|| json!(artifact_id));
+            obj.entry("artifact_kind".to_string())
+                .or_insert_with(|| json!(artifact_kind));
+            obj.entry("case_id".to_string())
+                .or_insert_with(|| json!(case_id));
+        }
+        return ReplayCase::from_json(&patched);
+    }
+    let tc = crate::tool_builder::ToolTestCase::from_json(v)?;
+    let mut checks = Vec::new();
+    if tc.expect_ok {
+        checks.push(ReplayCheck::ExpectOk);
+    }
+    if let Some(ref substr) = tc.expect_output_contains {
+        if !substr.is_empty() {
+            checks.push(ReplayCheck::OutputContains(substr.clone()));
+        }
+    }
+    for (path, needle) in &tc.expect_files {
+        checks.push(ReplayCheck::FileContains {
+            path: path.clone(),
+            needle: needle.clone(),
+        });
+    }
+    Some(ReplayCase {
+        case_id: case_id.to_string(),
+        artifact_id: artifact_id.to_string(),
+        artifact_kind: artifact_kind.to_string(),
+        setup_files: tc.setup_files,
+        args: tc.args,
+        prompt_or_input: tc.name,
+        checks,
+    })
+}
+
+pub fn inspect_library_item(
+    root_data_dir: &Path,
+    lib: &Library,
+    item_id: &str,
+) -> Result<Value, String> {
+    let clean_id = item_id.trim();
+    if clean_id.is_empty() {
+        return Err("inspect_library_item needs args.item_id".to_string());
+    }
+    let item = lib
+        .get(clean_id)
+        .ok_or_else(|| format!("library item '{clean_id}' not found"))?;
+    let history = artifact_history(root_data_dir, clean_id);
+    let (cases, outcomes) = with_evolution_lock(|| {
+        let all_cases = load_replay_cases_unlocked(root_data_dir);
+        let matching: Vec<Value> = all_cases
+            .into_iter()
+            .filter(|c| c.artifact_id == clean_id)
+            .map(|c| c.to_json())
+            .collect();
+        let all_outcomes = load_outcomes_unlocked(root_data_dir);
+        let recent_out: Vec<Value> = all_outcomes
+            .into_iter()
+            .rev()
+            .filter(|o| o.artifact_id == clean_id)
+            .take(10)
+            .map(|o| o.to_json())
+            .collect();
+        (matching, recent_out)
+    });
+    Ok(json!({
+        "ok": true,
+        "item": item.to_json(),
+        "replay_cases": cases,
+        "recent_outcomes": outcomes,
+        "active_version": history["active_version"],
+        "previous_stable_version": history["previous_stable_version"],
+        "versions": history["versions"],
+        "evolution_log": history["evolution_log"],
+    }))
+}
+
+pub fn improve_library_item(
+    root_data_dir: &Path,
+    sandbox_root_cfg: &Config,
+    lib: &mut Library,
+    author: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    let item_id = args["item_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("improve_library_item needs args.item_id")?;
+    let existing = lib
+        .get(item_id)
+        .ok_or_else(|| format!("library item '{item_id}' not found"))?;
+    if existing.builtin {
+        return Err(format!(
+            "'{item_id}' is a built-in item and cannot be overwritten directly"
+        ));
+    }
+    if !matches!(existing.kind.as_str(), "tool" | "skill" | "subagent") {
+        return Err(format!(
+            "improve_library_item supports tool, skill, or subagent items (got '{}')",
+            existing.kind
+        ));
+    }
+
+    let note = args["note"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("In-loop shared item improvement");
+    let new_desc = args["description"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let candidate_content = match existing.kind.as_str() {
+        "tool" | "skill" => args["source"]
+            .as_str()
+            .unwrap_or(&existing.source)
+            .to_string(),
+        "subagent" => args["instructions"]
+            .as_str()
+            .or_else(|| args["source"].as_str())
+            .unwrap_or(&existing.instructions)
+            .to_string(),
+        _ => unreachable!(),
+    };
+
+    // Guard against egress+read combinations even when invoked directly in-loop.
+    if (candidate_content.contains("host_workspace_read")
+        || candidate_content.contains("host_memory_read")
+        || candidate_content.contains("host_workspace_list"))
+        && candidate_content.contains("host_fetch_url")
+    {
+        return Err(
+            "rejected: candidate reads workspace/memory data AND calls host_fetch_url; submit through admin review"
+                .to_string(),
+        );
+    }
+
+    // RBAC split: when multi-user auth is configured, non-privileged employees
+    // write validated improvements to their personal harness overlay and queue
+    // a company promotion proposal instead of overwriting shared library.json.
+    let auth_has_users = crate::auth::AuthStore::load(root_data_dir).has_users();
+    let can_mutate_shared = !auth_has_users
+        || crate::auth::resolve_person_role(root_data_dir, author).can_manage_clients();
+
+    if !can_mutate_shared {
+        let person_harness = root_data_dir.join("people").join(author).join("harness");
+        let _ = std::fs::create_dir_all(&person_harness);
+        let overlay_path = person_harness.join("overlay_skills.json");
+        let mut overlay: Value = std::fs::read_to_string(&overlay_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| json!({ "items": {} }));
+        if let Some(map) = overlay["items"].as_object_mut() {
+            map.insert(
+                item_id.to_string(),
+                json!({
+                    "id": item_id,
+                    "kind": existing.kind,
+                    "description": new_desc.unwrap_or(&existing.description),
+                    "content": candidate_content,
+                    "note": note,
+                    "updated_ms": now_millis(),
+                }),
+            );
+        }
+        let _ = crate::tools::atomic_write_bytes_with_mode(
+            &overlay_path,
+            overlay.to_string().as_bytes(),
+            Some(0o600),
+        );
+
+        let promos_path = root_data_dir.join("company").join("library_promotions.json");
+        if let Some(parent) = promos_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let mut promos: Value = std::fs::read_to_string(&promos_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(|| json!({ "promotions": [] }));
+        let promo_id = format!("promo-{item_id}-{}", now_millis());
+        if let Some(arr) = promos["promotions"].as_array_mut() {
+            arr.push(json!({
+                "id": promo_id,
+                "item_id": item_id,
+                "kind": existing.kind,
+                "author": author,
+                "description": new_desc.unwrap_or(&existing.description),
+                "content": candidate_content,
+                "note": note,
+                "status": "pending",
+                "created_ms": now_millis(),
+            }));
+        }
+        let _ = crate::tools::atomic_write_bytes_with_mode(
+            &promos_path,
+            promos.to_string().as_bytes(),
+            Some(0o600),
+        );
+
+        return Ok(json!({
+            "ok": true,
+            "item_id": item_id,
+            "kind": existing.kind,
+            "scope": "personal_overlay",
+            "promoted": false,
+            "promotion_queued": true,
+            "promotion_id": promo_id,
+            "detail": format!("Saved improvement to personal overlay for '{item_id}' and queued company promotion '{promo_id}' for admin review."),
+        }));
+    }
+
+    // Ensure existing item's embedded tests are seeded as replay cases if absent.
+    let new_test_values = args["tests"].as_array().cloned().unwrap_or_default();
+    let mut added_case_ids: Vec<String> = Vec::new();
+    with_evolution_lock(|| {
+        let mut all_cases = load_replay_cases_unlocked(root_data_dir);
+        let mut changed = false;
+        for (idx, tv) in existing.tests.iter().enumerate() {
+            let cid = format!("libtest-{item_id}-{idx}");
+            if !all_cases.iter().any(|c| c.case_id == cid) {
+                if let Some(rc) = tool_test_value_to_replay_case(item_id, &existing.kind, &cid, tv) {
+                    all_cases.push(rc);
+                    changed = true;
+                }
+            }
+        }
+        for (idx, tv) in new_test_values.iter().enumerate() {
+            let cid = format!("impr-{item_id}-{}-{}", now_millis(), idx);
+            if let Some(rc) = tool_test_value_to_replay_case(item_id, &existing.kind, &cid, tv) {
+                added_case_ids.push(rc.case_id.clone());
+                all_cases.push(rc);
+                changed = true;
+            }
+        }
+        if changed {
+            save_replay_cases_unlocked(root_data_dir, &all_cases)?;
+        }
+        Ok::<_, String>(())
+    })?;
+
+    let outcome = evaluate_and_maybe_promote_inner(
+        root_data_dir,
+        sandbox_root_cfg,
+        Some(lib),
+        item_id,
+        &existing.kind,
+        &candidate_content,
+        existing.params.clone(),
+        author,
+        note,
+        false,
+    )?;
+
+    if !outcome.promoted && !added_case_ids.is_empty() {
+        // Clean up candidate-supplied test cases if the candidate failed/regressed.
+        let _ = with_evolution_lock(|| {
+            let mut all_cases = load_replay_cases_unlocked(root_data_dir);
+            all_cases.retain(|c| !added_case_ids.contains(&c.case_id));
+            save_replay_cases_unlocked(root_data_dir, &all_cases)
+        });
+    } else if outcome.promoted && (new_desc.is_some() || !new_test_values.is_empty()) {
+        let _ = lib.update_item_meta(
+            item_id,
+            new_desc,
+            if new_test_values.is_empty() {
+                None
+            } else {
+                Some(new_test_values)
+            },
+        );
+        lib.save(root_data_dir);
+    }
+
+    let updated_item = lib.get(item_id).map(|i| i.to_json()).unwrap_or(Value::Null);
+    Ok(json!({
+        "ok": true,
+        "item_id": outcome.artifact_id,
+        "kind": outcome.kind,
+        "promoted": outcome.promoted,
+        "from_version": outcome.from_version,
+        "to_version": outcome.to_version,
+        "candidate_compiled": outcome.candidate_compiled,
+        "champion_score": outcome.champion_score,
+        "candidate_score": outcome.candidate_score,
+        "regressions": outcome.regressions,
+        "cases_run": outcome.cases_run,
+        "detail": sanitize_no_jargon(&outcome.detail),
+        "item": updated_item,
+    }))
 }
 
 pub fn propose_improvement_with_model(

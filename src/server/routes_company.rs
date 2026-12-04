@@ -168,6 +168,19 @@ pub(super) fn try_route_company_work(
                         )
                         .unwrap_or(decision);
                         (updated, final_outcome)
+                    } else if decision["kind"].as_str() == Some("cli_adapter") {
+                        let final_outcome = crate::cli_anything::settle_cli_adapter_decision(
+                            &runtime.cfg,
+                            &decision,
+                            action == "approve",
+                        );
+                        let updated = records::set_decision_outcome(
+                            &runtime.cfg.data_dir,
+                            &id,
+                            &final_outcome,
+                        )
+                        .unwrap_or(decision);
+                        (updated, final_outcome)
                     } else {
                         (decision, outcome)
                     };
@@ -1302,6 +1315,112 @@ pub(super) fn try_route_company_work(
                 Err(e) if e.starts_with("quality bar not found") => respond_err(stream, 404, &e),
                 Err(e) => respond_err(stream, 400, &e),
             }
+        }
+        // Native Harness² Experience Memory (/api/company/lessons)
+        ("GET", "/api/company/lessons") => {
+            let query = query_param(&req.query, "query").unwrap_or_default();
+            let domain = query_param(&req.query, "domain");
+            let top = query_param(&req.query, "top")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(20);
+            let lessons: Vec<Value> = harness_memory::recall_lessons(
+                &root_cfg.data_dir,
+                &query,
+                domain.as_deref(),
+                top,
+            )
+            .into_iter()
+            .map(|l| l.to_json())
+            .collect();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "count": lessons.len(),
+                    "lessons": lessons,
+                }),
+            )
+        }
+        ("POST", "/api/company/lessons") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            match harness_memory::record_lesson(&root_cfg.data_dir, &person.id, &parsed) {
+                Ok(lesson) => respond_json(
+                    stream,
+                    201,
+                    &json!({
+                        "ok": true,
+                        "lesson": lesson.to_json(),
+                    }),
+                ),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        // Native Hindsight Memory Bank (/api/memory/hindsight*)
+        ("GET", "/api/memory/hindsight") => {
+            let query = query_param(&req.query, "query").unwrap_or_default();
+            let kind = query_param(&req.query, "kind");
+            let top = query_param(&req.query, "top")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(20);
+            let items: Vec<Value> = hindsight_memory::memory_recall(
+                &runtime.cfg.data_dir,
+                &query,
+                kind.as_deref(),
+                top,
+            )
+            .into_iter()
+            .map(|i| i.to_json())
+            .collect();
+            let counts = hindsight_memory::memory_counts(&runtime.cfg.data_dir);
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "items": items,
+                    "counts": counts,
+                }),
+            )
+        }
+        ("POST", "/api/memory/hindsight/retain") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            match hindsight_memory::memory_retain(&runtime.cfg.data_dir, &parsed) {
+                Ok(item) => respond_json(
+                    stream,
+                    201,
+                    &json!({ "ok": true, "item": item.to_json() }),
+                ),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("POST", "/api/memory/hindsight/reflect") => {
+            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                json!({})
+            } else {
+                match serde_json::from_slice(&req.body) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return Some(respond_err(stream, 400, "request body is not valid JSON"))
+                    }
+                }
+            };
+            let topic = parsed["topic"].as_str();
+            let query = parsed["query"].as_str();
+            match hindsight_memory::memory_reflect(&runtime.cfg.data_dir, topic, query) {
+                Ok(val) => respond_json(stream, 200, &val),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        // Max-2-Per-Area Default Method Pack (/api/library/methods)
+        ("GET", "/api/library/methods") => {
+            respond_json(stream, 200, &library::default_method_pack_json())
         }
         _ => return None,
     })

@@ -938,6 +938,9 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             let is_inbound_mcp = req.method == "POST" && req.path == "/api/mcp/inbound";
             let mcp_token_bypass =
                 is_inbound_mcp && mcp_inbound_bearer_valid(req.authorization.as_deref());
+            let is_ticket_ingest =
+                req.method == "POST" && req.path == "/api/management/tickets/ingest";
+            let ingest_hmac_bypass = is_ticket_ingest && management_ingest_hmac_valid(&req);
             match access {
                 auth::RouteAccess::Public => {}
                 auth::RouteAccess::PublicSetupOnly => {
@@ -950,7 +953,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
                         );
                     }
                 }
-                _ if mcp_token_bypass => {}
+                _ if mcp_token_bypass || ingest_hmac_bypass => {}
                 other => {
                     let Some(ref p) = principal else {
                         KEEP_ALIVE_CONN.set(false);
