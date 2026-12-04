@@ -107,6 +107,8 @@ pub struct AppState {
     pub backup_lock: Arc<Mutex<()>>,
     /// Perimeter honeytraps: decoys, breadcrumbs, honeytoken use, bans.
     pub tripwire: Arc<tripwire::Perimeter>,
+    /// Local frontier voice engine & runtime manager (`voice_sidecar.py`).
+    pub voice: Arc<voice_engine::VoiceManager>,
     /// Server startup instant for uptime reporting in diagnostics.
     pub started_at: std::time::Instant,
 }
@@ -451,6 +453,7 @@ pub(super) fn serve_inner(
     }));
     let scheduler_disabled = tripwire::scheduler_disabled_override(&cfg.data_dir)
         .unwrap_or_else(scheduler::is_scheduler_disabled_by_env);
+    let voice = voice_engine::VoiceManager::new(&cfg.data_dir);
     let state = Arc::new(AppState {
         cfg,
         model_cfg,
@@ -475,6 +478,7 @@ pub(super) fn serve_inner(
         running_routines: Arc::new(Mutex::new(std::collections::HashSet::new())),
         backup_lock: Arc::new(Mutex::new(())),
         tripwire: perimeter,
+        voice,
         started_at: std::time::Instant::now(),
     });
     // Recover any stale "running" pipeline runs left behind by a prior server exit.

@@ -992,6 +992,7 @@ fn http_routes_over_tcp_and_zero_rpg_ranks_in_session_manager() {
         running_routines: Arc::new(Mutex::new(std::collections::HashSet::new())),
         backup_lock: Arc::new(Mutex::new(())),
         tripwire: ergon_rs::tripwire::Perimeter::new(&env.cfg.data_dir),
+        voice: ergon_rs::voice_engine::VoiceManager::new(&env.cfg.data_dir),
         started_at: std::time::Instant::now(),
     };
 

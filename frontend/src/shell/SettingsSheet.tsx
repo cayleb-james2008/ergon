@@ -1,10 +1,12 @@
-import { Laptop, LogOut, Moon, Settings, Shield, SlidersHorizontal, Sun } from "lucide-react";
+import { useState } from "react";
+import { Laptop, LogOut, Mic, Moon, Settings, Shield, SlidersHorizontal, Sun } from "lucide-react";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { Button } from "@/components/ui/button";
 import { FocusSheet } from "@/chrome/FocusSheet";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill } from "@/parts";
 import { logoutSession, type AuthMePayload, type Status } from "@/lib/api";
+import { getVoiceStatus, uninstallVoiceModels, type VoiceStatusPayload } from "@/lib/voiceApi";
 import type { ThemeSetting, UiMode } from "@/state/useErgonState";
 import { cn } from "@/lib/utils";
 
@@ -29,6 +31,14 @@ export function SettingsSheet({
   onSignedOut: () => Promise<void>;
   collapsed?: boolean;
 }) {
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatusPayload | null>(null);
+
+  const loadVoiceStatus = () => {
+    void getVoiceStatus().then((res) => {
+      if (res.ok) setVoiceStatus(res.data);
+    });
+  };
+
   const themeOptions: Array<{ id: ThemeSetting; label: string; Icon: typeof Sun }> = [
     { id: "system", label: "System", Icon: Laptop },
     { id: "light", label: "Light", Icon: Sun },
@@ -43,6 +53,7 @@ export function SettingsSheet({
   return (
     <FocusSheet
       thing="settings"
+      onOpen={loadVoiceStatus}
       trigger={
         <span
           className={cn(
@@ -148,6 +159,30 @@ export function SettingsSheet({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Engine version</span>
                 <span className="font-mono text-xs text-ink-2">{status?.version || "0.50.0"}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-ink-2">
+                  <Mic className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  Local voice chat
+                </span>
+                <div className="flex items-center gap-2">
+                  <PhasePill
+                    phase={voiceStatus?.installed ? voiceStatus.profile : "Not installed"}
+                    tone={voiceStatus?.installed ? "active" : "inactive"}
+                  />
+                  {voiceStatus?.installed && (
+                    <ConfirmMorph
+                      label="Remove"
+                      prompt="Remove local voice models?"
+                      confirmLabel="Remove"
+                      size="xs"
+                      onConfirm={async () => {
+                        const r = await uninstallVoiceModels();
+                        if (r.ok) setVoiceStatus(r.data);
+                      }}
+                    />
+                  )}
+                </div>
               </div>
             </div>
           </div>

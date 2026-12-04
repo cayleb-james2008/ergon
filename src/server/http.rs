@@ -548,8 +548,10 @@ pub(super) fn read_request_from<S: SockStream>(
         MAX_UPLOAD_BODY_BYTES
     } else if matches!(method.as_str(), "PUT" | "PATCH") && path == "/api/files/content" {
         4 * 1_048_576
-    } else if method == "POST" && path == "/api/verify/evidence" {
+    } else if method == "POST" && (path == "/api/verify/evidence" || path == "/api/voice/stt") {
         16 * 1024 * 1024
+    } else if method == "POST" && path == "/api/voice/turn-check" {
+        4 * 1024 * 1024
     } else if method == "POST" && path == "/api/playbooks/import" {
         routines::MAX_PLAYBOOK_PACK_BYTES
     } else {

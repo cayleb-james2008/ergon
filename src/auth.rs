@@ -429,9 +429,18 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             RouteAccess::AuthenticatedSelf
         }
         ("GET" | "POST", p) if p.starts_with("/api/management/") => RouteAccess::RequireAdmin,
-        ("GET", "/api/voice/config") | ("POST", "/api/voice/turn") => {
-            RouteAccess::AuthenticatedSelf
-        }
+        ("GET", "/api/voice/config" | "/api/voice/status")
+        | (
+            "POST",
+            "/api/voice/turn"
+                | "/api/voice/install"
+                | "/api/voice/install/cancel"
+                | "/api/voice/uninstall"
+                | "/api/voice/settings"
+                | "/api/voice/turn-check"
+                | "/api/voice/stt"
+                | "/api/voice/tts",
+        ) => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/sessions/overview" | "/api/sessions/board")
         | ("POST", "/api/sessions/sub" | "/api/sessions/board") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/memory/hindsight")

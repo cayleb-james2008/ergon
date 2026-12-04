@@ -1235,18 +1235,108 @@ pub(super) fn try_route_runs_and_chat(
                 }
             }
         }
-        ("GET", "/api/voice/config") => respond_json(
-            stream,
-            200,
-            &json!({
-                "ok": true,
-                "enabled": true,
-                "person_id": person.id,
-                "person_name": person.name,
-                "default_voice": "calm",
-                "supports_browser_speech": true,
-            }),
-        ),
+        ("GET", "/api/voice/status") => {
+            let mut v = state.voice.status_json();
+            v["person_id"] = json!(person.id);
+            v["person_name"] = json!(person.name);
+            v["supports_browser_speech"] = json!(true);
+            respond_json(stream, 200, &v)
+        }
+        ("GET", "/api/voice/config") => {
+            let mut v = state.voice.status_json();
+            v["enabled"] = json!(true);
+            v["person_id"] = json!(person.id);
+            v["person_name"] = json!(person.name);
+            v["default_voice"] = json!("calm");
+            v["supports_browser_speech"] = json!(true);
+            respond_json(stream, 200, &v)
+        }
+        ("POST", "/api/voice/install") => {
+            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                Value::Null
+            } else {
+                serde_json::from_slice(&req.body).unwrap_or(Value::Null)
+            };
+            let profile = parsed["profile"].as_str();
+            let v = state.voice.start_install(profile);
+            respond_json(stream, 202, &v)
+        }
+        ("POST", "/api/voice/install/cancel") => {
+            let v = state.voice.cancel_install();
+            respond_json(stream, 200, &v)
+        }
+        ("POST", "/api/voice/uninstall") => match state.voice.uninstall() {
+            Ok(v) => respond_json(stream, 200, &v),
+            Err(e) => respond_err(stream, 500, &e),
+        },
+        ("POST", "/api/voice/settings") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            match state.voice.update_settings(&parsed) {
+                Ok(settings) => respond_json(stream, 200, &json!({ "ok": true, "settings": settings })),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", "/api/voice/turn-check") => {
+            if req.body.is_empty() || req.body.len() > 4 * 1024 * 1024 {
+                return Some(respond_err(stream, 400, "WAV audio body (up to 4 MB) is required"));
+            }
+            match state.voice.turn_check(&req.body) {
+                Ok(v) => respond_json(stream, 200, &v),
+                Err(e) => respond_json(stream, 503, &json!({ "ok": false, "error": e })),
+            }
+        }
+        ("POST", "/api/voice/stt") => {
+            if req.body.is_empty() || req.body.len() > 16 * 1024 * 1024 {
+                return Some(respond_err(stream, 400, "WAV audio body (up to 16 MB) is required"));
+            }
+            match state.voice.transcribe(&req.body) {
+                Ok(v) => respond_json(stream, 200, &v),
+                Err(e) => respond_json(stream, 503, &json!({ "ok": false, "error": e })),
+            }
+        }
+        ("POST", "/api/voice/tts") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let raw_text = parsed["text"].as_str().unwrap_or("");
+            let spoken = strip_markdown_for_speech(raw_text);
+            if spoken.trim().is_empty() {
+                return Some(respond_err(stream, 400, "text is required"));
+            }
+            let current = state.voice.status_json();
+            let voice = parsed["voice"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| current["settings"]["voice"].as_str().unwrap_or("af_heart"))
+                .to_string();
+            let speed = parsed["speed"]
+                .as_f64()
+                .unwrap_or_else(|| current["settings"]["speed"].as_f64().unwrap_or(1.0));
+            let tts_req = json!({
+                "text": spoken,
+                "voice": voice,
+                "speed": speed,
+                "engine": parsed["engine"],
+                "instruct": parsed["instruct"],
+            });
+            match state.voice.synthesize(&tts_req) {
+                Ok((wav, headers)) => {
+                    let mut extra = Vec::new();
+                    if let Some(eng) = headers.get("x-voice-engine") {
+                        extra.push(("X-Voice-Engine", eng.clone()));
+                    }
+                    if let Some(lat) = headers.get("x-voice-latency-ms") {
+                        extra.push(("X-Voice-Latency-Ms", lat.clone()));
+                    }
+                    respond_bytes(stream, 200, "audio/wav", &wav, &extra)
+                }
+                Err(e) => respond_json(stream, 503, &json!({ "ok": false, "error": e })),
+            }
+        }
         ("POST", "/api/voice/turn") => {
             let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
                 Value::Null
