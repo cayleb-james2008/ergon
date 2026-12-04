@@ -475,7 +475,7 @@ fn experience_memory_recall_prompt_injection_secret_rejection_and_http_routes() 
 }
 
 #[test]
-fn specialist_subagents_seeded_cleanly_without_rhl_or_rune_jargon() {
+fn specialist_subagents_seeded_cleanly_without_client_name_or_legacy_jargon() {
     let env = TestEnv::new("seeded-subagents");
     let lib = library::Library::load(&env.cfg.data_dir);
     let default_person = Person {
