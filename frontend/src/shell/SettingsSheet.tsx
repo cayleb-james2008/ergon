@@ -3,10 +3,11 @@ import { Copy, Laptop, LogOut, Mic, Moon, Settings, Shield, SlidersHorizontal, S
 import { toast } from "sonner";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { Button } from "@/components/ui/button";
-import { FocusSheet } from "@/chrome/FocusSheet";
+import { FocusSheet, openThing } from "@/chrome/FocusSheet";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill } from "@/parts";
 import { logoutSession, type AuthMePayload, type Status } from "@/lib/api";
+import type { AgentIdentity } from "@/lib/v050";
 import { getVoiceStatus, uninstallVoiceModels, type VoiceStatusPayload } from "@/lib/voiceApi";
 import type { ThemeSetting, UiMode } from "@/state/useErgonState";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,7 @@ export function SettingsSheet({
   setTheme,
   uiMode,
   setUiMode,
+  identity,
   auth,
   status,
   serverMode,
@@ -26,6 +28,7 @@ export function SettingsSheet({
   setTheme: (t: ThemeSetting) => void;
   uiMode: UiMode;
   setUiMode: (m: UiMode) => void;
+  identity?: AgentIdentity;
   auth: AuthMePayload | null;
   status: Status | null;
   serverMode: "employee" | "manager";
@@ -141,6 +144,21 @@ export function SettingsSheet({
               Account &amp; device
             </span>
             <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-sm">
+              {identity && (
+                <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2">
+                  <div className="min-w-0">
+                    <div className="font-medium text-ink">Companion: {identity.name}</div>
+                    <div className="truncate text-xs text-ink-3">{identity.tagline}</div>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    onClick={() => openThing("identity")}
+                  >
+                    Customize
+                  </Button>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Signed in</span>
                 <span className="font-medium text-ink">

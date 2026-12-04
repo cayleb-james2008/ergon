@@ -1,5 +1,5 @@
-import { Activity, FolderOpen, MessageSquare, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { VaulSideDrawer } from "@/chrome/FocusSheet";
+import { Activity, FolderOpen, MessageSquare, PanelLeftClose, PanelLeftOpen, Pencil } from "lucide-react";
+import { VaulSideDrawer, openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -10,7 +10,7 @@ import { SettingsSheet } from "@/shell/SettingsSheet";
 import { Dot } from "@/parts";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import type { AuthMePayload, Status, SupportTicket, WorkspaceFile } from "@/lib/api";
-import { scrubUserText, type SwarmSummary } from "@/lib/v050";
+import { scrubUserText, type AgentIdentity, type SwarmSummary } from "@/lib/v050";
 import type { AppFace, ThemeSetting, UiMode } from "@/state/useErgonState";
 import { cn } from "@/lib/utils";
 
@@ -21,6 +21,7 @@ type SidebarProps = {
   onMobileOpenChange: (open: boolean) => void;
   face: AppFace;
   busy: boolean;
+  identity: AgentIdentity;
   tasks: SwarmSummary[];
   files: WorkspaceFile[];
   tickets: SupportTicket[];
@@ -47,6 +48,7 @@ function SidebarInner({
   onToggleCollapse,
   face,
   busy,
+  identity,
   tasks,
   files,
   tickets,
@@ -95,15 +97,16 @@ function SidebarInner({
       </div>
 
       <nav aria-label="Primary workspace navigation" className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-        {/* 1. Pinned Ergon main thread */}
-        <div className="flex flex-col gap-1">
+        {/* 1. Pinned companion main thread */}
+        <div className="flex items-center gap-1">
           <Button
             variant={face === "chat" ? "secondary" : "ghost"}
             size="sm"
+            title={`${identity.name} — ${identity.tagline}`}
             aria-current={face === "chat" ? "page" : undefined}
             onClick={onSelectMainThread}
             className={cn(
-              "w-full justify-start gap-2.5",
+              "h-auto sm:h-auto min-w-0 flex-1 justify-start gap-2.5 py-2",
               collapsed && "justify-center px-0",
               face === "chat" && "bg-board text-ink"
             )}
@@ -111,11 +114,32 @@ function SidebarInner({
             <MessageSquare className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
             {!collapsed && (
               <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
-                <span className="truncate font-medium">Ergon</span>
+                <span className="flex min-w-0 flex-col text-left">
+                  <span className="truncate text-sm font-medium leading-tight">{identity.name}</span>
+                  <span className="truncate text-xs font-normal text-ink-2">{identity.tagline}</span>
+                </span>
                 <Dot className={busy ? "bg-blue" : "bg-dot-green"} />
               </span>
             )}
           </Button>
+          {!collapsed && (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Customize ${identity.name}`}
+                    onClick={() => openThing("identity")}
+                    className="shrink-0 text-ink-3 hover:text-ink"
+                  >
+                    <Pencil className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <TooltipContent>Name or customize {identity.name}</TooltipContent>
+            </Tooltip>
+          )}
         </div>
 
         {/* 2. Tasks (active & recent swarms) */}
@@ -215,6 +239,7 @@ function SidebarInner({
             setTheme={setTheme}
             uiMode={uiMode}
             setUiMode={setUiMode}
+            identity={identity}
             auth={auth}
             status={status}
             serverMode={serverMode}
@@ -244,6 +269,7 @@ export function Sidebar(props: SidebarProps) {
           isMobile
           face={props.face}
           busy={props.busy}
+          identity={props.identity}
           tasks={props.tasks}
           files={props.files}
           tickets={props.tickets}
@@ -282,6 +308,7 @@ export function Sidebar(props: SidebarProps) {
         onToggleCollapse={props.onToggleExpanded}
         face={props.face}
         busy={props.busy}
+        identity={props.identity}
         tasks={props.tasks}
         files={props.files}
         tickets={props.tickets}

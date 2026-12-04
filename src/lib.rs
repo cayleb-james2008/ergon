@@ -8,6 +8,7 @@
 //! sandboxed workspace folder, and uses Rune scripts (see `skills`) for
 //! the document-writing and memory-update skills.
 
+pub mod agent_identity;
 pub mod app_relay;
 pub mod audit_bundle;
 pub mod auth;
@@ -1353,6 +1354,17 @@ impl Store {
         }
     }
 
+    pub fn set_main_title(&mut self, title: &str) {
+        self.ensure_main_session();
+        let trimmed = title.trim();
+        if !trimmed.is_empty() {
+            if let Some(main) = self.threads.iter_mut().find(|t| t.id == "main") {
+                main.title = trimmed.to_string();
+            }
+            self.save();
+        }
+    }
+
     pub fn save(&self) {
         let Some(path) = &self.save_path else { return };
         let v = json!({
@@ -1874,6 +1886,9 @@ fn system_prompt_for_session(
     let engagement_block = active_engagement_prompt_block(&root_dir, &cfg.data_dir, &person_id)
         .map(|b| format!("\n\n         {b}"))
         .unwrap_or_default();
+    let companion = agent_identity::load_or_init(&cfg.data_dir, &person_id);
+    let companion_name = companion.name.clone();
+    let identity_block = agent_identity::prompt_block(&companion);
     let full_memory = cfg.read_memory();
     let prefs = recent_prefs(&full_memory);
     let memory = memory_for_prompt(&full_memory);
@@ -2042,7 +2057,7 @@ fn system_prompt_for_session(
     const MAX_SYSTEM_PROMPT_BYTES: usize = 24_576;
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         format!(
-            "You are Ergon, a personal AI agent for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what was accomplished>\"}}\n\n\
@@ -2107,8 +2122,9 @@ fn system_prompt_for_session(
          - read_board {{\"since\": 0, \"channel\": \"optional\", \"status\": false}} — read swarm board posts or member states.\n\
          - swarm_wait {{\"since\": 0, \"mentions_only\": true}} — park cleanly at zero token burn until an `@mention` or board message arrives.\n\
          - emit_ui_card {{\"card\": {{\"kind\": \"DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard\", ...}}}} — render a validated inline interactive card in chat (no HTML/script).\n\
-         - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.{suite_block}{ov}{method_pack_block}{session_block}\n\n\
-         PROACTIVE TEAMMATE & TACT CHARTER:\n\
+         - update_identity {{\"name\": \"optional\", \"tagline\": \"optional\", \"tone\": \"warm|crisp|playful|analytical\", \"personality\": \"optional\", \"traits\": [...], \"add_traits\": [...], \"greeting\": \"optional\", \"source\": \"user|agent\"}} — shape your own evolving name, tagline, tone, or personality traits, or persist a name/vibe your user gave you.\n\
+         - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
          - Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n\
@@ -2126,7 +2142,8 @@ fn system_prompt_for_session(
             lessons_block = lessons_block,
             hindsight_block = hindsight_block,
             method_pack_block = method_pack_block,
-            session_block = session_block
+            session_block = session_block,
+            identity_block = identity_block
         )
     };
     let mut mem_s = memory;
@@ -2305,6 +2322,9 @@ fn credit_writes(
         // workspace).
         "update_memory" => {
             ledger.written.push("memory.md".to_string());
+        }
+        "update_identity" => {
+            ledger.written.push("identity.json".to_string());
         }
         // The Rune skills name the file they produced in their
         // result text.
@@ -2632,6 +2652,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "file_support_ticket" => "Opening support ticket with diagnostics".to_string(),
         "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
+        "update_identity" => "Updating companion name and personality".to_string(),
         "memory_reflect" => "Consolidating workspace insights".to_string(),
         "emit_ui_card" => "Preparing interactive card".to_string(),
         "harness_steward" => "Updating personal workspace skills".to_string(),
@@ -2688,6 +2709,25 @@ fn publish_ui_card_upsert(
                 "thread_id": thread_id,
                 "message_id": message_id,
                 "card": card.to_json(),
+            }),
+        );
+    }
+}
+
+fn publish_identity_updated(
+    live: Option<LiveStreamCtx<'_>>,
+    thread_id: &str,
+    identity: &crate::agent_identity::AgentIdentity,
+) {
+    if let Some(lctx) = live {
+        lctx.events.publish(
+            "identity_updated",
+            lctx.person_id,
+            lctx.run_id,
+            thread_id,
+            json!({
+                "thread_id": thread_id,
+                "identity": identity.to_json(),
             }),
         );
     }
@@ -3365,6 +3405,7 @@ fn run_loop(
                     | "spawn_sub_session"
                     | "send_to_sub_session"
                     | "post_session_board"
+                    | "update_identity"
             )
         {
             // The subagent toolset restriction is enforced HERE, not
@@ -3526,6 +3567,10 @@ fn run_loop(
                     publish_ui_card_upsert(live, thread_id, "", &card);
                 }
             }
+        } else if ok && tool == "update_identity" {
+            let next_id = agent_identity::load_or_init(&cfg.data_dir, &ctx.person_id);
+            store.lock().unwrap().set_main_title(&next_id.name);
+            publish_identity_updated(live, thread_id, &next_id);
         } else if should_offer_setup_wizard(&tool, ok, &result_text) {
             let pid = args["plugin_id"].as_str().unwrap_or("");
             if let Some(card) = ui_cards::setup_wizard_card_for_plugin(

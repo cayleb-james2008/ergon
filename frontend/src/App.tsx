@@ -5,6 +5,7 @@ import { Sidebar } from "@/shell/Sidebar";
 import { TopBar } from "@/shell/TopBar";
 import { CommandMenu } from "@/shell/CommandMenu";
 import { AuthGate } from "@/shell/AuthGate";
+import { IdentitySheet } from "@/shell/IdentitySheet";
 import { InspectorSheet } from "@/shell/InspectorSheet";
 import { ChatSpine } from "@/views/ChatSpine";
 import { LiveAgentView } from "@/views/LiveAgentView";
@@ -29,12 +30,19 @@ export function App() {
   );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [identityOpen, setIdentityOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
 
   const showManage =
     ergon.serverMode === "manager" ||
     Boolean(ergon.auth?.user?.is_admin) ||
     (typeof window !== "undefined" && window.location.pathname.startsWith("/manage"));
+
+  useEffect(() => {
+    const onOpenIdentity = () => setIdentityOpen(true);
+    window.addEventListener("ergon:open-identity", onOpenIdentity);
+    return () => window.removeEventListener("ergon:open-identity", onOpenIdentity);
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -70,6 +78,13 @@ export function App() {
         : "light"
       : theme;
 
+  const agentName = ergon.identity.name?.trim() || "Companion";
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = ergon.face === "manage" ? "Ergon Management" : `${agentName} — Ergon`;
+  }, [agentName, ergon.face]);
+
   if (ergon.authLoading) {
     return (
       <div className="grid min-h-dvh place-items-center bg-canvas text-sm text-ink-2">
@@ -87,7 +102,7 @@ export function App() {
     : scrubUserText(
         ergon.activeSwarm?.swarm.title ||
           ergon.tasks.find((t) => t.status === "running")?.title ||
-          "Ergon ready"
+          `${agentName} ready`
       );
 
   const showSplit =
@@ -103,6 +118,7 @@ export function App() {
           onMobileOpenChange={setMobileSidebarOpen}
           face={ergon.face}
           busy={ergon.busy}
+          identity={ergon.identity}
           tasks={ergon.tasks}
           files={ergon.files}
           tickets={ergon.tickets}
@@ -116,9 +132,9 @@ export function App() {
           onSignedOut={ergon.reloadAuth}
           onSelectMainThread={() => {
             navigateFace("chat");
-            announce("Focused Ergon main conversation");
+            announce(`Focused ${agentName} conversation`);
             window.setTimeout(() => {
-              document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Ergon"]')?.focus();
+              document.querySelector<HTMLTextAreaElement>('textarea[data-composer-input="1"]')?.focus();
             }, 0);
           }}
           onSelectTask={(swarmId) => {
@@ -165,6 +181,7 @@ export function App() {
                 <div className="flex min-h-0 min-w-0 flex-col border-r border-hairline">
                   <ChatSpine
                     threadId={ergon.threadId}
+                    identity={ergon.identity}
                     messages={ergon.messages}
                     draft={ergon.draft}
                     setDraft={ergon.setDraft}
@@ -221,6 +238,7 @@ export function App() {
             ) : (
               <ChatSpine
                 threadId={ergon.threadId}
+                identity={ergon.identity}
                 messages={ergon.messages}
                 draft={ergon.draft}
                 setDraft={ergon.setDraft}
@@ -246,9 +264,20 @@ export function App() {
         </div>
       </div>
 
+      {identityOpen && (
+        <IdentitySheet
+          open={identityOpen}
+          onOpenChange={setIdentityOpen}
+          identity={ergon.identity}
+          onSave={ergon.saveIdentity}
+          onReroll={ergon.rerollIdentity}
+        />
+      )}
+
       <CommandMenu
         open={commandOpen}
         onOpenChange={setCommandOpen}
+        agentName={agentName}
         uiMode={uiMode}
         showManage={showManage}
         tasks={ergon.tasks}

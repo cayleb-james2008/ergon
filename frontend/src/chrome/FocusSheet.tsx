@@ -231,8 +231,12 @@ export function VaulBottomDrawer({
 
 export { Drawer };
 
-/** Opens a FocusSheet from outside (e.g. command palette) by its data-thing identifier. */
+/** Opens a FocusSheet or controlled companion sheet by its identifier. */
 export function openThing(id: string) {
+  if (id === "identity" && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("ergon:open-identity"));
+    return;
+  }
   const el = document.querySelector<HTMLElement>(`[data-thing="${CSS.escape(id)}"]`);
   el?.click();
 }

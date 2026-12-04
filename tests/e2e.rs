@@ -172,7 +172,7 @@ fn shell_has_sidebar_thread_and_composer() {
     assert!(body.contains("id=\"announcer\""), "live region missing");
     assert!(body.contains("Primary workspace navigation"), "sidebar navigation missing");
     assert!(body.contains("Chat") && body.contains("Live View"), "top-bar face tabs missing");
-    assert!(body.contains("Message Ergon"), "composer input must be labelled");
+    assert!(body.contains("data-composer-input"), "composer input must be labelled");
     assert!(body.contains("Send task"), "send task button missing");
     assert!(body.contains("Pending setup"), "unconfigured model indicator missing in Settings");
 }
@@ -637,7 +637,7 @@ fn shell_has_themes_settings_people_and_memory_view() {
     assert!(bundle_text.contains("Need help"), "help/support ticket trigger missing");
     assert!(bundle_text.contains("Active tasks appear here.") || bundle_text.contains("Tasks"), "tasks section missing");
     assert!(body.contains(":focus-visible"), "keyboard focus must be visible");
-    assert!(body.contains("Message Ergon"), "composer input must be labelled");
+    assert!(body.contains("data-composer-input"), "composer input must be labelled");
     assert!(body.contains("prefers-reduced-motion"), "reduced motion must be respected");
     // No decorative hue gradients in the design.
     assert!(!body.contains("bg-linear-to-"), "no hue gradient utilities (unslop gate)");
@@ -2383,7 +2383,7 @@ fn faces_and_phone_are_served() {
         "Manage",
         "Settings",
         "Need help",
-        "Message Ergon",
+        "data-composer-input",
         "Primary workspace navigation",
         "Workspace Inspector",
         "Harness Evolution",
@@ -2401,7 +2401,7 @@ fn faces_and_phone_are_served() {
         "Live View",
         "Settings",
         "Need help",
-        "Message Ergon",
+        "data-composer-input",
     ] {
         assert!(body.contains(marker), "phone face marker missing: {marker}");
     }

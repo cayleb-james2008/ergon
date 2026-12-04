@@ -397,10 +397,66 @@ export type PromotionItem = {
   created_ms: number;
 };
 
+export type AgentIdentity = {
+  name: string;
+  tagline: string;
+  personality: string;
+  traits: string[];
+  tone: string;
+  greeting: string;
+  named_by: "seed" | "agent" | "user" | string;
+  customized: boolean;
+  revision: number;
+  created_ms?: number;
+  updated_ms?: number;
+};
+
+export const DEFAULT_IDENTITY: AgentIdentity = {
+  name: "Wren",
+  tagline: "Sharp, calm systems partner",
+  personality:
+    "Steady and observant. Prefers clear next steps, clean tables, and quiet execution.",
+  traits: ["Structured", "Observant", "Concise"],
+  tone: "crisp",
+  greeting: "Ready when you are — drop in whatever is on your plate.",
+  named_by: "seed",
+  customized: false,
+  revision: 1,
+};
+
+export function normalizeIdentity(raw: unknown): AgentIdentity {
+  if (!raw || typeof raw !== "object") return DEFAULT_IDENTITY;
+  const r = raw as Record<string, unknown>;
+  const str = (k: string, fallback: string) =>
+    typeof r[k] === "string" && (r[k] as string).trim().length > 0
+      ? (r[k] as string).trim()
+      : fallback;
+  const traits = Array.isArray(r.traits)
+    ? r.traits
+        .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
+        .map((t) => t.trim())
+        .slice(0, 6)
+    : DEFAULT_IDENTITY.traits;
+  return {
+    name: str("name", DEFAULT_IDENTITY.name),
+    tagline: str("tagline", DEFAULT_IDENTITY.tagline),
+    personality: typeof r.personality === "string" ? r.personality.trim() : DEFAULT_IDENTITY.personality,
+    traits,
+    tone: str("tone", DEFAULT_IDENTITY.tone),
+    greeting: typeof r.greeting === "string" ? r.greeting.trim() : DEFAULT_IDENTITY.greeting,
+    named_by: str("named_by", "seed"),
+    customized: Boolean(r.customized),
+    revision: typeof r.revision === "number" && Number.isFinite(r.revision) ? r.revision : 1,
+    created_ms: typeof r.created_ms === "number" ? r.created_ms : undefined,
+    updated_ms: typeof r.updated_ms === "number" ? r.updated_ms : undefined,
+  };
+}
+
 export type BootstrapPayload = {
   ok?: boolean;
   mode: "employee" | "manager";
   person: Person | null;
+  identity?: AgentIdentity | null;
   main_thread: {
     id: string;
     title: string;
@@ -416,6 +472,27 @@ export type BootstrapPayload = {
 
 export async function fetchSessionBootstrap(): Promise<Res<BootstrapPayload>> {
   return call<BootstrapPayload>("/api/session/bootstrap");
+}
+
+export async function fetchAgentIdentity(): Promise<Res<{ ok?: boolean; identity: AgentIdentity }>> {
+  return call("/api/identity");
+}
+
+export async function updateAgentIdentity(patch: {
+  name?: string;
+  tagline?: string;
+  personality?: string;
+  traits?: string[];
+  tone?: string;
+  greeting?: string;
+}): Promise<Res<{ ok?: boolean; identity: AgentIdentity; notes?: string[] }>> {
+  return call("/api/identity", { method: "PUT", body: patch });
+}
+
+export async function rerollAgentIdentity(): Promise<
+  Res<{ ok?: boolean; identity: AgentIdentity }>
+> {
+  return call("/api/identity/reroll", { method: "POST", body: {} });
 }
 
 export async function postChatMessage(body: {

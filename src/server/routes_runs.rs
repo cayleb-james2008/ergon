@@ -1042,7 +1042,7 @@ pub(super) fn try_route_runs_and_chat(
             )
         }
         ("POST", "/api/sessions/board") => {
-            let parsed: Value = match serde_json::from_slice(&req.body) {
+            let parsed: Value = match serde_json::from_slice::<Value>(&req.body) {
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
@@ -1270,7 +1270,7 @@ pub(super) fn try_route_runs_and_chat(
             Err(e) => respond_err(stream, 500, &e),
         },
         ("POST", "/api/voice/settings") => {
-            let parsed: Value = match serde_json::from_slice(&req.body) {
+            let parsed: Value = match serde_json::from_slice::<Value>(&req.body) {
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
@@ -1298,7 +1298,7 @@ pub(super) fn try_route_runs_and_chat(
             }
         }
         ("POST", "/api/voice/tts") => {
-            let parsed: Value = match serde_json::from_slice(&req.body) {
+            let parsed: Value = match serde_json::from_slice::<Value>(&req.body) {
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
@@ -1447,10 +1447,24 @@ pub(super) fn try_route_runs_and_chat(
             let is_manager = std::env::var("ERGON_MODE").ok().as_deref() == Some("manager")
                 || desktop_control::is_caller_admin(&state.cfg.data_dir, &person.id);
             let mode = if is_manager { "manager" } else { "employee" };
+            let identity = crate::agent_identity::load_or_init(&runtime.cfg.data_dir, &person.id);
             let (main_thread, tasks) = {
                 let mut store = runtime.store.lock().unwrap();
                 store.reload();
                 store.ensure_main_session();
+                if let Some(cur_title) = store
+                    .threads
+                    .iter()
+                    .find(|t| t.id == "main")
+                    .map(|t| t.title.clone())
+                {
+                    if cur_title.trim().is_empty()
+                        || cur_title == "Main Teammate"
+                        || cur_title.eq_ignore_ascii_case("Ergon")
+                    {
+                        store.set_main_title(&identity.name);
+                    }
+                }
                 let main_thread = store
                     .thread_json("main")
                     .unwrap_or_else(|| json!({ "id": "main", "kind": "main", "messages": [] }));
@@ -1504,6 +1518,7 @@ pub(super) fn try_route_runs_and_chat(
                         "name": person.name,
                         "role": person.role,
                     },
+                    "identity": identity.to_json(),
                     "main_thread": main_thread,
                     "tasks": tasks,
                     "files": files,
@@ -1513,6 +1528,87 @@ pub(super) fn try_route_runs_and_chat(
                     "nodes": nodes,
                 }),
             )
+        }
+        ("GET", "/api/identity") => {
+            let identity = crate::agent_identity::load_or_init(&runtime.cfg.data_dir, &person.id);
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "identity": identity.to_json(),
+                }),
+            )
+        }
+        ("PUT" | "POST" | "PATCH", "/api/identity") => {
+            let parsed: Value = match serde_json::from_slice::<Value>(&req.body) {
+                Ok(v) if v.is_object() => v,
+                _ => return Some(respond_err(stream, 400, "request body must be a JSON object")),
+            };
+            match crate::agent_identity::apply_update(
+                &runtime.cfg.data_dir,
+                &person.id,
+                &parsed,
+                "user",
+            ) {
+                Ok((id, notes)) => {
+                    {
+                        let mut store = runtime.store.lock().unwrap();
+                        store.reload();
+                        store.set_main_title(&id.name);
+                    }
+                    state.events.publish(
+                        "identity_updated",
+                        &person.id,
+                        "",
+                        "main",
+                        json!({
+                            "thread_id": "main",
+                            "identity": id.to_json(),
+                        }),
+                    );
+                    respond_json(
+                        stream,
+                        200,
+                        &json!({
+                            "ok": true,
+                            "identity": id.to_json(),
+                            "notes": notes,
+                        }),
+                    )
+                }
+                Err(msg) => respond_err(stream, 400, &msg),
+            }
+        }
+        ("POST", "/api/identity/reroll") => {
+            match crate::agent_identity::reroll_seed(&runtime.cfg.data_dir, &person.id) {
+                Ok(id) => {
+                    {
+                        let mut store = runtime.store.lock().unwrap();
+                        store.reload();
+                        store.set_main_title(&id.name);
+                    }
+                    state.events.publish(
+                        "identity_updated",
+                        &person.id,
+                        "",
+                        "main",
+                        json!({
+                            "thread_id": "main",
+                            "identity": id.to_json(),
+                        }),
+                    );
+                    respond_json(
+                        stream,
+                        200,
+                        &json!({
+                            "ok": true,
+                            "identity": id.to_json(),
+                        }),
+                    )
+                }
+                Err(msg) => respond_err(stream, 500, &msg),
+            }
         }
         ("GET", "/api/harness/status") => {
             respond_json(
@@ -1817,7 +1913,7 @@ pub(super) fn try_route_runs_and_chat(
             let Some(app) = app else {
                 return Some(respond_err(stream, 404, "app not found"));
             };
-            let parsed: Value = match serde_json::from_slice(&req.body) {
+            let parsed: Value = match serde_json::from_slice::<Value>(&req.body) {
                 Ok(v) => v,
                 Err(_) => {
                     return Some(respond_err(stream, 400, "request body is not valid JSON"))
@@ -1845,7 +1941,7 @@ pub(super) fn try_route_runs_and_chat(
             let Some(app) = app else {
                 return Some(respond_err(stream, 404, "app not found"));
             };
-            let parsed: Value = match serde_json::from_slice(&req.body) {
+            let parsed: Value = match serde_json::from_slice::<Value>(&req.body) {
                 Ok(v) => v,
                 Err(_) => {
                     return Some(respond_err(stream, 400, "request body is not valid JSON"))

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
-import { Paperclip, Send, Square, X } from "lucide-react";
+import { Paperclip, Pencil, Send, Square, X } from "lucide-react";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +18,7 @@ import { VoiceDrawer } from "@/shell/VoiceDrawer";
 import { announce } from "@/lib/announce";
 import {
   scrubUserText,
+  type AgentIdentity,
   type ChatMessageEntry,
   type ThoughtStep,
   type UiCardActionPayload,
@@ -44,6 +45,7 @@ const STARTER_PROMPTS = [
 
 export function ChatSpine({
   threadId,
+  identity,
   messages,
   draft,
   setDraft,
@@ -60,6 +62,7 @@ export function ChatSpine({
   onVoiceTranscript,
 }: {
   threadId: string;
+  identity: AgentIdentity;
   messages: ChatMessageEntry[];
   draft: string;
   setDraft: (val: string) => void;
@@ -75,6 +78,7 @@ export function ChatSpine({
   onOpenLiveView: (swarmId: string) => void;
   onVoiceTranscript: () => void;
 }) {
+  const agentName = identity.name?.trim() || "Companion";
   const scrollRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -105,6 +109,9 @@ export function ChatSpine({
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
+      if (e.nativeEvent.isComposing || e.keyCode === 229) {
+        return;
+      }
       if (!busy && draft.trim()) {
         void onSend();
       }
@@ -141,14 +148,35 @@ export function ChatSpine({
           {messages.length === 0 && !busy ? (
             <div className="flex w-full min-w-0 flex-col items-start gap-4 pt-8 pb-6 sm:pt-12">
               <div className="flex items-center gap-2.5 text-ink">
-                <ErgonMark className="size-6" />
+                <ErgonMark className="size-6 shrink-0" />
                 <h1 className="text-title font-medium text-ink">
-                  What would you like Ergon to finish?
+                  What would you like {agentName} to finish?
                 </h1>
               </div>
               <p className="max-w-lg text-sm text-ink-2">
-                Ask for research, documents, spreadsheets, or multi-step tasks. Approvals, app sign-ins, and live progress appear directly in this thread.
+                {identity.greeting ||
+                  "Ask for research, documents, spreadsheets, or multi-step tasks. Approvals, app sign-ins, and live progress appear directly in this thread."}
               </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {identity.tagline && (
+                  <Pill className="h-6 px-2.5 text-xs text-ink-2">{identity.tagline}</Pill>
+                )}
+                {identity.traits.slice(0, 3).map((t) => (
+                  <Pill key={t} className="h-6 px-2 text-xs text-ink-2">
+                    {t}
+                  </Pill>
+                ))}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() => openThing("identity")}
+                  className="h-6 gap-1 px-2 text-xs text-ink-2 hover:text-ink"
+                >
+                  <Pencil className="size-3" strokeWidth={1.5} aria-hidden="true" />
+                  Name or customize
+                </Button>
+              </div>
               <div className="grid w-full min-w-0 gap-2 sm:grid-cols-3">
                 {STARTER_PROMPTS.map((item) => (
                   <Button
@@ -277,8 +305,9 @@ export function ChatSpine({
           <InputGroup className="box-border w-full min-w-0 max-w-full rounded-panel border border-hairline bg-surface p-1.5 shadow-card">
             <InputGroupTextarea
               ref={textareaRef}
-              aria-label="Message Ergon"
-              placeholder="Ask Ergon to research, draft, analyze, or coordinate a task…"
+              data-composer-input="1"
+              aria-label={`Message ${agentName}`}
+              placeholder={`Ask ${agentName} to research, draft, analyze, or coordinate a task…`}
               rows={2}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -309,6 +338,7 @@ export function ChatSpine({
 
                 <VoiceDrawer
                   threadId={threadId}
+                  agentName={agentName}
                   onTranscriptSent={() => onVoiceTranscript()}
                 />
               </div>

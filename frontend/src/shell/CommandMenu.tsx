@@ -1,4 +1,4 @@
-import { Activity, FileText, LifeBuoy, MessageSquare, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Activity, FileText, LifeBuoy, MessageSquare, Pencil, Settings, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import {
   CommandDialog,
   CommandEmpty,
@@ -15,6 +15,7 @@ import type { AppFace, UiMode } from "@/state/useErgonState";
 export function CommandMenu({
   open,
   onOpenChange,
+  agentName = "Companion",
   uiMode,
   showManage,
   tasks,
@@ -25,6 +26,7 @@ export function CommandMenu({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  agentName?: string;
   uiMode: UiMode;
   showManage: boolean;
   tasks: SwarmSummary[];
@@ -50,7 +52,11 @@ export function CommandMenu({
         <CommandGroup heading="Workspace">
           <CommandItem onSelect={() => run(() => onNavigate("chat"))}>
             <MessageSquare className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <span>Open Chat</span>
+            <span>Open {agentName} chat</span>
+          </CommandItem>
+          <CommandItem onSelect={() => run(() => openThing("identity"))}>
+            <Pencil className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+            <span>Name or customize {agentName}</span>
           </CommandItem>
           <CommandItem onSelect={() => run(() => onNavigate("live"))}>
             <Activity className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />

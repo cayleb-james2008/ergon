@@ -52,11 +52,14 @@ const DEFAULT_VOICES = [
 
 export function VoiceDrawer({
   threadId,
+  agentName = "Ergon",
   onTranscriptSent,
 }: {
   threadId: string;
+  agentName?: string;
   onTranscriptSent?: (userText: string, agentReply: string) => void;
 }) {
+  const displayName = agentName.trim() || "Ergon";
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<VoiceStatusPayload | null>(null);
   const [selectedProfile, setSelectedProfile] = useState<VoiceProfileId>("standard");
@@ -392,22 +395,23 @@ export function VoiceDrawer({
             <Button
               variant="outline"
               size="sm"
-              aria-label="Call Ergon"
+              data-voice-call-trigger="1"
+              aria-label={`Call ${displayName}`}
               onClick={() => setOpen(true)}
             >
               <Phone className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span className="hidden sm:inline">Call Ergon</span>
+              <span className="hidden sm:inline">Call {displayName}</span>
             </Button>
           }
         />
-        <TooltipContent>Call Ergon with local voice</TooltipContent>
+        <TooltipContent>Call {displayName} with local voice</TooltipContent>
       </Tooltip>
 
       <VaulBottomDrawer open={open} onOpenChange={setOpen}>
         <div className="flex min-w-0 items-start justify-between gap-3">
           <div className="min-w-0">
             <Drawer.Title className="text-title font-medium text-ink">
-              Call Ergon
+              Call {displayName}
             </Drawer.Title>
             <Drawer.Description className="mt-0.5 text-sm text-ink-2">
               {isInstalledReady && !useBrowserFallback

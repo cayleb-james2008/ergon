@@ -939,11 +939,17 @@ impl SwarmHandle {
                     })
                     .to_string();
 
+                let initial_state =
+                    if st.worker_executor.is_some() || has_live_model(&self.base_cfg) {
+                        "working"
+                    } else {
+                        "waiting"
+                    };
                 let member = SwarmMember {
                     role,
                     added_by: caller.to_string(),
                     model: resolved_model.clone(),
-                    state: "waiting".to_string(),
+                    state: initial_state.to_string(),
                     wake_mode: "mentions".to_string(),
                     // Cursor is set past the startup brief so it does not double-trigger from the board.
                     wait_since: next_seq,

@@ -37,9 +37,14 @@ import {
   postUiCardAction,
   reconcileHarness,
   rejectPromotion,
+  rerollAgentIdentity,
   runManagementNodeAction,
   scrubUserText,
   switchSwarmWorkerModel,
+  updateAgentIdentity,
+  DEFAULT_IDENTITY,
+  normalizeIdentity,
+  type AgentIdentity,
   type AgentToolActivity,
   type ChatMessageEntry,
   type HarnessStatusPayload,
@@ -176,6 +181,7 @@ export function useErgonState() {
   const [authLoading, setAuthLoading] = useState(true);
   const [status, setStatus] = useState<Status | null>(null);
   const [serverMode, setServerMode] = useState<"employee" | "manager">("employee");
+  const [identity, setIdentity] = useState<AgentIdentity>(DEFAULT_IDENTITY);
   const [face, setFace] = useState<AppFace>(() => initialFaceFromLocation());
   const [splitPane, setSplitPane] = useState(false);
 
@@ -267,6 +273,9 @@ export function useErgonState() {
     if (bootRes.ok) {
       const b = bootRes.data;
       setServerMode(b.mode === "manager" ? "manager" : "employee");
+      if (b.identity) {
+        setIdentity(normalizeIdentity(b.identity));
+      }
       if (window.location.pathname.startsWith("/manage") || b.mode === "manager") {
         setFace((cur) => (cur === "chat" && b.mode === "manager" ? "manage" : cur));
       }
@@ -536,6 +545,14 @@ export function useErgonState() {
       void loadHarness();
     };
 
+    const handleIdentityUpdated = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d || !d.identity) return;
+      const next = normalizeIdentity(d.identity);
+      setIdentity(next);
+      announce(`Companion updated to ${next.name}`);
+    };
+
     const handleRunFinished = (ev: MessageEvent) => {
       const d = parseData(ev);
       setBusy(false);
@@ -577,6 +594,7 @@ export function useErgonState() {
       es.addEventListener("ticket_updated", handleTicketUpdated);
       es.addEventListener("node_status", handleNodeStatus);
       es.addEventListener("harness_updated", handleHarnessUpdated);
+      es.addEventListener("identity_updated", handleIdentityUpdated);
       es.addEventListener("run_finished", handleRunFinished);
     };
 
@@ -928,12 +946,51 @@ export function useErgonState() {
     [loadManagementData]
   );
 
+  const saveIdentity = useCallback(
+    async (patch: {
+      name?: string;
+      tagline?: string;
+      personality?: string;
+      traits?: string[];
+      tone?: string;
+      greeting?: string;
+    }): Promise<AgentIdentity | null> => {
+      const r = await updateAgentIdentity(patch);
+      if (r.ok) {
+        const next = normalizeIdentity(r.data.identity);
+        setIdentity(next);
+        toast.success(`Saved ${next.name}.`);
+        announce(`Saved companion ${next.name}`);
+        return next;
+      }
+      toast.error(r.error || "Could not update companion settings.");
+      return null;
+    },
+    []
+  );
+
+  const rerollIdentity = useCallback(async (): Promise<AgentIdentity | null> => {
+    const r = await rerollAgentIdentity();
+    if (r.ok) {
+      const next = normalizeIdentity(r.data.identity);
+      setIdentity(next);
+      toast.success(`Switched starter companion to ${next.name}.`);
+      announce(`Switched starter companion to ${next.name}`);
+      return next;
+    }
+    toast.error(r.error || "Could not switch starter personality.");
+    return null;
+  }, []);
+
   return {
     auth,
     authLoading,
     reloadAuth: loadBootstrap,
     status,
     serverMode,
+    identity,
+    saveIdentity,
+    rerollIdentity,
     face,
     setFace,
     splitPane,

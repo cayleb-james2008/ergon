@@ -333,6 +333,8 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
 
         // Admin-only system settings, updates, security, connectors, MCP & people creation
         ("GET" | "PUT" | "POST" | "DELETE", "/api/config/personal") => RouteAccess::AuthenticatedSelf,
+        ("GET" | "PUT" | "POST" | "PATCH", "/api/identity")
+        | ("POST", "/api/identity/reroll") => RouteAccess::AuthenticatedSelf,
         ("GET" | "PUT" | "POST", "/api/config") => RouteAccess::RequireAdmin,
         ("POST", "/api/update/check" | "/api/update/apply" | "/api/update/restart") => {
             RouteAccess::RequireAdmin

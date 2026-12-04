@@ -2050,6 +2050,16 @@ pub fn execute_tool_full(
             let out = crate::harness_steward::execute_steward_tool(cfg, ctx, args)?;
             Ok(out.to_string())
         }
+        "update_identity" => {
+            let (id, notes) =
+                crate::agent_identity::apply_update(&cfg.data_dir, &ctx.person_id, args, "agent")?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "identity": id.to_json(),
+                "notes": notes,
+            })
+            .to_string())
+        }
         "discover_software" => {
             let v = crate::cli_anything::discover_software(args)?;
             Ok(v.to_string())
