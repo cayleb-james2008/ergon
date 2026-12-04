@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 struct ServerTunnelIo<'a>(&'a mut ConnStream);
 
@@ -74,7 +75,10 @@ pub fn try_route_manage(
     Some(match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/tunnel/ws") => {
             KEEP_ALIVE_CONN.set(false);
-            let node_id = query_param(&req.query, "node_id")
+            let node_id = req
+                .node_id
+                .clone()
+                .or_else(|| query_param(&req.query, "node_id"))
                 .or_else(|| req.api_token.clone())
                 .unwrap_or_default();
             let ts_str = req
@@ -92,10 +96,16 @@ pub fn try_route_manage(
                 .clone()
                 .or_else(|| query_param(&req.query, "sig"))
                 .unwrap_or_default();
-            let ws_key = query_param(&req.query, "ws_key")
+            let ws_key = req
+                .sec_websocket_key
+                .clone()
+                .or_else(|| query_param(&req.query, "ws_key"))
                 .or_else(|| req.hook_delivery.clone())
                 .unwrap_or_else(|| "dGhlIHNhbXBsZSBub25jZQ==".to_string());
-            let e2ee_pub = query_param(&req.query, "e2ee_pub");
+            let e2ee_pub = req
+                .e2ee_pub
+                .clone()
+                .or_else(|| query_param(&req.query, "e2ee_pub"));
 
             match crate::remote_tunnel::verify_node_ws_auth(
                 &root_cfg.data_dir,

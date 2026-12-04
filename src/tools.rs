@@ -1944,6 +1944,10 @@ pub fn execute_tool_full(
             )?;
             Ok(out.to_string())
         }
+        "swarm" | "post_message" | "read_board" | "swarm_wait" => {
+            crate::swarm::execute_swarm_tool(cfg, ctx, name, args)
+                .unwrap_or_else(|| Err(format!("unknown swarm tool '{name}'")))
+        }
         "spawn_sub_session" => {
             let v = crate::session_manager::spawn_sub_session(cfg, args)?;
             Ok(v.to_string())

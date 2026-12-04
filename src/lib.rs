@@ -2101,6 +2101,10 @@ fn system_prompt_for_session(
          - memory_retain {{\"kind\": \"world|experience|opinion|mental_model\", \"content\": \"...\", \"entities\": [...], \"confidence\": 0.9}} — persist a structured Hindsight memory fact, experience, or opinion.\n\
          - memory_recall {{\"query\": \"...\", \"kind\": \"optional\", \"top\": 5}} — recall structured Hindsight memories using 4-way RRF ranking.\n\
          - memory_reflect {{\"topic\": \"...\", \"query\": \"optional\"}} — consolidate retained facts, experiences, and opinions into a durable mental model.\n\
+         - swarm {{\"action\": \"title|status|models|add|model|kill|channel\", \"name\": \"...\", \"brief\": \"...\", \"workspace\": \"inherit|share|branch\", \"fork\": \"optional\", \"channels\": [...]}} — spin up and coordinate dynamic specialist agent swarms on a shared board.\n\
+         - post_message {{\"channel\": \"optional\", \"text\": \"@worker ...\"}} — post a wakeup message or handoff onto the active swarm board.\n\
+         - read_board {{\"since\": 0, \"channel\": \"optional\", \"status\": false}} — read swarm board posts or member states.\n\
+         - swarm_wait {{\"since\": 0, \"mentions_only\": true}} — park cleanly at zero token burn until an `@mention` or board message arrives.\n\
          - emit_ui_card {{\"card\": {{\"kind\": \"DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard\", ...}}}} — render a validated inline interactive card in chat (no HTML/script).\n\
          - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.{suite_block}{ov}{method_pack_block}{session_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\
@@ -5132,11 +5136,15 @@ mod v010_hardening_tests {
             forwarded_host: None,
             accept_encoding: None,
             if_none_match: None,
+            if_match: None,
             last_event_id: None,
             hook_signature: None,
             hook_token: None,
             hook_timestamp: None,
             hook_delivery: None,
+            sec_websocket_key: None,
+            node_id: None,
+            e2ee_pub: None,
             keep_alive: false,
         };
         assert!(refusal(&req, false, &[]).is_none());

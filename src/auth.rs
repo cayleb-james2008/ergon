@@ -292,8 +292,10 @@ pub enum RouteAccess {
 pub fn route_access(method: &str, path: &str) -> RouteAccess {
     match (method, path) {
         // Static UI shell (renders login/setup screen when unauthenticated; zero user data)
-        ("GET" | "HEAD", "/" | "/phone") => RouteAccess::Public,
+        ("GET" | "HEAD", "/" | "/phone" | "/manage") => RouteAccess::Public,
         ("GET" | "HEAD", p) if p.starts_with("/chunks/") => RouteAccess::Public,
+        // Cryptographically signed node-to-hub WebSocket tunnel (Ed25519 + timestamp + nonce verified in handler)
+        ("GET", "/api/tunnel/ws") => RouteAccess::Public,
 
         // Health & unauthenticated auth endpoints
         ("GET" | "HEAD", "/api/health") => RouteAccess::Public,

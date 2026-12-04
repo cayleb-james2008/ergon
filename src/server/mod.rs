@@ -349,6 +349,7 @@ mod handoff;
 mod http;
 mod routes_company;
 mod routes_files;
+mod routes_manage;
 mod routes_runs;
 mod routes_system;
 mod routes_workflows;
@@ -359,6 +360,7 @@ pub(in crate::server) use http::*;
 pub(in crate::server) use routes_runs::{execute_resumed_run, pipeline_exec_env};
 use routes_company::try_route_company_work;
 use routes_files::try_route_files_and_audit;
+use routes_manage::try_route_manage;
 use routes_runs::try_route_runs_and_chat;
 use routes_system::try_route_system;
 use routes_workflows::try_route_knowledge_and_routines;
@@ -852,6 +854,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             raw_auth_token.and_then(|t| state.auth.validate_session_token(t))
         };
 
+        let is_tunnel_ws = req.method == "GET" && req.path == "/api/tunnel/ws";
         let mut break_glass_verified = false;
         let principal: Option<auth::AuthPrincipal> = if !auth_enforced {
             // Classic single-user loopback dev/test mode (0 accounts, no TLS,
@@ -859,7 +862,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             // Hosting-layer gate: when a gate token is configured, every request
             // must present a valid gate or admin credential (`X-Ergon-Gate`,
             // `Authorization: Bearer`, or `X-Ergon-Token`).
-            if state.gate_token.is_some() {
+            if state.gate_token.is_some() && !is_tunnel_ws {
                 if !gate_authenticated(state, &req) {
                     state.tripwire.note_refusal("gate", &view, client);
                     KEEP_ALIVE_CONN.set(false);
@@ -919,9 +922,9 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         };
 
         let host_gate_exempt = if !auth_enforced {
-            state.gate_token.is_some() || api_key_verified
+            state.gate_token.is_some() || api_key_verified || is_tunnel_ws
         } else {
-            break_glass_verified || api_key_verified
+            break_glass_verified || api_key_verified || is_tunnel_ws
         };
         if let Some((status, message)) = refusal(&req, host_gate_exempt, &state.allowed_hosts) {
             // RE1: a page on another site (CSRF) or a rebound DNS name tried
@@ -1007,7 +1010,17 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         };
         let runtime = runtime_for(state, &person);
         let stream = reader.get_mut();
-        let res = if let Some(res) = try_route_system(
+        let res = if let Some(res) = try_route_manage(
+            stream,
+            state,
+            &req,
+            &person,
+            &runtime,
+            principal.as_ref(),
+            auth_enforced,
+        ) {
+            res
+        } else if let Some(res) = try_route_system(
             stream,
             state,
             &req,
@@ -1038,6 +1051,18 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             &runtime,
             principal.as_ref(),
             auth_enforced,
+        ) {
+            res
+        } else if let Some(res) = crate::swarm::try_route_swarm(
+            stream,
+            state,
+            &req.method,
+            &req.path,
+            &req.query,
+            &req.body,
+            req.if_match.as_deref(),
+            &person,
+            &runtime,
         ) {
             res
         } else {

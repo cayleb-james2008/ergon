@@ -176,13 +176,16 @@ pub(crate) struct Request {
     /// Content negotiation & conditional GET headers.
     pub(crate) accept_encoding: Option<String>,
     pub(crate) if_none_match: Option<String>,
-    /// SSE resume header (`Last-Event-ID`).
+    pub(crate) if_match: Option<String>,
     pub(crate) last_event_id: Option<String>,
-    /// Webhook authentication headers for `POST /api/hooks/:hook_id`.
+    /// Webhook & tunnel authentication headers.
     pub(crate) hook_signature: Option<String>,
     pub(crate) hook_token: Option<String>,
     pub(crate) hook_timestamp: Option<String>,
     pub(crate) hook_delivery: Option<String>,
+    pub(crate) sec_websocket_key: Option<String>,
+    pub(crate) node_id: Option<String>,
+    pub(crate) e2ee_pub: Option<String>,
     pub(crate) keep_alive: bool,
 }
 
@@ -392,11 +395,15 @@ pub(super) fn read_request_from<S: SockStream>(
     let mut forwarded_host: Option<String> = None;
     let mut accept_encoding: Option<String> = None;
     let mut if_none_match: Option<String> = None;
+    let mut if_match: Option<String> = None;
     let mut last_event_id: Option<String> = None;
     let mut hook_signature: Option<String> = None;
     let mut hook_token: Option<String> = None;
     let mut hook_timestamp: Option<String> = None;
     let mut hook_delivery: Option<String> = None;
+    let mut sec_websocket_key: Option<String> = None;
+    let mut node_id: Option<String> = None;
+    let mut e2ee_pub: Option<String> = None;
     let mut head_bytes = n_req;
     loop {
         arm(reader.get_ref())?;
@@ -449,6 +456,14 @@ pub(super) fn read_request_from<S: SockStream>(
             accept_encoding = Some(val.to_string());
         } else if name.eq_ignore_ascii_case("if-none-match") {
             if_none_match = Some(val.to_string());
+        } else if name.eq_ignore_ascii_case("if-match") && !val.is_empty() {
+            if_match = Some(val.to_string());
+        } else if name.eq_ignore_ascii_case("sec-websocket-key") && !val.is_empty() {
+            sec_websocket_key = Some(val.to_string());
+        } else if name.eq_ignore_ascii_case("x-ergon-node-id") && !val.is_empty() {
+            node_id = Some(val.to_string());
+        } else if name.eq_ignore_ascii_case("x-ergon-e2ee-pub") && !val.is_empty() {
+            e2ee_pub = Some(val.to_string());
         } else if name.eq_ignore_ascii_case("last-event-id") && !val.is_empty() {
             last_event_id = Some(val.to_string());
         } else if name.eq_ignore_ascii_case("authorization") {
@@ -504,6 +519,8 @@ pub(super) fn read_request_from<S: SockStream>(
         } else if name.eq_ignore_ascii_case("x-ergon-timestamp") && !val.is_empty() {
             hook_timestamp = Some(val.to_string());
         } else if name.eq_ignore_ascii_case("x-ergon-delivery") && !val.is_empty() {
+            hook_delivery = Some(val.to_string());
+        } else if name.eq_ignore_ascii_case("x-ergon-nonce") && !val.is_empty() && hook_delivery.is_none() {
             hook_delivery = Some(val.to_string());
         }
     }
@@ -599,11 +616,15 @@ pub(super) fn read_request_from<S: SockStream>(
         forwarded_host,
         accept_encoding,
         if_none_match,
+        if_match,
         last_event_id,
         hook_signature,
         hook_token,
         hook_timestamp,
         hook_delivery,
+        sec_websocket_key,
+        node_id,
+        e2ee_pub,
         keep_alive: if proto == "HTTP/1.0" {
             conn_keep_alive
         } else {

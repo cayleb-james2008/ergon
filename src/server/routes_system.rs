@@ -89,10 +89,16 @@ pub(super) fn try_route_system(
         }
         ("GET" | "HEAD", path) if path.starts_with("/chunks/") => serve_chunk(stream, req, path),
         ("GET" | "HEAD", "/api/health") => {
+            let mode = if std::env::var("ERGON_MODE").ok().as_deref() == Some("manager") {
+                "manager"
+            } else {
+                "employee"
+            };
             let body = json!({
                 "ok": true,
                 "name": "ergon",
                 "version": env!("CARGO_PKG_VERSION"),
+                "mode": mode,
                 "auth_required": auth_enforced,
                 "needs_setup": !state.auth.has_users(),
                 "oidc_enabled": state.auth.oidc_enabled(),
