@@ -50,7 +50,7 @@ export function WorkingThoughtStrip({
       onToggle={() => setExpanded((v) => !v)}
       expandDirection="vertical"
       expandBehavior="push"
-      className="rounded-lg border border-hairline bg-board"
+      className="w-full min-w-0 max-w-full rounded-lg border border-hairline bg-board"
     >
       <ExpandableTrigger className="flex h-[34px] w-full items-center justify-between gap-2.5 px-3 text-left transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-track/60">
         <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -69,9 +69,9 @@ export function WorkingThoughtStrip({
             )}
           </span>
         </span>
-        <span className="flex shrink-0 items-center gap-2 font-mono text-xs text-ink-3 tabular-nums">
+        <span className="flex shrink-0 items-center gap-2 text-xs text-ink-3 tabular-nums">
           <span className="inline-flex items-center">
-            <SlidingNumber value={elapsedSecs} />
+            <span className="font-mono"><SlidingNumber value={elapsedSecs} /></span>
             <span>s</span>
           </span>
           {expanded ? (
@@ -99,7 +99,7 @@ export function WorkingThoughtStrip({
                     {scrubUserText(t.text)}
                   </span>
                 </span>
-                <span className="shrink-0 font-mono text-xs text-ink-3 tabular-nums">
+                <span className="shrink-0 text-xs text-ink-3 tabular-nums">
                   {Math.max(0, Math.round((t.elapsed_ms || 0) / 1000))}s
                 </span>
               </li>

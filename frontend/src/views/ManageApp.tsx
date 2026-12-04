@@ -3,7 +3,6 @@ import { Check, Laptop, Monitor, Play, ShieldCheck, Terminal, X } from "lucide-r
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { TextureButton } from "@/components/ui/texture-button";
 import {
   Table,
   TableBody,
@@ -41,8 +40,8 @@ const TICKET_COLUMNS: TicketColumn[] = [
   { id: "resolved", name: "Resolved" },
 ];
 
-function mapTicketColumn(status: string): string {
-  const s = status.toLowerCase();
+function mapTicketColumn(status: unknown): string {
+  const s = String(status ?? "open").toLowerCase();
   if (s === "resolved" || s === "closed" || s === "fixed") return "resolved";
   if (s === "verifying") return "verifying";
   if (s === "in_progress" || s === "being_fixed") return "in_progress";
@@ -128,12 +127,12 @@ export function ManageApp({
     <section
       id="manage-app-view"
       aria-label="IT and swarm management console"
-      className="min-h-0 flex-1 overflow-y-auto bg-canvas px-4 py-5"
+      className="min-h-0 w-full min-w-0 max-w-full flex-1 overflow-y-auto overflow-x-hidden bg-canvas px-3 py-4 sm:px-4 sm:py-5"
       data-answers="3"
     >
-      <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-5">
+      <div className="mx-auto flex w-full min-w-0 max-w-[1320px] flex-col gap-5">
         {/* 1. Connected Employee Nodes Bar */}
-        <div className="flex flex-col gap-2.5 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+        <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-hairline bg-surface p-4 shadow-card">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
@@ -158,7 +157,7 @@ export function ManageApp({
                   <div
                     key={node.node_id}
                     className={cn(
-                      "flex items-center gap-2 rounded-lg border px-3 py-1.5",
+                      "flex max-w-full items-center gap-2 rounded-lg border px-3 py-1.5",
                       selected ? "border-blue bg-blue-soft" : "border-hairline bg-board"
                     )}
                   >
@@ -166,7 +165,7 @@ export function ManageApp({
                       variant="ghost"
                       size="xs"
                       onClick={() => setSelectedNodeId(node.node_id)}
-                      className="h-auto px-1 py-0.5 hover:bg-transparent"
+                      className="h-auto sm:h-auto min-w-0 px-1 py-0.5 hover:bg-transparent"
                     >
                       <Pill className="h-5 sm:h-5">
                         <PillIndicator variant={online ? "success" : "warning"} pulse={node.remote_active} />
@@ -194,7 +193,7 @@ export function ManageApp({
         </div>
 
         {/* 2. Ticket Triage Queue */}
-        <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+        <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <h2 className="text-ui font-medium text-ink">Ticket triage queue</h2>
@@ -236,7 +235,7 @@ export function ManageApp({
           </div>
 
           {viewKind === "kanban" ? (
-            <div className="overflow-x-auto pb-1">
+            <div className="w-full min-w-0 overflow-x-auto pb-1">
               <KanbanProvider
                 columns={TICKET_COLUMNS}
                 data={kanbanData}
@@ -263,16 +262,16 @@ export function ManageApp({
                           >
                             <Button
                               variant="ghost"
-                              className="h-auto w-full flex-col items-start gap-1.5 p-0 text-left whitespace-normal hover:bg-transparent"
+                              className="h-auto sm:h-auto w-full min-w-0 flex-col items-start justify-start gap-1.5 p-0 text-left whitespace-normal hover:bg-transparent"
                               onClick={() => selectTicket(t)}
                             >
-                              <div className="flex w-full items-center justify-between gap-2">
-                                <span className="font-mono text-xs text-ink-3">{t.id}</span>
+                              <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                                <span className="truncate font-mono text-xs text-ink-3">{t.id}</span>
                                 <Tag k="ops">{t.severity || "normal"}</Tag>
                               </div>
-                              <span className="text-sm font-medium text-ink">{item.name}</span>
+                              <span className="w-full break-words text-sm font-medium text-ink [overflow-wrap:anywhere]">{item.name}</span>
                               {t.person_name && (
-                                <span className="text-xs text-ink-2">{t.person_name}</span>
+                                <span className="w-full truncate text-xs text-ink-2">{t.person_name}</span>
                               )}
                             </Button>
                           </KanbanCard>
@@ -287,10 +286,10 @@ export function ManageApp({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="text-xs uppercase tracking-label text-ink-3">ID</TableHead>
-                  <TableHead className="text-xs uppercase tracking-label text-ink-3">Summary</TableHead>
-                  <TableHead className="text-xs uppercase tracking-label text-ink-3">Person</TableHead>
-                  <TableHead className="text-xs uppercase tracking-label text-ink-3">Status</TableHead>
+                  <TableHead className="text-xs text-ink-3">ID</TableHead>
+                  <TableHead className="text-xs text-ink-3">Summary</TableHead>
+                  <TableHead className="text-xs text-ink-3">Person</TableHead>
+                  <TableHead className="text-xs text-ink-3">Status</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -298,7 +297,7 @@ export function ManageApp({
                   <TableRow key={t.id}>
                     <TableCell className="font-mono text-xs text-ink-3">{t.id}</TableCell>
                     <TableCell>
-                      <Button variant="link" size="sm" className="h-auto p-0" onClick={() => selectTicket(t)}>
+                      <Button variant="link" size="sm" className="h-auto sm:h-auto p-0 text-left whitespace-normal" onClick={() => selectTicket(t)}>
                         {scrubUserText(t.title || t.summary || t.id)}
                       </Button>
                     </TableCell>
@@ -314,14 +313,11 @@ export function ManageApp({
         </div>
 
         {/* 3. Ticket Detail + Solver Swarm + Remote Node Control */}
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <span className="text-xs font-medium uppercase tracking-label text-ink-3">
-                  Selected ticket
-                </span>
-                <h2 className="mt-1 text-ui font-medium text-ink">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <h2 className="break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">
                   {selectedTicket
                     ? scrubUserText(selectedTicket.title || selectedTicket.summary || selectedTicket.id)
                     : "Select a ticket above"}
@@ -329,34 +325,34 @@ export function ManageApp({
               </div>
 
               {selectedTicket && (
-                <TextureButton
-                  variant="primary"
+                <Button
+                  variant="default"
                   size="sm"
                   onClick={() => void onDelegateTicket(selectedTicket.id)}
                 >
                   <Play className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
                   Delegate to Ticket Solver
-                </TextureButton>
+                </Button>
               )}
             </div>
 
             {selectedTicket && (
               <>
-                <p className="text-sm text-ink-2">
+                <p className="break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
                   {scrubUserText(selectedTicket.details || selectedTicket.description || "No additional details attached.")}
                 </p>
 
                 {solverSwarm && (
-                  <div className="flex flex-col gap-2 border-t border-hairline pt-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+                  <div className="flex min-w-0 flex-col gap-2 border-t border-hairline pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate text-xs font-medium text-ink-3">
                         Solver swarm ({solverSwarm.swarm.id})
                       </span>
                       <PhasePill phase={solverSwarm.swarm.status} tone="info" />
                     </div>
                     <ul className="flex max-h-40 flex-col gap-1.5 overflow-y-auto">
                       {solverSwarm.board.map((msg) => (
-                        <li key={msg.seq} className="rounded-md bg-board px-3 py-1.5 text-xs">
+                        <li key={msg.seq} className="break-words rounded-md bg-board px-3 py-1.5 text-xs [overflow-wrap:anywhere]">
                           <span className="font-mono font-medium text-ink">@{msg.agent}: </span>
                           <span className="text-ink-2">{scrubUserText(msg.text)}</span>
                         </li>
@@ -369,14 +365,14 @@ export function ManageApp({
           </div>
 
           {/* Remote Screen / Terminal */}
-          <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-label text-ink-3">
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
                 <Monitor className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
                 <span>Remote screen &amp; terminal</span>
               </span>
               {activeNode && (
-                <span className="font-mono text-xs text-ink-3">{activeNode.node_id}</span>
+                <span className="truncate font-mono text-xs text-ink-3">{activeNode.node_id}</span>
               )}
             </div>
 
@@ -422,15 +418,15 @@ export function ManageApp({
                     if (res?.output) setRemoteOutput(res.output);
                     setRemoteCommand("");
                   }}
-                  className="flex items-center gap-2"
+                  className="flex min-w-0 items-center gap-2"
                 >
-                  <Terminal className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                  <Terminal className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
                   <Input
                     value={remoteCommand}
                     onChange={(e) => setRemoteCommand(e.target.value)}
                     aria-label="Run remote diagnostic command"
-                    placeholder="Run diagnostic command on node..."
-                    className="flex-1 font-mono text-xs"
+                    placeholder="Run diagnostic command on node…"
+                    className="min-w-0 flex-1 font-mono text-xs"
                   />
                   <Button type="submit" size="xs" disabled={!remoteCommand.trim()}>
                     Run
@@ -438,7 +434,7 @@ export function ManageApp({
                 </form>
 
                 {remoteOutput && (
-                  <pre className="max-h-36 overflow-auto rounded-md bg-board p-2.5 font-mono text-xs text-ink whitespace-pre-wrap">
+                  <pre className="max-h-36 overflow-auto rounded-md bg-board p-2.5 font-mono text-xs text-ink whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                     {remoteOutput}
                   </pre>
                 )}
@@ -452,10 +448,10 @@ export function ManageApp({
         </div>
 
         {/* 4. Promotion Queue & Audit Log */}
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+              <span className="text-xs font-medium text-ink-3">
                 Company library promotion queue
               </span>
               <Count n={promotions.filter((p) => p.status === "pending").length} />
@@ -468,12 +464,12 @@ export function ManageApp({
             ) : (
               <ul className="flex flex-col gap-2">
                 {promotions.map((p) => (
-                  <li key={p.id} className="flex flex-col gap-2 rounded-md border border-hairline bg-board p-3">
+                  <li key={p.id} className="flex min-w-0 flex-col gap-2 rounded-md border border-hairline bg-board p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-ink">{scrubUserText(p.title)}</span>
+                      <span className="min-w-0 break-words text-sm font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(p.title)}</span>
                       <Tag k={p.risk_tier === "high" ? "dev" : "mint"}>{p.risk_tier} risk</Tag>
                     </div>
-                    <p className="text-xs text-ink-2">{scrubUserText(p.summary)}</p>
+                    <p className="break-words text-xs text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(p.summary)}</p>
                     {p.status === "pending" ? (
                       <div className="flex items-center gap-2 pt-1">
                         <Button size="xs" onClick={() => void onApprovePromotion(p.id)}>
@@ -494,9 +490,9 @@ export function ManageApp({
             )}
           </div>
 
-          <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-label text-ink-3">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
                 <ShieldCheck className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
                 <span>Hash-chained audit log</span>
               </span>
@@ -508,13 +504,13 @@ export function ManageApp({
                 No remote or ticket audit events recorded yet.
               </p>
             ) : (
-              <div className="max-h-72 overflow-y-auto">
+              <div className="max-h-72 min-w-0 overflow-y-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="text-xs uppercase tracking-label text-ink-3">#</TableHead>
-                      <TableHead className="text-xs uppercase tracking-label text-ink-3">Action</TableHead>
-                      <TableHead className="text-xs uppercase tracking-label text-ink-3">Hash</TableHead>
+                      <TableHead className="text-xs text-ink-3">#</TableHead>
+                      <TableHead className="text-xs text-ink-3">Action</TableHead>
+                      <TableHead className="text-xs text-ink-3">Hash</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -525,7 +521,7 @@ export function ManageApp({
                           <span className="font-medium">{entry.actor}</span>: {scrubUserText(entry.action)}
                         </TableCell>
                         <TableCell className="font-mono text-xs text-ink-3">
-                          {entry.hash.slice(0, 10)}
+                          {String(entry.hash ?? "").slice(0, 10)}
                         </TableCell>
                       </TableRow>
                     ))}

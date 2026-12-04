@@ -61,7 +61,7 @@ export function HelpSheet({
       trigger={
         <span
           className={cn(
-            "flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-sm font-medium text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink",
+            "flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-sm font-medium text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink active:bg-track",
             collapsed && "justify-center px-0"
           )}
         >
@@ -143,7 +143,7 @@ export function HelpSheet({
 
           {tickets.length > 0 && (
             <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-              <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+              <span className="text-xs font-medium text-ink-3">
                 Recent tickets
               </span>
               <ul className="flex flex-col gap-2">

@@ -165,6 +165,7 @@ impl OverlaySkillSnapshot {
 pub struct OverlaySkill {
     pub id: String,
     pub name: String,
+    pub kind: String,
     pub description: String,
     pub version: u32,
     pub params: Vec<String>,
@@ -189,6 +190,7 @@ impl OverlaySkill {
         json!({
             "id": self.id,
             "name": self.name,
+            "kind": self.kind,
             "description": self.description,
             "version": self.version,
             "params": self.params,
@@ -215,6 +217,7 @@ impl OverlaySkill {
         Some(Self {
             id: id.clone(),
             name: v["name"].as_str().unwrap_or(&id).to_string(),
+            kind: v["kind"].as_str().unwrap_or("skill").to_string(),
             description: v["description"].as_str().unwrap_or("").to_string(),
             version: v["version"].as_u64().unwrap_or(1) as u32,
             params: v["params"]
@@ -360,6 +363,84 @@ pub fn save_overlay_skill_for_test(person_data_dir: &Path, skill: OverlaySkill) 
             items.push(skill);
         }
         save_overlay_unlocked(person_data_dir, &items)
+    })
+}
+
+/// Insert or update a verified skill/tool/subagent in `<person_data_dir>/harness/overlay_skills.json`.
+#[allow(clippy::too_many_arguments)]
+pub fn upsert_overlay_skill(
+    person_data_dir: &Path,
+    id: &str,
+    name: &str,
+    kind: &str,
+    description: &str,
+    version: u32,
+    params: Vec<String>,
+    source: &str,
+    tests: Vec<Value>,
+    license: &str,
+    origin: &str,
+) -> Result<OverlaySkill, String> {
+    let now = now_millis();
+    let clean_kind = if matches!(kind, "tool" | "skill" | "subagent") {
+        kind
+    } else {
+        "skill"
+    };
+    let clean_desc = scrub_user_text(description);
+    with_steward_lock(|| {
+        let mut items = load_overlay_unlocked(person_data_dir);
+        if let Some(existing) = items.iter_mut().find(|s| s.id == id) {
+            let same_source = existing.source == source;
+            let prev = OverlaySkillSnapshot {
+                version: existing.version,
+                description: existing.description.clone(),
+                params: existing.params.clone(),
+                source: existing.source.clone(),
+                tests: existing.tests.clone(),
+            };
+            existing.previous_version = Some(Box::new(prev));
+            existing.version = existing.version.max(version).max(1);
+            if !same_source && existing.version <= prev_ver_of(&existing.previous_version) {
+                existing.version += 1;
+            }
+            existing.name = name.to_string();
+            existing.kind = clean_kind.to_string();
+            existing.description = clean_desc;
+            existing.params = params;
+            existing.source = source.to_string();
+            existing.tests = tests;
+            existing.license = license.to_string();
+            existing.origin = origin.to_string();
+            existing.status = "active".to_string();
+            existing.baseline_passed = true;
+            existing.regression_failures = 0;
+            existing.updated_ms = now;
+            let saved = existing.clone();
+            save_overlay_unlocked(person_data_dir, &items)?;
+            return Ok(saved);
+        }
+        let skill = OverlaySkill {
+            id: id.to_string(),
+            name: name.to_string(),
+            kind: clean_kind.to_string(),
+            description: clean_desc,
+            version: version.max(1),
+            params,
+            source: source.to_string(),
+            tests,
+            license: license.to_string(),
+            origin: origin.to_string(),
+            status: "active".to_string(),
+            baseline_passed: true,
+            regression_failures: 0,
+            installed_ms: now,
+            updated_ms: now,
+            previous_version: None,
+        };
+        items.push(skill.clone());
+        save_overlay_unlocked(person_data_dir, &items)?;
+        Ok(skill)
     })
 }
 
@@ -677,21 +758,30 @@ pub fn queue_library_promotion(
         if already {
             return Ok(None);
         }
+        let kind = if matches!(skill.kind.as_str(), "tool" | "skill" | "subagent") {
+            skill.kind.as_str()
+        } else {
+            "skill"
+        };
+        let clean_note = scrub_user_text(summary);
         let promo = json!({
             "id": format!("prom-{}-{}", now_millis(), NEXT_STEWARD_SEQ.fetch_add(1, Ordering::SeqCst)),
             "item_id": skill.id,
             "name": skill.name,
             "description": skill.description,
-            "kind": "skill",
+            "kind": kind,
             "version": skill.version,
             "author_person_id": person_id,
+            "author": person_id,
             "license": skill.license,
             "params": skill.params,
             "source": skill.source,
+            "content": skill.source,
             "source_sha256": sha,
             "tests": skill.tests,
             "status": "pending",
-            "summary": scrub_user_text(summary),
+            "note": clean_note,
+            "summary": clean_note,
             "created_ms": now_millis(),
             "resolved_ms": Value::Null,
             "resolved_by": Value::Null,
@@ -925,63 +1015,36 @@ impl HarnessSteward {
         entry: &OssRadarEntry,
         origin: &str,
     ) -> Result<bool, String> {
-        let now = now_millis();
-        with_steward_lock(|| {
-            let mut items = load_overlay_unlocked(person_data_dir);
-            if let Some(existing) = items.iter_mut().find(|s| s.id == entry.id) {
+        let should_skip = with_steward_lock(|| {
+            let items = load_overlay_unlocked(person_data_dir);
+            items.iter().any(|existing| {
+                if existing.id != entry.id {
+                    return false;
+                }
                 let same_source = existing.source == entry.source;
-                if existing.status == "rolled_back" && same_source {
-                    return Ok(false);
-                }
-                if existing.status == "active" && same_source && existing.version >= entry.version {
-                    return Ok(false);
-                }
-                let prev = OverlaySkillSnapshot {
-                    version: existing.version,
-                    description: existing.description.clone(),
-                    params: existing.params.clone(),
-                    source: existing.source.clone(),
-                    tests: existing.tests.clone(),
-                };
-                existing.previous_version = Some(Box::new(prev));
-                existing.version = existing.version.max(entry.version).max(1);
-                if !same_source && existing.version <= prev_ver_of(&existing.previous_version) {
-                    existing.version += 1;
-                }
-                existing.name = entry.name.clone();
-                existing.description = scrub_user_text(&entry.description);
-                existing.params = entry.params.clone();
-                existing.source = entry.source.clone();
-                existing.tests = entry.tests.clone();
-                existing.license = entry.license.clone();
-                existing.origin = origin.to_string();
-                existing.status = "active".to_string();
-                existing.baseline_passed = true;
-                existing.regression_failures = 0;
-                existing.updated_ms = now;
-                save_overlay_unlocked(person_data_dir, &items)?;
-                return Ok(true);
-            }
-            items.push(OverlaySkill {
-                id: entry.id.clone(),
-                name: entry.name.clone(),
-                description: scrub_user_text(&entry.description),
-                version: entry.version.max(1),
-                params: entry.params.clone(),
-                source: entry.source.clone(),
-                tests: entry.tests.clone(),
-                license: entry.license.clone(),
-                origin: origin.to_string(),
-                status: "active".to_string(),
-                baseline_passed: true,
-                regression_failures: 0,
-                installed_ms: now,
-                updated_ms: now,
-                previous_version: None,
-            });
-            save_overlay_unlocked(person_data_dir, &items)?;
-            Ok(true)
-        })
+                (existing.status == "rolled_back" && same_source)
+                    || (existing.status == "active"
+                        && same_source
+                        && existing.version >= entry.version)
+            })
+        });
+        if should_skip {
+            return Ok(false);
+        }
+        upsert_overlay_skill(
+            person_data_dir,
+            &entry.id,
+            &entry.name,
+            "skill",
+            &entry.description,
+            entry.version,
+            entry.params.clone(),
+            &entry.source,
+            entry.tests.clone(),
+            &entry.license,
+            origin,
+        )?;
+        Ok(true)
     }
 
     fn sync_experiences_and_reflect(

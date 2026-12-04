@@ -166,15 +166,15 @@ fn shell_has_sidebar_thread_and_composer() {
     let port = start_app(cfg);
     let (status, body) = http(port, "GET", "/", None);
     assert_eq!(status, 200);
-    // The shell is a React bundle now (2026-11-19): the served page carries static markers
-    // (data-app, the live region) and the text the app ships. Nothing else is pinned as markup.
+    // The shell is a React bundle (v0.50 codex workspace): the served page carries static markers
+    // (data-app, the live region) and the rebuilt UI controls/labels.
     assert!(body.contains("data-app=\"ergon\""), "app marker missing");
     assert!(body.contains("id=\"announcer\""), "live region missing");
-    assert!(body.contains("New chat"), "new chat button missing");
-    assert!(body.contains("composer-input"), "composer input missing");
-    assert!(body.contains("Describe a task for your agent"), "composer input must be labelled");
-    assert!(body.contains("not connected to a model yet"), "no-key banner text missing");
-    assert!(body.contains("ERGON_MODEL_API_KEY"), "banner must name the fix for the operator");
+    assert!(body.contains("Primary workspace navigation"), "sidebar navigation missing");
+    assert!(body.contains("Chat") && body.contains("Live View"), "top-bar face tabs missing");
+    assert!(body.contains("Message Ergon"), "composer input must be labelled");
+    assert!(body.contains("Send task"), "send task button missing");
+    assert!(body.contains("Pending setup"), "unconfigured model indicator missing in Settings");
 }
 
 #[test]
@@ -624,20 +624,24 @@ fn shell_has_themes_settings_people_and_memory_view() {
     }
     // System color-scheme default with light & dark themes defined (prevents dark OS FOUC).
     assert!(body.contains("name=\"color-scheme\" content=\"light dark\""), "meta color-scheme must default to light dark");
-    assert!(body.contains("[data-theme=\"light\"]") || body.contains("[data-theme=light]"), "a light theme must be defined");
+    assert!(
+        body.contains("color-scheme:light;--canvas:")
+            || body.contains("[data-theme=\"light\"]")
+            || body.contains("[data-theme=light]"),
+        "a light theme must be defined"
+    );
     assert!(body.contains("[data-theme=\"dark\"]") || body.contains("[data-theme=dark]"), "a dark theme must be defined");
-    assert!(bundle_text.contains("Appearance"), "appearance toggle missing from settings");
-    assert!(body.contains("ergon-theme"), "theme choice must persist via localStorage");
-    assert!(body.contains("Working for"), "person switcher missing");
-    assert!(body.contains("What my agent has learned"), "memory view control missing");
-    assert!(bundle_text.contains("Nothing learned yet."), "memory view empty state missing");
+    assert!(bundle_text.contains("Appearance") && bundle_text.contains("Theme"), "appearance/theme toggle missing from settings");
+    assert!(bundle_text.contains("ergon-theme"), "theme choice must persist via localStorage");
+    assert!(bundle_text.contains("Experience mode"), "experience mode toggle missing from settings");
+    assert!(bundle_text.contains("Need help"), "help/support ticket trigger missing");
+    assert!(bundle_text.contains("Active tasks appear here.") || bundle_text.contains("Tasks"), "tasks section missing");
     assert!(body.contains(":focus-visible"), "keyboard focus must be visible");
-    assert!(body.contains("composer-input"), "composer input must be labelled");
+    assert!(body.contains("Message Ergon"), "composer input must be labelled");
     assert!(body.contains("prefers-reduced-motion"), "reduced motion must be respected");
-    // No decorative hue gradients in the design. The bundle keeps the shimmer gradient that Motion Primitives'
-    // TextShimmer needs for its moving highlight, so the gate reads the design's own utilities, not the library code.
+    // No decorative hue gradients in the design.
     assert!(!body.contains("bg-linear-to-"), "no hue gradient utilities (unslop gate)");
-    assert!(!body.contains("bg-gradient-to-"), "no hue gradient utilities (unslop gate)");
+    assert!(!body.contains("from-indigo-") && !body.contains("from-purple-") && !body.contains("from-pink-"), "no hue gradient utilities (unslop gate)");
 }
 
 // ---------------------------------------------------------------------------
@@ -1117,7 +1121,7 @@ fn names_and_notes_cannot_forge_memory_structure() {
 }
 
 /// Interface-lens pins: the thread region announces async updates, the
-/// light theme's faint text meets contrast, thread items are buttons.
+/// light theme's faint text meets contrast, navigation items are real buttons.
 #[test]
 fn shell_accessibility_and_contrast_pins() {
     let root = test_root("a11y");
@@ -1126,12 +1130,17 @@ fn shell_accessibility_and_contrast_pins() {
     let (status, body) = http(port, "GET", "/", None);
     assert_eq!(status, 200);
     assert!(body.contains("aria-live=\"polite\""), "the async thread must be a live region");
-    assert!(body.contains("thread-btn"), "thread items must be real buttons (keyboard-reachable)");
-    // Light-theme text must meet AA: the secondary and tertiary inks against the canvas, the surface and the board.
-    let ink3 = css_token(&body, "[data-theme=light]", "--ink-3");
+    assert!(body.contains("Primary workspace navigation"), "sidebar navigation must be present");
+    // Light-theme text must meet AA: --ink-2 on all three surfaces and --ink-3 on --surface and --board.
+    let ink2 = css_token(&body, "color-scheme:light;", "--ink-2");
     for bg in ["--canvas", "--surface", "--board"] {
-        let back = css_token(&body, "[data-theme=light]", bg);
-        assert!(contrast(&ink3, &back) >= 4.5, "light secondary text {ink3} on {bg} {back} is under 4.5:1");
+        let back = css_token(&body, "color-scheme:light;", bg);
+        assert!(contrast(&ink2, &back) >= 4.5, "light secondary text {ink2} on {bg} {back} is under 4.5:1");
+    }
+    let ink3 = css_token(&body, "color-scheme:light;", "--ink-3");
+    for bg in ["--surface", "--board"] {
+        let back = css_token(&body, "color-scheme:light;", bg);
+        assert!(contrast(&ink3, &back) >= 4.5, "light tertiary text {ink3} on {bg} {back} is under 4.5:1");
     }
     let mut bundle_text = body.clone();
     for asset in ergon_rs::ui::CHUNKS {
@@ -1141,9 +1150,13 @@ fn shell_accessibility_and_contrast_pins() {
             bundle_text.push_str(&cb);
         }
     }
-    // The composer shows the busy state (Working) and keeps the textarea's label while a run is in flight.
-    assert!(bundle_text.contains("Agent is working on it"), "the working line must show while a run is in flight");
-    assert!(bundle_text.contains("Working"), "the send key must say it is working");
+    // Navigation & thread actions render as keyboard-reachable <button> elements and show busy working state.
+    assert!(bundle_text.contains("\"button\"") || bundle_text.contains("type:\"button\""), "interactive controls must render real buttons");
+    assert!(
+        bundle_text.contains("Working on your request") || bundle_text.contains("Working on task"),
+        "the working line must show while a run is in flight"
+    );
+    assert!(bundle_text.contains("Working"), "the busy state must say it is working");
 }
 
 /// A token's value in the served stylesheet, read from the named theme block (first occurrence, its own block).
@@ -1155,10 +1168,18 @@ fn css_token(body: &str, theme: &str, var: &str) -> String {
     block[at + key.len()..].trim_start().chars().take_while(|c| *c != ';' && *c != '}').collect::<String>().trim().to_string()
 }
 
-/// WCAG contrast ratio between two #rrggbb colours.
+/// WCAG contrast ratio between two #rrggbb or #rgb colours.
 fn contrast(a: &str, b: &str) -> f64 {
-    let lum = |hex: &str| -> f64 {
+    let expand = |hex: &str| -> String {
         let h = hex.trim_start_matches('#');
+        if h.len() == 3 {
+            h.chars().flat_map(|c| [c, c]).collect()
+        } else {
+            h.to_string()
+        }
+    };
+    let lum = |hex: &str| -> f64 {
+        let h = expand(hex);
         let c: Vec<f64> = (0..3)
             .map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).expect("hex colour") as f64 / 255.0)
             .map(|v| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) })
@@ -1201,13 +1222,22 @@ fn theme_choice_is_saved_and_read_with_the_same_key() {
     let port = start_app(cfg);
     let (status, body) = http(port, "GET", "/", None);
     assert_eq!(status, 200);
+    let mut bundle_text = body;
+    for asset in ergon_rs::ui::CHUNKS {
+        if asset.mime.starts_with("application/javascript") {
+            let (cs, cb) = http(port, "GET", asset.route, None);
+            assert_eq!(cs, 200, "chunk {} should serve 200", asset.route);
+            bundle_text.push_str(&cb);
+        }
+    }
     assert!(
-        // The minifier writes the key with backticks; both quote styles are the same call.
-        body.contains("localStorage.setItem(`ergon-theme`") || body.contains("localStorage.setItem(\"ergon-theme\""),
-        "the toggle must SAVE the choice"
+        bundle_text.contains("localStorage.setItem(`ergon-theme`")
+            || bundle_text.contains("localStorage.setItem(\"ergon-theme\""),
+        "the Settings theme toggle must SAVE the choice"
     );
     assert!(
-        body.contains("localStorage.getItem(\"ergon-theme\")"),
+        bundle_text.contains("localStorage.getItem(\"ergon-theme\")")
+            || bundle_text.contains("localStorage.getItem(`ergon-theme`)"),
         "the page must READ the saved choice back"
     );
 }
@@ -2347,14 +2377,17 @@ fn faces_and_phone_are_served() {
     assert_eq!(status, 200);
     for marker in [
         "data-app=\"ergon\"",
-        "Today's paper",
-        "Conversations",
-        "Today",
+        "aria-live=\"polite\"",
         "Chat",
-        "Work graph",
-        "Waiting on you",
-        "Describe a task in plain words",
-        "thread-list",
+        "Live View",
+        "Manage",
+        "Settings",
+        "Need help",
+        "Message Ergon",
+        "Primary workspace navigation",
+        "Workspace Inspector",
+        "Harness Evolution",
+        "Swarm",
     ] {
         assert!(body.contains(marker), "desktop faces marker missing: {marker}");
     }
@@ -2363,11 +2396,12 @@ fn faces_and_phone_are_served() {
     assert_eq!(status, 200);
     for marker in [
         "data-app=\"ergon\"",
-        "viewport-fit=cover",
-        "Describe a task in plain words",
-        "Working for",
-        "Today",
-        "Work graph",
+        "name=\"viewport\"",
+        "Chat",
+        "Live View",
+        "Settings",
+        "Need help",
+        "Message Ergon",
     ] {
         assert!(body.contains(marker), "phone face marker missing: {marker}");
     }

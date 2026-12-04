@@ -35,9 +35,11 @@ fn is_manage_admin(
     if auth_enforced {
         principal.is_some_and(|p| p.role.is_admin())
     } else {
+        let env_manager =
+            std::env::var("ERGON_MODE").ok().as_deref() == Some("manager");
         state.gate_token.is_none()
             && host_allowed(req.host.as_deref().unwrap_or(""), &[])
-            && desktop_control::is_caller_admin(&state.cfg.data_dir, &person.id)
+            && (env_manager || desktop_control::is_caller_admin(&state.cfg.data_dir, &person.id))
     }
 }
 
@@ -305,14 +307,16 @@ pub fn try_route_manage(
                     "status" => "session.status",
                     other => other,
                 };
+                let rpc_params = if parsed["params"].is_object() {
+                    parsed["params"].clone()
+                } else {
+                    parsed.clone()
+                };
                 match crate::remote_tunnel::rpc_call(
                     &root_cfg.data_dir,
                     node_id,
                     rpc_method,
-                    parsed["params"]
-                        .is_object()
-                        .then(|| parsed["params"].clone())
-                        .unwrap_or_else(|| parsed.clone()),
+                    rpc_params,
                     &person.id,
                     "admin",
                     parsed["ticket_id"].as_str(),
@@ -445,14 +449,34 @@ pub fn try_route_manage(
                 return Some(respond_err(stream, 404, "promotion not found"));
             };
             let item_id = promo["item_id"].as_str().unwrap_or("").to_string();
-            let author = promo["author"].as_str().unwrap_or(&person.id).to_string();
+            let author = promo["author_person_id"]
+                .as_str()
+                .or_else(|| promo["author"].as_str())
+                .unwrap_or(&person.id)
+                .to_string();
             let kind = promo["kind"].as_str().unwrap_or("skill").to_string();
             let desc = promo["description"].as_str().unwrap_or("").to_string();
-            let content = promo["content"].as_str().unwrap_or("").to_string();
+            let content = promo["source"]
+                .as_str()
+                .or_else(|| promo["content"].as_str())
+                .unwrap_or("")
+                .to_string();
+            let extra_tests = promo["tests"].as_array().cloned();
+            let params: Vec<String> = promo["params"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let now_ms = records::now_millis();
             let new_status = if approve { "approved" } else { "rejected" };
             promo["status"] = json!(new_status);
             promo["decided_by"] = json!(person.id);
-            promo["decided_ms"] = json!(records::now_millis());
+            promo["decided_ms"] = json!(now_ms);
+            promo["resolved_by"] = json!(person.id);
+            promo["resolved_ms"] = json!(now_ms);
             if let Some(reason) = parsed["reason"].as_str() {
                 promo["reason"] = json!(reason);
             }
@@ -471,7 +495,8 @@ pub fn try_route_manage(
                         .is_ok()
                     {
                         promoted_version = next_ver;
-                        let _ = lib.update_item_meta(&item_id, Some(&desc), None);
+                        let desc_opt = (!desc.trim().is_empty()).then_some(desc.as_str());
+                        let _ = lib.update_item_meta(&item_id, desc_opt, extra_tests);
                         lib.save(&root_cfg.data_dir);
                     }
                 } else {
@@ -479,13 +504,13 @@ pub fn try_route_manage(
                         "tool" => lib.publish_tool(
                             &item_id,
                             &desc,
-                            Vec::new(),
+                            params,
                             content,
-                            Vec::new(),
+                            extra_tests.unwrap_or_default(),
                             Value::Null,
                             &author,
                         ),
-                        _ => lib.publish_skill(&item_id, &desc, Vec::new(), content, &author),
+                        _ => lib.publish_skill(&item_id, &desc, params, content, &author),
                     };
                     if let Ok(item) = res {
                         promoted_version = item.version;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ChangeEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
 import { Paperclip, Send, Square, X } from "lucide-react";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { UiCardRenderer } from "@/cards/UiCardRenderer";
 import { McpAppFrame } from "@/cards/McpAppFrame";
 import { ErgonMark } from "@/shell/ErgonLogo";
 import { VoiceDrawer } from "@/shell/VoiceDrawer";
+import { announce } from "@/lib/announce";
 import {
   scrubUserText,
   type ChatMessageEntry,
@@ -22,6 +23,24 @@ import {
   type UiCardActionPayload,
 } from "@/lib/v050";
 import { cn } from "@/lib/utils";
+
+const STARTER_PROMPTS = [
+  {
+    title: "Summarize notes to Word",
+    detail: "Turns workspace notes into a formatted .docx brief.",
+    prompt: "Tidy my notes into an executive summary and export as Word",
+  },
+  {
+    title: "Reconcile CSV to Excel",
+    detail: "Audits line-item totals and exports a verified .xlsx sheet.",
+    prompt: "Reconcile workspace expenses into a clean Excel workbook",
+  },
+  {
+    title: "Audit contract clauses",
+    detail: "Flags risks, missing terms, and action owners with citations.",
+    prompt: "Audit my workspace contracts for risks and missing clauses",
+  },
+];
 
 export function ChatSpine({
   threadId,
@@ -59,7 +78,9 @@ export function ChatSpine({
   const scrollRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const initialScrolledRef = useRef(false);
+  const [attachHint, setAttachHint] = useState(false);
 
   // Progressive fallback for browsers without CSS scroll-initial-target
   useEffect(() => {
@@ -91,6 +112,7 @@ export function ChatSpine({
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    setAttachHint(false);
     if (e.target.files && e.target.files.length > 0) {
       void onUploadFiles(e.target.files);
       e.target.value = "";
@@ -101,12 +123,12 @@ export function ChatSpine({
     <section
       id="chat-spine-view"
       aria-label="Main agent conversation"
-      className="relative flex min-h-0 flex-1 flex-col bg-canvas"
+      className="relative flex min-h-0 w-full min-w-0 max-w-full flex-1 flex-col overflow-x-hidden bg-canvas"
       data-answers="1"
     >
       <div
         ref={scrollRef}
-        className="relative min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-8"
+        className="relative min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pt-5 pb-8 sm:px-6 sm:pt-6"
       >
         {messages.length > 3 && (
           <ScrollProgress
@@ -115,9 +137,9 @@ export function ChatSpine({
           />
         )}
 
-        <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5">
+        <div className="mx-auto flex w-full min-w-0 max-w-[760px] flex-col gap-5">
           {messages.length === 0 && !busy ? (
-            <div className="flex flex-col items-start gap-3 pt-12 pb-6">
+            <div className="flex w-full min-w-0 flex-col items-start gap-4 pt-8 pb-6 sm:pt-12">
               <div className="flex items-center gap-2.5 text-ink">
                 <ErgonMark className="size-6" />
                 <h1 className="text-title font-medium text-ink">
@@ -127,6 +149,23 @@ export function ChatSpine({
               <p className="max-w-lg text-sm text-ink-2">
                 Ask for research, documents, spreadsheets, or multi-step tasks. Approvals, app sign-ins, and live progress appear directly in this thread.
               </p>
+              <div className="grid w-full min-w-0 gap-2 sm:grid-cols-3">
+                {STARTER_PROMPTS.map((item) => (
+                  <Button
+                    key={item.title}
+                    variant="outline"
+                    className="h-auto sm:h-auto w-full min-w-0 flex-col items-start justify-start gap-1 p-3 text-left whitespace-normal"
+                    onClick={() => {
+                      setDraft(item.prompt);
+                      announce(`Filled task prompt: ${item.title}`);
+                      textareaRef.current?.focus();
+                    }}
+                  >
+                    <span className="text-sm font-medium text-ink">{item.title}</span>
+                    <span className="text-xs font-normal text-ink-2">{item.detail}</span>
+                  </Button>
+                ))}
+              </div>
             </div>
           ) : (
             <>
@@ -136,16 +175,16 @@ export function ChatSpine({
                   <article
                     key={msg.id}
                     className={cn(
-                      "flex flex-col gap-2.5",
+                      "flex w-full min-w-0 max-w-full flex-col gap-2.5",
                       isUser ? "items-end" : "items-start"
                     )}
                   >
                     {msg.content && (
                       <div
                         className={cn(
-                          "max-w-full text-sm leading-6 whitespace-pre-wrap",
+                          "min-w-0 max-w-full text-sm leading-6 whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
                           isUser
-                            ? "max-w-[85%] rounded-panel bg-board px-4 py-2.5 text-ink border border-hairline"
+                            ? "max-w-[85%] rounded-panel border border-hairline bg-board px-4 py-2.5 text-ink"
                             : "w-full text-ink"
                         )}
                       >
@@ -154,7 +193,7 @@ export function ChatSpine({
                     )}
 
                     {msg.thoughts && msg.thoughts.length > 0 && (
-                      <div className="w-full">
+                      <div className="w-full min-w-0 max-w-full">
                         <WorkingThoughtStrip
                           thoughts={msg.thoughts}
                           busy={false}
@@ -164,7 +203,7 @@ export function ChatSpine({
                     )}
 
                     {msg.cards && msg.cards.length > 0 && (
-                      <div className="flex w-full flex-col gap-3">
+                      <div className="flex w-full min-w-0 max-w-full flex-col gap-3">
                         {msg.cards.map((card) => (
                           <UiCardRenderer
                             key={card.id}
@@ -178,7 +217,7 @@ export function ChatSpine({
                     )}
 
                     {msg.mcp_app_url && (
-                      <div className="w-full">
+                      <div className="w-full min-w-0 max-w-full">
                         <McpAppFrame url={msg.mcp_app_url} />
                       </div>
                     )}
@@ -187,7 +226,7 @@ export function ChatSpine({
               })}
 
               {(busy || thoughts.length > 0) && (
-                <div className="w-full" data-answers="2">
+                <div className="w-full min-w-0 max-w-full" data-answers="2">
                   <WorkingThoughtStrip
                     thoughts={thoughts}
                     busy={busy}
@@ -203,8 +242,13 @@ export function ChatSpine({
       </div>
 
       {/* Single floating COSS InputGroup composer */}
-      <div className="shrink-0 px-4 pb-5 pt-2">
-        <div className="mx-auto w-full max-w-[760px]">
+      <div className="w-full min-w-0 shrink-0 px-3 pt-2 pb-4 sm:px-6 sm:pb-5">
+        <div className="mx-auto w-full min-w-0 max-w-[760px]">
+          {attachHint && attachments.length === 0 && (
+            <p className="mb-1.5 px-1 text-xs text-ink-2">
+              Select one or more files from your device to attach to this task.
+            </p>
+          )}
           {attachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-1.5">
               {attachments.map((p) => (
@@ -230,10 +274,11 @@ export function ChatSpine({
             onChange={handleFileChange}
           />
 
-          <InputGroup className="rounded-panel border border-hairline bg-surface p-1.5 shadow-card">
+          <InputGroup className="box-border w-full min-w-0 max-w-full rounded-panel border border-hairline bg-surface p-1.5 shadow-card">
             <InputGroupTextarea
+              ref={textareaRef}
               aria-label="Message Ergon"
-              placeholder="Ask Ergon to research, draft, analyze, or coordinate a task..."
+              placeholder="Ask Ergon to research, draft, analyze, or coordinate a task…"
               rows={2}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -249,7 +294,11 @@ export function ChatSpine({
                         variant="ghost"
                         size="icon-sm"
                         aria-label="Attach files"
-                        onClick={() => fileInputRef.current?.click()}
+                        onClick={() => {
+                          setAttachHint(true);
+                          announce("Choose files from your device to attach");
+                          fileInputRef.current?.click();
+                        }}
                       >
                         <Paperclip className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
                       </Button>

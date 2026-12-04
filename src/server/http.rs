@@ -518,9 +518,10 @@ pub(super) fn read_request_from<S: SockStream>(
             hook_token = Some(val.to_string());
         } else if name.eq_ignore_ascii_case("x-ergon-timestamp") && !val.is_empty() {
             hook_timestamp = Some(val.to_string());
-        } else if name.eq_ignore_ascii_case("x-ergon-delivery") && !val.is_empty() {
-            hook_delivery = Some(val.to_string());
-        } else if name.eq_ignore_ascii_case("x-ergon-nonce") && !val.is_empty() && hook_delivery.is_none() {
+        } else if (name.eq_ignore_ascii_case("x-ergon-delivery")
+            || (name.eq_ignore_ascii_case("x-ergon-nonce") && hook_delivery.is_none()))
+            && !val.is_empty()
+        {
             hook_delivery = Some(val.to_string());
         }
     }

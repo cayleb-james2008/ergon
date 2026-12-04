@@ -1,5 +1,5 @@
 // Native HTML [popover] + Invoker Commands and native <dialog> helpers (modern-web-guidance).
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -11,19 +11,33 @@ import { cn } from "@/lib/utils";
 export function NativePopover({
   triggerLabel,
   triggerIcon,
+  triggerProps,
   children,
   className,
 }: {
   triggerLabel: string;
   triggerIcon?: ReactNode;
+  triggerProps?: Record<string, string | undefined>;
   children: ReactNode;
   className?: string;
 }) {
   const popoverId = useId();
   const popoverRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
 
   const supportsInvoker =
     typeof HTMLButtonElement !== "undefined" && "commandForElement" in HTMLButtonElement.prototype;
+
+  useEffect(() => {
+    const el = popoverRef.current;
+    if (!el) return;
+    const onToggle = (ev: Event) => {
+      const tev = ev as Event & { newState?: string };
+      setOpen(tev.newState === "open" || el.matches(":popover-open"));
+    };
+    el.addEventListener("toggle", onToggle);
+    return () => el.removeEventListener("toggle", onToggle);
+  }, []);
 
   const handleFallbackClick = () => {
     if (supportsInvoker) return;
@@ -32,6 +46,7 @@ export function NativePopover({
       el.togglePopover();
     } else if (el) {
       el.hidden = !el.hidden;
+      setOpen(!el.hidden);
     }
   };
 
@@ -42,6 +57,7 @@ export function NativePopover({
         size="sm"
         aria-label={triggerLabel}
         onClick={handleFallbackClick}
+        {...triggerProps}
         {...({ commandfor: popoverId, command: "toggle-popover" } as Record<string, string>)}
       >
         {triggerIcon}
@@ -50,13 +66,14 @@ export function NativePopover({
       <div
         ref={popoverRef}
         id={popoverId}
+        data-popover-open={open ? "true" : "false"}
         {...({ popover: "auto" } as Record<string, string>)}
         className={cn(
-          "m-0 mt-2 w-72 border border-hairline bg-surface p-3 text-sm text-ink shadow-lift",
+          "fixed inset-auto top-13 right-3 m-0 w-72 border border-hairline bg-surface p-3 text-sm text-ink shadow-lift",
           className
         )}
       >
-        {children}
+        {open ? children : null}
       </div>
     </div>
   );

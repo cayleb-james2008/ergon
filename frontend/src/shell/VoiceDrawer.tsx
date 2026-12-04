@@ -70,22 +70,24 @@ export function VoiceDrawer({
   };
 
   return (
-    <VaulBottomDrawer
-      open={open}
-      onOpenChange={setOpen}
-      trigger={
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button variant="ghost" size="icon-sm" aria-label="Voice input">
-                <Mic className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              </Button>
-            }
-          />
-          <TooltipContent>Talk to Ergon</TooltipContent>
-        </Tooltip>
-      }
-    >
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Voice input"
+              onClick={() => setOpen(true)}
+            >
+              <Mic className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+            </Button>
+          }
+        />
+        <TooltipContent>Talk to Ergon</TooltipContent>
+      </Tooltip>
+
+      <VaulBottomDrawer open={open} onOpenChange={setOpen}>
       <div className="flex items-start justify-between gap-3">
         <div>
           <Drawer.Title className="text-title font-medium text-ink">
@@ -146,5 +148,6 @@ export function VoiceDrawer({
         )}
       </div>
     </VaulBottomDrawer>
+    </>
   );
 }

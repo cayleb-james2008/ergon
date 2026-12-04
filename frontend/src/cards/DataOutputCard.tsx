@@ -31,7 +31,7 @@ export function DataOutputCard({ card }: { card: DataOutputCardData }) {
   return (
     <section
       aria-label={`Data output: ${scrubUserText(card.title)}`}
-      className="rounded-lg border border-hairline bg-surface p-4 shadow-card"
+      className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -43,9 +43,9 @@ export function DataOutputCard({ card }: { card: DataOutputCardData }) {
         </span>
       </div>
 
-      <h3 className="mt-2.5 text-ui font-medium text-ink">{scrubUserText(card.title)}</h3>
+      <h3 className="mt-2.5 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(card.title)}</h3>
       {card.summary && (
-        <p className="mt-1 text-sm text-ink-2">{scrubUserText(card.summary)}</p>
+        <p className="mt-1 break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(card.summary)}</p>
       )}
 
       {hasSeries && (card.format === "chart" || card.format === "metrics") && (
@@ -74,7 +74,7 @@ export function DataOutputCard({ card }: { card: DataOutputCardData }) {
             <TableHeader>
               <TableRow>
                 {card.columns.map((col) => (
-                  <TableHead key={col} className="text-xs font-medium uppercase tracking-label text-ink-3">
+                  <TableHead key={col} className="text-xs font-medium text-ink-3">
                     {scrubUserText(col)}
                   </TableHead>
                 ))}

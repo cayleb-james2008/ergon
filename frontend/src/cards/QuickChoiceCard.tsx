@@ -22,7 +22,7 @@ export function QuickChoiceCard({
   return (
     <section
       aria-label={scrubUserText(card.prompt)}
-      className="rounded-lg border border-hairline bg-surface p-4 shadow-card"
+      className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 text-xs font-medium text-ink-2">
@@ -32,7 +32,7 @@ export function QuickChoiceCard({
         {card.selected_id && <PhasePill phase="Selected" tone="active" />}
       </div>
 
-      <p className="mt-2 text-ui font-medium text-ink">{scrubUserText(card.prompt)}</p>
+      <p className="mt-2 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(card.prompt)}</p>
 
       <div className="mt-3 flex flex-col gap-2">
         {card.choices.map((c) => {
@@ -41,15 +41,15 @@ export function QuickChoiceCard({
             <Button
               key={c.id}
               variant={selected ? "default" : "outline"}
-              className="h-auto justify-between px-3 py-2 text-left whitespace-normal"
+              className="h-auto sm:h-auto w-full min-w-0 justify-between px-3 py-2 text-left whitespace-normal"
               loading={savingId === c.id}
               disabled={Boolean(card.selected_id && !selected)}
               onClick={() => void choose(c.id)}
             >
               <span className="flex min-w-0 flex-col items-start gap-0.5">
-                <span className="text-sm font-medium">{scrubUserText(c.label)}</span>
+                <span className="break-words text-sm font-medium [overflow-wrap:anywhere]">{scrubUserText(c.label)}</span>
                 {c.description && (
-                  <span className="text-xs opacity-80">{scrubUserText(c.description)}</span>
+                  <span className="break-words text-xs opacity-80 [overflow-wrap:anywhere]">{scrubUserText(c.description)}</span>
                 )}
               </span>
               {selected && <Check className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />}

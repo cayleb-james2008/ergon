@@ -14,8 +14,8 @@ import { Tag } from "@/parts";
 import { call, type WorkspaceFile, type WorkspaceFileContent } from "@/lib/api";
 import { parseDelimited } from "@/lib/tableParse";
 
-function FileIcon({ ext }: { ext: string }) {
-  const e = ext.toLowerCase();
+function FileIcon({ ext }: { ext?: string }) {
+  const e = String(ext ?? "").toLowerCase();
   if (e === "csv" || e === "tsv" || e === "xlsx") {
     return <FileSpreadsheet className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />;
   }
@@ -48,10 +48,12 @@ export function FilePreviewTrigger({
     setContent(null);
   }, [file.path]);
 
-  const isCsv = file.ext.toLowerCase() === "csv" || file.ext.toLowerCase() === "tsv";
+  const extLower = String(file.ext ?? "").toLowerCase();
+  const displayName = file.name || file.path;
+  const isCsv = extLower === "csv" || extLower === "tsv";
   const rows =
     isCsv && content?.content
-      ? parseDelimited(content.content, file.ext.toLowerCase() === "tsv" ? "\t" : ",")
+      ? parseDelimited(content.content, extLower === "tsv" ? "\t" : ",")
       : [];
 
   return (
@@ -61,7 +63,7 @@ export function FilePreviewTrigger({
       trigger={
         <span className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink">
           <FileIcon ext={file.ext} />
-          {!collapsed && <span className="min-w-0 flex-1 truncate">{file.name}</span>}
+          {!collapsed && <span className="min-w-0 flex-1 truncate">{displayName}</span>}
         </span>
       }
       body={(s) => (
@@ -69,7 +71,7 @@ export function FilePreviewTrigger({
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <Tag k="mint">{file.ext || "file"}</Tag>
+                <Tag k="mint">{extLower || "file"}</Tag>
                 {content?.sha256 && (
                   <span className="font-mono text-xs text-ink-3">
                     {content.sha256.slice(0, 12)}
@@ -77,7 +79,7 @@ export function FilePreviewTrigger({
                 )}
               </div>
               <s.Title className="mt-1.5 truncate text-title font-medium text-ink">
-                {file.name}
+                {displayName}
               </s.Title>
               <s.Sub className="truncate font-mono text-xs text-ink-3">{file.path}</s.Sub>
             </div>
@@ -95,7 +97,7 @@ export function FilePreviewTrigger({
                 <TableHeader>
                   <TableRow>
                     {rows[0].map((col, idx) => (
-                      <TableHead key={idx} className="text-xs font-medium uppercase tracking-label text-ink-3">
+                      <TableHead key={idx} className="text-xs font-medium text-ink-3">
                         {col}
                       </TableHead>
                     ))}

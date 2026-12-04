@@ -2103,12 +2103,23 @@ pub fn execute_tool_full(
                 .find(|p| p.id == ctx.person_id)
                 .map(|p| p.name.clone())
                 .unwrap_or_else(|| ctx.person_id.clone());
+            let mut ticket_args = args.clone();
+            if let Some(obj) = ticket_args.as_object_mut() {
+                let needs_filed_by = obj
+                    .get("filed_by")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .is_none_or(|s| s.is_empty());
+                if needs_filed_by {
+                    obj.insert("filed_by".to_string(), json!("agent"));
+                }
+            }
             let (ticket, deduplicated) = crate::support_tickets::create_ticket(
                 &ctx.root_data_dir,
                 &cfg.data_dir,
                 &ctx.person_id,
                 &person_name,
-                args,
+                &ticket_args,
             )?;
             Ok(serde_json::json!({
                 "ok": true,
@@ -2118,42 +2129,20 @@ pub fn execute_tool_full(
             .to_string())
         }
         _ => {
-            // An installed library skill, called by its item id.
-            let suite = library::load_suite(&cfg.data_dir);
-            if suite.installed.iter().any(|i| i == name) {
-                // Clone what the run needs and DROP the library lock
-                // before executing: a skill can run for seconds (and
-                // fetch over the network), and holding the
-                // company-wide mutex across it froze every
-                // library-dependent surface for its whole duration.
-                let runnable = {
-                    let lib = ctx.library.lock().unwrap();
-                    lib.get(name).and_then(|item| {
-                        if matches!(item.kind.as_str(), "skill" | "tool") && !item.builtin {
-                            let values: Vec<String> = item
-                                .params
-                                .iter()
-                                .map(|p| match &args[p.as_str()] {
-                                    Value::String(s) => s.clone(),
-                                    Value::Number(n) => n.to_string(),
-                                    Value::Bool(b) => b.to_string(),
-                                    _ => String::new(),
-                                })
-                                .collect();
-                            Some((item.source.clone(), values))
-                        } else {
-                            None
-                        }
-                    })
-                };
-                if let Some((source, values)) = runnable {
-                    return skills::run_library_skill(cfg, &source, &values);
-                }
-            }
-            // An active personal harness overlay skill, called by id.
+            // Prefer an active personal harness overlay skill/tool when it is newer
+            // than (or absent from) the shared company library.
+            let lib_version = {
+                let lib = ctx.library.lock().unwrap();
+                lib.get(name).map(|i| i.version)
+            };
             let overlay = crate::harness_steward::load_overlay_skills(&cfg.data_dir)
                 .into_iter()
-                .find(|s| s.id == name && s.status == "active");
+                .find(|s| {
+                    s.id == name
+                        && s.status == "active"
+                        && matches!(s.kind.as_str(), "skill" | "tool")
+                        && lib_version.is_none_or(|v| s.version > v)
+                });
             if let Some(ov) = overlay {
                 let values: Vec<String> = ov
                     .params
@@ -2189,6 +2178,38 @@ pub fn execute_tool_full(
                     }
                 }
                 return res;
+            }
+            // An installed library skill, called by its item id.
+            let suite = library::load_suite(&cfg.data_dir);
+            if suite.installed.iter().any(|i| i == name) {
+                // Clone what the run needs and DROP the library lock
+                // before executing: a skill can run for seconds (and
+                // fetch over the network), and holding the
+                // company-wide mutex across it froze every
+                // library-dependent surface for its whole duration.
+                let runnable = {
+                    let lib = ctx.library.lock().unwrap();
+                    lib.get(name).and_then(|item| {
+                        if matches!(item.kind.as_str(), "skill" | "tool") && !item.builtin {
+                            let values: Vec<String> = item
+                                .params
+                                .iter()
+                                .map(|p| match &args[p.as_str()] {
+                                    Value::String(s) => s.clone(),
+                                    Value::Number(n) => n.to_string(),
+                                    Value::Bool(b) => b.to_string(),
+                                    _ => String::new(),
+                                })
+                                .collect();
+                            Some((item.source.clone(), values))
+                        } else {
+                            None
+                        }
+                    })
+                };
+                if let Some((source, values)) = runnable {
+                    return skills::run_library_skill(cfg, &source, &values);
+                }
             }
             execute_tool_with_scope(cfg, &ctx.root_data_dir, &ctx.person_id, name, args)
         }

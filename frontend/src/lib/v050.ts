@@ -1,9 +1,11 @@
 import { call, type Person, type Res, type SupportTicket, type WorkspaceFile } from "@/lib/api";
 
 // Scrub internal engine jargon (#155) before rendering any user-facing text.
-export function scrubUserText(raw: string): string {
-  if (!raw) return "";
-  return raw
+export function scrubUserText(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  const text = typeof raw === "string" ? raw : String(raw);
+  if (!text) return "";
+  return text
     .replace(/Rune script/gi, "workflow script")
     .replace(/Rune skill/gi, "workflow")
     .replace(/Rune VM/gi, "workflow engine")

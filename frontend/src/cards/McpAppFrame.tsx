@@ -12,7 +12,7 @@ export function McpAppFrame({ url, title }: { url: string; title?: string }) {
           <AppWindow className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
           <span>{title || "Interactive app"}</span>
         </span>
-        <span className="font-mono text-xs text-ink-3">sandbox</span>
+        <span className="text-xs text-ink-3">sandbox</span>
       </div>
       <iframe
         src={url}

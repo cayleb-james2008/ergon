@@ -15,19 +15,19 @@ export function DeliverableCard({
   return (
     <section
       aria-label={`Deliverable: ${scrubUserText(card.title)}`}
-      className="rounded-lg border border-hairline bg-surface p-4 shadow-card"
+      className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <FileText className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
           <Tag k="mint">{kindLabel}</Tag>
         </div>
-        <span className="font-mono text-xs text-ink-3">{card.path}</span>
+        <span className="min-w-0 break-all font-mono text-xs text-ink-3">{card.path}</span>
       </div>
 
-      <h3 className="mt-2.5 text-ui font-medium text-ink">{scrubUserText(card.title)}</h3>
+      <h3 className="mt-2.5 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(card.title)}</h3>
       {card.summary && (
-        <p className="mt-1 text-sm text-ink-2">{scrubUserText(card.summary)}</p>
+        <p className="mt-1 break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(card.summary)}</p>
       )}
 
       {card.citations.length > 0 && (

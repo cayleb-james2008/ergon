@@ -43,7 +43,7 @@ export function SwarmProgressCard({
   return (
     <section
       aria-label={`Swarm progress: ${scrubUserText(card.title)}`}
-      className="relative overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card"
+      className="relative box-border w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card"
     >
       {live && <BorderTrail size={48} className="bg-blue" />}
 

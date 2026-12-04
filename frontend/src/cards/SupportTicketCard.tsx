@@ -10,7 +10,7 @@ export function SupportTicketCard({ card }: { card: SupportTicketCardData }) {
   return (
     <section
       aria-label={`Support ticket: ${scrubUserText(card.title)}`}
-      className="rounded-lg border border-hairline bg-surface p-4 shadow-card"
+      className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">

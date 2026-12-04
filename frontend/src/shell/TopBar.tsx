@@ -13,6 +13,7 @@ import DynamicIsland, {
 } from "@/components/ui/dynamic-island";
 import { ErgonLogo } from "@/shell/ErgonLogo";
 import { MobileSidebarButton } from "@/shell/Sidebar";
+import { openThing } from "@/chrome/FocusSheet";
 import { NativePopover } from "@/chrome/NativePrimitives";
 import { Dot } from "@/parts";
 import * as preset from "@/motion";
@@ -120,7 +121,12 @@ export function TopBar({
             {navTabs.map((t) => {
               const active = face === t.id;
               return (
-                <TabsTrigger key={t.id} value={t.id} className="relative px-2.5">
+                <TabsTrigger
+                  key={t.id}
+                  value={t.id}
+                  data-answers-via={t.id === "live" ? "2" : t.id === "manage" ? "3" : undefined}
+                  className="relative px-2.5"
+                >
                   <span className="relative z-10 inline-flex items-center gap-1.5">
                     <span>{t.label}</span>
                     {t.id === "live" && busy && <Dot className="bg-blue" />}
@@ -153,8 +159,9 @@ export function TopBar({
         <NativePopover
           triggerLabel="Status"
           triggerIcon={<Info className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />}
+          triggerProps={!showManage ? { "data-answers-via": "3" } : undefined}
         >
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-2" data-answers={!showManage ? "3" : undefined}>
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink">Stream connection</span>
               <span className="font-mono text-xs text-ink-2">{streamStatus}</span>
@@ -162,6 +169,19 @@ export function TopBar({
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-ink">Command menu</span>
               <Kbd>⌘K</Kbd>
+            </div>
+            <div className="border-t border-hairline pt-2">
+              <p className="text-xs text-ink-2">
+                Employee node, IT support tickets, and library updates are managed with IT help.
+              </p>
+              <Button
+                variant="outline"
+                size="xs"
+                className="mt-2 w-full justify-center"
+                onClick={() => openThing("help")}
+              >
+                Open IT &amp; Agent Help
+              </Button>
             </div>
           </div>
         </NativePopover>

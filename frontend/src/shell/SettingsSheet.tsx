@@ -46,7 +46,7 @@ export function SettingsSheet({
       trigger={
         <span
           className={cn(
-            "flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink",
+            "flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink active:bg-track",
             collapsed && "justify-center px-0"
           )}
         >
@@ -67,7 +67,7 @@ export function SettingsSheet({
           </div>
 
           <div className="flex flex-col gap-2 border-t border-hairline pt-4">
-            <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+            <span className="text-xs font-medium text-ink-3">
               Theme
             </span>
             <div className="inline-flex w-full rounded-lg bg-track p-1">
@@ -101,7 +101,7 @@ export function SettingsSheet({
           </div>
 
           <div className="flex flex-col gap-2 border-t border-hairline pt-4">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-label text-ink-3">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
               <SlidersHorizontal className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
               Experience mode
             </span>
@@ -112,7 +112,7 @@ export function SettingsSheet({
                   <Button
                     key={opt.id}
                     variant={active ? "default" : "outline"}
-                    className="h-auto flex-col items-start gap-0.5 px-3 py-2.5 text-left"
+                    className="h-auto sm:h-auto flex-col items-start gap-0.5 px-3 py-2.5 text-left"
                     onClick={() => setUiMode(opt.id)}
                   >
                     <span className="text-sm font-medium">{opt.label}</span>
@@ -124,7 +124,7 @@ export function SettingsSheet({
           </div>
 
           <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-label text-ink-3">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
               <Shield className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
               Account &amp; device
             </span>

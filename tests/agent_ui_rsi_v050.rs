@@ -820,3 +820,228 @@ fn harness_steward_reconcile_oss_license_dry_run_rollback_and_promotions() {
     );
     assert!(prompt.contains("PERSONAL HARNESS OVERLAY SKILLS"));
 }
+
+#[test]
+fn non_admin_improve_library_item_sandbox_overlay_promotion_and_tripwire_guards() {
+    let env = TestEnv::new("rbac-overlay-promo");
+    let mut initial_lib = library::Library::load(&env.cfg.data_dir);
+    let v1_src = r#"pub fn main(label) {
+    `[TAG:${label}]`
+}"#;
+    let v1_test = json!({
+        "name": "basic_tag",
+        "args": ["ops"],
+        "expect_ok": true,
+        "expect_output_contains": "[TAG:ops]"
+    });
+    initial_lib
+        .publish_tool(
+            "Tag Formatter",
+            "Formats a label tag",
+            vec!["label".to_string()],
+            v1_src.to_string(),
+            vec![v1_test],
+            json!({ "passed": 1, "total": 1 }),
+            "admin",
+        )
+        .unwrap();
+    initial_lib.save(&env.cfg.data_dir);
+
+    let addr = spawn_server(env.cfg.clone());
+    let setup = http_req(
+        addr,
+        "POST",
+        "/api/auth/setup",
+        None,
+        Some(json!({
+            "username": "alice",
+            "password": "AlicePassword123!",
+            "display_name": "Alice",
+        })),
+    );
+    assert_eq!(setup.status, 201);
+    let admin_cookie = setup.session_cookie().unwrap();
+
+    let create_bob = http_req(
+        addr,
+        "POST",
+        "/api/auth/users",
+        Some(&admin_cookie),
+        Some(json!({
+            "username": "bob",
+            "password": "BobPassword123!",
+            "display_name": "Bob",
+            "role": "member",
+            "person_id": "bob",
+        })),
+    );
+    assert_eq!(create_bob.status, 201, "create bob failed: {}", create_bob.body);
+
+    let bob_login = http_req(
+        addr,
+        "POST",
+        "/api/auth/login",
+        None,
+        Some(json!({ "username": "bob", "password": "BobPassword123!" })),
+    );
+    assert_eq!(bob_login.status, 200);
+    let bob_cookie = bob_login.session_cookie().unwrap();
+
+    let bob_cfg = env.cfg.person_config(&Person {
+        id: "bob".to_string(),
+        name: "Bob".to_string(),
+        role: "member".to_string(),
+    });
+    bob_cfg.ensure_dirs().unwrap();
+    let bob_lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let bob_ctx = ToolCtx {
+        library: bob_lib.clone(),
+        root_data_dir: env.cfg.data_dir.clone(),
+        person_id: "bob".to_string(),
+    };
+
+    // 1. Broken candidate from non-admin Bob is rejected by sandbox BEFORE writing overlay or promotion.
+    let broken: Value = serde_json::from_str(
+        &execute_tool_full(
+            &bob_cfg,
+            &bob_ctx,
+            "improve_library_item",
+            &json!({
+                "item_id": "tag-formatter",
+                "source": "pub fn main(label) { \"BROKEN\" }",
+                "note": "Broken edit"
+            }),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(broken["promoted"], json!(false));
+    assert_eq!(broken["promotion_queued"], json!(false));
+    assert!(broken["regressions"].as_u64().unwrap() >= 1);
+    assert!(harness_steward::load_overlay_skills(&bob_cfg.data_dir).is_empty());
+    assert!(harness_steward::load_promotions(&env.cfg.data_dir).is_empty());
+    assert_eq!(
+        library::Library::load(&env.cfg.data_dir)
+            .get("tag-formatter")
+            .unwrap()
+            .version,
+        1
+    );
+
+    // 2. Passing candidate writes personal overlay_skills.json + queues company promotion without mutating library.json.
+    let v2_src = r#"pub fn main(label) {
+    let clean = label.trim();
+    if clean == "" { return "[TAG:NONE]"; }
+    `[TAG:${clean}]`
+}"#;
+    let passed: Value = serde_json::from_str(
+        &execute_tool_full(
+            &bob_cfg,
+            &bob_ctx,
+            "improve_library_item",
+            &json!({
+                "item_id": "tag-formatter",
+                "description": "Formats a trimmed label tag",
+                "source": v2_src,
+                "tests": [{
+                    "name": "trims_whitespace",
+                    "args": ["  ops  "],
+                    "expect_ok": true,
+                    "expect_output_contains": "[TAG:ops]"
+                }],
+                "note": "Trim whitespace from label"
+            }),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(passed["ok"], json!(true));
+    assert_eq!(passed["scope"], json!("personal_overlay"));
+    assert_eq!(passed["promoted"], json!(false));
+    assert_eq!(passed["sandbox_passed"], json!(true));
+    assert_eq!(passed["promotion_queued"], json!(true));
+    let promo_id = passed["promotion_id"].as_str().unwrap().to_string();
+    assert!(!promo_id.is_empty());
+
+    // Shared library.json MUST still be v1.
+    assert_eq!(
+        library::Library::load(&env.cfg.data_dir)
+            .get("tag-formatter")
+            .unwrap()
+            .version,
+        1
+    );
+
+    // Bob's personal overlay_skills.json uses canonical {"skills": [...]} schema and is runnable immediately.
+    let overlays = harness_steward::load_overlay_skills(&bob_cfg.data_dir);
+    let bob_ov = overlays.iter().find(|s| s.id == "tag-formatter").unwrap();
+    assert_eq!(bob_ov.kind, "tool");
+    assert_eq!(bob_ov.origin, "self_evolved");
+    assert!(bob_ov.source.contains("label.trim()"));
+    let ov_run = execute_tool_full(
+        &bob_cfg,
+        &bob_ctx,
+        "tag-formatter",
+        &json!({ "label": "  billing  " }),
+    )
+    .unwrap();
+    assert_eq!(ov_run, "[TAG:billing]");
+
+    // Company promotions queue holds the canonical pending entry.
+    let promos = harness_steward::load_promotions(&env.cfg.data_dir);
+    let promo = promos.iter().find(|p| p["id"] == promo_id).unwrap();
+    assert_eq!(promo["item_id"], json!("tag-formatter"));
+    assert_eq!(promo["kind"], json!("tool"));
+    assert_eq!(promo["author_person_id"], json!("bob"));
+    assert_eq!(promo["author"], json!("bob"));
+    assert_eq!(promo["status"], json!("pending"));
+    assert!(promo["source"].as_str().unwrap().contains("label.trim()"));
+    assert!(promo["content"].as_str().unwrap().contains("label.trim()"));
+
+    // 3. Non-admin Bob is forbidden from approving promotions; Admin Alice approves and updates library.json.
+    let bob_approve = http_req(
+        addr,
+        "POST",
+        &format!("/api/management/promotions/{promo_id}/approve"),
+        Some(&bob_cookie),
+        Some(json!({})),
+    );
+    assert_eq!(bob_approve.status, 403);
+
+    let admin_approve = http_req(
+        addr,
+        "POST",
+        &format!("/api/management/promotions/{promo_id}/approve"),
+        Some(&admin_cookie),
+        Some(json!({})),
+    );
+    assert_eq!(admin_approve.status, 200, "approve failed: {}", admin_approve.body);
+    let approved_json = admin_approve.json();
+    assert_eq!(approved_json["ok"], json!(true));
+    assert_eq!(approved_json["promotion"]["status"], json!("approved"));
+
+    let lib_after = library::Library::load(&env.cfg.data_dir);
+    let updated_item = lib_after.get("tag-formatter").unwrap();
+    assert_eq!(updated_item.version, 2);
+    assert!(updated_item.source.contains("label.trim()"));
+    assert_eq!(updated_item.description, "Formats a trimmed label tag");
+}
+
+#[test]
+fn ergon_mode_manager_loopback_allows_management_when_unauth_and_enforces_rbac_when_auth_set() {
+    let _env_guard = ENV_LOCK.lock().unwrap();
+    let env = TestEnv::new("mode-manager-unauth");
+    std::env::set_var("ERGON_MODE", "manager");
+    let addr = spawn_server(env.cfg.clone());
+
+    let boot = http_req(addr, "GET", "/api/session/bootstrap", None, None);
+    assert_eq!(boot.status, 200);
+    assert_eq!(boot.json()["mode"], json!("manager"));
+
+    let tickets = http_req(addr, "GET", "/api/management/tickets", None, None);
+    assert_eq!(tickets.status, 200, "unauth loopback manager mode should allow /api/management/tickets: {}", tickets.body);
+    let promos = http_req(addr, "GET", "/api/management/promotions", None, None);
+    assert_eq!(promos.status, 200, "unauth loopback manager mode should allow /api/management/promotions: {}", promos.body);
+
+    std::env::remove_var("ERGON_MODE");
+}

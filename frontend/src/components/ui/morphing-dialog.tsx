@@ -14,6 +14,7 @@ import {
   AnimatePresence,
   MotionConfig,
   Transition,
+  useReducedMotion,
   Variant,
 } from 'motion/react';
 import { createPortal } from 'react-dom';
@@ -77,9 +78,13 @@ export type MorphingDialogProps = {
 };
 
 function MorphingDialog({ children, transition }: MorphingDialogProps) {
+  const reduced = useReducedMotion();
+  const effectiveTransition = reduced ? { duration: 0 } : transition;
   return (
-    <MorphingDialogProvider>
-      <MotionConfig transition={transition}>{children}</MotionConfig>
+    <MorphingDialogProvider transition={effectiveTransition}>
+      <MotionConfig transition={effectiveTransition} reducedMotion='user'>
+        {children}
+      </MotionConfig>
     </MorphingDialogProvider>
   );
 }
@@ -107,6 +112,7 @@ function MorphingDialogTrigger({
   thing,
 }: MorphingDialogTriggerProps) {
   const { setIsOpen, isOpen, uniqueId } = useMorphingDialog();
+  const reduced = useReducedMotion();
 
   const handleClick = useCallback(() => {
     if (blocked) return;
@@ -127,7 +133,7 @@ function MorphingDialogTrigger({
   return (
     <motion.button
       ref={triggerRef}
-      layoutId={`dialog-${uniqueId}`}
+      layoutId={reduced ? undefined : `dialog-${uniqueId}`}
       className={cn('relative cursor-pointer', className)}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
@@ -155,6 +161,7 @@ function MorphingDialogContent({
   style,
 }: MorphingDialogContentProps) {
   const { setIsOpen, isOpen, uniqueId, triggerRef } = useMorphingDialog();
+  const reduced = useReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null!);
   const [firstFocusableElement, setFirstFocusableElement] =
     useState<HTMLElement | null>(null);
@@ -218,7 +225,7 @@ function MorphingDialogContent({
   return (
     <motion.div
       ref={containerRef}
-      layoutId={`dialog-${uniqueId}`}
+      layoutId={reduced ? undefined : `dialog-${uniqueId}`}
       className={cn('overflow-hidden', className)}
       style={style}
       role='dialog'
@@ -239,6 +246,7 @@ export type MorphingDialogContainerProps = {
 
 function MorphingDialogContainer({ children }: MorphingDialogContainerProps) {
   const { isOpen, uniqueId } = useMorphingDialog();
+  const reduced = useReducedMotion();
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
@@ -255,9 +263,10 @@ function MorphingDialogContainer({ children }: MorphingDialogContainerProps) {
           <motion.div
             key={`backdrop-${uniqueId}`}
             className='fixed inset-0 h-full w-full bg-white/40 backdrop-blur-xs dark:bg-black/40'
-            initial={{ opacity: 0 }}
+            initial={reduced ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            exit={reduced ? undefined : { opacity: 0 }}
+            transition={reduced ? { duration: 0 } : undefined}
           />
           <div className='fixed inset-0 z-50 flex items-center justify-center'>
             {children}
@@ -281,13 +290,14 @@ function MorphingDialogTitle({
   style,
 }: MorphingDialogTitleProps) {
   const { uniqueId } = useMorphingDialog();
+  const reduced = useReducedMotion();
 
   return (
     <motion.div
-      layoutId={`dialog-title-container-${uniqueId}`}
+      layoutId={reduced ? undefined : `dialog-title-container-${uniqueId}`}
       className={className}
       style={style}
-      layout
+      layout={!reduced}
     >
       {children}
     </motion.div>
@@ -306,10 +316,11 @@ function MorphingDialogSubtitle({
   style,
 }: MorphingDialogSubtitleProps) {
   const { uniqueId } = useMorphingDialog();
+  const reduced = useReducedMotion();
 
   return (
     <motion.div
-      layoutId={`dialog-subtitle-container-${uniqueId}`}
+      layoutId={reduced ? undefined : `dialog-subtitle-container-${uniqueId}`}
       className={className}
       style={style}
     >

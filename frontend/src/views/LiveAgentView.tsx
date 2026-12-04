@@ -19,6 +19,7 @@ import {
 import type { UiMode } from "@/state/useErgonState";
 
 const WORKER_MODELS = ["default", "claude-sonnet-4-5", "gpt-5.2", "gemini-3-flash"];
+const fmtChannel = (ch: unknown) => String(ch ?? "general").replace(/^#+/, "");
 
 export function LiveAgentView({
   uiMode,
@@ -85,9 +86,10 @@ export function LiveAgentView({
 
   const people: Person[] = members.map((m, idx) => {
     const tones: Person["tone"][] = ["sky", "violet", "rose", "grey"];
+    const name = scrubUserText(m.name) || `worker-${idx + 1}`;
     return {
-      name: scrubUserText(m.name),
-      initials: m.name.slice(0, 2).toUpperCase(),
+      name,
+      initials: name.slice(0, 2).toUpperCase(),
       tone: tones[idx % tones.length],
     };
   });
@@ -112,20 +114,20 @@ export function LiveAgentView({
       <section
         id="live-agent-view"
         aria-label="Live task overview"
-        className="min-h-0 flex-1 overflow-y-auto bg-canvas px-4 py-6"
+        className="min-h-0 w-full min-w-0 max-w-full flex-1 overflow-y-auto overflow-x-hidden bg-canvas px-3 py-5 sm:px-4 sm:py-6"
         data-answers="2"
       >
-        <div className="mx-auto flex w-full max-w-[820px] flex-col gap-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 rounded-panel border border-hairline bg-surface p-5 shadow-card">
+        <div className="mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-5">
+          <div className="flex min-w-0 flex-wrap items-start justify-between gap-4 rounded-panel border border-hairline bg-surface p-5 shadow-card">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <Tag k="ops">{isRunning ? "In progress" : "Ready"}</Tag>
                 {swarm && <span className="font-mono text-xs text-ink-3">{swarm.id}</span>}
               </div>
-              <h1 className="mt-2 text-title font-medium text-ink">
+              <h1 className="mt-2 break-words text-title font-medium text-ink [overflow-wrap:anywhere]">
                 {scrubUserText(plan?.goal.title || swarm?.title || "Current agent activity")}
               </h1>
-              <p className="mt-1 text-sm text-ink-2">
+              <p className="mt-1 break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
                 {scrubUserText(
                   plan?.goal.line ||
                     "Your agent is ready. Active tasks, progress milestones, and live previews appear here."
@@ -141,10 +143,10 @@ export function LiveAgentView({
 
           <WorkingThoughtStrip thoughts={thoughts} busy={busy} startedMs={runStartedMs} />
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="grid min-w-0 gap-4 md:grid-cols-2">
+            <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+                <span className="text-xs font-medium text-ink-3">
                   Milestones
                 </span>
                 <People people={people} size={24} />
@@ -158,7 +160,7 @@ export function LiveAgentView({
                     <li key={t.id} className="flex items-center justify-between gap-2 text-sm">
                       <span className="truncate text-ink">{scrubUserText(t.title)}</span>
                       <PhasePill
-                        phase={t.status.replace("_", " ")}
+                        phase={String(t.status || "pending").replace("_", " ")}
                         tone={t.status === "done" ? "active" : t.status === "in_progress" ? "info" : "inactive"}
                       />
                     </li>
@@ -167,10 +169,10 @@ export function LiveAgentView({
               </ul>
             </div>
 
-            <div className="relative flex flex-col gap-3 overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card">
+            <div className="relative flex min-w-0 flex-col gap-3 overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card">
               {isRunning && <BorderTrail size={48} className="bg-blue" />}
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-label text-ink-3">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
                   <Monitor className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
                   <span>Workspace preview</span>
                 </span>
@@ -213,35 +215,36 @@ export function LiveAgentView({
     <section
       id="live-agent-view"
       aria-label="Swarm command pane"
-      className="min-h-0 flex-1 overflow-y-auto bg-canvas px-4 py-5"
+      className="min-h-0 w-full min-w-0 max-w-full flex-1 overflow-y-auto overflow-x-hidden bg-canvas px-3 py-4 sm:px-4 sm:py-5"
       data-answers="2"
     >
-      <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-4">
+      <div className="mx-auto flex w-full min-w-0 max-w-[1280px] flex-col gap-4">
         {/* Header bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hairline bg-surface px-4 py-3 shadow-card">
-          <div className="flex flex-wrap items-center gap-3">
-            <Users className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <div>
-              <h1 className="text-ui font-medium text-ink">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-hairline bg-surface px-4 py-3 shadow-card">
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <Users className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
+            <div className="min-w-0">
+              <h1 className="break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">
                 {scrubUserText(plan?.goal.title || swarm?.title || "Swarm Command Pane")}
               </h1>
-              <p className="text-xs text-ink-2">
+              <p className="break-words text-xs text-ink-2 [overflow-wrap:anywhere]">
                 {scrubUserText(plan?.goal.line || "Select or start a swarm to inspect workers, board messages, and live tools.")}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {tasks.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
                 {tasks.slice(0, 4).map((t) => (
                   <Button
                     key={t.id}
                     variant={t.id === swarm?.id ? "default" : "outline"}
                     size="xs"
+                    className="max-w-full truncate"
                     onClick={() => void onSelectSwarm(t.id)}
                   >
-                    {scrubUserText(t.title)}
+                    <span className="truncate">{scrubUserText(t.title) || t.id}</span>
                   </Button>
                 ))}
               </div>
@@ -262,22 +265,22 @@ export function LiveAgentView({
         </div>
 
         {/* Top summary strip */}
-        <div className="grid gap-4 lg:grid-cols-3">
-          <div className="flex flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card lg:col-span-2">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-3">
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card lg:col-span-2">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+              <span className="text-xs font-medium text-ink-3">
                 Plan threads &amp; tasks
               </span>
-              <span className="font-mono text-xs text-ink-3 tabular-nums">
+              <span className="text-xs text-ink-3 tabular-nums">
                 v{plan?.version ?? 1} · {doneCount}/{totalTasks} done
               </span>
             </div>
             <Tracker data={trackerBlocks} />
-            <div className="grid gap-2 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-2 sm:grid-cols-2">
               {(plan?.tasks ?? []).map((t) => (
                 <div
                   key={t.id}
-                  className="flex items-center justify-between gap-2 rounded-md bg-board px-3 py-2"
+                  className="flex min-w-0 items-center justify-between gap-2 rounded-md bg-board px-3 py-2"
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-ink">{scrubUserText(t.title)}</p>
@@ -294,10 +297,10 @@ export function LiveAgentView({
             </div>
           </div>
 
-          <div className="relative flex flex-col gap-2.5 overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="relative flex min-w-0 flex-col gap-2.5 overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card">
             {isRunning && <BorderTrail size={48} className="bg-blue" />}
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-label text-ink-3">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
                 <Camera className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
                 <span>Screenshots &amp; progress</span>
               </span>
@@ -323,11 +326,11 @@ export function LiveAgentView({
         </div>
 
         {/* Worker Roster + Live Board + Tool Activity */}
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-3">
           {/* Worker Roster */}
-          <div className="flex flex-col gap-2.5 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <div className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-hairline bg-surface p-4 shadow-card">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+              <span className="text-xs font-medium text-ink-3">
                 Workers
               </span>
               <Count n={members.length} />
@@ -342,10 +345,10 @@ export function LiveAgentView({
                 {members.map((m) => (
                   <li
                     key={m.name}
-                    className="flex flex-col gap-2 rounded-md border border-hairline bg-board p-3"
+                    className="flex min-w-0 flex-col gap-2 rounded-md border border-hairline bg-board p-3"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-medium text-ink">@{m.name}</span>
+                      <span className="min-w-0 truncate font-mono text-xs font-medium text-ink">@{m.name}</span>
                       <PhasePill
                         phase={m.state}
                         tone={m.state === "working" ? "info" : m.state === "done" ? "active" : "warn"}
@@ -372,7 +375,7 @@ export function LiveAgentView({
                           id={`model-${m.name}`}
                           value={m.model}
                           onChange={(e) => void onSwitchWorkerModel(swarm.id, m.name, e.target.value)}
-                          className="h-7 rounded-md border border-input bg-surface px-2 font-mono text-xs text-ink"
+                          className="h-7 min-w-0 flex-1 rounded-md border border-input bg-surface px-2 font-mono text-xs text-ink"
                         >
                           {[m.model, ...WORKER_MODELS.filter((wm) => wm !== m.model)].map((opt) => (
                             <option key={opt} value={opt}>
@@ -396,7 +399,7 @@ export function LiveAgentView({
 
             {/* Live tool stream */}
             <div className="mt-2 border-t border-hairline pt-3">
-              <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-label text-ink-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-ink-3">
                 <Terminal className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
                 <span>Live tool activity</span>
               </div>
@@ -418,9 +421,9 @@ export function LiveAgentView({
           </div>
 
           {/* Live Swarm Board (#seq / @mention) */}
-          <div className="flex flex-col rounded-lg border border-hairline bg-surface p-4 shadow-card lg:col-span-2">
+          <div className="flex min-w-0 flex-col rounded-lg border border-hairline bg-surface p-4 shadow-card lg:col-span-2">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-              <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+              <span className="text-xs font-medium text-ink-3">
                 Swarm board
               </span>
               <div className="flex flex-wrap items-center gap-1">
@@ -431,34 +434,34 @@ export function LiveAgentView({
                     size="xs"
                     onClick={() => setChannelFilter(ch)}
                   >
-                    #{ch}
+                    #{fmtChannel(ch)}
                   </Button>
                 ))}
               </div>
             </div>
 
-            <div className="min-h-[260px] flex-1 overflow-y-auto rounded-md border border-hairline bg-board p-3">
+            <div className="min-h-[260px] min-w-0 flex-1 overflow-y-auto rounded-md border border-hairline bg-board p-3">
               {filteredBoard.length === 0 ? (
                 <p className="py-10 text-center text-sm text-ink-3">
-                  No messages posted to #{channelFilter} yet.
+                  No messages posted to #{fmtChannel(channelFilter)} yet.
                 </p>
               ) : (
-                <ul className="flex flex-col gap-2.5">
+                <ul className="flex min-w-0 flex-col gap-2.5">
                   {filteredBoard.map((msg) => (
                     <li
                       key={msg.seq}
-                      className="rounded-md border border-hairline bg-surface px-3 py-2 text-sm"
+                      className="min-w-0 rounded-md border border-hairline bg-surface px-3 py-2 text-sm"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <span className="font-mono text-xs font-medium text-ink">
                             #{msg.seq} @{msg.agent}
                           </span>
-                          <Tag k="neutral">#{msg.channel}</Tag>
+                          <Tag k="neutral">#{fmtChannel(msg.channel)}</Tag>
                         </div>
                         <span className="font-mono text-xs text-ink-3">{msg.kind}</span>
                       </div>
-                      <p className="mt-1 text-sm text-ink-2 whitespace-pre-wrap">
+                      <p className="mt-1 break-words text-sm text-ink-2 whitespace-pre-wrap [overflow-wrap:anywhere]">
                         {scrubUserText(msg.text)}
                       </p>
                     </li>
@@ -476,14 +479,14 @@ export function LiveAgentView({
                   setBoardDraft("");
                   void onPostBoardMessage(swarm.id, txt, channelFilter === "all" ? "general" : channelFilter);
                 }}
-                className="mt-3 flex items-center gap-2"
+                className="mt-3 flex min-w-0 items-center gap-2"
               >
                 <Input
                   value={boardDraft}
                   onChange={(e) => setBoardDraft(e.target.value)}
                   aria-label="Post message to swarm board"
-                  placeholder="Post @worker or @all update to swarm board..."
-                  className="flex-1"
+                  placeholder="Post @worker or @all update to swarm board…"
+                  className="min-w-0 flex-1"
                 />
                 <Button type="submit" size="sm" disabled={!boardDraft.trim()}>
                   <Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />

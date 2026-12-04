@@ -350,13 +350,13 @@ export function useErgonState() {
     if (promoRes.ok) setPromotions(promoRes.data.promotions);
   }, []);
 
-  // Unified SSE stream (/api/runs/stream)
+  // Unified SSE stream (/api/runs/stream), gated behind a clean JSON /api/health check
   useEffect(() => {
     if (auth?.auth_required && !auth.authenticated) return;
     if (typeof EventSource === "undefined") return;
 
-    const es = new EventSource("/api/runs/stream");
-    eventSourceRef.current = es;
+    let cancelled = false;
+    let es: EventSource | null = null;
 
     const onOpen = () => setStreamStatus("connected");
     const onError = () => setStreamStatus("reconnecting");
@@ -547,26 +547,44 @@ export function useErgonState() {
       void loadBootstrap();
     };
 
-    es.onopen = onOpen;
-    es.onerror = onError;
-    es.addEventListener("run_started", handleRunStarted);
-    es.addEventListener("thought_delta", handleThoughtDelta);
-    es.addEventListener("token_delta", handleTokenDelta);
-    es.addEventListener("agent_tool_activity", handleAgentToolActivity);
-    es.addEventListener("file_written", handleFileWritten);
-    es.addEventListener("ui_card_upsert", handleUiCard);
-    es.addEventListener("ui_card_resolve", handleUiCard);
-    es.addEventListener("swarm_board_msg", handleSwarmBoardMsg);
-    es.addEventListener("swarm_member_state", handleSwarmMemberState);
-    es.addEventListener("swarm_plan_updated", handleSwarmPlanUpdated);
-    es.addEventListener("swarm_capture", handleSwarmCapture);
-    es.addEventListener("ticket_updated", handleTicketUpdated);
-    es.addEventListener("node_status", handleNodeStatus);
-    es.addEventListener("harness_updated", handleHarnessUpdated);
-    es.addEventListener("run_finished", handleRunFinished);
+    const connect = async () => {
+      try {
+        const health = await fetch("/api/health", { headers: { accept: "application/json" } });
+        const ct = health.headers.get("content-type") || "";
+        if (!health.ok || !ct.includes("application/json")) return;
+        const parsed = await health.json().catch(() => null);
+        if (!parsed || typeof parsed !== "object") return;
+      } catch {
+        return;
+      }
+      if (cancelled) return;
+
+      es = new EventSource("/api/runs/stream");
+      eventSourceRef.current = es;
+      es.onopen = onOpen;
+      es.onerror = onError;
+      es.addEventListener("run_started", handleRunStarted);
+      es.addEventListener("thought_delta", handleThoughtDelta);
+      es.addEventListener("token_delta", handleTokenDelta);
+      es.addEventListener("agent_tool_activity", handleAgentToolActivity);
+      es.addEventListener("file_written", handleFileWritten);
+      es.addEventListener("ui_card_upsert", handleUiCard);
+      es.addEventListener("ui_card_resolve", handleUiCard);
+      es.addEventListener("swarm_board_msg", handleSwarmBoardMsg);
+      es.addEventListener("swarm_member_state", handleSwarmMemberState);
+      es.addEventListener("swarm_plan_updated", handleSwarmPlanUpdated);
+      es.addEventListener("swarm_capture", handleSwarmCapture);
+      es.addEventListener("ticket_updated", handleTicketUpdated);
+      es.addEventListener("node_status", handleNodeStatus);
+      es.addEventListener("harness_updated", handleHarnessUpdated);
+      es.addEventListener("run_finished", handleRunFinished);
+    };
+
+    void connect();
 
     return () => {
-      es.close();
+      cancelled = true;
+      es?.close();
       eventSourceRef.current = null;
     };
   }, [auth?.auth_required, auth?.authenticated, loadBootstrap, loadHarness, upsertCardInMessages]);

@@ -112,7 +112,7 @@ dialog.ergon-native-dialog {
 }
 
 dialog.ergon-native-dialog::backdrop {
-  background: rgba(13, 15, 18, 0.48);
+  background: var(--backdrop);
 }
 
 /* Theme-synced Sonner overrides (tokens only) */

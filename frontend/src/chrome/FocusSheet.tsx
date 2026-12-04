@@ -2,6 +2,7 @@
 // Supports an optional sticky footer in both desktop sheet and mobile drawer.
 import { useEffect, useState, type ReactNode } from "react";
 import { Drawer } from "vaul";
+import { useReducedMotion } from "motion/react";
 import { X } from "lucide-react";
 import {
   MorphingDialog,
@@ -73,7 +74,7 @@ export function FocusSheet({
   describedBy,
   blocked,
   radius = 10,
-  triggerClassName = "block w-full text-left",
+  triggerClassName = "block w-full rounded-lg text-left transition-[transform,background-color] duration-(--dur-press) ease-(--ease-house) hover:bg-board active:scale-[0.97] active:bg-track focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none motion-reduce:active:scale-100",
   contentClassName,
 }: {
   thing: string;
@@ -88,6 +89,7 @@ export function FocusSheet({
   contentClassName?: string;
 }) {
   const phone = useMediaQuery("(max-width: 639px)");
+  const reduced = useReducedMotion();
   const [snap, setSnap] = useState<number | string | null>(SNAPS[0]);
 
   if (phone) {
@@ -108,7 +110,7 @@ export function FocusSheet({
             variant="ghost"
             data-thing={thing}
             aria-describedby={describedBy}
-            className={cn("h-auto p-0 font-normal", triggerClassName)}
+            className={cn("h-auto sm:h-auto p-0 font-normal", triggerClassName)}
           >
             {trigger}
           </Button>
@@ -130,7 +132,7 @@ export function FocusSheet({
   }
 
   return (
-    <MorphingDialog transition={preset.open}>
+    <MorphingDialog transition={reduced ? preset.instant : preset.open}>
       <MorphingDialogTrigger
         thing={thing}
         className={triggerClassName}
@@ -210,12 +212,12 @@ export function VaulBottomDrawer({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  trigger: ReactNode;
+  trigger?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange}>
-      <Drawer.Trigger asChild>{trigger}</Drawer.Trigger>
+      {trigger && <Drawer.Trigger asChild>{trigger}</Drawer.Trigger>}
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-50 bg-ink/40" />
         <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-xl flex-col rounded-t-panel border-t border-hairline bg-surface p-5 text-ink shadow-lift focus-visible:outline-2 focus-visible:outline-ring">

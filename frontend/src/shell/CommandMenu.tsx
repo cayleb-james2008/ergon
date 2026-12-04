@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/command";
 import { openThing } from "@/chrome/FocusSheet";
 import type { WorkspaceFile } from "@/lib/api";
-import type { SwarmSummary } from "@/lib/v050";
+import { scrubUserText, type SwarmSummary } from "@/lib/v050";
 import type { AppFace, UiMode } from "@/state/useErgonState";
 
 export function CommandMenu({
@@ -83,7 +83,7 @@ export function CommandMenu({
             {tasks.slice(0, 6).map((t) => (
               <CommandItem key={t.id} onSelect={() => run(() => onOpenSwarm(t.id))}>
                 <Activity className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                <span>{t.title}</span>
+                <span>{scrubUserText(t.title) || t.id}</span>
               </CommandItem>
             ))}
           </CommandGroup>
@@ -94,7 +94,7 @@ export function CommandMenu({
             {files.slice(0, 6).map((f) => (
               <CommandItem key={f.path} onSelect={() => run(() => openThing(`file:${f.path}`))}>
                 <FileText className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                <span>{f.name}</span>
+                <span>{f.name || f.path}</span>
               </CommandItem>
             ))}
           </CommandGroup>

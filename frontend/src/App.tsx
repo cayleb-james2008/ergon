@@ -1,11 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar } from "@/shell/Sidebar";
 import { TopBar } from "@/shell/TopBar";
 import { CommandMenu } from "@/shell/CommandMenu";
 import { AuthGate } from "@/shell/AuthGate";
+import { InspectorSheet } from "@/shell/InspectorSheet";
 import { ChatSpine } from "@/views/ChatSpine";
+import { LiveAgentView } from "@/views/LiveAgentView";
+import { ManageApp } from "@/views/ManageApp";
+import { announce } from "@/lib/announce";
+import { scrubUserText } from "@/lib/v050";
 import { withViewTransition } from "@/lib/viewTransition";
 import {
   useErgonState,
@@ -13,24 +18,6 @@ import {
   useUiModeSetting,
   type AppFace,
 } from "@/state/useErgonState";
-
-const LiveAgentView = lazy(() =>
-  import("@/views/LiveAgentView").then((m) => ({ default: m.LiveAgentView }))
-);
-const ManageApp = lazy(() =>
-  import("@/views/ManageApp").then((m) => ({ default: m.ManageApp }))
-);
-const InspectorSheet = lazy(() =>
-  import("@/shell/InspectorSheet").then((m) => ({ default: m.InspectorSheet }))
-);
-
-function ViewFallback() {
-  return (
-    <div className="flex flex-1 items-center justify-center bg-canvas p-8 text-sm text-ink-2">
-      Loading workspace view...
-    </div>
-  );
-}
 
 export function App() {
   const [theme, setTheme] = useThemeSetting();
@@ -86,7 +73,7 @@ export function App() {
   if (ergon.authLoading) {
     return (
       <div className="grid min-h-dvh place-items-center bg-canvas text-sm text-ink-2">
-        Starting Ergon...
+        Starting Ergon…
       </div>
     );
   }
@@ -97,15 +84,18 @@ export function App() {
 
   const activeTaskLabel = ergon.busy
     ? ergon.thoughts[ergon.thoughts.length - 1]?.stage || "Working on task"
-    : ergon.activeSwarm?.swarm.title ||
-      (ergon.tasks.find((t) => t.status === "running")?.title ?? "Ergon ready");
+    : scrubUserText(
+        ergon.activeSwarm?.swarm.title ||
+          ergon.tasks.find((t) => t.status === "running")?.title ||
+          "Ergon ready"
+      );
 
   const showSplit =
     uiMode === "advanced" && ergon.splitPane && ergon.face !== "manage";
 
   return (
     <TooltipProvider>
-      <div className="flex h-dvh w-full overflow-hidden bg-canvas text-ink">
+      <div className="flex h-dvh w-full max-w-full overflow-hidden bg-canvas text-ink">
         <Sidebar
           expanded={sidebarExpanded}
           onToggleExpanded={() => setSidebarExpanded((v) => !v)}
@@ -124,7 +114,13 @@ export function App() {
           status={ergon.status}
           serverMode={ergon.serverMode}
           onSignedOut={ergon.reloadAuth}
-          onSelectMainThread={() => navigateFace("chat")}
+          onSelectMainThread={() => {
+            navigateFace("chat");
+            announce("Focused Ergon main conversation");
+            window.setTimeout(() => {
+              document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Ergon"]')?.focus();
+            }, 0);
+          }}
           onSelectTask={(swarmId) => {
             void ergon.loadSwarm(swarmId);
             navigateFace("live");
@@ -132,7 +128,7 @@ export function App() {
           onSubmitTicket={ergon.fileSupportTicket}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 max-w-full flex-1 flex-col overflow-hidden">
           <TopBar
             face={ergon.face}
             onFaceChange={navigateFace}
@@ -148,27 +144,25 @@ export function App() {
             onOpenInspector={() => setInspectorOpen(true)}
           />
 
-          <main className="flex min-h-0 flex-1 overflow-hidden">
+          <main className="flex min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {ergon.face === "manage" ? (
-              <Suspense fallback={<ViewFallback />}>
-                <ManageApp
-                  nodes={ergon.nodes}
-                  tickets={ergon.tickets}
-                  auditEntries={ergon.auditEntries}
-                  promotions={ergon.promotions}
-                  solverSwarm={ergon.solverSwarm}
-                  onLoad={ergon.loadManagementData}
-                  onDelegateTicket={ergon.handleDelegateTicket}
-                  onSelectTicketSwarm={ergon.handleLoadTicketSwarm}
-                  onNodeAction={ergon.handleNodeAction}
-                  onDisconnectNode={ergon.handleDisconnectNode}
-                  onApprovePromotion={ergon.handleApprovePromotion}
-                  onRejectPromotion={ergon.handleRejectPromotion}
-                />
-              </Suspense>
+              <ManageApp
+                nodes={ergon.nodes}
+                tickets={ergon.tickets}
+                auditEntries={ergon.auditEntries}
+                promotions={ergon.promotions}
+                solverSwarm={ergon.solverSwarm}
+                onLoad={ergon.loadManagementData}
+                onDelegateTicket={ergon.handleDelegateTicket}
+                onSelectTicketSwarm={ergon.handleLoadTicketSwarm}
+                onNodeAction={ergon.handleNodeAction}
+                onDisconnectNode={ergon.handleDisconnectNode}
+                onApprovePromotion={ergon.handleApprovePromotion}
+                onRejectPromotion={ergon.handleRejectPromotion}
+              />
             ) : showSplit ? (
-              <div className="grid min-h-0 flex-1 xl:grid-cols-2">
-                <div className="flex min-h-0 flex-col border-r border-hairline">
+              <div className="grid min-h-0 min-w-0 flex-1 xl:grid-cols-2">
+                <div className="flex min-h-0 min-w-0 flex-col border-r border-hairline">
                   <ChatSpine
                     threadId={ergon.threadId}
                     messages={ergon.messages}
@@ -192,42 +186,38 @@ export function App() {
                     onVoiceTranscript={() => void ergon.reloadAuth()}
                   />
                 </div>
-                <div className="hidden min-h-0 flex-col xl:flex">
-                  <Suspense fallback={<ViewFallback />}>
-                    <LiveAgentView
-                      uiMode={uiMode}
-                      busy={ergon.busy}
-                      runStartedMs={ergon.runStartedMs}
-                      thoughts={ergon.thoughts}
-                      toolActivities={ergon.toolActivities}
-                      tasks={ergon.tasks}
-                      activeSwarm={ergon.activeSwarm}
-                      onSelectSwarm={ergon.loadSwarm}
-                      onPostBoardMessage={ergon.handleSwarmMessage}
-                      onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
-                      onKillSwarm={ergon.handleKillSwarm}
-                      onOpenInspector={() => setInspectorOpen(true)}
-                    />
-                  </Suspense>
+                <div className="hidden min-h-0 min-w-0 flex-col xl:flex">
+                  <LiveAgentView
+                    uiMode={uiMode}
+                    busy={ergon.busy}
+                    runStartedMs={ergon.runStartedMs}
+                    thoughts={ergon.thoughts}
+                    toolActivities={ergon.toolActivities}
+                    tasks={ergon.tasks}
+                    activeSwarm={ergon.activeSwarm}
+                    onSelectSwarm={ergon.loadSwarm}
+                    onPostBoardMessage={ergon.handleSwarmMessage}
+                    onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
+                    onKillSwarm={ergon.handleKillSwarm}
+                    onOpenInspector={() => setInspectorOpen(true)}
+                  />
                 </div>
               </div>
             ) : ergon.face === "live" ? (
-              <Suspense fallback={<ViewFallback />}>
-                <LiveAgentView
-                  uiMode={uiMode}
-                  busy={ergon.busy}
-                  runStartedMs={ergon.runStartedMs}
-                  thoughts={ergon.thoughts}
-                  toolActivities={ergon.toolActivities}
-                  tasks={ergon.tasks}
-                  activeSwarm={ergon.activeSwarm}
-                  onSelectSwarm={ergon.loadSwarm}
-                  onPostBoardMessage={ergon.handleSwarmMessage}
-                  onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
-                  onKillSwarm={ergon.handleKillSwarm}
-                  onOpenInspector={() => setInspectorOpen(true)}
-                />
-              </Suspense>
+              <LiveAgentView
+                uiMode={uiMode}
+                busy={ergon.busy}
+                runStartedMs={ergon.runStartedMs}
+                thoughts={ergon.thoughts}
+                toolActivities={ergon.toolActivities}
+                tasks={ergon.tasks}
+                activeSwarm={ergon.activeSwarm}
+                onSelectSwarm={ergon.loadSwarm}
+                onPostBoardMessage={ergon.handleSwarmMessage}
+                onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
+                onKillSwarm={ergon.handleKillSwarm}
+                onOpenInspector={() => setInspectorOpen(true)}
+              />
             ) : (
               <ChatSpine
                 threadId={ergon.threadId}
@@ -272,16 +262,14 @@ export function App() {
       />
 
       {inspectorOpen && (
-        <Suspense fallback={null}>
-          <InspectorSheet
-            open={inspectorOpen}
-            onOpenChange={setInspectorOpen}
-            files={ergon.files}
-            harnessStatus={ergon.harnessStatus}
-            onLoadHarness={ergon.loadHarness}
-            onReconcileHarness={ergon.handleReconcileHarness}
-          />
-        </Suspense>
+        <InspectorSheet
+          open={inspectorOpen}
+          onOpenChange={setInspectorOpen}
+          files={ergon.files}
+          harnessStatus={ergon.harnessStatus}
+          onLoadHarness={ergon.loadHarness}
+          onReconcileHarness={ergon.handleReconcileHarness}
+        />
       )}
 
       <Toaster

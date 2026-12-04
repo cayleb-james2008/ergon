@@ -100,6 +100,7 @@ function SidebarInner({
           <Button
             variant={face === "chat" ? "secondary" : "ghost"}
             size="sm"
+            aria-current={face === "chat" ? "page" : undefined}
             onClick={onSelectMainThread}
             className={cn(
               "w-full justify-start gap-2.5",
@@ -121,7 +122,7 @@ function SidebarInner({
         <div className="mt-5 flex flex-col gap-1.5">
           {!collapsed && (
             <div className="flex items-center justify-between px-2">
-              <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+              <span className="text-xs font-medium text-ink-3">
                 Tasks
               </span>
               <span className="font-mono text-xs text-ink-3 tabular-nums">{tasks.length}</span>
@@ -145,14 +146,14 @@ function SidebarInner({
                       size="sm"
                       onClick={() => onSelectTask(t.id)}
                       className={cn(
-                        "h-auto w-full justify-between gap-2 px-2 py-1.5 font-normal text-ink-2 hover:bg-board hover:text-ink",
+                        "h-auto sm:h-auto w-full justify-between gap-2 px-2 py-1.5 font-normal text-ink-2 hover:bg-board hover:text-ink",
                         collapsed && "justify-center px-0"
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-2">
                         <Activity className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
                         {!collapsed && (
-                          <span className="truncate text-sm">{scrubUserText(t.title)}</span>
+                          <span className="truncate text-sm">{scrubUserText(t.title) || t.id}</span>
                         )}
                       </span>
                       {!collapsed && (
@@ -176,7 +177,7 @@ function SidebarInner({
         <div className="mt-5 flex flex-col gap-1.5">
           {!collapsed && (
             <div className="flex items-center justify-between px-2">
-              <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+              <span className="text-xs font-medium text-ink-3">
                 Files
               </span>
               <span className="font-mono text-xs text-ink-3 tabular-nums">{files.length}</span>
@@ -272,7 +273,7 @@ export function Sidebar(props: SidebarProps) {
     <aside
       aria-label="Workspace sidebar"
       className={cn(
-        "hidden shrink-0 border-r border-hairline bg-surface transition-[width] duration-(--dur-swap) ease-(--ease-house) sm:block",
+        "hidden shrink-0 border-r border-hairline bg-surface sm:block",
         props.expanded ? "w-[236px]" : "w-[56px]"
       )}
     >

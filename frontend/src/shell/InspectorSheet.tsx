@@ -115,7 +115,7 @@ export function InspectorSheet({
 
                   {metricsSeries.length > 0 && (
                     <div className="flex flex-col gap-2 rounded-lg border border-hairline p-3">
-                      <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+                      <span className="text-xs font-medium text-ink-3">
                         Reliability trend
                       </span>
                       <SparkAreaChart
@@ -131,7 +131,7 @@ export function InspectorSheet({
 
                   {barData.length > 0 && (
                     <div className="flex flex-col gap-2 rounded-lg border border-hairline p-3">
-                      <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+                      <span className="text-xs font-medium text-ink-3">
                         Active harness skills
                       </span>
                       <BarList data={barData} />
@@ -139,7 +139,7 @@ export function InspectorSheet({
                   )}
 
                   <div className="flex flex-col gap-2">
-                    <span className="text-xs font-medium uppercase tracking-label text-ink-3">
+                    <span className="text-xs font-medium text-ink-3">
                       Recent evolution events
                     </span>
                     {(harnessStatus?.recent_events ?? []).length === 0 ? (
@@ -158,7 +158,7 @@ export function InspectorSheet({
                                 <Tag k={ev.scope === "promotion_queued" ? "ops" : "mint"}>
                                   {ev.scope === "promotion_queued" ? "Promotion queued" : "Applied"}
                                 </Tag>
-                                <span className="font-mono text-xs text-ink-3">
+                                <span className="text-xs text-ink-3 tabular-nums">
                                   v{ev.version}
                                 </span>
                               </div>
@@ -200,10 +200,10 @@ export function InspectorSheet({
                     <Table>
                       <TableHeader>
                         <TableRow>
-                          <TableHead className="text-xs font-medium uppercase tracking-label text-ink-3">
+                          <TableHead className="text-xs font-medium text-ink-3">
                             Task
                           </TableHead>
-                          <TableHead className="text-xs font-medium uppercase tracking-label text-ink-3">
+                          <TableHead className="text-xs font-medium text-ink-3">
                             SHA-256
                           </TableHead>
                         </TableRow>

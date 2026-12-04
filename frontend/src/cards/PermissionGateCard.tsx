@@ -35,7 +35,7 @@ export function PermissionGateCard({
   return (
     <section
       aria-label={`Approval request: ${scrubUserText(card.title)}`}
-      className="rounded-lg border border-hairline bg-surface p-4 shadow-card"
+      className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -45,10 +45,10 @@ export function PermissionGateCard({
         <PhasePill phase={card.status} tone={phaseTone} />
       </div>
 
-      <h3 className="mt-2.5 text-ui font-medium text-ink">{scrubUserText(card.title)}</h3>
-      <p className="mt-1 text-sm text-ink-2">{scrubUserText(card.summary)}</p>
+      <h3 className="mt-2.5 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(card.title)}</h3>
+      <p className="mt-1 break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(card.summary)}</p>
       {card.impact && (
-        <p className="mt-2 rounded-md bg-board px-3 py-2 text-xs text-ink-2">
+        <p className="mt-2 break-words rounded-md bg-board px-3 py-2 text-xs text-ink-2 [overflow-wrap:anywhere]">
           {scrubUserText(card.impact)}
         </p>
       )}
