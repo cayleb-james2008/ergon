@@ -280,7 +280,11 @@ fn real_panic_writes_redacted_crash_report_and_error_log() {
     assert_eq!(crash_json["arch"].as_str(), Some(std::env::consts::ARCH));
     assert_eq!(crash_json["redacted"].as_bool(), Some(true));
     assert!(crash_json["message"].as_str().unwrap_or("").contains("simulated failure"));
-    assert!(crash_json["location"].as_str().unwrap_or("").contains("main.rs"));
+    let loc = crash_json["location"].as_str().unwrap_or("");
+    assert!(
+        loc.contains("cli_app.rs") || loc.contains("main.rs"),
+        "unexpected panic location: {loc}"
+    );
 
     // Verify ERROR entry was also logged into $ERGON_DATA_DIR/logs/ergon.log with secrets redacted.
     let log_raw = std::fs::read_to_string(root.join("logs").join("ergon.log")).unwrap();

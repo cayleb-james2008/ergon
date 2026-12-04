@@ -292,8 +292,10 @@ pub enum RouteAccess {
 pub fn route_access(method: &str, path: &str) -> RouteAccess {
     match (method, path) {
         // Static UI shell (renders login/setup screen when unauthenticated; zero user data)
-        ("GET" | "HEAD", "/" | "/phone") => RouteAccess::Public,
+        ("GET" | "HEAD", "/" | "/phone" | "/manage") => RouteAccess::Public,
         ("GET" | "HEAD", p) if p.starts_with("/chunks/") => RouteAccess::Public,
+        // Cryptographically signed node-to-hub WebSocket tunnel (Ed25519 + timestamp + nonce verified in handler)
+        ("GET", "/api/tunnel/ws") => RouteAccess::Public,
 
         // Health & unauthenticated auth endpoints
         ("GET" | "HEAD", "/api/health") => RouteAccess::Public,
@@ -331,11 +333,19 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
 
         // Admin-only system settings, updates, security, connectors, MCP & people creation
         ("GET" | "PUT" | "POST" | "DELETE", "/api/config/personal") => RouteAccess::AuthenticatedSelf,
+        ("GET" | "PUT" | "POST" | "PATCH", "/api/identity")
+        | ("POST", "/api/identity/reroll") => RouteAccess::AuthenticatedSelf,
         ("GET" | "PUT" | "POST", "/api/config") => RouteAccess::RequireAdmin,
         ("POST", "/api/update/check" | "/api/update/apply" | "/api/update/restart") => {
             RouteAccess::RequireAdmin
         }
         ("GET", "/api/security") | ("POST", "/api/security/policy") => RouteAccess::RequireAdmin,
+        (_, p) if p == "/api/backups" || p.starts_with("/api/backups/") => {
+            RouteAccess::RequireAdmin
+        }
+        ("GET", "/api/diagnostics/summary" | "/api/diagnostics/bundle") => {
+            RouteAccess::RequireAdmin
+        }
         ("POST", "/api/people") => RouteAccess::RequireAdmin,
         (_, p) if p == "/api/connectors" || p.starts_with("/api/connectors/") => {
             RouteAccess::RequireAdmin
@@ -370,6 +380,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         ("GET" | "POST", p) if p == "/api/company/db" || p == "/api/company/db/query" => {
             RouteAccess::AuthenticatedSelf
         }
+        ("GET" | "POST", "/api/company/lessons") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/tools") => RouteAccess::AuthenticatedSelf,
         ("POST", p)
             if p == "/api/tools/test"
@@ -405,6 +416,59 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         }
         ("GET", "/api/quality-bars") => RouteAccess::AuthenticatedSelf,
         ("GET" | "POST", p) if p.starts_with("/api/quality-bars/") => {
+            RouteAccess::AuthenticatedSelf
+        }
+
+        // Recorded workflows, Desktop control, Support tickets & Voice
+        ("GET", "/api/workflows/recorded") => RouteAccess::AuthenticatedSelf,
+        ("POST", p) if p.starts_with("/api/workflows/recorded/") && p.ends_with("/toggle") => {
+            RouteAccess::AuthenticatedSelf
+        }
+        ("POST", "/api/desktop/pair") => RouteAccess::Public,
+        ("GET", "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe" | "/api/install/Ergon-Setup.exe") => {
+            RouteAccess::Public
+        }
+        ("GET", "/api/desktop/sessions") => RouteAccess::RequireAdmin,
+        ("GET" | "POST", p) if p.starts_with("/api/desktop/") => RouteAccess::AuthenticatedSelf,
+        ("GET" | "POST", p) if p.starts_with("/api/support/tickets") => {
+            RouteAccess::AuthenticatedSelf
+        }
+        ("GET" | "POST", p) if p.starts_with("/api/management/") => RouteAccess::RequireAdmin,
+        ("GET", "/api/voice/config" | "/api/voice/status")
+        | (
+            "POST",
+            "/api/voice/turn"
+                | "/api/voice/install"
+                | "/api/voice/install/cancel"
+                | "/api/voice/uninstall"
+                | "/api/voice/settings"
+                | "/api/voice/turn-check"
+                | "/api/voice/stt"
+                | "/api/voice/tts",
+        ) => RouteAccess::AuthenticatedSelf,
+        ("GET", "/api/sessions/overview" | "/api/sessions/board")
+        | ("POST", "/api/sessions/sub" | "/api/sessions/board") => RouteAccess::AuthenticatedSelf,
+        ("GET", "/api/memory/hindsight")
+        | ("POST", "/api/memory/hindsight/retain" | "/api/memory/hindsight/reflect") => {
+            RouteAccess::AuthenticatedSelf
+        }
+        ("GET", "/api/library/methods" | "/api/economy/stats") => RouteAccess::AuthenticatedSelf,
+        ("GET", "/api/sensei/recommendations" | "/api/context/digest" | "/api/growth/overview") => {
+            RouteAccess::AuthenticatedSelf
+        }
+        (
+            "POST",
+            "/api/sensei/breakthroughs"
+                | "/api/sensei/adopt"
+                | "/api/context/synthesize"
+                | "/api/growth/experiments"
+                | "/api/routines/quick-schedule",
+        ) => RouteAccess::AuthenticatedSelf,
+        ("POST", "/api/library/apps") => RouteAccess::RequireAdmin,
+        ("POST", p)
+            if p.starts_with("/api/apps/")
+                && (p.ends_with("/agent-message") || p.ends_with("/relay")) =>
+        {
             RouteAccess::AuthenticatedSelf
         }
 
@@ -2534,6 +2598,22 @@ mod tests {
         assert_eq!(
             route_access("POST", "/api/notifications/notif-1/read"),
             RouteAccess::AuthenticatedSelf
+        );
+        assert_eq!(
+            route_access("GET", "/api/backups"),
+            RouteAccess::RequireAdmin
+        );
+        assert_eq!(
+            route_access("POST", "/api/backups/restore"),
+            RouteAccess::RequireAdmin
+        );
+        assert_eq!(
+            route_access("GET", "/api/diagnostics/summary"),
+            RouteAccess::RequireAdmin
+        );
+        assert_eq!(
+            route_access("GET", "/api/diagnostics/bundle"),
+            RouteAccess::RequireAdmin
         );
         assert_eq!(
             route_access("POST", "/api/push/subscribe"),

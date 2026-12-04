@@ -107,8 +107,125 @@ pub struct AppState {
     pub backup_lock: Arc<Mutex<()>>,
     /// Perimeter honeytraps: decoys, breadcrumbs, honeytoken use, bans.
     pub tripwire: Arc<tripwire::Perimeter>,
+    /// Local frontier voice engine & runtime manager (`voice_sidecar.py`).
+    pub voice: Arc<voice_engine::VoiceManager>,
+    /// Active listener TCP port and detected LAN/Tailscale IPv4 addresses.
+    pub listen_port: u16,
+    pub local_ips: Vec<String>,
+    /// Explicit admin IPs/CIDRs permitted to access `/manage` and `/api/management/*` beyond loopback.
+    pub mgmt_allow_ips: Vec<IpAllowEntry>,
     /// Server startup instant for uptime reporting in diagnostics.
     pub started_at: std::time::Instant,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IpAllowEntry {
+    pub network: std::net::IpAddr,
+    pub prefix_len: u8,
+}
+
+pub fn normalize_boundary_ip(ip: std::net::IpAddr) -> std::net::IpAddr {
+    match ip {
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => std::net::IpAddr::V4(v4),
+            None => std::net::IpAddr::V6(v6),
+        },
+        other => other,
+    }
+}
+
+pub fn parse_mgmt_allow_ips(raw: &str) -> Vec<IpAllowEntry> {
+    let mut out = Vec::new();
+    for item in raw.split(',') {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((ip_str, mask_str)) = trimmed.split_once('/') {
+            let Ok(ip) = ip_str.trim().parse::<std::net::IpAddr>() else {
+                continue;
+            };
+            let ip = normalize_boundary_ip(ip);
+            let max_bits = if ip.is_ipv4() { 32u8 } else { 128u8 };
+            let Ok(prefix) = mask_str.trim().parse::<u8>() else {
+                continue;
+            };
+            out.push(IpAllowEntry {
+                network: ip,
+                prefix_len: prefix.min(max_bits),
+            });
+        } else if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
+            let ip = normalize_boundary_ip(ip);
+            let max_bits = if ip.is_ipv4() { 32u8 } else { 128u8 };
+            out.push(IpAllowEntry {
+                network: ip,
+                prefix_len: max_bits,
+            });
+        }
+    }
+    out
+}
+
+impl IpAllowEntry {
+    pub fn matches(&self, candidate: std::net::IpAddr) -> bool {
+        let cand = normalize_boundary_ip(candidate);
+        match (normalize_boundary_ip(self.network), cand) {
+            (std::net::IpAddr::V4(net), std::net::IpAddr::V4(addr)) => {
+                if self.prefix_len == 0 {
+                    return true;
+                }
+                let mask = u32::MAX.checked_shl(32 - self.prefix_len.min(32) as u32).unwrap_or(0);
+                (u32::from(net) & mask) == (u32::from(addr) & mask)
+            }
+            (std::net::IpAddr::V6(net), std::net::IpAddr::V6(addr)) => {
+                if self.prefix_len == 0 {
+                    return true;
+                }
+                let mask = u128::MAX
+                    .checked_shl(128 - self.prefix_len.min(128) as u32)
+                    .unwrap_or(0);
+                (u128::from(net) & mask) == (u128::from(addr) & mask)
+            }
+            _ => false,
+        }
+    }
+}
+
+pub fn is_management_peer_allowed(
+    peer: Option<std::net::IpAddr>,
+    allowlist: &[IpAllowEntry],
+) -> bool {
+    let Some(raw_ip) = peer else {
+        return false;
+    };
+    let ip = normalize_boundary_ip(raw_ip);
+    if ip.is_loopback() {
+        return true;
+    }
+    allowlist.iter().any(|entry| entry.matches(ip))
+}
+
+/// Detects non-loopback local IPv4 addresses (LAN + Tailscale) via non-sending UDP probes.
+pub fn detect_local_ipv4_addrs() -> Vec<String> {
+    let mut addrs = Vec::new();
+    for target in ["100.100.100.100:80", "8.8.8.8:80", "1.1.1.1:80"] {
+        if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+            if sock.connect(target).is_ok() {
+                if let Ok(local) = sock.local_addr() {
+                    let ip = local.ip();
+                    if let std::net::IpAddr::V4(v4) = ip {
+                        if !v4.is_loopback() && !v4.is_unspecified() {
+                            let s = v4.to_string();
+                            if !addrs.contains(&s) {
+                                addrs.push(s);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    addrs
 }
 
 pub(super) static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -349,6 +466,8 @@ mod handoff;
 mod http;
 mod routes_company;
 mod routes_files;
+#[cfg(feature = "management")]
+mod routes_manage;
 mod routes_runs;
 mod routes_system;
 mod routes_workflows;
@@ -359,6 +478,8 @@ pub(in crate::server) use http::*;
 pub(in crate::server) use routes_runs::{execute_resumed_run, pipeline_exec_env};
 use routes_company::try_route_company_work;
 use routes_files::try_route_files_and_audit;
+#[cfg(feature = "management")]
+use routes_manage::try_route_manage;
 use routes_runs::try_route_runs_and_chat;
 use routes_system::try_route_system;
 use routes_workflows::try_route_knowledge_and_routines;
@@ -411,13 +532,21 @@ pub(super) fn serve_inner(
     cfg.ensure_dirs()?;
     logging::init_if_unset(&cfg.data_dir);
     // The agent may never fetch this server's own API (egress guard).
-    let non_loopback_bind = listener
+    let (listen_port, non_loopback_bind) = listener
         .local_addr()
         .map(|addr| {
             tripwire::register_self_port(addr.port());
-            !addr.ip().is_loopback()
+            (addr.port(), !addr.ip().is_loopback())
         })
-        .unwrap_or(false);
+        .unwrap_or((8787, false));
+    let local_ips = detect_local_ipv4_addrs();
+    if non_loopback_bind {
+        for ip in &local_ips {
+            if !allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(ip)) {
+                allowed_hosts.push(ip.clone());
+            }
+        }
+    }
     let perimeter = tripwire::Perimeter::new(&cfg.data_dir);
     let gate_token_is_none = gate_token.is_none();
     let updater = custom_updater.unwrap_or_else(|| {
@@ -449,6 +578,9 @@ pub(super) fn serve_inner(
     }));
     let scheduler_disabled = tripwire::scheduler_disabled_override(&cfg.data_dir)
         .unwrap_or_else(scheduler::is_scheduler_disabled_by_env);
+    let voice = voice_engine::VoiceManager::new(&cfg.data_dir);
+    let mgmt_allow_ips =
+        parse_mgmt_allow_ips(&std::env::var("ERGON_MGMT_ALLOW_IPS").unwrap_or_default());
     let state = Arc::new(AppState {
         cfg,
         model_cfg,
@@ -473,6 +605,10 @@ pub(super) fn serve_inner(
         running_routines: Arc::new(Mutex::new(std::collections::HashSet::new())),
         backup_lock: Arc::new(Mutex::new(())),
         tripwire: perimeter,
+        voice,
+        listen_port,
+        local_ips,
+        mgmt_allow_ips,
         started_at: std::time::Instant::now(),
     });
     // Recover any stale "running" pipeline runs left behind by a prior server exit.
@@ -545,6 +681,7 @@ pub(super) fn serve_inner(
         start_folder_watch_thread(&state);
         start_imap_poll_thread(&state);
         start_backup_scheduler_thread(&state);
+        start_context_synthesis_thread(&state);
     }
     const MAX_ACTIVE_CONNS: usize = 128;
     const WARM_WORKER_FLOOR: usize = 2;
@@ -852,6 +989,16 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             raw_auth_token.and_then(|t| state.auth.validate_session_token(t))
         };
 
+        let is_tunnel_ws =
+            cfg!(feature = "management") && req.method == "GET" && req.path == "/api/tunnel/ws";
+        let is_install_token_req = cfg!(feature = "management")
+            && req.method == "GET"
+            && matches!(
+                req.path.as_str(),
+                "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe" | "/api/install/Ergon-Setup.exe"
+            )
+            && query_param(&req.query, "token")
+                .is_some_and(|t| desktop_control::is_active_pair_token(&state.cfg.data_dir, &t));
         let mut break_glass_verified = false;
         let principal: Option<auth::AuthPrincipal> = if !auth_enforced {
             // Classic single-user loopback dev/test mode (0 accounts, no TLS,
@@ -859,7 +1006,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             // Hosting-layer gate: when a gate token is configured, every request
             // must present a valid gate or admin credential (`X-Ergon-Gate`,
             // `Authorization: Bearer`, or `X-Ergon-Token`).
-            if state.gate_token.is_some() {
+            if state.gate_token.is_some() && !is_tunnel_ws && !is_install_token_req {
                 if !gate_authenticated(state, &req) {
                     state.tripwire.note_refusal("gate", &view, client);
                     KEEP_ALIVE_CONN.set(false);
@@ -919,9 +1066,9 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         };
 
         let host_gate_exempt = if !auth_enforced {
-            state.gate_token.is_some() || api_key_verified
+            state.gate_token.is_some() || api_key_verified || is_tunnel_ws || is_install_token_req
         } else {
-            break_glass_verified || api_key_verified
+            break_glass_verified || api_key_verified || is_tunnel_ws || is_install_token_req
         };
         if let Some((status, message)) = refusal(&req, host_gate_exempt, &state.allowed_hosts) {
             // RE1: a page on another site (CSRF) or a rebound DNS name tried
@@ -932,12 +1079,48 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             return respond_err(reader.get_mut(), status, message);
         }
 
+        // Enforce compile-time feature boundary + loopback-only Admin IP boundary on Management surfaces
+        // BEFORE auth prompts so non-admin LAN peers never receive auth/setup metadata.
+        let is_manager_runtime = cfg!(feature = "management")
+            && std::env::var("ERGON_MODE").ok().as_deref() == Some("manager");
+        let is_hmac_ticket_ingest = req.method == "POST"
+            && req.path == "/api/management/tickets/ingest"
+            && management_ingest_hmac_valid(&req);
+        let is_mgmt_surface = req.path == "/manage"
+            || req.path.starts_with("/manage/")
+            || (req.path.starts_with("/api/management/") && !is_hmac_ticket_ingest)
+            || (is_manager_runtime && matches!(req.path.as_str(), "/" | "/phone"));
+        if is_mgmt_surface {
+            if cfg!(not(feature = "management")) {
+                KEEP_ALIVE_CONN.set(false);
+                return respond_err(reader.get_mut(), 404, "not found");
+            }
+            let boundary_ip = if state.trust_proxy
+                && peer.is_some_and(|ip| normalize_boundary_ip(ip).is_loopback())
+            {
+                client.or(peer)
+            } else {
+                peer
+            };
+            if !is_management_peer_allowed(boundary_ip, &state.mgmt_allow_ips) {
+                KEEP_ALIVE_CONN.set(false);
+                return respond_err(
+                    reader.get_mut(),
+                    403,
+                    "forbidden: management console is restricted to local admin access (configure ERGON_MGMT_ALLOW_IPS for explicit admin hosts)",
+                );
+            }
+        }
+
         // Centralized authentication & RBAC guard for ALL routes.
         if auth_enforced {
             let access = auth::route_access(&req.method, &req.path);
             let is_inbound_mcp = req.method == "POST" && req.path == "/api/mcp/inbound";
             let mcp_token_bypass =
                 is_inbound_mcp && mcp_inbound_bearer_valid(req.authorization.as_deref());
+            let is_ticket_ingest =
+                req.method == "POST" && req.path == "/api/management/tickets/ingest";
+            let ingest_hmac_bypass = is_ticket_ingest && management_ingest_hmac_valid(&req);
             match access {
                 auth::RouteAccess::Public => {}
                 auth::RouteAccess::PublicSetupOnly => {
@@ -950,7 +1133,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
                         );
                     }
                 }
-                _ if mcp_token_bypass => {}
+                _ if mcp_token_bypass || ingest_hmac_bypass => {}
                 other => {
                     let Some(ref p) = principal else {
                         KEEP_ALIVE_CONN.set(false);
@@ -1004,7 +1187,27 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         };
         let runtime = runtime_for(state, &person);
         let stream = reader.get_mut();
-        let res = if let Some(res) = try_route_system(
+        let manage_res = {
+            #[cfg(feature = "management")]
+            {
+                try_route_manage(
+                    stream,
+                    state,
+                    &req,
+                    &person,
+                    &runtime,
+                    principal.as_ref(),
+                    auth_enforced,
+                )
+            }
+            #[cfg(not(feature = "management"))]
+            {
+                None
+            }
+        };
+        let res = if let Some(res) = manage_res {
+            res
+        } else if let Some(res) = try_route_system(
             stream,
             state,
             &req,
@@ -1035,6 +1238,18 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             &runtime,
             principal.as_ref(),
             auth_enforced,
+        ) {
+            res
+        } else if let Some(res) = crate::swarm::try_route_swarm(
+            stream,
+            state,
+            &req.method,
+            &req.path,
+            &req.query,
+            &req.body,
+            req.if_match.as_deref(),
+            &person,
+            &runtime,
         ) {
             res
         } else {

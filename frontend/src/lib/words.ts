@@ -241,6 +241,12 @@ export function toolLabel(tool: string, via: string | undefined, body: string): 
     case "compare_documents": label = "Compared two documents line by line"; break;
     case "draft_brief": label = "Drafted grounded executive brief"; break;
     case "extract_tables": label = "Extracted structured CSV table"; break;
+    case "desktop_action": label = "Worked on your desktop screen"; break;
+    case "discover_software": label = "Checked local software"; break;
+    case "run_cli_adapter": label = "Used software on your computer"; break;
+    case "record_workflow": label = "Saved this routine for next time"; break;
+    case "file_support_ticket": label = "Sent a help request"; break;
+    case "run_support_agent": label = "Reviewed the help ticket"; break;
     default: return null;
   }
   if (via && tool !== "delegate") label += " (for " + via + ")";
@@ -262,11 +268,23 @@ export function liveStepNarration(
     if (pluginName) return `Working with ${pluginName}…`;
     switch (cleanTool) {
       case "list_dir":
-        return "Looking through your files…";
       case "read_file":
-        return "Reading your file…";
       case "search_files":
-        return "Searching your workspace…";
+        return "Checking your files…";
+      case "write_file":
+        return "Saving a file for you…";
+      case "desktop_action":
+        return "Working on your desktop screen…";
+      case "discover_software":
+        return "Checking local software…";
+      case "run_cli_adapter":
+        return "Using software on your computer…";
+      case "record_workflow":
+        return "Remembering this routine…";
+      case "file_support_ticket":
+        return "Sending a help request…";
+      case "run_support_agent":
+        return "Working on the help ticket…";
       case "reconcile_ledger":
         return "Checking totals and flagging issues…";
       case "make_spreadsheet":
@@ -292,13 +310,15 @@ export function liveStepNarration(
       case "invoke_connector":
         return "Preparing external delivery…";
       default:
-        return "Working on the next step…";
+        return "Your teammate is working right now…";
     }
   }
   const doneLabel = cleanTool ? toolLabel(cleanTool, undefined, body) : null;
   if (doneLabel) return doneLabel;
   if (pluginName) return `Finished ${pluginName} step`;
-  return safeRaw.trim() || "Completed step";
+  const trimmed = safeRaw.trim();
+  if (!trimmed || /^Tool:\s*/i.test(trimmed)) return "Completed step";
+  return trimmed;
 }
 
 export function friendlyModeLabel(mode?: string): string {

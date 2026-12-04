@@ -60,7 +60,12 @@ impl Drop for TestDir {
     }
 }
 
+static SCHED_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn spawn_server_with_scheduler(cfg: Config, enable_scheduler: bool) -> SocketAddr {
+    let _lock = SCHED_ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let prev_disable = std::env::var_os("ERGON_DISABLE_SCHEDULER");
+    let prev_tick = std::env::var_os("ERGON_SCHEDULER_TICK_MS");
     if enable_scheduler {
         std::env::set_var("ERGON_DISABLE_SCHEDULER", "0");
         std::env::set_var("ERGON_SCHEDULER_TICK_MS", "50");
@@ -72,7 +77,31 @@ fn spawn_server_with_scheduler(cfg: Config, enable_scheduler: bool) -> SocketAdd
     std::thread::spawn(move || {
         let _ = serve(listener, cfg);
     });
-    std::thread::sleep(Duration::from_millis(35));
+    // Wait until serve_inner has read env vars and entered its accept loop.
+    for _ in 0..80 {
+        if let Ok(mut s) = TcpStream::connect(addr) {
+            let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+            let req = format!(
+                "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+                addr.port()
+            );
+            if s.write_all(req.as_bytes()).is_ok() {
+                let mut buf = [0u8; 256];
+                if s.read(&mut buf).unwrap_or(0) > 0 {
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    match prev_disable {
+        Some(v) => std::env::set_var("ERGON_DISABLE_SCHEDULER", v),
+        None => std::env::remove_var("ERGON_DISABLE_SCHEDULER"),
+    }
+    match prev_tick {
+        Some(v) => std::env::set_var("ERGON_SCHEDULER_TICK_MS", v),
+        None => std::env::remove_var("ERGON_SCHEDULER_TICK_MS"),
+    }
     addr
 }
 

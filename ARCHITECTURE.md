@@ -1,43 +1,45 @@
 # Architecture (`ARCHITECTURE.md`)
 
-Ergon compiles into **one static binary** (Rust + embedded React UI) serving both the desktop app (`/`), the mobile decision surface (`/phone`), scheduled automation, and the authenticated company backend with zero external database or runtime dependencies.
+Ergon compiles into standalone native binaries (Rust server, native desktop WebView shell, and platform installers) with pre-gzipped React 19 UI assets embedded directly in the binary and zero external database dependencies.
 
 ---
 
 ## 1. High-Level Topology
 
 ```
-                        +-----------------------------------+
-                        |   Desk UI (/) & Mobile (/phone)   |
-                        |   React 19 + TypeScript + Geist   |
-                        |  Pre-gzipped /chunks/* + SSE bus  |
-                        +-----------------+-----------------+
-                                          |
-                              Raw TCP / rustls HTTPS
-                                          |
-                        +-----------------v-----------------+
-                        |       HTTP / Auth / RBAC Core     |
-                        |   src/server/  +  src/auth.rs     |
-                        | Sessions, OIDC, ergk_* keys, TLS  |
-                        +-----------------+-----------------+
-                                          |
-       +--------------------+-------------+-------------+--------------------+
-       |                    |                           |                    |
-+------v-------+   +--------v--------+         +--------v--------+   +-------v--------+
-| Agent Loop & |   |   DAG Pipeline  |         |  Workforce &    |   | Safety & Audit |
-| Model Client |   |    Scheduler    |         |  Tool Ecosystem |   |     Engine     |
-+--------------+   +-----------------+         +-----------------+   +----------------+
-| src/lib.rs   |   | src/pipelines/  |         | src/library.rs  |   | src/tripwire.rs|
-| src/llm.rs   |   | src/scheduler.rs|         | src/tool_builder|   | src/receipts.rs|
-|  - Anthropic |   | src/routines.rs |         | src/proactive_  |   | src/audit_     |
-|    Messages  |   |  - depends_on   |         |   offers.rs     |   |   bundle.rs    |
-|  - OpenAI    |   |  - for_each     |         | src/self_       |   | src/secret_    |
-|    /chat     |   |  - checkpoints  |         |   improve.rs    |   |   store.rs     |
-|  - Local GW  |   |  - crash resume |         | src/quality_bar |   |  - Spotlighting|
-+--------------+   +-----------------+         | src/company_db  |   |  - 16-hop FS   |
-                                               | src/connectors  |   |  - SHA-256     |
-                                               | src/mcp.rs      |   |    chain       |
-                                               +-----------------+   +----------------+
+   +-----------------------------------+        +-----------------------------------+
+   |   Employee Desktop App (ergon)    |        |   Management Control Plane        |
+   |   --no-default-features build     |        |   ergon-manager (--features mgmt) |
+   |   - Standalone window (wry)       |        |   - Standalone ManagementShell    |
+   |   - Companion chat & Live View    |        |   - Command Center & Swarm Deleg. |
+   |   - Local neural voice (opt-in)   |        |   - IT Triage & TicketSolver      |
+   +-----------------+-----------------+        +-----------------+-----------------+
+                     |                                            |
+        X25519 + ChaCha20-Poly1305 E2EE Tunnel                    | Loopback / CIDR
+        Pinned to Ed25519 Hub Pubkey (`--hub-pubkey`)             | (`ERGON_MGMT_ALLOW_IPS`)
+                     +----------------------+---------------------+
+                                            |
+                          +-----------------v-----------------+
+                          |     HTTP / Auth / RBAC Core       |
+                          |   src/server/  +  src/auth.rs     |
+                          | Sessions, OIDC, ergk_* keys, TLS  |
+                          +-----------------+-----------------+
+                                            |
+       +--------------------+---------------+-------------+--------------------+
+       |                    |                             |                    |
++------v-------+   +--------v--------+           +--------v--------+   +-------v--------+
+| Agent Loop & |   |   Native Swarm  |           |   Workforce &   |   | Safety & Audit |
+| Model Client |   |     Engine      |           |  Tool Ecosystem |   |     Engine     |
++--------------+   +-----------------+           +-----------------+   +----------------+
+| src/lib.rs   |   | src/swarm/      |           | src/library.rs  |   | src/tripwire.rs|
+| src/llm.rs   |   |  - Shared board |           | src/tool_builder|   | src/receipts.rs|
+| src/voice.rs |   |  - Worktrees    |           | src/proactive_  |   | src/audit_     |
+|  - Anthropic |   |  - TicketSolver |           |   offers.rs     |   |   bundle.rs    |
+|  - OpenAI    |   |  - Live deltas  |           | src/self_       |   | src/secret_    |
+|  - Local ASR |   | src/pipelines/  |           |   improve.rs    |   |   store.rs     |
+|    & TTS     |   |  - DAG / cron   |           | src/company_db  |   | - Hub Ed25519  |
++--------------+   +-----------------+           | src/mcp.rs      |   | - 16-hop FS    |
+                                                 +-----------------+   +----------------+
 ```
 
 ---
@@ -46,22 +48,27 @@ Ergon compiles into **one static binary** (Rust + embedded React UI) serving bot
 
 | Path | Responsibility |
 |---|---|
-| `src/main.rs`, `src/service.rs`, `src/tls.rs`, `src/update.rs` | CLI entrypoint, OS service wrapper (`systemd`, Windows Service), self-signed/PEM `rustls` TLS, checksum-verified self-updater |
-| `src/llm.rs` | Dual protocol model client: native Anthropic `/v1/messages` (`x-api-key`, `cache_control: ephemeral`, SSE) + OpenAI `/v1/chat/completions`, retries (`429`/`529`), configurable `300s` per-read stream timeout |
-| `src/lib.rs` | Agent loop, context compaction, honesty ledger (`WriteLedger`), standing memory, per-person `Config` |
-| `src/server/` | Modular raw-TCP/TLS server: `mod.rs` (lifecycle, connection loop), `http.rs` (parser, CORS/Host/413/304, webhooks), `background.rs` (schedulers, folder/IMAP poll), `handoff.rs` (citation packs, HTML/ZIP diffs), and domain route modules (`routes_system`, `routes_files`, `routes_workflows`, `routes_company`, `routes_runs`) |
-| `src/pipelines/` | Resumable hybrid DAG execution split into `spec.rs` (topological sort, template/expr evaluation, cycle validation), `store.rs` (atomic persistence, crash recovery), and `executor.rs` (bounded `MAX_DAG_CONCURRENCY = 4` workers, `for_each`, subpipelines) |
-| `src/tools.rs`, `src/skills.rs`, `src/skills/*.rn`, `src/docs.rs` | Sandboxed workspace primitives, embedded deterministic workflows (`12` built-ins incl. `reconcile_ledger`, `audit_contract`, `make_spreadsheet` `from_csv`, `triage_inbox`), PDF/DOCX/XLSX/PPTX parsers & exporters |
+| `src/main.rs`, `src/bin/ergon_manager.rs`, `src/cli_app.rs` | Dual entrypoints (`ergon` Employee Edition vs. `ergon-manager` Management Edition) and unified CLI flag/service runner with compile-time mode enforcement |
+| `src/remote_tunnel.rs` | RFC 6455 WebSocket upgrade, persistent `hub_identity.json` Ed25519 signing/verification (`--hub-pubkey`), ephemeral X25519 + ChaCha20-Poly1305 E2EE tunnel, remote screen & shell dispatch |
+| `src/swarm/` | Native multi-agent swarm engine: file-backed message board, worker worktrees (`inherit` / `share` / `branch`), live delta SSE streaming, coordinator/verifier roles, and HTTP routes (`routes.rs`) |
+| `src/voice.rs` | Opt-in local neural voice stack (hardware capability detection, one-click installer for Silero VAD, Smart Turn v3, Parakeet TDT v3 ASR, Kokoro-82M / Qwen3-TTS, audio session state) |
+| `src/llm.rs` | Dual protocol model client: native Anthropic `/v1/messages` (`x-api-key`, `cache_control: ephemeral`, SSE) + OpenAI `/v1/chat/completions`, retries (`429`/`529`), configurable per-read timeout |
+| `src/lib.rs` | Agent loop, companion identity personalization, context compaction, honesty ledger (`WriteLedger`), standing memory, per-person `Config` |
+| `src/server/` | Modular raw-TCP/TLS server: `mod.rs` (lifecycle, compile-time feature gate, pre-auth IP boundary, thread pool), `http.rs`, `background.rs`, `handoff.rs`, `routes_manage.rs` (`#[cfg(feature = "management")]`), `routes_system`, `routes_files`, `routes_workflows`, `routes_company`, `routes_runs` |
+| `src/pipelines/` | Resumable hybrid DAG execution (`spec.rs`, `store.rs`, `executor.rs` with bounded `MAX_DAG_CONCURRENCY = 4`, `for_each`, subpipelines) |
+| `src/tools.rs`, `src/skills.rs`, `src/docs.rs` | Sandboxed workspace primitives, deterministic workflows (`reconcile_ledger`, `audit_contract`, `make_spreadsheet`, `triage_inbox`), PDF/DOCX/XLSX/PPTX parsers & exporters |
 | `src/search.rs`, `src/tables.rs` | Per-person `RwLock` BM25 + 256-d RRF chunked vault index; `i128` exact-decimal CSV/XLSX rollup engine |
-| `src/company_db.rs`, `src/tool_builder.rs`, `src/proactive_offers.rs`, `src/self_improve.rs`, `src/quality_bar.rs` | Multi-tenant company DB & visibility-scoped memory; sandbox-tested tool synthesis + `"Would this help?"` offers; replay-gated version promotion & auto-rollback; per-task `Improve` / `Good enough` convergence |
-| `src/auth.rs`, `src/connectors.rs`, `src/mcp.rs`, `src/secret_store.rs`, `src/backup.rs` | PBKDF2/OIDC/RBAC + scoped `ergk_*` keys; SMTP/IMAP/OAuth2/HMAC webhooks; stdio + HTTP/SSE MCP client & read/write MCP server; AES-256-GCM secret vault; encrypted backup/restore & SigV4 S3 sync |
-| `frontend/` | React 19 + TypeScript + Tailwind 4 UI (`frontend/vendor/ui/` primitives), compiled to pre-gzipped embedded assets (`assets/`) and standalone `ergon-web.html` (`webEngine.ts`) |
+| `src/company_db.rs`, `src/tool_builder.rs`, `src/proactive_offers.rs`, `src/self_improve.rs` | Multi-tenant company DB & visibility-scoped memory; sandbox-tested tool synthesis; replay-gated harness self-improvement & auto-rollback |
+| `src/auth.rs`, `src/connectors.rs`, `src/mcp.rs`, `src/secret_store.rs`, `src/backup.rs` | PBKDF2/OIDC/RBAC + scoped `ergk_*` keys; SMTP/IMAP/OAuth2/HMAC webhooks; stdio + HTTP/SSE MCP client & server; AES-256-GCM secret vault; encrypted backup/restore & SigV4 S3 sync |
+| `windows-desktop/`, `windows-installer/` | Native desktop WebView2 host (`ergon-desktop.exe`) and single-EXE self-extracting compressed installers split into Employee (`Ergon-Setup.exe`) and Management (`Ergon-Management-Setup.exe`, `--features management-installer`) |
+| `frontend/` | React 19 + TypeScript + Tailwind 4 UI split cleanly between Employee Companion workspace and standalone `ManagementShell` + `ManageApp`, compiled into pre-gzipped embedded assets (`assets/`) and `ergon-web.html` |
 
 ---
 
 ## 3. Core Design Tradeoffs
 
-1. **Raw `TcpListener` + `rustls` over async Tokio/Axum stacks:** Eliminates async runtime bloat, compiles quickly to a `11.62 MiB` single binary (`v0.42.0` Linux release), serves ~4,009 req/s under 16-worker concurrency with `22.19 MB` peak RSS (`v0.40.0` benchmark), and keeps SSE streaming (`RunEventBus`) simple and inspectable. Tradeoff: per-connection threads are sized for SMB/team deployments (tens to hundreds of concurrent seats) rather than C100k internet edge proxies.
-2. **Embedded JSON/JSONL atomic stores + `.history/` + `.bak` quarantine over SQLite/Postgres:** Zero external services to install or migrate, 1-file full-instance backup/restore (`ergon backup`), and human-auditable workspace state. Tradeoff: all operational datasets fit comfortably in local NVMe + in-memory `PersonIndex` caches rather than distributed sharding.
-3. **Deterministic sandboxed scripts for math & structure + LLM for routing & synthesis:** LLMs orchestrate tasks, draft prose, and synthesize new tools, while deterministic Rust + embedded workflow scripts perform penny-exact integer-cent ledger/BOM arithmetic (`i128`/`i64`), clause matching, and citation verification—preventing numeric hallucination and keeping replay tests reproducible.
-4. **Honesty ledger before completion:** Every tool write is tracked in `WriteLedger` so an agent claiming `"done"` without actually writing cited files is stopped cleanly before deceiving the user or recording a fake receipt.
+1. **Cargo `management` Feature Gate + Separate `ergon-manager` Binary:** Compiling management code out of the public `ergon` binary (`--no-default-features`) eliminates accidental attack surface on employee endpoints while sharing the underlying swarm, auth, and HTTP core without code duplication.
+2. **Pre-Auth IP Boundary + Mutual Ed25519 Hub Pinning:** Checking `ERGON_MGMT_ALLOW_IPS` before session/token evaluation stops LAN attackers from probing setup/login surfaces, while client-side `--hub-pubkey` verification on WS upgrades prevents a spoofed server on the same subnet from intercepting employee desktop sessions.
+3. **Raw `TcpListener` + `rustls` over async Tokio/Axum stacks:** Eliminates async runtime overhead, compiles to compact single binaries with fast cold boot, and keeps SSE streaming (`RunEventBus`) and E2EE WebSocket framing straightforward to inspect.
+4. **Embedded JSON/JSONL atomic stores + `.history/` + `.bak` quarantine over Postgres:** Zero external services to install on laptops or office mini-PCs, with 1-file full-instance backup/restore (`ergon backup`) and human-auditable state.
+5. **Deterministic sandboxed execution for math & file structure:** LLMs plan swarms and synthesize prose/tools, while deterministic Rust handles `i128` exact-cent arithmetic, path confinement, and citation verification.

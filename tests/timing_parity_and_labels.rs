@@ -165,65 +165,57 @@ fn embedded_assets_contain_estimate_labels_and_uncalibrated_tooltip() {
     let index_html = fs::read_to_string(assets_dir.join("index.html"))
         .expect("read assets/index.html");
     assert!(!index_html.is_empty(), "assets/index.html must be non-empty");
+    assert!(
+        index_html.contains("data-app=\"ergon\""),
+        "assets/index.html must carry v0.50 app marker"
+    );
 
     let chunks_dir = assets_dir.join("chunks");
-    let mut paper_bundle = String::new();
-    let mut settings_bundle = String::new();
+    let mut js_bundle = String::new();
+    let mut css_bundle = String::new();
     for entry in fs::read_dir(&chunks_dir).expect("read assets/chunks") {
         let path = entry.expect("dir entry").path();
-        if path.extension().and_then(|e| e.to_str()) != Some("js") {
-            continue;
-        }
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        let content = fs::read_to_string(&path).expect("read chunk");
-        if name.starts_with("Paper-") {
-            paper_bundle.push_str(&content);
-        } else if name.starts_with("SettingsPanel-") {
-            settings_bundle.push_str(&content);
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+        if ext == "js" {
+            js_bundle.push_str(&fs::read_to_string(&path).expect("read js chunk"));
+        } else if ext == "css" {
+            css_bundle.push_str(&fs::read_to_string(&path).expect("read css chunk"));
         }
     }
 
     assert!(
-        !paper_bundle.is_empty(),
-        "expected compiled Paper-*.js chunk under assets/chunks/"
+        !js_bundle.is_empty() && !css_bundle.is_empty(),
+        "expected compiled JS and CSS chunks under assets/chunks/"
     );
+    for marker in ["Chat", "Live View", "Manage", "Workspace Inspector"] {
+        assert!(
+            index_html.contains(marker) || js_bundle.contains(marker),
+            "expected v0.50 workspace marker '{marker}' in embedded assets"
+        );
+    }
     assert!(
-        paper_bundle.contains("Est. minutes saved"),
-        "embedded Paper chunk must label minutes saved as an estimate"
-    );
-    assert!(
-        paper_bundle.contains("Est. billable value"),
-        "embedded Paper chunk must label billable value as an estimate"
-    );
-    assert!(
-        paper_bundle.contains("Formula estimate — not yet calibrated to stopwatch timings"),
-        "embedded Paper chunk must include honest uncalibrated formula subtitle/tooltip"
-    );
-    assert!(
-        paper_bundle.contains(" (est.)"),
-        "embedded Paper chunk must tag rendered values with (est.)"
-    );
-    assert!(
-        paper_bundle.contains("No rate set ($0/hr)"),
-        "embedded Paper chunk must surface $0/hr unassigned rate honestly"
-    );
-    assert!(
-        paper_bundle.contains("saved (est.)"),
-        "embedded Paper chunk must tag per-receipt saved minutes with (est.)"
-    );
-    assert!(
-        !paper_bundle.contains("Estimated work hours"),
-        "old unlabeled 'Estimated work hours' subtitle should be replaced"
-    );
-    assert!(
-        !settings_bundle.is_empty() && settings_bundle.contains("estimated billable value"),
-        "embedded SettingsPanel chunk must label billable value metering as estimated"
+        !index_html.contains("Estimated work hours") && !js_bundle.contains("Estimated work hours"),
+        "old unlabeled 'Estimated work hours' subtitle must not appear"
     );
 
-    // Ensure webEngine.ts has no $150/hr fallback left.
+    // Ensure meteringFormula.ts + webEngine.ts preserve honest uncalibrated estimate labels & $0/hr fallback.
+    let metering_formula = fs::read_to_string(
+        repo_root()
+            .join("frontend")
+            .join("src")
+            .join("lib")
+            .join("meteringFormula.ts"),
+    )
+    .expect("read meteringFormula.ts");
+    assert!(
+        metering_formula.contains("Formula estimate — not yet calibrated to stopwatch timings"),
+        "meteringFormula.ts must carry honest uncalibrated formula tooltip"
+    );
+    assert!(
+        metering_formula.contains("$0/hr"),
+        "meteringFormula.ts must document $0/hr unassigned fallback"
+    );
+
     let web_engine = fs::read_to_string(
         repo_root()
             .join("frontend")

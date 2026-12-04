@@ -1,0 +1,523 @@
+//! Cross-platform desktop automation & diagnostics driver (`sim`, `linux`, `windows`).
+//!
+//! Provides unified screen capture (with privacy blanking for lockscreen/password windows),
+//! window & accessibility tree inspection, GUI input actions, bounded shell/elevated execution
+//! with child PID tracking for <50ms emergency disconnect, and filesystem read/write helpers.
+
+use crate::receipts::sha256_hex;
+use crate::records::now_millis;
+use crate::tools::truncate;
+use crate::tripwire;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+pub mod linux;
+pub mod sim;
+pub mod windows;
+
+/// Valid 4x4 slate-blue PNG for simulated/privacy-blanked screenshots.
+pub const SIM_PNG_BYTES: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+    0x52, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x02, 0x00, 0x00, 0x00, 0x26,
+    0x93, 0x09, 0x29, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60,
+    0xA0, 0x3D, 0x00, 0x82, 0x81, 0x81, 0xE1, 0xFF, 0x63, 0x60, 0x04, 0x00, 0x1E, 0xC6, 0x03,
+    0x03, 0x68, 0xC3, 0x45, 0x59, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42,
+    0x60, 0x82,
+];
+
+/// Valid 4x4 dark charcoal PNG emitted when privacy blanking obscures a lock/password window.
+pub const PRIVACY_BLANK_PNG_BYTES: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+    0x52, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x02, 0x00, 0x00, 0x00, 0x26,
+    0x93, 0x09, 0x29, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60,
+    0x60, 0x60, 0x00, 0x82, 0x81, 0x81, 0xE1, 0xFF, 0x63, 0x60, 0x04, 0x00, 0x08, 0x04, 0x01,
+    0x81, 0x33, 0x89, 0x77, 0x45, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42,
+    0x60, 0x82,
+];
+
+/// Tracks active child process PIDs spawned during remote sessions so emergency
+/// `session.disconnect` can terminate every active child in <50ms.
+#[derive(Clone, Default)]
+pub struct ActiveChildTracker {
+    pids: Arc<Mutex<Vec<u32>>>,
+}
+
+impl ActiveChildTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn register(&self, pid: u32) {
+        let mut g = self.pids.lock().unwrap_or_else(|p| p.into_inner());
+        if !g.contains(&pid) {
+            g.push(pid);
+        }
+    }
+
+    pub fn unregister(&self, pid: u32) {
+        let mut g = self.pids.lock().unwrap_or_else(|p| p.into_inner());
+        g.retain(|&p| p != pid);
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.pids.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    /// Kill all currently tracked child processes immediately. Returns count killed.
+    pub fn kill_all(&self) -> usize {
+        let pids: Vec<u32> = {
+            let mut g = self.pids.lock().unwrap_or_else(|p| p.into_inner());
+            std::mem::take(&mut *g)
+        };
+        let mut killed = 0usize;
+        for pid in pids {
+            if kill_pid_now(pid) {
+                killed += 1;
+            }
+        }
+        killed
+    }
+}
+
+#[cfg(unix)]
+fn kill_pid_now(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: `libc::kill` with SIGKILL terminates both the process group (`-pid`) and PID immediately.
+    unsafe {
+        let pg = libc::kill(-(pid as libc::pid_t), libc::SIGKILL) == 0;
+        let single = libc::kill(pid as libc::pid_t, libc::SIGKILL) == 0;
+        pg || single
+    }
+}
+
+#[cfg(windows)]
+fn kill_pid_now(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut core::ffi::c_void;
+        fn TerminateProcess(handle: *mut core::ffi::c_void, exit_code: u32) -> i32;
+        fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
+    }
+    // SAFETY: Win32 handle is checked for null and closed immediately after TerminateProcess.
+    unsafe {
+        let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let ok = TerminateProcess(h, 1) != 0;
+        let _ = CloseHandle(h);
+        ok
+    }
+}
+
+pub fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.len() % 4 != 0 {
+        return Err("invalid base64 length".to_string());
+    }
+    let val = |c: u8| -> Result<u8, String> {
+        match c {
+            b'A'..=b'Z' => Ok(c - b'A'),
+            b'a'..=b'z' => Ok(c - b'a' + 26),
+            b'0'..=b'9' => Ok(c - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err(format!("invalid base64 byte '{}'", c as char)),
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let pad2 = chunk[2] == b'=';
+        let pad3 = chunk[3] == b'=';
+        let c = if pad2 { 0 } else { val(chunk[2])? };
+        let d = if pad3 { 0 } else { val(chunk[3])? };
+        let triple = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
+        out.push(((triple >> 16) & 0xFF) as u8);
+        if !pad2 {
+            out.push(((triple >> 8) & 0xFF) as u8);
+        }
+        if !pad3 {
+            out.push((triple & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+/// Detect whether a window title or application name belongs to a lockscreen,
+/// credential prompt, or password manager so frames/a11y values are privacy-blanked.
+pub fn is_sensitive_window(title: &str, app: &str) -> Option<&'static str> {
+    let combined = format!("{} {}", title.trim(), app.trim()).to_ascii_lowercase();
+    let patterns = [
+        ("lock screen", "lockscreen_active"),
+        ("lockscreen", "lockscreen_active"),
+        ("gnome-screensaver", "lockscreen_active"),
+        ("swaylock", "lockscreen_active"),
+        ("hyprlock", "lockscreen_active"),
+        ("windows security", "credential_prompt"),
+        ("user account control", "uac_prompt"),
+        ("polkit", "polkit_prompt"),
+        ("1password", "password_manager"),
+        ("bitwarden", "password_manager"),
+        ("keepass", "password_manager"),
+        ("lastpass", "password_manager"),
+        ("dashlane", "password_manager"),
+        ("passphrase", "password_prompt"),
+        ("enter password", "password_prompt"),
+        ("private browsing", "private_window"),
+        ("incognito", "private_window"),
+    ];
+    for (pat, reason) in patterns {
+        if combined.contains(pat) {
+            return Some(reason);
+        }
+    }
+    None
+}
+
+pub fn should_use_sim(driver_hint: Option<&str>) -> bool {
+    if let Ok(env_drv) = std::env::var("ERGON_DESKTOP_DRIVER") {
+        if env_drv.trim().eq_ignore_ascii_case("sim") {
+            return true;
+        }
+    }
+    driver_hint
+        .map(|s| s.trim().eq_ignore_ascii_case("sim"))
+        .unwrap_or(false)
+}
+
+pub fn active_driver_name(driver_hint: Option<&str>) -> &'static str {
+    if should_use_sim(driver_hint) {
+        return "sim";
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            "wayland"
+        } else if std::env::var_os("DISPLAY").is_some() {
+            "x11"
+        } else {
+            "headless"
+        }
+    }
+}
+
+/// Sanitize command output before returning over tunnel or to LLM context.
+pub fn sanitize_exec_output(raw: &str) -> String {
+    let redacted = tripwire::redact(raw);
+    truncate(&crate::redact_host_paths(&redacted), 16_000)
+}
+
+/// Execute a bounded shell or array-arg command with optional elevation (`sudo` on Unix)
+/// and register its child PID with `tracker` for `<50ms` emergency disconnect termination.
+pub fn run_bounded_exec(
+    args: &Value,
+    tracker: &ActiveChildTracker,
+    driver_hint: Option<&str>,
+) -> Result<Value, String> {
+    if should_use_sim(driver_hint) {
+        if let Some(sim_out) = sim::try_sim_exec(args) {
+            return Ok(sim_out);
+        }
+    }
+
+    let command = args["command"]
+        .as_str()
+        .or_else(|| args["cmd"].as_str())
+        .or_else(|| args["program"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("exec.run requires 'command' or 'program'")?;
+    let cmd_args: Vec<String> = args["args"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let use_shell = args["shell"].as_bool().unwrap_or(cmd_args.is_empty());
+    let elevated = args["elevated"].as_bool().unwrap_or(false);
+    let timeout_ms = args["timeout_ms"].as_u64().unwrap_or(15_000).clamp(100, 60_000);
+    let cwd = args["cwd"].as_str().map(str::trim).filter(|s| !s.is_empty());
+
+    let started = std::time::Instant::now();
+    #[cfg(not(windows))]
+    let mut proc_cmd = {
+        use std::os::unix::process::CommandExt as _;
+        let mut c = if elevated {
+            let mut sc = std::process::Command::new("sudo");
+            sc.arg("-n");
+            if use_shell {
+                sc.arg("sh").arg("-c").arg(command);
+            } else {
+                sc.arg(command).args(&cmd_args);
+            }
+            sc
+        } else if use_shell {
+            let mut sc = std::process::Command::new("sh");
+            sc.arg("-c").arg(command);
+            sc
+        } else {
+            let mut sc = std::process::Command::new(command);
+            sc.args(&cmd_args);
+            sc
+        };
+        if let Some(dir) = cwd {
+            c.current_dir(dir);
+        }
+        c.process_group(0);
+        c.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        c
+    };
+
+    #[cfg(windows)]
+    let mut proc_cmd = {
+        let mut c = if use_shell {
+            let mut sc = std::process::Command::new("powershell.exe");
+            sc.args(["-NoProfile", "-NonInteractive", "-Command", command]);
+            sc
+        } else {
+            let mut sc = std::process::Command::new(command);
+            sc.args(&cmd_args);
+            sc
+        };
+        if let Some(dir) = cwd {
+            c.current_dir(dir);
+        }
+        c.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        c
+    };
+
+    let mut child = proc_cmd
+        .spawn()
+        .map_err(|e| format!("failed to spawn command '{command}': {e}"))?;
+    let pid = child.id();
+    tracker.register(pid);
+
+    let deadline = started + std::time::Duration::from_millis(timeout_ms);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    break child.wait().ok();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            Err(_) => break None,
+        }
+    };
+    tracker.unregister(pid);
+
+    let mut stdout_buf = Vec::new();
+    if let Some(out) = child.stdout.take() {
+        use std::io::Read as _;
+        let _ = out.take(256 * 1024).read_to_end(&mut stdout_buf);
+    }
+    let mut stderr_buf = Vec::new();
+    if let Some(err) = child.stderr.take() {
+        use std::io::Read as _;
+        let _ = err.take(128 * 1024).read_to_end(&mut stderr_buf);
+    }
+
+    let exit_code = status.and_then(|s| s.code()).unwrap_or(-1);
+    let ok = !timed_out && status.is_some_and(|s| s.success());
+    let stdout = sanitize_exec_output(&String::from_utf8_lossy(&stdout_buf));
+    let stderr = sanitize_exec_output(&String::from_utf8_lossy(&stderr_buf));
+
+    Ok(json!({
+        "ok": ok,
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "elevated": elevated,
+        "pid": pid,
+        "stdout": stdout,
+        "stderr": stderr,
+        "duration_ms": started.elapsed().as_millis() as u64,
+    }))
+}
+
+/// Hard deny-list for remote `fs.read` / `fs.write` protecting credentials, wallets, and keys.
+pub fn is_sensitive_fs_path(path: &Path) -> bool {
+    let s = path.to_string_lossy().to_ascii_lowercase();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    name == ".env"
+        || name.starts_with(".env.")
+        || name == ".credentials.json"
+        || name == "node_identity.json"
+        || name == "id_rsa"
+        || name == "id_ed25519"
+        || s.contains(".talos-wallet")
+        || s.contains(".ssh/")
+        || s.contains(".gnupg/")
+        || s.contains(".aws/credentials")
+        || s.contains("/etc/shadow")
+}
+
+pub fn run_fs_read(args: &Value) -> Result<Value, String> {
+    let raw = args["path"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("fs.read requires 'path'")?;
+    let path = Path::new(raw);
+    if is_sensitive_fs_path(path) {
+        return Err("forbidden: sensitive credential or key path is blocked".to_string());
+    }
+    let max_bytes = args["max_bytes"].as_u64().unwrap_or(65_536).clamp(64, 524_288) as usize;
+    let bytes = std::fs::read(path).map_err(|e| format!("fs.read failed: {e}"))?;
+    let truncated = bytes.len() > max_bytes;
+    let slice = &bytes[..bytes.len().min(max_bytes)];
+    let hash = sha256_hex(&bytes);
+    let content = sanitize_exec_output(&String::from_utf8_lossy(slice));
+    Ok(json!({
+        "ok": true,
+        "path": raw,
+        "bytes": bytes.len(),
+        "truncated": truncated,
+        "sha256": hash,
+        "content": content,
+    }))
+}
+
+pub fn run_fs_write(args: &Value) -> Result<Value, String> {
+    let raw = args["path"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("fs.write requires 'path'")?;
+    let path = Path::new(raw);
+    if is_sensitive_fs_path(path) {
+        return Err("forbidden: sensitive credential or key path is blocked".to_string());
+    }
+    let content = args["content"]
+        .as_str()
+        .ok_or("fs.write requires string 'content'")?;
+    if let Some(expected_sha) = args["expected_sha256"].as_str().filter(|s| !s.is_empty()) {
+        if let Ok(existing) = std::fs::read(path) {
+            let actual = sha256_hex(&existing);
+            if actual != expected_sha {
+                return Err(format!(
+                    "conflict: expected sha256 {expected_sha}, got {actual}"
+                ));
+            }
+        }
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("create parent dir: {e}"))?;
+    }
+    crate::tools::atomic_write_bytes(path, content.as_bytes())
+        .map_err(|e| format!("fs.write failed: {e}"))?;
+    Ok(json!({
+        "ok": true,
+        "path": raw,
+        "bytes": content.len(),
+        "sha256": sha256_hex(content.as_bytes()),
+        "ts_ms": now_millis(),
+    }))
+}
+
+/// Dispatch a desktop/a11y/input action to the appropriate driver (`sim`, `windows`, or `linux`).
+pub fn execute_native_or_sim(
+    driver_hint: Option<&str>,
+    action: &str,
+    args: &Value,
+    sim_state: Option<&mut sim::VirtualDesktop>,
+) -> Result<Value, String> {
+    if should_use_sim(driver_hint) {
+        if let Some(st) = sim_state {
+            return sim::execute_action(st, action, args);
+        }
+        let mut temp = sim::VirtualDesktop::default();
+        return sim::execute_action(&mut temp, action, args);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        windows::execute_action(action, args)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        linux::execute_action(action, args)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn privacy_blanking_detects_lockscreen_and_password_managers() {
+        assert_eq!(
+            is_sensitive_window("1Password - Vault", "1password"),
+            Some("password_manager")
+        );
+        assert_eq!(
+            is_sensitive_window("Lock Screen", "hyprlock"),
+            Some("lockscreen_active")
+        );
+        assert_eq!(
+            is_sensitive_window("Workspace Documents", "Files"),
+            None
+        );
+    }
+
+    #[test]
+    fn base64_roundtrip() {
+        let data = b"ergon-remote-ops-v050";
+        let b64 = encode_base64(data);
+        let decoded = decode_base64(&b64).unwrap();
+        assert_eq!(decoded, data);
+    }
+}

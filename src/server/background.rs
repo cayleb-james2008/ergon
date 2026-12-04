@@ -1107,3 +1107,55 @@ pub(super) fn reload_state_after_restore(state: &AppState) {
     }
 }
 
+pub(super) fn context_synthesis_tick_ms() -> u64 {
+    std::env::var("ERGON_CONTEXT_SYNTHESIS_TICK_MS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|ms| ms.clamp(1_000, 3_600_000))
+        .unwrap_or(900_000)
+}
+
+pub(super) fn context_synthesis_max_age_ms() -> u64 {
+    std::env::var("ERGON_CONTEXT_SYNTHESIS_INTERVAL_SECS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|secs| secs.saturating_mul(1_000))
+        .unwrap_or(crate::context_synthesis::DEFAULT_SYNTHESIS_MAX_AGE_MS)
+}
+
+pub(super) fn start_context_synthesis_thread(state: &Arc<AppState>) {
+    let disabled = std::env::var("ERGON_CONTEXT_SYNTHESIS_DISABLE")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    if disabled {
+        return;
+    }
+    let weak = Arc::downgrade(state);
+    let tick_ms = context_synthesis_tick_ms();
+    let max_age_ms = context_synthesis_max_age_ms();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(tick_ms));
+        if shutdown_requested() {
+            break;
+        }
+        let Some(st) = weak.upgrade() else {
+            break;
+        };
+        let ppl = st
+            .people
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .people
+            .clone();
+        for person in ppl {
+            let p_cfg = st.cfg.person_config(&person);
+            let _ = crate::context_synthesis::synthesize_if_stale(
+                &st.cfg.data_dir,
+                &p_cfg.data_dir,
+                &person,
+                max_age_ms,
+            );
+        }
+    });
+}
+

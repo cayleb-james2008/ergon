@@ -39,6 +39,9 @@ pub struct LibraryItem {
     pub instructions: String, // subagent: system instructions
     pub template: String,    // app: task template with {field} slots
     pub fields: Vec<String>, // app: input field names
+    pub url: String,         // hosted/companion app: iframe or external URL
+    pub agent_tools_url: String, // hosted/companion app: optional agent tools manifest/endpoint URL
+    pub auto_install: bool,  // automatically surface in employee suites unless removed
     pub tests: Vec<Value>,   // tool: test case definitions
     pub test_report: Option<Value>, // tool/evolution: latest verification report
 }
@@ -57,6 +60,9 @@ impl LibraryItem {
             "instructions": self.instructions,
             "template": self.template,
             "fields": self.fields,
+            "url": self.url,
+            "agent_tools_url": self.agent_tools_url,
+            "auto_install": self.auto_install,
             // The Rune source is served too: the library is the
             // company's shared knowledge, and a person inspecting an
             // item should see exactly what would run.
@@ -97,10 +103,40 @@ impl LibraryItem {
             instructions: v["instructions"].as_str().unwrap_or("").to_string(),
             template: v["template"].as_str().unwrap_or("").to_string(),
             fields: strings("fields"),
+            url: v["url"].as_str().unwrap_or("").to_string(),
+            agent_tools_url: v["agent_tools_url"].as_str().unwrap_or("").to_string(),
+            auto_install: v["auto_install"].as_bool().unwrap_or(false),
             tests,
             test_report,
         })
     }
+}
+
+pub fn validate_app_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("app URL cannot contain control characters or newlines".to_string());
+    }
+    let low = trimmed.to_ascii_lowercase();
+    if low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("vbscript:") {
+        return Err("unsafe app URL scheme is not allowed".to_string());
+    }
+    if trimmed.starts_with('/') {
+        if trimmed.starts_with("//") {
+            return Err("protocol-relative '//' URLs are not allowed".to_string());
+        }
+        return Ok(trimmed.to_string());
+    }
+    if let Some(rest) = low.strip_prefix("https://").or_else(|| low.strip_prefix("http://")) {
+        if rest.is_empty() || rest.starts_with('/') {
+            return Err("app URL must include a host".to_string());
+        }
+        return Ok(trimmed.to_string());
+    }
+    Err("app URL must be empty, a relative '/path', or an http(s):// URL".to_string())
 }
 
 fn item(
@@ -123,6 +159,9 @@ fn item(
         instructions: String::new(),
         template: String::new(),
         fields: Vec::new(),
+        url: String::new(),
+        agent_tools_url: String::new(),
+        auto_install: false,
         tests: Vec::new(),
         test_report: None,
     }
@@ -250,6 +289,49 @@ pub fn main(title, url) {
         .to_string();
     out.push(bookkeeper);
 
+    let mut verifier = item(
+        "verifier",
+        "subagent",
+        "Verifier",
+        "Cold evidence-only checker: verifies files, outputs, and test results before declaring done.",
+        "ergon",
+    );
+    verifier.instructions = "You are a cold, evidence-only verification specialist working for the \
+        person's main agent. Independently inspect every claimed output file, data row, and command \
+        result using your own tools before approving completion. Report only directly observed \
+        facts and exact mismatches — never assume a step succeeded without checking."
+        .to_string();
+    out.push(verifier);
+
+    let mut toolsmith = item(
+        "toolsmith",
+        "subagent",
+        "Toolsmith",
+        "Builds, inspects, debugs, and replay-tests shared tools and local CLI adapters.",
+        "ergon",
+    );
+    toolsmith.instructions = "You are a toolsmith specialist working for the person's main agent. \
+        Prefer discovering local CLI tools with discover_software and inspecting existing shared \
+        tools with inspect_library_item before building from scratch. Fix bugs in place with \
+        improve_library_item and include deterministic regression test cases so every upgrade \
+        passes with zero regressions."
+        .to_string();
+    out.push(toolsmith);
+
+    let mut communicator = item(
+        "communicator",
+        "subagent",
+        "Communicator",
+        "Drafts clear, plain-English messages, summaries, and routing notes with zero jargon.",
+        "ergon",
+    );
+    communicator.instructions = "You are a communication specialist working for the person's main \
+        agent. Write concise, warm, plain-English drafts, briefs, and handoff notes tailored to \
+        the employee's conventions. Avoid technical jargon, filler, or exaggerated claims, and \
+        keep every stated detail grounded in verified workspace facts."
+        .to_string();
+    out.push(communicator);
+
     // Apps (purpose-built components).
     let mut meeting = item(
         "meeting-actions",
@@ -348,19 +430,112 @@ impl Library {
                     })
                     .unwrap_or_default();
                 if !items.is_empty() {
-                    return Library { items, recovered: None };
+                    let mut lib = Library { items, recovered: None };
+                    lib.merge_extra_library_file();
+                    return lib;
                 }
                 // A valid shape holding no usable items is corruption
                 // wearing a valid shape; keep the bytes.
                 recovered = backed_up_name(&path);
             }
         }
-        let lib = Library {
+        let mut lib = Library {
             items: seed_items(),
             recovered,
         };
+        lib.merge_extra_library_file();
         lib.save(root_data_dir);
         lib
+    }
+
+    pub fn allowed_app_origins(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for item in &self.items {
+            if item.kind != "app" {
+                continue;
+            }
+            for raw in [&item.url, &item.agent_tools_url] {
+                let s = raw.trim();
+                if let Some(rest) = s
+                    .strip_prefix("https://")
+                    .or_else(|| s.strip_prefix("http://"))
+                {
+                    let scheme = if s.starts_with("https://") {
+                        "https://"
+                    } else {
+                        "http://"
+                    };
+                    let host = rest.split('/').next().unwrap_or("").trim();
+                    if !host.is_empty() && !host.contains('*') {
+                        let origin = format!("{scheme}{host}");
+                        if !out.contains(&origin) {
+                            out.push(origin);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn merge_extra_library_file(&mut self) {
+        let Ok(raw_path) = std::env::var("ERGON_EXTRA_LIBRARY_FILE") else {
+            return;
+        };
+        let path_str = raw_path.trim();
+        if path_str.is_empty() {
+            return;
+        }
+        let Ok(bytes) = std::fs::read(path_str) else {
+            return;
+        };
+        if let Ok(expected_sha) = std::env::var("ERGON_EXTRA_LIBRARY_SHA256") {
+            let expected = expected_sha.trim().to_ascii_lowercase();
+            if !expected.is_empty() {
+                let actual = crate::tripwire::sha256(&bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                if !crate::tripwire::ct_eq(actual.as_bytes(), expected.as_bytes()) {
+                    return;
+                }
+            }
+        }
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            return;
+        };
+        let Ok(val) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        let arr_opt = val
+            .as_array()
+            .or_else(|| val.get("items").and_then(|v| v.as_array()));
+        let Some(arr) = arr_opt else {
+            return;
+        };
+        for raw_item in arr {
+            let Some(mut parsed) = LibraryItem::from_json(raw_item) else {
+                continue;
+            };
+            if !crate::valid_person_id(&parsed.id) || parsed.builtin {
+                continue;
+            }
+            let Ok(clean_url) = validate_app_url(&parsed.url) else {
+                continue;
+            };
+            let Ok(clean_tools_url) = validate_app_url(&parsed.agent_tools_url) else {
+                continue;
+            };
+            parsed.url = clean_url;
+            parsed.agent_tools_url = clean_tools_url;
+            if let Some(existing) = self.items.iter_mut().find(|i| i.id == parsed.id) {
+                if !existing.builtin {
+                    *existing = parsed;
+                }
+            } else {
+                self.items.push(parsed);
+            }
+        }
     }
 
     pub fn save(&self, root_data_dir: &Path) {
@@ -552,6 +727,30 @@ impl Library {
         Ok(existing.clone())
     }
 
+    pub fn update_item_meta(
+        &mut self,
+        id: &str,
+        description: Option<&str>,
+        extra_tests: Option<Vec<Value>>,
+    ) -> Result<(), String> {
+        let existing = self
+            .items
+            .iter_mut()
+            .find(|i| i.id == id)
+            .ok_or_else(|| format!("library item '{id}' not found"))?;
+        if let Some(d) = description.map(str::trim).filter(|s| !s.is_empty()) {
+            existing.description = Self::clean_text(d, 300);
+        }
+        if let Some(tests) = extra_tests {
+            for t in tests {
+                if !existing.tests.contains(&t) {
+                    existing.tests.push(t);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Publish an app component into the library (used when a person
     /// accepts an offer to turn repeated work into a one-tap app).
     pub fn publish_app(
@@ -594,6 +793,73 @@ impl Library {
         self.items.push(it.clone());
         Ok(it)
     }
+
+    /// Register or update a hosted/companion web app in the shared library.
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_hosted_app(
+        &mut self,
+        id_or_slug: Option<&str>,
+        name: &str,
+        description: &str,
+        url: &str,
+        agent_tools_url: &str,
+        template: String,
+        fields: Vec<String>,
+        author: &str,
+        auto_install: bool,
+    ) -> Result<LibraryItem, String> {
+        let clean_name = Self::clean_text(name, 80);
+        if clean_name.is_empty() {
+            return Err("app name is required".to_string());
+        }
+        let clean_url = validate_app_url(url)?;
+        let clean_tools_url = validate_app_url(agent_tools_url)?;
+        let raw_id = id_or_slug
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&clean_name);
+        let id: String = slugify(raw_id)
+            .chars()
+            .take(64)
+            .collect::<String>()
+            .trim_end_matches('-')
+            .to_string();
+        if !crate::valid_person_id(&id) {
+            return Err("invalid app id".to_string());
+        }
+        let clean_desc = Self::clean_text(description, 300);
+
+        if let Some(existing) = self.items.iter_mut().find(|i| i.id == id) {
+            if existing.builtin {
+                return Err(format!("'{id}' is a built-in item and cannot be overwritten"));
+            }
+            if existing.kind != "app" {
+                return Err(format!(
+                    "'{id}' already exists in the library as a {}",
+                    existing.kind
+                ));
+            }
+            existing.name = clean_name;
+            existing.description = clean_desc;
+            existing.url = clean_url;
+            existing.agent_tools_url = clean_tools_url;
+            existing.template = template;
+            existing.fields = fields;
+            existing.author = author.to_string();
+            existing.auto_install = auto_install;
+            existing.version = existing.version.saturating_add(1);
+            return Ok(existing.clone());
+        }
+
+        let mut it = item(&id, "app", &clean_name, &clean_desc, author);
+        it.url = clean_url;
+        it.agent_tools_url = clean_tools_url;
+        it.template = template;
+        it.fields = fields;
+        it.auto_install = auto_install;
+        self.items.push(it.clone());
+        Ok(it)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -603,6 +869,7 @@ impl Library {
 #[derive(Clone, Default, Debug)]
 pub struct Suite {
     pub installed: Vec<String>, // library item ids
+    pub removed_ids: Vec<String>, // explicitly removed by this person (overrides auto_install)
 }
 
 pub fn suite_path(person_data_dir: &Path) -> std::path::PathBuf {
@@ -627,11 +894,20 @@ pub fn load_suite(person_data_dir: &Path) -> Suite {
     if let Ok(text) = std::fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             if let Some(items) = v["installed"].as_array() {
+                let removed_ids = v["removed_ids"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|i| i.as_str().map(|s| s.to_string()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 return Suite {
                     installed: items
                         .iter()
                         .filter_map(|i| i.as_str().map(|s| s.to_string()))
                         .collect(),
+                    removed_ids,
                 };
             }
         }
@@ -641,7 +917,10 @@ pub fn load_suite(person_data_dir: &Path) -> Suite {
 
 pub fn save_suite(person_data_dir: &Path, suite: &Suite) {
     let _ = std::fs::create_dir_all(person_data_dir);
-    let v = json!({ "installed": suite.installed });
+    let v = json!({
+        "installed": suite.installed,
+        "removed_ids": suite.removed_ids,
+    });
     let path = suite_path(person_data_dir);
     let tmp = path.with_extension("json.tmp");
     if std::fs::write(&tmp, v.to_string()).is_ok() {
@@ -654,7 +933,13 @@ pub fn save_suite(person_data_dir: &Path, suite: &Suite) {
 /// meeting-actions app; finance-shaped roles get the Bookkeeper and
 /// the expense sheet; writing-shaped roles get the Editor.
 pub fn starter_suite(person: &Person, library: &Library) -> Suite {
-    let mut ids: Vec<String> = vec!["researcher".into(), "meeting-actions".into()];
+    let mut ids: Vec<String> = vec![
+        "researcher".into(),
+        "verifier".into(),
+        "toolsmith".into(),
+        "communicator".into(),
+        "meeting-actions".into(),
+    ];
     let role = person.role.to_lowercase();
     if ["financ", "bookkeep", "account", "ops"].iter().any(|k| role.contains(k)) {
         ids.push("bookkeeper".into());
@@ -666,8 +951,16 @@ pub fn starter_suite(person: &Person, library: &Library) -> Suite {
     if role.contains("research") {
         ids.push("reading-list".into());
     }
+    for it in &library.items {
+        if it.auto_install && !ids.iter().any(|id| id == &it.id) {
+            ids.push(it.id.clone());
+        }
+    }
     ids.retain(|id| library.get(id).is_some());
-    Suite { installed: ids }
+    Suite {
+        installed: ids,
+        removed_ids: Vec::new(),
+    }
 }
 
 /// Ensure a person's suite file exists (starter suite on first run).
@@ -682,6 +975,7 @@ pub fn ensure_suite(person_data_dir: &Path, person: &Person, library: &Library) 
 
 impl Suite {
     pub fn install(&mut self, id: &str) -> bool {
+        self.removed_ids.retain(|r| r != id);
         if self.installed.iter().any(|i| i == id) {
             return false;
         }
@@ -689,14 +983,201 @@ impl Suite {
         true
     }
 
-    /// The installed items, resolved against the library. Items whose
-    /// id no longer exists in the library are dropped from view (the
-    /// suite file itself is left alone).
+    pub fn remove(&mut self, id: &str) -> bool {
+        let before = self.installed.len();
+        self.installed.retain(|i| i != id);
+        if !self.removed_ids.iter().any(|r| r == id) {
+            self.removed_ids.push(id.to_string());
+        }
+        self.installed.len() != before
+    }
+
+    /// The installed items, resolved against the library, plus any
+    /// `auto_install: true` library items not explicitly removed by this person.
     pub fn resolved(&self, library: &Library) -> Vec<LibraryItem> {
-        self.installed
+        let mut out: Vec<LibraryItem> = self
+            .installed
             .iter()
             .filter_map(|id| library.get(id))
-            .collect()
+            .collect();
+        for it in &library.items {
+            if it.auto_install
+                && !self.removed_ids.iter().any(|r| r == &it.id)
+                && !out.iter().any(|existing| existing.id == it.id)
+            {
+                out.push(it.clone());
+            }
+        }
+        out
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MethodEntry {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub summary: &'static str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MethodArea {
+    pub area: &'static str,
+    pub methods: &'static [MethodEntry],
+}
+
+pub const DEFAULT_METHOD_PACK: &[MethodArea] = &[
+    MethodArea {
+        area: "execution",
+        methods: &[
+            MethodEntry {
+                id: "verify_before_done",
+                label: "Verify before done",
+                summary: "Check real outputs, files, and tests with direct evidence before finishing",
+            },
+            MethodEntry {
+                id: "simplest_fix",
+                label: "Simplest fix",
+                summary: "Make the smallest clean change that solves the full task",
+            },
+        ],
+    },
+    MethodArea {
+        area: "memory",
+        methods: &[
+            MethodEntry {
+                id: "hindsight_memory",
+                label: "Hindsight memory",
+                summary: "Use memory_retain, memory_recall, and memory_reflect across sessions",
+            },
+            MethodEntry {
+                id: "company_lessons",
+                label: "Company lessons",
+                summary: "Check recall_lessons first and save verified patterns via record_lesson",
+            },
+        ],
+    },
+    MethodArea {
+        area: "research_and_adapters",
+        methods: &[
+            MethodEntry {
+                id: "deep_source_research",
+                label: "Deep source research",
+                summary: "Cite primary files and fetched pages via research and search_vault",
+            },
+            MethodEntry {
+                id: "cli_software_adapter",
+                label: "CLI software adapter",
+                summary: "Probe local tools with discover_software, run_cli_adapter, and record_workflow",
+            },
+        ],
+    },
+    MethodArea {
+        area: "documents",
+        methods: &[
+            MethodEntry {
+                id: "plain_prose",
+                label: "Plain prose",
+                summary: "Write clear everyday English with zero filler or internal jargon",
+            },
+            MethodEntry {
+                id: "structured_deliverables",
+                label: "Structured deliverables",
+                summary: "Build finished deliverables with write_document, draft_brief, and export_file",
+            },
+        ],
+    },
+    MethodArea {
+        area: "finance_and_contracts",
+        methods: &[
+            MethodEntry {
+                id: "exact_spreadsheet_math",
+                label: "Exact spreadsheet math",
+                summary: "Compute penny-exact totals via reconcile_ledger and query_table",
+            },
+            MethodEntry {
+                id: "contract_risk_audit",
+                label: "Contract risk audit",
+                summary: "Check clauses, renewals, and redlines via audit_contract",
+            },
+        ],
+    },
+    MethodArea {
+        area: "coordination",
+        methods: &[
+            MethodEntry {
+                id: "main_agent_swarm",
+                label: "Main agent coordination",
+                summary: "Coordinate sub-chats via spawn_sub_session, post_session_board, and list_sub_sessions",
+            },
+            MethodEntry {
+                id: "tactful_proactivity",
+                label: "Tactful proactivity",
+                summary: "Mirror user conventions, offer takeover once quietly, respect approval gates",
+            },
+        ],
+    },
+    MethodArea {
+        area: "security_and_support",
+        methods: &[
+            MethodEntry {
+                id: "safe_boundaries",
+                label: "Safe boundaries",
+                summary: "Guard untrusted inputs, never store secrets, stay inside workspace",
+            },
+            MethodEntry {
+                id: "support_escalation",
+                label: "Support escalation",
+                summary: "Escalate system blocks via file_support_ticket and logged desktop_action",
+            },
+        ],
+    },
+];
+
+pub fn default_method_pack_json() -> Value {
+    let areas: Vec<Value> = DEFAULT_METHOD_PACK
+        .iter()
+        .map(|a| {
+            let methods: Vec<Value> = a
+                .methods
+                .iter()
+                .map(|m| {
+                    json!({
+                        "id": m.id,
+                        "label": m.label,
+                        "summary": m.summary,
+                    })
+                })
+                .collect();
+            json!({
+                "area": a.area,
+                "count": methods.len(),
+                "methods": methods,
+            })
+        })
+        .collect();
+    json!({
+        "ok": true,
+        "max_per_area": 2,
+        "area_count": areas.len(),
+        "areas": areas,
+    })
+}
+
+pub fn render_method_pack_for_prompt() -> String {
+    let mut out = String::from("\n\n         DEFAULT METHOD PACK (max 2 per area):");
+    for area in DEFAULT_METHOD_PACK {
+        let pair: Vec<String> = area
+            .methods
+            .iter()
+            .take(2)
+            .map(|m| format!("{} ({})", m.id, m.summary))
+            .collect();
+        out.push_str(&format!("\n         - {}: {}", area.area, pair.join(" | ")));
+    }
+    if out.chars().count() > 1400 {
+        out.chars().take(1400).collect()
+    } else {
+        out
     }
 }
 

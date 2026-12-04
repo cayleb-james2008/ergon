@@ -1875,7 +1875,438 @@ pub fn execute_tool_full(
             }
             execute_tool_with_scope(cfg, &ctx.root_data_dir, &ctx.person_id, name, args)
         }
+        "record_workflow" => {
+            let v = crate::cli_anything::record_workflow_entry(&cfg.data_dir, args)?;
+            Ok(v.to_string())
+        }
+        "recall_lessons" => {
+            let query = args["query"].as_str().unwrap_or("");
+            let domain = args["domain"].as_str();
+            let top = args["top"].as_u64().unwrap_or(5) as usize;
+            let items: Vec<Value> = crate::harness_memory::recall_lessons(
+                &ctx.root_data_dir,
+                query,
+                domain,
+                top,
+            )
+            .into_iter()
+            .map(|l| l.to_json())
+            .collect();
+            Ok(serde_json::json!({
+                "ok": true,
+                "count": items.len(),
+                "lessons": items,
+            })
+            .to_string())
+        }
+        "record_lesson" => {
+            let lesson = crate::harness_memory::record_lesson(
+                &ctx.root_data_dir,
+                &ctx.person_id,
+                args,
+            )
+            .map_err(|(_, msg)| msg)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "lesson": lesson.to_json(),
+            })
+            .to_string())
+        }
+        "inspect_library_item" => {
+            let item_id = args["item_id"]
+                .as_str()
+                .or_else(|| args["id"].as_str())
+                .ok_or("inspect_library_item needs args.item_id")?;
+            let lib = ctx.library.lock().unwrap().clone();
+            let out = crate::self_improve::inspect_library_item(
+                &ctx.root_data_dir,
+                &lib,
+                item_id,
+            )?;
+            Ok(out.to_string())
+        }
+        "improve_library_item" => {
+            let root_cfg = Config {
+                data_dir: ctx.root_data_dir.clone(),
+                workspace_dir: ctx.root_data_dir.join("workspace"),
+                memory_path: ctx.root_data_dir.join("memory.md"),
+                model_base_url: cfg.model_base_url.clone(),
+                model_id: cfg.model_id.clone(),
+                api_key: cfg.api_key.clone(),
+            };
+            let mut lib = ctx.library.lock().unwrap();
+            let out = crate::self_improve::improve_library_item(
+                &ctx.root_data_dir,
+                &root_cfg,
+                &mut lib,
+                &ctx.person_id,
+                args,
+            )?;
+            Ok(out.to_string())
+        }
+        "swarm" | "post_message" | "read_board" | "swarm_wait" => {
+            crate::swarm::execute_swarm_tool(cfg, ctx, name, args)
+                .unwrap_or_else(|| Err(format!("unknown swarm tool '{name}'")))
+        }
+        "spawn_sub_session" => {
+            let v = crate::session_manager::spawn_sub_session(cfg, args)?;
+            Ok(v.to_string())
+        }
+        "list_sub_sessions" => {
+            let v = crate::session_manager::list_sub_sessions(cfg);
+            Ok(v.to_string())
+        }
+        "post_session_board" => {
+            let from = args["from_session"]
+                .as_str()
+                .or_else(|| args["_thread"].as_str())
+                .unwrap_or("main");
+            let to = args["to_session"].as_str().unwrap_or("main");
+            let rank = args["rank"].as_str();
+            let tag = args["tag"].as_str().unwrap_or("update");
+            let text = args["text"]
+                .as_str()
+                .or_else(|| args["message"].as_str())
+                .ok_or("post_session_board needs args.text")?;
+            let msg = crate::session_manager::post_board_message(
+                &cfg.data_dir,
+                from,
+                to,
+                rank,
+                tag,
+                text,
+            )?;
+            Ok(serde_json::json!({ "ok": true, "message": msg.to_json() }).to_string())
+        }
+        "read_session_board" => {
+            let since = args["since"].as_u64().unwrap_or(0);
+            let limit = args["limit"].as_u64().unwrap_or(50) as usize;
+            let (head, msgs) = crate::session_manager::read_board_since(&cfg.data_dir, since, limit);
+            let arr: Vec<Value> = msgs.iter().map(|m| m.to_json()).collect();
+            Ok(serde_json::json!({ "ok": true, "head": head, "messages": arr }).to_string())
+        }
+        "send_to_sub_session" => {
+            let v = crate::session_manager::send_to_sub_session(cfg, args)?;
+            Ok(v.to_string())
+        }
+        "memory_retain" => {
+            let mut patched = args.clone();
+            if patched["source_session_id"]
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+            {
+                if let Some(tid) = args["_thread"].as_str() {
+                    if let Some(obj) = patched.as_object_mut() {
+                        obj.insert("source_session_id".to_string(), serde_json::json!(tid));
+                    }
+                }
+            }
+            let item = crate::hindsight_memory::memory_retain(&cfg.data_dir, &patched)
+                .map_err(|(_, msg)| msg)?;
+            Ok(serde_json::json!({ "ok": true, "item": item.to_json() }).to_string())
+        }
+        "memory_recall" => {
+            let query = args["query"].as_str().unwrap_or("");
+            let kind = args["kind"].as_str();
+            let top = args["top"].as_u64().unwrap_or(5) as usize;
+            let items: Vec<Value> = crate::hindsight_memory::memory_recall(
+                &cfg.data_dir,
+                query,
+                kind,
+                top,
+            )
+            .into_iter()
+            .map(|i| i.to_json())
+            .collect();
+            Ok(serde_json::json!({
+                "ok": true,
+                "count": items.len(),
+                "items": items,
+            })
+            .to_string())
+        }
+        "memory_reflect" => {
+            let topic = args["topic"].as_str();
+            let query = args["query"].as_str();
+            let out = crate::hindsight_memory::memory_reflect_with_cfg(
+                Some(cfg),
+                &cfg.data_dir,
+                topic,
+                query,
+            )
+            .map_err(|(_, msg)| msg)?;
+            Ok(out.to_string())
+        }
+        "emit_ui_card" => {
+            let thread_id = args["_thread"].as_str().unwrap_or("main");
+            let card = crate::ui_cards::validate_and_emit_from_args(&cfg.data_dir, thread_id, args)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "card": card.to_json(),
+            })
+            .to_string())
+        }
+        "harness_steward" => {
+            let out = crate::harness_steward::execute_steward_tool(cfg, ctx, args)?;
+            Ok(out.to_string())
+        }
+        "growth_loop" => {
+            let action = args["action"].as_str().unwrap_or("list_bottlenecks");
+            let out = match action {
+                "list_bottlenecks" => json!({
+                    "ok": true,
+                    "bottlenecks": crate::growth_engine::load_bottlenecks(&ctx.root_data_dir).iter().map(|b| b.to_json()).collect::<Vec<_>>(),
+                    "experiments": crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
+                }),
+                "create_bottleneck" => {
+                    let bn = crate::growth_engine::upsert_bottleneck(
+                        &ctx.root_data_dir,
+                        args["id"].as_str(),
+                        args["title"].as_str().ok_or("growth_loop create_bottleneck needs title")?,
+                        args["category"].as_str().unwrap_or("operations"),
+                        args["north_star_metric"].as_str().ok_or("growth_loop create_bottleneck needs north_star_metric")?,
+                        args["unit"].as_str().unwrap_or("units"),
+                        args["baseline_value"].as_f64().unwrap_or(0.0),
+                        args["current_value"].as_f64(),
+                        args["target_value"].as_f64().unwrap_or(100.0),
+                        args["owner_role"].as_str(),
+                        args["cadence"].as_str(),
+                        args["auto_iterate"].as_bool().unwrap_or(true),
+                        args["status"].as_str(),
+                    )?;
+                    json!({ "ok": true, "bottleneck": bn.to_json() })
+                }
+                "update_metric" => {
+                    let bn = crate::growth_engine::update_bottleneck_metric(
+                        &ctx.root_data_dir,
+                        args["bottleneck_id"].as_str().ok_or("needs bottleneck_id")?,
+                        args["current_value"].as_f64().ok_or("needs numeric current_value")?,
+                        args["status"].as_str(),
+                    )?;
+                    json!({ "ok": true, "bottleneck": bn.to_json() })
+                }
+                "create_experiment" => {
+                    let variants: Vec<String> = args["variants"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    let exp = crate::growth_engine::create_experiment(
+                        &ctx.root_data_dir,
+                        args["bottleneck_id"].as_str().unwrap_or(""),
+                        args["title"].as_str().ok_or("needs experiment title")?,
+                        args["hypothesis"].as_str().ok_or("needs hypothesis")?,
+                        args["channel"].as_str().unwrap_or("workflow"),
+                        variants,
+                        args["metric_name"].as_str(),
+                        args["metric_before"].as_f64(),
+                        args["swarm_id"].as_str(),
+                        &ctx.person_id,
+                    )?;
+                    json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "record_experiment_result" => {
+                    let deliverables: Vec<String> = args["deliverables"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    let exp = crate::growth_engine::record_experiment_outcome(
+                        &ctx.root_data_dir,
+                        args["experiment_id"].as_str().ok_or("needs experiment_id")?,
+                        args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
+                        args["verdict"].as_str().unwrap_or("winner"),
+                        deliverables,
+                        args["promote_to_dojo"].as_bool().unwrap_or(true),
+                        &ctx.person_id,
+                        &ctx.person_id,
+                    )?;
+                    json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "list_sensei" => {
+                    let people = crate::PeopleState::load(cfg);
+                    let person = people
+                        .people
+                        .iter()
+                        .find(|p| p.id == ctx.person_id)
+                        .cloned()
+                        .unwrap_or(crate::Person {
+                            id: ctx.person_id.clone(),
+                            name: ctx.person_id.clone(),
+                            role: "member".to_string(),
+                        });
+                    let recs = crate::sensei::recommend_for_person_dir(
+                        &ctx.root_data_dir,
+                        &cfg.data_dir,
+                        &person,
+                        6,
+                    );
+                    json!({ "ok": true, "recommendations": recs.iter().map(|r| r.to_json()).collect::<Vec<_>>() })
+                }
+                "share_breakthrough" => {
+                    let roles: Vec<String> = args["target_roles"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_else(|| vec!["all".to_string()]);
+                    let tools: Vec<String> = args["required_tools"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    let item = crate::sensei::share_breakthrough(
+                        &ctx.root_data_dir,
+                        args["title"].as_str().ok_or("needs title")?,
+                        args["summary"].as_str().ok_or("needs summary")?,
+                        args["prompt_template"].as_str().ok_or("needs prompt_template")?,
+                        args["category"].as_str(),
+                        roles,
+                        tools,
+                        &ctx.person_id,
+                        &ctx.person_id,
+                        args["source_experiment_id"].as_str(),
+                    )?;
+                    json!({ "ok": true, "breakthrough": item.to_json() })
+                }
+                other => return Err(format!("unknown growth_loop action: {other}")),
+            };
+            Ok(out.to_string())
+        }
+        "update_identity" => {
+            let (id, notes) =
+                crate::agent_identity::apply_update(&cfg.data_dir, &ctx.person_id, args, "agent")?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "identity": id.to_json(),
+                "notes": notes,
+            })
+            .to_string())
+        }
+        "discover_software" => {
+            let v = crate::cli_anything::discover_software(args)?;
+            Ok(v.to_string())
+        }
+        "run_cli_adapter" => match crate::cli_anything::run_cli_adapter(cfg, args)? {
+            crate::cli_anything::RunCliOutcome::Executed(v) => Ok(v.to_string()),
+            crate::cli_anything::RunCliOutcome::Parked { summary, .. } => Ok(summary),
+        },
+        "desktop_action" => {
+            let action = args["action"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("desktop_action needs args.action")?;
+            let node_id = args["node_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let caller_is_admin =
+                crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
+            match crate::desktop_control::execute_desktop_action(
+                &ctx.root_data_dir,
+                &ctx.person_id,
+                caller_is_admin,
+                node_id,
+                action,
+                args,
+            ) {
+                Ok(out) => Ok(serde_json::json!({
+                    "ok": true,
+                    "node_id": out.node_id,
+                    "action": out.action,
+                    "is_admin_remote": out.is_admin_remote,
+                    "audit_seq": out.audit_seq,
+                    "result": out.result,
+                })
+                .to_string()),
+                Err(e) => Err(e.message().to_string()),
+            }
+        }
+        "file_support_ticket" => {
+            let root_cfg = Config {
+                data_dir: ctx.root_data_dir.clone(),
+                workspace_dir: ctx.root_data_dir.join("workspace"),
+                memory_path: ctx.root_data_dir.join("memory.md"),
+                model_base_url: cfg.model_base_url.clone(),
+                model_id: cfg.model_id.clone(),
+                api_key: cfg.api_key.clone(),
+            };
+            let people = PeopleState::load(&root_cfg);
+            let person_name = people
+                .people
+                .iter()
+                .find(|p| p.id == ctx.person_id)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| ctx.person_id.clone());
+            let mut ticket_args = args.clone();
+            if let Some(obj) = ticket_args.as_object_mut() {
+                let needs_filed_by = obj
+                    .get("filed_by")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .is_none_or(|s| s.is_empty());
+                if needs_filed_by {
+                    obj.insert("filed_by".to_string(), json!("agent"));
+                }
+            }
+            let (ticket, deduplicated) = crate::support_tickets::create_ticket(
+                &ctx.root_data_dir,
+                &cfg.data_dir,
+                &ctx.person_id,
+                &person_name,
+                &ticket_args,
+            )?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "deduplicated": deduplicated,
+                "ticket": ticket.to_json(),
+            })
+            .to_string())
+        }
         _ => {
+            // Prefer an active personal harness overlay skill/tool when it is newer
+            // than (or absent from) the shared company library.
+            let lib_version = {
+                let lib = ctx.library.lock().unwrap();
+                lib.get(name).map(|i| i.version)
+            };
+            let overlay = crate::harness_steward::load_overlay_skills(&cfg.data_dir)
+                .into_iter()
+                .find(|s| {
+                    s.id == name
+                        && s.status == "active"
+                        && matches!(s.kind.as_str(), "skill" | "tool")
+                        && lib_version.is_none_or(|v| s.version > v)
+                });
+            if let Some(ov) = overlay {
+                let values: Vec<String> = ov
+                    .params
+                    .iter()
+                    .map(|p| match &args[p.as_str()] {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        Value::Bool(b) => b.to_string(),
+                        _ => String::new(),
+                    })
+                    .collect();
+                let res = skills::run_library_skill(cfg, &ov.source, &values);
+                match &res {
+                    Ok(_) => {
+                        let _ = crate::harness_steward::HarnessSteward::record_overlay_outcome(
+                            &cfg.data_dir,
+                            &ctx.person_id,
+                            &ov.id,
+                            true,
+                            "",
+                            None,
+                        );
+                    }
+                    Err(e) => {
+                        let _ = crate::harness_steward::HarnessSteward::record_overlay_outcome(
+                            &cfg.data_dir,
+                            &ctx.person_id,
+                            &ov.id,
+                            false,
+                            e,
+                            None,
+                        );
+                    }
+                }
+                return res;
+            }
             // An installed library skill, called by its item id.
             let suite = library::load_suite(&cfg.data_dir);
             if suite.installed.iter().any(|i| i == name) {

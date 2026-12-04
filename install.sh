@@ -15,6 +15,11 @@ PREFIX="${HOME}/.local"
 DATA_DIR="${HOME}/.local/share/ergon"
 SERVICE=1
 TLS=1
+ROLE="employee"
+HUB_URL=""
+PAIR_TOKEN=""
+PHONE_ACCESS=0
+PORT=8787
 while [ $# -gt 0 ]; do
   case "$1" in
     --prefix)
@@ -23,6 +28,19 @@ while [ $# -gt 0 ]; do
     --data)
       [ $# -ge 2 ] || { echo "error: --data needs a value" >&2; exit 2; }
       DATA_DIR="$2"; shift 2 ;;
+    --role)
+      [ $# -ge 2 ] || { echo "error: --role needs employee or host" >&2; exit 2; }
+      ROLE="$2"; shift 2 ;;
+    --hub)
+      [ $# -ge 2 ] || { echo "error: --hub needs a URL" >&2; exit 2; }
+      HUB_URL="$2"; shift 2 ;;
+    --pair-token)
+      [ $# -ge 2 ] || { echo "error: --pair-token needs a token" >&2; exit 2; }
+      PAIR_TOKEN="$2"; shift 2 ;;
+    --port)
+      [ $# -ge 2 ] || { echo "error: --port needs a number" >&2; exit 2; }
+      PORT="$2"; shift 2 ;;
+    --phone-access) PHONE_ACCESS=1; shift ;;
     --no-service) SERVICE=0; shift ;;
     --no-tls) TLS=0; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -120,8 +138,17 @@ echo "Env file:  $ENV_FILE (mode 0600 — keep API keys and tokens here)"
     printf '%s\n' '  set +a'
     printf '%s\n' 'fi'
     printf 'export ERGON_DATA_DIR=%s\n' "$(shq "$DATA_DIR")"
-    printf '%s\n' 'export ERGON_PORT="${ERGON_PORT:-8787}"'
+    if [ "$ROLE" = "host" ] || [ "$ROLE" = "manager" ]; then
+      printf '%s\n' 'export ERGON_MODE="${ERGON_MODE:-manager}"'
+      printf '%s\n' 'export ERGON_HOST="${ERGON_HOST:-0.0.0.0}"'
+    elif [ "$PHONE_ACCESS" = "1" ]; then
+      printf '%s\n' 'export ERGON_HOST="${ERGON_HOST:-0.0.0.0}"'
+    fi
+    printf 'export ERGON_PORT="${ERGON_PORT:-%s}"\n' "$PORT"
     printf '%s\n' 'export ERGON_NO_OPEN="${ERGON_NO_OPEN:-1}"'
+    if [ -n "$HUB_URL" ]; then
+      printf 'export ERGON_HUB_URL=%s\n' "$(shq "$HUB_URL")"
+    fi
     if [ "$TLS" = "1" ]; then
       printf '%s\n' 'export ERGON_TLS="${ERGON_TLS:-1}"'
       printf '%s\n' 'export ERGON_AUTH_REQUIRED="${ERGON_AUTH_REQUIRED:-1}"'
@@ -133,6 +160,10 @@ echo "Env file:  $ENV_FILE (mode 0600 — keep API keys and tokens here)"
 )
 chmod 0700 "$PREFIX/bin/ergon-serve"
 echo "Launcher:  $PREFIX/bin/ergon-serve (mode 0700)"
+
+if [ -n "$HUB_URL" ] && [ -n "$PAIR_TOKEN" ]; then
+  ERGON_DATA_DIR="$DATA_DIR" "$PREFIX/bin/ergon" node-agent --enroll --hub "$HUB_URL" --token "$PAIR_TOKEN" --data "$DATA_DIR" || true
+fi
 
 SERVICE_READY=0
 if [ "$SERVICE" = "1" ] && command -v systemctl >/dev/null 2>&1; then

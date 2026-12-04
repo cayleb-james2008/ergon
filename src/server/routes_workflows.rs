@@ -1516,6 +1516,48 @@ pub(super) fn try_route_knowledge_and_routines(
             );
             respond_json(stream, 200, &summary)
         }
+        ("GET", "/api/workflows/recorded") => {
+            let items = cli_anything::list_recorded_workflows(&runtime.cfg.data_dir);
+            let arr: Vec<Value> = items.iter().map(cli_anything::RecordedWorkflow::to_json).collect();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "count": arr.len(),
+                    "workflows": arr,
+                }),
+            )
+        }
+        ("POST", path)
+            if path.starts_with("/api/workflows/recorded/") && path.ends_with("/toggle") =>
+        {
+            let id = path
+                .strip_prefix("/api/workflows/recorded/")
+                .and_then(|s| s.strip_suffix("/toggle"))
+                .unwrap_or("")
+                .trim();
+            if id.is_empty() {
+                return Some(respond_err(stream, 400, "workflow id is required"));
+            }
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let auto_takeover = parsed["auto_takeover"].as_bool();
+            let dismissed = parsed["dismissed"].as_bool();
+            match cli_anything::toggle_recorded_workflow(
+                &runtime.cfg.data_dir,
+                id,
+                auto_takeover,
+                dismissed,
+            ) {
+                Ok(Some(wf)) => respond_json(
+                    stream,
+                    200,
+                    &json!({ "ok": true, "workflow": wf.to_json() }),
+                ),
+                Ok(None) => respond_err(stream, 404, "recorded workflow not found"),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
         _ => return None,
     })
 }

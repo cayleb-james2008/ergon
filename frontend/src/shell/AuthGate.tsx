@@ -1,0 +1,133 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ErgonLogo } from "@/shell/ErgonLogo";
+import { loginLocal, setupInitialAdmin, type AuthMePayload } from "@/lib/api";
+import { attachUserInvalidAriaSync } from "@/lib/formValidation";
+
+export function AuthGate({
+  auth,
+  onAuthenticated,
+}: {
+  auth: AuthMePayload;
+  onAuthenticated: () => Promise<void>;
+}) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  const isSetup = Boolean(auth.needs_setup);
+
+  useEffect(() => attachUserInvalidAriaSync(formRef.current), []);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (formRef.current && !formRef.current.checkValidity()) {
+      formRef.current.reportValidity();
+      return;
+    }
+    setError("");
+    setSubmitting(true);
+    const res = isSetup
+      ? await setupInitialAdmin({
+          username: username.trim(),
+          password,
+          display_name: displayName.trim() || undefined,
+        })
+      : await loginLocal({ username: username.trim(), password });
+    setSubmitting(false);
+
+    if (!res.ok) {
+      setError(res.error || "Check your username and password and try again.");
+      return;
+    }
+    toast.success(isSetup ? "Workspace admin created." : "Signed in to Ergon.");
+    await onAuthenticated();
+  };
+
+  return (
+    <main className="grid min-h-dvh place-items-center bg-canvas px-4 py-10">
+      <div className="w-full max-w-sm rounded-panel border border-hairline bg-surface p-6 shadow-shell">
+        <ErgonLogo size="md" />
+        <h1 className="mt-4 text-title font-medium text-ink">
+          {isSetup ? "Set up your Ergon workspace" : "Sign in to Ergon"}
+        </h1>
+        <p className="mt-1 text-sm text-ink-2">
+          {isSetup
+            ? "Create the first administrator account for this workspace."
+            : "Enter your workspace credentials to continue."}
+        </p>
+
+        <form ref={formRef} onSubmit={(e) => void handleSubmit(e)} noValidate className="mt-5 flex flex-col gap-3.5">
+          {isSetup && (
+            <div className="field-group flex flex-col gap-1">
+              <label htmlFor="auth-display" className="text-xs font-medium text-ink">
+                Display name
+              </label>
+              <Input
+                id="auth-display"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="Alex Rivera"
+                autoComplete="name"
+              />
+            </div>
+          )}
+
+          <div className="field-group flex flex-col gap-1">
+            <label htmlFor="auth-user" className="text-xs font-medium text-ink">
+              Username
+            </label>
+            <Input
+              id="auth-user"
+              required
+              minLength={2}
+              autoComplete="username"
+              data-error="auth-user-error"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="alex"
+            />
+            <span id="auth-user-error" className="field-error">
+              Enter your username.
+            </span>
+          </div>
+
+          <div className="field-group flex flex-col gap-1">
+            <label htmlFor="auth-pass" className="text-xs font-medium text-ink">
+              Password
+            </label>
+            <Input
+              id="auth-pass"
+              type="password"
+              required
+              minLength={isSetup ? 8 : 1}
+              autoComplete={isSetup ? "new-password" : "current-password"}
+              data-error="auth-pass-error"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+            />
+            <span id="auth-pass-error" className="field-error">
+              {isSetup ? "Use at least 8 characters." : "Enter your password."}
+            </span>
+          </div>
+
+          {error && (
+            <p role="alert" className="rounded-md bg-tag-dev-bg px-3 py-2 text-xs font-medium text-destructive-foreground">
+              {error}
+            </p>
+          )}
+
+          <Button type="submit" className="mt-1 w-full" loading={submitting}>
+            {isSetup ? "Create workspace" : "Sign in"}
+          </Button>
+        </form>
+      </div>
+    </main>
+  );
+}

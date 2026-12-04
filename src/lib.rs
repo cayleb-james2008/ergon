@@ -8,13 +8,24 @@
 //! sandboxed workspace folder, and uses Rune scripts (see `skills`) for
 //! the document-writing and memory-update skills.
 
+pub mod agent_identity;
+pub mod app_relay;
 pub mod audit_bundle;
 pub mod auth;
 pub mod backup;
+pub mod cli_anything;
 pub mod company_db;
 pub mod connectors;
+pub mod context_synthesis;
+pub mod contracts;
+pub mod desktop_control;
+pub mod desktop_driver;
 pub mod docs;
 pub mod file_history;
+pub mod growth_engine;
+pub mod harness_memory;
+pub mod harness_steward;
+pub mod hindsight_memory;
 pub mod library;
 pub mod live_runs;
 pub mod llm;
@@ -34,13 +45,18 @@ pub mod proactive_offers;
 pub mod quality_bar;
 pub mod receipts;
 pub mod records;
+pub mod remote_tunnel;
 pub mod routines;
 pub mod scheduler;
 pub mod search;
 pub mod secret_store;
 pub mod self_improve;
+pub mod sensei;
 pub mod service;
 pub mod server;
+pub mod session_manager;
+pub mod support_tickets;
+pub mod swarm;
 pub use server::{
     allowed_hosts_from, parked_note, serve, serve_with_gate, serve_with_hosts, serve_with_tls,
     serve_with_updater,
@@ -50,6 +66,7 @@ pub mod skill_catalog;
 pub mod skills;
 pub mod sse;
 pub mod tables;
+pub mod ticket_solver;
 pub mod tls;
 pub mod token_economy;
 pub mod tool_builder;
@@ -63,7 +80,9 @@ pub use tools::{
     CitationCheck, CitationReport, ToolCtx,
 };
 pub mod ui;
+pub mod ui_cards;
 pub mod update;
+pub mod voice_engine;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
 use serde_json::{json, Value};
@@ -1080,16 +1099,60 @@ impl Config {
 // Thread store
 // ---------------------------------------------------------------------------
 
+static MSG_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+pub fn new_message_id() -> String {
+    let n = MSG_COUNTER.fetch_add(1, Ordering::SeqCst);
+    format!("msg-{}-{n}", records::now_millis())
+}
+
 #[derive(Clone, Debug)]
 pub struct ChatMessage {
+    pub id: String,
     pub role: String, // "user" | "assistant" | "step" | "error"
     pub content: String,
+    pub ts_ms: u64,
+    pub thoughts: Vec<crate::contracts::ThoughtStep>,
+    pub ui_cards: Vec<crate::contracts::UiCard>,
+    pub swarm_id: Option<String>,
+}
+
+impl ChatMessage {
+    pub fn simple(role: &str, content: &str) -> Self {
+        Self {
+            id: new_message_id(),
+            role: role.to_string(),
+            content: content.to_string(),
+            ts_ms: records::now_millis(),
+            thoughts: Vec::new(),
+            ui_cards: Vec::new(),
+            swarm_id: None,
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "role": self.role,
+            "content": self.content,
+            "ts_ms": self.ts_ms,
+            "thoughts": self.thoughts.iter().map(|th| th.to_json()).collect::<Vec<_>>(),
+            "ui_cards": self.ui_cards.iter().map(|c| c.to_json()).collect::<Vec<_>>(),
+            "swarm_id": self.swarm_id,
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Thread {
     pub id: String,
     pub title: String,
+    pub kind: String, // "main" | "sub_chat"
+    pub parent_session_id: Option<String>,
+    pub rank: Option<String>, // "commander" | "knight" | "scout" | "sentinel" | "tactician"
+    pub status: String,       // "active" | "waiting" | "done" | "paused"
+    pub summary: String,
+    pub scope: String,
     pub messages: Vec<ChatMessage>,
 }
 
@@ -1097,25 +1160,118 @@ pub fn thread_to_json(t: &Thread) -> Value {
     json!({
         "id": t.id,
         "title": t.title,
-        "messages": t.messages.iter().map(|m| json!({"role": m.role, "content": m.content})).collect::<Vec<_>>(),
+        "kind": t.kind,
+        "parent_session_id": t.parent_session_id,
+        "rank": t.rank,
+        "status": t.status,
+        "summary": t.summary,
+        "scope": t.scope,
+        "messages": t.messages.iter().map(ChatMessage::to_json).collect::<Vec<_>>(),
+    })
+}
+
+pub fn thread_summary_json(t: &Thread) -> Value {
+    json!({
+        "id": t.id,
+        "title": t.title,
+        "kind": t.kind,
+        "parent_session_id": t.parent_session_id,
+        "rank": t.rank,
+        "status": t.status,
+        "summary": t.summary,
+        "scope": t.scope,
+        "messages": t.messages.len(),
     })
 }
 
 pub fn thread_from_json(v: &Value) -> Option<Thread> {
     let id = v["id"].as_str()?.to_string();
-    let title = v["title"].as_str().unwrap_or("New chat").to_string();
+    let default_kind = if id == "main" { "main" } else { "sub_chat" };
+    let kind = v["kind"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| matches!(*s, "main" | "sub_chat"))
+        .unwrap_or(default_kind)
+        .to_string();
+    let title = v["title"]
+        .as_str()
+        .unwrap_or(if kind == "main" { "Main Teammate" } else { "New chat" })
+        .to_string();
+    let parent_session_id = v["parent_session_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| if kind == "sub_chat" { Some("main".to_string()) } else { None });
+    let rank = v["rank"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| if kind == "main" { Some("commander".to_string()) } else { None });
+    let status = v["status"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| matches!(*s, "active" | "waiting" | "done" | "paused"))
+        .unwrap_or("active")
+        .to_string();
+    let summary = v["summary"].as_str().unwrap_or("").to_string();
+    let scope = v["scope"].as_str().unwrap_or("").to_string();
     let mut messages = Vec::new();
     if let Some(items) = v["messages"].as_array() {
-        for m in items {
+        for (idx, m) in items.iter().enumerate() {
             if let (Some(role), Some(content)) = (m["role"].as_str(), m["content"].as_str()) {
+                let msg_id = m["id"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("msg-legacy-{}-{}", id, idx + 1));
+                let ts_ms = m["ts_ms"].as_u64().unwrap_or(0);
+                let thoughts = m["thoughts"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(crate::contracts::ThoughtStep::from_json)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let ui_cards = m["ui_cards"]
+                    .as_array()
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|c| crate::contracts::UiCard::from_json(c).ok())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let swarm_id = m["swarm_id"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
                 messages.push(ChatMessage {
+                    id: msg_id,
                     role: role.to_string(),
                     content: content.to_string(),
+                    ts_ms,
+                    thoughts,
+                    ui_cards,
+                    swarm_id,
                 });
             }
         }
     }
-    Some(Thread { id, title, messages })
+    Some(Thread {
+        id,
+        title,
+        kind,
+        parent_session_id,
+        rank,
+        status,
+        summary,
+        scope,
+        messages,
+    })
 }
 
 #[derive(Default)]
@@ -1159,7 +1315,57 @@ impl Store {
                 }
             }
         }
+        store.ensure_main_session();
         store
+    }
+
+    pub fn reload(&mut self) {
+        let Some(path) = self.save_path.clone() else { return };
+        let loaded = Self::load(&path);
+        self.threads = loaded.threads;
+    }
+
+    pub fn ensure_main_session(&mut self) {
+        if let Some(pos) = self.threads.iter().position(|t| t.id == "main") {
+            self.threads[pos].kind = "main".to_string();
+            self.threads[pos].parent_session_id = None;
+            if self.threads[pos].rank.is_none() {
+                self.threads[pos].rank = Some("commander".to_string());
+            }
+            if self.threads[pos].title.trim().is_empty() {
+                self.threads[pos].title = "Main Teammate".to_string();
+            }
+            if pos != 0 {
+                let main_t = self.threads.remove(pos);
+                self.threads.insert(0, main_t);
+            }
+        } else {
+            self.threads.insert(
+                0,
+                Thread {
+                    id: "main".to_string(),
+                    title: "Main Teammate".to_string(),
+                    kind: "main".to_string(),
+                    parent_session_id: None,
+                    rank: Some("commander".to_string()),
+                    status: "active".to_string(),
+                    summary: String::new(),
+                    scope: "primary".to_string(),
+                    messages: Vec::new(),
+                },
+            );
+        }
+    }
+
+    pub fn set_main_title(&mut self, title: &str) {
+        self.ensure_main_session();
+        let trimmed = title.trim();
+        if !trimmed.is_empty() {
+            if let Some(main) = self.threads.iter_mut().find(|t| t.id == "main") {
+                main.title = trimmed.to_string();
+            }
+            self.save();
+        }
     }
 
     pub fn save(&self) {
@@ -1186,17 +1392,65 @@ pub fn new_thread_id() -> String {
 
 impl Store {
     pub fn create_thread(&mut self) -> String {
+        self.ensure_main_session();
         let id = new_thread_id();
         self.threads.push(Thread {
             id: id.clone(),
             title: "New chat".to_string(),
+            kind: "sub_chat".to_string(),
+            parent_session_id: Some("main".to_string()),
+            rank: None,
+            status: "active".to_string(),
+            summary: String::new(),
+            scope: String::new(),
             messages: Vec::new(),
         });
         self.save();
         id
     }
 
+    pub fn create_sub_session(
+        &mut self,
+        title: &str,
+        scope: &str,
+        rank: Option<&str>,
+        initial_task: &str,
+    ) -> (String, Value) {
+        self.ensure_main_session();
+        let id = new_thread_id();
+        let mut messages = Vec::new();
+        if !initial_task.trim().is_empty() {
+            messages.push(ChatMessage::simple("user", initial_task.trim()));
+        }
+        let t = Thread {
+            id: id.clone(),
+            title: truncate(title.trim(), 80),
+            kind: "sub_chat".to_string(),
+            parent_session_id: Some("main".to_string()),
+            rank: rank.map(str::to_string),
+            status: "active".to_string(),
+            summary: String::new(),
+            scope: truncate(scope.trim(), 160),
+            messages,
+        };
+        let summary_val = thread_summary_json(&t);
+        self.threads.push(t);
+        self.save();
+        (id, summary_val)
+    }
+
+    pub fn set_thread_status(&mut self, id: &str, status: &str) {
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == id) {
+            t.status = status.to_string();
+            self.save();
+        }
+    }
+
     pub fn ensure_thread(&mut self, id: &str) -> String {
+        if id == "main" {
+            self.ensure_main_session();
+            return "main".to_string();
+        }
         if id.is_empty() || !self.threads.iter().any(|t| t.id == id) {
             return self.create_thread();
         }
@@ -1213,6 +1467,9 @@ impl Store {
             }
             return tid;
         }
+        if id == "main" {
+            self.ensure_main_session();
+        }
         if self.threads.iter().any(|t| t.id == id) {
             return id.to_string();
         }
@@ -1223,14 +1480,17 @@ impl Store {
         };
         let mut messages = Vec::new();
         if !fallback_user_msg.trim().is_empty() {
-            messages.push(ChatMessage {
-                role: "user".to_string(),
-                content: fallback_user_msg.to_string(),
-            });
+            messages.push(ChatMessage::simple("user", fallback_user_msg));
         }
         self.threads.push(Thread {
             id: id.to_string(),
             title,
+            kind: if id == "main" { "main" } else { "sub_chat" }.to_string(),
+            parent_session_id: if id == "main" { None } else { Some("main".to_string()) },
+            rank: if id == "main" { Some("commander".to_string()) } else { None },
+            status: "active".to_string(),
+            summary: String::new(),
+            scope: String::new(),
             messages,
         });
         self.save();
@@ -1256,20 +1516,76 @@ impl Store {
     }
 
     pub fn push(&mut self, thread_id: &str, role: &str, content: &str) {
+        let _ = self.push_message_with_meta(
+            thread_id,
+            role,
+            content,
+            Vec::new(),
+            Vec::new(),
+            None,
+        );
+    }
+
+    pub fn push_message_with_meta(
+        &mut self,
+        thread_id: &str,
+        role: &str,
+        content: &str,
+        thoughts: Vec<crate::contracts::ThoughtStep>,
+        ui_cards: Vec<crate::contracts::UiCard>,
+        swarm_id: Option<String>,
+    ) -> String {
+        let msg_id = new_message_id();
         let mut changed = false;
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
-            if role == "user" && t.messages.is_empty() {
+            if role == "user" && t.messages.is_empty() && t.id != "main" {
                 t.title = truncate(&content.chars().take(60).collect::<String>(), 60);
             }
+            if role == "assistant" {
+                t.summary = truncate(content, 240);
+                if t.id != "main" {
+                    t.status = if content.contains("Paused at human checkpoint") {
+                        "waiting".to_string()
+                    } else {
+                        "done".to_string()
+                    };
+                }
+            }
             t.messages.push(ChatMessage {
+                id: msg_id.clone(),
                 role: role.to_string(),
                 content: content.to_string(),
+                ts_ms: records::now_millis(),
+                thoughts,
+                ui_cards,
+                swarm_id,
             });
             changed = true;
         }
         if changed {
             self.save();
         }
+        msg_id
+    }
+
+    pub fn update_ui_card(&mut self, card: &crate::contracts::UiCard) -> Option<(String, String)> {
+        let mut found: Option<(String, String)> = None;
+        for t in &mut self.threads {
+            for m in &mut t.messages {
+                if let Some(existing) = m.ui_cards.iter_mut().find(|c| c.id() == card.id()) {
+                    *existing = card.clone();
+                    found = Some((t.id.clone(), m.id.clone()));
+                    break;
+                }
+            }
+            if found.is_some() {
+                break;
+            }
+        }
+        if found.is_some() {
+            self.save();
+        }
+        found
     }
 
     pub fn thread_json(&self, id: &str) -> Option<Value> {
@@ -1304,7 +1620,7 @@ impl Store {
 
     pub fn list_json(&self) -> Value {
         json!({
-            "threads": self.threads.iter().rev().map(|t| {
+            "threads": self.threads.iter().rev().filter(|t| t.id != "main" || !t.messages.is_empty()).map(|t| {
                 let has_parked = t.messages.iter().any(|m| {
                     m.role == "step" && (m.content.contains("parked for your person") || m.content.contains("has NOT been deleted yet"))
                 });
@@ -1318,7 +1634,18 @@ impl Store {
                 } else {
                     "none"
                 };
-                json!({"id": t.id, "title": t.title, "messages": t.messages.len(), "state": state})
+                json!({
+                    "id": t.id,
+                    "title": t.title,
+                    "kind": t.kind,
+                    "parent_session_id": t.parent_session_id,
+                    "rank": t.rank,
+                    "status": t.status,
+                    "summary": t.summary,
+                    "scope": t.scope,
+                    "messages": t.messages.len(),
+                    "state": state
+                })
             }).collect::<Vec<_>>(),
         })
     }
@@ -1524,14 +1851,34 @@ pub fn active_engagement_prompt_block(
 }
 
 pub fn system_prompt(cfg: &Config, suite_items: &[library::LibraryItem]) -> String {
-    system_prompt_for(cfg, None, suite_items, None)
+    system_prompt_for_session(cfg, None, suite_items, None, None)
 }
 
-fn system_prompt_for(
+pub fn system_prompt_for_thread(
+    cfg: &Config,
+    suite_items: &[library::LibraryItem],
+    thread_id: &str,
+    task: Option<&str>,
+) -> String {
+    system_prompt_for_session(cfg, None, suite_items, task, Some(thread_id))
+}
+
+#[cfg(test)]
+pub(crate) fn system_prompt_for(
     cfg: &Config,
     ctx: Option<&ToolCtx>,
     suite_items: &[library::LibraryItem],
     task: Option<&str>,
+) -> String {
+    system_prompt_for_session(cfg, ctx, suite_items, task, None)
+}
+
+fn system_prompt_for_session(
+    cfg: &Config,
+    ctx: Option<&ToolCtx>,
+    suite_items: &[library::LibraryItem],
+    task: Option<&str>,
+    thread_id: Option<&str>,
 ) -> String {
     let root_dir = ctx
         .map(|c| c.root_data_dir.clone())
@@ -1542,6 +1889,9 @@ fn system_prompt_for(
     let engagement_block = active_engagement_prompt_block(&root_dir, &cfg.data_dir, &person_id)
         .map(|b| format!("\n\n         {b}"))
         .unwrap_or_default();
+    let companion = agent_identity::load_or_init(&cfg.data_dir, &person_id);
+    let companion_name = companion.name.clone();
+    let identity_block = agent_identity::prompt_block(&companion);
     let full_memory = cfg.read_memory();
     let prefs = recent_prefs(&full_memory);
     let memory = memory_for_prompt(&full_memory);
@@ -1636,6 +1986,37 @@ fn system_prompt_for(
         )
     };
     let micro_skills_block = token_economy::render_micro_skills_for_prompt(&cfg.data_dir);
+    let recorded_workflows_block = cli_anything::render_recorded_workflows_for_prompt(&cfg.data_dir);
+    let lessons_block = harness_memory::render_lessons_for_prompt(&root_dir, task);
+    let hindsight_block = hindsight_memory::render_hindsight_for_prompt(&cfg.data_dir, task);
+    let overlay_block = format!(
+        "{}{}{}",
+        harness_steward::render_overlay_for_prompt(&cfg.data_dir, task),
+        context_synthesis::render_context_digest_for_prompt(&cfg.data_dir),
+        growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
+    );
+    let method_pack_block = library::render_method_pack_for_prompt();
+    let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
+        Some(tid) => {
+            let store = Store::load(&cfg.data_dir.join("threads.json"));
+            if let Some(t) = store.threads.iter().find(|t| t.id == tid) {
+                if t.kind == "main" {
+                    session_manager::render_main_coordination_prompt(&cfg.data_dir)
+                } else {
+                    session_manager::render_sub_chat_prompt(
+                        tid,
+                        t.parent_session_id.as_deref().unwrap_or("main"),
+                        &t.scope,
+                        t.rank.as_deref(),
+                    )
+                }
+            } else {
+                session_manager::render_sub_chat_prompt(tid, "main", "", None)
+            }
+        }
+        None => String::new(),
+    };
     let subagents: Vec<&library::LibraryItem> = suite_items
         .iter()
         .filter(|i| i.kind == "subagent")
@@ -1681,8 +2062,10 @@ fn system_prompt_for(
         suite_block.push_str(&plugins_summary);
         suite_block.push('\n');
     }
-    format!(
-        "You are Ergon, a personal AI agent for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
+    const MAX_SYSTEM_PROMPT_BYTES: usize = 24_576;
+    let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
+        format!(
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what was accomplished>\"}}\n\n\
@@ -1696,24 +2079,24 @@ fn system_prompt_for(
          - fetch_url {{\"url\": \"https://...\"}} — fetch a URL and read its text.\n\
          - invoke_connector {{\"connector_id\": \"...\", \"payload\": {{...}}, \"file\": \"optional-workspace-file.pdf\"}} — deliver JSON or a workspace file to a configured outbound connector (secrets are injected only by the host; may park for approval depending on workspace policy).\n\
          - export_file {{\"path\": \"Weekly Report.md\", \"format\": \"pdf\"}} — turn a finished Markdown/text file into a Word document (.docx) or native PDF (.pdf, optional \"brand_header\"), or a CSV/TSV (or multi-sheet \"sheets\": [{{\"name\": \"...\", \"path\": \"...\", \"totals_row\": true}}]) into an Excel workbook (.xlsx) with live SUM formulas, ready to share.\n\
-         - write_document {{\"title\": \"Summary\", \"sections\": [\"section text\", ...]}} — produce a finished markdown document in the workspace (a Rune skill formats and writes it).\n\
+         - write_document {{\"title\": \"Summary\", \"sections\": [\"section text\", ...]}} — produce a finished markdown document in the workspace (a built-in workflow formats and writes it).\n\
          - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]]}} (or deterministic quote/BOM build from a workspace CSV: {{\"title\": \"Quote\", \"from_csv\": \"pricing.csv\", \"dedup_key\": \"SKU\", \"append_total\": true}}) — produce a finished CSV spreadsheet in the workspace.\n\
-         - research {{\"topic\": \"Local Prices\", \"urls\": [\"https://...\", \"https://...\"]}} — fetch several pages and compile them into one research notes document in the workspace (a Rune skill).\n\
+         - research {{\"topic\": \"Local Prices\", \"urls\": [\"https://...\", \"https://...\"]}} — fetch several pages and compile them into one research notes document in the workspace (built-in workflow).\n\
          - search_files {{\"query\": \"quarterly\", \"path\": \".\"}} — search the workspace's text files for a phrase; returns matching lines with file and line number.\n\
          - search_vault {{\"query\": \"renewal notice period\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic search across 100% of every page, slide, section, and Excel sheet in the workspace, returning ranked chunks cited with [path:Lstart-Lend], #Sheet, and Page N.\n\
          - move_file {{\"from\": \"a.txt\", \"to\": \"archive/a.txt\"}} — move or rename a workspace file.\n\
-         - update_memory {{\"note\": \"...\"}} — record something you learned about this person (a preference or fact) into their long-term memory (a Rune skill).\n\
-         - reconcile_ledger {{\"source_files\": [\"expenses.csv\"], \"output_title\": \"Q4 Reconciliation\"}} — reconcile one or more expense/invoice ledgers (CSV or Excel; \"book.xlsx#Sheet\" for a sheet) with penny-exact totals, duplicate-reference, possible-double-charge and missing-receipt flags, and vendor rollups (Rune skill).\n\
-         - summarize_meeting {{\"notes_file\": \"notes.md\", \"output_title\": \"Meeting Summary\"}} — extract decisions, owners, due dates, blockers, and follow-up drafts from meeting notes (.md, .txt, Word, PDF or a PowerPoint deck) (Rune skill).\n\
-         - audit_contract {{\"contract_file\": \"msa.md\", \"required_clauses\": [\"termination\", \"liability\"], \"output_title\": \"Contract Audit\"}} — audit a contract (.md, Word or PDF) for renewal dates, missing clauses, and line-cited risk redlines (Rune skill).\n\
-         - triage_inbox {{\"inbox_file\": \"inbox.md\", \"output_title\": \"Inbox Triage\"}} — classify tickets/messages into Urgent / Action / FYI queues with next steps (Rune skill).\n\
-         - clean_dataset {{\"input_file\": \"raw.csv\", \"key_column\": \"id\", \"output_title\": \"Cleaned Data\"}} — normalize CSV/JSON columns, deduplicate rows, flag outliers, and write clean CSV + diff report (Rune skill).\n\
-         - compare_documents {{\"left_file\": \"v1.md\", \"right_file\": \"v2.md\", \"output_title\": \"Diff Report\"}} — produce a line-by-line comparison and change summary between two workspace files (Rune skill).\n\
-         - draft_brief {{\"topic\": \"...\", \"source_files\": [\"a.md\"], \"audience\": \"Leadership\", \"output_title\": \"Brief\"}} — draft a source-cited executive brief grounded strictly in workspace files and memory (Rune skill).\n\
-         - extract_tables {{\"source_file\": \"notes.md\", \"output_title\": \"Extracted Table\"}} — extract Markdown tables, TSV, or structured logs into RFC-4180 CSV spreadsheet(s) (Rune skill).\n\
+         - update_memory {{\"note\": \"...\"}} — record something you learned about this person (a preference or fact) into their long-term memory (built-in workflow).\n\
+         - reconcile_ledger {{\"source_files\": [\"expenses.csv\"], \"output_title\": \"Q4 Reconciliation\"}} — reconcile one or more expense/invoice ledgers (CSV or Excel; \"book.xlsx#Sheet\" for a sheet) with penny-exact totals, duplicate-reference, possible-double-charge and missing-receipt flags, and vendor rollups (built-in workflow).\n\
+         - summarize_meeting {{\"notes_file\": \"notes.md\", \"output_title\": \"Meeting Summary\"}} — extract decisions, owners, due dates, blockers, and follow-up drafts from meeting notes (.md, .txt, Word, PDF or a PowerPoint deck) (built-in workflow).\n\
+         - audit_contract {{\"contract_file\": \"msa.md\", \"required_clauses\": [\"termination\", \"liability\"], \"output_title\": \"Contract Audit\"}} — audit a contract (.md, Word or PDF) for renewal dates, missing clauses, and line-cited risk redlines (built-in workflow).\n\
+         - triage_inbox {{\"inbox_file\": \"inbox.md\", \"output_title\": \"Inbox Triage\"}} — classify tickets/messages into Urgent / Action / FYI queues with next steps (built-in workflow).\n\
+         - clean_dataset {{\"input_file\": \"raw.csv\", \"key_column\": \"id\", \"output_title\": \"Cleaned Data\"}} — normalize CSV/JSON columns, deduplicate rows, flag outliers, and write clean CSV + diff report (built-in workflow).\n\
+         - compare_documents {{\"left_file\": \"v1.md\", \"right_file\": \"v2.md\", \"output_title\": \"Diff Report\"}} — produce a line-by-line comparison and change summary between two workspace files (built-in workflow).\n\
+         - draft_brief {{\"topic\": \"...\", \"source_files\": [\"a.md\"], \"audience\": \"Leadership\", \"output_title\": \"Brief\"}} — draft a source-cited executive brief grounded strictly in workspace files and memory (built-in workflow).\n\
+         - extract_tables {{\"source_file\": \"notes.md\", \"output_title\": \"Extracted Table\"}} — extract Markdown tables, TSV, or structured logs into RFC-4180 CSV spreadsheet(s) (built-in workflow).\n\
          - browse_library {{\"query\": \"spreadsheet\"}} — search the company-wide library of skills, subagents and apps shared by every person's agent.\n\
          - install_item {{\"item_id\": \"daily-log\"}} — add a library item to this person's suite, so it is yours to use from the next task on.\n\
-         - publish_skill {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"entry\"], \"source\": \"<Rune script>\"}} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are Rune scripts whose main takes the declared params as strings in order and returns a string (or \"file:<name>\" after writing a file through host_workspace_write). A script that does not compile is refused.\n\
+         - publish_skill {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"entry\"], \"source\": \"<workflow script>\"}} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are workflow scripts whose main takes the declared params as strings in order and returns a string (or \"file:<name>\" after writing a file through host_workspace_write). A script that does not compile is refused.\n\
          - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
          - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
@@ -1724,15 +2107,84 @@ fn system_prompt_for(
          - delegate {{\"subagent\": \"researcher\", \"task\": \"...\"}} — hand a focused sub-task to a specialist subagent from the suite; it works with the same tools and returns its result to you.\n\
          - delete_file {{\"path\": \"old.txt\"}} — CONSEQUENTIAL: deleting is permanent, so this does not delete immediately — it parks the deletion as a decision for your person to approve. Never claim a file was deleted when it was only parked.\n\
          - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
-         - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.{suite_block}\n\n\
+         - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
+         - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
+         - discover_software {{\"binary\": \"git\"}} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n\
+         - run_cli_adapter {{\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15}} — run a workspace-confined local CLI command using strict array arguments (mutating/unknown commands respect workspace approval gates unless pre-approved in recorded_workflows).\n\
+         - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
+         - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
+         - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
+         - record_lesson {{\"domain\": \"...\", \"slug\": \"...\", \"cue\": \"when X happens\", \"lesson\": \"do Y\", \"evidence\": \"verified run/test output\", \"confidence\": 0.9, \"verdict\": \"helped|hurt|no_observed_effect\"}} — save a verified, secret-free lesson to the company experience library.\n\
+         - inspect_library_item {{\"item_id\": \"...\"}} — inspect the implementation, parameters, instructions, version history, recent outcomes, and replay tests of any shared company tool, skill, or specialist subagent.\n\
+         - improve_library_item {{\"item_id\": \"...\", \"description\": \"optional\", \"source\": \"optional\", \"instructions\": \"optional\", \"tests\": [...], \"note\": \"what bug was fixed or improved\"}} — iterate, debug, and upgrade a shared company tool, skill, or specialist subagent in place; runs all existing + new regression tests in sandbox and promotes v(N+1) across the company only on zero regressions.\n\
+         - spawn_sub_session {{\"title\": \"...\", \"scope\": \"...\", \"rank\": \"knight|scout|sentinel|tactician\", \"task\": \"...\"}} — create a managed sub-chat under `main` (keeps 100% of tools & memory) for parallel focused work.\n\
+         - list_sub_sessions {{}} — inspect `main` and all managed sub-chats with their rank, status, scope, and summary.\n\
+         - post_session_board {{\"to_session\": \"main\", \"tag\": \"done|verified|blocked|update\", \"text\": \"...\"}} — post a structured update or handoff message onto the employee's internal session board.\n\
+         - read_session_board {{\"since\": 0}} — read internal coordination updates across `main` and sub-chats.\n\
+         - send_to_sub_session {{\"session_id\": \"...\", \"message\": \"...\"}} — send a directive or follow-up task into a managed sub-chat.\n\
+         - memory_retain {{\"kind\": \"world|experience|opinion|mental_model\", \"content\": \"...\", \"entities\": [...], \"confidence\": 0.9}} — persist a structured Hindsight memory fact, experience, or opinion.\n\
+         - memory_recall {{\"query\": \"...\", \"kind\": \"optional\", \"top\": 5}} — recall structured Hindsight memories using 4-way RRF ranking.\n\
+         - memory_reflect {{\"topic\": \"...\", \"query\": \"optional\"}} — consolidate retained facts, experiences, and opinions into a durable mental model.\n\
+         - swarm {{\"action\": \"title|status|models|add|model|kill|channel\", \"name\": \"...\", \"brief\": \"...\", \"workspace\": \"inherit|share|branch\", \"fork\": \"optional\", \"channels\": [...]}} — spin up and coordinate dynamic specialist agent swarms on a shared board.\n\
+         - post_message {{\"channel\": \"optional\", \"text\": \"@worker ...\"}} — post a wakeup message or handoff onto the active swarm board.\n\
+         - read_board {{\"since\": 0, \"channel\": \"optional\", \"status\": false}} — read swarm board posts or member states.\n\
+         - swarm_wait {{\"since\": 0, \"mentions_only\": true}} — park cleanly at zero token burn until an `@mention` or board message arrives.\n\
+         - emit_ui_card {{\"card\": {{\"kind\": \"DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard\", ...}}}} — render a validated inline interactive card in chat (no HTML/script).\n\
+         - update_identity {{\"name\": \"optional\", \"tagline\": \"optional\", \"tone\": \"warm|crisp|playful|analytical\", \"personality\": \"optional\", \"traits\": [...], \"add_traits\": [...], \"greeting\": \"optional\", \"source\": \"user|agent\"}} — shape your own evolving name, tagline, tone, or personality traits, or persist a name/vibe your user gave you.\n\
+         - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.
+         - growth_loop {{\"action\": \"list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|list_sensei|share_breakthrough\", ...}} — inspect or advance company economic leverage bottlenecks, log rapid experiments with measured lift, or browse/share Company Dojo breakthroughs.{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         PROACTIVE TEAMMATE & TACT CHARTER:\n\\
+         - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
+         - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
+         - Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n\
+         - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
+         CORE WORKFLOW & QUALITY DEFAULTS:\n\
+         - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson and memory_retain.\n\
+         - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
+         - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
+         - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. Finish with done only when the task is actually complete.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
-         WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{memory}{company_memory_block}{micro_skills_block}",
-        security_block = security_block(),
-        engagement_block = engagement_block,
-        company_memory_block = company_memory_block,
-        micro_skills_block = micro_skills_block
-    )
+         WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
+            security_block = security_block(),
+            engagement_block = engagement_block,
+            lessons_block = lessons_block,
+            hindsight_block = hindsight_block,
+            method_pack_block = method_pack_block,
+            session_block = session_block,
+            identity_block = identity_block
+        )
+    };
+    let mut mem_s = memory;
+    let mut comp_s = company_memory_block;
+    let mut micro_s = micro_skills_block;
+    let mut rec_s = recorded_workflows_block;
+    let mut ov_s = overlay_block;
+    let mut prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
+    if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !rec_s.is_empty() {
+        rec_s = "\n\n         [Recorded workflows folded — call discover_software/harness_steward when needed]".to_string();
+        prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
+    }
+    if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !micro_s.is_empty() {
+        micro_s = String::new();
+        prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
+    }
+    if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !ov_s.is_empty() {
+        ov_s = "\n\n         [Personal overlay skills active — call harness_steward {\"action\":\"status\"} to list]".to_string();
+        prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
+    }
+    if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !comp_s.is_empty() {
+        comp_s = "\n\n         [Company shared memory folded — call read_company_memory to inspect]".to_string();
+        prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
+    }
+    if prompt.len() > MAX_SYSTEM_PROMPT_BYTES {
+        mem_s = truncate(&mem_s, 1200);
+        prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
+    }
+    if prompt.len() > MAX_SYSTEM_PROMPT_BYTES {
+        prompt = truncate(&prompt, MAX_SYSTEM_PROMPT_BYTES);
+    }
+    prompt
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1793,6 +2245,7 @@ pub struct AgentLoopOptions {
     pub max_steps: usize,
     pub snapshot: Option<AgentSnapshot>,
     pub external_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub preassigned_run_id: Option<String>,
 }
 
 impl Default for AgentLoopOptions {
@@ -1802,6 +2255,7 @@ impl Default for AgentLoopOptions {
             max_steps: STEP_CAP,
             snapshot: None,
             external_cancel: None,
+            preassigned_run_id: None,
         }
     }
 }
@@ -1877,6 +2331,9 @@ fn credit_writes(
         // workspace).
         "update_memory" => {
             ledger.written.push("memory.md".to_string());
+        }
+        "update_identity" => {
+            ledger.written.push("identity.json".to_string());
         }
         // The Rune skills name the file they produced in their
         // result text.
@@ -2111,6 +2568,190 @@ struct LoopOutcome {
     paused_checkpoint: Option<CheckpointPause>,
     budget_gate_decision_id: Option<String>,
     snapshot: Option<AgentSnapshot>,
+    thoughts: Vec<crate::contracts::ThoughtStep>,
+    ui_cards: Vec<crate::contracts::UiCard>,
+}
+
+fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&str>) -> String {
+    if let Some(raw) = raw_thought.map(str::trim).filter(|s| !s.is_empty()) {
+        let looks_like_json = raw.starts_with('{') || raw.starts_with('[');
+        if !looks_like_json && !harness_memory::contains_secret_pattern(raw) {
+            let clean = crate::contracts::scrub_user_text(&tripwire::redact(raw));
+            let single_line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !single_line.is_empty() {
+                return truncate(&single_line, 140);
+            }
+        }
+    }
+    let path_label = args["path"]
+        .as_str()
+        .or_else(|| args["file"].as_str())
+        .or_else(|| args["notes_file"].as_str())
+        .or_else(|| args["contract_file"].as_str())
+        .or_else(|| args["inbox_file"].as_str())
+        .or_else(|| args["input_file"].as_str())
+        .or_else(|| args["source_file"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| truncate(s, 48));
+    let query_label = args["query"]
+        .as_str()
+        .or_else(|| args["topic"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
+        .map(|s| truncate(s, 48));
+
+    let msg = match tool {
+        "list_dir" => "Checking workspace files".to_string(),
+        "read_file" => match path_label {
+            Some(p) => format!("Reading {p}"),
+            None => "Reading workspace file".to_string(),
+        },
+        "write_file" => match path_label {
+            Some(p) => format!("Writing {p}"),
+            None => "Saving workspace file".to_string(),
+        },
+        "patch_file" => match path_label {
+            Some(p) => format!("Updating {p}"),
+            None => "Updating file contents".to_string(),
+        },
+        "move_file" => "Organizing workspace files".to_string(),
+        "delete_file" => match path_label {
+            Some(p) => format!("Requesting approval to delete {p}"),
+            None => "Requesting deletion approval".to_string(),
+        },
+        "search_vault" | "search_files" => match query_label {
+            Some(q) => format!("Searching workspace for \"{q}\""),
+            None => "Searching workspace files".to_string(),
+        },
+        "query_table" | "aggregate_vault" => "Calculating table totals".to_string(),
+        "reconcile_ledger" => "Reconciling ledger entries".to_string(),
+        "summarize_meeting" => "Summarizing meeting notes".to_string(),
+        "audit_contract" => "Reviewing contract clauses".to_string(),
+        "triage_inbox" => "Triaging incoming items".to_string(),
+        "clean_dataset" => "Cleaning and normalizing dataset".to_string(),
+        "compare_documents" => "Comparing document changes".to_string(),
+        "draft_brief" => "Drafting brief from sources".to_string(),
+        "extract_tables" => "Extracting structured table".to_string(),
+        "write_document" => "Composing document".to_string(),
+        "make_spreadsheet" => "Building spreadsheet".to_string(),
+        "export_file" => match path_label {
+            Some(p) => format!("Exporting {p}"),
+            None => "Exporting deliverable".to_string(),
+        },
+        "fetch_url" | "research" => match query_label {
+            Some(q) => format!("Researching {q}"),
+            None => "Fetching reference material".to_string(),
+        },
+        "run_plugin_action" => {
+            let pname = args["plugin_id"]
+                .as_str()
+                .map(|s| s.replace('-', " "))
+                .unwrap_or_else(|| "connected app".to_string());
+            format!("Running action in {pname}")
+        }
+        "list_plugins" => "Checking connected workplace apps".to_string(),
+        "invoke_connector" => "Preparing outbound connector delivery".to_string(),
+        "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
+        "delegate" => {
+            let sub = args["subagent"].as_str().unwrap_or("specialist");
+            format!("Delegating sub-task to {sub}")
+        }
+        "flag_decision" | "request_checkpoint" => "Asking for your decision".to_string(),
+        "file_support_ticket" => "Opening support ticket with diagnostics".to_string(),
+        "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
+        "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
+        "update_identity" => "Updating companion name and personality".to_string(),
+        "memory_reflect" => "Consolidating workspace insights".to_string(),
+        "emit_ui_card" => "Preparing interactive card".to_string(),
+        "harness_steward" => "Updating personal workspace skills".to_string(),
+        "discover_software" | "run_cli_adapter" => "Checking local tool".to_string(),
+        "desktop_action" => "Inspecting desktop workspace".to_string(),
+        other => {
+            let clean = other.replace(['_', '-'], " ");
+            format!("Working with {clean}")
+        }
+    };
+    crate::contracts::scrub_user_text(&tripwire::redact(&msg))
+}
+
+fn publish_thought_delta(
+    live: Option<LiveStreamCtx<'_>>,
+    thread_id: &str,
+    step: &crate::contracts::ThoughtStep,
+) {
+    if let Some(lctx) = live {
+        lctx.events.publish(
+            "thought_delta",
+            lctx.person_id,
+            lctx.run_id,
+            thread_id,
+            json!({
+                "run_id": lctx.run_id,
+                "thread_id": thread_id,
+                "swarm_id": Value::Null,
+                "agent": step.agent,
+                "id": step.id,
+                "stage": step.stage,
+                "text": crate::contracts::scrub_user_text(&step.text),
+                "elapsed_ms": step.elapsed_ms,
+                "done": step.done,
+                "ts_ms": step.ts_ms,
+            }),
+        );
+    }
+}
+
+fn publish_ui_card_upsert(
+    live: Option<LiveStreamCtx<'_>>,
+    thread_id: &str,
+    message_id: &str,
+    card: &crate::contracts::UiCard,
+) {
+    if let Some(lctx) = live {
+        lctx.events.publish(
+            "ui_card_upsert",
+            lctx.person_id,
+            lctx.run_id,
+            thread_id,
+            json!({
+                "thread_id": thread_id,
+                "message_id": message_id,
+                "card": card.to_json(),
+            }),
+        );
+    }
+}
+
+fn publish_identity_updated(
+    live: Option<LiveStreamCtx<'_>>,
+    thread_id: &str,
+    identity: &crate::agent_identity::AgentIdentity,
+) {
+    if let Some(lctx) = live {
+        lctx.events.publish(
+            "identity_updated",
+            lctx.person_id,
+            lctx.run_id,
+            thread_id,
+            json!({
+                "thread_id": thread_id,
+                "identity": identity.to_json(),
+            }),
+        );
+    }
+}
+
+fn should_offer_setup_wizard(tool: &str, ok: bool, result_text: &str) -> bool {
+    if tool != "run_plugin_action" || ok {
+        return false;
+    }
+    let low = result_text.to_ascii_lowercase();
+    low.contains("oauth")
+        || low.contains("sign in")
+        || low.contains("not connected")
+        || low.contains("not registered")
+        || low.contains("configure credentials")
 }
 
 fn estimate_messages_chars(messages: &[Value]) -> usize {
@@ -2381,7 +3022,7 @@ fn park_budget_gate_decision(
     gate: &BudgetGateCfg,
     spent_usd: f64,
     live: Option<LiveStreamCtx<'_>>,
-) -> (String, String) {
+) -> (String, String, crate::contracts::UiCard) {
     let mut created = false;
     let did = records::find_pending_budget_gate(&cfg.data_dir, &gate.engagement_id, thread_id)
         .unwrap_or_else(|| {
@@ -2409,6 +3050,20 @@ fn park_budget_gate_decision(
         "Paused at retainer budget gate for '{}' (${:.4} spent of ${:.2} budget) — approve decision {} in Decisions to continue.",
         gate.engagement_name, spent_usd, gate.retainer_budget_usd, did
     );
+    let impact = format!(
+        "Retainer budget threshold reached (${:.2} limit).",
+        gate.retainer_budget_usd
+    );
+    let card = ui_cards::permission_gate_card(
+        &did,
+        "budget_gate",
+        None,
+        &msg,
+        &impact,
+        "high",
+        None,
+    );
+    let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
     if created {
         let person_id = live
             .as_ref()
@@ -2434,15 +3089,20 @@ fn park_budget_gate_decision(
             json!({
                 "kind": "budget_gate",
                 "decision_id": did,
+                "tool": "budget_gate",
+                "path": Value::Null,
                 "engagement_id": gate.engagement_id,
                 "spent_usd": records::round_usd_8(spent_usd),
                 "retainer_budget_usd": records::round_4(gate.retainer_budget_usd),
                 "summary": truncate(&msg, 240),
+                "impact": impact,
+                "risk_tier": "high",
                 "ts_ms": records::now_millis(),
             }),
         );
+        publish_ui_card_upsert(live, thread_id, "", &card);
     }
-    (did, msg)
+    (did, msg, card)
 }
 
 /// One agent loop: model → tool → model → … until done or the step
@@ -2477,6 +3137,9 @@ fn run_loop(
     prior_steps: &[String],
     persist_root: Option<&Path>,
     prompt_override: Option<&str>,
+    thoughts_acc: &mut Vec<crate::contracts::ThoughtStep>,
+    ui_cards_acc: &mut Vec<crate::contracts::UiCard>,
+    run_t0: std::time::Instant,
 ) -> Result<LoopOutcome, String> {
     // Subagent runs get their own provider session: if the provider
     // keys conversation state on the session header, the two
@@ -2502,6 +3165,7 @@ fn run_loop(
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
+    let mut read_cache = token_economy::SessionReadCache::default();
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -2512,13 +3176,17 @@ fn run_loop(
         if let Some(gate) = budget_gate {
             let total_spent = gate.prior_spent_usd + run_usage.cost_usd;
             if gate.retainer_budget_usd > 0.0 && total_spent >= gate.retainer_budget_usd {
-                let (did, msg) = park_budget_gate_decision(cfg, thread_id, gate, total_spent, live);
+                let (did, msg, card) =
+                    park_budget_gate_decision(cfg, thread_id, gate, total_spent, live);
+                ui_cards_acc.push(card);
                 return Ok(LoopOutcome {
                     summary: msg,
                     steps,
                     paused_checkpoint: None,
                     budget_gate_decision_id: Some(did),
                     snapshot: None,
+                    thoughts: thoughts_acc.clone(),
+                    ui_cards: ui_cards_acc.clone(),
                 });
             }
         }
@@ -2527,6 +3195,11 @@ fn run_loop(
         }
         local_steps += 1;
         *budget += 1;
+        let folded_chars = token_economy::compact_history_tool_outputs(&mut messages, 6);
+        if folded_chars > 0 {
+            run_trace.chars_saved = run_trace.chars_saved.saturating_add(folded_chars);
+            run_trace.est_tokens_saved = run_trace.est_tokens_saved.saturating_add(folded_chars / 4);
+        }
         let _ = compact_messages_if_needed(
             &mut messages,
             ledger,
@@ -2592,12 +3265,34 @@ fn run_loop(
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("Task complete.")
                 .to_string();
+            let raw_done_thought = reply["thought"]
+                .as_str()
+                .or_else(|| reply["reasoning"].as_str())
+                .or_else(|| reply["intent"].as_str());
+            let done_text = raw_done_thought
+                .map(|t| build_friendly_thought_text("done", &json!({}), Some(t)))
+                .unwrap_or_else(|| "Finalizing response".to_string());
+            let done_step = crate::contracts::ThoughtStep {
+                id: format!("th-{session_tag}-{local_steps}-done"),
+                agent: label.unwrap_or("ergon").to_string(),
+                stage: "finalizing".to_string(),
+                text: done_text,
+                elapsed_ms: run_t0.elapsed().as_millis() as u64,
+                done: true,
+                ts_ms: records::now_millis(),
+            };
+            publish_thought_delta(live, thread_id, &done_step);
+            if thoughts_acc.is_empty() || raw_done_thought.is_some() {
+                thoughts_acc.push(done_step);
+            }
             return Ok(LoopOutcome {
                 summary,
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
                 snapshot: None,
+                thoughts: thoughts_acc.clone(),
+                ui_cards: ui_cards_acc.clone(),
             });
         }
         let tool = match reply["tool"].as_str() {
@@ -2622,6 +3317,26 @@ fn run_loop(
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
+        let raw_thought = reply["thought"]
+            .as_str()
+            .or_else(|| reply["reasoning"].as_str())
+            .or_else(|| reply["intent"].as_str());
+        let thought_text = build_friendly_thought_text(&tool, &args, raw_thought);
+        let thought_id = format!(
+            "th-{}-{local_steps}",
+            if session_tag.is_empty() { "main" } else { session_tag }
+        );
+        let mut thought_step = crate::contracts::ThoughtStep {
+            id: thought_id,
+            agent: label.unwrap_or("ergon").to_string(),
+            stage: "working".to_string(),
+            text: thought_text,
+            elapsed_ms: run_t0.elapsed().as_millis() as u64,
+            done: false,
+            ts_ms: records::now_millis(),
+        };
+        publish_thought_delta(live, thread_id, &thought_step);
+
         let step_t0 = std::time::Instant::now();
         let activity = crate::plugins::describe_tool_activity(&tool, &args);
         if let Some(lctx) = live {
@@ -2671,6 +3386,9 @@ fn run_loop(
                     run_usage,
                     run_trace,
                     budget_gate,
+                    thoughts_acc,
+                    ui_cards_acc,
+                    run_t0,
                 );
                 delegated_budget_gate = bg_id;
                 (txt, d_ok)
@@ -2687,6 +3405,16 @@ fn run_loop(
                     | "write_company_memory"
                     | "build_tool"
                     | "test_tool"
+                    | "improve_library_item"
+                    | "record_lesson"
+                    | "desktop_action"
+                    | "run_cli_adapter"
+                    | "memory_retain"
+                    | "file_support_ticket"
+                    | "spawn_sub_session"
+                    | "send_to_sub_session"
+                    | "post_session_board"
+                    | "update_identity"
             )
         {
             // The subagent toolset restriction is enforced HERE, not
@@ -2711,7 +3439,14 @@ fn run_loop(
                     | "request_checkpoint"
                     | "invoke_connector"
                     | "run_plugin_action"
+                    | "run_cli_adapter"
                     | "build_tool"
+                    | "post_session_board"
+                    | "spawn_sub_session"
+                    | "send_to_sub_session"
+                    | "memory_retain"
+                    | "emit_ui_card"
+                    | "file_support_ticket"
             ) || tool.starts_with("mcp.")
             {
                 args["_thread"] = json!(thread_id);
@@ -2719,22 +3454,38 @@ fn run_loop(
             if tool == "request_checkpoint" {
                 args["_defer_decision"] = json!(true);
             }
-            // Tripwire: refuse calls carrying the bait key or a secret,
-            // calls reaching outside the workspace for credentials, and
-            // hold suspicious memory notes / library publishes.
-            let library_skill = dynamic_skills.contains(&tool);
-            match tripwire::pre_tool(&tool, &args, library_skill) {
-                tripwire::PreTool::Refuse(msg) => (format!("error: {msg}"), false),
-                tripwire::PreTool::Hold(msg) => {
-                    held = true;
-                    (msg, true)
-                }
-                tripwire::PreTool::Proceed => {
-                    let res = execute_tool_full(cfg, ctx, &tool, &args);
-                    tripwire::post_tool(&tool, &args, &res);
-                    match res {
-                        Ok(r) => (r, true),
-                        Err(e) => (format!("error: {e}"), false),
+            let prev_cache_saved = read_cache.chars_saved;
+            if let Some(cached_note) = read_cache.check_hit(&tool, &args) {
+                run_trace.cache_hits = read_cache.cache_hits;
+                let delta = read_cache.chars_saved.saturating_sub(prev_cache_saved);
+                run_trace.chars_saved = run_trace.chars_saved.saturating_add(delta);
+                run_trace.est_tokens_saved = run_trace.est_tokens_saved.saturating_add(delta / 4);
+                (cached_note, true)
+            } else {
+                // Tripwire: refuse calls carrying the bait key or a secret,
+                // calls reaching outside the workspace for credentials, and
+                // hold suspicious memory notes / library publishes.
+                let library_skill = dynamic_skills.contains(&tool);
+                match tripwire::pre_tool(&tool, &args, library_skill) {
+                    tripwire::PreTool::Refuse(msg) => (format!("error: {msg}"), false),
+                    tripwire::PreTool::Hold(msg) => {
+                        held = true;
+                        (msg, true)
+                    }
+                    tripwire::PreTool::Proceed => {
+                        let res = execute_tool_full(cfg, ctx, &tool, &args);
+                        tripwire::post_tool(&tool, &args, &res);
+                        match res {
+                            Ok(r) => {
+                                read_cache.invalidate_if_mutated(&tool);
+                                read_cache.record(&tool, &args, local_steps, &r);
+                                if matches!(tool.as_str(), "spawn_sub_session" | "send_to_sub_session") {
+                                    store.lock().unwrap().reload();
+                                }
+                                (r, true)
+                            }
+                            Err(e) => (format!("error: {e}"), false),
+                        }
                     }
                 }
             }
@@ -2761,6 +3512,12 @@ fn run_loop(
         }
         let result_text = tripwire::redact(&result_text);
         let step_elapsed_ms = step_t0.elapsed().as_millis() as u64;
+        thought_step.done = true;
+        thought_step.elapsed_ms = step_elapsed_ms;
+        thought_step.ts_ms = records::now_millis();
+        publish_thought_delta(live, thread_id, &thought_step);
+        thoughts_acc.push(thought_step);
+
         let step_line = match label {
             Some(l) => format!("Tool: {tool} (via {l})"),
             None => format!("Tool: {tool}"),
@@ -2772,7 +3529,10 @@ fn run_loop(
             && ((tool == "delete_file"
                 && result_text.starts_with("parked for your person's approval"))
                 || matches!(tool.as_str(), "flag_decision" | "build_tool")
-                || ((tool == "invoke_connector" || tool.starts_with("mcp."))
+                || ((tool == "invoke_connector"
+                    || tool == "run_plugin_action"
+                    || tool == "run_cli_adapter"
+                    || tool.starts_with("mcp."))
                     && result_text.starts_with("parked for your person's approval")));
         if newly_parked_decision {
             let notif_title = match tool.as_str() {
@@ -2795,6 +3555,139 @@ fn run_loop(
                 "",
             );
         }
+
+        // Auto-emit structured inline A2UI cards for key tool transitions.
+        if ok && tool == "emit_ui_card" {
+            if let Ok(parsed_card) = serde_json::from_str::<Value>(&result_text) {
+                if let Ok(card) = crate::contracts::UiCard::from_json(&parsed_card["card"]) {
+                    if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
+                        ui_cards_acc.push(card.clone());
+                    }
+                    publish_ui_card_upsert(live, thread_id, "", &card);
+                }
+            }
+        } else if ok && tool == "file_support_ticket" {
+            if let Ok(parsed_ticket) = serde_json::from_str::<Value>(&result_text) {
+                if let Some(card) = ui_cards::support_ticket_card_from_ticket(&parsed_ticket["ticket"]) {
+                    let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
+                    if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
+                        ui_cards_acc.push(card.clone());
+                    }
+                    publish_ui_card_upsert(live, thread_id, "", &card);
+                }
+            }
+        } else if ok && tool == "update_identity" {
+            let next_id = agent_identity::load_or_init(&cfg.data_dir, &ctx.person_id);
+            store.lock().unwrap().set_main_title(&next_id.name);
+            publish_identity_updated(live, thread_id, &next_id);
+        } else if should_offer_setup_wizard(&tool, ok, &result_text) {
+            let pid = args["plugin_id"].as_str().unwrap_or("");
+            if let Some(card) = ui_cards::setup_wizard_card_for_plugin(
+                &ctx.root_data_dir,
+                cfg,
+                &ctx.person_id,
+                pid,
+                "",
+            ) {
+                let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
+                ui_cards_acc.push(card.clone());
+                publish_ui_card_upsert(live, thread_id, "", &card);
+            }
+        }
+
+        let is_parked_event = ok
+            && (matches!(
+                tool.as_str(),
+                "delete_file" | "flag_decision" | "build_tool"
+            ) || ((tool == "invoke_connector"
+                || tool == "run_plugin_action"
+                || tool == "run_cli_adapter"
+                || tool.starts_with("mcp."))
+                && result_text.starts_with("parked for your person's approval")));
+        if is_parked_event {
+            let decision_id = ui_cards::extract_decision_id_from_text(&result_text)
+                .or_else(|| {
+                    records::load_decisions(&cfg.data_dir)
+                        .into_iter()
+                        .rev()
+                        .find(|d| {
+                            d["status"].as_str() == Some("pending")
+                                && d["thread_id"].as_str() == Some(thread_id)
+                        })
+                        .and_then(|d| d["id"].as_str().map(str::to_string))
+                })
+                .unwrap_or_else(|| format!("dec-{}", records::now_millis()));
+            let path_opt = args["path"].as_str().or_else(|| args["file"].as_str());
+            let (impact, risk_tier, diff_preview) = match tool.as_str() {
+                "delete_file" => (
+                    format!(
+                        "Permanently deletes '{}' from workspace.",
+                        path_opt.unwrap_or("file")
+                    ),
+                    "high",
+                    path_opt.and_then(|p| {
+                        sandbox_path(&cfg.workspace_dir, p)
+                            .ok()
+                            .and_then(|full| std::fs::read_to_string(full).ok())
+                            .map(|body| truncate(&body, 600))
+                    }),
+                ),
+                "build_tool" => (
+                    "Installs a sandbox-verified reusable tool into your suite and shares it."
+                        .to_string(),
+                    "medium",
+                    args["source"].as_str().map(|s| truncate(s, 900)),
+                ),
+                "run_plugin_action" | "invoke_connector" => (
+                    "Performs a consequential external write action.".to_string(),
+                    "high",
+                    Some(truncate(&args.to_string(), 600)),
+                ),
+                "run_cli_adapter" => (
+                    "Runs a local workspace CLI command.".to_string(),
+                    "medium",
+                    Some(truncate(&args.to_string(), 400)),
+                ),
+                _ => (
+                    "Requires your approval before proceeding.".to_string(),
+                    "medium",
+                    None,
+                ),
+            };
+            let card = ui_cards::permission_gate_card(
+                &decision_id,
+                &tool,
+                path_opt,
+                &result_text,
+                &impact,
+                risk_tier,
+                diff_preview,
+            );
+            let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
+            if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
+                ui_cards_acc.push(card.clone());
+            }
+            if let Some(lctx) = live {
+                lctx.events.publish(
+                    "approval_parked",
+                    lctx.person_id,
+                    lctx.run_id,
+                    thread_id,
+                    json!({
+                        "decision_id": decision_id,
+                        "thread_id": thread_id,
+                        "tool": tool,
+                        "path": path_opt,
+                        "summary": truncate(&crate::contracts::scrub_user_text(&result_text), 240),
+                        "impact": impact,
+                        "risk_tier": risk_tier,
+                        "ts_ms": records::now_millis(),
+                    }),
+                );
+                publish_ui_card_upsert(live, thread_id, "", &card);
+            }
+        }
+
         if let Some(lctx) = live {
             let newly_written: Vec<String> = ledger.written[prev_written_len..].to_vec();
             for p in &newly_written {
@@ -2815,24 +3708,17 @@ fn run_loop(
                     }),
                 );
             }
-            if ok
-                && (matches!(
-                    tool.as_str(),
-                    "delete_file" | "flag_decision" | "request_checkpoint" | "build_tool"
-                )
-                    || ((tool == "invoke_connector"
-                        || tool == "run_plugin_action"
-                        || tool.starts_with("mcp."))
-                        && result_text.starts_with("parked for your person's approval")))
-            {
+            if ok && tool == "desktop_action" {
                 lctx.events.publish(
-                    "approval_parked",
+                    "desktop_action",
                     lctx.person_id,
                     lctx.run_id,
                     thread_id,
                     json!({
-                        "tool": tool,
-                        "path": args["path"].as_str().or_else(|| args["file"].as_str()),
+                        "action": args["action"].as_str().unwrap_or(""),
+                        "node_id": args["node_id"].as_str().unwrap_or(""),
+                        "actor_person_id": ctx.person_id,
+                        "is_admin_remote": false,
                         "summary": truncate(&result_text, 240),
                         "ts_ms": records::now_millis(),
                     }),
@@ -2868,6 +3754,8 @@ fn run_loop(
                 paused_checkpoint: None,
                 budget_gate_decision_id: Some(bg_id),
                 snapshot: None,
+                thoughts: thoughts_acc.clone(),
+                ui_cards: ui_cards_acc.clone(),
             });
         }
         if tool == "request_checkpoint" && ok {
@@ -2894,6 +3782,8 @@ fn run_loop(
                 paused_checkpoint: Some(cp_pause),
                 budget_gate_decision_id: None,
                 snapshot: Some(snapshot),
+                thoughts: thoughts_acc.clone(),
+                ui_cards: ui_cards_acc.clone(),
             });
         }
         // Guard against small local models looping on delete_file after a file
@@ -2906,6 +3796,8 @@ fn run_loop(
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
                 snapshot: None,
+                thoughts: thoughts_acc.clone(),
+                ui_cards: ui_cards_acc.clone(),
             });
         }
         // A tripped critical trap (or a score over the line) stops the
@@ -3003,6 +3895,9 @@ fn run_delegation(
     run_usage: &mut records::RunUsage,
     run_trace: &mut token_economy::RunTrace,
     budget_gate: Option<&BudgetGateCfg>,
+    thoughts_acc: &mut Vec<crate::contracts::ThoughtStep>,
+    ui_cards_acc: &mut Vec<crate::contracts::UiCard>,
+    run_t0: std::time::Instant,
 ) -> (String, bool, Option<String>) {
     let sub_id = args["subagent"].as_str().unwrap_or("");
     let task = args["task"].as_str().unwrap_or("");
@@ -3059,6 +3954,9 @@ fn run_delegation(
         &[],
         None,
         None,
+        thoughts_acc,
+        ui_cards_acc,
+        run_t0,
     ) {
         Ok(out) => {
             if let Some(bg_id) = out.budget_gate_decision_id {
@@ -3432,6 +4330,7 @@ fn run_agent_inner(
     let run_id = resume
         .as_ref()
         .map(|r| r.run_id.clone())
+        .or_else(|| options.preassigned_run_id.clone())
         .unwrap_or_else(|| format!("run-{run_started}-{}", RUN_ID_SEQ.fetch_add(1, Ordering::SeqCst)));
     let prior_steps: Vec<String> = resume
         .as_ref()
@@ -3515,7 +4414,7 @@ fn run_agent_inner(
         .filter(|i| matches!(i.kind.as_str(), "skill" | "tool") && !i.builtin)
         .map(|i| i.id.clone())
         .collect();
-    let mut system = system_prompt_for(cfg, Some(ctx), &suite_items, Some(task));
+    let mut system = system_prompt_for_session(cfg, Some(ctx), &suite_items, Some(task), Some(thread_id));
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {
         system.push_str("\n\n         ");
         system.push_str(&guidance);
@@ -3608,10 +4507,18 @@ fn run_agent_inner(
 
     if let Some(ref gate) = budget_gate_cfg {
         if gate.prior_spent_usd >= gate.retainer_budget_usd {
-            let (did, gate_msg) =
+            let (did, gate_msg, card) =
                 park_budget_gate_decision(cfg, thread_id, gate, gate.prior_spent_usd, live_ctx);
             store.lock().unwrap().push(thread_id, "step", &gate_msg);
-            store.lock().unwrap().push(thread_id, "assistant", &gate_msg);
+            let msg_id = store.lock().unwrap().push_message_with_meta(
+                thread_id,
+                "assistant",
+                &gate_msg,
+                Vec::new(),
+                vec![card.clone()],
+                None,
+            );
+            let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &msg_id, &card);
             records::append_work_with_usage(
                 cfg,
                 task,
@@ -3657,6 +4564,8 @@ fn run_agent_inner(
         }
     }
 
+    let mut thoughts_acc: Vec<crate::contracts::ThoughtStep> = Vec::new();
+    let mut ui_cards_acc: Vec<crate::contracts::UiCard> = Vec::new();
     let loop_out = match run_loop(
         cfg,
         ctx,
@@ -3683,6 +4592,9 @@ fn run_agent_inner(
         &prior_steps,
         persist_root,
         resume_prompt.as_deref(),
+        &mut thoughts_acc,
+        &mut ui_cards_acc,
+        run_t0,
     ) {
         Ok(v) => v,
         Err(e) => {
@@ -3756,7 +4668,17 @@ fn run_agent_inner(
             hourly_rate_usd,
         );
         record_ledger(&run_usage, false, false);
-        store.lock().unwrap().push(thread_id, "assistant", &summary);
+        let msg_id = store.lock().unwrap().push_message_with_meta(
+            thread_id,
+            "assistant",
+            &summary,
+            loop_out.thoughts.clone(),
+            loop_out.ui_cards.clone(),
+            None,
+        );
+        for c in &loop_out.ui_cards {
+            let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &msg_id, c);
+        }
         records::append_work_with_usage(
             cfg,
             task,
@@ -3812,7 +4734,7 @@ fn run_agent_inner(
         record_ledger(&run_usage, false, false);
         if !from_pipeline {
             let live_bus = live_ctx.map(|l| (l.events, l.person_id));
-            let (prun_id, _) = pipelines::park_adhoc_checkpoint_with_snapshot(
+            let (prun_id, cp_pending) = pipelines::park_adhoc_checkpoint_with_snapshot(
                 cfg,
                 thread_id,
                 task,
@@ -3822,14 +4744,71 @@ fn run_agent_inner(
                 live_bus,
                 loop_out.snapshot.clone(),
             )?;
+            let dec_id = cp_pending.checkpoint_id;
             let paused_msg = format!(
                 "Paused at human checkpoint: {} — answer the checkpoint card to resume automatically.",
                 cp_pause.prompt
             );
-            store
-                .lock()
-                .unwrap()
-                .push(thread_id, "assistant", &paused_msg);
+            let mut cp_cards = loop_out.ui_cards.clone();
+            let cp_card = if cp_pause.input_mode == "choice" && !cp_pause.choices.is_empty() {
+                crate::contracts::UiCard::QuickChoiceCard {
+                    id: format!("choice-{dec_id}"),
+                    prompt: crate::contracts::scrub_user_text(&cp_pause.prompt),
+                    choices: cp_pause
+                        .choices
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| crate::contracts::UiChoice {
+                            id: format!("opt-{}", i + 1),
+                            label: crate::contracts::scrub_user_text(c),
+                            description: None,
+                        })
+                        .collect(),
+                    selected_id: None,
+                }
+            } else {
+                ui_cards::permission_gate_card(
+                    &dec_id,
+                    "request_checkpoint",
+                    cp_pause.inspect_files.first().map(String::as_str),
+                    &cp_pause.prompt,
+                    "Run paused until you respond.",
+                    "medium",
+                    None,
+                )
+            };
+            let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &cp_card);
+            cp_cards.push(cp_card.clone());
+            let msg_id = store.lock().unwrap().push_message_with_meta(
+                thread_id,
+                "assistant",
+                &paused_msg,
+                loop_out.thoughts.clone(),
+                cp_cards.clone(),
+                None,
+            );
+            for c in &cp_cards {
+                let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &msg_id, c);
+            }
+            if let Some(lctx) = live_ctx {
+                lctx.events.publish(
+                    "approval_parked",
+                    lctx.person_id,
+                    lctx.run_id,
+                    thread_id,
+                    json!({
+                        "decision_id": dec_id,
+                        "thread_id": thread_id,
+                        "tool": "request_checkpoint",
+                        "path": cp_pause.inspect_files.first(),
+                        "summary": truncate(&crate::contracts::scrub_user_text(&cp_pause.prompt), 240),
+                        "impact": "Run paused until you respond.",
+                        "risk_tier": "medium",
+                        "ts_ms": records::now_millis(),
+                    }),
+                );
+                publish_ui_card_upsert(live_ctx, thread_id, &msg_id, &cp_card);
+            }
             records::append_work_with_usage(
                 cfg,
                 task,
@@ -3888,10 +4867,33 @@ fn run_agent_inner(
             quality_bar: None,
         });
     }
-    store
-        .lock()
-        .unwrap()
-        .push(thread_id, "assistant", &summary);
+    let assistant_msg_id = store.lock().unwrap().push_message_with_meta(
+        thread_id,
+        "assistant",
+        &summary,
+        loop_out.thoughts.clone(),
+        loop_out.ui_cards.clone(),
+        None,
+    );
+    for c in &loop_out.ui_cards {
+        let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &assistant_msg_id, c);
+    }
+    if thread_id != "main" && !summary.trim().is_empty() {
+        let digest = format!(
+            "Sub-chat '{}' completed: {}",
+            truncate(task, 120),
+            truncate(&summary, 300)
+        );
+        let _ = hindsight_memory::memory_retain(
+            &cfg.data_dir,
+            &json!({
+                "kind": "experience",
+                "content": digest,
+                "source_session_id": thread_id,
+                "confidence": 0.85,
+            }),
+        );
+    }
     // Honesty gate, checked against the run's own write ledger —
     // WHICH files this run wrote, never the summary's verbs or nouns
     // (verb/noun lists flagged honest inline answers and waved
@@ -4189,11 +5191,15 @@ mod v010_hardening_tests {
             forwarded_host: None,
             accept_encoding: None,
             if_none_match: None,
+            if_match: None,
             last_event_id: None,
             hook_signature: None,
             hook_token: None,
             hook_timestamp: None,
             hook_delivery: None,
+            sec_websocket_key: None,
+            node_id: None,
+            e2ee_pub: None,
             keep_alive: false,
         };
         assert!(refusal(&req, false, &[]).is_none());
@@ -5602,7 +6608,11 @@ mod v010_hardening_tests {
         cfg.ensure_dirs().unwrap();
         std::fs::write(
             cfg.workspace_dir.join("brief.md"),
-            "# Client Brief\nDebug trace from /home/alice/secrets/brief.md\nAPI_KEY=sk-ergon-live-123456\n",
+            concat!(
+                "# Client Brief\nDebug trace from /home/alice/secrets/brief.md\nAPI_KEY=",
+                "sk-ergon-",
+                "live-123456\n",
+            ),
         )
         .unwrap();
 

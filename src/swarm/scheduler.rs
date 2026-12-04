@@ -1,0 +1,1915 @@
+//! Real OS-Thread `SwarmScheduler`, `swarm_wait` Condvar parking, helper
+//! ownership (`added_by`), model switching (`409` if `working`), permanent
+//! `kill`, and `execute_swarm_tool` (`swarm`, `post_message`, `read_board`, `swarm_wait`).
+
+use crate::records::now_millis;
+use crate::sse::RunEventBus;
+use crate::swarm::board::{
+    self, BoardMessage, CaptureRef, SwarmMember, SwarmMeta, SwarmPlan,
+};
+use crate::swarm::channels::{
+    self, extract_status_markers, message_wakes_member, normalize_channel_name, parse_mentions,
+    validate_worker_name, ChannelInfo, ChannelRegistry,
+};
+use crate::swarm::monitor::{self, MonitorState, DEFAULT_MONITOR_INTERVAL};
+use crate::swarm::workspace::{self, WorkspaceMode};
+use crate::tools::truncate;
+use crate::{call_model_with_usage, Config, Store, ToolCtx};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+pub struct WorkerTurnCtx {
+    pub handle: Arc<SwarmHandle>,
+    pub worker_name: String,
+    pub member: SwarmMember,
+    pub waking_messages: Vec<BoardMessage>,
+    pub cfg: Config,
+    pub events: Option<RunEventBus>,
+}
+
+pub type WorkerTurnExecutor =
+    Arc<dyn Fn(WorkerTurnCtx) -> Result<(), String> + Send + Sync + 'static>;
+
+pub struct SwarmRuntimeState {
+    pub meta: SwarmMeta,
+    pub board: Vec<BoardMessage>,
+    pub members: BTreeMap<String, SwarmMember>,
+    pub channels: ChannelRegistry,
+    pub plan: SwarmPlan,
+    pub active_threads: HashSet<String>,
+    pub shutdown: bool,
+    pub worker_executor: Option<WorkerTurnExecutor>,
+    pub monitor: MonitorState,
+}
+
+pub struct SwarmHandle {
+    pub swarm_dir: PathBuf,
+    pub swarm_id: String,
+    pub person_id: String,
+    pub base_cfg: Config,
+    pub root_data_dir: PathBuf,
+    pub events: Option<RunEventBus>,
+    pub tool_ctx: Option<ToolCtx>,
+    inner: (Mutex<SwarmRuntimeState>, Condvar),
+}
+
+static REGISTRY: OnceLock<Mutex<HashMap<PathBuf, Arc<SwarmHandle>>>> = OnceLock::new();
+
+fn registry_key(swarm_dir: &Path) -> PathBuf {
+    swarm_dir
+        .canonicalize()
+        .unwrap_or_else(|_| swarm_dir.to_path_buf())
+}
+
+pub fn get_registered_swarm(swarm_dir: &Path) -> Option<Arc<SwarmHandle>> {
+    let reg = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+    let guard = reg.lock().unwrap_or_else(|p| p.into_inner());
+    let key = registry_key(swarm_dir);
+    guard.get(&key).cloned().or_else(|| guard.get(swarm_dir).cloned())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn open_or_create_swarm(
+    swarm_dir: &Path,
+    swarm_id: &str,
+    title: &str,
+    person_id: &str,
+    ticket_id: Option<&str>,
+    base_cfg: &Config,
+    root_data_dir: &Path,
+    events: Option<RunEventBus>,
+    tool_ctx: Option<ToolCtx>,
+) -> Result<Arc<SwarmHandle>, String> {
+    std::fs::create_dir_all(swarm_dir)
+        .map_err(|e| format!("create swarm dir {}: {e}", swarm_dir.display()))?;
+    let reg = REGISTRY.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut reg_guard = reg.lock().unwrap_or_else(|p| p.into_inner());
+    let key = registry_key(swarm_dir);
+    if let Some(existing) = reg_guard.get(&key) {
+        return Ok(Arc::clone(existing));
+    }
+
+    let io_lock = board::swarm_io_lock(swarm_dir);
+    let _g = io_lock.lock().unwrap_or_else(|p| p.into_inner());
+
+    let board = board::load_board_unlocked(swarm_dir);
+    let max_seq = board.iter().map(|m| m.seq).max().unwrap_or(0);
+    let mut members = board::load_members_unlocked(swarm_dir);
+    // Any worker left `working` or `waiting` from a prior process becomes `stopped` on cold load.
+    let mut members_changed = false;
+    for (name, m) in members.iter_mut() {
+        if name != "coordinator" && matches!(m.state.as_str(), "working" | "waiting") {
+            m.state = "stopped".to_string();
+            members_changed = true;
+        }
+    }
+    if !members.contains_key("coordinator") {
+        members.insert(
+            "coordinator".to_string(),
+            SwarmMember {
+                role: "coordinator".to_string(),
+                added_by: "system".to_string(),
+                model: base_cfg.model_id.clone(),
+                state: "waiting".to_string(),
+                wake_mode: "mentions".to_string(),
+                wait_since: 0,
+                last_read_seq: max_seq,
+                last_post_seq: 0,
+                last_post_ms: 0,
+                channels: Vec::new(),
+                workspace_mode: "inherit".to_string(),
+                workspace_path: base_cfg.workspace_dir.to_string_lossy().into_owned(),
+                capability_scope: Value::Null,
+                thread_id: "main".to_string(),
+                forked_from: None,
+                last_error: None,
+            },
+        );
+        members_changed = true;
+    }
+    if members_changed || !board::members_path(swarm_dir).exists() {
+        board::save_members_unlocked(swarm_dir, &members)?;
+    }
+
+    let mut channels = channels::load_channels(swarm_dir);
+    channels.ensure_main();
+    if !channels::channels_path(swarm_dir).exists() {
+        channels::save_channels(swarm_dir, &channels)?;
+    }
+
+    let plan = board::load_plan_unlocked(swarm_dir);
+    if !board::plan_path(swarm_dir).exists() {
+        board::save_plan_unlocked(swarm_dir, &plan)?;
+    }
+
+    let now = now_millis();
+    let mut meta = board::load_meta_unlocked(swarm_dir).unwrap_or_else(|| SwarmMeta {
+        swarm_id: swarm_id.to_string(),
+        title: if title.trim().is_empty() {
+            swarm_id.to_string()
+        } else {
+            truncate(title.trim(), 120)
+        },
+        person_id: person_id.to_string(),
+        ticket_id: ticket_id.map(str::to_string),
+        status: "active".to_string(),
+        head_seq: max_seq,
+        created_ms: now,
+        updated_ms: now,
+    });
+    if !title.trim().is_empty() && meta.title != title.trim() {
+        meta.title = truncate(title.trim(), 120);
+        meta.updated_ms = now;
+    }
+    meta.head_seq = meta.head_seq.max(max_seq);
+    board::save_meta_unlocked(swarm_dir, &meta)?;
+    if !board::board_path(swarm_dir).exists() {
+        board::save_board_unlocked(swarm_dir, &board)?;
+    }
+
+    let handle = Arc::new(SwarmHandle {
+        swarm_dir: swarm_dir.to_path_buf(),
+        swarm_id: swarm_id.to_string(),
+        person_id: person_id.to_string(),
+        base_cfg: base_cfg.clone(),
+        root_data_dir: root_data_dir.to_path_buf(),
+        events,
+        tool_ctx,
+        inner: (
+            Mutex::new(SwarmRuntimeState {
+                meta,
+                board,
+                members,
+                channels,
+                plan,
+                active_threads: HashSet::new(),
+                shutdown: false,
+                worker_executor: None,
+                monitor: MonitorState::default(),
+            }),
+            Condvar::new(),
+        ),
+    });
+    reg_guard.insert(key, Arc::clone(&handle));
+    Ok(handle)
+}
+
+#[derive(Clone, Debug)]
+pub struct WaitOutcome {
+    pub timed_out: bool,
+    pub head: u64,
+    pub messages: Vec<BoardMessage>,
+}
+
+impl SwarmHandle {
+    pub fn lock_state(&self) -> MutexGuard<'_, SwarmRuntimeState> {
+        self.inner.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    pub fn notify_all(&self) {
+        self.inner.1.notify_all();
+    }
+
+    pub fn set_worker_executor(&self, executor: WorkerTurnExecutor) {
+        let mut st = self.lock_state();
+        st.worker_executor = Some(executor);
+        self.inner.1.notify_all();
+    }
+
+    pub fn start_monitor(self: &Arc<Self>, interval: Option<Duration>) {
+        monitor::start_monitor_thread(self, interval.unwrap_or(DEFAULT_MONITOR_INTERVAL));
+    }
+
+    pub fn wait_until_head_advances_or_shutdown(&self, last_head: u64) {
+        let (lock, cvar) = &self.inner;
+        let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        while !guard.shutdown && guard.meta.status != "killed" && guard.meta.head_seq <= last_head
+        {
+            guard = cvar.wait(guard).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    pub fn wait_interval_or_shutdown(&self, dur: Duration) -> bool {
+        let (lock, cvar) = &self.inner;
+        let deadline = Instant::now() + dur;
+        let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if guard.shutdown || guard.meta.status == "killed" {
+                return true;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (next, res) = cvar
+                .wait_timeout(guard, deadline - now)
+                .unwrap_or_else(|p| p.into_inner());
+            guard = next;
+            if res.timed_out() {
+                return guard.shutdown || guard.meta.status == "killed";
+            }
+        }
+    }
+
+    fn emit_event(&self, event: &str, thread_id: &str, payload: Value) {
+        if let Some(ref bus) = self.events {
+            bus.publish(event, &self.person_id, &self.swarm_id, thread_id, payload);
+        }
+    }
+
+    fn emit_member_state(&self, name: &str, m: &SwarmMember) {
+        self.emit_event(
+            "swarm_member_state",
+            &m.thread_id,
+            json!({
+                "swarm_id": self.swarm_id,
+                "name": name,
+                "role": m.role,
+                "state": m.state,
+                "model": m.model,
+                "channels": m.channels,
+                "workspace_mode": m.workspace_mode,
+                "last_post_seq": m.last_post_seq,
+            }),
+        );
+    }
+
+    pub fn set_title(&self, title: &str) -> Result<SwarmMeta, String> {
+        let clean = truncate(title.trim(), 120);
+        if clean.is_empty() {
+            return Err("title cannot be empty".to_string());
+        }
+        let mut st = self.lock_state();
+        st.meta.title = clean;
+        st.meta.updated_ms = now_millis();
+        board::save_meta_unlocked(&self.swarm_dir, &st.meta)?;
+        Ok(st.meta.clone())
+    }
+
+    pub fn status_json(&self) -> Value {
+        let st = self.lock_state();
+        let mut members_map = serde_json::Map::new();
+        for (name, m) in &st.members {
+            members_map.insert(name.clone(), m.to_json());
+        }
+        let channels_list: Vec<Value> = st
+            .channels
+            .channels
+            .values()
+            .map(|c| {
+                let sub_count = st
+                    .members
+                    .values()
+                    .filter(|m| m.state != "killed" && m.channels.iter().any(|mc| mc == &c.name))
+                    .count();
+                let mut cj = c.to_json();
+                cj["subscriber_count"] = json!(if c.name == "main" {
+                    st.members.values().filter(|m| m.state != "killed").count()
+                } else {
+                    sub_count
+                });
+                cj
+            })
+            .collect();
+        json!({
+            "ok": true,
+            "swarm_id": self.swarm_id,
+            "title": st.meta.title,
+            "status": st.meta.status,
+            "head": st.meta.head_seq,
+            "open_board": format!("/api/swarms/{}", self.swarm_id),
+            "members": Value::Object(members_map),
+            "channels": channels_list,
+            "plan": st.plan.to_json(),
+        })
+    }
+
+    pub fn post_message(
+        self: &Arc<Self>,
+        agent: &str,
+        channel: Option<&str>,
+        kind: &str,
+        text: &str,
+    ) -> Result<BoardMessage, String> {
+        let clean_text = text.trim();
+        if clean_text.is_empty() {
+            return Err("post_message requires non-empty text".to_string());
+        }
+        let clean_kind = match kind.trim() {
+            "brief" => "brief",
+            "control" => "control",
+            _ => "post",
+        };
+        let parsed_mentions = parse_mentions(clean_text);
+        if parsed_mentions.channels.contains("main") {
+            return Err("@#main is refused; use @all to address everyone".to_string());
+        }
+
+        let mut to_revive: Vec<(String, SwarmMember, BoardMessage)> = Vec::new();
+        let msg: BoardMessage;
+        let captures: Vec<CaptureRef>;
+        let sender_thread_id: String;
+
+        {
+            let mut st = self.lock_state();
+            if st.shutdown || st.meta.status == "killed" {
+                return Err("swarm is killed".to_string());
+            }
+
+            let target_channel = match channel.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(c) => normalize_channel_name(c)?,
+                None => st
+                    .members
+                    .get(agent)
+                    .and_then(|m| m.channels.first().cloned())
+                    .unwrap_or_else(|| "main".to_string()),
+            };
+
+            let ch_info = st
+                .channels
+                .channels
+                .get(&target_channel)
+                .ok_or_else(|| format!("unknown channel '#{target_channel}'"))?;
+            if ch_info.archived {
+                return Err(format!("channel '#{target_channel}' is archived"));
+            }
+
+            let next_seq = st.meta.head_seq.saturating_add(1);
+            let ts = now_millis();
+
+            captures = board::parse_and_ingest_captures(
+                &self.swarm_dir,
+                &self.swarm_id,
+                agent,
+                clean_text,
+                next_seq,
+            )?;
+
+            msg = BoardMessage {
+                seq: next_seq,
+                ts_ms: ts,
+                agent: agent.to_string(),
+                channel: target_channel.clone(),
+                kind: clean_kind.to_string(),
+                text: clean_text.to_string(),
+                captures: captures.clone(),
+            };
+
+            st.board.push(msg.clone());
+            st.meta.head_seq = next_seq;
+            st.meta.updated_ms = ts;
+
+            // Check if coordinator posted [done]
+            if agent == "coordinator"
+                && extract_status_markers(clean_kind, clean_text).is_done
+            {
+                st.meta.status = "done".to_string();
+            }
+
+            sender_thread_id = st
+                .members
+                .get(agent)
+                .map(|m| m.thread_id.clone())
+                .unwrap_or_else(|| "main".to_string());
+
+            if let Some(sender_m) = st.members.get_mut(agent) {
+                sender_m.last_post_seq = next_seq;
+                sender_m.last_post_ms = ts;
+                sender_m.last_read_seq = sender_m.last_read_seq.max(next_seq);
+            }
+
+            // Auto-revive `stopped` workers woken by this message (plus monitor if resumed).
+            let channels_snap = st.channels.clone();
+            let wake_names: Vec<String> = st
+                .members
+                .iter()
+                .filter(|(name, m)| {
+                    *name != "coordinator"
+                        && m.state == "stopped"
+                        && message_wakes_member(
+                            agent,
+                            &target_channel,
+                            clean_text,
+                            name,
+                            &m.role,
+                            &m.channels,
+                            &m.wake_mode,
+                            &channels_snap,
+                        )
+                })
+                .map(|(n, _)| n.clone())
+                .collect();
+
+            for w_name in wake_names {
+                if let Some(m) = st.members.get_mut(&w_name) {
+                    m.state = "waiting".to_string();
+                    to_revive.push((w_name, m.clone(), msg.clone()));
+                }
+            }
+
+            // Also ensure any live `waiting` worker that doesn't yet have a running thread
+            // (for example after reload from disk) gets spawned if woken.
+            let waiting_no_thread: Vec<String> = st
+                .members
+                .iter()
+                .filter(|(name, m)| {
+                    *name != "coordinator"
+                        && m.state == "waiting"
+                        && !st.active_threads.contains(*name)
+                        && message_wakes_member(
+                            agent,
+                            &target_channel,
+                            clean_text,
+                            name,
+                            &m.role,
+                            &m.channels,
+                            &m.wake_mode,
+                            &channels_snap,
+                        )
+                })
+                .map(|(n, _)| n.clone())
+                .collect();
+
+            for w_name in waiting_no_thread {
+                if let Some(m) = st.members.get(&w_name) {
+                    if !to_revive.iter().any(|(n, _, _)| n == &w_name) {
+                        to_revive.push((w_name, m.clone(), msg.clone()));
+                    }
+                }
+            }
+
+            board::save_board_unlocked(&self.swarm_dir, &st.board)?;
+            board::save_members_unlocked(&self.swarm_dir, &st.members)?;
+            board::save_meta_unlocked(&self.swarm_dir, &st.meta)?;
+
+            self.inner.1.notify_all();
+        }
+
+        // Emit SSE events outside the lock.
+        self.emit_event(
+            "swarm_board_msg",
+            &sender_thread_id,
+            msg.to_sse_json(&self.swarm_id),
+        );
+        for cap in &captures {
+            self.emit_event(
+                "swarm_capture",
+                &sender_thread_id,
+                json!({
+                    "swarm_id": self.swarm_id,
+                    "worker": cap.worker,
+                    "url": cap.url,
+                    "caption": cap.caption,
+                    "ts_ms": cap.ts_ms,
+                }),
+            );
+        }
+        for (name, m, trig) in to_revive {
+            self.emit_member_state(&name, &m);
+            self.spawn_worker_thread_if_needed(&name, Some(trig));
+        }
+
+        Ok(msg)
+    }
+
+    pub fn read_board(
+        &self,
+        caller: &str,
+        since: Option<u64>,
+        limit: usize,
+        seqs: Option<&[u64]>,
+        channel: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut st = self.lock_state();
+        let cap = limit.clamp(1, 200);
+
+        let (caller_role, caller_channels) = st
+            .members
+            .get(caller)
+            .map(|m| (m.role.clone(), m.channels.clone()))
+            .unwrap_or_else(|| ("coordinator".to_string(), Vec::new()));
+        let sees_all_channels = matches!(caller_role.as_str(), "coordinator" | "monitor" | "narrator");
+
+        let channel_filter = match channel.map(str::trim).filter(|s| !s.is_empty()) {
+            Some("*") => Some("*".to_string()),
+            Some(c) => Some(normalize_channel_name(c)?),
+            None => None,
+        };
+
+        let visible = |m: &BoardMessage| -> bool {
+            match channel_filter.as_deref() {
+                Some("*") => true,
+                Some(ch) => m.channel == ch,
+                None => {
+                    sees_all_channels
+                        || m.channel == "main"
+                        || caller_channels.iter().any(|c| c == &m.channel)
+                        || message_wakes_member(
+                            &m.agent,
+                            &m.channel,
+                            &m.text,
+                            caller,
+                            &caller_role,
+                            &caller_channels,
+                            "mentions",
+                            &st.channels,
+                        )
+                }
+            }
+        };
+
+        let mut msgs: Vec<BoardMessage> = if let Some(wanted) = seqs {
+            let set: HashSet<u64> = wanted.iter().copied().collect();
+            st.board
+                .iter()
+                .filter(|m| set.contains(&m.seq))
+                .cloned()
+                .collect()
+        } else if let Some(after) = since {
+            let mut filtered: Vec<BoardMessage> = st
+                .board
+                .iter()
+                .filter(|m| m.seq > after && visible(m))
+                .cloned()
+                .collect();
+            if filtered.len() > cap {
+                filtered.truncate(cap);
+            }
+            filtered
+        } else {
+            let mut filtered: Vec<BoardMessage> =
+                st.board.iter().filter(|m| visible(m)).cloned().collect();
+            if filtered.len() > cap {
+                let start = filtered.len() - cap;
+                filtered = filtered.split_off(start);
+            }
+            filtered
+        };
+
+        let max_seen = msgs.iter().map(|m| m.seq).max().unwrap_or(0);
+        if max_seen > 0 {
+            if let Some(m) = st.members.get_mut(caller) {
+                if max_seen > m.last_read_seq {
+                    m.last_read_seq = max_seen;
+                    let _ = board::save_members_unlocked(&self.swarm_dir, &st.members);
+                }
+            }
+        }
+
+        let head = st.meta.head_seq;
+        let out: Vec<Value> = msgs.drain(..).map(|m| m.to_json()).collect();
+        Ok(json!({
+            "ok": true,
+            "head": head,
+            "messages": out,
+        }))
+    }
+
+    pub fn swarm_wait(
+        &self,
+        caller: &str,
+        since: u64,
+        mentions_only: bool,
+        timeout: Option<Duration>,
+    ) -> Result<WaitOutcome, String> {
+        let wake_mode_str = if mentions_only { "mentions" } else { "any" };
+        let (lock, cvar) = &self.inner;
+        let deadline = timeout.map(|d| Instant::now() + d);
+        let mut emit_wait_event: Option<SwarmMember> = None;
+
+        let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        if guard.shutdown || guard.meta.status == "killed" {
+            return Err("swarm is killed".to_string());
+        }
+
+        {
+            let member = guard
+                .members
+                .get_mut(caller)
+                .ok_or_else(|| format!("unknown swarm member '{caller}'"))?;
+            if member.state == "killed" {
+                return Err(format!("worker '{caller}' is killed"));
+            }
+            member.wake_mode = wake_mode_str.to_string();
+            member.wait_since = since;
+            if caller != "coordinator" && member.state != "waiting" {
+                member.state = "waiting".to_string();
+                emit_wait_event = Some(member.clone());
+            }
+            let _ = board::save_members_unlocked(&self.swarm_dir, &guard.members);
+        }
+        if let Some(ref m) = emit_wait_event {
+            drop(guard);
+            self.emit_member_state(caller, m);
+            guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        }
+
+        loop {
+            if guard.shutdown || guard.meta.status == "killed" {
+                return Err("swarm is killed".to_string());
+            }
+            let (role, channels_list) = match guard.members.get(caller) {
+                Some(m) => {
+                    if m.state == "killed" {
+                        return Err(format!("worker '{caller}' is killed"));
+                    }
+                    (m.role.clone(), m.channels.clone())
+                }
+                None => return Err(format!("unknown swarm member '{caller}'")),
+            };
+
+            let matched: Vec<BoardMessage> = guard
+                .board
+                .iter()
+                .filter(|m| {
+                    m.seq > since
+                        && message_wakes_member(
+                            &m.agent,
+                            &m.channel,
+                            &m.text,
+                            caller,
+                            &role,
+                            &channels_list,
+                            wake_mode_str,
+                            &guard.channels,
+                        )
+                })
+                .cloned()
+                .collect();
+
+            if !matched.is_empty() {
+                let max_seq = matched.iter().map(|m| m.seq).max().unwrap_or(since);
+                if let Some(m) = guard.members.get_mut(caller) {
+                    m.last_read_seq = m.last_read_seq.max(max_seq);
+                    let _ = board::save_members_unlocked(&self.swarm_dir, &guard.members);
+                }
+                return Ok(WaitOutcome {
+                    timed_out: false,
+                    head: guard.meta.head_seq,
+                    messages: matched,
+                });
+            }
+
+            if let Some(dl) = deadline {
+                let now = Instant::now();
+                if now >= dl {
+                    return Ok(WaitOutcome {
+                        timed_out: true,
+                        head: guard.meta.head_seq,
+                        messages: Vec::new(),
+                    });
+                }
+                let (next_g, wait_res) = cvar
+                    .wait_timeout(guard, dl - now)
+                    .unwrap_or_else(|p| p.into_inner());
+                guard = next_g;
+                if wait_res.timed_out() {
+                    // Re-check once after timeout in case notify raced with deadline.
+                    let (role2, ch2) = guard
+                        .members
+                        .get(caller)
+                        .map(|m| (m.role.clone(), m.channels.clone()))
+                        .unwrap_or_else(|| ("worker".to_string(), Vec::new()));
+                    let late: Vec<BoardMessage> = guard
+                        .board
+                        .iter()
+                        .filter(|m| {
+                            m.seq > since
+                                && message_wakes_member(
+                                    &m.agent,
+                                    &m.channel,
+                                    &m.text,
+                                    caller,
+                                    &role2,
+                                    &ch2,
+                                    wake_mode_str,
+                                    &guard.channels,
+                                )
+                        })
+                        .cloned()
+                        .collect();
+                    if !late.is_empty() {
+                        let max_seq = late.iter().map(|m| m.seq).max().unwrap_or(since);
+                        if let Some(m) = guard.members.get_mut(caller) {
+                            m.last_read_seq = m.last_read_seq.max(max_seq);
+                            let _ = board::save_members_unlocked(&self.swarm_dir, &guard.members);
+                        }
+                        return Ok(WaitOutcome {
+                            timed_out: false,
+                            head: guard.meta.head_seq,
+                            messages: late,
+                        });
+                    }
+                    return Ok(WaitOutcome {
+                        timed_out: true,
+                        head: guard.meta.head_seq,
+                        messages: Vec::new(),
+                    });
+                }
+            } else {
+                guard = cvar.wait(guard).unwrap_or_else(|p| p.into_inner());
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_workers(
+        self: &Arc<Self>,
+        caller: &str,
+        raw_name: &str,
+        brief: &str,
+        fork: Option<&str>,
+        workspace_mode_raw: Option<&str>,
+        channels_opt: Option<&[String]>,
+        n: Option<usize>,
+        tasks: Option<&[String]>,
+        model_opt: Option<&str>,
+        capability_scope: Option<Value>,
+        remote_node_id: Option<&str>,
+        role_opt: Option<&str>,
+    ) -> Result<Value, String> {
+        let base_name = validate_worker_name(raw_name)?;
+        let clean_brief = brief.trim();
+        if clean_brief.is_empty() {
+            return Err("add requires a non-empty brief".to_string());
+        }
+        let ws_mode = WorkspaceMode::parse(workspace_mode_raw)?;
+
+        // Determine slice targets: tasks -> <name>-1..k, n>1 -> <name>-1..n, else single <name>.
+        let targets: Vec<(String, String)> = if let Some(task_list) = tasks.filter(|t| !t.is_empty())
+        {
+            let mut out = Vec::with_capacity(task_list.len());
+            for (idx, slice) in task_list.iter().enumerate() {
+                let w_name = format!("{base_name}-{}", idx + 1);
+                validate_worker_name(&w_name)?;
+                let combined = format!("{clean_brief}\n\nAssigned slice: {}", slice.trim());
+                out.push((w_name, combined));
+            }
+            out
+        } else if let Some(count) = n.filter(|&c| c > 1) {
+            let capped = count.min(32);
+            let mut out = Vec::with_capacity(capped);
+            for idx in 1..=capped {
+                let w_name = format!("{base_name}-{idx}");
+                validate_worker_name(&w_name)?;
+                out.push((w_name, clean_brief.to_string()));
+            }
+            out
+        } else {
+            vec![(base_name, clean_brief.to_string())]
+        };
+
+        let mut created: Vec<(String, SwarmMember, BoardMessage)> = Vec::new();
+        {
+            let mut st = self.lock_state();
+            if st.shutdown || st.meta.status == "killed" {
+                return Err("swarm is killed".to_string());
+            }
+
+            for (w_name, _) in &targets {
+                if st.members.contains_key(w_name) {
+                    return Err(format!(
+                        "worker '{w_name}' already exists (killed worker names cannot be reused)"
+                    ));
+                }
+            }
+
+            let resolved_channels: Vec<String> = if let Some(chs) = channels_opt {
+                let mut list = Vec::new();
+                for c in chs {
+                    let norm = normalize_channel_name(c)?;
+                    if norm == "main" {
+                        continue;
+                    }
+                    let info = st
+                        .channels
+                        .channels
+                        .get(&norm)
+                        .ok_or_else(|| format!("unknown channel '#{norm}'"))?;
+                    if info.archived {
+                        return Err(format!("channel '#{norm}' is archived"));
+                    }
+                    if !list.contains(&norm) {
+                        list.push(norm);
+                    }
+                }
+                list
+            } else if caller != "coordinator" {
+                st.members
+                    .get(caller)
+                    .map(|m| m.channels.clone())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+
+            let caller_model = st
+                .members
+                .get(caller)
+                .map(|m| m.model.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| self.base_cfg.model_id.clone());
+            let resolved_model = model_opt
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or(caller_model);
+
+            let fork_source_thread: Option<(String, String)> = if let Some(fk) = fork
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if fk == "coordinator" {
+                    Some(("coordinator".to_string(), "main".to_string()))
+                } else {
+                    let src_m = st
+                        .members
+                        .get(fk)
+                        .ok_or_else(|| format!("fork source '{fk}' not found"))?;
+                    Some((fk.to_string(), src_m.thread_id.clone()))
+                }
+            } else {
+                None
+            };
+
+            let brief_channel = resolved_channels
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "main".to_string());
+
+            for (w_name, w_brief) in &targets {
+                let prov = workspace::provision_workspace(
+                    &self.base_cfg.workspace_dir,
+                    &self.swarm_dir,
+                    &self.swarm_id,
+                    w_name,
+                    ws_mode,
+                    remote_node_id,
+                )?;
+
+                let thread_id = format!("swarm-{}-{}", self.swarm_id, w_name);
+                if let Some((_, ref src_tid)) = fork_source_thread {
+                    let threads_path = self.base_cfg.data_dir.join("threads.json");
+                    let mut store = Store::load(&threads_path);
+                    let src_msgs = store
+                        .threads
+                        .iter()
+                        .find(|t| t.id == *src_tid)
+                        .map(|t| t.messages.clone())
+                        .unwrap_or_default();
+                    let _ = store.ensure_thread_preserving_id(&thread_id, "");
+                    if let Some(t) = store.threads.iter_mut().find(|t| t.id == thread_id) {
+                        t.messages = src_msgs;
+                        t.title = format!("Swarm {}: {}", self.swarm_id, w_name);
+                        t.scope = truncate(w_brief, 160);
+                    }
+                    store.save();
+                }
+
+                let next_seq = st.meta.head_seq.saturating_add(1);
+                let ts = now_millis();
+                let brief_msg = BoardMessage {
+                    seq: next_seq,
+                    ts_ms: ts,
+                    agent: caller.to_string(),
+                    channel: brief_channel.clone(),
+                    kind: "brief".to_string(),
+                    text: format!("@{w_name} {w_brief}"),
+                    captures: Vec::new(),
+                };
+                st.board.push(brief_msg.clone());
+                st.meta.head_seq = next_seq;
+                st.meta.updated_ms = ts;
+
+                let role = role_opt
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        if w_name == "verifier" || w_name.starts_with("verifier-") {
+                            "verifier"
+                        } else if w_name == "monitor" || w_name.starts_with("monitor-") {
+                            "monitor"
+                        } else {
+                            "worker"
+                        }
+                    })
+                    .to_string();
+
+                let initial_state =
+                    if st.worker_executor.is_some() || has_live_model(&self.base_cfg) {
+                        "working"
+                    } else {
+                        "waiting"
+                    };
+                let member = SwarmMember {
+                    role,
+                    added_by: caller.to_string(),
+                    model: resolved_model.clone(),
+                    state: initial_state.to_string(),
+                    wake_mode: "mentions".to_string(),
+                    // Cursor is set past the startup brief so it does not double-trigger from the board.
+                    wait_since: next_seq,
+                    last_read_seq: next_seq,
+                    last_post_seq: 0,
+                    last_post_ms: 0,
+                    channels: resolved_channels.clone(),
+                    workspace_mode: prov.mode.as_str().to_string(),
+                    workspace_path: prov.path.to_string_lossy().into_owned(),
+                    capability_scope: capability_scope.clone().unwrap_or(Value::Null),
+                    thread_id,
+                    forked_from: fork_source_thread.as_ref().map(|(s, _)| s.clone()),
+                    last_error: None,
+                };
+                st.members.insert(w_name.clone(), member.clone());
+                created.push((w_name.clone(), member, brief_msg));
+            }
+
+            board::save_board_unlocked(&self.swarm_dir, &st.board)?;
+            board::save_members_unlocked(&self.swarm_dir, &st.members)?;
+            board::save_meta_unlocked(&self.swarm_dir, &st.meta)?;
+            self.inner.1.notify_all();
+        }
+
+        let mut added_names = Vec::with_capacity(created.len());
+        for (name, m, brief_msg) in created {
+            self.emit_event(
+                "swarm_board_msg",
+                &m.thread_id,
+                brief_msg.to_sse_json(&self.swarm_id),
+            );
+            self.emit_member_state(&name, &m);
+            self.spawn_worker_thread_if_needed(&name, Some(brief_msg));
+            added_names.push(name);
+        }
+
+        Ok(json!({
+            "ok": true,
+            "swarm_id": self.swarm_id,
+            "added": added_names,
+            "open_board": format!("/api/swarms/{}", self.swarm_id),
+        }))
+    }
+
+    pub fn spawn_worker_thread_if_needed(
+        self: &Arc<Self>,
+        worker_name: &str,
+        initial_trigger: Option<BoardMessage>,
+    ) {
+        {
+            let mut st = self.lock_state();
+            if st.shutdown || st.meta.status == "killed" {
+                return;
+            }
+            let Some(m) = st.members.get(worker_name) else {
+                return;
+            };
+            if m.state == "killed" {
+                return;
+            }
+            if st.active_threads.contains(worker_name) {
+                self.inner.1.notify_all();
+                return;
+            }
+            st.active_threads.insert(worker_name.to_string());
+        }
+
+        let handle = Arc::clone(self);
+        let name = worker_name.to_string();
+        let _ = std::thread::Builder::new()
+            .name(format!("swarm-{}-{name}", handle.swarm_id))
+            .spawn(move || {
+                let mut pending_msgs: Vec<BoardMessage> = initial_trigger.into_iter().collect();
+                loop {
+                    let (executor_opt, member_snap, should_run_llm) = {
+                        let st = handle.lock_state();
+                        if st.shutdown || st.meta.status == "killed" {
+                            break;
+                        }
+                        let Some(m) = st.members.get(&name).cloned() else {
+                            break;
+                        };
+                        if m.state == "killed" {
+                            break;
+                        }
+                        let has_llm = has_live_model(&handle.base_cfg);
+                        (st.worker_executor.clone(), m, has_llm)
+                    };
+
+                    if !pending_msgs.is_empty() && (executor_opt.is_some() || should_run_llm) {
+                        let working_snap = {
+                            let mut st = handle.lock_state();
+                            let snap = if let Some(m) = st.members.get_mut(&name) {
+                                if m.state == "killed" {
+                                    break;
+                                }
+                                m.state = "working".to_string();
+                                m.last_error = None;
+                                Some(m.clone())
+                            } else {
+                                None
+                            };
+                            if snap.is_some() {
+                                let _ =
+                                    board::save_members_unlocked(&handle.swarm_dir, &st.members);
+                            }
+                            snap
+                        };
+                        if let Some(ref ws) = working_snap {
+                            handle.emit_member_state(&name, ws);
+                        }
+
+                        let mut turn_cfg = handle.base_cfg.clone();
+                        if !member_snap.workspace_path.is_empty() {
+                            turn_cfg.workspace_dir = PathBuf::from(&member_snap.workspace_path);
+                        }
+                        if !member_snap.model.is_empty() {
+                            turn_cfg.model_id = member_snap.model.clone();
+                        }
+
+                        let turn_res = if let Some(exec) = executor_opt {
+                            exec(WorkerTurnCtx {
+                                handle: Arc::clone(&handle),
+                                worker_name: name.clone(),
+                                member: member_snap.clone(),
+                                waking_messages: pending_msgs.clone(),
+                                cfg: turn_cfg,
+                                events: handle.events.clone(),
+                            })
+                        } else {
+                            run_ergon_worker_turn(
+                                &handle,
+                                &name,
+                                &member_snap,
+                                &pending_msgs,
+                                &turn_cfg,
+                            )
+                        };
+
+                        let max_handled = pending_msgs
+                            .iter()
+                            .map(|m| m.seq)
+                            .max()
+                            .unwrap_or(member_snap.wait_since);
+
+                        let after_snap = {
+                            let mut st = handle.lock_state();
+                            let snap = if let Some(m) = st.members.get_mut(&name) {
+                                if m.state != "killed" {
+                                    m.state = "waiting".to_string();
+                                    m.wait_since = m.wait_since.max(max_handled);
+                                    m.last_read_seq = m.last_read_seq.max(max_handled);
+                                    if let Err(ref e) = turn_res {
+                                        m.last_error = Some(truncate(e, 400));
+                                    }
+                                    Some(m.clone())
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
+                            if snap.is_some() {
+                                let _ = board::save_members_unlocked(
+                                    &handle.swarm_dir,
+                                    &st.members,
+                                );
+                            }
+                            snap
+                        };
+                        if let Some(ref asn) = after_snap {
+                            handle.emit_member_state(&name, asn);
+                        }
+                    }
+
+                    pending_msgs.clear();
+
+                    // Park on Condvar at zero CPU / zero token burn until a matching board message arrives or killed.
+                    let (lock, cvar) = &handle.inner;
+                    let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+                    loop {
+                        if guard.shutdown || guard.meta.status == "killed" {
+                            guard.active_threads.remove(&name);
+                            return;
+                        }
+                        let Some(m) = guard.members.get(&name).cloned() else {
+                            guard.active_threads.remove(&name);
+                            return;
+                        };
+                        if m.state == "killed" {
+                            guard.active_threads.remove(&name);
+                            return;
+                        }
+                        let can_execute =
+                            guard.worker_executor.is_some() || has_live_model(&handle.base_cfg);
+                        if can_execute {
+                            let matched: Vec<BoardMessage> = guard
+                                .board
+                                .iter()
+                                .filter(|msg| {
+                                    msg.seq > m.wait_since
+                                        && message_wakes_member(
+                                            &msg.agent,
+                                            &msg.channel,
+                                            &msg.text,
+                                            &name,
+                                            &m.role,
+                                            &m.channels,
+                                            &m.wake_mode,
+                                            &guard.channels,
+                                        )
+                                })
+                                .cloned()
+                                .collect();
+                            if !matched.is_empty() {
+                                pending_msgs = matched;
+                                break;
+                            }
+                        }
+                        guard = cvar.wait(guard).unwrap_or_else(|p| p.into_inner());
+                    }
+                }
+
+                let mut st = handle.lock_state();
+                st.active_threads.remove(&name);
+            });
+    }
+
+    pub fn switch_model(
+        self: &Arc<Self>,
+        caller: &str,
+        target_opt: Option<&str>,
+        new_model_opt: Option<&str>,
+    ) -> Result<SwarmMember, (u16, String)> {
+        let target = target_opt
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(caller);
+
+        let updated: SwarmMember;
+        {
+            let mut st = self.lock_state();
+            if st.shutdown || st.meta.status == "killed" {
+                return Err((409, "swarm is killed".to_string()));
+            }
+            let caller_model = st
+                .members
+                .get(caller)
+                .map(|m| m.model.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| self.base_cfg.model_id.clone());
+
+            let member = st
+                .members
+                .get(target)
+                .ok_or_else(|| (404, format!("worker '{target}' not found")))?;
+
+            if caller != "coordinator" && caller != target && member.added_by != caller {
+                return Err((
+                    403,
+                    format!("worker '{caller}' cannot switch model of '{target}'"),
+                ));
+            }
+            if member.state == "working" {
+                return Err((
+                    409,
+                    format!(
+                        "cannot switch model for '{target}' while state is 'working'; wait until it is 'waiting'"
+                    ),
+                ));
+            }
+            if member.state == "killed" {
+                return Err((
+                    409,
+                    format!("cannot switch model for permanently killed worker '{target}'"),
+                ));
+            }
+
+            let next_model = new_model_opt
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or(caller_model);
+
+            let m_mut = st.members.get_mut(target).unwrap();
+            m_mut.model = next_model;
+            m_mut.last_error = None;
+            if m_mut.state == "stopped" {
+                m_mut.state = "waiting".to_string();
+            }
+            updated = m_mut.clone();
+            board::save_members_unlocked(&self.swarm_dir, &st.members)
+                .map_err(|e| (500, e))?;
+            self.inner.1.notify_all();
+        }
+        self.emit_member_state(target, &updated);
+        Ok(updated)
+    }
+
+    pub fn kill_worker(
+        self: &Arc<Self>,
+        caller: &str,
+        target_name: &str,
+    ) -> Result<Value, (u16, String)> {
+        let target = target_name.trim();
+        if target.is_empty() || target == "coordinator" || target == "all" {
+            return Err((400, format!("cannot kill '{target}' via worker kill")));
+        }
+
+        let mut killed_members: Vec<(String, SwarmMember)> = Vec::new();
+        {
+            let mut st = self.lock_state();
+            let matching_names: Vec<String> = if st.members.contains_key(target) {
+                vec![target.to_string()]
+            } else {
+                // Sharded group kill: `<target>-1..k`
+                let prefix = format!("{target}-");
+                let group: Vec<String> = st
+                    .members
+                    .keys()
+                    .filter(|k| {
+                        k.strip_prefix(&prefix)
+                            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                    })
+                    .cloned()
+                    .collect();
+                if group.is_empty() {
+                    return Err((404, format!("worker '{target}' not found")));
+                }
+                group
+            };
+
+            for name in &matching_names {
+                let m = st.members.get(name).unwrap();
+                if caller != "coordinator" && m.added_by != caller {
+                    return Err((
+                        403,
+                        format!("worker '{caller}' may only kill helpers it added (not '{name}')"),
+                    ));
+                }
+            }
+
+            for name in matching_names {
+                if let Some(m) = st.members.get_mut(&name) {
+                    if m.state != "killed" {
+                        m.state = "killed".to_string();
+                        killed_members.push((name, m.clone()));
+                    }
+                }
+            }
+            board::save_members_unlocked(&self.swarm_dir, &st.members)
+                .map_err(|e| (500, e))?;
+            self.inner.1.notify_all();
+        }
+
+        let mut killed_names = Vec::with_capacity(killed_members.len());
+        for (name, m) in killed_members {
+            let ws_mode = WorkspaceMode::parse(Some(&m.workspace_mode)).unwrap_or(WorkspaceMode::Inherit);
+            workspace::cleanup_workspace(
+                &self.swarm_dir,
+                &self.base_cfg.workspace_dir,
+                &name,
+                ws_mode,
+                Path::new(&m.workspace_path),
+            );
+            self.emit_member_state(&name, &m);
+            killed_names.push(name);
+        }
+
+        Ok(json!({
+            "ok": true,
+            "swarm_id": self.swarm_id,
+            "killed": killed_names,
+        }))
+    }
+
+    pub fn kill_swarm(self: &Arc<Self>) -> Result<SwarmMeta, String> {
+        let mut to_clean: Vec<(String, SwarmMember)> = Vec::new();
+        let meta_out: SwarmMeta;
+        {
+            let mut st = self.lock_state();
+            st.shutdown = true;
+            st.meta.status = "killed".to_string();
+            st.meta.updated_ms = now_millis();
+            for (name, m) in st.members.iter_mut() {
+                if name != "coordinator" && m.state != "killed" {
+                    m.state = "killed".to_string();
+                    to_clean.push((name.clone(), m.clone()));
+                }
+            }
+            board::save_members_unlocked(&self.swarm_dir, &st.members)?;
+            board::save_meta_unlocked(&self.swarm_dir, &st.meta)?;
+            meta_out = st.meta.clone();
+            self.inner.1.notify_all();
+        }
+
+        for (name, m) in to_clean {
+            let ws_mode =
+                WorkspaceMode::parse(Some(&m.workspace_mode)).unwrap_or(WorkspaceMode::Inherit);
+            workspace::cleanup_workspace(
+                &self.swarm_dir,
+                &self.base_cfg.workspace_dir,
+                &name,
+                ws_mode,
+                Path::new(&m.workspace_path),
+            );
+            self.emit_member_state(&name, &m);
+        }
+        Ok(meta_out)
+    }
+
+    pub fn channel_op(
+        self: &Arc<Self>,
+        caller: &str,
+        op: &str,
+        channel_raw: Option<&str>,
+        topic: Option<&str>,
+        target_member_opt: Option<&str>,
+    ) -> Result<Value, (u16, String)> {
+        match op.trim() {
+            "list" => {
+                let st = self.lock_state();
+                let items: Vec<Value> = st
+                    .channels
+                    .channels
+                    .values()
+                    .map(|c| {
+                        let subs: Vec<String> = st
+                            .members
+                            .iter()
+                            .filter(|(_, m)| {
+                                m.state != "killed" && m.channels.iter().any(|mc| mc == &c.name)
+                            })
+                            .map(|(n, _)| n.clone())
+                            .collect();
+                        let mut cj = c.to_json();
+                        cj["subscriber_count"] = json!(if c.name == "main" {
+                            st.members.values().filter(|m| m.state != "killed").count()
+                        } else {
+                            subs.len()
+                        });
+                        cj["subscribers"] = json!(subs);
+                        cj
+                    })
+                    .collect();
+                Ok(json!({ "ok": true, "channels": items }))
+            }
+            "create" => {
+                let raw = channel_raw.ok_or_else(|| (400, "channel name is required".to_string()))?;
+                let name = normalize_channel_name(raw).map_err(|e| (400, e))?;
+                if name == "main" {
+                    return Err((400, "channel 'main' already exists".to_string()));
+                }
+                let mut st = self.lock_state();
+                if st.channels.channels.contains_key(&name) {
+                    return Err((409, format!("channel '#{name}' already exists")));
+                }
+                let info = ChannelInfo {
+                    name: name.clone(),
+                    topic: truncate(topic.unwrap_or("").trim(), 160),
+                    created_by: caller.to_string(),
+                    created_ms: now_millis(),
+                    archived: false,
+                };
+                st.channels.channels.insert(name, info.clone());
+                channels::save_channels(&self.swarm_dir, &st.channels)
+                    .map_err(|e| (500, e))?;
+                Ok(json!({ "ok": true, "channel": info.to_json() }))
+            }
+            "archive" => {
+                let raw = channel_raw.ok_or_else(|| (400, "channel name is required".to_string()))?;
+                let name = normalize_channel_name(raw).map_err(|e| (400, e))?;
+                if name == "main" {
+                    return Err((400, "channel 'main' cannot be archived".to_string()));
+                }
+                let mut st = self.lock_state();
+                let info = st
+                    .channels
+                    .channels
+                    .get_mut(&name)
+                    .ok_or_else(|| (404, format!("channel '#{name}' not found")))?;
+                info.archived = true;
+                let cloned = info.clone();
+                channels::save_channels(&self.swarm_dir, &st.channels)
+                    .map_err(|e| (500, e))?;
+                Ok(json!({ "ok": true, "channel": cloned.to_json() }))
+            }
+            "subscribe" | "unsubscribe" => {
+                let raw = channel_raw.ok_or_else(|| (400, "channel name is required".to_string()))?;
+                let ch_name = normalize_channel_name(raw).map_err(|e| (400, e))?;
+                if ch_name == "main" {
+                    return Err((400, "everyone is already always in 'main'".to_string()));
+                }
+                let target = target_member_opt
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(caller);
+                let updated: SwarmMember;
+                {
+                    let mut st = self.lock_state();
+                    if op == "subscribe" {
+                        let ch = st
+                            .channels
+                            .channels
+                            .get(&ch_name)
+                            .ok_or_else(|| (404, format!("channel '#{ch_name}' not found")))?;
+                        if ch.archived {
+                            return Err((409, format!("channel '#{ch_name}' is archived")));
+                        }
+                    }
+                    let m = st
+                        .members
+                        .get(target)
+                        .ok_or_else(|| (404, format!("member '{target}' not found")))?;
+                    if caller != "coordinator" && caller != target && m.added_by != caller {
+                        return Err((
+                            403,
+                            format!("worker '{caller}' cannot modify channels for '{target}'"),
+                        ));
+                    }
+                    let m_mut = st.members.get_mut(target).unwrap();
+                    if op == "subscribe" {
+                        if !m_mut.channels.iter().any(|c| c == &ch_name) {
+                            m_mut.channels.push(ch_name);
+                        }
+                    } else {
+                        m_mut.channels.retain(|c| c != &ch_name);
+                    }
+                    updated = m_mut.clone();
+                    board::save_members_unlocked(&self.swarm_dir, &st.members)
+                        .map_err(|e| (500, e))?;
+                }
+                self.emit_member_state(target, &updated);
+                Ok(json!({ "ok": true, "member": target, "channels": updated.channels }))
+            }
+            other => Err((400, format!("unknown channel op '{other}'"))),
+        }
+    }
+}
+
+fn has_live_model(cfg: &Config) -> bool {
+    cfg.model_configured()
+}
+
+fn tool_allowed_for_scope(scope: &Value, tool: &str) -> bool {
+    if scope.is_null() {
+        return true;
+    }
+    if scope["read_only"].as_bool() == Some(true)
+        && matches!(
+            tool,
+            "write_file" | "patch_file" | "move_file" | "delete_file" | "export_file"
+        )
+    {
+        return false;
+    }
+    if let Some(arr) = scope.as_array().or_else(|| scope["allowed_tools"].as_array()) {
+        let always_coord = matches!(tool, "post_message" | "read_board" | "swarm_wait" | "swarm");
+        if always_coord {
+            return true;
+        }
+        return arr.iter().any(|v| v.as_str() == Some(tool));
+    }
+    true
+}
+
+fn run_ergon_worker_turn(
+    handle: &Arc<SwarmHandle>,
+    worker_name: &str,
+    member: &SwarmMember,
+    waking_messages: &[BoardMessage],
+    cfg: &Config,
+) -> Result<(), String> {
+    let mut prompt = format!(
+        "You are swarm worker `{worker_name}` (role: `{}`).\n\
+         Workspace: `{}` (mode: `{}`).\n\
+         Channels: {:?} (plus `main`).\n\
+         Tools available: `post_message`, `read_board`, `swarm_wait`, `swarm`, `read_file`, `write_file`, `patch_file`, `list_dir`, `search_files`.\n\
+         PROTOCOL: Reply with ONE JSON object: {{\"tool\":\"<name>\",\"args\":{{...}}}} or {{\"done\":true,\"summary\":\"...\"}}.",
+        member.role,
+        member.workspace_path,
+        member.workspace_mode,
+        member.channels,
+    );
+    if !member.capability_scope.is_null() {
+        prompt.push_str(&format!("\nCapability scope: {}", member.capability_scope));
+    }
+
+    let wake_text = waking_messages
+        .iter()
+        .map(|m| format!("#{} [{}] {}: {}", m.seq, m.channel, m.agent, m.text))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut messages = vec![
+        json!({ "role": "system", "content": prompt }),
+        json!({ "role": "user", "content": wake_text }),
+    ];
+
+    let ctx = handle.tool_ctx.clone().unwrap_or_else(|| ToolCtx {
+        library: Arc::new(Mutex::new(crate::library::Library::load(
+            &handle.root_data_dir,
+        ))),
+        root_data_dir: handle.root_data_dir.clone(),
+        person_id: handle.person_id.clone(),
+    });
+
+    for _step in 0..16 {
+        {
+            let st = handle.lock_state();
+            if st.shutdown
+                || st.meta.status == "killed"
+                || st
+                    .members
+                    .get(worker_name)
+                    .is_some_and(|m| m.state == "killed")
+            {
+                return Ok(());
+            }
+        }
+
+        let (parsed, _) = call_model_with_usage(cfg, &member.thread_id, &messages)?;
+        let reply_text = parsed.to_string();
+        if parsed["done"].as_bool() == Some(true) {
+            return Ok(());
+        }
+        let tool = parsed["tool"]
+            .as_str()
+            .ok_or("worker reply missing 'tool' or 'done'")?
+            .to_string();
+        let mut args = parsed["args"].clone();
+        if !args.is_object() {
+            args = json!({});
+        }
+        if let Some(obj) = args.as_object_mut() {
+            obj.insert("_agent".to_string(), json!(worker_name));
+            obj.insert("_swarm_id".to_string(), json!(handle.swarm_id));
+            obj.insert(
+                "_swarm_dir".to_string(),
+                json!(handle.swarm_dir.to_string_lossy().into_owned()),
+            );
+            obj.insert("_thread".to_string(), json!(member.thread_id));
+        }
+
+        let target = args["path"]
+            .as_str()
+            .or_else(|| args["name"].as_str())
+            .or_else(|| args["channel"].as_str())
+            .unwrap_or("")
+            .to_string();
+        handle.emit_event(
+            "agent_tool_activity",
+            &member.thread_id,
+            json!({
+                "swarm_id": handle.swarm_id,
+                "thread_id": member.thread_id,
+                "agent": worker_name,
+                "tool": tool,
+                "target": target,
+                "state": "running",
+                "ts_ms": now_millis(),
+                "model": member.model,
+            }),
+        );
+
+        let tool_res = if !tool_allowed_for_scope(&member.capability_scope, &tool) {
+            Err(format!(
+                "tool '{tool}' denied by capability_scope for worker '{worker_name}'"
+            ))
+        } else if let Some(swarm_res) =
+            execute_swarm_tool_with_events(cfg, &ctx, &tool, &args, handle.events.as_ref())
+        {
+            swarm_res
+        } else {
+            crate::execute_tool_full(cfg, &ctx, &tool, &args)
+        };
+
+        let (state_str, result_str) = match tool_res {
+            Ok(s) => ("done", s),
+            Err(e) => ("error", format!("error: {e}")),
+        };
+        handle.emit_event(
+            "agent_tool_activity",
+            &member.thread_id,
+            json!({
+                "swarm_id": handle.swarm_id,
+                "thread_id": member.thread_id,
+                "agent": worker_name,
+                "tool": tool,
+                "target": target,
+                "state": state_str,
+                "ts_ms": now_millis(),
+                "model": member.model,
+            }),
+        );
+
+        messages.push(json!({ "role": "assistant", "content": reply_text }));
+        messages.push(json!({
+            "role": "user",
+            "content": format!("Tool result for {tool}:\n{result_str}"),
+        }));
+    }
+    Ok(())
+}
+
+pub fn resolve_swarm_dir_for_tool(
+    cfg: &Config,
+    ctx: &ToolCtx,
+    args: &Value,
+) -> Result<(PathBuf, String, Option<String>), String> {
+    if let Some(explicit_dir) = args["_swarm_dir"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let p = PathBuf::from(explicit_dir);
+        let sid = args["swarm_id"]
+            .as_str()
+            .or_else(|| args["_swarm_id"].as_str())
+            .unwrap_or("default")
+            .to_string();
+        let tid = args["ticket_id"].as_str().map(str::to_string);
+        return Ok((p, sid, tid));
+    }
+    if let Some(ticket_id) = args["ticket_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let dir = board::ticket_swarm_dir(&ctx.root_data_dir, ticket_id)?;
+        return Ok((dir, format!("ticket-{ticket_id}"), Some(ticket_id.to_string())));
+    }
+    let swarm_id = args["swarm_id"]
+        .as_str()
+        .or_else(|| args["_swarm_id"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("default");
+    let clean_id = board::validate_safe_id(swarm_id, "swarm_id")?;
+    let dir = board::person_swarm_dir(&cfg.data_dir, &clean_id)?;
+    Ok((dir, clean_id, None))
+}
+
+fn known_models_json(cfg: &Config, root_data_dir: &Path) -> Value {
+    let pricing = crate::records::load_effective_model_pricing(root_data_dir);
+    let mut models = Vec::new();
+    let mut seen = HashSet::new();
+    if !cfg.model_id.trim().is_empty() {
+        seen.insert(cfg.model_id.clone());
+        models.push(json!({
+            "id": cfg.model_id,
+            "name": cfg.model_id,
+            "active": true,
+            "quota_remaining": 1.0,
+            "quota_resets": Value::Null,
+            "quota_note": "configured model",
+        }));
+    }
+    for id in pricing.keys() {
+        if seen.insert(id.clone()) {
+            models.push(json!({
+                "id": id,
+                "name": id,
+                "active": false,
+                "quota_remaining": 1.0,
+                "quota_resets": Value::Null,
+                "quota_note": "available",
+            }));
+        }
+    }
+    json!({
+        "ok": true,
+        "current_model": cfg.model_id,
+        "models": models,
+    })
+}
+
+/// Public tool entrypoint for the 4 native swarm tools:
+/// `swarm`, `post_message`, `read_board`, `swarm_wait`.
+/// Returns `None` if `name` is not a swarm tool.
+pub fn execute_swarm_tool(
+    cfg: &Config,
+    ctx: &ToolCtx,
+    name: &str,
+    args: &Value,
+) -> Option<Result<String, String>> {
+    execute_swarm_tool_with_events(cfg, ctx, name, args, None)
+}
+
+pub fn execute_swarm_tool_with_events(
+    cfg: &Config,
+    ctx: &ToolCtx,
+    name: &str,
+    args: &Value,
+    events: Option<&RunEventBus>,
+) -> Option<Result<String, String>> {
+    if !matches!(name, "swarm" | "post_message" | "read_board" | "swarm_wait") {
+        return None;
+    }
+    Some(execute_swarm_tool_inner(cfg, ctx, name, args, events))
+}
+
+fn execute_swarm_tool_inner(
+    cfg: &Config,
+    ctx: &ToolCtx,
+    name: &str,
+    args: &Value,
+    events: Option<&RunEventBus>,
+) -> Result<String, String> {
+    let (swarm_dir, swarm_id, ticket_id) = resolve_swarm_dir_for_tool(cfg, ctx, args)?;
+    let caller = args["_agent"]
+        .as_str()
+        .or_else(|| args["agent"].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("coordinator");
+    let handle = open_or_create_swarm(
+        &swarm_dir,
+        &swarm_id,
+        args["title"].as_str().unwrap_or(""),
+        &ctx.person_id,
+        ticket_id.as_deref(),
+        cfg,
+        &ctx.root_data_dir,
+        events.cloned(),
+        Some(ctx.clone()),
+    )?;
+
+    match name {
+        "swarm" => {
+            let action = args["action"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("swarm tool requires args.action")?;
+            match action {
+                "title" => {
+                    if caller != "coordinator" {
+                        return Err("only the coordinator may rename the swarm title".to_string());
+                    }
+                    let title = args["title"]
+                        .as_str()
+                        .ok_or("swarm{action:\"title\"} requires args.title")?;
+                    let meta = handle.set_title(title)?;
+                    Ok(json!({ "ok": true, "swarm": meta.to_json() }).to_string())
+                }
+                "status" => Ok(handle.status_json().to_string()),
+                "models" => Ok(known_models_json(cfg, &ctx.root_data_dir).to_string()),
+                "add" => {
+                    let w_name = args["name"]
+                        .as_str()
+                        .ok_or("swarm{action:\"add\"} requires args.name")?;
+                    let brief = args["brief"]
+                        .as_str()
+                        .ok_or("swarm{action:\"add\"} requires args.brief")?;
+                    let channels_vec: Option<Vec<String>> =
+                        args["channels"].as_array().map(|arr| {
+                            arr.iter()
+                                .filter_map(|x| x.as_str().map(str::to_string))
+                                .collect()
+                        });
+                    let tasks_vec: Option<Vec<String>> = args["tasks"].as_array().map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    });
+                    let n = args["n"].as_u64().map(|v| v as usize);
+                    let cap_scope = args.get("capability_scope").cloned();
+                    let out = handle.add_workers(
+                        caller,
+                        w_name,
+                        brief,
+                        args["fork"].as_str(),
+                        args["workspace"].as_str(),
+                        channels_vec.as_deref(),
+                        n,
+                        tasks_vec.as_deref(),
+                        args["model"].as_str(),
+                        cap_scope,
+                        args["remote_node_id"].as_str(),
+                        args["role"].as_str(),
+                    )?;
+                    Ok(out.to_string())
+                }
+                "model" => {
+                    let m = handle
+                        .switch_model(caller, args["name"].as_str(), args["model"].as_str())
+                        .map_err(|(code, msg)| format!("HTTP {code}: {msg}"))?;
+                    Ok(json!({ "ok": true, "member": m.to_json() }).to_string())
+                }
+                "kill" => {
+                    let target = args["name"]
+                        .as_str()
+                        .ok_or("swarm{action:\"kill\"} requires args.name")?;
+                    let out = handle
+                        .kill_worker(caller, target)
+                        .map_err(|(code, msg)| format!("HTTP {code}: {msg}"))?;
+                    Ok(out.to_string())
+                }
+                "channel" => {
+                    let op = args["op"]
+                        .as_str()
+                        .ok_or("swarm{action:\"channel\"} requires args.op")?;
+                    let out = handle
+                        .channel_op(
+                            caller,
+                            op,
+                            args["channel"].as_str(),
+                            args["topic"].as_str(),
+                            args["name"].as_str(),
+                        )
+                        .map_err(|(code, msg)| format!("HTTP {code}: {msg}"))?;
+                    Ok(out.to_string())
+                }
+                other => Err(format!("unknown swarm action '{other}'")),
+            }
+        }
+        "post_message" => {
+            let text = args["text"]
+                .as_str()
+                .ok_or("post_message requires args.text")?;
+            let channel = args["channel"].as_str();
+            let kind = args["kind"].as_str().unwrap_or("post");
+            let msg = handle.post_message(caller, channel, kind, text)?;
+            Ok(json!({ "ok": true, "message": msg.to_json() }).to_string())
+        }
+        "read_board" => {
+            if args["status"].as_bool() == Some(true) {
+                return Ok(handle.status_json().to_string());
+            }
+            let since = args["since"].as_u64();
+            let limit = args["limit"].as_u64().unwrap_or(20) as usize;
+            let seqs_vec: Option<Vec<u64>> = args["seqs"].as_array().map(|arr| {
+                arr.iter().filter_map(|x| x.as_u64()).collect()
+            });
+            let out = handle.read_board(
+                caller,
+                since,
+                limit,
+                seqs_vec.as_deref(),
+                args["channel"].as_str(),
+            )?;
+            Ok(out.to_string())
+        }
+        "swarm_wait" => {
+            let since = args["since"].as_u64().unwrap_or(0);
+            let mentions_only = args["mentions_only"].as_bool().unwrap_or(true);
+            let timeout = args["timeout_ms"]
+                .as_u64()
+                .map(Duration::from_millis);
+            let outcome = handle.swarm_wait(caller, since, mentions_only, timeout)?;
+            let msgs: Vec<Value> = outcome.messages.iter().map(BoardMessage::to_json).collect();
+            Ok(json!({
+                "ok": true,
+                "timed_out": outcome.timed_out,
+                "head": outcome.head,
+                "messages": msgs,
+            })
+            .to_string())
+        }
+        _ => unreachable!(),
+    }
+}

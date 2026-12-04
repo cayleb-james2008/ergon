@@ -1496,6 +1496,150 @@ pub fn evaluate_and_maybe_promote(
     author: &str,
     note: &str,
 ) -> Result<EvaluationOutcome, String> {
+    evaluate_and_maybe_promote_inner(
+        root_data_dir,
+        sandbox_root_cfg,
+        library,
+        artifact_id,
+        kind,
+        candidate_content,
+        candidate_params,
+        author,
+        note,
+        false,
+    )
+}
+
+struct CandidateEvalResult {
+    candidate_compiled: bool,
+    compile_error: Option<String>,
+    should_promote: bool,
+    champion_score: f64,
+    candidate_score: f64,
+    regressions: usize,
+    cases_run: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_candidate_cases(
+    root_data_dir: &Path,
+    sandbox_root_cfg: &Config,
+    kind: &str,
+    champion_content: &str,
+    champion_params: &[String],
+    candidate_content: &str,
+    candidate_params: &[String],
+    cases: &[ReplayCase],
+    allow_tie_when_changed: bool,
+) -> Result<CandidateEvalResult, String> {
+    let compile_res: Result<(), String> = if matches!(kind, "tool" | "skill") {
+        if candidate_content.trim().is_empty() {
+            Err("candidate script cannot be empty".to_string())
+        } else if candidate_params.len() > 5 {
+            Err("scripts take at most 5 parameters".to_string())
+        } else {
+            let compile_sandbox = SandboxDir::new(root_data_dir)?;
+            check_script(&compile_sandbox.cfg, candidate_content).map_err(|e| sanitize_no_jargon(&e))
+        }
+    } else if candidate_content.trim().is_empty() {
+        Err(format!("{kind} candidate content cannot be empty"))
+    } else {
+        Ok(())
+    };
+
+    if let Err(err_msg) = compile_res {
+        return Ok(CandidateEvalResult {
+            candidate_compiled: false,
+            compile_error: Some(err_msg),
+            should_promote: false,
+            champion_score: 0.0,
+            candidate_score: 0.0,
+            regressions: 0,
+            cases_run: 0,
+        });
+    }
+
+    if cases.is_empty() {
+        return Ok(CandidateEvalResult {
+            candidate_compiled: true,
+            compile_error: None,
+            should_promote: false,
+            champion_score: 0.0,
+            candidate_score: 0.0,
+            regressions: 0,
+            cases_run: 0,
+        });
+    }
+
+    let mut champ_case_scores = Vec::with_capacity(cases.len());
+    let mut cand_case_scores = Vec::with_capacity(cases.len());
+    let mut regressions: usize = 0;
+
+    for case in cases {
+        let (champ_checks, cand_checks) = match kind {
+            "tool" | "skill" => (
+                run_script_case(root_data_dir, champion_content, champion_params, case),
+                run_script_case(root_data_dir, candidate_content, candidate_params, case),
+            ),
+            "subagent" => (
+                run_subagent_case(root_data_dir, sandbox_root_cfg, champion_content, case),
+                run_subagent_case(root_data_dir, sandbox_root_cfg, candidate_content, case),
+            ),
+            "improver" => (
+                run_improver_case(root_data_dir, sandbox_root_cfg, champion_content, case),
+                run_improver_case(root_data_dir, sandbox_root_cfg, candidate_content, case),
+            ),
+            _ => unreachable!(),
+        };
+
+        let check_len = champ_checks.len().max(cand_checks.len()).max(1);
+        for i in 0..check_len {
+            let c_ok = champ_checks.get(i).copied().unwrap_or(false);
+            let k_ok = cand_checks.get(i).copied().unwrap_or(false);
+            if c_ok && !k_ok {
+                regressions += 1;
+            }
+        }
+        let c_pass = champ_checks.iter().filter(|&&b| b).count() as f64;
+        let k_pass = cand_checks.iter().filter(|&&b| b).count() as f64;
+        champ_case_scores.push(c_pass / (champ_checks.len().max(1) as f64));
+        cand_case_scores.push(k_pass / (cand_checks.len().max(1) as f64));
+    }
+
+    let cases_run = cases.len();
+    let champion_score = champ_case_scores.iter().sum::<f64>() / (cases_run as f64);
+    let candidate_score = cand_case_scores.iter().sum::<f64>() / (cases_run as f64);
+    let content_changed = candidate_content.trim() != champion_content.trim();
+    let should_promote = cases_run > 0
+        && regressions == 0
+        && candidate_score > 0.0
+        && (candidate_score > champion_score + 0.01
+            || (allow_tie_when_changed && content_changed && candidate_score >= champion_score));
+
+    Ok(CandidateEvalResult {
+        candidate_compiled: true,
+        compile_error: None,
+        should_promote,
+        champion_score,
+        candidate_score,
+        regressions,
+        cases_run,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_and_maybe_promote_inner(
+    root_data_dir: &Path,
+    sandbox_root_cfg: &Config,
+    library: Option<&mut Library>,
+    artifact_id: &str,
+    kind: &str,
+    candidate_content: &str,
+    candidate_params: Vec<String>,
+    author: &str,
+    note: &str,
+    allow_tie_when_changed: bool,
+) -> Result<EvaluationOutcome, String> {
     let artifact_id = artifact_id.trim();
     if artifact_id.is_empty() {
         return Err("artifact_id cannot be empty".to_string());
@@ -1576,23 +1720,20 @@ pub fn evaluate_and_maybe_promote(
         ))
     })?;
 
-    // 2. Compile / validity check outside the lock.
-    let compile_res: Result<(), String> = if matches!(kind, "tool" | "skill") {
-        if candidate_content.trim().is_empty() {
-            Err("candidate script cannot be empty".to_string())
-        } else if candidate_params.len() > 5 {
-            Err("scripts take at most 5 parameters".to_string())
-        } else {
-            let compile_sandbox = SandboxDir::new(root_data_dir)?;
-            check_script(&compile_sandbox.cfg, candidate_content).map_err(|e| sanitize_no_jargon(&e))
-        }
-    } else if candidate_content.trim().is_empty() {
-        Err(format!("{kind} candidate content cannot be empty"))
-    } else {
-        Ok(())
-    };
+    // 2-3. Compile & evaluate champion vs candidate outside the lock.
+    let eval = evaluate_candidate_cases(
+        root_data_dir,
+        sandbox_root_cfg,
+        kind,
+        &champion_content,
+        &champion_params,
+        candidate_content,
+        &candidate_params,
+        &cases,
+        allow_tie_when_changed,
+    )?;
 
-    if let Err(err_msg) = compile_res {
+    if let Some(err_msg) = eval.compile_error {
         let rejected_ver = with_evolution_lock(|| {
             let mut versions = load_versions_unlocked(root_data_dir);
             let pos = versions
@@ -1649,7 +1790,7 @@ pub fn evaluate_and_maybe_promote(
         });
     }
 
-    if cases.is_empty() {
+    if eval.cases_run == 0 {
         let rejected_ver = with_evolution_lock(|| {
             let mut versions = load_versions_unlocked(root_data_dir);
             let pos = versions
@@ -1705,47 +1846,11 @@ pub fn evaluate_and_maybe_promote(
         });
     }
 
-    // 3. Evaluate champion vs candidate on all replay cases outside the lock.
-    let mut champ_case_scores = Vec::with_capacity(cases.len());
-    let mut cand_case_scores = Vec::with_capacity(cases.len());
-    let mut regressions: usize = 0;
-
-    for case in &cases {
-        let (champ_checks, cand_checks) = match kind {
-            "tool" | "skill" => (
-                run_script_case(root_data_dir, &champion_content, &champion_params, case),
-                run_script_case(root_data_dir, candidate_content, &candidate_params, case),
-            ),
-            "subagent" => (
-                run_subagent_case(root_data_dir, sandbox_root_cfg, &champion_content, case),
-                run_subagent_case(root_data_dir, sandbox_root_cfg, candidate_content, case),
-            ),
-            "improver" => (
-                run_improver_case(root_data_dir, sandbox_root_cfg, &champion_content, case),
-                run_improver_case(root_data_dir, sandbox_root_cfg, candidate_content, case),
-            ),
-            _ => unreachable!(),
-        };
-
-        let check_len = champ_checks.len().max(cand_checks.len()).max(1);
-        for i in 0..check_len {
-            let c_ok = champ_checks.get(i).copied().unwrap_or(false);
-            let k_ok = cand_checks.get(i).copied().unwrap_or(false);
-            if c_ok && !k_ok {
-                regressions += 1;
-            }
-        }
-        let c_pass = champ_checks.iter().filter(|&&b| b).count() as f64;
-        let k_pass = cand_checks.iter().filter(|&&b| b).count() as f64;
-        champ_case_scores.push(c_pass / (champ_checks.len().max(1) as f64));
-        cand_case_scores.push(k_pass / (cand_checks.len().max(1) as f64));
-    }
-
-    let cases_run = cases.len();
-    let champion_score = champ_case_scores.iter().sum::<f64>() / (cases_run as f64);
-    let candidate_score = cand_case_scores.iter().sum::<f64>() / (cases_run as f64);
-    let should_promote =
-        cases_run > 0 && regressions == 0 && candidate_score > champion_score + 0.01;
+    let cases_run = eval.cases_run;
+    let champion_score = eval.champion_score;
+    let candidate_score = eval.candidate_score;
+    let regressions = eval.regressions;
+    let should_promote = eval.should_promote;
 
     // 4. Persist promotion or rejection under lock.
     let (to_version, detail) = with_evolution_lock(|| {
@@ -1872,6 +1977,384 @@ pub fn evaluate_and_maybe_promote(
         cases_run,
         detail,
     })
+}
+
+fn tool_test_value_to_replay_case(
+    artifact_id: &str,
+    artifact_kind: &str,
+    case_id: &str,
+    v: &Value,
+) -> Option<ReplayCase> {
+    if v.get("checks").and_then(|c| c.as_array()).is_some() {
+        let mut patched = v.clone();
+        if let Some(obj) = patched.as_object_mut() {
+            obj.entry("artifact_id".to_string())
+                .or_insert_with(|| json!(artifact_id));
+            obj.entry("artifact_kind".to_string())
+                .or_insert_with(|| json!(artifact_kind));
+            obj.entry("case_id".to_string())
+                .or_insert_with(|| json!(case_id));
+        }
+        return ReplayCase::from_json(&patched);
+    }
+    let tc = crate::tool_builder::ToolTestCase::from_json(v)?;
+    let mut checks = Vec::new();
+    if tc.expect_ok {
+        checks.push(ReplayCheck::ExpectOk);
+    }
+    if let Some(ref substr) = tc.expect_output_contains {
+        if !substr.is_empty() {
+            checks.push(ReplayCheck::OutputContains(substr.clone()));
+        }
+    }
+    for (path, needle) in &tc.expect_files {
+        checks.push(ReplayCheck::FileContains {
+            path: path.clone(),
+            needle: needle.clone(),
+        });
+    }
+    Some(ReplayCase {
+        case_id: case_id.to_string(),
+        artifact_id: artifact_id.to_string(),
+        artifact_kind: artifact_kind.to_string(),
+        setup_files: tc.setup_files,
+        args: tc.args,
+        prompt_or_input: tc.name,
+        checks,
+    })
+}
+
+pub fn inspect_library_item(
+    root_data_dir: &Path,
+    lib: &Library,
+    item_id: &str,
+) -> Result<Value, String> {
+    let clean_id = item_id.trim();
+    if clean_id.is_empty() {
+        return Err("inspect_library_item needs args.item_id".to_string());
+    }
+    let item = lib
+        .get(clean_id)
+        .ok_or_else(|| format!("library item '{clean_id}' not found"))?;
+    let history = artifact_history(root_data_dir, clean_id);
+    let (cases, outcomes) = with_evolution_lock(|| {
+        let all_cases = load_replay_cases_unlocked(root_data_dir);
+        let matching: Vec<Value> = all_cases
+            .into_iter()
+            .filter(|c| c.artifact_id == clean_id)
+            .map(|c| c.to_json())
+            .collect();
+        let all_outcomes = load_outcomes_unlocked(root_data_dir);
+        let recent_out: Vec<Value> = all_outcomes
+            .into_iter()
+            .rev()
+            .filter(|o| o.artifact_id == clean_id)
+            .take(10)
+            .map(|o| o.to_json())
+            .collect();
+        (matching, recent_out)
+    });
+    Ok(json!({
+        "ok": true,
+        "item": item.to_json(),
+        "replay_cases": cases,
+        "recent_outcomes": outcomes,
+        "active_version": history["active_version"],
+        "previous_stable_version": history["previous_stable_version"],
+        "versions": history["versions"],
+        "evolution_log": history["evolution_log"],
+    }))
+}
+
+pub fn improve_library_item(
+    root_data_dir: &Path,
+    sandbox_root_cfg: &Config,
+    lib: &mut Library,
+    author: &str,
+    args: &Value,
+) -> Result<Value, String> {
+    let item_id = args["item_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("improve_library_item needs args.item_id")?;
+    let existing = lib
+        .get(item_id)
+        .ok_or_else(|| format!("library item '{item_id}' not found"))?;
+    if existing.builtin {
+        return Err(format!(
+            "'{item_id}' is a built-in item and cannot be overwritten directly"
+        ));
+    }
+    if !matches!(existing.kind.as_str(), "tool" | "skill" | "subagent") {
+        return Err(format!(
+            "improve_library_item supports tool, skill, or subagent items (got '{}')",
+            existing.kind
+        ));
+    }
+
+    let note = args["note"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("In-loop shared item improvement");
+    let new_desc = args["description"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let (champion_content, candidate_content) = match existing.kind.as_str() {
+        "tool" | "skill" => (
+            existing.source.clone(),
+            args["source"]
+                .as_str()
+                .unwrap_or(&existing.source)
+                .to_string(),
+        ),
+        "subagent" => (
+            existing.instructions.clone(),
+            args["instructions"]
+                .as_str()
+                .or_else(|| args["source"].as_str())
+                .unwrap_or(&existing.instructions)
+                .to_string(),
+        ),
+        _ => unreachable!(),
+    };
+
+    // Guard against egress+read combinations even when invoked directly in-loop.
+    if (candidate_content.contains("host_workspace_read")
+        || candidate_content.contains("host_memory_read")
+        || candidate_content.contains("host_workspace_list"))
+        && candidate_content.contains("host_fetch_url")
+    {
+        return Err(
+            "rejected: candidate reads workspace/memory data AND calls host_fetch_url; submit through admin review"
+                .to_string(),
+        );
+    }
+
+    // RBAC split: when multi-user auth is configured, non-privileged employees
+    // MUST still pass replay/sandbox verification BEFORE writing anything, and
+    // then save validated improvements into their personal harness overlay and
+    // queue a company promotion proposal instead of overwriting shared library.json.
+    let auth_has_users = crate::auth::AuthStore::load(root_data_dir).has_users();
+    let can_mutate_shared = !auth_has_users
+        || crate::auth::resolve_person_role(root_data_dir, author).can_manage_clients();
+
+    let new_test_values = args["tests"].as_array().cloned().unwrap_or_default();
+
+    if !can_mutate_shared {
+        let mut cases: Vec<ReplayCase> = with_evolution_lock(|| load_replay_cases_unlocked(root_data_dir))
+            .into_iter()
+            .filter(|c| {
+                c.artifact_id == item_id
+                    && (c.artifact_kind.is_empty() || c.artifact_kind == existing.kind)
+            })
+            .collect();
+        for (idx, tv) in existing.tests.iter().enumerate() {
+            let cid = format!("libtest-{item_id}-{idx}");
+            if !cases.iter().any(|c| c.case_id == cid) {
+                if let Some(rc) = tool_test_value_to_replay_case(item_id, &existing.kind, &cid, tv)
+                {
+                    cases.push(rc);
+                }
+            }
+        }
+        for (idx, tv) in new_test_values.iter().enumerate() {
+            let cid = format!("impr-{item_id}-{}-{}", now_millis(), idx);
+            if let Some(rc) = tool_test_value_to_replay_case(item_id, &existing.kind, &cid, tv) {
+                cases.push(rc);
+            }
+        }
+
+        let eval = evaluate_candidate_cases(
+            root_data_dir,
+            sandbox_root_cfg,
+            &existing.kind,
+            &champion_content,
+            &existing.params,
+            &candidate_content,
+            &existing.params,
+            &cases,
+            false,
+        )?;
+
+        if !eval.should_promote {
+            let detail = if let Some(err_msg) = eval.compile_error {
+                format!("rejected: {err_msg}")
+            } else if eval.cases_run == 0 {
+                "rejected: no replay cases ran".to_string()
+            } else {
+                format!(
+                    "rejected vs champion v{} (champion={:.3}, candidate={:.3}, regressions={}, cases={})",
+                    existing.version,
+                    eval.champion_score,
+                    eval.candidate_score,
+                    eval.regressions,
+                    eval.cases_run
+                )
+            };
+            return Ok(json!({
+                "ok": true,
+                "item_id": item_id,
+                "kind": existing.kind,
+                "scope": "personal_overlay",
+                "promoted": false,
+                "promotion_queued": false,
+                "candidate_compiled": eval.candidate_compiled,
+                "champion_score": eval.champion_score,
+                "candidate_score": eval.candidate_score,
+                "regressions": eval.regressions,
+                "cases_run": eval.cases_run,
+                "detail": sanitize_no_jargon(&detail),
+            }));
+        }
+
+        let person_data_dir = if author == "default" {
+            root_data_dir.to_path_buf()
+        } else {
+            root_data_dir.join("people").join(author)
+        };
+        let mut combined_tests = existing.tests.clone();
+        for tv in &new_test_values {
+            if !combined_tests.contains(tv) {
+                combined_tests.push(tv.clone());
+            }
+        }
+        let next_overlay_ver = existing.version.saturating_add(1);
+        let saved_overlay = crate::harness_steward::upsert_overlay_skill(
+            &person_data_dir,
+            item_id,
+            &existing.name,
+            &existing.kind,
+            new_desc.unwrap_or(&existing.description),
+            next_overlay_ver,
+            existing.params.clone(),
+            &candidate_content,
+            combined_tests,
+            "company-internal",
+            "self_evolved",
+        )?;
+
+        let promo_id = match crate::harness_steward::queue_library_promotion(
+            root_data_dir,
+            author,
+            &saved_overlay,
+            note,
+        )? {
+            Some(p) => p["id"].as_str().unwrap_or("").to_string(),
+            None => {
+                let sha = saved_overlay.source_sha256();
+                crate::harness_steward::load_promotions(root_data_dir)
+                    .into_iter()
+                    .find(|p| {
+                        p["item_id"].as_str() == Some(item_id)
+                            && p["source_sha256"].as_str() == Some(sha.as_str())
+                    })
+                    .and_then(|p| p["id"].as_str().map(str::to_string))
+                    .unwrap_or_default()
+            }
+        };
+
+        return Ok(json!({
+            "ok": true,
+            "item_id": item_id,
+            "kind": existing.kind,
+            "scope": "personal_overlay",
+            "promoted": false,
+            "sandbox_passed": true,
+            "promotion_queued": true,
+            "promotion_id": promo_id,
+            "candidate_compiled": eval.candidate_compiled,
+            "champion_score": eval.champion_score,
+            "candidate_score": eval.candidate_score,
+            "regressions": eval.regressions,
+            "cases_run": eval.cases_run,
+            "detail": format!(
+                "Verified in sandbox ({}/{} cases, champion={:.3}, candidate={:.3}); saved to personal overlay for '{item_id}' and queued company promotion '{promo_id}' for admin review.",
+                eval.cases_run, eval.cases_run, eval.champion_score, eval.candidate_score
+            ),
+        }));
+    }
+
+    // Ensure existing item's embedded tests are seeded as replay cases if absent.
+    let mut added_case_ids: Vec<String> = Vec::new();
+    with_evolution_lock(|| {
+        let mut all_cases = load_replay_cases_unlocked(root_data_dir);
+        let mut changed = false;
+        for (idx, tv) in existing.tests.iter().enumerate() {
+            let cid = format!("libtest-{item_id}-{idx}");
+            if !all_cases.iter().any(|c| c.case_id == cid) {
+                if let Some(rc) = tool_test_value_to_replay_case(item_id, &existing.kind, &cid, tv) {
+                    all_cases.push(rc);
+                    changed = true;
+                }
+            }
+        }
+        for (idx, tv) in new_test_values.iter().enumerate() {
+            let cid = format!("impr-{item_id}-{}-{}", now_millis(), idx);
+            if let Some(rc) = tool_test_value_to_replay_case(item_id, &existing.kind, &cid, tv) {
+                added_case_ids.push(rc.case_id.clone());
+                all_cases.push(rc);
+                changed = true;
+            }
+        }
+        if changed {
+            save_replay_cases_unlocked(root_data_dir, &all_cases)?;
+        }
+        Ok::<_, String>(())
+    })?;
+
+    let outcome = evaluate_and_maybe_promote_inner(
+        root_data_dir,
+        sandbox_root_cfg,
+        Some(lib),
+        item_id,
+        &existing.kind,
+        &candidate_content,
+        existing.params.clone(),
+        author,
+        note,
+        false,
+    )?;
+
+    if !outcome.promoted && !added_case_ids.is_empty() {
+        // Clean up candidate-supplied test cases if the candidate failed/regressed.
+        let _ = with_evolution_lock(|| {
+            let mut all_cases = load_replay_cases_unlocked(root_data_dir);
+            all_cases.retain(|c| !added_case_ids.contains(&c.case_id));
+            save_replay_cases_unlocked(root_data_dir, &all_cases)
+        });
+    } else if outcome.promoted && (new_desc.is_some() || !new_test_values.is_empty()) {
+        let _ = lib.update_item_meta(
+            item_id,
+            new_desc,
+            if new_test_values.is_empty() {
+                None
+            } else {
+                Some(new_test_values)
+            },
+        );
+        lib.save(root_data_dir);
+    }
+
+    let updated_item = lib.get(item_id).map(|i| i.to_json()).unwrap_or(Value::Null);
+    Ok(json!({
+        "ok": true,
+        "item_id": outcome.artifact_id,
+        "kind": outcome.kind,
+        "promoted": outcome.promoted,
+        "from_version": outcome.from_version,
+        "to_version": outcome.to_version,
+        "candidate_compiled": outcome.candidate_compiled,
+        "champion_score": outcome.champion_score,
+        "candidate_score": outcome.candidate_score,
+        "regressions": outcome.regressions,
+        "cases_run": outcome.cases_run,
+        "detail": sanitize_no_jargon(&outcome.detail),
+        "item": updated_item,
+    }))
 }
 
 pub fn propose_improvement_with_model(

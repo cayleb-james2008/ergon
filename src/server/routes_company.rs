@@ -168,6 +168,19 @@ pub(super) fn try_route_company_work(
                         )
                         .unwrap_or(decision);
                         (updated, final_outcome)
+                    } else if decision["kind"].as_str() == Some("cli_adapter") {
+                        let final_outcome = crate::cli_anything::settle_cli_adapter_decision(
+                            &runtime.cfg,
+                            &decision,
+                            action == "approve",
+                        );
+                        let updated = records::set_decision_outcome(
+                            &runtime.cfg.data_dir,
+                            &id,
+                            &final_outcome,
+                        )
+                        .unwrap_or(decision);
+                        (updated, final_outcome)
                     } else {
                         (decision, outcome)
                     };
@@ -1300,6 +1313,303 @@ pub(super) fn try_route_company_work(
                     respond_json(stream, 200, &json!({ "quality_bar": bar.to_json() }))
                 }
                 Err(e) if e.starts_with("quality bar not found") => respond_err(stream, 404, &e),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        // Native Harness² Experience Memory (/api/company/lessons)
+        ("GET", "/api/company/lessons") => {
+            let query = query_param(&req.query, "query").unwrap_or_default();
+            let domain = query_param(&req.query, "domain");
+            let top = query_param(&req.query, "top")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(20);
+            let lessons: Vec<Value> = harness_memory::recall_lessons(
+                &root_cfg.data_dir,
+                &query,
+                domain.as_deref(),
+                top,
+            )
+            .into_iter()
+            .map(|l| l.to_json())
+            .collect();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "count": lessons.len(),
+                    "lessons": lessons,
+                }),
+            )
+        }
+        ("POST", "/api/company/lessons") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            match harness_memory::record_lesson(&root_cfg.data_dir, &person.id, &parsed) {
+                Ok(lesson) => respond_json(
+                    stream,
+                    201,
+                    &json!({
+                        "ok": true,
+                        "lesson": lesson.to_json(),
+                    }),
+                ),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        // Native Hindsight Memory Bank (/api/memory/hindsight*)
+        ("GET", "/api/memory/hindsight") => {
+            let query = query_param(&req.query, "query").unwrap_or_default();
+            let kind = query_param(&req.query, "kind");
+            let top = query_param(&req.query, "top")
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .unwrap_or(20);
+            let items: Vec<Value> = hindsight_memory::memory_recall(
+                &runtime.cfg.data_dir,
+                &query,
+                kind.as_deref(),
+                top,
+            )
+            .into_iter()
+            .map(|i| i.to_json())
+            .collect();
+            let counts = hindsight_memory::memory_counts(&runtime.cfg.data_dir);
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "items": items,
+                    "counts": counts,
+                }),
+            )
+        }
+        ("POST", "/api/memory/hindsight/retain") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            match hindsight_memory::memory_retain(&runtime.cfg.data_dir, &parsed) {
+                Ok(item) => respond_json(
+                    stream,
+                    201,
+                    &json!({ "ok": true, "item": item.to_json() }),
+                ),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("POST", "/api/memory/hindsight/reflect") => {
+            let parsed: Value = if req.body.iter().all(u8::is_ascii_whitespace) {
+                json!({})
+            } else {
+                match serde_json::from_slice(&req.body) {
+                    Ok(v) => v,
+                    Err(_) => {
+                        return Some(respond_err(stream, 400, "request body is not valid JSON"))
+                    }
+                }
+            };
+            let topic = parsed["topic"].as_str();
+            let query = parsed["query"].as_str();
+            match hindsight_memory::memory_reflect(&runtime.cfg.data_dir, topic, query) {
+                Ok(val) => respond_json(stream, 200, &val),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        // Max-2-Per-Area Default Method Pack (/api/library/methods)
+        ("GET", "/api/library/methods") => {
+            respond_json(stream, 200, &library::default_method_pack_json())
+        }
+        // Sensei Day-1 Guide & Company Dojo (/api/sensei/*)
+        ("GET", "/api/sensei/recommendations") => {
+            let limit = query_param(&req.query, "limit")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(6);
+            let recommendations = crate::sensei::recommend_for_person_dir(
+                &root_cfg.data_dir,
+                &runtime.cfg.data_dir,
+                person,
+                limit,
+            )
+            .into_iter()
+            .map(|r| r.to_json())
+            .collect::<Vec<_>>();
+            let breakthroughs = crate::sensei::load_breakthroughs(&root_cfg.data_dir)
+                .into_iter()
+                .map(|b| b.to_json())
+                .collect::<Vec<_>>();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "recommendations": recommendations,
+                    "breakthroughs": breakthroughs,
+                }),
+            )
+        }
+        ("POST", "/api/sensei/breakthroughs") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let title = parsed["title"].as_str().unwrap_or("");
+            let summary = parsed["summary"].as_str().unwrap_or("");
+            let prompt_template = parsed["prompt_template"]
+                .as_str()
+                .or_else(|| parsed["prompt"].as_str())
+                .unwrap_or("");
+            let roles: Vec<String> = parsed["target_roles"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_else(|| vec!["all".to_string()]);
+            let tools: Vec<String> = parsed["required_tools"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            match crate::sensei::share_breakthrough(
+                &root_cfg.data_dir,
+                title,
+                summary,
+                prompt_template,
+                parsed["category"].as_str(),
+                roles,
+                tools,
+                &person.id,
+                &person.name,
+                parsed["source_experiment_id"].as_str(),
+            ) {
+                Ok(item) => {
+                    respond_json(stream, 201, &json!({ "ok": true, "breakthrough": item.to_json() }))
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", "/api/sensei/adopt") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let id = parsed["breakthrough_id"]
+                .as_str()
+                .or_else(|| parsed["id"].as_str())
+                .unwrap_or("");
+            match crate::sensei::record_adoption(&root_cfg.data_dir, id, &person.id) {
+                Ok(item) => {
+                    respond_json(stream, 200, &json!({ "ok": true, "breakthrough": item.to_json() }))
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        // Living 24h Context Synthesis (/api/context/*)
+        ("GET", "/api/context/digest") => {
+            let summary = crate::context_synthesis::digest_summary_json(&runtime.cfg.data_dir);
+            respond_json(stream, 200, &json!({ "ok": true, "digest": summary }))
+        }
+        ("POST", "/api/context/synthesize") => {
+            match crate::context_synthesis::synthesize_person_context(
+                &root_cfg.data_dir,
+                &runtime.cfg.data_dir,
+                person,
+            ) {
+                Ok(d) => respond_json(stream, 200, &json!({ "ok": true, "digest": d.to_json() })),
+                Err(e) => respond_err(stream, 500, &e),
+            }
+        }
+        // Employee Growth Visibility & Experiment Submissions (/api/growth/*)
+        ("GET", "/api/growth/overview") => {
+            let bottlenecks = crate::growth_engine::load_bottlenecks(&root_cfg.data_dir)
+                .into_iter()
+                .map(|b| b.to_json())
+                .collect::<Vec<_>>();
+            let experiments = crate::growth_engine::load_experiments(&root_cfg.data_dir)
+                .into_iter()
+                .map(|e| e.to_json())
+                .collect::<Vec<_>>();
+            let breakthroughs = crate::sensei::load_breakthroughs(&root_cfg.data_dir)
+                .into_iter()
+                .map(|b| b.to_json())
+                .collect::<Vec<_>>();
+            respond_json(
+                stream,
+                200,
+                &json!({
+                    "ok": true,
+                    "bottlenecks": bottlenecks,
+                    "experiments": experiments,
+                    "breakthroughs": breakthroughs,
+                }),
+            )
+        }
+        ("POST", "/api/growth/experiments") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let variants: Vec<String> = parsed["variants"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            match crate::growth_engine::create_experiment(
+                &root_cfg.data_dir,
+                parsed["bottleneck_id"].as_str().unwrap_or(""),
+                parsed["title"].as_str().unwrap_or(""),
+                parsed["hypothesis"].as_str().unwrap_or(""),
+                parsed["channel"].as_str().unwrap_or("workflow"),
+                variants,
+                parsed["metric_name"].as_str(),
+                parsed["metric_before"].as_f64(),
+                parsed["swarm_id"].as_str(),
+                &person.id,
+            ) {
+                Ok(exp) => {
+                    respond_json(stream, 201, &json!({ "ok": true, "experiment": exp.to_json() }))
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        // 1-Click Task-to-Schedule Conversion (/api/routines/quick-schedule)
+        ("POST", "/api/routines/quick-schedule") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "JSON object body is required")),
+            };
+            let prompt = parsed["prompt"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("");
+            if prompt.is_empty() {
+                return Some(respond_err(stream, 400, "prompt is required"));
+            }
+            let cadence_raw = parsed["cadence"]
+                .as_str()
+                .unwrap_or("daily")
+                .trim()
+                .to_ascii_lowercase();
+            let schedule = match cadence_raw.as_str() {
+                "weekdays" => "weekdays 08:30",
+                "weekly" => "weekly mon 08:30",
+                _ => "daily 08:30",
+            };
+            let name = parsed["name"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| crate::tools::truncate(prompt, 48));
+            match routines::create_routine_with_options(
+                &runtime.cfg.data_dir,
+                &name,
+                prompt,
+                schedule,
+                None,
+                None,
+                true,
+            ) {
+                Ok(routine) => respond_json(stream, 201, &json!({ "ok": true, "routine": routine })),
                 Err(e) => respond_err(stream, 400, &e),
             }
         }

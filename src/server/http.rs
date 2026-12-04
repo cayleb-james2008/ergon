@@ -176,13 +176,19 @@ pub(crate) struct Request {
     /// Content negotiation & conditional GET headers.
     pub(crate) accept_encoding: Option<String>,
     pub(crate) if_none_match: Option<String>,
-    /// SSE resume header (`Last-Event-ID`).
+    pub(crate) if_match: Option<String>,
     pub(crate) last_event_id: Option<String>,
-    /// Webhook authentication headers for `POST /api/hooks/:hook_id`.
+    /// Webhook & tunnel authentication headers.
     pub(crate) hook_signature: Option<String>,
     pub(crate) hook_token: Option<String>,
     pub(crate) hook_timestamp: Option<String>,
     pub(crate) hook_delivery: Option<String>,
+    #[cfg_attr(not(feature = "management"), allow(dead_code))]
+    pub(crate) sec_websocket_key: Option<String>,
+    #[cfg_attr(not(feature = "management"), allow(dead_code))]
+    pub(crate) node_id: Option<String>,
+    #[cfg_attr(not(feature = "management"), allow(dead_code))]
+    pub(crate) e2ee_pub: Option<String>,
     pub(crate) keep_alive: bool,
 }
 
@@ -392,11 +398,15 @@ pub(super) fn read_request_from<S: SockStream>(
     let mut forwarded_host: Option<String> = None;
     let mut accept_encoding: Option<String> = None;
     let mut if_none_match: Option<String> = None;
+    let mut if_match: Option<String> = None;
     let mut last_event_id: Option<String> = None;
     let mut hook_signature: Option<String> = None;
     let mut hook_token: Option<String> = None;
     let mut hook_timestamp: Option<String> = None;
     let mut hook_delivery: Option<String> = None;
+    let mut sec_websocket_key: Option<String> = None;
+    let mut node_id: Option<String> = None;
+    let mut e2ee_pub: Option<String> = None;
     let mut head_bytes = n_req;
     loop {
         arm(reader.get_ref())?;
@@ -449,6 +459,14 @@ pub(super) fn read_request_from<S: SockStream>(
             accept_encoding = Some(val.to_string());
         } else if name.eq_ignore_ascii_case("if-none-match") {
             if_none_match = Some(val.to_string());
+        } else if name.eq_ignore_ascii_case("if-match") && !val.is_empty() {
+            if_match = Some(val.to_string());
+        } else if name.eq_ignore_ascii_case("sec-websocket-key") && !val.is_empty() {
+            sec_websocket_key = Some(val.to_string());
+        } else if name.eq_ignore_ascii_case("x-ergon-node-id") && !val.is_empty() {
+            node_id = Some(val.to_string());
+        } else if name.eq_ignore_ascii_case("x-ergon-e2ee-pub") && !val.is_empty() {
+            e2ee_pub = Some(val.to_string());
         } else if name.eq_ignore_ascii_case("last-event-id") && !val.is_empty() {
             last_event_id = Some(val.to_string());
         } else if name.eq_ignore_ascii_case("authorization") {
@@ -503,7 +521,10 @@ pub(super) fn read_request_from<S: SockStream>(
             hook_token = Some(val.to_string());
         } else if name.eq_ignore_ascii_case("x-ergon-timestamp") && !val.is_empty() {
             hook_timestamp = Some(val.to_string());
-        } else if name.eq_ignore_ascii_case("x-ergon-delivery") && !val.is_empty() {
+        } else if (name.eq_ignore_ascii_case("x-ergon-delivery")
+            || (name.eq_ignore_ascii_case("x-ergon-nonce") && hook_delivery.is_none()))
+            && !val.is_empty()
+        {
             hook_delivery = Some(val.to_string());
         }
     }
@@ -530,8 +551,10 @@ pub(super) fn read_request_from<S: SockStream>(
         MAX_UPLOAD_BODY_BYTES
     } else if matches!(method.as_str(), "PUT" | "PATCH") && path == "/api/files/content" {
         4 * 1_048_576
-    } else if method == "POST" && path == "/api/verify/evidence" {
+    } else if method == "POST" && (path == "/api/verify/evidence" || path == "/api/voice/stt") {
         16 * 1024 * 1024
+    } else if method == "POST" && path == "/api/voice/turn-check" {
+        4 * 1024 * 1024
     } else if method == "POST" && path == "/api/playbooks/import" {
         routines::MAX_PLAYBOOK_PACK_BYTES
     } else {
@@ -599,11 +622,15 @@ pub(super) fn read_request_from<S: SockStream>(
         forwarded_host,
         accept_encoding,
         if_none_match,
+        if_match,
         last_event_id,
         hook_signature,
         hook_token,
         hook_timestamp,
         hook_delivery,
+        sec_websocket_key,
+        node_id,
+        e2ee_pub,
         keep_alive: if proto == "HTTP/1.0" {
             conn_keep_alive
         } else {
@@ -803,7 +830,10 @@ pub(crate) fn refusal(req: &Request, gated: bool, allowed: &[String]) -> Option<
     if !matches!(req.method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE") {
         return None;
     }
-    if !req.body.is_empty() && !req.content_type.starts_with("application/json") {
+    let is_voice_audio =
+        matches!(req.path.as_str(), "/api/voice/stt" | "/api/voice/turn-check")
+            && req.content_type.starts_with("audio/");
+    if !req.body.is_empty() && !is_voice_audio && !req.content_type.starts_with("application/json") {
         return Some((415, "POST requires Content-Type: application/json"));
     }
     if req.sec_fetch_site.as_deref() == Some("cross-site") {
@@ -1368,11 +1398,9 @@ pub(super) fn respond_safety_stop(
     respond_json(stream, 200, &v)
 }
 
-/// The CSP for the embedded desk page, computed once from its own inline
-/// scripts (see `tripwire::csp_for_html`).
-pub(super) fn page_csp(page: &'static str) -> String {
-    static INDEX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    INDEX.get_or_init(|| tripwire::csp_for_html(page)).clone()
+pub(super) fn page_csp_for_state(state: &AppState, page: &'static str) -> String {
+    let origins = state.library.lock().unwrap().allowed_app_origins();
+    tripwire::csp_for_html_with_origins(page, &origins)
 }
 
 pub(super) fn accepts_gzip(header: Option<&str>) -> bool {
@@ -1451,7 +1479,7 @@ pub(super) fn serve_page(
     let wants_gzip = accepts_gzip(req.accept_encoding.as_deref());
     let etag = if wants_gzip { &bundle.etag_gzip } else { &bundle.etag_raw };
     let mut headers: Vec<(&str, String)> = vec![
-        ("Content-Security-Policy", page_csp(page)),
+        ("Content-Security-Policy", page_csp_for_state(state, page)),
         (
             "Content-Security-Policy-Report-Only",
             "require-trusted-types-for 'script'".to_string(),
@@ -1570,6 +1598,26 @@ pub(super) fn mcp_inbound_bearer_valid(authorization: Option<&str>) -> bool {
     tripwire::ct_eq(&h1, &h2)
 }
 
+pub(super) fn management_ingest_hmac_valid(req: &Request) -> bool {
+    let Ok(secret) = std::env::var("ERGON_SUPPORT_HUB_SECRET") else {
+        return false;
+    };
+    let secret = secret.trim();
+    if secret.is_empty() {
+        return false;
+    }
+    let Some(sig) = req.hook_signature.as_deref() else {
+        return false;
+    };
+    crate::support_tickets::verify_hub_signature_with_timestamp(
+        secret,
+        sig,
+        req.hook_timestamp.as_deref(),
+        req.hook_delivery.as_deref(),
+        &req.body,
+    )
+}
+
 pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path: &str) -> Result<(), String> {
     if p.api_key_scopes.is_none() {
         return Ok(());
@@ -1596,9 +1644,20 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
         || path == "/api/mcp/servers"
         || path.starts_with("/api/mcp/servers/")
         || path == "/api/mcp/inbound/config"
+        || path == "/api/backups"
+        || path.starts_with("/api/backups/")
+        || path == "/api/desktop/sessions"
+        || path == "/api/library/apps"
+        || path.starts_with("/api/management/")
         || matches!(
             path,
-            "/api/update/check" | "/api/update/apply" | "/api/update/restart" | "/api/security" | "/api/security/policy"
+            "/api/update/check"
+                | "/api/update/apply"
+                | "/api/update/restart"
+                | "/api/security"
+                | "/api/security/policy"
+                | "/api/diagnostics/summary"
+                | "/api/diagnostics/bundle"
         )
     {
         return if p.has_scope("admin") {
@@ -1643,6 +1702,20 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
             Ok(())
         } else {
             Err("forbidden: API key lacks required scope 'company_db'".to_string())
+        };
+    }
+
+    if path == "/api/company/lessons" {
+        return if method == "GET" {
+            if p.has_scope("read") || p.has_scope("company_db") {
+                Ok(())
+            } else {
+                Err("forbidden: API key lacks required scope 'read' or 'company_db'".to_string())
+            }
+        } else if p.has_scope("write") || p.has_scope("company_db") {
+            Ok(())
+        } else {
+            Err("forbidden: API key lacks required scope 'write' or 'company_db'".to_string())
         };
     }
 

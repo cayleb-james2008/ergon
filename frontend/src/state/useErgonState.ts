@@ -1,0 +1,1096 @@
+// Unified v0.50 Ergon client state:
+// - Single SSE EventSource (/api/runs/stream) + /api/session/bootstrap
+// - Graceful fallback to /api/status + /api/threads/main + /api/files when talking to pre-v0.50 servers
+// - Persistent 1-agent thread, live streaming ThoughtSteps, 7 A2UI cards, Swarms, Files, Tickets, Nodes, Harness, Management
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import {
+  call,
+  cancelLiveRun,
+  createSupportTicket,
+  fetchAuthMe,
+  fetchManagementTickets,
+  fetchSupportTickets,
+  fileUploadBody,
+  MAX_UPLOAD_BYTES,
+  type AuthMePayload,
+  type Status,
+  type SupportTicket,
+  type WorkspaceFile,
+} from "@/lib/api";
+import {
+  approvePromotion,
+  delegateManagementSwarm,
+  delegateTicketSolver,
+  disconnectManagementNode,
+  fetchHarnessStatus,
+  fetchManagementAudit,
+  fetchManagementNodes,
+  fetchManagementSecurity,
+  fetchManagementSwarms,
+  fetchPromotions,
+  fetchSessionBootstrap,
+  fetchSwarmDelta,
+  fetchSwarmDetail,
+  fetchSwarms,
+  fetchTicketSolverSwarm,
+  killSwarm,
+  postChatMessage,
+  postSwarmMessage,
+  postUiCardAction,
+  reconcileHarness,
+  rejectPromotion,
+  rerollAgentIdentity,
+  runManagementNodeAction,
+  scrubUserText,
+  switchSwarmWorkerModel,
+  updateAgentIdentity,
+  DEFAULT_IDENTITY,
+  normalizeIdentity,
+  type AgentIdentity,
+  type AgentToolActivity,
+  type ChatMessageEntry,
+  type HarnessStatusPayload,
+  type ManagementAuditEntry,
+  type ManagementNode,
+  type ManagementSecurityPayload,
+  type ManagementSwarmSummary,
+  type PromotionItem,
+  type SwarmBoardMessage,
+  type SwarmCapture,
+  type SwarmDetailPayload,
+  type SwarmMember,
+  type SwarmPlan,
+  type SwarmSummary,
+  type ThoughtStep,
+  type UiCard,
+  type UiCardActionPayload,
+} from "@/lib/v050";
+import { announce } from "@/lib/announce";
+
+// Helper re-export removed; use switchSwarmWorkerModel directly.
+
+export type ThemeSetting = "system" | "light" | "dark";
+export type UiMode = "simple" | "advanced";
+export type AppFace = "chat" | "live" | "manage";
+
+function readStoredTheme(): ThemeSetting {
+  try {
+    const saved = localStorage.getItem("ergon-theme");
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {
+    // ignore storage failures
+  }
+  return "system";
+}
+
+function getSystemDark(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+}
+
+function applyThemeToDom(theme: ThemeSetting, osDark: boolean): void {
+  const resolved = theme === "system" ? (osDark ? "dark" : "light") : theme;
+  document.documentElement.dataset.theme = resolved;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (meta) {
+    meta.content = theme === "system" ? "light dark" : theme;
+  }
+}
+
+export function useThemeSetting(): [ThemeSetting, (next: ThemeSetting) => void] {
+  const [theme, setTheme] = useState<ThemeSetting>(readStoredTheme);
+  const [osDark, setOsDark] = useState<boolean>(getSystemDark);
+
+  useEffect(() => {
+    applyThemeToDom(theme, osDark);
+  }, [theme, osDark]);
+
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const onMq = (e: MediaQueryListEvent) => setOsDark(e.matches);
+    mq?.addEventListener?.("change", onMq);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === "ergon-theme") setTheme(readStoredTheme());
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      mq?.removeEventListener?.("change", onMq);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const update = useCallback((next: ThemeSetting) => {
+    setTheme(next);
+    try {
+      if (next === "system") localStorage.removeItem("ergon-theme");
+      else localStorage.setItem("ergon-theme", next);
+    } catch {
+      // ignore
+    }
+    applyThemeToDom(next, getSystemDark());
+  }, []);
+
+  return [theme, update];
+}
+
+function readStoredUiMode(): UiMode {
+  try {
+    const q = new URLSearchParams(window.location.search).get("mode");
+    if (q === "advanced") return "advanced";
+    if (q === "simple") return "simple";
+    const saved = localStorage.getItem("ergon-ui-mode");
+    if (saved === "advanced" || saved === "simple") return saved;
+  } catch {
+    // ignore
+  }
+  return "simple";
+}
+
+export function useUiModeSetting(): [UiMode, (m: UiMode) => void] {
+  const [mode, setMode] = useState<UiMode>(readStoredUiMode);
+
+  useEffect(() => {
+    document.documentElement.dataset.uiMode = mode;
+  }, [mode]);
+
+  const update = useCallback((next: UiMode) => {
+    setMode(next);
+    document.documentElement.dataset.uiMode = next;
+    try {
+      localStorage.setItem("ergon-ui-mode", next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  return [mode, update];
+}
+
+export function initialFaceFromLocation(serverMode?: "employee" | "manager"): AppFace {
+  try {
+    const p = window.location.pathname;
+    if (p.startsWith("/manage")) return "manage";
+    const q = new URLSearchParams(window.location.search).get("face");
+    if (q === "live") return "live";
+    if (q === "manage") return "manage";
+    if (q === "chat") return "chat";
+  } catch {
+    // ignore
+  }
+  if (serverMode === "manager") return "manage";
+  return "chat";
+}
+
+export function useErgonState() {
+  const [auth, setAuth] = useState<AuthMePayload | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [serverMode, setServerMode] = useState<"employee" | "manager">("employee");
+  const [managementCompiled, setManagementCompiled] = useState<boolean>(false);
+  const [identity, setIdentity] = useState<AgentIdentity>(DEFAULT_IDENTITY);
+  const [face, setFace] = useState<AppFace>(() => initialFaceFromLocation());
+  const [splitPane, setSplitPane] = useState(false);
+
+  // Main persistent thread state
+  const [threadId, setThreadId] = useState("main");
+  const [messages, setMessages] = useState<ChatMessageEntry[]>([]);
+  const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [runStartedMs, setRunStartedMs] = useState<number>(0);
+
+  // Live streaming thoughts & tool activity
+  const [thoughts, setThoughts] = useState<ThoughtStep[]>([]);
+  const [toolActivities, setToolActivities] = useState<AgentToolActivity[]>([]);
+
+  // Sidebar tasks (swarms) & files
+  const [tasks, setTasks] = useState<SwarmSummary[]>([]);
+  const [files, setFiles] = useState<WorkspaceFile[]>([]);
+  const [selectedSwarmId, setSelectedSwarmId] = useState<string | null>(null);
+  const [activeSwarm, setActiveSwarm] = useState<SwarmDetailPayload | null>(null);
+
+  // Support tickets, nodes, harness, management
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [nodes, setNodes] = useState<ManagementNode[]>([]);
+  const [harnessStatus, setHarnessStatus] = useState<HarnessStatusPayload | null>(null);
+  const [promotions, setPromotions] = useState<PromotionItem[]>([]);
+  const [auditEntries, setAuditEntries] = useState<ManagementAuditEntry[]>([]);
+  const [auditChainVerified, setAuditChainVerified] = useState<boolean>(true);
+  const [managementSwarms, setManagementSwarms] = useState<ManagementSwarmSummary[]>([]);
+  const [managementSecurity, setManagementSecurity] = useState<ManagementSecurityPayload | null>(null);
+  const [solverSwarm, setSolverSwarm] = useState<SwarmDetailPayload | null>(null);
+
+  const [streamStatus, setStreamStatus] = useState<"connected" | "reconnecting" | "offline">("offline");
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const lastBoardSeqRef = useRef<number>(0);
+
+  const upsertCardInMessages = useCallback((card: UiCard, messageId?: string) => {
+    setMessages((prev) => {
+      let updated = false;
+      const next = prev.map((m) => {
+        const cards = m.cards ?? [];
+        const idx = cards.findIndex((c) => c.id === card.id);
+        if (idx >= 0) {
+          updated = true;
+          const copy = [...cards];
+          copy[idx] = card;
+          return { ...m, cards: copy };
+        }
+        if (messageId && m.id === messageId) {
+          updated = true;
+          return { ...m, cards: [...cards, card] };
+        }
+        return m;
+      });
+      if (updated) return next;
+      // Attach to latest assistant message or create one
+      const last = next[next.length - 1];
+      if (last && last.role === "assistant") {
+        return [...next.slice(0, -1), { ...last, cards: [...(last.cards ?? []), card] }];
+      }
+      return [
+        ...next,
+        {
+          id: messageId || `msg-card-${card.id}`,
+          role: "assistant",
+          content: "",
+          ts_ms: Date.now(),
+          cards: [card],
+        },
+      ];
+    });
+  }, []);
+
+  const loadBootstrap = useCallback(async () => {
+    const authRes = await fetchAuthMe();
+    if (authRes.ok) {
+      setAuth(authRes.data);
+      if (authRes.data.auth_required && !authRes.data.authenticated) {
+        setAuthLoading(false);
+        return;
+      }
+    }
+    setAuthLoading(false);
+
+    const [stRes, bootRes] = await Promise.all([
+      call<Status>("/api/status"),
+      fetchSessionBootstrap(),
+    ]);
+    if (stRes.ok) {
+      setStatus(stRes.data);
+      if (typeof stRes.data.management_compiled === "boolean") {
+        setManagementCompiled(stRes.data.management_compiled);
+      }
+    }
+
+    if (bootRes.ok) {
+      const b = bootRes.data;
+      const compiled = b.management_compiled !== false;
+      setManagementCompiled(compiled);
+      setServerMode(compiled && b.mode === "manager" ? "manager" : "employee");
+      if (b.identity) {
+        setIdentity(normalizeIdentity(b.identity));
+      }
+      if (compiled && (window.location.pathname.startsWith("/manage") || b.mode === "manager")) {
+        setFace((cur) => (cur === "chat" && b.mode === "manager" ? "manage" : cur));
+      } else if (!compiled) {
+        setFace((cur) => (cur === "manage" ? "chat" : cur));
+      }
+      if (b.main_thread) {
+        setThreadId(b.main_thread.id || "main");
+        if (Array.isArray(b.main_thread.messages)) {
+          setMessages(
+            b.main_thread.messages.map((m: ChatMessageEntry, i: number) => ({
+              ...m,
+              id: m.id || `boot-msg-${i}`,
+              content: scrubUserText(m.content || ""),
+            }))
+          );
+        }
+      }
+      if (Array.isArray(b.tasks)) setTasks(b.tasks);
+      if (Array.isArray(b.files)) setFiles(b.files);
+      if (b.active_swarm) {
+        setActiveSwarm(b.active_swarm);
+        setSelectedSwarmId(b.active_swarm.swarm.id);
+        const lastSeq = b.active_swarm.board.at(-1)?.seq ?? 0;
+        lastBoardSeqRef.current = lastSeq;
+      }
+      if (Array.isArray(b.tickets)) setTickets(b.tickets);
+      if (Array.isArray(b.nodes)) setNodes(b.nodes);
+      return;
+    }
+
+    // Fallback when running against pre-v0.50 server endpoints
+    const [filesRes, swarmsRes, ticketsRes] = await Promise.all([
+      call<{ files?: WorkspaceFile[] }>("/api/files"),
+      fetchSwarms(),
+      fetchSupportTickets(),
+    ]);
+    if (filesRes.ok) setFiles(filesRes.data.files ?? []);
+    if (swarmsRes.ok) setTasks(swarmsRes.data.swarms ?? []);
+    if (ticketsRes.ok) setTickets(ticketsRes.data.tickets ?? []);
+
+    const threadRes = await call<{ messages?: Array<{ role: string; content: string }> }>(
+      "/api/threads/main"
+    );
+    if (threadRes.ok && Array.isArray(threadRes.data.messages)) {
+      setMessages(
+        threadRes.data.messages.map((m, i) => ({
+          id: `legacy-msg-${i}`,
+          role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant",
+          content: scrubUserText(m.content || ""),
+        }))
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadBootstrap();
+  }, [loadBootstrap]);
+
+  const loadSwarm = useCallback(async (swarmId: string) => {
+    setSelectedSwarmId(swarmId);
+    const res = await fetchSwarmDetail(swarmId);
+    if (res.ok) {
+      setActiveSwarm(res.data);
+      lastBoardSeqRef.current = res.data.board.at(-1)?.seq ?? 0;
+    }
+  }, []);
+
+  const loadHarness = useCallback(async () => {
+    const res = await fetchHarnessStatus();
+    if (res.ok) setHarnessStatus(res.data);
+  }, []);
+
+  const loadManagementData = useCallback(async () => {
+    const [nodesRes, ticketsRes, auditRes, promoRes, swarmsRes, secRes] = await Promise.all([
+      fetchManagementNodes(),
+      fetchManagementTickets(),
+      fetchManagementAudit(),
+      fetchPromotions(),
+      fetchManagementSwarms(),
+      fetchManagementSecurity(),
+    ]);
+    if (nodesRes.ok) setNodes(nodesRes.data.nodes);
+    if (ticketsRes.ok) setTickets(ticketsRes.data.tickets);
+    if (auditRes.ok) {
+      setAuditEntries(auditRes.data.entries);
+      if (typeof auditRes.data.audit_chain_verified === "boolean") {
+        setAuditChainVerified(auditRes.data.audit_chain_verified);
+      }
+    }
+    if (promoRes.ok) setPromotions(promoRes.data.promotions);
+    if (swarmsRes.ok) setManagementSwarms(swarmsRes.data.swarms);
+    if (secRes.ok) setManagementSecurity(secRes.data);
+  }, []);
+
+  // Unified SSE stream (/api/runs/stream), gated behind a clean JSON /api/health check
+  useEffect(() => {
+    if (auth?.auth_required && !auth.authenticated) return;
+    if (typeof EventSource === "undefined") return;
+
+    let cancelled = false;
+    let es: EventSource | null = null;
+
+    const onOpen = () => setStreamStatus("connected");
+    const onError = () => setStreamStatus("reconnecting");
+
+    const parseData = (ev: MessageEvent): Record<string, unknown> | null => {
+      try {
+        return JSON.parse(String(ev.data || "{}")) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    };
+
+    const handleRunStarted = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d) return;
+      setBusy(true);
+      setActiveRunId(String(d.run_id || ""));
+      setRunStartedMs(typeof d.ts_ms === "number" ? d.ts_ms : Date.now());
+    };
+
+    const handleThoughtDelta = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d) return;
+      const step: ThoughtStep = {
+        run_id: typeof d.run_id === "string" ? d.run_id : undefined,
+        thread_id: typeof d.thread_id === "string" ? d.thread_id : undefined,
+        swarm_id: typeof d.swarm_id === "string" ? d.swarm_id : undefined,
+        agent: String(d.agent || "ergon"),
+        id: String(d.id || `t-${Date.now()}`),
+        stage: scrubUserText(String(d.stage || "Working")),
+        text: scrubUserText(String(d.text || "")),
+        elapsed_ms: Number(d.elapsed_ms ?? 0),
+        done: Boolean(d.done),
+        ts_ms: Number(d.ts_ms ?? Date.now()),
+      };
+      setThoughts((prev) => {
+        const idx = prev.findIndex((t) => t.id === step.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = step;
+          return next;
+        }
+        return [...prev.slice(-24), step];
+      });
+    };
+
+    const handleTokenDelta = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d) return;
+      const delta = scrubUserText(String(d.delta || ""));
+      if (!delta) return;
+      const runId = String(d.run_id || "stream");
+      setMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === `run-${runId}`);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], content: next[idx].content + delta };
+          return next;
+        }
+        return [
+          ...prev,
+          { id: `run-${runId}`, role: "assistant", content: delta, ts_ms: Date.now() },
+        ];
+      });
+    };
+
+    const handleAgentToolActivity = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d) return;
+      const act: AgentToolActivity = {
+        swarm_id: typeof d.swarm_id === "string" ? d.swarm_id : undefined,
+        thread_id: typeof d.thread_id === "string" ? d.thread_id : undefined,
+        agent: String(d.agent || "ergon"),
+        tool: scrubUserText(String(d.tool || "tool")),
+        target: scrubUserText(String(d.target || "")),
+        state: (d.state as AgentToolActivity["state"]) || "running",
+        ts_ms: Number(d.ts_ms ?? Date.now()),
+        model: String(d.model || ""),
+      };
+      setToolActivities((prev) => [act, ...prev].slice(0, 40));
+    };
+
+    const handleFileWritten = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d) return;
+      const filePath = String(d.path || "");
+      if (!filePath) return;
+      setFiles((prev) => {
+        if (prev.some((f) => f.path === filePath)) return prev;
+        const name = filePath.split("/").pop() || filePath;
+        const ext = name.includes(".") ? name.split(".").pop() || "" : "";
+        return [{ path: filePath, name, size: 0, mtime_ms: Date.now(), ext }, ...prev];
+      });
+    };
+
+    const handleUiCard = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d || !d.card || typeof d.card !== "object") return;
+      upsertCardInMessages(d.card as UiCard, typeof d.message_id === "string" ? d.message_id : undefined);
+    };
+
+    const handleSwarmBoardMsg = (ev: MessageEvent) => {
+      const d = parseData(ev) as SwarmBoardMessage | null;
+      if (!d) return;
+      const msg: SwarmBoardMessage = {
+        ...d,
+        text: scrubUserText(String(d.text || "")),
+      };
+      setActiveSwarm((prev) => {
+        if (!prev) return prev;
+        if (prev.board.some((b) => b.seq === msg.seq)) return prev;
+        return { ...prev, board: [...prev.board, msg] };
+      });
+      lastBoardSeqRef.current = Math.max(lastBoardSeqRef.current, msg.seq || 0);
+    };
+
+    const handleSwarmMemberState = (ev: MessageEvent) => {
+      const d = parseData(ev) as (SwarmMember & { swarm_id?: string }) | null;
+      if (!d || !d.name) return;
+      setActiveSwarm((prev) => {
+        if (!prev) return prev;
+        const idx = prev.members.findIndex((m) => m.name === d.name);
+        const members = [...prev.members];
+        if (idx >= 0) members[idx] = { ...members[idx], ...d };
+        else members.push(d);
+        return { ...prev, members };
+      });
+    };
+
+    const handleSwarmPlanUpdated = (ev: MessageEvent) => {
+      const d = parseData(ev) as (SwarmPlan & { swarm_id?: string }) | null;
+      if (!d) return;
+      setActiveSwarm((prev) => (prev ? { ...prev, plan: d } : prev));
+    };
+
+    const handleSwarmCapture = (ev: MessageEvent) => {
+      const d = parseData(ev) as SwarmCapture | null;
+      if (!d || !d.url) return;
+      setActiveSwarm((prev) => (prev ? { ...prev, captures: [...prev.captures, d] } : prev));
+    };
+
+    const handleTicketUpdated = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d || !d.ticket_id) return;
+      setTickets((prev) =>
+        prev.map((t) =>
+          t.id === d.ticket_id
+            ? {
+                ...t,
+                status: String(d.status || t.status),
+                resolution: typeof d.resolution === "string" ? d.resolution : t.resolution,
+              }
+            : t
+        )
+      );
+    };
+
+    const handleNodeStatus = (ev: MessageEvent) => {
+      const d = parseData(ev) as ManagementNode | null;
+      if (!d || !d.node_id) return;
+      setNodes((prev) => {
+        const idx = prev.findIndex((n) => n.node_id === d.node_id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], ...d };
+          return next;
+        }
+        return [d, ...prev];
+      });
+    };
+
+    const handleHarnessUpdated = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d) return;
+      const msg = scrubUserText(String(d.summary || "Harness skill updated"));
+      toast.success(msg);
+      void loadHarness();
+    };
+
+    const handleIdentityUpdated = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d || !d.identity) return;
+      const next = normalizeIdentity(d.identity);
+      setIdentity(next);
+      announce(`Companion updated to ${next.name}`);
+    };
+
+    const handleRunFinished = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      setBusy(false);
+      setActiveRunId(null);
+      setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+      if (d?.summary) {
+        announce(`Task finished: ${scrubUserText(String(d.summary))}`);
+      }
+      void loadBootstrap();
+    };
+
+    const connect = async () => {
+      try {
+        const health = await fetch("/api/health", { headers: { accept: "application/json" } });
+        const ct = health.headers.get("content-type") || "";
+        if (!health.ok || !ct.includes("application/json")) return;
+        const parsed = await health.json().catch(() => null);
+        if (!parsed || typeof parsed !== "object") return;
+      } catch {
+        return;
+      }
+      if (cancelled) return;
+
+      es = new EventSource("/api/runs/stream");
+      eventSourceRef.current = es;
+      es.onopen = onOpen;
+      es.onerror = onError;
+      es.addEventListener("run_started", handleRunStarted);
+      es.addEventListener("thought_delta", handleThoughtDelta);
+      es.addEventListener("token_delta", handleTokenDelta);
+      es.addEventListener("agent_tool_activity", handleAgentToolActivity);
+      es.addEventListener("file_written", handleFileWritten);
+      es.addEventListener("ui_card_upsert", handleUiCard);
+      es.addEventListener("ui_card_resolve", handleUiCard);
+      es.addEventListener("swarm_board_msg", handleSwarmBoardMsg);
+      es.addEventListener("swarm_member_state", handleSwarmMemberState);
+      es.addEventListener("swarm_plan_updated", handleSwarmPlanUpdated);
+      es.addEventListener("swarm_capture", handleSwarmCapture);
+      es.addEventListener("ticket_updated", handleTicketUpdated);
+      es.addEventListener("node_status", handleNodeStatus);
+      es.addEventListener("harness_updated", handleHarnessUpdated);
+      es.addEventListener("identity_updated", handleIdentityUpdated);
+      es.addEventListener("run_finished", handleRunFinished);
+    };
+
+    void connect();
+
+    return () => {
+      cancelled = true;
+      es?.close();
+      eventSourceRef.current = null;
+    };
+  }, [auth?.auth_required, auth?.authenticated, loadBootstrap, loadHarness, upsertCardInMessages]);
+
+  // Delta poll fallback while viewing Live View on an active swarm
+  useEffect(() => {
+    if (face !== "live" && !splitPane) return;
+    if (!selectedSwarmId) return;
+    const timer = window.setInterval(async () => {
+      const r = await fetchSwarmDelta(selectedSwarmId, lastBoardSeqRef.current);
+      if (!r.ok) return;
+      lastBoardSeqRef.current = Math.max(lastBoardSeqRef.current, r.data.head || 0);
+      setActiveSwarm((prev) => {
+        if (!prev) return prev;
+        const existingSeqs = new Set(prev.board.map((b) => b.seq));
+        const newMsgs = (r.data.messages || []).filter((m) => !existingSeqs.has(m.seq));
+        return {
+          ...prev,
+          members: r.data.members?.length ? r.data.members : prev.members,
+          plan: r.data.plan ?? prev.plan,
+          captures: r.data.captures?.length ? r.data.captures : prev.captures,
+          board: newMsgs.length ? [...prev.board, ...newMsgs] : prev.board,
+        };
+      });
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [face, selectedSwarmId, splitPane]);
+
+  const sendMessage = useCallback(
+    async (textOverride?: string) => {
+      const text = (textOverride ?? draft).trim();
+      if (!text) return;
+      if (!textOverride) setDraft("");
+      const userMsg: ChatMessageEntry = {
+        id: `user-${Date.now()}`,
+        role: "user",
+        content: text,
+        ts_ms: Date.now(),
+      };
+      setMessages((prev) => [...prev, userMsg]);
+      setBusy(true);
+      setRunStartedMs(Date.now());
+      setThoughts([
+        {
+          id: `thought-start-${Date.now()}`,
+          agent: "ergon",
+          stage: "Planning",
+          text: "Reviewing your request and workspace context...",
+          elapsed_ms: 0,
+          done: false,
+          ts_ms: Date.now(),
+        },
+      ]);
+
+      const sentAttachments = [...attachments];
+      setAttachments([]);
+
+      let res = await postChatMessage({
+        thread_id: threadId,
+        message: text,
+        attachments: sentAttachments.length ? sentAttachments : undefined,
+      });
+
+      // Fallback to legacy /api/chat payload if v0.50 returns 404 or expects message directly
+      if (!res.ok && res.status === 404) {
+        res = await call("/api/chat", {
+          method: "POST",
+          body: { thread_id: threadId, message: text },
+        });
+      }
+
+      if (!res.ok) {
+        setBusy(false);
+        setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+        toast.error(res.error || "Could not reach your agent. Check your connection and retry.");
+        return;
+      }
+
+      if (res.data.run_id) setActiveRunId(res.data.run_id);
+      if (res.data.reply) {
+        setBusy(false);
+        setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `reply-${Date.now()}`,
+            role: "assistant",
+            content: scrubUserText(res.data.reply || ""),
+            ts_ms: Date.now(),
+            cards: res.data.cards,
+          },
+        ]);
+        announce("Agent reply ready");
+      }
+    },
+    [attachments, draft, threadId]
+  );
+
+  const cancelRun = useCallback(async () => {
+    if (!activeRunId) {
+      setBusy(false);
+      return;
+    }
+    const r = await cancelLiveRun(activeRunId);
+    if (r.ok) {
+      setBusy(false);
+      setActiveRunId(null);
+      setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+      toast.success("Stopped the running task.");
+    } else {
+      toast.error(r.error || "Could not stop the active run.");
+    }
+  }, [activeRunId]);
+
+  const uploadFiles = useCallback(async (fileList: FileList | File[]) => {
+    const arr = Array.from(fileList);
+    let uploaded = 0;
+    for (const file of arr) {
+      if (file.size > MAX_UPLOAD_BYTES) {
+        toast.error(`${file.name} is larger than 25 MB.`);
+        continue;
+      }
+      const body = await fileUploadBody(file);
+      const r = await call<{ ok?: boolean; path?: string }>("/api/files", {
+        method: "POST",
+        body: { path: file.name, ...body },
+      });
+      if (r.ok) {
+        const path = r.data.path || file.name;
+        setAttachments((prev) => (prev.includes(path) ? prev : [...prev, path]));
+        uploaded += 1;
+      } else {
+        toast.error(r.error || `Failed to upload ${file.name}.`);
+      }
+    }
+    if (uploaded > 0) {
+      toast.success(`Attached ${uploaded} ${uploaded === 1 ? "file" : "files"} to workspace.`);
+      const fRes = await call<{ files?: WorkspaceFile[] }>("/api/files");
+      if (fRes.ok) setFiles(fRes.data.files ?? []);
+    }
+    return uploaded;
+  }, []);
+
+  const handleCardAction = useCallback(
+    async (cardId: string, payload: UiCardActionPayload) => {
+      const r = await postUiCardAction(cardId, payload);
+      if (r.ok) {
+        if (r.data.card) {
+          upsertCardInMessages(r.data.card);
+        } else {
+          // Optimistically mark card status if backend returns status string only
+          setMessages((prev) =>
+            prev.map((m) => ({
+              ...m,
+              cards: m.cards?.map((c) => {
+                if (c.id !== cardId) return c;
+                if (c.kind === "PermissionGateCard") {
+                  return {
+                    ...c,
+                    status:
+                      payload.action === "approve"
+                        ? "approved"
+                        : payload.action === "deny"
+                          ? "denied"
+                          : "revised",
+                  };
+                }
+                if (c.kind === "QuickChoiceCard" && payload.choice_id) {
+                  return { ...c, selected_id: payload.choice_id };
+                }
+                if (c.kind === "SetupWizardCard") {
+                  return {
+                    ...c,
+                    status: payload.action === "dismiss" ? "dismissed" : "connected",
+                  };
+                }
+                return c;
+              }),
+            }))
+          );
+        }
+        const label =
+          payload.action === "approve"
+            ? "Action approved."
+            : payload.action === "deny"
+              ? "Action held."
+              : payload.action === "choose"
+                ? "Selection saved."
+                : "Updated card.";
+        toast.success(label);
+        announce(label);
+        return true;
+      }
+      toast.error(r.error || "Could not submit card action.");
+      return false;
+    },
+    [upsertCardInMessages]
+  );
+
+  const fileSupportTicket = useCallback(
+    async (input: { summary: string; details: string; includeDiagnostics: boolean; includeScreen: boolean }) => {
+      const r = await createSupportTicket({
+        title: input.summary,
+        summary: input.summary,
+        details: input.details,
+        description: input.details,
+        include_diagnostics: input.includeDiagnostics,
+        include_screen: input.includeScreen,
+      });
+      if (!r.ok) {
+        toast.error(r.error || "Could not submit IT support ticket.");
+        return null;
+      }
+      setTickets((prev) => [r.data.ticket, ...prev]);
+      toast.success("Support ticket filed. IT can inspect it from Management.");
+      announce("Support ticket filed");
+      return r.data.ticket;
+    },
+    []
+  );
+
+  const handleDelegateTicket = useCallback(async (ticketId: string) => {
+    const r = await delegateTicketSolver(ticketId);
+    if (!r.ok) {
+      toast.error(r.error || "Could not start Ticket Solver swarm.");
+      return;
+    }
+    toast.success("Delegated ticket to autonomous Ticket Solver swarm.");
+    announce("Ticket Solver swarm started");
+    const sRes = await fetchTicketSolverSwarm(ticketId);
+    if (sRes.ok) setSolverSwarm(sRes.data);
+    await loadManagementData();
+  }, [loadManagementData]);
+
+  const handleDelegateManagementSwarm = useCallback(
+    async (input: {
+      title?: string;
+      objective: string;
+      scope?: string;
+      target_node_id?: string;
+      model?: string;
+    }) => {
+      const r = await delegateManagementSwarm(input);
+      if (!r.ok) {
+        toast.error(r.error || "Could not delegate operational swarm.");
+        return null;
+      }
+      const swId = r.data.swarm_id || r.data.swarm?.id || "";
+      toast.success("Delegated operational swarm to specialists.");
+      announce("Delegated operational swarm");
+      if (swId) {
+        setSelectedSwarmId(swId);
+        await loadSwarm(swId);
+      }
+      await loadManagementData();
+      return swId || null;
+    },
+    [loadManagementData, loadSwarm]
+  );
+
+  const handleLoadTicketSwarm = useCallback(async (ticketId: string) => {
+    const sRes = await fetchTicketSolverSwarm(ticketId);
+    if (sRes.ok) setSolverSwarm(sRes.data);
+  }, []);
+
+  const handleSwarmMessage = useCallback(
+    async (swarmId: string, text: string, channel = "general") => {
+      const r = await postSwarmMessage(swarmId, { agent: "coordinator", channel, kind: "update", text });
+      if (r.ok && r.data.message) {
+        const msg = r.data.message;
+        setActiveSwarm((prev) => (prev ? { ...prev, board: [...prev.board, msg] } : prev));
+        toast.success("Message posted to swarm board.");
+      } else if (!r.ok) {
+        toast.error(r.error || "Could not post message to swarm board.");
+      }
+    },
+    []
+  );
+
+  const handleSwitchWorkerModel = useCallback(
+    async (swarmId: string, workerName: string, model: string) => {
+      const r = await switchSwarmWorkerModel(swarmId, workerName, model);
+      if (r.ok) {
+        toast.success(`Switched ${workerName} to ${model}.`);
+        await loadSwarm(swarmId);
+      } else {
+        toast.error(r.error || `Could not switch model for ${workerName}.`);
+      }
+    },
+    [loadSwarm]
+  );
+
+  const handleKillSwarm = useCallback(
+    async (swarmId: string) => {
+      const r = await killSwarm(swarmId);
+      if (r.ok) {
+        toast.success("Stopped swarm workers cleanly.");
+        await loadBootstrap();
+      } else {
+        toast.error(r.error || "Could not stop swarm.");
+      }
+    },
+    [loadBootstrap]
+  );
+
+  const handleReconcileHarness = useCallback(async () => {
+    const r = await reconcileHarness();
+    if (r.ok) {
+      toast.success(
+        `Harness updated: ${r.data.applied} applied, ${r.data.queued_promotions} queued for review.`
+      );
+      await loadHarness();
+    } else {
+      toast.error(r.error || "Could not reconcile harness updates.");
+    }
+  }, [loadHarness]);
+
+  const handleNodeAction = useCallback(
+    async (nodeId: string, action: string, command?: string) => {
+      const r = await runManagementNodeAction(nodeId, { action, command });
+      if (r.ok) {
+        toast.success(`Ran ${action} on ${nodeId}.`);
+        return r.data;
+      }
+      toast.error(r.error || `Remote action ${action} failed.`);
+      return null;
+    },
+    []
+  );
+
+  const handleDisconnectNode = useCallback(
+    async (nodeId: string) => {
+      const r = await disconnectManagementNode(nodeId);
+      if (r.ok) {
+        toast.success(`Disconnected remote session on ${nodeId}.`);
+        await loadManagementData();
+      } else {
+        toast.error(r.error || "Could not disconnect node.");
+      }
+    },
+    [loadManagementData]
+  );
+
+  const handleApprovePromotion = useCallback(
+    async (id: string) => {
+      const r = await approvePromotion(id);
+      if (r.ok) {
+        toast.success("Approved promotion into company library.");
+        await loadManagementData();
+      } else {
+        toast.error(r.error || "Could not approve promotion.");
+      }
+    },
+    [loadManagementData]
+  );
+
+  const handleRejectPromotion = useCallback(
+    async (id: string) => {
+      const r = await rejectPromotion(id);
+      if (r.ok) {
+        toast.success("Rejected proposed library promotion.");
+        await loadManagementData();
+      } else {
+        toast.error(r.error || "Could not reject promotion.");
+      }
+    },
+    [loadManagementData]
+  );
+
+  const saveIdentity = useCallback(
+    async (patch: {
+      name?: string;
+      tagline?: string;
+      personality?: string;
+      traits?: string[];
+      tone?: string;
+      greeting?: string;
+    }): Promise<AgentIdentity | null> => {
+      const r = await updateAgentIdentity(patch);
+      if (r.ok) {
+        const next = normalizeIdentity(r.data.identity);
+        setIdentity(next);
+        toast.success(`Saved ${next.name}.`);
+        announce(`Saved companion ${next.name}`);
+        return next;
+      }
+      toast.error(r.error || "Could not update companion settings.");
+      return null;
+    },
+    []
+  );
+
+  const rerollIdentity = useCallback(async (): Promise<AgentIdentity | null> => {
+    const r = await rerollAgentIdentity();
+    if (r.ok) {
+      const next = normalizeIdentity(r.data.identity);
+      setIdentity(next);
+      toast.success(`Switched starter companion to ${next.name}.`);
+      announce(`Switched starter companion to ${next.name}`);
+      return next;
+    }
+    toast.error(r.error || "Could not switch starter personality.");
+    return null;
+  }, []);
+
+  return {
+    auth,
+    authLoading,
+    reloadAuth: loadBootstrap,
+    status,
+    serverMode,
+    managementCompiled,
+    identity,
+    saveIdentity,
+    rerollIdentity,
+    face,
+    setFace,
+    splitPane,
+    setSplitPane,
+    threadId,
+    messages,
+    draft,
+    setDraft,
+    attachments,
+    setAttachments,
+    busy,
+    runStartedMs,
+    thoughts,
+    toolActivities,
+    tasks,
+    files,
+    selectedSwarmId,
+    activeSwarm,
+    loadSwarm,
+    tickets,
+    nodes,
+    harnessStatus,
+    loadHarness,
+    handleReconcileHarness,
+    promotions,
+    auditEntries,
+    auditChainVerified,
+    managementSwarms,
+    managementSecurity,
+    solverSwarm,
+    streamStatus,
+    sendMessage,
+    cancelRun,
+    uploadFiles,
+    handleCardAction,
+    fileSupportTicket,
+    loadManagementData,
+    handleDelegateTicket,
+    handleDelegateManagementSwarm,
+    handleLoadTicketSwarm,
+    handleSwarmMessage,
+    handleSwitchWorkerModel,
+    handleKillSwarm,
+    handleNodeAction,
+    handleDisconnectNode,
+    handleApprovePromotion,
+    handleRejectPromotion,
+  };
+}

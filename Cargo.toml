@@ -1,12 +1,21 @@
 [package]
 name = "ergon-rs"
-version = "0.47.0"
+version = "0.50.0"
 edition = "2021"
 license = "MIT"
+
+[features]
+default = ["management"]
+management = []
 
 [[bin]]
 name = "ergon"
 path = "src/main.rs"
+
+[[bin]]
+name = "ergon-manager"
+path = "src/bin/ergon_manager.rs"
+required-features = ["management"]
 
 [dependencies]
 serde_json = "1"

@@ -1,0 +1,871 @@
+//! Institutional Growth & Economic Leverage Engine (`growth_engine.rs`).
+//!
+//! Stores company-wide Economic Leverage Points (`company/growth_bottlenecks.json`)
+//! and Rapid Experiment Loops (`company/growth_experiments.json`) with `0600` atomic
+//! writes, calculates measurable lift metrics, promotes winning tactics directly
+//! into the shared Company Dojo (`crate::sensei`), builds multi-agent Growth
+//! Sprint swarm briefs, and detects duplicated work across employee threads.
+
+use crate::harness_memory::contains_secret_pattern;
+use crate::records::now_millis;
+use crate::sensei::{contains_host_path, str_array};
+use crate::tools::atomic_write_bytes_with_mode;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static BN_SEQ: AtomicU64 = AtomicU64::new(1);
+static EXP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Debug)]
+pub struct GrowthBottleneck {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    pub north_star_metric: String,
+    pub unit: String,
+    pub baseline_value: f64,
+    pub current_value: f64,
+    pub target_value: f64,
+    pub owner_role: String,
+    pub cadence: String,
+    pub auto_iterate: bool,
+    pub status: String,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+}
+
+impl GrowthBottleneck {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "title": self.title,
+            "category": self.category,
+            "north_star_metric": self.north_star_metric,
+            "unit": self.unit,
+            "baseline_value": self.baseline_value,
+            "current_value": self.current_value,
+            "target_value": self.target_value,
+            "owner_role": self.owner_role,
+            "cadence": self.cadence,
+            "auto_iterate": self.auto_iterate,
+            "status": self.status,
+            "created_ms": self.created_ms,
+            "updated_ms": self.updated_ms,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let id = v["id"].as_str()?.trim().to_string();
+        let title = v["title"].as_str()?.trim().to_string();
+        if id.is_empty() || title.is_empty() {
+            return None;
+        }
+        Some(Self {
+            id,
+            title,
+            category: v["category"].as_str().unwrap_or("operations").to_string(),
+            north_star_metric: v["north_star_metric"].as_str().unwrap_or("").to_string(),
+            unit: v["unit"].as_str().unwrap_or("units").to_string(),
+            baseline_value: v["baseline_value"].as_f64().unwrap_or(0.0),
+            current_value: v["current_value"].as_f64().unwrap_or(0.0),
+            target_value: v["target_value"].as_f64().unwrap_or(100.0),
+            owner_role: v["owner_role"].as_str().unwrap_or("all").to_string(),
+            cadence: v["cadence"].as_str().unwrap_or("weekly").to_string(),
+            auto_iterate: v["auto_iterate"].as_bool().unwrap_or(true),
+            status: v["status"].as_str().unwrap_or("active").to_string(),
+            created_ms: v["created_ms"].as_u64().unwrap_or(0),
+            updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct GrowthExperiment {
+    pub id: String,
+    pub bottleneck_id: String,
+    pub title: String,
+    pub hypothesis: String,
+    pub channel: String,
+    pub variants: Vec<String>,
+    pub metric_name: String,
+    pub metric_before: f64,
+    pub metric_after: Option<f64>,
+    pub lift_pct: Option<f64>,
+    pub verdict: String,
+    pub swarm_id: Option<String>,
+    pub deliverables: Vec<String>,
+    pub promoted_breakthrough_id: Option<String>,
+    pub created_by: String,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+}
+
+impl GrowthExperiment {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "bottleneck_id": self.bottleneck_id,
+            "title": self.title,
+            "hypothesis": self.hypothesis,
+            "channel": self.channel,
+            "variants": self.variants,
+            "metric_name": self.metric_name,
+            "metric_before": self.metric_before,
+            "metric_after": self.metric_after,
+            "lift_pct": self.lift_pct,
+            "verdict": self.verdict,
+            "swarm_id": self.swarm_id,
+            "deliverables": self.deliverables,
+            "promoted_breakthrough_id": self.promoted_breakthrough_id,
+            "created_by": self.created_by,
+            "created_ms": self.created_ms,
+            "updated_ms": self.updated_ms,
+        })
+    }
+
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let id = v["id"].as_str()?.trim().to_string();
+        let title = v["title"].as_str()?.trim().to_string();
+        if id.is_empty() || title.is_empty() {
+            return None;
+        }
+        Some(Self {
+            id,
+            bottleneck_id: v["bottleneck_id"].as_str().unwrap_or("").to_string(),
+            title,
+            hypothesis: v["hypothesis"].as_str().unwrap_or("").to_string(),
+            channel: v["channel"].as_str().unwrap_or("workflow").to_string(),
+            variants: str_array(&v["variants"]),
+            metric_name: v["metric_name"].as_str().unwrap_or("").to_string(),
+            metric_before: v["metric_before"].as_f64().unwrap_or(0.0),
+            metric_after: v["metric_after"].as_f64(),
+            lift_pct: v["lift_pct"].as_f64(),
+            verdict: v["verdict"].as_str().unwrap_or("draft").to_string(),
+            swarm_id: v["swarm_id"].as_str().map(str::to_string),
+            deliverables: str_array(&v["deliverables"]),
+            promoted_breakthrough_id: v["promoted_breakthrough_id"].as_str().map(str::to_string),
+            created_by: v["created_by"].as_str().unwrap_or("").to_string(),
+            created_ms: v["created_ms"].as_u64().unwrap_or(0),
+            updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CoordinationOverlap {
+    pub topic: String,
+    pub people: Vec<String>,
+    pub similarity_pct: u8,
+    pub suggestion: String,
+}
+
+impl CoordinationOverlap {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "topic": self.topic,
+            "people": self.people,
+            "similarity_pct": self.similarity_pct,
+            "suggestion": self.suggestion,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct InstitutionalPulse {
+    pub active_bottlenecks: usize,
+    pub running_experiments: usize,
+    pub winning_experiments: usize,
+    pub avg_winning_lift_pct: f64,
+    pub shared_breakthroughs: usize,
+    pub floor_rising_pct: f64,
+    pub coordination_overlaps: Vec<CoordinationOverlap>,
+}
+
+impl InstitutionalPulse {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "active_bottlenecks": self.active_bottlenecks,
+            "running_experiments": self.running_experiments,
+            "winning_experiments": self.winning_experiments,
+            "avg_winning_lift_pct": self.avg_winning_lift_pct,
+            "shared_breakthroughs": self.shared_breakthroughs,
+            "floor_rising_pct": self.floor_rising_pct,
+            "coordination_overlaps": self.coordination_overlaps.iter().map(CoordinationOverlap::to_json).collect::<Vec<_>>(),
+        })
+    }
+}
+
+pub fn bottlenecks_path(root_data_dir: &Path) -> PathBuf {
+    crate::company_db::company_dir(root_data_dir).join("growth_bottlenecks.json")
+}
+
+pub fn experiments_path(root_data_dir: &Path) -> PathBuf {
+    crate::company_db::company_dir(root_data_dir).join("growth_experiments.json")
+}
+
+fn check_clean(field: &str, text: &str) -> Result<String, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{field} cannot be empty"));
+    }
+    if contains_secret_pattern(trimmed) {
+        return Err(format!("refused {field}: potential secret or API key detected"));
+    }
+    if contains_host_path(trimmed) {
+        return Err(format!("refused {field}: host filesystem path detected"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn normalize_category(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "demand_gen" | "recruiting" | "conversion" | "website" | "operations" | "retention"
+        | "pricing" => raw.trim().to_ascii_lowercase(),
+        _ => "operations".to_string(),
+    }
+}
+
+fn normalize_channel(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "landing_page" | "ad_creative" | "recruiting_funnel" | "outreach" | "offer"
+        | "workflow" => raw.trim().to_ascii_lowercase(),
+        _ => "workflow".to_string(),
+    }
+}
+
+fn normalize_status(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "active" | "achieved" | "paused" => raw.trim().to_ascii_lowercase(),
+        _ => "active".to_string(),
+    }
+}
+
+pub fn load_bottlenecks(root_data_dir: &Path) -> Vec<GrowthBottleneck> {
+    let Ok(raw) = std::fs::read_to_string(bottlenecks_path(root_data_dir)) else {
+        return Vec::new();
+    };
+    if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+        if let Some(arr) = v.get("bottlenecks").and_then(|a| a.as_array()) {
+            return arr
+                .iter()
+                .filter_map(GrowthBottleneck::from_json)
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+fn save_bottlenecks(root_data_dir: &Path, list: &[GrowthBottleneck]) -> Result<(), String> {
+    let dir = crate::company_db::company_dir(root_data_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create company dir failed: {e}"))?;
+    let body = serde_json::to_string_pretty(&json!({
+        "version": 1,
+        "bottlenecks": list.iter().map(GrowthBottleneck::to_json).collect::<Vec<_>>(),
+    }))
+    .map_err(|e| format!("serialize bottlenecks failed: {e}"))?;
+    atomic_write_bytes_with_mode(
+        &bottlenecks_path(root_data_dir),
+        body.as_bytes(),
+        Some(0o600),
+    )
+    .map_err(|e| format!("write bottlenecks failed: {e}"))
+}
+
+pub fn load_experiments(root_data_dir: &Path) -> Vec<GrowthExperiment> {
+    let Ok(raw) = std::fs::read_to_string(experiments_path(root_data_dir)) else {
+        return Vec::new();
+    };
+    if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+        if let Some(arr) = v.get("experiments").and_then(|a| a.as_array()) {
+            return arr
+                .iter()
+                .filter_map(GrowthExperiment::from_json)
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+fn save_experiments(root_data_dir: &Path, list: &[GrowthExperiment]) -> Result<(), String> {
+    let dir = crate::company_db::company_dir(root_data_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create company dir failed: {e}"))?;
+    let body = serde_json::to_string_pretty(&json!({
+        "version": 1,
+        "experiments": list.iter().map(GrowthExperiment::to_json).collect::<Vec<_>>(),
+    }))
+    .map_err(|e| format!("serialize experiments failed: {e}"))?;
+    atomic_write_bytes_with_mode(
+        &experiments_path(root_data_dir),
+        body.as_bytes(),
+        Some(0o600),
+    )
+    .map_err(|e| format!("write experiments failed: {e}"))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn upsert_bottleneck(
+    root_data_dir: &Path,
+    id: Option<&str>,
+    title: &str,
+    category: &str,
+    north_star_metric: &str,
+    unit: &str,
+    baseline_value: f64,
+    current_value: Option<f64>,
+    target_value: f64,
+    owner_role: Option<&str>,
+    cadence: Option<&str>,
+    auto_iterate: bool,
+    status: Option<&str>,
+) -> Result<GrowthBottleneck, String> {
+    let clean_title = check_clean("title", title)?;
+    let clean_metric = check_clean("north_star_metric", north_star_metric)?;
+    let clean_unit = if unit.trim().is_empty() {
+        "units".to_string()
+    } else {
+        check_clean("unit", unit)?
+    };
+    let clean_owner = owner_role
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("all")
+        .to_string();
+    let clean_cadence = cadence
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("weekly")
+        .to_string();
+    let norm_cat = normalize_category(category);
+    let norm_status = status
+        .map(normalize_status)
+        .unwrap_or_else(|| "active".to_string());
+    let now = now_millis();
+
+    let mut list = load_bottlenecks(root_data_dir);
+    let key_id = id.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(existing) = list.iter_mut().find(|b| {
+        key_id.is_some_and(|kid| b.id == kid) || b.title.eq_ignore_ascii_case(&clean_title)
+    }) {
+        existing.title = clean_title;
+        existing.category = norm_cat;
+        existing.north_star_metric = clean_metric;
+        existing.unit = clean_unit;
+        existing.baseline_value = baseline_value;
+        if let Some(cur) = current_value {
+            existing.current_value = cur;
+        }
+        existing.target_value = target_value;
+        existing.owner_role = clean_owner;
+        existing.cadence = clean_cadence;
+        existing.auto_iterate = auto_iterate;
+        existing.status = norm_status;
+        existing.updated_ms = now;
+        let out = existing.clone();
+        save_bottlenecks(root_data_dir, &list)?;
+        return Ok(out);
+    }
+
+    let seq = BN_SEQ.fetch_add(1, Ordering::SeqCst);
+    let bn = GrowthBottleneck {
+        id: key_id
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("bn-{now}-{seq}")),
+        title: clean_title,
+        category: norm_cat,
+        north_star_metric: clean_metric,
+        unit: clean_unit,
+        baseline_value,
+        current_value: current_value.unwrap_or(baseline_value),
+        target_value,
+        owner_role: clean_owner,
+        cadence: clean_cadence,
+        auto_iterate,
+        status: norm_status,
+        created_ms: now,
+        updated_ms: now,
+    };
+    list.push(bn.clone());
+    save_bottlenecks(root_data_dir, &list)?;
+    Ok(bn)
+}
+
+pub fn update_bottleneck_metric(
+    root_data_dir: &Path,
+    bottleneck_id: &str,
+    current_value: f64,
+    status: Option<&str>,
+) -> Result<GrowthBottleneck, String> {
+    let bid = bottleneck_id.trim();
+    if bid.is_empty() {
+        return Err("bottleneck_id is required".to_string());
+    }
+    let mut list = load_bottlenecks(root_data_dir);
+    let bn = list
+        .iter_mut()
+        .find(|b| b.id == bid)
+        .ok_or_else(|| format!("bottleneck '{bid}' not found"))?;
+    bn.current_value = current_value;
+    if let Some(st) = status {
+        bn.status = normalize_status(st);
+    } else if (bn.target_value >= bn.baseline_value && current_value >= bn.target_value)
+        || (bn.target_value < bn.baseline_value && current_value <= bn.target_value)
+    {
+        bn.status = "achieved".to_string();
+    }
+    bn.updated_ms = now_millis();
+    let out = bn.clone();
+    save_bottlenecks(root_data_dir, &list)?;
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn create_experiment(
+    root_data_dir: &Path,
+    bottleneck_id: &str,
+    title: &str,
+    hypothesis: &str,
+    channel: &str,
+    variants: Vec<String>,
+    metric_name: Option<&str>,
+    metric_before: Option<f64>,
+    swarm_id: Option<&str>,
+    created_by: &str,
+) -> Result<GrowthExperiment, String> {
+    let clean_title = check_clean("title", title)?;
+    let clean_hyp = check_clean("hypothesis", hypothesis)?;
+    let bottlenecks = load_bottlenecks(root_data_dir);
+    let matched_bn = bottlenecks.iter().find(|b| b.id == bottleneck_id.trim());
+
+    let resolved_metric = metric_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| matched_bn.map(|b| b.north_star_metric.clone()))
+        .unwrap_or_else(|| "conversion_rate".to_string());
+    let resolved_before = metric_before
+        .or_else(|| matched_bn.map(|b| b.current_value))
+        .unwrap_or(0.0);
+
+    let mut clean_variants = Vec::new();
+    for v in variants {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            clean_variants.push(check_clean("variant", trimmed)?);
+        }
+    }
+    if clean_variants.is_empty() {
+        clean_variants.push("Control vs. Challenger A & B".to_string());
+    }
+
+    let now = now_millis();
+    let seq = EXP_SEQ.fetch_add(1, Ordering::SeqCst);
+    let exp = GrowthExperiment {
+        id: format!("exp-{now}-{seq}"),
+        bottleneck_id: bottleneck_id.trim().to_string(),
+        title: clean_title,
+        hypothesis: clean_hyp,
+        channel: normalize_channel(channel),
+        variants: clean_variants,
+        metric_name: resolved_metric,
+        metric_before: resolved_before,
+        metric_after: None,
+        lift_pct: None,
+        verdict: if swarm_id.is_some() {
+            "running".to_string()
+        } else {
+            "draft".to_string()
+        },
+        swarm_id: swarm_id.map(str::to_string),
+        deliverables: Vec::new(),
+        promoted_breakthrough_id: None,
+        created_by: created_by.trim().to_string(),
+        created_ms: now,
+        updated_ms: now,
+    };
+    let mut list = load_experiments(root_data_dir);
+    list.push(exp.clone());
+    save_experiments(root_data_dir, &list)?;
+    Ok(exp)
+}
+
+#[cfg(feature = "management")]
+pub fn attach_experiment_swarm(
+    root_data_dir: &Path,
+    experiment_id: &str,
+    swarm_id: &str,
+) -> Result<GrowthExperiment, String> {
+    let mut list = load_experiments(root_data_dir);
+    let exp = list
+        .iter_mut()
+        .find(|e| e.id == experiment_id.trim())
+        .ok_or_else(|| format!("experiment '{experiment_id}' not found"))?;
+    exp.swarm_id = Some(swarm_id.to_string());
+    exp.verdict = "running".to_string();
+    exp.updated_ms = now_millis();
+    let out = exp.clone();
+    save_experiments(root_data_dir, &list)?;
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn record_experiment_outcome(
+    root_data_dir: &Path,
+    experiment_id: &str,
+    metric_after: f64,
+    verdict: &str,
+    deliverables: Vec<String>,
+    promote_to_dojo: bool,
+    author_person_id: &str,
+    author_name: &str,
+) -> Result<GrowthExperiment, String> {
+    let norm_verdict = match verdict.trim().to_ascii_lowercase().as_str() {
+        "winner" | "win" | "won" => "winner",
+        "reverted" | "revert" | "lost" => "reverted",
+        "running" => "running",
+        _ => "draft",
+    }
+    .to_string();
+
+    let mut clean_deliverables = Vec::new();
+    for d in deliverables {
+        if !d.trim().is_empty() {
+            clean_deliverables.push(check_clean("deliverable", &d)?);
+        }
+    }
+
+    let mut list = load_experiments(root_data_dir);
+    let exp = list
+        .iter_mut()
+        .find(|e| e.id == experiment_id.trim())
+        .ok_or_else(|| format!("experiment '{experiment_id}' not found"))?;
+
+    let lift_pct = if exp.metric_before.abs() > 1e-9 {
+        ((metric_after - exp.metric_before) / exp.metric_before.abs()) * 100.0
+    } else if metric_after > 0.0 {
+        100.0
+    } else {
+        0.0
+    };
+    let rounded_lift = (lift_pct * 10.0).round() / 10.0;
+    exp.metric_after = Some(metric_after);
+    exp.lift_pct = Some(rounded_lift);
+    exp.verdict = norm_verdict.clone();
+    if !clean_deliverables.is_empty() {
+        exp.deliverables = clean_deliverables;
+    }
+    exp.updated_ms = now_millis();
+
+    if norm_verdict == "winner" && !exp.bottleneck_id.is_empty() {
+        let _ = update_bottleneck_metric(root_data_dir, &exp.bottleneck_id, metric_after, None);
+    }
+
+    if promote_to_dojo && norm_verdict == "winner" {
+        let summary = format!(
+            "Verified {} experiment lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
+            exp.channel, exp.metric_name, exp.metric_before, metric_after, rounded_lift, exp.hypothesis
+        );
+        let prompt_template = format!(
+            "Apply our proven '{}' playbook (channel: {}, +{:.1}% lift on {}): adapt variants [{}] cleanly to the active target and verify results before publishing.",
+            exp.title,
+            exp.channel,
+            rounded_lift,
+            exp.metric_name,
+            exp.variants.join(" | ")
+        );
+        if let Ok(bt) = crate::sensei::share_breakthrough(
+            root_data_dir,
+            &exp.title,
+            &summary,
+            &prompt_template,
+            Some(&exp.channel),
+            vec!["all".to_string()],
+            vec![],
+            author_person_id,
+            author_name,
+            Some(&exp.id),
+        ) {
+            exp.promoted_breakthrough_id = Some(bt.id);
+        }
+    }
+
+    let out = exp.clone();
+    save_experiments(root_data_dir, &list)?;
+    Ok(out)
+}
+
+#[cfg(feature = "management")]
+pub fn build_growth_sprint_brief(
+    bottleneck: &GrowthBottleneck,
+    exp: &GrowthExperiment,
+) -> String {
+    format!(
+        "GROWTH SPRINT OBJECTIVE [{cat} -> {chan}]\n\
+         Bottleneck: {bn_title} (metric: {metric}, current {cur:.2} {unit}, target {tgt:.2} {unit})\n\
+         Experiment ({exp_id}): {exp_title}\n\
+         Hypothesis: {hyp}\n\
+         Variants to build & evaluate: {vars}\n\
+         Roles: @research-scout (audit baseline & friction), @variant-builder (produce concrete challenger assets & copy/code in workspace), @conversion-critic (score variants against target audience clarity & friction), @cold-verifier (validate claims, citations & readiness to measure {metric}).",
+        cat = bottleneck.category,
+        chan = exp.channel,
+        bn_title = bottleneck.title,
+        metric = bottleneck.north_star_metric,
+        cur = bottleneck.current_value,
+        unit = bottleneck.unit,
+        tgt = bottleneck.target_value,
+        exp_id = exp.id,
+        exp_title = exp.title,
+        hyp = exp.hypothesis,
+        vars = exp.variants.join(" | "),
+    )
+}
+
+fn topic_tokens(s: &str) -> HashSet<String> {
+    const STOP: &[&str] = &[
+        "the", "and", "for", "with", "that", "this", "from", "your", "into", "help", "task",
+        "work", "please", "make", "create", "build", "check", "update", "draft",
+    ];
+    s.split(|c: char| !c.is_ascii_alphanumeric())
+        .map(|w| w.trim().to_ascii_lowercase())
+        .filter(|w| w.len() >= 4 && !STOP.contains(&w.as_str()))
+        .collect()
+}
+
+pub fn institutional_pulse(root_data_dir: &Path, people: &[crate::Person]) -> InstitutionalPulse {
+    let bottlenecks = load_bottlenecks(root_data_dir);
+    let experiments = load_experiments(root_data_dir);
+    let breakthroughs = crate::sensei::load_breakthroughs(root_data_dir);
+
+    let active_bottlenecks = bottlenecks.iter().filter(|b| b.status == "active").count();
+    let running_experiments = experiments.iter().filter(|e| e.verdict == "running").count();
+    let winners: Vec<&GrowthExperiment> = experiments
+        .iter()
+        .filter(|e| e.verdict == "winner")
+        .collect();
+    let winning_experiments = winners.len();
+    let lift_sum: f64 = winners.iter().filter_map(|e| e.lift_pct).sum();
+    let avg_winning_lift_pct = if winning_experiments > 0 {
+        ((lift_sum / winning_experiments as f64) * 10.0).round() / 10.0
+    } else {
+        0.0
+    };
+
+    let mut total_adopters: HashSet<String> = HashSet::new();
+    for b in &breakthroughs {
+        for pid in &b.adopted_by {
+            total_adopters.insert(pid.clone());
+        }
+    }
+    let total_people = people.len().max(1) as f64;
+    let floor_rising_pct = (((total_adopters.len() as f64) / total_people) * 100.0)
+        .clamp(0.0, 100.0);
+
+    let mut person_topics: Vec<(String, String, HashSet<String>)> = Vec::new();
+    for p in people {
+        let p_dir = root_data_dir.join("people").join(&p.id);
+        let threads_path = p_dir.join("threads.json");
+        let Ok(raw) = std::fs::read_to_string(&threads_path) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        if let Some(arr) = v.get("threads").and_then(|t| t.as_array()) {
+            for t in arr.iter().rev().take(4) {
+                let title = t["title"].as_str().unwrap_or("").trim();
+                let preview = t["preview"].as_str().unwrap_or("").trim();
+                let combined = format!("{title} {preview}");
+                let toks = topic_tokens(&combined);
+                if toks.len() >= 2 {
+                    person_topics.push((p.name.clone(), title.to_string(), toks));
+                }
+            }
+        }
+    }
+
+    let mut overlaps = Vec::new();
+    let mut seen_pairs: HashSet<(String, String)> = HashSet::new();
+    for i in 0..person_topics.len() {
+        for j in (i + 1)..person_topics.len() {
+            let (ref name_a, ref title_a, ref toks_a) = person_topics[i];
+            let (ref name_b, _, ref toks_b) = person_topics[j];
+            if name_a == name_b {
+                continue;
+            }
+            let inter = toks_a.intersection(toks_b).count();
+            let union = toks_a.union(toks_b).count().max(1);
+            let sim = (inter as f64) / (union as f64);
+            if sim >= 0.45 {
+                let mut pair = [name_a.clone(), name_b.clone()];
+                pair.sort();
+                if seen_pairs.insert((pair[0].clone(), pair[1].clone())) {
+                    let sim_pct = (sim * 100.0).round().clamp(45.0, 100.0) as u8;
+                    overlaps.push(CoordinationOverlap {
+                        topic: if title_a.is_empty() {
+                            toks_a
+                                .intersection(toks_b)
+                                .take(3)
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        } else {
+                            title_a.clone()
+                        },
+                        people: vec![pair[0].clone(), pair[1].clone()],
+                        similarity_pct: sim_pct,
+                        suggestion: format!(
+                            "{} and {} have parallel threads (~{}% overlap) — consider sharing a Dojo playbook or coordinating.",
+                            pair[0], pair[1], sim_pct
+                        ),
+                    });
+                    if overlaps.len() >= 5 {
+                        break;
+                    }
+                }
+            }
+        }
+        if overlaps.len() >= 5 {
+            break;
+        }
+    }
+
+    InstitutionalPulse {
+        active_bottlenecks,
+        running_experiments,
+        winning_experiments,
+        avg_winning_lift_pct,
+        shared_breakthroughs: breakthroughs.len(),
+        floor_rising_pct: (floor_rising_pct * 10.0).round() / 10.0,
+        coordination_overlaps: overlaps,
+    }
+}
+
+pub fn render_leverage_for_prompt(root_data_dir: &Path, caller_role: &str) -> String {
+    let list = load_bottlenecks(root_data_dir);
+    let active: Vec<&GrowthBottleneck> = list.iter().filter(|b| b.status == "active").collect();
+    if active.is_empty() {
+        return String::new();
+    }
+    let role_lc = caller_role.trim().to_ascii_lowercase();
+    let mut prioritized: Vec<&GrowthBottleneck> = active
+        .iter()
+        .copied()
+        .filter(|b| {
+            let o = b.owner_role.trim().to_ascii_lowercase();
+            o == "all" || o.is_empty() || role_lc.contains(&o) || o.contains(&role_lc)
+        })
+        .collect();
+    if prioritized.is_empty() {
+        prioritized = active;
+    }
+    let mut lines = vec!["\n\n         COMPANY ECONOMIC LEVERAGE PRIORITIES (align deliverables to these north-star bottlenecks when relevant):".to_string()];
+    for bn in prioritized.into_iter().take(4) {
+        lines.push(format!(
+            "         - [{}] {} — {}: {:.1} -> {:.1} {} ({})",
+            bn.category,
+            bn.title,
+            bn.north_star_metric,
+            bn.current_value,
+            bn.target_value,
+            bn.unit,
+            bn.cadence
+        ));
+    }
+    let mut joined = lines.join("\n");
+    if joined.len() > 780 {
+        joined.truncate(777);
+        joined.push_str("...");
+    }
+    joined
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bottleneck_experiment_lift_and_dojo_promotion_work_end_to_end() {
+        let dir = std::env::temp_dir().join(format!("ergon-growth-test-{}", now_millis()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let bn = upsert_bottleneck(
+            &dir,
+            None,
+            "Qualified Installer Flow",
+            "recruiting",
+            "Qualified applicants / wk",
+            "applicants",
+            12.0,
+            None,
+            30.0,
+            Some("operations"),
+            Some("weekly"),
+            true,
+            None,
+        )
+        .unwrap();
+        assert_eq!(bn.category, "recruiting");
+
+        let exp = create_experiment(
+            &dir,
+            &bn.id,
+            "Mobile-first 60s installer intake",
+            "Replacing 5-page form with SMS-verified 3-step screen raises completion rate.",
+            "recruiting_funnel",
+            vec!["Control 5-step".into(), "3-step express".into()],
+            None,
+            Some(12.0),
+            None,
+            "admin",
+        )
+        .unwrap();
+
+        let done = record_experiment_outcome(
+            &dir,
+            &exp.id,
+            24.0,
+            "winner",
+            vec!["intake-v2.html".into()],
+            true,
+            "admin",
+            "Operator",
+        )
+        .unwrap();
+        assert_eq!(done.verdict, "winner");
+        assert_eq!(done.lift_pct, Some(100.0));
+        assert!(done.promoted_breakthrough_id.is_some());
+
+        let updated_bn = load_bottlenecks(&dir).into_iter().next().unwrap();
+        assert_eq!(updated_bn.current_value, 24.0);
+        assert_eq!(crate::sensei::load_breakthroughs(&dir).len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn institutional_pulse_detects_cross_employee_overlap() {
+        let dir = std::env::temp_dir().join(format!("ergon-pulse-test-{}", now_millis()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for pid in ["maya", "alex"] {
+            let p_dir = dir.join("people").join(pid);
+            std::fs::create_dir_all(&p_dir).unwrap();
+            let threads = json!({
+                "threads": [{
+                    "id": "main",
+                    "title": "Rewriting landing conversion headline pricing estimator",
+                    "preview": "Auditing landing conversion pricing estimator bounce rate"
+                }]
+            });
+            std::fs::write(p_dir.join("threads.json"), threads.to_string()).unwrap();
+        }
+        let people = vec![
+            crate::Person { id: "maya".into(), name: "Maya".into(), role: "ops".into() },
+            crate::Person { id: "alex".into(), name: "Alex".into(), role: "marketing".into() },
+        ];
+        let pulse = institutional_pulse(&dir, &people);
+        assert_eq!(pulse.coordination_overlaps.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
