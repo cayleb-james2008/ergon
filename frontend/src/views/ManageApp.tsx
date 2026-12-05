@@ -40,7 +40,6 @@ import {
 } from "@/components/ui/table";
 import { BarList } from "@/components/BarList/BarList";
 import { ProgressCircle } from "@/components/ProgressCircle/ProgressCircle";
-import { SparkAreaChart } from "@/components/SparkChart/SparkChart";
 import { Tracker, type TrackerBlockProps } from "@/components/Tracker/Tracker";
 import {
   KanbanBoard,
@@ -392,22 +391,8 @@ export function ManageApp({
   const firstOwner = teamAgents[0]?.human_owner_name || signedInName || "You";
   const firstDonts = teamAgents[0]?.donts_policy?.join(", ") || "send messages, spend money, or change prices without approval";
 
-  const fleetHealthPct = useMemo(() => {
-    if (nodes.length === 0) return 100;
-    return Math.round((onlineNodes.length / nodes.length) * 100);
-  }, [nodes.length, onlineNodes.length]);
-
-  const opsThroughputData = useMemo(() => {
-    const base = Math.max(1, managementSwarms.length);
-    return [
-      { slot: "T-5", active: Math.max(1, base - 2) },
-      { slot: "T-4", active: Math.max(1, base - 1) },
-      { slot: "T-3", active: base },
-      { slot: "T-2", active: base + onlineNodes.length },
-      { slot: "T-1", active: base + openTickets.length },
-      { slot: "Now", active: Math.max(1, activeDelegations.length + onlineNodes.length) },
-    ];
-  }, [activeDelegations.length, managementSwarms.length, onlineNodes.length, openTickets.length]);
+  // No computers means there is no health figure to show, not a perfect one.
+  const fleetHealthPct = nodes.length ? Math.round((onlineNodes.length / nodes.length) * 100) : null;
 
   const fleetTrackerBlocks: TrackerBlockProps[] = useMemo(() => {
     if (nodes.length === 0) {
@@ -589,17 +574,8 @@ export function ManageApp({
             <span className="text-xs font-medium text-ink-2">Delegated Swarms</span>
             <Activity className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
           </div>
-          <div className="flex items-end justify-between gap-2">
-            <div className="text-2xl font-semibold tabular-nums text-ink">
-              <SlidingNumber value={managementSwarms.length} />
-            </div>
-            <SparkAreaChart
-              data={opsThroughputData}
-              index="slot"
-              categories={["active"]}
-              colors={["blue"]}
-              className="h-10 w-24"
-            />
+          <div className="text-2xl font-semibold tabular-nums text-ink">
+            <SlidingNumber value={managementSwarms.length} />
           </div>
           <span className="text-xs text-ink-2">{activeDelegations.length} currently active</span>
         </div>
@@ -614,9 +590,11 @@ export function ManageApp({
               <SlidingNumber value={onlineNodes.length} />
               <span className="text-sm font-normal text-ink-2"> / {nodes.length}</span>
             </div>
-            <ProgressCircle value={fleetHealthPct} radius={22} strokeWidth={5} variant="success">
-              <span className="text-xs font-medium text-ink">{fleetHealthPct}%</span>
-            </ProgressCircle>
+            {fleetHealthPct !== null && (
+              <ProgressCircle value={fleetHealthPct} radius={22} strokeWidth={5} variant="success">
+                <span className="text-xs font-medium text-ink">{fleetHealthPct}%</span>
+              </ProgressCircle>
+            )}
           </div>
           <Tracker data={fleetTrackerBlocks} className="h-2" />
         </div>

@@ -1247,3 +1247,11 @@ fn on_a_shared_server_a_ticket_fix_never_runs_on_the_server_for_an_offline_compu
         assert!(!marker.exists() && !written.exists(), "{fix} was applied to the server: {out:?}");
     }
 }
+
+#[test]
+fn a_server_only_this_machine_can_reach_offers_no_phone_address() {
+    let env = TestEnv::new("loopback-urls");
+    let addr = spawn_server(env.cfg.clone());
+    let status = http_req(addr, "GET", "/api/status", None, &[], None).json();
+    assert_eq!(status["network_urls"], json!([]), "{status}");
+}

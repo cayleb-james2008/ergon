@@ -36,6 +36,9 @@ itself from the newest release (see README, "Versions and updates").
 - The Coolify compose file published plain HTTP on the host; it now uses `expose`.
 - A hub stopped answering once 128 windows and paired computers were connected. Their long-lived connections now have a separate allowance (2048, at most 64 for one person or computer).
 - The hub kept the connection of a computer that had gone silent; it now closes it after a minute.
+- Figures that were not measured are gone: the readiness score gave an empty company points, fleet health read 100% with no computers, the swarm chart was made up, and a run without a plan showed 35%.
+- The theme choices in Settings show their icon beside the name again.
+- A server that only this computer can reach no longer offers network addresses for phones.
 
 ## 0.51.0 - 2026-12-04
 

@@ -564,7 +564,13 @@ pub(super) fn serve_inner(
             (addr.port(), !addr.ip().is_loopback())
         })
         .unwrap_or((8787, false));
-    let local_ips = detect_local_ipv4_addrs();
+    // A server bound to this machine only cannot be reached at its network addresses,
+    // so none are offered to phones or other computers.
+    let local_ips = if non_loopback_bind {
+        detect_local_ipv4_addrs()
+    } else {
+        Vec::new()
+    };
     if non_loopback_bind {
         for ip in &local_ips {
             if !allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(ip)) {

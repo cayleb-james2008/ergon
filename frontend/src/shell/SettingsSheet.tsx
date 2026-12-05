@@ -301,8 +301,11 @@ export function SettingsSheet({
                       theme === id ? "text-ink" : "text-ink-2"
                     )}
                   >
-                    <Icon className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                    <span>{label}</span>
+                    {/* One row: AnimatedBackground wraps the content in a block. */}
+                    <span className="inline-flex items-center gap-1.5">
+                      <Icon className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                      <span>{label}</span>
+                    </span>
                   </Button>
                 ))}
               </AnimatedBackground>
@@ -359,7 +362,7 @@ export function SettingsSheet({
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Engine version</span>
-                <span className="font-mono text-xs text-ink-2">{status?.version || "0.50.0"}</span>
+                <span className="font-mono text-xs text-ink-2">{status?.version || "—"}</span>
               </div>
               {!isManagerConsole && (
                 <div className="flex items-center justify-between gap-2">
