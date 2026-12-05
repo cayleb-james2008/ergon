@@ -143,11 +143,13 @@ fn copy_clean_uninstaller(dest: &Path) -> Result<(), String> {
     write_atomic_bytes(dest, clean_bytes)
 }
 
+/// Stops this edition's own processes only. The path prefix ends in a backslash so that
+/// `C:\Program Files\Ergon` never matches `C:\Program Files\Ergon Management\...`.
 fn stop_processes_in_dir(install_dir: &Path, data_dir: &Path) {
     let inst_str = install_dir.to_string_lossy().replace('\'', "''");
     let data_str = data_dir.to_string_lossy().replace('\'', "''");
     let ps = format!(
-        "$inst = '{inst_str}'; $dat = '{data_str}'; \
+        "$inst = ('{inst_str}').TrimEnd('\\') + '\\'; $dat = ('{data_str}').TrimEnd('\\') + '\\'; \
          Get-Process -Name 'ergon','ergon-manager','ergon-desktop' -ErrorAction SilentlyContinue | Where-Object {{ \
            try {{ $_.Path -and $_.Path.StartsWith($inst, [System.StringComparison]::OrdinalIgnoreCase) }} catch {{ $false }} \
          }} | Stop-Process -Force -ErrorAction SilentlyContinue; \
@@ -280,27 +282,36 @@ fn register_add_remove_programs(
     );
 }
 
-fn configure_firewall(cli_exe: &Path, port: u16, allow: bool) {
+/// Inbound rule scoped to this program, this TCP port and Private/Domain networks
+/// only (never Public). Only created when LAN access is on; failures are logged.
+fn configure_firewall(cli_exe: &Path, port: u16, allow: bool, log: &InstallLog) {
     let rule = format!("Ergon Server (TCP {port})");
     let _ = hidden_cmd("netsh.exe")
         .args(["advfirewall", "firewall", "delete", "rule", &format!("name={rule}")])
         .output();
-    if allow {
-        let _ = hidden_cmd("netsh.exe")
-            .args([
-                "advfirewall",
-                "firewall",
-                "add",
-                "rule",
-                &format!("name={rule}"),
-                "dir=in",
-                "action=allow",
-                "protocol=TCP",
-                &format!("localport={port}"),
-                &format!("program={}", cli_exe.display()),
-                "profile=private,domain",
-            ])
-            .output();
+    if !allow {
+        log.line("firewall: LAN access off, no inbound rule created");
+        return;
+    }
+    let out = hidden_cmd("netsh.exe")
+        .args([
+            "advfirewall",
+            "firewall",
+            "add",
+            "rule",
+            &format!("name={rule}"),
+            "dir=in",
+            "action=allow",
+            "protocol=TCP",
+            &format!("localport={port}"),
+            &format!("program={}", cli_exe.display()),
+            "profile=private,domain",
+        ])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => log.line(&format!("firewall: allowed TCP {port} for {} (Private, Domain)", cli_exe.display())),
+        Ok(o) => log.line(&format!("firewall: netsh failed: {}", String::from_utf8_lossy(&o.stdout).trim())),
+        Err(e) => log.line(&format!("firewall: could not run netsh: {e}")),
     }
 }
 
@@ -340,6 +351,183 @@ fn fetch_status_urls(port: u16) -> (bool, Vec<String>) {
     (true, phone_urls)
 }
 
+// ---------------------------------------------------------------------------
+// Install log
+// ---------------------------------------------------------------------------
+
+/// `%ProgramData%\Ergon[ Management]\logs\install.log`, next to (not inside) the data
+/// directory so a rollback or purge never deletes the evidence of a failed install.
+pub fn log_path(data_dir: &Path) -> PathBuf {
+    data_dir.parent().unwrap_or(data_dir).join("logs").join("install.log")
+}
+
+fn redact(msg: &str) -> String {
+    let mut out = String::with_capacity(msg.len());
+    let mut rest = msg;
+    while let Some(i) = rest.find("ergd_") {
+        out.push_str(&rest[..i]);
+        out.push_str("ergd_***");
+        let tail = &rest[i + 5..];
+        let n = tail
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+            .count();
+        rest = &tail[n..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn utc_stamp() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0) as i64;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // civil-from-days (Howard Hinnant)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+}
+
+pub struct InstallLog {
+    path: PathBuf,
+}
+
+impl InstallLog {
+    pub fn open(data_dir: &Path) -> Self {
+        let path = log_path(data_dir);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let log = Self { path };
+        log.line(&format!("---- Ergon setup {} ----", env!("CARGO_PKG_VERSION")));
+        log
+    }
+
+    pub fn line(&self, msg: &str) {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.path) {
+            let _ = writeln!(f, "[{}] {}", utc_stamp(), redact(msg));
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Port selection, hub preflight, enrollment
+// ---------------------------------------------------------------------------
+
+/// A port is free only if nothing answers on loopback and loopback can bind it. Never bind
+/// 0.0.0.0 here: on Windows a wildcard listener makes Defender Firewall pop up "allow this app
+/// on public and private networks?" for the installer itself. A wildcard listener held by
+/// another program (a hub on this PC) still answers the loopback connect, so it is caught too.
+fn port_is_free(port: u16) -> bool {
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    let loopback = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&loopback, Duration::from_millis(400)).is_ok() {
+        return false;
+    }
+    TcpListener::bind(loopback).is_ok()
+}
+
+/// `requested` if free, otherwise the next free port above it. The employee edition
+/// shares computers with the hub, whose default port is the same 8787.
+pub fn pick_port(requested: u16, is_free: impl Fn(u16) -> bool) -> Option<u16> {
+    (0..64u32)
+        .filter_map(|i| u16::try_from(requested as u32 + i).ok())
+        .find(|p| is_free(*p))
+}
+
+fn preflight_hub(hub: &str, log: &InstallLog) -> Result<(), String> {
+    if !hub.starts_with("http://") {
+        log.line("hub preflight skipped (https is verified by the enrollment step)");
+        return Ok(());
+    }
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(5))
+        .timeout(Duration::from_secs(8))
+        .build();
+    let url = format!("{hub}/api/health");
+    log.line(&format!("hub preflight: GET {url}"));
+    let (status, ctype, body) = match agent.get(&url).call() {
+        Ok(r) => {
+            let ct = r.content_type().to_string();
+            (r.status(), ct, r.into_string().unwrap_or_default())
+        }
+        Err(ureq::Error::Status(code, r)) => {
+            let ct = r.content_type().to_string();
+            (code, ct, r.into_string().unwrap_or_default())
+        }
+        Err(e) => {
+            return Err(format!(
+                "cannot reach the hub at {hub}: {e}. Check that the hub PC is on, that this PC is on the same network or VPN, and that the hub's firewall allows its port."
+            ))
+        }
+    };
+    crate::pairing::judge_health_body(status, &ctype, &body).map_err(|e| format!("{hub}: {e}"))
+}
+
+fn enroll_with_hub(
+    cli_exe: &Path,
+    hub: &str,
+    token: &str,
+    key: &str,
+    data_dir: &Path,
+    pc_name: &str,
+    log: &InstallLog,
+) -> Result<(), String> {
+    let mut cmd = hidden_cmd(&cli_exe.to_string_lossy());
+    cmd.args(["node-agent", "--enroll", "--hub", hub, "--token", token, "--data"])
+        .arg(data_dir)
+        .args(["--name", pc_name]);
+    if !key.is_empty() {
+        cmd.args(["--hub-pubkey", key]);
+    }
+    log.line(&format!("enrolling '{pc_name}' with {hub}"));
+    let out = cmd.output().map_err(|e| format!("could not run {}: {e}", cli_exe.display()))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    log.line(&format!("enroll exit={:?} stdout={stdout} stderr={stderr}", out.status.code()));
+    if out.status.success() {
+        return Ok(());
+    }
+    let detail = if stderr.is_empty() { stdout } else { stderr };
+    Err(format!(
+        "pairing with the hub failed. {}",
+        detail.trim_start_matches("ergon node-agent --enroll:").trim()
+    ))
+}
+
+#[derive(Default)]
+struct Footprint {
+    install_dir_existed: bool,
+    data_dir_existed: bool,
+}
+
+fn rollback(install_dir: &Path, data_dir: &Path, port: u16, fp: &Footprint, log: &InstallLog) {
+    if fp.install_dir_existed {
+        log.line("rollback: an earlier install exists, so files were left in place");
+        return;
+    }
+    log.line("rollback: removing the partial install (service, tasks, firewall, shortcuts, files)");
+    match run_uninstall(install_dir, data_dir, !fp.data_dir_existed, Some(port), |_, _| {}) {
+        Ok(()) => log.line("rollback: done"),
+        Err(e) => log.line(&format!("rollback: incomplete: {e}")),
+    }
+}
+
 pub fn run_install<F>(
     cfg: &PreconfiguredSetup,
     install_dir: &Path,
@@ -349,22 +537,103 @@ pub fn run_install<F>(
 where
     F: FnMut(u8, &str),
 {
+    let log = InstallLog::open(data_dir);
+    log.line(&format!(
+        "edition={} install_dir={} data_dir={}",
+        if is_management_edition() { "management" } else { "employee" },
+        install_dir.display(),
+        data_dir.display()
+    ));
+    let mut fp = Footprint {
+        install_dir_existed: install_dir.join(cli_exe_name()).exists(),
+        data_dir_existed: data_dir.exists(),
+    };
+    let mut port_used = cfg.port;
+    let res = install_steps(cfg, install_dir, data_dir, &log, &mut fp, &mut port_used, &mut on_progress);
+    match res {
+        Ok(r) => {
+            log.line(&format!(
+                "install complete: port={} enrolled={} health_ok={}",
+                r.port, r.enrolled_node, r.health_ok
+            ));
+            Ok(r)
+        }
+        Err(e) => {
+            log.line(&format!("INSTALL FAILED: {e}"));
+            rollback(install_dir, data_dir, port_used, &fp, &log);
+            Err(format!("{e}\n\nNothing was left half-installed. Details: {}", log.path().display()))
+        }
+    }
+}
+
+fn install_steps<F>(
+    cfg: &PreconfiguredSetup,
+    install_dir: &Path,
+    data_dir: &Path,
+    log: &InstallLog,
+    _fp: &mut Footprint,
+    port_used: &mut u16,
+    on_progress: &mut F,
+) -> Result<InstallResult, String>
+where
+    F: FnMut(u8, &str),
+{
     let is_host = is_management_edition();
     let role_mode = if is_host { "manager" } else { "employee" };
     let svc_name = service_name();
-    let port = if cfg.port > 0 { cfg.port } else { 8787 };
-    let bind_host = if is_host || cfg.phone_access {
-        "0.0.0.0"
-    } else {
-        "127.0.0.1"
-    };
+
+    // 1. Work out what was pasted before touching the machine.
+    on_progress(3, "Checking the pairing details...");
+    let mut pairing = crate::pairing::Pairing::default();
+    if !is_host {
+        pairing = crate::pairing::resolve(&[
+            &cfg.pair_code,
+            &cfg.hub_url,
+            &cfg.pair_token,
+            &cfg.hub_pubkey_hex,
+        ])
+        .map_err(|e| format!("The pairing details cannot be used: {e}"))?;
+        let already = data_dir.join("node_identity.json").exists();
+        crate::pairing::require_complete(&pairing, already)
+            .map_err(|e| format!("The pairing details are incomplete: {e}"))?;
+        if !pairing.hub_url.is_empty() {
+            log.line(&format!(
+                "pairing: hub={} token_present={} key_pinned={}",
+                pairing.hub_url,
+                !pairing.token.is_empty(),
+                !pairing.hub_pubkey_hex.is_empty()
+            ));
+            if !pairing.token.is_empty() {
+                on_progress(6, "Contacting your Management Hub...");
+                preflight_hub(&pairing.hub_url, log).map_err(|e| format!("Cannot pair: {e}"))?;
+            }
+        }
+    }
 
     on_progress(10, "Stopping any existing Ergon background services...");
     let _ = hidden_cmd("sc.exe").args(["stop", svc_name]).output();
-    let _ = hidden_cmd("schtasks.exe")
-        .args(["/End", "/TN", "ErgonNodeAgent"])
-        .output();
+    if !is_host {
+        // ErgonNodeAgent belongs to the employee edition; a hub install on the same PC leaves it running.
+        let _ = hidden_cmd("schtasks.exe")
+            .args(["/End", "/TN", "ErgonNodeAgent"])
+            .output();
+    }
     stop_processes_in_dir(install_dir, data_dir);
+
+    // 2. Pick a port that is actually free (employee and hub often share a PC).
+    let requested = if cfg.port > 0 { cfg.port } else { 8787 };
+    let port = pick_port(requested, port_is_free)
+        .ok_or_else(|| format!("no free TCP port found from {requested} upward"))?;
+    if port != requested {
+        log.line(&format!("port {requested} is in use on this PC; using {port}"));
+        on_progress(14, &format!("Port {requested} is taken on this PC, using {port} instead..."));
+    }
+    *port_used = port;
+    // Management pages are always loopback-only inside the hub; this only decides
+    // whether other PCs may reach the hub's port at all.
+    let lan = cfg.phone_access;
+    let bind_host = if lan { "0.0.0.0" } else { "127.0.0.1" };
+    log.line(&format!("bind={bind_host} port={port} lan_access={lan}"));
 
     on_progress(25, "Installing Ergon runtime and native desktop app...");
     std::fs::create_dir_all(install_dir)
@@ -388,11 +657,11 @@ where
         format!("ERGON_MODE={role_mode}"),
         "ERGON_NO_OPEN=1".to_string(),
     ];
-    if !cfg.hub_url.trim().is_empty() {
-        env_lines.push(format!("ERGON_HUB_URL={}", cfg.hub_url.trim()));
+    if !pairing.hub_url.is_empty() {
+        env_lines.push(format!("ERGON_HUB_URL={}", pairing.hub_url));
     }
-    if !cfg.hub_pubkey_hex.trim().is_empty() {
-        env_lines.push(format!("ERGON_HUB_PUBKEY={}", cfg.hub_pubkey_hex.trim()));
+    if !pairing.hub_pubkey_hex.is_empty() {
+        env_lines.push(format!("ERGON_HUB_PUBKEY={}", pairing.hub_pubkey_hex));
     }
     let env_text = format!("{}\r\n", env_lines.join("\r\n"));
     std::fs::write(data_dir.join("ergon.env"), env_text.as_bytes())
@@ -401,9 +670,26 @@ where
     let cli_str = cli_exe.to_string_lossy().to_string();
     let data_str = data_dir.to_string_lossy().to_string();
 
+    // 3. Pair BEFORE the service and shortcuts exist, so a refusal leaves nothing behind.
+    let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "WORKSTATION".to_string());
+    let mut enrolled_node = false;
+    if !is_host && !pairing.hub_url.is_empty() && !pairing.token.is_empty() {
+        on_progress(50, "Pairing this PC with your Management Hub...");
+        enroll_with_hub(
+            &cli_exe,
+            &pairing.hub_url,
+            &pairing.token,
+            &pairing.hub_pubkey_hex,
+            data_dir,
+            &pc_name,
+            log,
+        )?;
+        enrolled_node = true;
+    }
+
     if is_host && !cfg.admin_user.trim().is_empty() && !cfg.admin_password.is_empty() {
-        on_progress(52, "Creating Management Console administrator account...");
-        let _ = run_hidden(
+        on_progress(54, "Creating Management Console administrator account...");
+        let r = run_hidden(
             &cli_str,
             &[
                 "user",
@@ -417,6 +703,10 @@ where
                 &data_str,
             ],
         );
+        if let Err(e) = r {
+            log.line(&format!("admin account creation failed: {e}"));
+            return Err("could not create the administrator account (see the log); the password may be too short".to_string());
+        }
     }
 
     on_progress(60, "Installing Ergon Windows service with auto-recovery...");
@@ -436,44 +726,27 @@ where
     if is_host {
         svc_args.extend(["--mode", "manager"]);
     }
-    run_hidden(&cli_str, &svc_args)?;
+    run_hidden(&cli_str, &svc_args).map_err(|e| {
+        log.line(&format!("service install failed: {e}"));
+        format!("could not install the Ergon background service: {e}")
+    })?;
 
     on_progress(72, "Configuring local network firewall rules...");
-    configure_firewall(&cli_exe, port, is_host || cfg.phone_access);
+    configure_firewall(&cli_exe, port, lan, log);
 
-    let mut enrolled_node = false;
-    if !is_host && !cfg.hub_url.trim().is_empty() && !cfg.pair_token.trim().is_empty() {
-        on_progress(80, "Pairing this PC with your Management Hub...");
-        let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "WORKSTATION".to_string());
-        let mut enroll_args = vec![
-            "node-agent",
-            "--enroll",
-            "--hub",
-            cfg.hub_url.trim(),
-            "--token",
-            cfg.pair_token.trim(),
-            "--data",
-            &data_str,
-            "--name",
-            &pc_name,
-        ];
-        if !cfg.hub_pubkey_hex.trim().is_empty() {
-            enroll_args.extend(["--hub-pubkey", cfg.hub_pubkey_hex.trim()]);
-        }
-        run_hidden(&cli_str, &enroll_args)?;
+    if enrolled_node {
+        on_progress(80, "Registering the workstation agent...");
         register_node_agent_task(
             &desktop_exe,
-            cfg.hub_url.trim(),
-            cfg.hub_pubkey_hex.trim(),
+            &pairing.hub_url,
+            &pairing.hub_pubkey_hex,
             data_dir,
             &pc_name,
-        )?;
-        enrolled_node = true;
-    } else if is_host {
-        let _ = hidden_cmd("schtasks.exe")
-            .args(["/Delete", "/TN", "ErgonNodeAgent", "/F"])
-            .output();
+        )
+        .map_err(|e| format!("could not register the workstation agent task: {e}"))?;
     }
+    // The hub edition never touches ErgonNodeAgent: on a PC that also runs the employee
+    // edition, that task belongs to the employee install.
 
     on_progress(88, "Creating desktop and Start Menu shortcuts...");
     create_shortcuts(&desktop_exe, install_dir, is_host, port)?;
@@ -481,6 +754,7 @@ where
 
     on_progress(95, "Verifying local Ergon service health...");
     let (health_ok, phone_urls) = fetch_status_urls(port);
+    log.line(&format!("local health_ok={health_ok}"));
     let hub_fingerprint = if is_host {
         std::fs::read_to_string(data_dir.join("hub_identity.json"))
             .ok()
@@ -511,6 +785,13 @@ where
         enrolled_node,
         health_ok,
     })
+}
+
+fn port_from_env_file(data_dir: &Path) -> Option<u16> {
+    let text = std::fs::read_to_string(data_dir.join("ergon.env")).ok()?;
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix("ERGON_PORT="))
+        .and_then(|v| v.trim().parse::<u16>().ok())
 }
 
 pub fn run_uninstall<F>(
@@ -549,27 +830,43 @@ where
     stop_processes_in_dir(install_dir, data_dir);
 
     on_progress(55, "Removing firewall rules and shortcuts...");
-    let port = port_hint.unwrap_or(8787);
+    let port = port_hint
+        .or_else(|| port_from_env_file(data_dir))
+        .unwrap_or(8787);
     let rule = format!("Ergon Server (TCP {port})");
     let _ = hidden_cmd("netsh.exe")
         .args(["advfirewall", "firewall", "delete", "rule", &format!("name={rule}")])
         .output();
 
+    // The two editions share the "Ergon" Start Menu folder and the public desktop, so each one
+    // removes only its own shortcut and the folder only when nothing else is left in it.
+    let own_lnk = if is_management_edition() {
+        "Ergon Management Console.lnk"
+    } else {
+        "Ergon.lnk"
+    };
     let ps_clean = r#"
-$items = @(
+$lnk = '__LNK__'
+$folders = @(
   (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Ergon'),
-  (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Ergon'),
-  (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Ergon.lnk'),
-  (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Ergon Management Console.lnk'),
-  (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Ergon.lnk'),
-  (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Ergon Management Console.lnk')
+  (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Ergon')
 )
-foreach ($i in $items) {
-  if (Test-Path -LiteralPath $i) { Remove-Item -LiteralPath $i -Recurse -Force -ErrorAction SilentlyContinue }
+$files = @(
+  (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $lnk),
+  (Join-Path ([Environment]::GetFolderPath('Desktop')) $lnk)
+) + ($folders | ForEach-Object { Join-Path $_ $lnk })
+foreach ($f in $files) {
+  if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
 }
-"#;
+foreach ($d in $folders) {
+  if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue)) {
+    Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
+  }
+}
+"#
+    .replace("__LNK__", own_lnk);
     let _ = hidden_cmd("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_clean])
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_clean])
         .output();
 
     let key = arp_reg_key();
@@ -655,4 +952,130 @@ pub fn launch_desktop_app(install_dir: &Path, _role: &str, port: u16) -> Result<
     cmd.spawn()
         .map_err(|e| format!("launch {}: {e}", desktop_exe.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ergon-setup-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn fake_server(content_type: &'static str, body: &'static str) -> String {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for s in l.incoming().take(4) {
+                let mut s = s.unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = s.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = s.write_all(resp.as_bytes());
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn redacts_tokens_in_log_lines() {
+        assert_eq!(redact("x ergd_abc-123_Z y ergd_q"), "x ergd_*** y ergd_***");
+        assert_eq!(redact("no secrets"), "no secrets");
+    }
+
+    #[test]
+    fn port_picker_skips_busy_ports() {
+        assert_eq!(pick_port(8787, |_| true), Some(8787));
+        assert_eq!(pick_port(8787, |p| p >= 8789), Some(8789));
+        assert_eq!(pick_port(65535, |_| false), None);
+        // a wildcard listener held by another program (hub on the same PC)
+        let held = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
+        let busy = held.local_addr().unwrap().port();
+        assert_ne!(pick_port(busy, port_is_free), Some(busy));
+        // a loopback-only listener (the Windows case that slipped past a wildcard-only check)
+        let lo = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let lo_port = lo.local_addr().unwrap().port();
+        assert!(!port_is_free(lo_port));
+        drop(lo);
+    }
+
+    #[test]
+    fn log_lives_beside_data_dir_and_survives_purge() {
+        let root = scratch("log");
+        let data = root.join("Ergon").join("data");
+        let log = InstallLog::open(&data);
+        log.line("hello ergd_secret");
+        assert_eq!(log.path(), root.join("Ergon").join("logs").join("install.log"));
+        let text = std::fs::read_to_string(log.path()).unwrap();
+        assert!(text.contains("hello ergd_***") && !text.contains("secret"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preflight_rejects_html_redirect_pages_and_non_hubs() {
+        let root = scratch("pre");
+        let log = InstallLog::open(&root.join("Ergon").join("data"));
+        let html = fake_server("text/html", "<html>sign in</html>");
+        let e = preflight_hub(&html, &log).unwrap_err();
+        assert!(e.contains("web page"), "{e}");
+        let emp = fake_server("application/json", r#"{"name":"ergon","mode":"employee"}"#);
+        assert!(preflight_hub(&emp, &log).unwrap_err().contains("employee workstation"));
+        let hub = fake_server("application/json", r#"{"name":"ergon","mode":"manager"}"#);
+        assert!(preflight_hub(&hub, &log).is_ok());
+        let dead = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}", l.local_addr().unwrap())
+        };
+        assert!(preflight_hub(&dead, &log).unwrap_err().contains("cannot reach"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn bad_paste_fails_before_touching_the_machine_and_keeps_a_log() {
+        let root = scratch("badpaste");
+        let (inst, data) = (root.join("Program Files").join("Ergon"), root.join("Ergon").join("data"));
+        let cfg = PreconfiguredSetup {
+            hub_url: "https://mail.google.com/mail/u/0/#inbox/abc".to_string(),
+            ..PreconfiguredSetup::default()
+        };
+        let mut steps = Vec::new();
+        let err = match run_install(&cfg, &inst, &data, |p, m| steps.push((p, m.to_string()))) {
+            Ok(_) => panic!("a Gmail link must not install"),
+            Err(e) => e,
+        };
+        assert!(err.contains("Google/Gmail"), "{err}");
+        assert!(err.contains("install.log"), "{err}");
+        assert!(!inst.exists(), "no install dir may be created");
+        assert!(!data.exists(), "no data dir may be created");
+        let log = std::fs::read_to_string(log_path(&data)).unwrap();
+        assert!(log.contains("INSTALL FAILED"), "{log}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn failure_after_extraction_rolls_back_a_fresh_install() {
+        // Linux builds carry no payload, so extraction fails after the directories exist:
+        // the same cleanup path a refused pairing takes on Windows.
+        let root = scratch("rollback");
+        let (inst, data) = (root.join("Program Files").join("Ergon"), root.join("Ergon").join("data"));
+        let cfg = PreconfiguredSetup::default();
+        let err = match run_install(&cfg, &inst, &data, |_, _| {}) {
+            Ok(_) => panic!("empty payload must fail"),
+            Err(e) => e,
+        };
+        assert!(err.contains("Nothing was left half-installed"), "{err}");
+        assert!(!inst.exists(), "install dir rolled back");
+        assert!(!data.exists(), "fresh data dir rolled back");
+        let log = std::fs::read_to_string(log_path(&data)).unwrap();
+        assert!(log.contains("rollback: done"), "{log}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

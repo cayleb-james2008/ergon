@@ -29,6 +29,35 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_API: &str = "https://api.github.com";
+
+/// The public release: the employee edition only.
+pub const PUBLIC_REPO: &str = "cayleb-james2008/ergon";
+/// The private release that carries the management edition.
+pub const MANAGEMENT_REPO: &str = "cayleb-james2008/ergon-management";
+
+/// Where this build looks for updates by default: a management build must follow the
+/// management release, never the public (employee) one.
+pub fn default_repo() -> &'static str {
+    if cfg!(feature = "management") {
+        MANAGEMENT_REPO
+    } else {
+        PUBLIC_REPO
+    }
+}
+
+/// True when `repo` would replace a management build with the employee edition. Only the real
+/// GitHub API counts: an operator who points `ERGON_UPDATE_API` at a mirror chose that deliberately.
+pub fn crosses_edition(repo: &str, management_build: bool) -> bool {
+    management_build && repo.trim().eq_ignore_ascii_case(PUBLIC_REPO)
+}
+
+impl Updater {
+    fn would_cross_edition(&self) -> bool {
+        self.cfg.api == DEFAULT_API && crosses_edition(&self.cfg.repo, cfg!(feature = "management"))
+    }
+}
+
+const CROSS_EDITION_MSG: &str = "this is the management edition; it will not look for or install updates from the public employee release. Point ERGON_UPDATE_REPO at your management release repository, or reinstall from the management installer";
 const MAX_REDIRECTS: usize = 5;
 const MAX_ASSET_BYTES: u64 = 300 * 1024 * 1024;
 const MAX_JSON_BYTES: u64 = 2 * 1024 * 1024;
@@ -420,6 +449,9 @@ impl Updater {
     }
 
     fn fetch_latest(&self) -> Result<Release, String> {
+        if self.would_cross_edition() {
+            return Err(CROSS_EDITION_MSG.to_string());
+        }
         let url = format!("{}/repos/{}/releases/latest", self.cfg.api, self.cfg.repo);
         let body = http_get(&url, MAX_JSON_BYTES, self.cfg.api == DEFAULT_API)?;
         let v: Value = serde_json::from_slice(&body).map_err(|e| format!("release answer was not JSON: {e}"))?;
@@ -443,7 +475,7 @@ impl Updater {
             "release_url": s.latest.as_ref().filter(|_| available).map(|r| r.url.clone()),
             "error": s.error,
             "staged": s.applied,
-            "can_apply": self.cfg.may_apply && s.mode != Mode::Off && available && s.applied.is_none() && !self.is_dev_build(),
+            "can_apply": self.cfg.may_apply && s.mode != Mode::Off && available && s.applied.is_none() && !self.is_dev_build() && !self.would_cross_edition(),
             "dev_build": self.is_dev_build(),
         })
     }
@@ -499,6 +531,9 @@ impl Updater {
             return Err("updates are turned off".to_string());
         }
         let _one_at_a_time = self.apply_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if self.would_cross_edition() {
+            return Err(CROSS_EDITION_MSG.to_string());
+        }
         if self.is_dev_build() {
             return Err("this is a cargo-built binary; update it with git pull and cargo build".to_string());
         }
@@ -1076,5 +1111,26 @@ mod tests {
         std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(e.contains("cannot write ergon.new"), "{e}");
         assert!(!e.contains("locked") && !e.contains("/tmp") && !e.contains("ergon-upd"), "{e}");
+    }
+
+    #[test]
+    fn a_management_build_never_follows_the_public_employee_release() {
+        assert!(crosses_edition(PUBLIC_REPO, true));
+        assert!(crosses_edition(" Cayleb-James2008/ERGON ", true));
+        assert!(!crosses_edition(MANAGEMENT_REPO, true));
+        assert!(!crosses_edition(PUBLIC_REPO, false));
+        assert!(!crosses_edition("o/r", true));
+        if cfg!(feature = "management") {
+            assert_eq!(default_repo(), MANAGEMENT_REPO);
+            let exe = std::env::temp_dir().join("ergon-update-cross-edition-test");
+            let up = Updater::new(Config { bin: "ergon", current: "0.1.0", repo: PUBLIC_REPO.into(), api: DEFAULT_API.into(), mode: Mode::Notify, exe, allow_dev: true, may_apply: true });
+            let e = up.apply_authorized().unwrap_err();
+            assert!(e.contains("management edition"), "{e}");
+            let snap = up.check_now();
+            assert!(snap["error"].as_str().unwrap_or("").contains("management edition"), "{snap}");
+            assert_eq!(snap["can_apply"], false);
+        } else {
+            assert_eq!(default_repo(), PUBLIC_REPO);
+        }
     }
 }

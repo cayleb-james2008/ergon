@@ -177,8 +177,69 @@ fn derive_hub_urls(state: &AppState, req: &Request, override_hub: Option<String>
     if urls.is_empty() {
         urls.push(format!("{scheme}://127.0.0.1:{}", state.listen_port));
     }
+    let urls = order_hub_urls(urls);
     let primary = urls[0].clone();
     (primary, urls)
+}
+
+fn is_loopback_hub_url(url: &str) -> bool {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let host = rest.split('/').next().unwrap_or("");
+    let host = if let Some(stripped) = host.strip_prefix('[') {
+        stripped.split(']').next().unwrap_or("")
+    } else {
+        host.split(':').next().unwrap_or("")
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "::1" || host.starts_with("127.")
+}
+
+/// An address that only works on the hub PC itself (`127.0.0.1`, `localhost`) must never be
+/// the one handed to an employee PC, where it would point back at that PC. The console is
+/// usually opened on the hub PC, so its own `Host` header is loopback; sort those last.
+fn order_hub_urls(urls: Vec<String>) -> Vec<String> {
+    let (mut reachable, loopback): (Vec<String>, Vec<String>) =
+        urls.into_iter().partition(|u| !is_loopback_hub_url(u));
+    reachable.extend(loopback);
+    reachable
+}
+
+/// The local port an employee install should use: the requested one, unless it is the hub's
+/// own port (an employee sharing the hub PC would collide), in which case the next default.
+fn employee_port_for(requested: Option<u16>, hub_listen: u16) -> u16 {
+    match requested.filter(|p| *p > 0) {
+        Some(p) if p != hub_listen => p,
+        _ => {
+            if hub_listen == 8787 {
+                8788
+            } else {
+                8787
+            }
+        }
+    }
+}
+
+/// Everything the installer needs in one pasteable line:
+/// `ergonpair1.` + base64url(JSON {v, hub, token, key}).
+fn pairing_code(hub_url: &str, token: &str, hub_pubkey_hex: &str) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let body = json!({"v": 1, "hub": hub_url.trim(), "token": token.trim(), "key": hub_pubkey_hex.trim()}).to_string();
+    let bytes = body.as_bytes();
+    let mut out = String::with_capacity("ergonpair1.".len() + bytes.len() * 4 / 3 + 3);
+    out.push_str("ergonpair1.");
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16
+            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
+            | *chunk.get(2).unwrap_or(&0) as u32;
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[(n >> 6) as usize & 63] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[n as usize & 63] as char);
+        }
+    }
+    out
 }
 
 fn render_windows_bootstrap_ps1(
@@ -1041,6 +1102,11 @@ pub fn try_route_manage(
                         v["lease_holder"] = live["lease_holder"].clone();
                         v["latency_ms"] = live["latency_ms"].clone();
                         v["status"] = json!("online");
+                        // heartbeats live in the tunnel registry, not in the stored node
+                        let hb = live["last_heartbeat_ms"].as_u64().unwrap_or(0);
+                        if hb > n.last_seen_ms {
+                            v["last_seen_ms"] = json!(hb);
+                        }
                     } else if n.pubkey_hex.is_some() {
                         v["status"] = json!("offline");
                     }
@@ -1467,7 +1533,10 @@ pub fn try_route_manage(
             };
             let label = parsed["label"].as_str().unwrap_or("workstation");
             let expires_secs = parsed["expires_secs"].as_u64().unwrap_or(86_400);
-            let target_port = parsed["port"].as_u64().map(|p| p.clamp(1, 65535) as u16).unwrap_or(8787);
+            let target_port = employee_port_for(
+                parsed["port"].as_u64().map(|p| p.clamp(1, 65535) as u16),
+                state.listen_port,
+            );
             let hub_id = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir).ok();
             match desktop_control::mint_pair_token(
                 &root_cfg.data_dir,
@@ -1513,6 +1582,12 @@ pub fn try_route_manage(
                             "hub_urls": hub_urls,
                             "hub_pubkey_hex": hub_id.as_ref().map(|h| h.ed25519_pubkey_hex.as_str()),
                             "hub_fingerprint": hub_id.as_ref().map(|h| h.fingerprint.as_str()),
+                            "employee_port": target_port,
+                            "pairing_code": pairing_code(
+                                &hub_url,
+                                &token,
+                                hub_id.as_ref().map(|h| h.ed25519_pubkey_hex.as_str()).unwrap_or(""),
+                            ),
                             "windows_binary_ready": win_ready,
                             "windows_setup_exe_ready": setup_exe_ready,
                             "phone_urls": phone_urls,
@@ -1551,11 +1626,11 @@ pub fn try_route_manage(
             let hub_pubkey_hex = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir)
                 .map(|h| h.ed25519_pubkey_hex)
                 .unwrap_or_default();
-            let port = query_param(&req.query, "port")
-                .and_then(|s| s.parse::<u16>().ok())
-                .filter(|&p| p > 0)
-                .unwrap_or(8787);
-            let phone = query_param(&req.query, "phone").as_deref() != Some("0");
+            let port = employee_port_for(
+                query_param(&req.query, "port").and_then(|s| s.parse::<u16>().ok()),
+                state.listen_port,
+            );
+            let phone = query_param(&req.query, "phone").as_deref() == Some("1");
             let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
             match std::fs::read(&setup_path)
                 .map_err(|e| format!("failed to read staged installer: {e}"))
@@ -1623,11 +1698,11 @@ pub fn try_route_manage(
             let hub_pubkey_hex = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir)
                 .map(|h| h.ed25519_pubkey_hex)
                 .unwrap_or_default();
-            let port = query_param(&req.query, "port")
-                .and_then(|s| s.parse::<u16>().ok())
-                .filter(|&p| p > 0)
-                .unwrap_or(8787);
-            let phone = query_param(&req.query, "phone").as_deref() != Some("0");
+            let port = employee_port_for(
+                query_param(&req.query, "port").and_then(|s| s.parse::<u16>().ok()),
+                state.listen_port,
+            );
+            let phone = query_param(&req.query, "phone").as_deref() == Some("1");
             let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
             let script = render_windows_bootstrap_ps1(
                 &hub_url,
@@ -1662,11 +1737,11 @@ pub fn try_route_manage(
             let hub_pubkey_hex = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir)
                 .map(|h| h.ed25519_pubkey_hex)
                 .unwrap_or_default();
-            let port = query_param(&req.query, "port")
-                .and_then(|s| s.parse::<u16>().ok())
-                .filter(|&p| p > 0)
-                .unwrap_or(8787);
-            let phone = query_param(&req.query, "phone").as_deref() != Some("0");
+            let port = employee_port_for(
+                query_param(&req.query, "port").and_then(|s| s.parse::<u16>().ok()),
+                state.listen_port,
+            );
+            let phone = query_param(&req.query, "phone").as_deref() == Some("1");
             let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
             let script = render_unix_bootstrap_sh(
                 &hub_url,
@@ -1688,4 +1763,72 @@ pub fn try_route_manage(
         }
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod pairing_tests {
+    use super::*;
+
+    fn b64url_decode(s: &str) -> Vec<u8> {
+        let val = |c: u8| match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => panic!("not base64url: {}", c as char),
+        } as u32;
+        let mut out = Vec::new();
+        for chunk in s.as_bytes().chunks(4) {
+            let n = chunk.iter().enumerate().fold(0u32, |a, (i, c)| a | val(*c) << (18 - 6 * i as u32));
+            out.push((n >> 16) as u8);
+            if chunk.len() > 2 {
+                out.push((n >> 8) as u8);
+            }
+            if chunk.len() > 3 {
+                out.push(n as u8);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn pairing_code_carries_hub_token_and_key_in_one_line() {
+        let key = "ab".repeat(32);
+        for hub in ["http://10.0.0.5:8473", "http://hub.example.test:8473", "https://h.test"] {
+            let code = pairing_code(hub, "ergd_Tok-en_123", &key);
+            let body = code.strip_prefix("ergonpair1.").expect("prefix");
+            assert!(!body.contains(['=', '+', '/', ' ', '\n']), "{code}");
+            let v: Value = serde_json::from_slice(&b64url_decode(body)).expect("json");
+            assert_eq!(v["v"], 1);
+            assert_eq!(v["hub"], hub);
+            assert_eq!(v["token"], "ergd_Tok-en_123");
+            assert_eq!(v["key"], key.as_str());
+        }
+    }
+
+    #[test]
+    fn loopback_addresses_never_lead_the_hub_url_list() {
+        let ordered = order_hub_urls(vec![
+            "http://127.0.0.1:8473".into(),
+            "http://localhost:8473".into(),
+            "http://[::1]:8473".into(),
+            "http://192.168.1.50:8473".into(),
+            "http://100.114.17.67:8473".into(),
+        ]);
+        assert_eq!(ordered[0], "http://192.168.1.50:8473");
+        assert_eq!(ordered[1], "http://100.114.17.67:8473");
+        assert!(ordered[2..].iter().all(|u| is_loopback_hub_url(u)));
+        assert_eq!(order_hub_urls(vec!["http://127.0.0.1:1".into()]), vec!["http://127.0.0.1:1".to_string()]);
+    }
+
+    #[test]
+    fn employee_port_never_collides_with_the_hub_port() {
+        assert_eq!(employee_port_for(None, 8473), 8787);
+        assert_eq!(employee_port_for(Some(8787), 8787), 8788);
+        assert_eq!(employee_port_for(None, 8787), 8788);
+        assert_eq!(employee_port_for(Some(0), 8787), 8788);
+        assert_eq!(employee_port_for(Some(9000), 8787), 9000);
+        assert_eq!(employee_port_for(Some(8473), 8473), 8787);
+    }
 }

@@ -585,6 +585,30 @@ pub fn enroll_or_load_identity(
     enroll_or_load_identity_pinned(data_dir, hub_url, token, name, None)
 }
 
+/// Turns a failed `POST /api/desktop/pair` into a message an employee can act on:
+/// the hub's own refusal text for HTTP errors, plain advice for network errors.
+pub fn explain_enroll_error(pair_url: &str, err: ureq::Error) -> String {
+    match err {
+        ureq::Error::Status(code, resp) => {
+            let body = resp.into_string().unwrap_or_default();
+            let hub_msg = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v["error"].as_str().or_else(|| v["message"].as_str()).map(str::to_string))
+                .unwrap_or_else(|| body.chars().take(200).collect());
+            let advice = match code {
+                400 | 401 | 403 => "The pairing token was rejected: it may be expired, already used, or for a different hub. Ask your admin for a new pairing code.",
+                404 | 405 => "That address is not an Ergon hub (it has no pairing endpoint). Check the address; it must be the hub itself, not a web page or a redirect.",
+                429 => "Too many pairing attempts. Wait a minute and try again.",
+                _ => "The hub refused the pairing request.",
+            };
+            format!("enrollment refused by {pair_url} (HTTP {code}): {advice} Hub said: {}", if hub_msg.is_empty() { "(no message)" } else { &hub_msg })
+        }
+        ureq::Error::Transport(t) => format!(
+            "enrollment could not reach {pair_url}: {t}. Check that the hub PC is on and reachable from this PC (same network or VPN) and that its firewall allows the hub port."
+        ),
+    }
+}
+
 pub fn enroll_or_load_identity_pinned(
     data_dir: &Path,
     hub_url: &str,
@@ -632,10 +656,10 @@ pub fn enroll_or_load_identity_pinned(
             "driver": desktop_driver::active_driver_name(None),
             "pubkey_hex": pub_hex,
         }))
-        .map_err(|e| format!("enrollment failed against {pair_url}: {e}"))?;
-    let v: Value = resp
-        .into_json()
-        .map_err(|e| format!("invalid enrollment JSON: {e}"))?;
+        .map_err(|e| explain_enroll_error(&pair_url, e))?;
+    let v: Value = resp.into_json().map_err(|e| {
+        format!("{pair_url} answered, but not like an Ergon hub (invalid enrollment JSON: {e}); check that the address is the hub's, not a web page or redirect")
+    })?;
     let returned_hub_pub = v["hub_pubkey_hex"]
         .as_str()
         .map(str::trim)
