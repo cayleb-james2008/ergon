@@ -1826,10 +1826,10 @@ mod pairing_tests {
             "http://localhost:8473".into(),
             "http://[::1]:8473".into(),
             "http://192.168.1.50:8473".into(),
-            "http://100.114.17.67:8473".into(),
+            "http://100.64.0.10:8473".into(),
         ]);
         assert_eq!(ordered[0], "http://192.168.1.50:8473");
-        assert_eq!(ordered[1], "http://100.114.17.67:8473");
+        assert_eq!(ordered[1], "http://100.64.0.10:8473");
         assert!(ordered[2..].iter().all(|u| is_loopback_hub_url(u)));
         assert_eq!(order_hub_urls(vec!["http://127.0.0.1:1".into()]), vec!["http://127.0.0.1:1".to_string()]);
     }
