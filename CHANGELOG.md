@@ -15,6 +15,7 @@ itself from the newest release (see README, "Versions and updates").
 - On a shared server, naming a private address no longer opens it, and only an administrator can add one to the company-wide allow list.
 - On a shared server, support-ticket team boards and other people's team boards are for administrators only.
 - Only an administrator can install, cancel or remove the voice engine.
+- On a shared server, a screen action for a paired computer that is not connected says so instead of acting on the server's own screen.
 
 ### Added
 - Settings: **People & sign-in accounts** (administrators add people in bulk and get a one-time sign-in sheet, reset passwords, turn accounts off), **Your AI model key**, **Change my password** and **Backups** (daily backups, back up now, download).

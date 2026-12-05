@@ -1326,7 +1326,13 @@ pub fn execute_desktop_action(
     let mut sessions_store = SessionsStore::load(root_data_dir);
     let _ = driver;
     let sim = use_sim_driver(&nodes_store.nodes[idx]);
-    let res = if sim {
+    // Without its tunnel, a paired computer is simply offline. Only on one person's own
+    // computer can "this machine" be the computer meant.
+    let res = if !sim && crate::auth::is_shared_server(root_data_dir) {
+        Err(DesktopActionErr::NotFound(
+            "that computer is not connected right now".to_string(),
+        ))
+    } else if sim {
         if exec_action == "a11y_tree" {
             let mut vd = desktop_driver::sim::VirtualDesktop {
                 cursor_x: nodes_store.nodes[idx].sim_state.cursor_x,

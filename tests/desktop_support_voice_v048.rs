@@ -295,6 +295,28 @@ fn only_an_administrator_installs_or_removes_the_voice_engine() {
 }
 
 #[test]
+fn on_a_shared_server_an_offline_computer_is_offline_not_the_server() {
+    let env = TestEnv::new("offline-node");
+    let root = env.cfg.data_dir.clone();
+    let token = desktop_control::mint_pair_token(&root, "alice", "alice", "laptop", None).unwrap();
+    let raw = token["token"].as_str().unwrap_or_else(|| panic!("{token}"));
+    let node = desktop_control::pair_node_with_token(&root, raw, "Alice laptop", "linux", "x86_64", Some("auto"))
+        .unwrap_or_else(|_| panic!("pairing failed"));
+    let addr = spawn_server(env.cfg.clone());
+    setup_admin_and_employees(addr);
+    // "status" only reports, so a wrong fallback here cannot touch a real screen.
+    for admin in [false, true] {
+        let out = desktop_control::execute_desktop_action(
+            &root, "alice", admin, Some(&node.id), "status", &json!({}),
+        );
+        match out {
+            Ok(v) => panic!("ran on this server instead of the paired computer: {}", v.result),
+            Err(e) => assert!(format!("{e:?}").contains("not connected"), "{e:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_server_several_people_sign_in_to_gives_the_assistant_no_programs() {
     let env = TestEnv::new("shared-no-programs");
     let p_cfg = env.cfg.person_config(&Person {
