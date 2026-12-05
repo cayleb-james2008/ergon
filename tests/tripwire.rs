@@ -44,12 +44,47 @@ fn test_config(root: &Path, model_base: String) -> Config {
     }
 }
 
+/// Server start reads process-wide environment variables (proxy trust, public URL, bootstrap admin).
+/// Starting servers one at a time under this lock lets a test give ONE server such settings without
+/// them leaking into the servers other tests are starting at the same moment.
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+fn wait_until_serving(port: u16) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
+        if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)) {
+            let _ = s.write_all(
+                b"GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            );
+            let mut raw = Vec::new();
+            let _ = s.read_to_end(&mut raw);
+            if raw.starts_with(b"HTTP/1.1") {
+                return;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("server on {port} did not start");
+}
+
 fn start_app(cfg: Config) -> u16 {
+    start_app_with_env(cfg, &[])
+}
+
+fn start_app_with_env(cfg: Config, env: &[(&str, &str)]) -> u16 {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    for (k, v) in env {
+        std::env::set_var(k, v);
+    }
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         let _ = ergon_rs::serve(listener, cfg);
     });
+    wait_until_serving(port);
+    for (k, _) in env {
+        std::env::remove_var(k);
+    }
     port
 }
 
@@ -354,26 +389,52 @@ fn a_web_page_driving_the_desk_is_refused_and_reported() {
 
 #[test]
 fn remote_scanners_are_banned_and_dropped_but_this_computer_never_is() {
-    // Behind a trusted local proxy the client is the X-Forwarded-For hop.
-    std::env::set_var("ERGON_TRUST_PROXY", "1");
+    // Behind a trusted proxy the client is the X-Forwarded-For hop. A proxied server always requires
+    // sign-in, so the administrator is created at start (the supported production setup).
     let root = test_root("ban");
-    let port = start_app(test_config(&root, "http://127.0.0.1:9/v1".into()));
+    let port = start_app_with_env(
+        test_config(&root, "http://127.0.0.1:9/v1".into()),
+        &[
+            ("ERGON_TRUST_PROXY", "1"),
+            ("ERGON_ADMIN_USER", "boss"),
+            ("ERGON_ADMIN_PASSWORD", "Boss-password-12345"),
+        ],
+    );
     let xff = "X-Forwarded-For: 203.0.113.50";
     for p in ["/.env", "/wp-login.php", "/.git/config", "/phpmyadmin/"] {
         let _ = http_h(port, "GET", p, None, &[xff]);
     }
     // Banned: the connection is dropped before any response.
-    let dropped = http_h(port, "GET", "/api/status", None, &[xff]);
+    let dropped = http_h(port, "GET", "/api/health", None, &[xff]);
     assert_eq!(dropped.status, 0, "banned peer gets no answer: {}", dropped.head);
-    // Everyone else — including this computer — is unaffected.
-    assert_eq!(http(port, "GET", "/api/status", None).status, 200);
-    let bans = security(port)["bans"].clone();
+    // Everyone else, including this computer, is unaffected.
+    assert_eq!(http(port, "GET", "/api/health", None).status, 200);
+    assert_eq!(
+        http_h(port, "GET", "/api/health", None, &["X-Forwarded-For: 198.51.100.7"]).status,
+        200
+    );
+    let login = http(
+        port,
+        "POST",
+        "/api/auth/login",
+        Some(r#"{"username":"boss","password":"Boss-password-12345"}"#),
+    );
+    assert_eq!(login.status, 200, "{}", login.body);
+    let auth = format!("Authorization: Bearer {}", login.json()["token"].as_str().unwrap());
+    let sec = http_h(port, "GET", "/api/security", None, &[auth.as_str()]).json();
+    let bans = sec["bans"].clone();
     assert!(bans.as_array().unwrap().iter().any(|b| b["ip"] == "203.0.113.50"), "{bans}");
     // Settings can lift it.
-    let un = http(port, "POST", "/api/security/policy", Some(r#"{"unban":"203.0.113.50"}"#));
-    assert_eq!(un.status, 200);
+    let un = http_h(
+        port,
+        "POST",
+        "/api/security/policy",
+        Some(r#"{"unban":"203.0.113.50"}"#),
+        &[auth.as_str()],
+    );
+    assert_eq!(un.status, 200, "{}", un.body);
     assert_eq!(un.json()["unbanned"], true);
-    assert_eq!(http_h(port, "GET", "/api/status", None, &[xff]).status, 200);
+    assert_eq!(http_h(port, "GET", "/api/health", None, &[xff]).status, 200);
 }
 
 // ---------------------------------------------------------------------------

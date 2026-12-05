@@ -637,7 +637,8 @@ pub fn friendly_model_error(raw: &str) -> Option<String> {
     const MODEL_FAILURES: &[&str] = &[
         "model endpoint returned HTTP",
         "model response had no message content",
-        "model SSE stream",
+        "model SSE stream ended",
+        "model SSE stream error:",
         "Anthropic response had no text",
         "model call failed",
         "reading model",
@@ -659,6 +660,11 @@ pub fn friendly_model_error(raw: &str) -> Option<String> {
                 .or_else(|| v["error"].as_str())
                 .or_else(|| v["message"].as_str())
                 .map(|s| s.trim().to_string())
+        })
+        .or_else(|| {
+            // A streamed error arrives as plain text after the prefix.
+            raw.strip_prefix("model SSE stream error:")
+                .map(|t| t.trim().to_string())
         })
         .filter(|s| !s.is_empty());
     let quota = looks_like_quota_text(raw) || http_code == Some(402);
