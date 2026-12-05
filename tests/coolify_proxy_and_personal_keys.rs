@@ -370,9 +370,19 @@ fn per_employee_encrypted_model_key_isolation_and_rbac() {
     std::thread::spawn(move || {
         for conn in provider.incoming().flatten() {
             let mut conn = conn;
+            // Read the whole request (headers and body) before answering, or the client sees a reset.
+            let mut raw = Vec::new();
             let mut buf = [0u8; 8192];
-            let n = conn.read(&mut buf).unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]);
+            loop {
+                let n = conn.read(&mut buf).unwrap_or(0);
+                raw.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&raw).to_string();
+                let Some(end) = text.find("\r\n\r\n") else { if n == 0 { break } else { continue } };
+                let len = text[..end].to_ascii_lowercase().split("content-length:").nth(1)
+                    .and_then(|v| v.split("\r\n").next()?.trim().parse::<usize>().ok()).unwrap_or(0);
+                if n == 0 || raw.len() >= end + 4 + len { break; }
+            }
+            let req = String::from_utf8_lossy(&raw);
             let good = req.contains(&format!("Bearer {seat_key}"));
             let (status, body) = if good {
                 ("200 OK", r#"{"choices":[{"message":{"content":"{\"ok\":true}"}}]}"#.to_string())
