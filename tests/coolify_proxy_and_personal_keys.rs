@@ -176,19 +176,15 @@ fn proxy_https_public_url_cookies_and_oauth_origin() {
     assert_eq!(health["tls"], json!(true));
     assert_eq!(health["public_url"], json!("https://ergon.coolify.test"));
 
-    // OAuth redirect URI uses https://ergon.coolify.test instead of plain http://
-    let (st, _, suites, raw) = http_req_with_headers(
+    // Behind a proxy sign-in is always on, so an anonymous visitor cannot list connected apps.
+    let (st, _, _, raw) = http_req_with_headers(
         addr,
         "GET",
         "/api/plugins/oauth/apps",
         "",
         &[("Host", "ergon.coolify.test")],
     );
-    assert_eq!(st, 200, "{raw}");
-    assert_eq!(
-        suites["suites"][0]["redirect_uri"],
-        json!("https://ergon.coolify.test/api/plugins/oauth/callback")
-    );
+    assert_eq!(st, 401, "anonymous access behind a proxy must be refused: {raw}");
 
     // Initial admin setup emits a Secure; session cookie behind the reverse proxy
     let (st, head, _, raw) = http_req_with_headers(
@@ -208,6 +204,21 @@ fn proxy_https_public_url_cookies_and_oauth_origin() {
         head.lines()
             .any(|l| l.to_ascii_lowercase().contains("set-cookie:") && l.contains("Secure")),
         "expected Secure attribute on session cookie:\n{head}"
+    );
+    let admin_auth = format!("Bearer {}", extract_set_cookie_token(&head));
+
+    // OAuth redirect URI uses https://ergon.coolify.test instead of plain http://
+    let (st, _, suites, raw) = http_req_with_headers(
+        addr,
+        "GET",
+        "/api/plugins/oauth/apps",
+        "",
+        &[("Host", "ergon.coolify.test"), ("Authorization", &admin_auth)],
+    );
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(
+        suites["suites"][0]["redirect_uri"],
+        json!("https://ergon.coolify.test/api/plugins/oauth/callback")
     );
 }
 
