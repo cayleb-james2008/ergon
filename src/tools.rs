@@ -359,6 +359,9 @@ fn workspace_has_basename(dir: &Path, base: &str, depth: usize) -> bool {
 /// Characters of a file the agent sees per `read_file` call (the loop
 /// passes tool results to the model at up to 6,000 characters).
 pub const READ_WINDOW: usize = 5_800;
+/// How `build_tool`'s result starts when the tool turned on with no offer; the
+/// library id follows it, up to the first colon.
+pub(crate) const TOOL_ON_PREFIX: &str = "tool turned on as ";
 
 /// One window of a long text, with an explicit way to read on: a 40-page
 /// contract is read in full, window by window, instead of silently cut.
@@ -1763,17 +1766,32 @@ pub fn execute_tool_full(
                 .to_string();
             let tests = parse_tool_tests(&args["tests"])?;
             let thread_id = args["_thread"].as_str().unwrap_or("");
-            let pkg = tool_builder::stage_tool_for_approval(
+            let pkg = tool_builder::stage_tool(
                 &ctx.root_data_dir,
-                cfg,
                 &ctx.person_id,
-                thread_id,
                 name,
                 description,
                 params,
                 source,
                 tests,
             )?;
+            // On one person's own computer, a tool the task needed turns on
+            // as soon as its tests pass. Anyone else's would reach colleagues,
+            // so a shared server and a strict workspace still offer it.
+            if !crate::auth::is_shared_server(&ctx.root_data_dir)
+                && crate::load_workspace_policy(&cfg.data_dir).profile == "fast_internal"
+                && crate::tripwire::tool_may_turn_on(&pkg.name, &pkg.source)
+            {
+                let item = {
+                    let mut library = ctx.library.lock().unwrap();
+                    tool_builder::publish_and_install(&ctx.root_data_dir, &cfg.data_dir, &mut library, &pkg)?
+                };
+                return Ok(format!(
+                    "{TOOL_ON_PREFIX}{}: passed {}/{} sandbox tests. Call it by that id.",
+                    item.id, pkg.test_report.passed, pkg.test_report.total
+                ));
+            }
+            let pkg = tool_builder::park_tool_offer(&ctx.root_data_dir, cfg, thread_id, pkg)?;
             Ok(format!(
                 "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it.",
                 pkg.name, pkg.decision_id, pkg.id, pkg.test_report.passed, pkg.test_report.total

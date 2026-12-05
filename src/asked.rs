@@ -172,6 +172,13 @@ fn network_targets_known(by: &AskedBy, args: &[String]) -> bool {
     })
 }
 
+/// Whether the message that started this run asked for a tool to be made.
+pub fn asked_for_a_tool(by: &AskedBy, name: &str) -> bool {
+    let said = tokens(&by.now);
+    said.iter().any(|w| matches!(w.as_str(), "tool" | "tools" | "skill" | "skills"))
+        || by.now.contains(&name.to_lowercase())
+}
+
 /// Whether a program on this person's own computer may start without a second
 /// yes. `read_outside` means the run, or the chat it continues, has read
 /// something it did not write itself; then the message has to name the

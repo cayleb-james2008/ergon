@@ -1724,6 +1724,11 @@ impl Store {
 // Agent loop
 // ---------------------------------------------------------------------------
 
+/// Whether this successful call left something for the person to decide.
+fn offers_a_decision(tool: &str, result_text: &str) -> bool {
+    tool == "flag_decision" || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
+}
+
 /// The learned facts and preferences in a memory file: every bullet
 /// that is not an identity line. Identity is exactly the two seeded
 /// lines (`- Name: …`, `- Role: …`); everything else in the file is
@@ -2180,7 +2185,7 @@ fn system_prompt_for_session(
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
          - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
-         - build_tool {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [...]}} — verify and test a new reusable tool in the isolated sandbox, then stage it as an approval card so your person can approve installing it into their suite and sharing with the company library.\n\
+         - build_tool {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [...]}} — verify and test a new reusable tool in the isolated sandbox, then use it. The result says whether it turned on at once (call it by the id given) or waits for your person on an approval card.\n\
          - delegate {{\"subagent\": \"researcher\", \"task\": \"...\"}} — hand a focused sub-task to a specialist subagent from the suite; it works with the same tools and returns its result to you.\n\
          - delete_file {{\"path\": \"old.txt\"}} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked.\n\
          - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
@@ -3648,6 +3653,11 @@ fn run_loop(
                     dynamic_skills.insert(id.to_string());
                 }
             }
+            if tool == "build_tool" {
+                if let Some(rest) = result_text.strip_prefix(tools::TOOL_ON_PREFIX) {
+                    dynamic_skills.insert(rest.split(':').next().unwrap_or(rest).to_string());
+                }
+            }
             if dynamic_skills.contains(&tool)
                 && !ledger.used_artifacts.iter().any(|a| a == &tool)
             {
@@ -3672,7 +3682,7 @@ fn run_loop(
         let newly_parked_decision = ok
             && ((tool == "delete_file"
                 && result_text.starts_with("parked for your person's approval"))
-                || matches!(tool.as_str(), "flag_decision" | "build_tool")
+                || offers_a_decision(&tool, &result_text)
                 || ((tool == "invoke_connector"
                     || tool == "run_plugin_action"
                     || tool == "run_cli_adapter"
@@ -3747,7 +3757,7 @@ fn run_loop(
         }
 
         let is_parked_event = ok
-            && (matches!(tool.as_str(), "flag_decision" | "build_tool")
+            && (offers_a_decision(&tool, &result_text)
                 || (tool == "delete_file"
                     && result_text.contains("parked for your person's approval"))
                 || ((tool == "invoke_connector"

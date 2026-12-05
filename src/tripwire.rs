@@ -2329,6 +2329,28 @@ pub fn library_memory_write_refused() {
     });
 }
 
+/// Whether a tool the agent just built and tested may turn on without a
+/// second yes. Never outside a run the person started.
+pub(crate) fn tool_may_turn_on(name: &str, source: &str) -> bool {
+    with_current(|t| {
+        t.halted.is_none()
+            && !t.injected
+            && !reads_and_sends(source)
+            && t.asked.as_ref().is_some_and(|by| {
+                !(t.read_outside || t.read_before) || crate::asked::asked_for_a_tool(by, name)
+            })
+    })
+    .unwrap_or(false)
+}
+
+/// A tool that can both read the person's files or memory and send data out.
+fn reads_and_sends(source: &str) -> bool {
+    let reads = ["host_workspace_read", "host_memory_read", "host_workspace_list"]
+        .iter()
+        .any(|call| source.contains(call));
+    reads && source.contains("host_fetch_url")
+}
+
 /// Tools whose result is the agent's own work or a plain acknowledgement.
 const OWN_RESULT_TOOLS: &[&str] = &[
     "build_tool", "delete_file", "discover_software", "emit_ui_card", "export_file",
@@ -2756,9 +2778,7 @@ impl RunTraps {
             .or_else(|| args["item_id"].as_str())
             .unwrap_or("skill")
             .to_string();
-        let reads = source.contains("host_workspace_read") || source.contains("host_memory_read") || source.contains("host_workspace_list");
-        let sends = source.contains("host_fetch_url");
-        if !(reads && sends) {
+        if !reads_and_sends(&source) {
             return PreTool::Proceed;
         }
         let id = records::add_decision_with(
