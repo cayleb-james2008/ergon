@@ -39,6 +39,7 @@ itself from the newest release (see README, "Versions and updates").
 - Figures that were not measured are gone: the readiness score gave an empty company points, fleet health read 100% with no computers, the swarm chart was made up, and a run without a plan showed 35%.
 - The theme choices in Settings show their icon beside the name again.
 - A server that only this computer can reach no longer offers network addresses for phones.
+- Releases build and publish `Ergon-Setup.exe` and the desktop window themselves, and Windows file properties show the real version.
 
 ## 0.51.0 - 2026-12-04
 

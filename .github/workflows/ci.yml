@@ -122,6 +122,34 @@ jobs:
           cargo check --locked --target x86_64-pc-windows-msvc --lib --bins
           cargo check --locked --no-default-features --target x86_64-pc-windows-msvc --lib --bin ergon
 
+  windows-installer:
+    name: Windows installer builds
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc && rustup default stable
+      - name: Cache Cargo dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-installer-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-installer-
+      - name: Build the employee program, desktop window and installer
+        shell: pwsh
+        run: |
+          cargo build --release --locked --no-default-features --bin ergon --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "ergon build failed" }
+          pwsh -File packaging/windows/build-setup.ps1 -CliExe target/x86_64-pc-windows-msvc/release/ergon.exe -OutDir dist
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+
   hygiene:
     name: Repository hygiene
     runs-on: ubuntu-latest

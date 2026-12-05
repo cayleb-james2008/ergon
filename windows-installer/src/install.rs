@@ -269,7 +269,7 @@ fn register_add_remove_programs(
     let port_str = port.to_string();
     for (name, val) in [
         ("DisplayName", display_name),
-        ("DisplayVersion", "0.51.0"),
+        ("DisplayVersion", env!("CARGO_PKG_VERSION")),
         ("Publisher", "Ergon"),
         ("DisplayIcon", icon.as_str()),
         ("InstallLocation", inst_loc.as_str()),
