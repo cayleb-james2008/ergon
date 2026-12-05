@@ -129,6 +129,7 @@ export function SettingsSheet({
   const [contextDigest, setContextDigest] = useState<ContextDigestSummary | null>(null);
   const [contextFiles, setContextFiles] = useState<ContextFilesPayload | null>(null);
   const [layersExpanded, setLayersExpanded] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [refreshingContext, setRefreshingContext] = useState(false);
   const [pinSection, setPinSection] = useState("taste");
   const [pinNote, setPinNote] = useState("");
@@ -152,6 +153,7 @@ export function SettingsSheet({
   const isManagerConsole = serverMode === "manager" && Boolean(auth?.user?.is_admin);
 
   const loadSettingsPanels = () => {
+    setMoreOpen(false);
     void getVoiceStatus().then((res) => {
       if (res.ok) setVoiceStatus(res.data);
     });
@@ -415,11 +417,28 @@ export function SettingsSheet({
             </div>
           </div>
 
-          <details className="group border-t border-hairline pt-4" data-testid="advanced-settings">
-            <summary className="cursor-pointer list-none rounded-lg px-1 py-2 text-sm font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              More settings <span className="ml-1 text-xs font-normal text-ink-2">Account, connections, and workspace tools</span>
-            </summary>
-            <div className="flex flex-col gap-5 pt-2">
+          <Expandable
+            expanded={moreOpen}
+            onToggle={() => setMoreOpen((v) => !v)}
+            expandDirection="vertical"
+            expandBehavior="push"
+            transitionDuration={preset.dur.swap}
+            easeType={preset.ease}
+            className="border-t border-hairline pt-4"
+            data-testid="advanced-settings"
+          >
+            <ExpandableTrigger className="flex w-full items-center justify-between gap-2 rounded-lg px-1 py-2 text-left text-sm font-medium text-ink transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-track/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              <span>
+                More settings <span className="ml-1 text-xs font-normal text-ink-2">Account, connections, and workspace tools</span>
+              </span>
+              {moreOpen ? (
+                <ChevronDown className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              ) : (
+                <ChevronRight className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              )}
+            </ExpandableTrigger>
+            <ExpandableContent preset="fade" keepMounted inert={!moreOpen} className="-mx-1">
+            <div className="flex flex-col gap-5 px-1 pt-2 pb-1">
           {auth?.user && <ModelKeyPanel />}
           {auth?.user && <PasswordPanel />}
           {auth?.user?.role === "admin" && <PeoplePanel />}
@@ -915,7 +934,8 @@ export function SettingsSheet({
             </>
           )}
             </div>
-          </details>
+            </ExpandableContent>
+          </Expandable>
         </div>
       )}
       footer={(s) => (

@@ -11,7 +11,6 @@ import {
 } from "@/components/ui/input-group";
 import { ScrollProgress } from "@/components/ui/scroll-progress";
 import { Textarea } from "@/components/ui/textarea";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Pill, PillButton } from "@/components/kibo-ui/pill";
 import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
 import {

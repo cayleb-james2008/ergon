@@ -270,7 +270,8 @@ const ExpandableContent = React.forwardRef<
   ) => {
     const { isExpanded, transitionDuration, easeType } = useExpandable()
     // useMeasure is used to measure the height of the content
-    const [measureRef, { height: measuredHeight }] = useMeasure()
+    // local edit: layout size, so content measured while a dialog is still scaling open is not squashed
+    const [measureRef, { height: measuredHeight }] = useMeasure({ offsetSize: true })
     // useMotionValue creates a value that can be animated smoothly
     const animatedHeight = useMotionValue(0)
     // useSpring applies a spring animation to the height value
@@ -475,7 +476,7 @@ const ExpandableTrigger = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
 >(({ children, className, ...props }, ref) => {
-  const { toggleExpand } = useExpandable()
+  const { toggleExpand, isExpanded } = useExpandable()
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" || e.key === " ") {
@@ -491,7 +492,8 @@ const ExpandableTrigger = React.forwardRef<
       onKeyDown={handleKeyDown}
       role="button"
       tabIndex={0}
-      aria-label="Toggle expand"
+      // local edit: say whether it is open, and let the visible text name it
+      aria-expanded={isExpanded}
       className={cn("cursor-pointer", className)}
       {...props}
     >
