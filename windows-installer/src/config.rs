@@ -27,7 +27,9 @@ impl Default for PreconfiguredSetup {
             pair_token: String::new(),
             pair_code: String::new(),
             port: 8787,
-            phone_access: true,
+            // Employee PCs only reach OUT to the hub, so they stay loopback-only unless `--phone`
+            // is given. The hub edition must be reachable by employee PCs, so it defaults to on.
+            phone_access: is_management_edition(),
             admin_user: String::new(),
             admin_password: String::new(),
         }
@@ -80,6 +82,8 @@ pub fn parse_cli_args(args: &[String]) -> SetupCli {
             cli.no_launch = true;
         } else if a == "--no-phone" {
             cli.phone_access = Some(false);
+        } else if a == "--phone" {
+            cli.phone_access = Some(true);
         } else if let Some(v) = a.strip_prefix("--role=") {
             cli.role = Some(normalize_role(v));
         } else if a == "--role" {
@@ -214,7 +218,7 @@ pub fn parse_and_strip_trailer(bytes: &[u8]) -> (&[u8], Option<PreconfiguredSetu
             .and_then(|p| u16::try_from(p).ok())
             .filter(|&p| p > 0)
             .unwrap_or(8787),
-        phone_access: val["phone_access"].as_bool().unwrap_or(true),
+        phone_access: val["phone_access"].as_bool().unwrap_or(is_management_edition()),
         admin_user: String::new(),
         admin_password: String::new(),
     };

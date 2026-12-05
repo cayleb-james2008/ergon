@@ -137,7 +137,7 @@ fn run_gui_wizard(
                             .and_then(|p| u16::try_from(p).ok())
                             .filter(|&p| p > 0)
                             .unwrap_or(8787),
-                        phone_access: v["phone_access"].as_bool().unwrap_or(true),
+                        phone_access: v["phone_access"].as_bool().unwrap_or(is_management_edition()),
                         admin_user: v["admin_user"].as_str().unwrap_or("").trim().to_string(),
                         admin_password: v["admin_password"].as_str().unwrap_or("").to_string(),
                     };

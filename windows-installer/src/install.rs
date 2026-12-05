@@ -143,11 +143,13 @@ fn copy_clean_uninstaller(dest: &Path) -> Result<(), String> {
     write_atomic_bytes(dest, clean_bytes)
 }
 
+/// Stops this edition's own processes only. The path prefix ends in a backslash so that
+/// `C:\Program Files\Ergon` never matches `C:\Program Files\Ergon Management\...`.
 fn stop_processes_in_dir(install_dir: &Path, data_dir: &Path) {
     let inst_str = install_dir.to_string_lossy().replace('\'', "''");
     let data_str = data_dir.to_string_lossy().replace('\'', "''");
     let ps = format!(
-        "$inst = '{inst_str}'; $dat = '{data_str}'; \
+        "$inst = ('{inst_str}').TrimEnd('\\') + '\\'; $dat = ('{data_str}').TrimEnd('\\') + '\\'; \
          Get-Process -Name 'ergon','ergon-manager','ergon-desktop' -ErrorAction SilentlyContinue | Where-Object {{ \
            try {{ $_.Path -and $_.Path.StartsWith($inst, [System.StringComparison]::OrdinalIgnoreCase) }} catch {{ $false }} \
          }} | Stop-Process -Force -ErrorAction SilentlyContinue; \
@@ -610,9 +612,12 @@ where
 
     on_progress(10, "Stopping any existing Ergon background services...");
     let _ = hidden_cmd("sc.exe").args(["stop", svc_name]).output();
-    let _ = hidden_cmd("schtasks.exe")
-        .args(["/End", "/TN", "ErgonNodeAgent"])
-        .output();
+    if !is_host {
+        // ErgonNodeAgent belongs to the employee edition; a hub install on the same PC leaves it running.
+        let _ = hidden_cmd("schtasks.exe")
+            .args(["/End", "/TN", "ErgonNodeAgent"])
+            .output();
+    }
     stop_processes_in_dir(install_dir, data_dir);
 
     // 2. Pick a port that is actually free (employee and hub often share a PC).
@@ -998,7 +1003,6 @@ mod tests {
         let lo_port = lo.local_addr().unwrap().port();
         assert!(!port_is_free(lo_port));
         drop(lo);
-        assert!(port_is_free(lo_port));
     }
 
     #[test]

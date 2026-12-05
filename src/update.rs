@@ -45,9 +45,16 @@ pub fn default_repo() -> &'static str {
     }
 }
 
-/// True when `repo` would replace a management build with the employee edition.
+/// True when `repo` would replace a management build with the employee edition. Only the real
+/// GitHub API counts: an operator who points `ERGON_UPDATE_API` at a mirror chose that deliberately.
 pub fn crosses_edition(repo: &str, management_build: bool) -> bool {
     management_build && repo.trim().eq_ignore_ascii_case(PUBLIC_REPO)
+}
+
+impl Updater {
+    fn would_cross_edition(&self) -> bool {
+        self.cfg.api == DEFAULT_API && crosses_edition(&self.cfg.repo, cfg!(feature = "management"))
+    }
 }
 
 const CROSS_EDITION_MSG: &str = "this is the management edition; it will not look for or install updates from the public employee release. Point ERGON_UPDATE_REPO at your management release repository, or reinstall from the management installer";
@@ -442,7 +449,7 @@ impl Updater {
     }
 
     fn fetch_latest(&self) -> Result<Release, String> {
-        if crosses_edition(&self.cfg.repo, cfg!(feature = "management")) {
+        if self.would_cross_edition() {
             return Err(CROSS_EDITION_MSG.to_string());
         }
         let url = format!("{}/repos/{}/releases/latest", self.cfg.api, self.cfg.repo);
@@ -468,7 +475,7 @@ impl Updater {
             "release_url": s.latest.as_ref().filter(|_| available).map(|r| r.url.clone()),
             "error": s.error,
             "staged": s.applied,
-            "can_apply": self.cfg.may_apply && s.mode != Mode::Off && available && s.applied.is_none() && !self.is_dev_build() && !crosses_edition(&self.cfg.repo, cfg!(feature = "management")),
+            "can_apply": self.cfg.may_apply && s.mode != Mode::Off && available && s.applied.is_none() && !self.is_dev_build() && !self.would_cross_edition(),
             "dev_build": self.is_dev_build(),
         })
     }
@@ -524,7 +531,7 @@ impl Updater {
             return Err("updates are turned off".to_string());
         }
         let _one_at_a_time = self.apply_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if crosses_edition(&self.cfg.repo, cfg!(feature = "management")) {
+        if self.would_cross_edition() {
             return Err(CROSS_EDITION_MSG.to_string());
         }
         if self.is_dev_build() {
@@ -1116,7 +1123,7 @@ mod tests {
         if cfg!(feature = "management") {
             assert_eq!(default_repo(), MANAGEMENT_REPO);
             let exe = std::env::temp_dir().join("ergon-update-cross-edition-test");
-            let up = Updater::new(Config { bin: "ergon", current: "0.1.0", repo: PUBLIC_REPO.into(), api: "http://127.0.0.1:1".into(), mode: Mode::Notify, exe, allow_dev: true, may_apply: true });
+            let up = Updater::new(Config { bin: "ergon", current: "0.1.0", repo: PUBLIC_REPO.into(), api: DEFAULT_API.into(), mode: Mode::Notify, exe, allow_dev: true, may_apply: true });
             let e = up.apply_authorized().unwrap_err();
             assert!(e.contains("management edition"), "{e}");
             let snap = up.check_now();

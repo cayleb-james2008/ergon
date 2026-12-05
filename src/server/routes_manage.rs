@@ -1630,7 +1630,7 @@ pub fn try_route_manage(
                 query_param(&req.query, "port").and_then(|s| s.parse::<u16>().ok()),
                 state.listen_port,
             );
-            let phone = query_param(&req.query, "phone").as_deref() != Some("0");
+            let phone = query_param(&req.query, "phone").as_deref() == Some("1");
             let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
             match std::fs::read(&setup_path)
                 .map_err(|e| format!("failed to read staged installer: {e}"))
@@ -1702,7 +1702,7 @@ pub fn try_route_manage(
                 query_param(&req.query, "port").and_then(|s| s.parse::<u16>().ok()),
                 state.listen_port,
             );
-            let phone = query_param(&req.query, "phone").as_deref() != Some("0");
+            let phone = query_param(&req.query, "phone").as_deref() == Some("1");
             let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
             let script = render_windows_bootstrap_ps1(
                 &hub_url,
@@ -1741,7 +1741,7 @@ pub fn try_route_manage(
                 query_param(&req.query, "port").and_then(|s| s.parse::<u16>().ok()),
                 state.listen_port,
             );
-            let phone = query_param(&req.query, "phone").as_deref() != Some("0");
+            let phone = query_param(&req.query, "phone").as_deref() == Some("1");
             let (hub_url, _) = derive_hub_urls(state, req, query_param(&req.query, "hub"));
             let script = render_unix_bootstrap_sh(
                 &hub_url,

@@ -239,7 +239,7 @@
     <div class="panel" id="employeeForm">
       <div style="font-size:14px; font-weight:600;">Employee Companion &amp; Workstation Agent</div>
       <div style="font-size:12.5px; color:var(--ink-2); line-height:1.45;">
-        Installs the standalone Ergon desktop app, local phone Wi-Fi access, and optional pinned workstation agent.
+        Installs the Ergon desktop app and its background service on this PC and pairs it with your company hub.
       </div>
       <div class="field" id="codeField">
         <label for="pairCode">Pairing code from your IT admin</label>
@@ -268,8 +268,8 @@
         </div>
       </details>
       <label class="check">
-        <input id="phoneAccess" type="checkbox" checked />
-        <span>Allow phone and Wi-Fi access on this network (Windows Firewall rule)</span>
+        <input id="phoneAccess" type="checkbox" />
+        <span>Also let phones and other PCs on this network open Ergon on this PC (adds a Windows Firewall rule). Leave off unless you need it.</span>
       </label>
     </div>
 
@@ -318,7 +318,7 @@
     <div class="bar-track"><div class="bar-fill" id="barFill"></div></div>
     <div class="progress-msg" id="progressMsg">Preparing...</div>
     <div id="doneBlock" class="hidden" style="display:flex; flex-direction:column; gap:8px; margin-top:4px;">
-      <div style="font-size:12.5px; color:var(--ink-2);">Open on this PC or your phone on the same Wi-Fi:</div>
+      <div style="font-size:12.5px; color:var(--ink-2);">Open Ergon on this PC:</div>
       <div class="done-urls" id="doneUrls"></div>
     </div>
   </div>
@@ -368,7 +368,7 @@ function initSetup(cfg) {
   if (cfg.hub_pubkey_hex) document.getElementById("hubPubkey").value = cfg.hub_pubkey_hex;
   if (cfg.pair_token) document.getElementById("pairToken").value = cfg.pair_token;
   if (cfg.port) document.getElementById("port").value = String(cfg.port);
-  document.getElementById("phoneAccess").checked = cfg.phone_access !== false;
+  document.getElementById("phoneAccess").checked = cfg.phone_access === true;
   if (cfg.preconfigured && cfg.hub_url) {
     const b = document.getElementById("banner");
     const fpHint = cfg.hub_pubkey_hex ? " (pinned Ed25519 Hub key)" : "";
