@@ -1166,3 +1166,52 @@ fn pillar4_voice_config_and_turn_markdown_stripping_and_thread_persistence() {
     assert!(spoken.contains("All tasks are complete!"));
     assert!(spoken.contains("the report"));
 }
+
+/// Opens a live stream the way a window does and returns the status with the socket.
+fn open_window(addr: SocketAddr, cookie: &str) -> (u16, TcpStream) {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let raw = format!("GET /api/runs/stream HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n");
+    stream.write_all(raw.as_bytes()).unwrap();
+    let mut status_line = [0u8; 12];
+    stream.read_exact(&mut status_line).unwrap();
+    let status = std::str::from_utf8(&status_line[9..]).unwrap().parse().unwrap();
+    (status, stream)
+}
+
+#[test]
+fn open_windows_do_not_use_up_the_hubs_request_capacity() {
+    let env = TestEnv::new("live-windows");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin, alice, bob) = setup_admin_and_employees(addr);
+
+    // More open windows than the hub's 128 places for requests.
+    let mut windows = Vec::new();
+    for cookie in [&admin, &alice, &bob] {
+        for _ in 0..50 {
+            let (status, stream) = open_window(addr, cookie);
+            assert_eq!(status, 200, "window {} was refused", windows.len() + 1);
+            windows.push(stream);
+        }
+    }
+    let me = http_req(addr, "GET", "/api/auth/me", Some(&alice), &[], None);
+    assert_eq!(me.status, 200, "{}", me.body);
+
+    // One person cannot take every live place.
+    let mut more = Vec::new();
+    for _ in 50..64 {
+        let (status, stream) = open_window(addr, &alice);
+        assert_eq!(status, 200);
+        more.push(stream);
+    }
+    assert_eq!(open_window(addr, &alice).0, 429);
+    assert_eq!(open_window(addr, &bob).0, 200);
+
+    // Closing windows frees their places.
+    drop(more);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while open_window(addr, &alice).0 != 200 {
+        assert!(std::time::Instant::now() < deadline, "closed windows were never released");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}

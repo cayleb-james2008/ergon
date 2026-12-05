@@ -503,15 +503,18 @@ pub fn try_route_manage(
                 &nonce,
                 &sig,
             ) {
-                Ok(node) => crate::remote_tunnel::upgrade_and_serve_tunnel_io_with_nonce(
-                    ServerTunnelIo(stream),
-                    &ws_key,
-                    &nonce,
-                    root_cfg.data_dir.clone(),
-                    node,
-                    Some(state.events.clone()),
-                    e2ee_pub.as_deref(),
-                ),
+                Ok(node) => match state.live.take(format!("node:{}", node.id)) {
+                    Ok(_place) => crate::remote_tunnel::upgrade_and_serve_tunnel_io_with_nonce(
+                        ServerTunnelIo(stream),
+                        &ws_key,
+                        &nonce,
+                        root_cfg.data_dir.clone(),
+                        node,
+                        Some(state.events.clone()),
+                        e2ee_pub.as_deref(),
+                    ),
+                    Err((status, msg)) => respond_err(stream, status, msg),
+                },
                 Err(msg) => respond_err(stream, 401, &msg),
             }
         }

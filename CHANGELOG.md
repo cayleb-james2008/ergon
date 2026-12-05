@@ -32,6 +32,8 @@ itself from the newest release (see README, "Versions and updates").
 - Opening a plain task requested `/api/swarms/<task id>` and logged a 404.
 - Dependency `url` 2.5.8 (RUSTSEC-2026-0592) updated to 2.5.9.
 - The Coolify compose file published plain HTTP on the host; it now uses `expose`.
+- A hub stopped answering once 128 windows and paired computers were connected. Their long-lived connections now have a separate allowance (2048, at most 64 for one person or computer).
+- The hub kept the connection of a computer that had gone silent; it now closes it after a minute.
 
 ## 0.51.0 - 2026-12-04
 

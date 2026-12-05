@@ -54,6 +54,8 @@ pub struct LiveModelConfig {
 pub struct AppState {
     /// Root config (data dir + startup model route).
     pub cfg: Config,
+    /// Open windows and paired computers, counted apart from ordinary requests.
+    live: Arc<live::LiveConns>,
     /// Live mutable model configuration updated by POST /api/config without restarting.
     pub model_cfg: Arc<Mutex<LiveModelConfig>>,
     /// The company library — one shared store of skills, subagents
@@ -483,6 +485,7 @@ pub fn serve_with_updater(
 mod background;
 mod handoff;
 mod http;
+mod live;
 mod routes_company;
 mod routes_enterprise;
 mod routes_files;
@@ -624,6 +627,7 @@ pub(super) fn serve_inner(
     let mgmt_allow_ips =
         parse_mgmt_allow_ips(&std::env::var("ERGON_MGMT_ALLOW_IPS").unwrap_or_default());
     let state = Arc::new(AppState {
+        live: Arc::default(),
         cfg,
         model_cfg,
         library: Arc::new(Mutex::new(library)),
@@ -728,15 +732,10 @@ pub(super) fn serve_inner(
     }
     const MAX_ACTIVE_CONNS: usize = 128;
     const WARM_WORKER_FLOOR: usize = 2;
+    // Requests being served. Long-lived connections leave this count (see `live`).
     let active_conns = Arc::new(AtomicUsize::new(0));
-    struct ConnGuard(Arc<AtomicUsize>);
-    impl Drop for ConnGuard {
-        fn drop(&mut self) {
-            self.0.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
     struct PoolInner {
-        queue: VecDeque<(std::net::TcpStream, ConnGuard)>,
+        queue: VecDeque<(std::net::TcpStream, live::RequestPlace)>,
         idle_workers: usize,
         starting_workers: usize,
         total_workers: usize,
@@ -773,12 +772,12 @@ pub(super) fn serve_inner(
                     let _ = stream.flush();
                     continue;
                 }
-                let guard = ConnGuard(active_conns.clone());
+                let guard = live::RequestPlace(active_conns.clone());
                 let (lock, cvar) = &*pool;
                 let mut inner = lock.lock().unwrap_or_else(|p| p.into_inner());
                 inner.queue.push_back((stream, guard));
                 if inner.queue.len() > inner.idle_workers + inner.starting_workers
-                    && inner.total_workers < MAX_ACTIVE_CONNS
+                    && inner.total_workers < MAX_ACTIVE_CONNS + state.live.count()
                 {
                     inner.total_workers += 1;
                     inner.starting_workers += 1;
@@ -822,7 +821,8 @@ pub(super) fn serve_inner(
                                         if g.queue.is_empty()
                                             && (g.shutting_down
                                                 || (wait_res.timed_out()
-                                                    && g.total_workers > WARM_WORKER_FLOOR))
+                                                    && g.total_workers
+                                                    > WARM_WORKER_FLOOR + state_w.live.count()))
                                         {
                                             break None;
                                         }
@@ -831,8 +831,9 @@ pub(super) fn serve_inner(
                                 let Some((conn, conn_guard)) = job else {
                                     break;
                                 };
+                                live::REQUEST_PLACE.with(|p| *p.borrow_mut() = Some(conn_guard));
                                 let _ = handle_connection(conn, &state_w);
-                                drop(conn_guard);
+                                live::REQUEST_PLACE.with(|p| p.borrow_mut().take());
                             }
                         })
                         .is_err()
@@ -872,7 +873,7 @@ pub(super) fn serve_inner(
     let deadline = std::time::Instant::now() + grace;
     let mut logged_drain = false;
     loop {
-        let conns = active_conns.load(Ordering::SeqCst);
+        let conns = active_conns.load(Ordering::SeqCst) + state.live.count();
         let runs = RUNS_IN_FLIGHT.load(Ordering::SeqCst);
         let routines = state
             .running_routines

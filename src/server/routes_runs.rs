@@ -618,6 +618,15 @@ pub(super) fn try_route_runs_and_chat(
                         .as_deref()
                         .and_then(|s| s.trim().parse::<u64>().ok())
                 });
+            // A held stream lasts as long as its window; `once` is an ordinary request.
+            let _place = if once {
+                None
+            } else {
+                match state.live.take(format!("person:{}", person.id)) {
+                    Ok(place) => Some(place),
+                    Err((status, msg)) => return Some(respond_err(stream, status, msg)),
+                }
+            };
             // Capture cursor BEFORE snapshotting run state and BEFORE writing any
             // bytes to the socket so no event published concurrently is ever skipped.
             let cursor = requested_since.unwrap_or_else(|| state.events.head_seq());

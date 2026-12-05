@@ -1571,6 +1571,10 @@ pub fn upgrade_and_serve_tunnel_io<S: TunnelIo>(
     )
 }
 
+/// A paired computer sends a heartbeat every 10 seconds. One that has sent nothing
+/// for this long is gone (asleep, unplugged), and its connection is closed.
+const TUNNEL_SILENCE_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+
 /// Full-duplex RFC 6455 WebSocket upgrade signing the Hub Ed25519 identity challenge.
 #[allow(clippy::too_many_arguments)]
 pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
@@ -1683,6 +1687,7 @@ pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
 
     stream.set_tunnel_read_timeout(Some(Duration::from_millis(15)));
 
+    let mut last_received = std::time::Instant::now();
     loop {
         while let Ok(out_msg) = out_rx.try_recv() {
             let payload = match encode_ws_json(&out_msg, e2ee_key.as_ref()) {
@@ -1702,7 +1707,12 @@ pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
             break;
         }
 
-        match read_ws_frame_nonblocking_idle(&mut stream) {
+        let received = read_ws_frame_nonblocking_idle(&mut stream);
+        if matches!(received, Ok(Some(_))) {
+            last_received = std::time::Instant::now();
+        }
+        match received {
+            Ok(None) if last_received.elapsed() >= TUNNEL_SILENCE_LIMIT => break,
             Ok(None) => continue,
             Ok(Some(frame)) => match frame.opcode {
                 WsOpcode::Close => break,
@@ -2460,6 +2470,38 @@ pub fn reset_nonce_cache_for_tests() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_computer_that_goes_silent_is_dropped() {
+        let dir = std::env::temp_dir().join(format!("ergon-silent-node-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let token =
+            desktop_control::mint_pair_token(&dir, "alice", "admin", "Desk", None).unwrap();
+        let node = desktop_control::pair_node_with_keys(
+            &dir,
+            token["token"].as_str().unwrap(),
+            "Desk",
+            "linux",
+            "x86_64",
+            Some("sim"),
+            None,
+            None,
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // Connected, then nothing: what a sleeping or unplugged computer looks like.
+        let _silent = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (hub_side, _) = listener.accept().unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let hub_dir = dir.clone();
+        std::thread::spawn(move || {
+            let _ = upgrade_and_serve_tunnel_io(hub_side, "key", hub_dir, node, None, None);
+            let _ = done_tx.send(());
+        });
+        let closed = done_rx.recv_timeout(Duration::from_secs(10));
+        let _ = std::fs::remove_dir_all(&dir);
+        closed.expect("the hub kept a silent tunnel open");
+    }
 
     #[test]
     fn rfc6455_sha1_test_vector() {
