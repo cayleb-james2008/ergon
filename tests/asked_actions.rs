@@ -469,9 +469,19 @@ fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
         ],
     );
     pair_own_computer(&o, "default");
-    o.say("Look at my inbox");
+    let answer: Value = serde_json::from_str(&o.say("Look at my inbox")).unwrap();
     assert!(!pc.join("elsewhere").exists(), "it waits");
     assert_eq!(o.waiting("pc_work"), 1);
+    // The card is a plain question, not the note written for the model.
+    let card = answer["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["ui_cards"].as_array().cloned().unwrap_or_default())
+        .find(|c| c["kind"] == "PermissionGateCard")
+        .expect("an approval card");
+    assert_eq!(card["summary"], "Save out.txt on your computer?", "{card}");
+    assert_eq!(card["diff_preview"], other.as_str(), "{card}");
 
     let (_, body) = http(o.app, "GET", "/api/decisions", None);
     let list: Value = serde_json::from_str(&body).unwrap();
@@ -546,4 +556,25 @@ fn stop_ends_a_program_running_on_the_persons_computer() {
     let took = pressed.elapsed();
     assert!(took < std::time::Duration::from_secs(10), "still running after Stop: {took:?}");
     assert!(!pc.join("finished").exists());
+}
+
+#[test]
+fn deleting_or_saving_on_your_computer_raises_no_false_warning() {
+    let pc = test_root("pc-note");
+    let saved = pc.join("summary.txt").to_string_lossy().into_owned();
+    let o = office(
+        "no-false-warning",
+        "Reports API",
+        vec![
+            json!({"tool": "delete_file", "args": {"path": "old.txt"}}),
+            on_pc(json!({"action": "write_file", "path": saved, "content": "totals"})),
+            json!({"done": true, "summary": "I deleted old.txt and saved summary.txt on your computer."}),
+        ],
+    );
+    std::fs::write(o.workspace.join("old.txt"), "stale").unwrap();
+    pair_own_computer(&o, "default");
+    let body = o.say("Delete old.txt and save summary.txt on my computer");
+    assert!(!o.workspace.join("old.txt").exists());
+    assert!(pc.join("summary.txt").exists());
+    assert!(!body.contains("not in the workspace"), "{body}");
 }

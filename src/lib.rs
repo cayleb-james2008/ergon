@@ -2448,6 +2448,43 @@ fn credit_reads(ledger: &mut WriteLedger, args: &Value) {
     }
 }
 
+/// What the person reads on an approval card: a plain question and what it
+/// is about, in place of the note written for the model.
+fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<String>) {
+    let text = |key: &str| args[key].as_str().unwrap_or("").trim();
+    let name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    let command = || {
+        let mut line = text("program").to_string();
+        for arg in args["args"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            line.push(' ');
+            line.push_str(arg);
+        }
+        truncate(&line, 400)
+    };
+    let path = text("path");
+    match (tool, text("action")) {
+        ("desktop_action", "write_file") => {
+            (format!("Save {} on your computer?", name(path)), Some(path.to_string()))
+        }
+        ("desktop_action", "read_file") => {
+            (format!("Open {} on your computer?", name(path)), Some(path.to_string()))
+        }
+        ("desktop_action", "run") => {
+            (format!("Run {} on your computer?", name(text("program"))), Some(command()))
+        }
+        ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
+        ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
+        _ => {
+            let note = result_text
+                .split_once("): ")
+                .filter(|(head, _)| head.contains("parked for your person's approval"))
+                .map_or(result_text, |(_, rest)| rest);
+            let note = note.split(" Do NOT call ").next().unwrap_or(note);
+            (note.to_string(), None)
+        }
+    }
+}
+
 fn credit_writes(
     ledger: &mut WriteLedger,
     cfg: &Config,
@@ -2474,6 +2511,18 @@ fn credit_writes(
             }
             if let Some(p) = args["from"].as_str() {
                 ledger.consumed.push(p.to_string());
+            }
+        }
+        // Naming a file it deleted, or one on the person's own computer, is
+        // not a claim about the workspace.
+        "delete_file" if result_text.starts_with("deleted ") => {
+            if let Some(p) = args["path"].as_str() {
+                ledger.consumed.push(p.to_string());
+            }
+        }
+        "desktop_action" if !result_text.starts_with("parked ") => {
+            if let Some(name) = args["path"].as_str().and_then(|p| p.rsplit(['/', '\\']).next()) {
+                ledger.consumed.push(name.to_string());
             }
         }
         // A memory update is real work product too: the summary may
@@ -3803,19 +3852,19 @@ fn run_loop(
                     args["source"].as_str().map(|s| truncate(s, 900)),
                 ),
                 "run_plugin_action" | "invoke_connector" => (
-                    "Performs a consequential external write action.".to_string(),
+                    "Sends information outside Ergon.".to_string(),
                     "high",
                     Some(truncate(&args.to_string(), 600)),
                 ),
                 "run_cli_adapter" => (
-                    "Runs a local workspace CLI command.".to_string(),
+                    "Runs a program.".to_string(),
                     "medium",
                     Some(truncate(&args.to_string(), 400)),
                 ),
                 "desktop_action" => (
                     "Does this on your own computer.".to_string(),
                     "medium",
-                    Some(truncate(&args.to_string(), 400)),
+                    None,
                 ),
                 _ => (
                     "Requires your approval before proceeding.".to_string(),
@@ -3823,14 +3872,15 @@ fn run_loop(
                     None,
                 ),
             };
+            let (question, detail) = plain_ask(&tool, &args, &result_text);
             let card = ui_cards::permission_gate_card(
                 &decision_id,
                 &tool,
                 path_opt,
-                &result_text,
+                &question,
                 &impact,
                 risk_tier,
-                diff_preview,
+                detail.or(diff_preview),
             );
             let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
             if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
@@ -3847,7 +3897,7 @@ fn run_loop(
                         "thread_id": thread_id,
                         "tool": tool,
                         "path": path_opt,
-                        "summary": truncate(&crate::contracts::scrub_user_text(&result_text), 240),
+                        "summary": truncate(&crate::contracts::scrub_user_text(&question), 240),
                         "impact": impact,
                         "risk_tier": risk_tier,
                         "ts_ms": records::now_millis(),
