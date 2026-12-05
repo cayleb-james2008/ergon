@@ -8,7 +8,7 @@ use crate::tripwire;
 use crate::{Config, PeopleState};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock};
 
@@ -23,6 +23,11 @@ const OIDC_PENDING_TTL_MS: u64 = 10 * 60 * 1000;
 const MAX_PENDING_OIDC: usize = 256;
 const LOGIN_FAIL_WINDOW_MS: u64 = 5 * 60 * 1000;
 const LOGIN_FAIL_LIMIT: usize = 10;
+/// Wrong passwords for one account from all addresses together.
+const ACCOUNT_FAIL_WINDOW_MS: u64 = 15 * 60 * 1000;
+const ACCOUNT_FAIL_LIMIT: usize = 30;
+/// Most sign-in counters or remembered addresses kept before old ones are dropped.
+const MAX_LOGIN_RECORDS: usize = 10_000;
 
 // ---------------------------------------------------------------------------
 // Cryptographic primitives (CSPRNG + RFC 2898 PBKDF2-HMAC-SHA256)
@@ -1050,6 +1055,8 @@ pub struct AuthStore {
     inner: RwLock<AuthInner>,
     pending_oidc: Mutex<HashMap<String, OidcPendingFlow>>,
     failed_logins: Mutex<HashMap<String, Vec<u64>>>,
+    /// Address and account pairs that have signed in successfully since start.
+    signed_in_from: Mutex<HashSet<String>>,
     auth_required_env: bool,
     session_ttl_ms: u64,
 }
@@ -1134,6 +1141,7 @@ impl AuthStore {
             }),
             pending_oidc: Mutex::new(HashMap::new()),
             failed_logins: Mutex::new(HashMap::new()),
+            signed_in_from: Mutex::new(HashSet::new()),
             auth_required_env: env_truthy("ERGON_AUTH_REQUIRED"),
             session_ttl_ms: session_ttl_ms_from_env(),
         }
@@ -1751,12 +1759,13 @@ impl AuthStore {
     // Local login & rate limiting
     // -----------------------------------------------------------------------
 
-    fn check_rate_limit(&self, key: &str) -> Result<(), (u16, String)> {
+    fn check_rate_limit(&self, key: &str, limit: usize, window_ms: u64) -> Result<(), (u16, String)> {
         let now = now_millis();
-        let mut guard = self.failed_logins.lock().unwrap();
-        let list = guard.entry(key.to_string()).or_default();
-        list.retain(|&ts| now.saturating_sub(ts) < LOGIN_FAIL_WINDOW_MS);
-        if list.len() >= LOGIN_FAIL_LIMIT {
+        let guard = self.failed_logins.lock().unwrap();
+        let recent = guard.get(key).map_or(0, |list| {
+            list.iter().filter(|&&ts| now.saturating_sub(ts) < window_ms).count()
+        });
+        if recent >= limit {
             return Err((
                 429,
                 "too many failed sign-in attempts; wait a few minutes and try again".to_string(),
@@ -1765,12 +1774,18 @@ impl AuthStore {
         Ok(())
     }
 
-    fn note_login_failure(&self, key: &str) {
+    fn note_login_failure(&self, keys: [&str; 2]) {
         let now = now_millis();
+        let fresh = |ts: &u64| now.saturating_sub(*ts) < ACCOUNT_FAIL_WINDOW_MS;
         let mut guard = self.failed_logins.lock().unwrap();
-        let list = guard.entry(key.to_string()).or_default();
-        list.retain(|&ts| now.saturating_sub(ts) < LOGIN_FAIL_WINDOW_MS);
-        list.push(now);
+        if guard.len() >= MAX_LOGIN_RECORDS {
+            guard.retain(|_, list| list.iter().any(fresh));
+        }
+        for key in keys {
+            let list = guard.entry(key.to_string()).or_default();
+            list.retain(fresh);
+            list.push(now);
+        }
     }
 
     fn clear_login_failures(&self, key: &str) {
@@ -1789,7 +1804,7 @@ impl AuthStore {
             return Err((400, "username and password are required".to_string()));
         }
         let rl_key = format!("{client_key}|{ident}");
-        self.check_rate_limit(&rl_key)?;
+        self.check_rate_limit(&rl_key, LOGIN_FAIL_LIMIT, LOGIN_FAIL_WINDOW_MS)?;
 
         let candidate = {
             let inner = self.inner.read().unwrap();
@@ -1799,30 +1814,46 @@ impl AuthStore {
                 .find(|u| u.username == ident || u.email.as_deref() == Some(ident.as_str()))
                 .cloned()
         };
+        // One counter per account, whether it is named by username or by email. An
+        // address that has signed in to it before is not shut out by other people's guesses.
+        let account = candidate.as_ref().map_or(ident.as_str(), |u| u.username.as_str());
+        let account_key = format!("account|{account}");
+        let known_key = format!("{client_key}|{account}");
+        if !self.signed_in_from.lock().unwrap().contains(&known_key) {
+            self.check_rate_limit(&account_key, ACCOUNT_FAIL_LIMIT, ACCOUNT_FAIL_WINDOW_MS)?;
+        }
+        let keys = [rl_key.as_str(), account_key.as_str()];
 
         let Some(user) = candidate else {
             // Perform a dummy PBKDF2 hash to equalize timing against username enumeration.
             let _ = pbkdf2_hmac_sha256(password.as_bytes(), b"ergon-dummy-salt", PBKDF2_ITERATIONS);
-            self.note_login_failure(&rl_key);
+            self.note_login_failure(keys);
             return Err((401, "invalid username or password".to_string()));
         };
         if user.disabled {
-            self.note_login_failure(&rl_key);
+            self.note_login_failure(keys);
             return Err((403, "this account has been disabled by an administrator".to_string()));
         }
         let Some(ref stored_hash) = user.password_hash else {
-            self.note_login_failure(&rl_key);
+            self.note_login_failure(keys);
             return Err((
                 401,
                 "this account uses SSO sign-in (no local password set)".to_string(),
             ));
         };
         if !verify_password(password, stored_hash) {
-            self.note_login_failure(&rl_key);
+            self.note_login_failure(keys);
             return Err((401, "invalid username or password".to_string()));
         }
 
         self.clear_login_failures(&rl_key);
+        {
+            let mut known = self.signed_in_from.lock().unwrap();
+            if known.len() >= MAX_LOGIN_RECORDS {
+                known.clear();
+            }
+            known.insert(known_key);
+        }
         let (raw_token, expires_at_ms) = self
             .create_session(&user, "password")
             .map_err(|e| (500, e))?;

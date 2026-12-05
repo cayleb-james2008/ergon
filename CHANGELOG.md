@@ -16,6 +16,7 @@ itself from the newest release (see README, "Versions and updates").
 - On a shared server, support-ticket team boards and other people's team boards are for administrators only.
 - Only an administrator can install, cancel or remove the voice engine.
 - On a shared server, a screen action for a paired computer that is not connected says so instead of acting on the server's own screen.
+- Wrong passwords for one account are now limited across all addresses (30 in 15 minutes). An address that has already signed in to that account is not shut out by other people's guesses.
 
 ### Added
 - Settings: **People & sign-in accounts** (administrators add people in bulk and get a one-time sign-in sheet, reset passwords, turn accounts off), **Your AI model key**, **Change my password** and **Backups** (daily backups, back up now, download).
