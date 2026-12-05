@@ -14,6 +14,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Pill, PillButton } from "@/components/kibo-ui/pill";
 import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
+import {
+  FirstAnswers,
+  plainDate,
+  type FirstCost,
+  type FirstDone,
+  type FirstNeed,
+} from "@/cards/FirstAnswers";
 import { UiCardRenderer } from "@/cards/UiCardRenderer";
 import { McpAppFrame } from "@/cards/McpAppFrame";
 import { ErgonMark } from "@/shell/ErgonLogo";
@@ -23,6 +30,8 @@ import { announce } from "@/lib/announce";
 import {
   adoptBreakthrough,
   createGoal,
+  getEconomicsSummary,
+  type EconomicsSummary,
   getGoals,
   getPlaybookRecommendations,
   publishInteractiveArtifact,
@@ -38,6 +47,7 @@ import {
   scrubUserText,
   type AgentIdentity,
   type ChatMessageEntry,
+  type SwarmSummary,
   type ThoughtStep,
   type UiCardActionPayload,
 } from "@/lib/v050";
@@ -115,6 +125,8 @@ export function ChatSpine({
   threadId,
   identity,
   messages,
+  tasks,
+  personName,
   draft,
   setDraft,
   attachments,
@@ -132,6 +144,8 @@ export function ChatSpine({
   threadId: string;
   identity: AgentIdentity;
   messages: ChatMessageEntry[];
+  tasks: SwarmSummary[];
+  personName: string;
   draft: string;
   setDraft: (val: string) => void;
   attachments: string[];
@@ -171,6 +185,7 @@ export function ChatSpine({
   const [publishingMsgId, setPublishingMsgId] = useState<string | null>(null);
   const [publishedByMsg, setPublishedByMsg] = useState<Record<string, InteractiveArtifactPayload>>({});
 
+  const [economics, setEconomics] = useState<EconomicsSummary | null>(null);
   const [goalPanelOpen, setGoalPanelOpen] = useState(false);
   const [goals, setGoals] = useState<GoalLoop[]>([]);
   const [goalTitle, setGoalTitle] = useState("");
@@ -202,6 +217,9 @@ export function ChatSpine({
       if (active && res.ok) {
         setGoals(res.data.goals);
       }
+    });
+    void getEconomicsSummary().then((res) => {
+      if (active && res.ok) setEconomics(res.data);
     });
     return () => {
       active = false;
@@ -241,8 +259,11 @@ export function ChatSpine({
 
   // Progressive fallback for browsers without CSS scroll-initial-target
   useEffect(() => {
+    if (messages.length === 0) {
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+      return;
+    }
     if (initialScrolledRef.current) return;
-    if (messages.length === 0) return;
     initialScrolledRef.current = true;
     const supportsCss =
       typeof CSS !== "undefined" &&
@@ -258,6 +279,72 @@ export function ChatSpine({
       targetRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [busy, thoughts.length]);
+
+  const firstNeeds = useMemo<FirstNeed[]>(() => {
+    const items: FirstNeed[] = goals
+      .filter((g) => g.status === "active" || g.status === "waiting")
+      .slice(0, 2)
+      .map((g) => ({
+        id: g.id,
+        title: "Check in on " + scrubUserText(g.title),
+        detail: "Your goal is still running. One answer from you moves it forward.",
+        action: "Check in",
+        source: "live" as const,
+        onAction: () => toast.success("Checked in on " + scrubUserText(g.title) + " — the goal is unchanged."),
+      }));
+    if (items.length === 0) {
+      items.push(
+        {
+          id: "demo-install-list",
+          title: "Confirm tomorrow's install list",
+          detail: "One crew has a open slot. The agent will not book the customer on its own.",
+          action: "Confirm",
+          source: "demo",
+          onAction: () => toast.success("Marked the install list confirmed here — demo data, nothing was booked."),
+        },
+        {
+          id: "demo-price-sheet",
+          title: "Review one quoted price",
+          detail: "A quote is waiting on your yes. The agent will not send it without you.",
+          action: "Review",
+          source: "demo",
+          onAction: () => toast.success("Marked the quote reviewed here — demo data, nothing was sent."),
+        }
+      );
+    }
+    return items;
+  }, [goals]);
+
+  const firstDone = useMemo<FirstDone[]>(() => {
+    const real = tasks
+      .filter((t) => t.status === "done")
+      .sort((a, b) => (b.updated_ms ?? 0) - (a.updated_ms ?? 0))
+      .slice(0, 3)
+      .map((t) => ({
+        id: t.id,
+        title: scrubUserText(t.title || t.id),
+        date: plainDate(t.updated_ms ?? t.created_ms ?? t.title),
+        check: "Passed" as const,
+        source: "live" as const,
+      }));
+    if (real.length > 0) return real;
+    return [
+      { id: "demo-notes", title: "Notes turned into a clean brief", date: "Jan 15, 2027", check: "Passed" as const, source: "demo" as const },
+      { id: "demo-expenses", title: "Expenses matched to receipts", date: "Jan 14, 2027", check: "Passed" as const, source: "demo" as const },
+    ];
+  }, [tasks]);
+
+  const firstCost = useMemo<FirstCost>(() => {
+    const accepted = economics?.accepted_deliverables ?? 0;
+    return {
+      spentUsd: economics?.total_cost_usd ?? 0,
+      runs: (economics as (EconomicsSummary & { total_runs?: number }) | null)?.total_runs ?? 0,
+      accepted,
+      budgetUsd: economics?.daily_budget_usd ?? 25,
+      modeledUsd: accepted * 150,
+      source: economics ? "live" : "demo",
+    };
+  }, [economics]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -299,16 +386,23 @@ export function ChatSpine({
 
         <div className="mx-auto flex w-full min-w-0 max-w-[760px] flex-col gap-5">
           {messages.length === 0 && !busy ? (
-            <div className="flex w-full min-w-0 flex-col items-start gap-4 pt-8 pb-6 sm:pt-12">
-              <div className="flex items-center gap-2.5 text-ink">
-                <ErgonMark className="size-6 shrink-0" />
-                <h1 className="text-title font-medium text-ink">
-                  What would you like {agentName} to finish?
-                </h1>
-              </div>
+            <div className="flex w-full min-w-0 flex-col items-start gap-2 pb-2 sm:gap-4 sm:pt-4">
+              <FirstAnswers
+                needs={firstNeeds}
+                done={firstDone}
+                cost={firstCost}
+                owner={personName}
+                donts="send messages, spend money, or change prices without approval"
+                agentName={agentName}
+                blocked={["Nothing sent outside without your say-so"]}
+                onAsk={() => {
+                  setDraft("");
+                  toast.success("Type what you need — " + agentName + " will handle the steps.");
+                  textareaRef.current?.focus();
+                }}
+              />
               <p className="max-w-lg text-sm text-ink-2">
-                {identity.greeting ||
-                  "Ask for research, documents, spreadsheets, or multi-step tasks. Approvals, app sign-ins, and live progress appear directly in this thread."}
+                {identity.greeting || "Ask in plain words. Approvals and live progress stay in this thread."}
               </p>
               <div className="flex flex-wrap items-center gap-1.5">
                 {identity.tagline && (
@@ -746,7 +840,9 @@ export function ChatSpine({
             </>
           )}
 
-          <div ref={targetRef} tabIndex={-1} className="chat-scroll-target h-px w-full" />
+          {messages.length > 0 && (
+            <div ref={targetRef} tabIndex={-1} className="chat-scroll-target h-px w-full" />
+          )}
         </div>
       </div>
 

@@ -478,25 +478,15 @@ export function ManagementShell({
             <span className="hidden truncate text-xs text-ink-2 md:inline">{activeMeta.desc}</span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             <span className="hidden sm:inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-board px-2.5 py-1 text-xs font-medium text-ink-2">
               <Dot className={streamStatus === "connected" ? "bg-dot-green" : "bg-dot-amber"} />
               <span>{streamStatus === "connected" ? "Hub live" : streamStatus}</span>
             </span>
 
-            <EnrollEmployeeSheet hubFingerprint={security?.hub_fingerprint} />
-
-            {section !== "delegations" && (
-              <Button
-                variant="default"
-                size="xs"
-                onClick={() => onSelectSection("delegations")}
-                className="gap-1.5"
-              >
-                <GitBranch className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                <span>Delegate swarm</span>
-              </Button>
-            )}
+            <div className="hidden sm:block">
+              <EnrollEmployeeSheet hubFingerprint={security?.hub_fingerprint} />
+            </div>
 
             <Button
               variant="outline"

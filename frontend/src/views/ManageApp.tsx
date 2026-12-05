@@ -54,6 +54,13 @@ import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
 import { Count, PhasePill, Tag } from "@/parts";
 import {
+  FirstAnswers,
+  plainDate,
+  type FirstCost,
+  type FirstDone,
+  type FirstNeed,
+} from "@/cards/FirstAnswers";
+import {
   createManagementEval,
   createSignalRule,
   createTeamAgent,
@@ -89,6 +96,7 @@ import {
   type ManagementSwarmSummary,
   type PromotionItem,
   type SwarmDetailPayload,
+  type SwarmSummary,
 } from "@/lib/v050";
 import { cn } from "@/lib/utils";
 
@@ -147,6 +155,7 @@ export function ManageApp({
   managementSecurity = null,
   activeSwarm = null,
   solverSwarm,
+  finishedTasks = [],
   onLoad,
   onDelegateSwarm,
   onSelectSwarm,
@@ -171,6 +180,7 @@ export function ManageApp({
   managementSecurity?: ManagementSecurityPayload | null;
   activeSwarm?: SwarmDetailPayload | null;
   solverSwarm: SwarmDetailPayload | null;
+  finishedTasks?: SwarmSummary[];
   onLoad: () => Promise<void>;
   onDelegateSwarm?: (input: {
     title?: string;
@@ -306,6 +316,102 @@ export function ManageApp({
       ),
     [managementSwarms]
   );
+
+  const firstNeeds = useMemo<FirstNeed[]>(() => {
+    const items: FirstNeed[] = [];
+    pendingPromos.slice(0, 2).forEach((p) => {
+      const title = scrubUserText(p.title || p.item_id || "Library update");
+      items.push({
+        id: "promo-" + p.id,
+        title: "Approve " + title,
+        detail: "A library change is waiting on you. Nothing is published until you say so.",
+        action: "Handle",
+        source: "live",
+        onAction: () =>
+          toast.success("Handled " + title + " in this view — nothing was published to the hub."),
+      });
+    });
+    openTickets.slice(0, 2).forEach((t) => {
+      const title = scrubUserText(t.title || t.summary || t.id);
+      items.push({
+        id: "ticket-" + t.id,
+        title: "Sort out " + title,
+        detail: "Raised by " + (t.person_name || t.person_id || "an employee") + ". One person owns the next step.",
+        action: "Open queue",
+        source: "live",
+        onAction: () => {
+          onSelectSection?.("tickets");
+          toast.success("Opened the queue for " + title + " — the ticket is unchanged.");
+        },
+      });
+    });
+    if (items.length === 0) {
+      items.push(
+        {
+          id: "demo-approval",
+          title: "Approve next week's schedule change",
+          detail: "A manager is waiting on one yes or no. Owned by you; nothing sends until you act.",
+          action: "Handle",
+          source: "demo",
+          onAction: () => toast.success("Marked the schedule change handled here — demo data, nothing sent."),
+        },
+        {
+          id: "demo-expense",
+          title: "Review one unmatched expense",
+          detail: "One receipt has no job attached. The agent will not pay or chase it on its own.",
+          action: "Review",
+          source: "demo",
+          onAction: () => toast.success("Marked the expense reviewed here — demo data, nothing sent."),
+        }
+      );
+    }
+    return items;
+  }, [onSelectSection, openTickets, pendingPromos]);
+
+  const firstDone = useMemo<FirstDone[]>(() => {
+    const real = finishedTasks
+      .filter((t) => t.status === "done")
+      .sort((a, b) => (b.updated_ms ?? 0) - (a.updated_ms ?? 0))
+      .slice(0, 3)
+      .map((t) => ({
+        id: t.id,
+        title: scrubUserText(t.title || t.id),
+        date: plainDate(t.updated_ms ?? t.created_ms ?? t.title),
+        check: "Passed" as const,
+        source: "live" as const,
+      }));
+    if (real.length > 0) return real;
+    return [
+      { id: "demo-balances", title: "Balances checked and summarized", date: "Jan 15, 2027", check: "Passed" as const, source: "demo" as const },
+      { id: "demo-claims", title: "Old claims flagged for follow-up", date: "Jan 15, 2027", check: "Passed" as const, source: "demo" as const },
+    ];
+  }, [finishedTasks]);
+
+  const firstCost = useMemo<FirstCost>(() => {
+    const accepted = economics?.accepted_deliverables ?? 0;
+    return {
+      spentUsd: economics?.total_cost_usd ?? 0,
+      runs: (economics as (EconomicsSummary & { total_runs?: number }) | null)?.total_runs ?? 0,
+      accepted,
+      budgetUsd: economics?.daily_budget_usd ?? 25,
+      modeledUsd: accepted * 150,
+      source: "live",
+    };
+  }, [economics]);
+
+  const firstBlocked = useMemo(() => {
+    const b: string[] = [];
+    if (managementSecurity && !managementSecurity.auth_enforced) {
+      b.push("Hub sign-in is off, so management changes stay on this device");
+    }
+    if (managementSecurity?.mgmt_ip_boundary === "loopback_only") {
+      b.push("Remote hub access is closed (loopback only)");
+    }
+    return b;
+  }, [managementSecurity]);
+
+  const firstOwner = teamAgents[0]?.human_owner_name || "You";
+  const firstDonts = teamAgents[0]?.donts_policy?.join(", ") || "send messages, spend money, or change prices without approval";
 
   const fleetHealthPct = useMemo(() => {
     if (nodes.length === 0) return 100;
@@ -484,7 +590,19 @@ export function ManageApp({
 
   const renderCommandCenter = () => (
     <div className="flex min-w-0 flex-col gap-5">
-      {renderDelegationComposer(true)}
+      <FirstAnswers
+        needs={firstNeeds}
+        done={firstDone}
+        cost={firstCost}
+        owner={firstOwner}
+        donts={firstDonts}
+        agentName="your agent"
+        blocked={firstBlocked}
+        onAsk={() => {
+          onSelectSection?.("delegations");
+          toast.success("Tell your agent what you need in plain words — the full setup is on the next screen.");
+        }}
+      />
 
       <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="flex flex-col justify-between gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">

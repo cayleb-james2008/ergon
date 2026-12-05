@@ -189,6 +189,7 @@ export function App() {
             managementSecurity={ergon.managementSecurity}
             activeSwarm={ergon.activeSwarm}
             solverSwarm={ergon.solverSwarm}
+            finishedTasks={ergon.tasks.filter((t) => t.status === "done")}
             onLoad={ergon.loadManagementData}
             onDelegateSwarm={ergon.handleDelegateManagementSwarm}
             onSelectSwarm={ergon.loadSwarm}
@@ -262,6 +263,8 @@ export function App() {
                       threadId={ergon.threadId}
                       identity={ergon.identity}
                       messages={ergon.messages}
+                      tasks={ergon.tasks}
+                      personName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || "You"}
                       draft={ergon.draft}
                       setDraft={ergon.setDraft}
                       attachments={ergon.attachments}
@@ -319,6 +322,8 @@ export function App() {
                   threadId={ergon.threadId}
                   identity={ergon.identity}
                   messages={ergon.messages}
+                  tasks={ergon.tasks}
+                  personName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || "You"}
                   draft={ergon.draft}
                   setDraft={ergon.setDraft}
                   attachments={ergon.attachments}
