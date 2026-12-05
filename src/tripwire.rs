@@ -1156,6 +1156,13 @@ thread_local! {
     static LAST_BLOCK: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// The allow list is company-wide, so on a shared server only an administrator
+/// changes it.
+pub(crate) fn may_open_private_addresses(root_data_dir: &Path, person_id: &str) -> bool {
+    !crate::auth::is_shared_server(root_data_dir)
+        || crate::auth::resolve_person_role(root_data_dir, person_id).is_admin()
+}
+
 fn private_allowed(host: &str) -> bool {
     if env_truthy("ERGON_FETCH_ALLOW_PRIVATE") {
         return true;
@@ -1169,7 +1176,10 @@ fn private_allowed(host: &str) -> bool {
         return true;
     }
     with_current(|t| {
-        t.policy.allow_hosts.iter().any(|h| host_matches(host, h)) || t.provenance_names_host(host)
+        // On a shared server the person's own words are not enough: the address is on
+        // the company's server and network, so only an administrator's list opens it.
+        t.policy.allow_hosts.iter().any(|h| host_matches(host, h))
+            || (t.provenance_names_host(host) && !crate::auth::is_shared_server(&t.root))
     })
     .unwrap_or(false)
 }
@@ -1267,7 +1277,7 @@ fn guard_resolve_inner(
     }
     if kept.is_empty() {
         let (sev, why, _) = refusal.unwrap_or((Severity::Notice, format!("{host} did not resolve to a reachable address"), "AE2-NETWORK"));
-        let msg = format!("blocked by Ergon's egress guard: {why}. Do not retry this address; tell your person in your summary (they can allow a private address from Today).");
+        let msg = format!("blocked by Ergon's egress guard: {why}. Do not retry this address; tell your person in your summary (a private address needs their approval, or an administrator's on a shared server).");
         LAST_BLOCK.with(|l| *l.borrow_mut() = Some(msg.clone()));
         on_network_block(&host, port, sev, &why);
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg));
@@ -2447,6 +2457,9 @@ impl RunTraps {
     }
 
     fn offer_allow_host(&mut self, host: &str) {
+        if !may_open_private_addresses(&self.root, &self.person_id) {
+            return;
+        }
         if !self.offered_hosts.insert(host.to_string()) {
             return;
         }

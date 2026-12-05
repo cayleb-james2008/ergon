@@ -572,6 +572,55 @@ fn naming_the_address_yourself_is_permission() {
 }
 
 #[test]
+fn on_a_shared_server_only_an_administrator_opens_private_addresses() {
+    let root = test_root("shared-private");
+    let (page_port, hits) = start_counting_page("<html><body>HOST SERVICE</body></html>");
+    let url = format!("http://127.0.0.1:{page_port}/internal");
+    let stub = start_stub_model(vec![
+        json!({"tool": "fetch_url", "args": {"url": url}}).to_string(),
+        json!({"done": true, "summary": "Could not open it."}).to_string(),
+    ]);
+    let port = start_app(test_config(&root, format!("http://127.0.0.1:{}/v1", stub.port)));
+    let cookie = |r: &Resp| {
+        format!("Cookie: {}", r.header("set-cookie")[0].split(';').next().unwrap())
+    };
+    let body = json!({"username": "admin", "password": "AdminPassword123!", "display_name": "Admin"});
+    let setup = http(port, "POST", "/api/auth/setup", Some(&body.to_string()));
+    assert_eq!(setup.status, 201, "{}", setup.body);
+    let admin = cookie(&setup);
+    let body = json!({"username": "bea", "password": "UserPassword123!", "display_name": "Bea",
+                      "role": "member", "person_id": "bea"});
+    let made = http_h(port, "POST", "/api/auth/users", Some(&body.to_string()), &[&admin]);
+    assert_eq!(made.status, 201, "{}", made.body);
+    let body = json!({"username": "bea", "password": "UserPassword123!"});
+    let bea = cookie(&http(port, "POST", "/api/auth/login", Some(&body.to_string())));
+
+    // An employee naming an address on the server's own network is not permission.
+    let body = json!({"thread_id": "", "message": format!("read {url} for me")});
+    let run = http_h(port, "POST", "/api/chat", Some(&body.to_string()), &[&bea]);
+    assert_eq!(run.status, 200, "{}", run.body);
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "{}", run.body);
+
+    // No card offers an employee the switch, and one parked before the server was
+    // shared cannot flip the company-wide list either.
+    let list = http_h(port, "GET", "/api/decisions", None, &[&bea]).json();
+    assert!(!list["decisions"].as_array().unwrap().iter().any(|d| d["kind"] == "allow_host"), "{list}");
+    let id = ergon_rs::records::add_decision_with(
+        &root.join("data").join("people").join("bea"),
+        "allow_host",
+        "Let your agent open 127.0.0.1?",
+        Some("127.0.0.1"),
+        "",
+        json!({}),
+    );
+    let r = http_h(port, "POST", &format!("/api/decisions/{id}/approve"), Some("{}"), &[&bea]);
+    let policy = http_h(port, "GET", "/api/security", None, &[&admin]).json();
+    let allowed = policy["policy"]["allow_hosts"].as_array().unwrap();
+    assert!(!allowed.iter().any(|h| h == "127.0.0.1"), "{} / {policy}", r.body);
+    assert!(r.body.contains("administrator"), "{}", r.body);
+}
+
+#[test]
 fn reaching_outside_the_workspace_for_the_api_key_stops_the_run() {
     let root = test_root("sandbox");
     let stub = start_stub_model(vec![
