@@ -296,6 +296,10 @@ fn only_an_administrator_installs_or_removes_the_voice_engine() {
 
 #[test]
 fn on_a_shared_server_an_offline_computer_is_offline_not_the_server() {
+    // Other tests here switch on the stand-in screen driver for the whole
+    // process; this one is about what happens without it.
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    std::env::remove_var("ERGON_DESKTOP_DRIVER");
     let env = TestEnv::new("offline-node");
     let root = env.cfg.data_dir.clone();
     let token = desktop_control::mint_pair_token(&root, "alice", "alice", "laptop", None).unwrap();
@@ -1114,8 +1118,24 @@ fn pillar4_voice_config_and_turn_markdown_stripping_and_thread_persistence() {
     let mock_addr = mock_listener.local_addr().unwrap();
     std::thread::spawn(move || {
         if let Ok((mut s, _)) = mock_listener.accept() {
+            // Read the whole request: closing with bytes unread resets the
+            // connection before the reply arrives.
+            let mut request = Vec::new();
             let mut buf = [0u8; 8192];
-            let _ = s.read(&mut buf);
+            while let Ok(n) = s.read(&mut buf) {
+                request.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&request);
+                let complete = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                    let wanted = head
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok())
+                        .unwrap_or(0);
+                    body.len() >= wanted
+                });
+                if n == 0 || complete {
+                    break;
+                }
+            }
             let done_json = json!({
                 "done": true,
                 "summary": "### Update\n**All tasks are complete!**\n```bash\necho hidden\n```\nCheck [the report](https://example.com) for *details*."

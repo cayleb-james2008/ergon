@@ -553,6 +553,7 @@ pub fn try_route_manage(
                     "tls_enabled": state.tls.is_some(),
                     "e2ee_enforced": true,
                     "network_host_installers_disabled": true,
+                    "set_aside_notes": crate::tripwire::set_aside_for_admin(&root_cfg.data_dir, &person.id, 20),
                 }),
             )
         }

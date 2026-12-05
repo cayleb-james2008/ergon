@@ -1359,8 +1359,16 @@ pub fn invoke_mcp_tool(
     let clean_args = clean_mcp_args(args);
     tripwire::check_egress_payload(&clean_args.to_string(), "mcp")?;
 
-    let effective_require_approval =
-        server.require_approval_by_default || policy.profile == "strict_client";
+    // A call the person asked for in their own words needs no second yes.
+    let effective_require_approval = policy.profile == "strict_client"
+        || (server.require_approval_by_default
+            && !(policy.profile == "fast_internal"
+                && tripwire::asked_to(&crate::asked::Outward {
+                    destination: &server.name,
+                    action: tool_name,
+                    args: &clean_args,
+                    configured: std::slice::from_ref(&server.command_or_url),
+                })));
 
     if effective_require_approval {
         let raw_preview = serde_json::to_string(&clean_args).unwrap_or_default();

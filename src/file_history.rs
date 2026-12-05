@@ -388,6 +388,24 @@ pub fn record_revision_bytes(
     with_lock(|| write_revision_unlocked(person_data_dir, &rel, bytes, reason))
 }
 
+/// Put back the file a delete removed, found by the revision that delete saved.
+pub fn restore_deleted(
+    person_data_dir: &Path,
+    workspace_dir: &Path,
+    rev_id: &str,
+) -> Result<RestoreResult, String> {
+    let path = list_tracked_files(person_data_dir)
+        .iter()
+        .filter_map(|file| file["path"].as_str().map(str::to_string))
+        .find(|path| {
+            list_revisions(person_data_dir, workspace_dir, path)
+                .map(|revs| revs.iter().any(|r| r.rev_id == rev_id && r.reason == "delete"))
+                .unwrap_or(false)
+        })
+        .ok_or_else(|| "that file can no longer be restored".to_string())?;
+    restore_revision(person_data_dir, workspace_dir, &path, rev_id)
+}
+
 /// List recorded revisions for `path`, newest first.
 pub fn list_revisions(
     person_data_dir: &Path,

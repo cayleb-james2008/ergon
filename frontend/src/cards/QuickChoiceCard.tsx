@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ListChecks } from "lucide-react";
+import { Check, ListChecks, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PhasePill } from "@/parts";
 import { scrubUserText, type QuickChoiceCardData, type UiCardActionPayload } from "@/lib/v050";
@@ -12,6 +12,7 @@ export function QuickChoiceCard({
   onAction: (cardId: string, payload: UiCardActionPayload) => Promise<boolean>;
 }) {
   const [savingId, setSavingId] = useState<string | null>(null);
+  const undo = card.id.startsWith("undo-del-");
 
   const choose = async (choiceId: string) => {
     setSavingId(choiceId);
@@ -26,10 +27,14 @@ export function QuickChoiceCard({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 text-xs font-medium text-ink-2">
-          <ListChecks className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-          <span>Choose next step</span>
+          {undo ? (
+            <Undo2 className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+          ) : (
+            <ListChecks className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+          )}
+          <span>{undo ? "Done" : "Choose next step"}</span>
         </span>
-        {card.selected_id && <PhasePill phase="Selected" tone="active" />}
+        {card.selected_id && <PhasePill phase={undo ? "Put back" : "Selected"} tone="active" />}
       </div>
 
       <p className="mt-2 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(card.prompt)}</p>

@@ -4749,8 +4749,20 @@ pub fn invoke_connector(
         .and_then(|_| tripwire::check_egress_payload(&payload_text, "connector"))
         .map_err(|e| redact_with_store(&e, &secrets))?;
 
-    let effective_require_approval =
-        connector.require_approval || policy.profile == "strict_client";
+    let configured: Vec<String> = std::iter::once(connector.url.clone())
+        .chain(connector.smtp_config.iter().flat_map(|smtp| smtp.default_to.clone()))
+        .collect();
+    let method = if connector.kind == "smtp_relay" { "send" } else { connector.method.as_str() };
+    // A send the person asked for in their own words needs no second yes.
+    let effective_require_approval = policy.profile == "strict_client"
+        || (connector.require_approval
+            && !(policy.profile == "fast_internal"
+                && tripwire::asked_to(&crate::asked::Outward {
+                    destination: &connector.name,
+                    action: method,
+                    args: payload,
+                    configured: &configured,
+                })));
 
     if effective_require_approval {
         let raw_preview = serde_json::to_string(payload).unwrap_or_default();

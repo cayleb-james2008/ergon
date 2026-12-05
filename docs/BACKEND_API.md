@@ -181,7 +181,7 @@ Tools are sandboxed workflow scripts that take up to 5 parameters (`pub fn main(
 ### Test and "Would this help?" approval flow
 
 1. Test with `POST /api/tools/test` (`params`, `source`, and at least one `ToolTestCase` with `name`, `setup_files`, `args`, `expect_ok`, `expect_output_contains`, `expect_files`). Returns `200` with `report` (`passed`, `total`, `all_passed`, `duration_ms`, `source_sha256`, `cases`), or `400` on compile errors or disallowed host calls.
-2. Stage with `POST /api/tools/build` (`name`, `description`, `params`, `source`, `tests`, optional `thread_id`). If every test passes, Ergon saves the package as `pending_approval`, creates a `tool_offer` decision titled `"Would this help? New tool: <name>"`, and emits an `approval_parked` push notification. Before approval, `POST /api/tools/:id/run` returns `404`.
+2. Stage with `POST /api/tools/build` (`name`, `description`, `params`, `source`, `tests`, optional `thread_id`). If every test passes, Ergon saves the package as `pending_approval`, creates a `tool_offer` decision titled `"Would this help? New tool: <name>"`, and emits an `approval_parked` push notification. Before approval, `POST /api/tools/:id/run` returns `404`. A tool the agent builds itself on a one-person computer can turn on without this card (see the changelog); the API route always parks it.
 3. Settle on desktop or `/phone` via `POST /api/decisions/:id/approve` (or `deny`). On approval, Ergon re-checks the `source_sha256` digest and test report, publishes the tool to the shared company library, and installs it into the author's suite. Other employees can then install it via `POST /api/suite/install` or accept a proactive offer.
 
 ```bash

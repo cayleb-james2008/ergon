@@ -329,9 +329,26 @@ export type ChatMessageEntry = {
   content: string;
   ts_ms?: number;
   cards?: UiCard[];
+  /** The server's name for the cards saved with a message. */
+  ui_cards?: UiCard[];
   thoughts?: ThoughtStep[];
   mcp_app_url?: string;
 };
+
+/**
+ * Saved history as the chat shows it: each message keeps its cards, and the
+ * tool-by-tool ledger lines stay out (the work strip already summarises them).
+ */
+export function savedChatMessages(list: ChatMessageEntry[]): ChatMessageEntry[] {
+  return list
+    .filter((m) => !(String(m.role) === "step" && m.content?.startsWith("Tool: ")))
+    .map((m, i) => ({
+      ...m,
+      id: m.id || `saved-msg-${i}`,
+      cards: m.cards ?? m.ui_cards,
+      content: scrubUserText(m.content || ""),
+    }));
+}
 
 export type HarnessSummary = {
   overlay_skills: number;
@@ -421,6 +438,7 @@ export type ManagementSecurityPayload = {
   tls_enabled: boolean;
   e2ee_enforced: boolean;
   network_host_installers_disabled: boolean;
+  set_aside_notes?: Array<{ ts: number; title: string; detail: string }>;
 };
 
 export type ManagementSwarmSummary = SwarmSummary & {

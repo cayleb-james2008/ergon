@@ -461,6 +461,21 @@ pub fn stage_tool_for_approval(
     source: String,
     tests: Vec<ToolTestCase>,
 ) -> Result<ToolPackage, String> {
+    let pkg = stage_tool(root_data_dir, person_id, name, description, params, source, tests)?;
+    park_tool_offer(root_data_dir, person_cfg, thread_id, pkg)
+}
+
+/// Verify `source` against `tests` in the sandbox and record the package as
+/// `pending_approval`, without asking anyone yet.
+pub fn stage_tool(
+    root_data_dir: &Path,
+    person_id: &str,
+    name: &str,
+    description: &str,
+    params: Vec<String>,
+    source: String,
+    tests: Vec<ToolTestCase>,
+) -> Result<ToolPackage, String> {
     let clean_name = clean_text(name, 80);
     if clean_name.is_empty() {
         return Err("tool name cannot be empty".to_string());
@@ -497,7 +512,7 @@ pub fn stage_tool_for_approval(
     let slug = slug.trim_end_matches('-');
     let pkg_id = format!("tp-{slug}-{now}-{seq}");
 
-    let mut pkg = ToolPackage {
+    let pkg = ToolPackage {
         id: pkg_id.clone(),
         name: clean_name.clone(),
         description: clean_desc.clone(),
@@ -517,6 +532,23 @@ pub fn stage_tool_for_approval(
         pkgs.push(pkg.clone());
         save_unlocked(root_data_dir, &pkgs)
     })?;
+    Ok(pkg)
+}
+
+/// Ask the person whether a staged package should be installed and shared.
+pub fn park_tool_offer(
+    root_data_dir: &Path,
+    person_cfg: &Config,
+    thread_id: &str,
+    mut pkg: ToolPackage,
+) -> Result<ToolPackage, String> {
+    let report = pkg.test_report.clone();
+    let (pkg_id, clean_name, clean_desc, params) = (
+        pkg.id.clone(),
+        pkg.name.clone(),
+        pkg.description.clone(),
+        pkg.params.clone(),
+    );
 
     let detail = if clean_desc.is_empty() {
         format!(
@@ -600,57 +632,67 @@ pub fn settle_tool_offer_decision(
         return format!("Tool package is already '{}'.", pkg.status);
     }
 
+    match publish_and_install(root_data_dir, person_data_dir, library, &pkg) {
+        Ok(item) => format!(
+            "Approved and installed \"{}\" into your suite and the company library.",
+            item.name
+        ),
+        Err(e) => format!("Approved, but {e}"),
+    }
+}
+
+/// Publish a tested package to the library and install it for this person.
+/// Refuses a package whose source no longer matches what was tested.
+pub fn publish_and_install(
+    root_data_dir: &Path,
+    person_data_dir: &Path,
+    library: &mut Library,
+    pkg: &ToolPackage,
+) -> Result<crate::library::LibraryItem, String> {
     let digest_ok = sha256_hex(pkg.source.as_bytes()) == pkg.test_report.source_sha256;
     if !digest_ok || !pkg.test_report.all_passed || pkg.source.contains("host_memory_write") {
-        return "Approved, but tool verification failed: source digest mismatch or tests did not pass."
-            .to_string();
+        return Err("tool verification failed: source digest mismatch or tests did not pass.".to_string());
     }
 
     let tests_json: Vec<Value> = pkg.tests.iter().map(ToolTestCase::to_json).collect();
-    let report_json = pkg.test_report.to_json();
-    match library.publish_tool(
-        &pkg.name,
-        &pkg.description,
-        pkg.params.clone(),
-        pkg.source.clone(),
-        tests_json,
-        report_json,
-        &pkg.author,
-    ) {
-        Ok(item) => {
-            library.save(root_data_dir);
-            with_suite_lock(|| {
-                let mut suite = load_suite(person_data_dir);
-                suite.install(&item.id);
-                save_suite(person_data_dir, &suite);
-            });
-            with_tool_pkg_lock(|| {
-                let mut pkgs = load_unlocked(root_data_dir);
-                if let Some(p) = pkgs.iter_mut().find(|p| p.id == pkg_id) {
-                    p.status = "approved".to_string();
-                    p.updated_ms = now_millis();
-                }
-                let _ = save_unlocked(root_data_dir, &pkgs);
-            });
-            crate::connectors::dispatch_event_webhooks(
-                root_data_dir,
-                "tool.published",
-                json!({
-                    "id": item.id,
-                    "name": item.name,
-                    "kind": item.kind,
-                    "version": item.version,
-                    "author": item.author,
-                    "tool_package_id": pkg_id,
-                }),
-            );
-            format!(
-                "Approved and installed \"{}\" into your suite and the company library.",
-                item.name
-            )
+    let item = library
+        .publish_tool(
+            &pkg.name,
+            &pkg.description,
+            pkg.params.clone(),
+            pkg.source.clone(),
+            tests_json,
+            pkg.test_report.to_json(),
+            &pkg.author,
+        )
+        .map_err(|e| format!("publishing failed: {e}"))?;
+    library.save(root_data_dir);
+    with_suite_lock(|| {
+        let mut suite = load_suite(person_data_dir);
+        suite.install(&item.id);
+        save_suite(person_data_dir, &suite);
+    });
+    with_tool_pkg_lock(|| {
+        let mut pkgs = load_unlocked(root_data_dir);
+        if let Some(p) = pkgs.iter_mut().find(|p| p.id == pkg.id) {
+            p.status = "approved".to_string();
+            p.updated_ms = now_millis();
         }
-        Err(e) => format!("Approved, but publishing failed: {e}"),
-    }
+        let _ = save_unlocked(root_data_dir, &pkgs);
+    });
+    crate::connectors::dispatch_event_webhooks(
+        root_data_dir,
+        "tool.published",
+        json!({
+            "id": item.id,
+            "name": item.name,
+            "kind": item.kind,
+            "version": item.version,
+            "author": item.author,
+            "tool_package_id": pkg.id,
+        }),
+    );
+    Ok(item)
 }
 
 #[cfg(test)]

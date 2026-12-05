@@ -10,6 +10,26 @@ fn request_origin_from(req: &Request) -> String {
     }
 }
 
+/// A saved approval card shows how its decision ended, wherever it was answered.
+fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
+    let decisions = records::load_decisions(person_data_dir);
+    for message in thread["messages"].as_array_mut().into_iter().flatten() {
+        for card in message["ui_cards"].as_array_mut().into_iter().flatten() {
+            if card["kind"] != "PermissionGateCard" || card["status"] != "pending" {
+                continue;
+            }
+            let ended = decisions
+                .iter()
+                .find(|d| d["id"] == card["decision_id"])
+                .and_then(|d| d["status"].as_str())
+                .filter(|status| *status != "pending");
+            if let Some(status) = ended {
+                card["status"] = json!(status);
+            }
+        }
+    }
+}
+
 fn settle_decision_for_card_action(
     state: &Arc<AppState>,
     person: &Person,
@@ -54,6 +74,17 @@ fn settle_decision_for_card_action(
     } else if decision["kind"].as_str() == Some("plugin_action") {
         let final_outcome =
             crate::plugins::settle_plugin_action_decision(&runtime.cfg, &decision, approve);
+        let updated =
+            records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
+                .unwrap_or(decision);
+        (updated, final_outcome)
+    } else if decision["kind"].as_str() == Some("pc_work") {
+        let final_outcome = crate::desktop_control::settle_pc_work(
+            &root_cfg.data_dir,
+            &person.id,
+            &decision,
+            approve,
+        );
         let updated =
             records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
                 .unwrap_or(decision);
@@ -829,6 +860,10 @@ pub(super) fn try_route_runs_and_chat(
             if matched.is_empty() && matching_pipes.is_empty() {
                 respond_err(stream, 404, "no matching active run")
             } else {
+                // A program the run started on their own computer ends too.
+                let who = person.id.clone();
+                let root = state.cfg.data_dir.clone();
+                std::thread::spawn(move || crate::desktop_control::stop_pc_work(&root, &who));
                 let ts_ms = records::now_millis();
                 let mut cancelled_run_ids = Vec::with_capacity(matched.len() + matching_pipes.len());
                 for (run_id, thread_id) in &matched {
@@ -1104,7 +1139,8 @@ pub(super) fn try_route_runs_and_chat(
             // path: a refused or failed run must never silently lose
             // the task the person typed (the no-key path used to drop
             // it, so the message vanished on reload).
-            let (thread_id, history) = {
+            let by_person = from_a_person(req);
+            let (thread_id, history, asked) = {
                 let mut store = runtime.store.lock().unwrap();
                 let requested = parsed["thread_id"].as_str().unwrap_or("");
                 // A named thread must exist: opening a new one silently
@@ -1114,8 +1150,13 @@ pub(super) fn try_route_runs_and_chat(
                 }
                 let tid = store.ensure_thread(requested);
                 let history = store.history_json(&tid);
-                store.push(&tid, "user", &message);
-                (tid, history)
+                if by_person {
+                    store.push_typed(&tid, &message);
+                } else {
+                    store.push(&tid, "user", &message);
+                }
+                let asked = by_person.then(|| store.typed_words(&tid));
+                (tid, history, asked)
             };
             if !cfg.model_configured() {
                 runtime
@@ -1150,6 +1191,7 @@ pub(super) fn try_route_runs_and_chat(
                     .spawn(move || {
                         let opts = AgentLoopOptions {
                             preassigned_run_id: Some(rid_bg),
+                            asked,
                             ..AgentLoopOptions::default()
                         };
                         let res = run_agent_with_options(
@@ -1188,7 +1230,7 @@ pub(super) fn try_route_runs_and_chat(
                     }),
                 ));
             }
-            let outcome = run_agent_live(
+            let outcome = run_agent_with_options(
                 &cfg,
                 ctx,
                 &runtime.store,
@@ -1196,6 +1238,10 @@ pub(super) fn try_route_runs_and_chat(
                 &message,
                 &history,
                 Some((&state.live_runs, &state.events, &person.id)),
+                AgentLoopOptions {
+                    asked,
+                    ..AgentLoopOptions::default()
+                },
             );
             state.search_cache.invalidate(&person.id);
             match outcome {
@@ -1364,7 +1410,8 @@ pub(super) fn try_route_runs_and_chat(
                 return Some(respond_err(stream, 400, "transcript is required"));
             }
             let cfg = effective_cfg(state, runtime);
-            let (thread_id, history) = {
+            let by_person = from_a_person(req);
+            let (thread_id, history, asked) = {
                 let mut store = runtime.store.lock().unwrap();
                 let requested = parsed["thread_id"].as_str().unwrap_or("");
                 if !requested.is_empty() && store.thread_json(requested).is_none() {
@@ -1372,8 +1419,13 @@ pub(super) fn try_route_runs_and_chat(
                 }
                 let tid = store.ensure_thread(requested);
                 let history = store.history_json(&tid);
-                store.push(&tid, "user", &transcript);
-                (tid, history)
+                if by_person {
+                    store.push_typed(&tid, &transcript);
+                } else {
+                    store.push(&tid, "user", &transcript);
+                }
+                let asked = by_person.then(|| store.typed_words(&tid));
+                (tid, history, asked)
             };
 
             if !cfg.model_configured() {
@@ -1412,7 +1464,7 @@ pub(super) fn try_route_runs_and_chat(
                 ));
             }
 
-            let outcome = run_agent_live(
+            let outcome = run_agent_with_options(
                 &cfg,
                 ctx,
                 &runtime.store,
@@ -1420,6 +1472,10 @@ pub(super) fn try_route_runs_and_chat(
                 &transcript,
                 &history,
                 Some((&state.live_runs, &state.events, &person.id)),
+                AgentLoopOptions {
+                    asked,
+                    ..AgentLoopOptions::default()
+                },
             );
             state.search_cache.invalidate(&person.id);
             match outcome {
@@ -1460,7 +1516,7 @@ pub(super) fn try_route_runs_and_chat(
                     || desktop_control::is_caller_admin(&state.cfg.data_dir, &person.id));
             let mode = if is_manager { "manager" } else { "employee" };
             let identity = crate::agent_identity::load_or_init(&runtime.cfg.data_dir, &person.id);
-            let (main_thread, tasks) = {
+            let (mut main_thread, tasks) = {
                 let mut store = runtime.store.lock().unwrap();
                 store.reload();
                 store.ensure_main_session();
@@ -1483,6 +1539,7 @@ pub(super) fn try_route_runs_and_chat(
                 let tasks = store.list_json()["threads"].clone();
                 (main_thread, tasks)
             };
+            show_settled_cards(&mut main_thread, &runtime.cfg.data_dir);
             let idx = person_idx(state, person, runtime);
             let (_, files) = idx.list_files_scoped(0, Some(50), "", None, None);
             let active_swarm = std::fs::read_to_string(runtime.cfg.data_dir.join("swarms.json"))
@@ -1848,6 +1905,7 @@ pub(super) fn try_route_runs_and_chat(
                     _ => return Some(respond_err(stream, 400, "invalid action for SetupWizardCard")),
                 },
                 crate::contracts::UiCard::QuickChoiceCard {
+                    id,
                     choices,
                     selected_id,
                     ..
@@ -1857,8 +1915,23 @@ pub(super) fn try_route_runs_and_chat(
                         if cid.is_empty() || !choices.iter().any(|c| c.id == cid) {
                             return Some(respond_err(stream, 400, "valid choice_id is required"));
                         }
-                        *selected_id = Some(cid.to_string());
                         outcome_msg = Some(format!("Selected {cid}"));
+                        if let Some(rev) = id.strip_prefix(ui_cards::UNDO_DELETE_PREFIX) {
+                            if selected_id.is_some() {
+                                return Some(respond_err(stream, 409, "already put back"));
+                            }
+                            match crate::file_history::restore_deleted(
+                                &runtime.cfg.data_dir,
+                                &runtime.cfg.workspace_dir,
+                                rev,
+                            ) {
+                                Ok(restored) => {
+                                    outcome_msg = Some(format!("Put back {}", restored.path));
+                                }
+                                Err(e) => return Some(respond_err(stream, 409, &e)),
+                            }
+                        }
+                        *selected_id = Some(cid.to_string());
                     }
                     "dismiss" => {
                         outcome_msg = Some("Choice dismissed".to_string());
@@ -1919,7 +1992,10 @@ pub(super) fn try_route_runs_and_chat(
             let id = path.trim_start_matches("/api/threads/");
             let store = runtime.store.lock().unwrap();
             match store.thread_json(id) {
-                Some(v) => respond_json(stream, 200, &v),
+                Some(mut v) => {
+                    show_settled_cards(&mut v, &runtime.cfg.data_dir);
+                    respond_json(stream, 200, &v)
+                }
                 None => respond_err(stream, 404, "thread not found"),
             }
         }
@@ -2037,3 +2113,11 @@ fn strip_markdown_for_speech(input: &str) -> String {
     collapsed.replace("Rune", "workflow")
 }
 
+
+/// Whether a chat or voice request is the person themself rather than a program
+/// holding an API key.
+fn from_a_person(req: &Request) -> bool {
+    req.api_key_header.is_none()
+        && !auth::extract_bearer_token(req.authorization.as_deref())
+            .is_some_and(|token| token.starts_with(auth::API_KEY_PREFIX))
+}

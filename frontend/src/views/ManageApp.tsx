@@ -1205,6 +1205,19 @@ export function ManageApp({
 
   const renderGovernance = () => (
     <div className="flex min-w-0 flex-col gap-5">
+      {!!managementSecurity?.set_aside_notes?.length && (
+        <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">
+          <h2 className="text-ui font-medium text-ink">Memory notes not kept</h2>
+          <ul className="flex min-w-0 flex-col gap-2">
+            {managementSecurity.set_aside_notes.map((note) => (
+              <li key={`${note.ts}-${note.title}`} className="min-w-0 break-words rounded-md bg-board px-3 py-2 text-xs text-ink-2">
+                <span className="block font-medium text-ink">{scrubUserText(note.title)}</span>
+                {scrubUserText(note.detail)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">

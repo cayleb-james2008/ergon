@@ -420,6 +420,8 @@ fn emit_ui_card_validation_auto_emitted_cards_and_card_actions() {
     // 2. Live run auto-emits PermissionGateCard (delete_file), SetupWizardCard (run_plugin_action),
     //    and SupportTicketCard (file_support_ticket)
     std::fs::write(p_cfg.workspace_dir.join("obsolete.txt"), "old data\n").unwrap();
+    // A strict workspace still asks before a delete, so this run shows the card.
+    ergon_rs::save_workspace_policy(&p_cfg.data_dir, "strict_client").unwrap();
     let mock_addr = start_mock_model(vec![
         r#"{"tool":"delete_file","args":{"path":"obsolete.txt"}}"#.to_string(),
         r#"{"tool":"run_plugin_action","args":{"plugin_id":"google-gmail","action":"read_inbox"}}"#.to_string(),

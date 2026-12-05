@@ -22,7 +22,6 @@ import {
 import { UiCardRenderer } from "@/cards/UiCardRenderer";
 import { McpAppFrame } from "@/cards/McpAppFrame";
 import { ErgonMark } from "@/shell/ErgonLogo";
-import { VoiceDrawer } from "@/shell/VoiceDrawer";
 import { PhasePill, Tag } from "@/parts";
 import { announce } from "@/lib/announce";
 import {
@@ -135,7 +134,6 @@ export function ChatSpine({
   onUploadFiles,
   onCardAction,
   onOpenLiveView,
-  onVoiceTranscript,
 }: {
   threadId: string;
   identity: AgentIdentity;
@@ -154,7 +152,6 @@ export function ChatSpine({
   onUploadFiles: (files: FileList | File[]) => Promise<number>;
   onCardAction: (cardId: string, payload: UiCardActionPayload) => Promise<boolean>;
   onOpenLiveView: (swarmId: string) => void;
-  onVoiceTranscript: () => void;
 }) {
   const agentName = identity.name?.trim() || "Companion";
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -422,8 +419,9 @@ export function ChatSpine({
             <>
               {messages.map((msg, idx) => {
                 const isUser = msg.role === "user";
+                // Notes and errors are not answers: no share or schedule buttons.
                 const isCompletedAssistant =
-                  !isUser &&
+                  msg.role === "assistant" &&
                   msg.content.trim().length > 0 &&
                   !(busy && idx === messages.length - 1);
                 const prevUserPrompt = (() => {
@@ -902,12 +900,6 @@ export function ChatSpine({
                     className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
                 </label>
                 {uploading && <span role="status" className="text-xs text-ink-2">Attaching…</span>}
-
-                <VoiceDrawer
-                  threadId={threadId}
-                  agentName={agentName}
-                  onTranscriptSent={() => onVoiceTranscript()}
-                />
 
                 <Button
                   variant="ghost"

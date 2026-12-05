@@ -176,7 +176,7 @@ await reset();
         { timeout: 20000 }
       );
       const thread = await p.locator("#chat-spine-view").innerText();
-      const pass = /write_document/.test(thread) && /Supplier summary\.md/.test(thread);
+      const pass = /Writing Supplier summary/.test(thread) && !/Tool: |write_document/.test(thread);
       return { pass, detail: thread.replace(/\s+/g, " ").slice(0, 160) };
     });
 

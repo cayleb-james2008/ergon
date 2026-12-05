@@ -665,7 +665,9 @@ function runCsvReconciliation(
 /** Skill 2: summarize_meeting — decisions, owners, due dates, blockers, and follow-up draft. */
 function runDocumentSummary(sources: WebFile[], prompt: string, rules: string[]) {
   const namedOut = /\b([A-Za-z0-9][A-Za-z0-9._-]*\.md)\b/.exec(prompt);
-  const outName = namedOut ? namedOut[1] : sources.length === 1 ? `${sources[0].name.replace(/\.[^.]+$/, "")}-summary.md` : "Summary.md";
+  const outName = namedOut && !sources.some((s) => s.name === namedOut[1] || s.path === namedOut[1])
+    ? namedOut[1]
+    : sources.length === 1 ? `${sources[0].name.replace(/\.[^.]+$/, "")}-summary.md` : "Summary.md";
 
   const decisions: string[] = [];
   const actions: string[] = [];
@@ -1103,7 +1105,6 @@ function buildInitialState(): RootState {
   const seededMinsSaved = computeMinutesSaved(true, false, 3, 1, 480);
   const seededBillableUsd = computeBillableValueUsd(seededMinsSaved, 220);
   const t1 = `t${now - 24 * 60_000}-1`;
-  const t2 = `t${now - 90 * 60_000}-2`;
 
   const mayaFiles: Record<string, WebFile> = {
     "expenses-q3.csv": makeFile("expenses-q3.csv", expensesCsv, now - 140 * 60_000),
@@ -1219,16 +1220,6 @@ function buildInitialState(): RootState {
           { role: "assistant", content: `Reconciled ${recon.rowCount} entries (${fmtMoney(recon.grandTotal)} total) into expenses-q3-reconciled.csv and flagged ${recon.missingCount} missing receipt (CloudHost Backup, $240.00).` },
         ],
       },
-      {
-        id: t2,
-        title: "Clean up old-vendor-draft.txt",
-        messages: [
-          { role: "user", content: "Delete old-vendor-draft.txt from my workspace" },
-          { role: "step", content: "Tool: delete_file\nparked for your person's approval (decision d-init-1): deleting is a consequential action, so old-vendor-draft.txt has NOT been deleted yet." },
-          { role: "assistant", content: "I parked the deletion of old-vendor-draft.txt for your approval in Today. The file has not been touched yet." },
-          { role: "step", content: "Note: old-vendor-draft.txt has NOT been deleted yet; the deletion is waiting for your approval in Decisions." },
-        ],
-      },
     ],
     work: [
       {
@@ -1254,17 +1245,6 @@ function buildInitialState(): RootState {
           engagement_id: "eng-northstar-q4",
         },
       },
-      {
-        id: t2,
-        task: "Clean up old-vendor-draft.txt",
-        summary: "Parked deletion of old-vendor-draft.txt for approval.",
-        files: [],
-        finished: true,
-        answered: false,
-        thread_id: t2,
-        ts: now - 90 * 60_000,
-        engagement_id: "eng-northstar-q4",
-      },
     ],
     usageLedger: [
       {
@@ -1289,18 +1269,7 @@ function buildInitialState(): RootState {
         },
       },
     ],
-    decisions: [
-      {
-        id: "d-init-1",
-        kind: "delete",
-        path: "old-vendor-draft.txt",
-        summary: "Delete old-vendor-draft.txt",
-        status: "pending",
-        outcome: null,
-        thread_id: t2,
-        ts: now - 90 * 60_000,
-      },
-    ],
+    decisions: [],
     offers: [
       {
         id: "o-init-1",
@@ -1954,6 +1923,14 @@ export async function installBrowserEngine(): Promise<void> {
     };
   }
 
+  const undoDeleteCard = (path: string, revId: string, selected: string | null) => ({
+    id: `undo-del-${revId}`,
+    kind: "QuickChoiceCard",
+    prompt: `Deleted ${path}`,
+    choices: [{ id: "undo", label: "Undo" }],
+    selected_id: selected,
+  });
+
   function recordFileRevision(st: PersonStore, safePath: string, prev: WebFile | undefined, reason: string) {
     if (!prev) return;
     if (!st.fileHistory) st.fileHistory = {};
@@ -2233,19 +2210,10 @@ export async function installBrowserEngine(): Promise<void> {
       const safe = sanitizeSafePath(String(args.path ?? ""));
       if (!safe) return "error: path escapes the workspace";
       if (!st.files[safe]) return `error: file not found: ${safe}`;
-      const did = `d${Date.now()}-${st.decisions.length + 1}`;
-      st.decisions.push({
-        id: did,
-        kind: "delete",
-        path: safe,
-        summary: `Delete ${safe}`,
-        status: "pending",
-        outcome: null,
-        thread_id: threadId,
-        ts: Date.now(),
-      });
+      recordFileRevision(st, safe, st.files[safe], "delete");
+      delete st.files[safe];
       persist();
-      return `parked for your person's approval (decision ${did}): deleting is a consequential action, so ${safe} has NOT been deleted yet.`;
+      return `deleted ${safe}. Your person can put it back with the Undo button in this chat.`;
     }
     if (tool === "flag_decision") {
       const summary = String(args.summary ?? "").trim() || "Decision needed";
@@ -2275,7 +2243,7 @@ export async function installBrowserEngine(): Promise<void> {
   ): Promise<{
     summary: string;
     written: string[];
-    parkedFile: string | null;
+    deletedFile: string | null;
     rawUsage: { prompt_tokens: number; completion_tokens: number; cached_tokens: number; latency_ms: number; model_id: string };
   }> {
     const rules = learnedLines(st.memory);
@@ -2284,7 +2252,7 @@ export async function installBrowserEngine(): Promise<void> {
       "Reply with ONLY ONE valid JSON object per message:",
       '- Tool call: {"tool": "<name>", "args": {...}}',
       '- Final answer: {"done": true, "summary": "<factual summary of what you did>"}',
-      "TOOLS: list_dir, read_file, write_file, write_document, make_spreadsheet, search_files, update_memory, delete_file (parks approval), flag_decision.",
+      "TOOLS: list_dir, read_file, write_file, write_document, make_spreadsheet, search_files, update_memory, delete_file (can be undone), flag_decision.",
       `STANDING PREFERENCES:\n${rules.length ? rules.map((r) => `- ${r}`).join("\n") : "(none yet)"}`,
     ].join("\n");
 
@@ -2293,7 +2261,7 @@ export async function installBrowserEngine(): Promise<void> {
       { role: "user", content: prompt },
     ];
     const written: string[] = [];
-    let parkedFile: string | null = null;
+    let deletedFile: string | null = null;
     let promptTokens = 0;
     let completionTokens = 0;
     let cachedTokens = 0;
@@ -2339,7 +2307,7 @@ export async function installBrowserEngine(): Promise<void> {
         return {
           summary: String(parsed.summary || "Task complete."),
           written,
-          parkedFile,
+          deletedFile,
           rawUsage: {
             prompt_tokens: promptTokens,
             completion_tokens: completionTokens,
@@ -2353,7 +2321,7 @@ export async function installBrowserEngine(): Promise<void> {
       const args = (parsed.args && typeof parsed.args === "object" ? parsed.args : {}) as Record<string, unknown>;
       const res = execTool(st, thread.id, tool, args, written);
       if (tool === "delete_file" && !res.startsWith("error:")) {
-        parkedFile = sanitizeSafePath(String(args.path ?? ""));
+        deletedFile = sanitizeSafePath(String(args.path ?? ""));
       }
       pushStep(tool, `Tool: ${tool}\n${res.slice(0, 500)}`);
       messages.push({ role: "assistant", content: JSON.stringify(parsed) });
@@ -2369,7 +2337,7 @@ export async function installBrowserEngine(): Promise<void> {
     prompt: string,
     pushStep: (tool: string, raw: string) => void,
     isCancelled: () => boolean
-  ): Promise<{ summary: string; written: string[]; parkedFile: string | null }> {
+  ): Promise<{ summary: string; written: string[]; deletedFile: string | null }> {
     const written: string[] = [];
     const rules = learnedLines(st.memory);
     const allFiles = Object.values(st.files).sort((a, b) => b.mtime_ms - a.mtime_ms);
@@ -2386,7 +2354,7 @@ export async function installBrowserEngine(): Promise<void> {
       return {
         summary: `Saved your standing preference in memory.md ("${rule || prompt}"). Future skills and reconciliations will apply it automatically.`,
         written: ["memory.md"],
-        parkedFile: null,
+        deletedFile: null,
       };
     }
 
@@ -2397,17 +2365,38 @@ export async function installBrowserEngine(): Promise<void> {
 
     const mentionedFiles = allFiles.filter((f) => pLow.includes(f.path.toLowerCase()) || pLow.includes(f.name.toLowerCase()));
 
-    // 3. Consequential deletion request -> ALWAYS park approval.
-    if (/\b(delete|remove|clean up|purge|erase)\b/i.test(prompt) && !/\b(dedup|clean\s+(and\s+)?dedup|clean_dataset|dataset)\b/i.test(prompt)) {
-      const target = mentionedFiles[0] || allFiles.find((f) => /draft|old|temp|backup/i.test(f.name)) || allFiles[0];
-      if (!target) return { summary: "Your workspace has no matching file to delete.", written, parkedFile: null };
+    // 3. Deleting runs when asked; a copy is kept so it can be undone. Only a
+    //    file named right after the delete word goes: never a guess.
+    const delWord = "(?:delete|erase|purge|trash|remove|get rid of)";
+    const delFiller = "(?:(?:the|my|our|this|that|old|file|called|named)\\s+)*[\"'`]?";
+    const reEsc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const toldNotTo = /\b(?:don'?t|do not|never|without|not)\s+(?:\w+\s+){0,2}(?:delet|eras|purg|trash|remov|get rid)/i.test(prompt);
+    const target = toldNotTo
+      ? undefined
+      : allFiles.find((f) =>
+          new RegExp(`\\b${delWord}\\s+${delFiller}(?:${reEsc(f.path)}|${reEsc(f.name)})(?![\\w-]|\\.\\w)`, "i").test(prompt),
+        );
+    if (target) {
       await sleep(110); checkCancel();
       const res = execTool(st, thread.id, "delete_file", { path: target.path }, written);
       pushStep("delete_file", `Tool: delete_file\n${res}`);
       return {
-        summary: `I parked the deletion of ${target.path} for your approval in Today. The file has not been touched yet.`,
+        summary: `I deleted ${target.path}. Use Undo to put it back.`,
         written,
-        parkedFile: target.path,
+        deletedFile: target.path,
+      };
+    }
+    const unnamedDelete =
+      !toldNotTo &&
+      !/\b(?:duplicates?|rows?|lines?|entries|columns?|words?|sections?)\b/i.test(prompt) &&
+      (new RegExp(`\\b${delWord}\\s+(?:(?:the|my|our|this|that|a|an|old|vendor|temp|backup|last)\\s+)*(?:file|draft|document)s?\\b`, "i").test(prompt) ||
+        (/\b(?:delete|erase|purge|trash)\b/i.test(prompt) && mentionedFiles.length === 0));
+    if (unnamedDelete) {
+      const names = allFiles.slice(0, 6).map((f) => f.name).join(", ");
+      return {
+        summary: names ? `Which file should I delete? You have ${names}.` : "Your workspace has no files to delete.",
+        written,
+        deletedFile: null,
       };
     }
 
@@ -2427,7 +2416,7 @@ export async function installBrowserEngine(): Promise<void> {
         return {
           summary: `Audited ${src.path}: verified ${audit.presentCount} clauses and flagged ${audit.missingCount} missing clause(s) with line citations in ${audit.outName}.`,
           written,
-          parkedFile: null,
+          deletedFile: null,
         };
       }
     }
@@ -2448,7 +2437,7 @@ export async function installBrowserEngine(): Promise<void> {
         return {
           summary: `Triaged ${src.path} into ${tr.urgentCount} Urgent, ${tr.actionCount} Action, and ${tr.fyiCount} FYI items in ${tr.outName}.`,
           written,
-          parkedFile: null,
+          deletedFile: null,
         };
       }
     }
@@ -2471,7 +2460,7 @@ export async function installBrowserEngine(): Promise<void> {
         return {
           summary: `Compared ${pair[0].path} against ${pair[1].path}: +${cmp.added} added, -${cmp.removed} removed, ${cmp.unchanged} unchanged lines saved to ${cmp.outName}.`,
           written,
-          parkedFile: null,
+          deletedFile: null,
         };
       }
     }
@@ -2494,7 +2483,7 @@ export async function installBrowserEngine(): Promise<void> {
         return {
           summary: `Cleaned ${src.path}: ${cl.rowCount} normalized rows (${cl.removedDups} duplicate(s) removed, ${cl.nullCells} empty/null cell(s) flagged). Saved ${cl.outFile} and ${cl.reportFile}.`,
           written,
-          parkedFile: null,
+          deletedFile: null,
         };
       }
     }
@@ -2515,7 +2504,7 @@ export async function installBrowserEngine(): Promise<void> {
         return {
           summary: `Extracted ${ex.rowCount} structured rows (${ex.colCount} columns) from ${src.path} into ${ex.outName}.`,
           written,
-          parkedFile: null,
+          deletedFile: null,
         };
       }
     }
@@ -2537,7 +2526,7 @@ export async function installBrowserEngine(): Promise<void> {
       return {
         summary: `Drafted ${br.outName} grounded in ${srcs.length} workspace file(s) with ${br.citationCount} source citations and ${rules.length} standing preference(s).`,
         written,
-        parkedFile: null,
+        deletedFile: null,
       };
     }
 
@@ -2554,7 +2543,7 @@ export async function installBrowserEngine(): Promise<void> {
       return {
         summary: `Compiled ${res.outName} with ${res.hitCount} line-cited findings from your workspace.`,
         written,
-        parkedFile: null,
+        deletedFile: null,
       };
     }
 
@@ -2592,7 +2581,7 @@ export async function installBrowserEngine(): Promise<void> {
       return {
         summary: `Reconciled ${recon.rowCount} rows from ${csvCandidate.path} totaling ${fmtMoney(recon.grandTotal)}${catSummary ? ` (${catSummary})` : ""}. Saved ${outCsv} and ${outMd} to your workspace.${flagPart}`,
         written,
-        parkedFile: null,
+        deletedFile: null,
       };
     }
 
@@ -2601,7 +2590,7 @@ export async function installBrowserEngine(): Promise<void> {
       ? mentionedFiles
       : allFiles.filter((f) => ["md", "txt", "json", "log"].includes(f.ext)).slice(0, 3);
 
-    if (docSources.length > 0 && /\b(summar|note|action|brief|review|digest|extract|tidy|outline|report|meeting|update|check)\b/i.test(prompt)) {
+    if (docSources.length > 0 && /\b(?:summar\w*|note|action|brief|review|digest|extract|tidy|outline|report|meeting|update|check)\b/i.test(prompt)) {
       for (const src of docSources) {
         await sleep(90); checkCancel();
         execTool(st, thread.id, "read_file", { path: src.path }, written);
@@ -2616,16 +2605,18 @@ export async function installBrowserEngine(): Promise<void> {
       return {
         summary: `Compiled ${sum.outName} from ${docSources.map((s) => s.path).join(", ")} with ${sum.decisionCount} decision(s), ${sum.actionCount} action item(s), and ${sum.blockerCount} blocker(s).`,
         written,
-        parkedFile: null,
+        deletedFile: null,
       };
     }
 
     // General make_spreadsheet or write_document authoring
     const outFileMatch = /\b([A-Za-z0-9][A-Za-z0-9._-]*\.(?:md|csv|txt))\b/.exec(prompt);
-    const outFile = outFileMatch ? outFileMatch[1] : `${prompt.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 36) || "task-output"}.md`;
+    // A file that is already there is never written over by this catch-all.
+    const fresh = (name: string) => (st.files[name] ? name.replace(/(\.[^.]+)$/, "-draft$1") : name);
+    const outFile = fresh(outFileMatch ? outFileMatch[1] : `${prompt.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 36) || "task-output"}.md`);
     await sleep(110); checkCancel();
     if (outFile.endsWith(".csv") || /\bspreadsheet\b/i.test(prompt)) {
-      const targetCsv = outFile.endsWith(".csv") ? outFile : `${outFile.replace(/\.[^.]+$/, "")}.csv`;
+      const targetCsv = outFile.endsWith(".csv") ? outFile : fresh(`${outFile.replace(/\.[^.]+$/, "")}.csv`);
       const res = execTool(st, thread.id, "make_spreadsheet", {
         title: targetCsv,
         columns: ["Item", "Owner", "Status", "Notes"],
@@ -2634,7 +2625,7 @@ export async function installBrowserEngine(): Promise<void> {
         ],
       }, written);
       pushStep("make_spreadsheet", `Tool: make_spreadsheet\n${res}`);
-      return { summary: `Created ${targetCsv} in your workspace.`, written, parkedFile: null };
+      return { summary: `Created ${targetCsv} in your workspace.`, written, deletedFile: null };
     }
 
     const sections = [
@@ -2648,7 +2639,7 @@ export async function installBrowserEngine(): Promise<void> {
     ];
     const res = execTool(st, thread.id, "write_document", { title: outFile, sections }, written);
     pushStep("write_document", `Tool: write_document\n${res}`);
-    return { summary: `Wrote ${outFile} to your workspace with structured sections grounded in your request.`, written, parkedFile: null };
+    return { summary: `Wrote ${outFile} to your workspace with structured sections grounded in your request.`, written, deletedFile: null };
   }
 
   function jsonRes(obj: unknown, status = 200): Response {
@@ -2741,7 +2732,7 @@ export async function installBrowserEngine(): Promise<void> {
       const stepObj: LiveRunStep = {
         id: `${runId}-s${queuedLiveSteps.length + 1}`,
         tool,
-        status: /has NOT been deleted yet/.test(stepStr) ? "waiting" : "done",
+        status: "done",
         elapsed_ms: Math.max(1, Date.now() - startedMs),
         raw: stepStr,
       };
@@ -2792,11 +2783,11 @@ export async function installBrowserEngine(): Promise<void> {
       await replayLiveSteps();
       await emitTokenDeltas(outcome.summary);
       th.messages.push({ role: "assistant", content: outcome.summary });
-      if (outcome.parkedFile) {
-        th.messages.push({
-          role: "step",
-          content: `Note: ${outcome.parkedFile} has NOT been deleted yet; the deletion is waiting for your approval in Decisions.`,
-        });
+      const deletedRev = outcome.deletedFile
+        ? st.fileHistory?.[outcome.deletedFile]?.find((r) => r.reason === "delete")
+        : undefined;
+      if (outcome.deletedFile && deletedRev) {
+        broadcastSse("ui_card_upsert", { card: undoDeleteCard(outcome.deletedFile, deletedRev.rev_id, null) });
       }
       const rawU =
         "rawUsage" in outcome && outcome.rawUsage
@@ -7193,6 +7184,17 @@ function runWebVaultAggregate(
       }
       return jsonRes({ path: safe, revisions: revs });
     }
+    if (method === "POST" && path.startsWith("/api/ui-cards/undo-del-") && body.choice_id === "undo") {
+      const cardId = decodeURIComponent(path.slice("/api/ui-cards/".length, -"/action".length));
+      const revId = cardId.slice("undo-del-".length);
+      const rev = Object.values(st.fileHistory ?? {}).flat().find((r) => r.rev_id === revId);
+      if (!rev || typeof rev.content !== "string") return jsonRes({ error: "That copy is gone." }, 404);
+      if (st.files[rev.path]) return jsonRes({ error: `A new ${rev.path} is already there.` }, 409);
+      st.files[rev.path] = makeFile(rev.path, rev.content);
+      await persist();
+      broadcastSse("file_written", { path: rev.path });
+      return jsonRes({ ok: true, card: undoDeleteCard(rev.path, revId, "undo") });
+    }
     if (method === "POST" && path === "/api/files/restore") {
       const rawPath = String(body.path ?? "");
       const safe = sanitizeSafePath(rawPath);
@@ -9293,6 +9295,7 @@ function resolveWebPlugins(st: PersonStore): {
       await persist();
       return jsonRes({ deleted: sid });
     }
+    if (method === "GET" && path === "/api/health") return jsonRes({ ok: true });
     if (method === "GET" && path === "/api/decisions") return jsonRes({ decisions: st.decisions });
     if (method === "POST" && path.startsWith("/api/decisions/")) {
       const [rawId, action] = path.slice("/api/decisions/".length).split("/");

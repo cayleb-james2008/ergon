@@ -5,7 +5,7 @@
 //! HTML/script payloads) and builds contextual `PermissionGateCard`,
 //! `SetupWizardCard`, and `SupportTicketCard` instances for live runs.
 
-use crate::contracts::{scrub_user_text, UiCard, WizardField};
+use crate::contracts::{scrub_user_text, UiCard, UiChoice, WizardField};
 use crate::records::now_millis;
 use crate::tools::atomic_write_bytes_with_mode;
 use crate::{plugin_cloud, plugins, truncate, Config};
@@ -187,6 +187,28 @@ pub fn extract_decision_id_from_text(text: &str) -> Option<String> {
     None
 }
 
+/// Id prefix of the card that undoes a delete; the revision id follows it.
+pub const UNDO_DELETE_PREFIX: &str = "undo-del-";
+
+/// The one-button card shown after the agent deletes a file.
+pub fn undo_delete_card(person_data_dir: &Path, workspace_dir: &Path, path: &str) -> Option<UiCard> {
+    let rel = path.trim().trim_start_matches("./");
+    let revision = crate::file_history::list_revisions(person_data_dir, workspace_dir, rel)
+        .ok()?
+        .into_iter()
+        .find(|r| r.reason == "delete")?;
+    Some(UiCard::QuickChoiceCard {
+        id: format!("{UNDO_DELETE_PREFIX}{}", revision.rev_id),
+        prompt: scrub_user_text(&truncate(&format!("Deleted {rel}"), 300)),
+        choices: vec![UiChoice {
+            id: "undo".to_string(),
+            label: "Undo".to_string(),
+            description: None,
+        }],
+        selected_id: None,
+    })
+}
+
 /// Build a validated `PermissionGateCard` for a newly parked decision.
 pub fn permission_gate_card(
     decision_id: &str,
@@ -204,8 +226,9 @@ pub fn permission_gate_card(
         },
         "build_tool" => "Approve new workspace tool".to_string(),
         "run_plugin_action" => "Approve external app action".to_string(),
-        "invoke_connector" => "Approve outbound connector delivery".to_string(),
-        "run_cli_adapter" => "Approve local command".to_string(),
+        "invoke_connector" => "Approve sending".to_string(),
+        "run_cli_adapter" => "Approve running a program".to_string(),
+        "desktop_action" => "Approve work on your computer".to_string(),
         "budget_gate" => "Approve budget threshold".to_string(),
         "request_checkpoint" => "Input needed to continue".to_string(),
         "flag_decision" => "Decision needed".to_string(),

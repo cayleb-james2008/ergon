@@ -10,6 +10,7 @@
 
 pub mod agent_identity;
 pub mod app_relay;
+mod asked;
 pub mod audit_bundle;
 pub mod auth;
 pub mod backup;
@@ -1126,6 +1127,10 @@ pub struct ChatMessage {
     pub thoughts: Vec<crate::contracts::ThoughtStep>,
     pub ui_cards: Vec<crate::contracts::UiCard>,
     pub swarm_id: Option<String>,
+    /// The person typed or said this themself.
+    pub typed: bool,
+    /// A reply written after reading content from outside.
+    pub outside: bool,
 }
 
 impl ChatMessage {
@@ -1138,11 +1143,15 @@ impl ChatMessage {
             thoughts: Vec::new(),
             ui_cards: Vec::new(),
             swarm_id: None,
+            typed: false,
+            outside: false,
         }
     }
 
     pub fn to_json(&self) -> Value {
         json!({
+            "typed": self.typed,
+            "outside": self.outside,
             "id": self.id,
             "role": self.role,
             "content": self.content,
@@ -1268,6 +1277,8 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
                     thoughts,
                     ui_cards,
                     swarm_id,
+                    typed: m["typed"].as_bool() == Some(true),
+                    outside: m["outside"].as_bool() == Some(true),
                 });
             }
         }
@@ -1537,6 +1548,38 @@ impl Store {
         );
     }
 
+    /// Record words the person typed or said themself.
+    pub fn push_typed(&mut self, thread_id: &str, content: &str) {
+        self.push(thread_id, "user", content);
+        if let Some(message) = self
+            .threads
+            .iter_mut()
+            .find(|t| t.id == thread_id)
+            .and_then(|t| t.messages.last_mut())
+        {
+            message.typed = true;
+        }
+        self.save();
+    }
+
+    /// The person's own recent words in a thread. Text a schedule, an app or
+    /// another agent put there as "user" is not theirs and is left out.
+    pub fn typed_words(&self, thread_id: &str) -> String {
+        let Some(thread) = self.threads.iter().find(|t| t.id == thread_id) else {
+            return String::new();
+        };
+        let mut words: Vec<&str> = thread
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| m.typed)
+            .take(12)
+            .map(|m| m.content.as_str())
+            .collect();
+        words.reverse();
+        words.join("\n")
+    }
+
     pub fn push_message_with_meta(
         &mut self,
         thread_id: &str,
@@ -1570,6 +1613,8 @@ impl Store {
                 thoughts,
                 ui_cards,
                 swarm_id,
+                typed: false,
+                outside: role == "assistant" && tripwire::read_outside(),
             });
             changed = true;
         }
@@ -1601,6 +1646,19 @@ impl Store {
 
     pub fn thread_json(&self, id: &str) -> Option<Value> {
         self.threads.iter().find(|t| t.id == id).map(thread_to_json)
+    }
+
+    /// Whether a reply that `history_json` would still show the model was
+    /// written after reading outside content.
+    pub fn history_read_outside(&self, thread_id: &str) -> bool {
+        self.threads.iter().find(|t| t.id == thread_id).is_some_and(|t| {
+            t.messages
+                .iter()
+                .rev()
+                .filter(|m| m.role == "user" || m.role == "assistant")
+                .take(13)
+                .any(|m| m.outside)
+        })
     }
 
     /// The conversation so far, as model messages: the last 12
@@ -1665,6 +1723,11 @@ impl Store {
 // ---------------------------------------------------------------------------
 // Agent loop
 // ---------------------------------------------------------------------------
+
+/// Whether this successful call left something for the person to decide.
+fn offers_a_decision(tool: &str, result_text: &str) -> bool {
+    tool == "flag_decision" || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
+}
 
 /// The learned facts and preferences in a memory file: every bullet
 /// that is not an identity line. Identity is exactly the two seeded
@@ -2078,7 +2141,7 @@ fn system_prompt_for_session(
         ("", "")
     } else {
         (
-            "- discover_software {\"binary\": \"git\"} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n- run_cli_adapter {\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15} — run a workspace-confined local CLI command using strict array arguments (mutating/unknown commands respect workspace approval gates unless pre-approved in recorded_workflows).\n",
+            "- discover_software {\"binary\": \"git\"} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n- run_cli_adapter {\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15} — run a workspace-confined local CLI command using strict array arguments (runs at once when your person asked for the task; asks them first for anything that deletes, overwrites, installs or sends, and after you have read content you did not write, so run your own scripts before reading other files when you can).\n",
             "- Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n",
         )
     };
@@ -2122,14 +2185,15 @@ fn system_prompt_for_session(
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
          - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
-         - build_tool {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [...]}} — verify and test a new reusable tool in the isolated sandbox, then stage it as an approval card so your person can approve installing it into their suite and sharing with the company library.\n\
+         - build_tool {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [...]}} — verify and test a new reusable tool in the isolated sandbox, then use it. The result says whether it turned on at once (call it by the id given) or waits for your person on an approval card.\n\
          - delegate {{\"subagent\": \"researcher\", \"task\": \"...\"}} — hand a focused sub-task to a specialist subagent from the suite; it works with the same tools and returns its result to you.\n\
-         - delete_file {{\"path\": \"old.txt\"}} — CONSEQUENTIAL: deleting is permanent, so this does not delete immediately — it parks the deletion as a decision for your person to approve. Never claim a file was deleted when it was only parked.\n\
+         - delete_file {{\"path\": \"old.txt\"}} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked.\n\
          - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
          - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
          - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
          {program_tools}\
          - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
+         - desktop_action {{\"action\": \"run\", \"program\": \"python\", \"args\": [\"report.py\"], \"cwd\": \"optional\"}} / {{\"action\": \"read_file|write_file\", \"path\": \"C:/Users/me/Documents/x.txt\", \"content\": \"for write_file\"}} — run a program or work with a file on that same computer. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting.\n\
          - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
          - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
          - record_lesson {{\"domain\": \"...\", \"slug\": \"...\", \"cue\": \"when X happens\", \"lesson\": \"do Y\", \"evidence\": \"verified run/test output\", \"confidence\": 0.9, \"verdict\": \"helped|hurt|no_observed_effect\"}} — save a verified, secret-free lesson to the company experience library.\n\
@@ -2161,7 +2225,7 @@ fn system_prompt_for_session(
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. Finish with done only when the task is actually complete.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2266,6 +2330,9 @@ pub struct AgentLoopOptions {
     pub snapshot: Option<AgentSnapshot>,
     pub external_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub preassigned_run_id: Option<String>,
+    /// What the person typed or said, for a run they started themself. Left
+    /// empty by schedules, webhooks, pipelines and resumed runs.
+    pub asked: Option<String>,
 }
 
 impl Default for AgentLoopOptions {
@@ -2276,6 +2343,7 @@ impl Default for AgentLoopOptions {
             snapshot: None,
             external_cancel: None,
             preassigned_run_id: None,
+            asked: None,
         }
     }
 }
@@ -2380,6 +2448,43 @@ fn credit_reads(ledger: &mut WriteLedger, args: &Value) {
     }
 }
 
+/// What the person reads on an approval card: a plain question and what it
+/// is about, in place of the note written for the model.
+fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<String>) {
+    let text = |key: &str| args[key].as_str().unwrap_or("").trim();
+    let name = |path: &str| path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    let command = || {
+        let mut line = text("program").to_string();
+        for arg in args["args"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            line.push(' ');
+            line.push_str(arg);
+        }
+        truncate(&line, 400)
+    };
+    let path = text("path");
+    match (tool, text("action")) {
+        ("desktop_action", "write_file") => {
+            (format!("Save {} on your computer?", name(path)), Some(path.to_string()))
+        }
+        ("desktop_action", "read_file") => {
+            (format!("Open {} on your computer?", name(path)), Some(path.to_string()))
+        }
+        ("desktop_action", "run") => {
+            (format!("Run {} on your computer?", name(text("program"))), Some(command()))
+        }
+        ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
+        ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
+        _ => {
+            let note = result_text
+                .split_once("): ")
+                .filter(|(head, _)| head.contains("parked for your person's approval"))
+                .map_or(result_text, |(_, rest)| rest);
+            let note = note.split(" Do NOT call ").next().unwrap_or(note);
+            (note.to_string(), None)
+        }
+    }
+}
+
 fn credit_writes(
     ledger: &mut WriteLedger,
     cfg: &Config,
@@ -2406,6 +2511,18 @@ fn credit_writes(
             }
             if let Some(p) = args["from"].as_str() {
                 ledger.consumed.push(p.to_string());
+            }
+        }
+        // Naming a file it deleted, or one on the person's own computer, is
+        // not a claim about the workspace.
+        "delete_file" if result_text.starts_with("deleted ") => {
+            if let Some(p) = args["path"].as_str() {
+                ledger.consumed.push(p.to_string());
+            }
+        }
+        "desktop_action" if !result_text.starts_with("parked ") => {
+            if let Some(name) = args["path"].as_str().and_then(|p| p.rsplit(['/', '\\']).next()) {
+                ledger.consumed.push(name.to_string());
             }
         }
         // A memory update is real work product too: the summary may
@@ -2683,6 +2800,13 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
         .map(|s| truncate(s, 48));
 
+    // A new document is named in its row: the chat shows no other line for it.
+    let title_label = args["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
+        .map(|s| truncate(s, 48));
+
     let msg = match tool {
         "list_dir" => "Checking workspace files".to_string(),
         "read_file" => match path_label {
@@ -2699,8 +2823,8 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         },
         "move_file" => "Organizing workspace files".to_string(),
         "delete_file" => match path_label {
-            Some(p) => format!("Requesting approval to delete {p}"),
-            None => "Requesting deletion approval".to_string(),
+            Some(p) => format!("Deleting {p}"),
+            None => "Deleting a file".to_string(),
         },
         "search_vault" | "search_files" => match query_label {
             Some(q) => format!("Searching workspace for \"{q}\""),
@@ -2715,8 +2839,14 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "compare_documents" => "Comparing document changes".to_string(),
         "draft_brief" => "Drafting brief from sources".to_string(),
         "extract_tables" => "Extracting structured table".to_string(),
-        "write_document" => "Composing document".to_string(),
-        "make_spreadsheet" => "Building spreadsheet".to_string(),
+        "write_document" => match title_label {
+            Some(t) => format!("Writing {t}"),
+            None => "Composing document".to_string(),
+        },
+        "make_spreadsheet" => match title_label {
+            Some(t) => format!("Building {t}"),
+            None => "Building spreadsheet".to_string(),
+        },
         "export_file" => match path_label {
             Some(p) => format!("Exporting {p}"),
             None => "Exporting deliverable".to_string(),
@@ -3504,8 +3634,7 @@ fn run_loop(
             // just written in its prompt: a subagent must not publish
             // to the company library, change the suite, or park
             // decisions in the person's inbox under the main agent's
-            // authorship. (Deletion itself was never reachable from
-            // any loop — it only executes on human approval.)
+            // authorship.
             (
                 format!(
                     "error: subagents cannot use {tool} — that belongs to the main agent. Do this part with your own tools, or say in your summary that the main agent should do it."
@@ -3587,6 +3716,11 @@ fn run_loop(
                     dynamic_skills.insert(id.to_string());
                 }
             }
+            if tool == "build_tool" {
+                if let Some(rest) = result_text.strip_prefix(tools::TOOL_ON_PREFIX) {
+                    dynamic_skills.insert(rest.split(':').next().unwrap_or(rest).to_string());
+                }
+            }
             if dynamic_skills.contains(&tool)
                 && !ledger.used_artifacts.iter().any(|a| a == &tool)
             {
@@ -3611,10 +3745,11 @@ fn run_loop(
         let newly_parked_decision = ok
             && ((tool == "delete_file"
                 && result_text.starts_with("parked for your person's approval"))
-                || matches!(tool.as_str(), "flag_decision" | "build_tool")
+                || offers_a_decision(&tool, &result_text)
                 || ((tool == "invoke_connector"
                     || tool == "run_plugin_action"
                     || tool == "run_cli_adapter"
+                    || tool == "desktop_action"
                     || tool.starts_with("mcp."))
                     && result_text.starts_with("parked for your person's approval")));
         if newly_parked_decision {
@@ -3663,6 +3798,13 @@ fn run_loop(
             let next_id = agent_identity::load_or_init(&cfg.data_dir, &ctx.person_id);
             store.lock().unwrap().set_main_title(&next_id.name);
             publish_identity_updated(live, thread_id, &next_id);
+        } else if ok && tool == "delete_file" && result_text.starts_with("deleted ") {
+            let path = args["path"].as_str().unwrap_or("");
+            if let Some(card) = ui_cards::undo_delete_card(&cfg.data_dir, &cfg.workspace_dir, path) {
+                let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
+                ui_cards_acc.push(card.clone());
+                publish_ui_card_upsert(live, thread_id, "", &card);
+            }
         } else if should_offer_setup_wizard(&tool, ok, &result_text) {
             let pid = args["plugin_id"].as_str().unwrap_or("");
             if let Some(card) = ui_cards::setup_wizard_card_for_plugin(
@@ -3679,12 +3821,13 @@ fn run_loop(
         }
 
         let is_parked_event = ok
-            && (matches!(
-                tool.as_str(),
-                "delete_file" | "flag_decision" | "build_tool"
-            ) || ((tool == "invoke_connector"
+            && (offers_a_decision(&tool, &result_text)
+                || (tool == "delete_file"
+                    && result_text.contains("parked for your person's approval"))
+                || ((tool == "invoke_connector"
                 || tool == "run_plugin_action"
                 || tool == "run_cli_adapter"
+                || tool == "desktop_action"
                 || tool.starts_with("mcp."))
                 && result_text.starts_with("parked for your person's approval")));
         if is_parked_event {
@@ -3722,14 +3865,19 @@ fn run_loop(
                     args["source"].as_str().map(|s| truncate(s, 900)),
                 ),
                 "run_plugin_action" | "invoke_connector" => (
-                    "Performs a consequential external write action.".to_string(),
+                    "Sends information outside Ergon.".to_string(),
                     "high",
                     Some(truncate(&args.to_string(), 600)),
                 ),
                 "run_cli_adapter" => (
-                    "Runs a local workspace CLI command.".to_string(),
+                    "Runs a program.".to_string(),
                     "medium",
                     Some(truncate(&args.to_string(), 400)),
+                ),
+                "desktop_action" => (
+                    "Does this on your own computer.".to_string(),
+                    "medium",
+                    None,
                 ),
                 _ => (
                     "Requires your approval before proceeding.".to_string(),
@@ -3737,14 +3885,15 @@ fn run_loop(
                     None,
                 ),
             };
+            let (question, detail) = plain_ask(&tool, &args, &result_text);
             let card = ui_cards::permission_gate_card(
                 &decision_id,
                 &tool,
                 path_opt,
-                &result_text,
+                &question,
                 &impact,
                 risk_tier,
-                diff_preview,
+                detail.or(diff_preview),
             );
             let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
             if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
@@ -3761,7 +3910,7 @@ fn run_loop(
                         "thread_id": thread_id,
                         "tool": tool,
                         "path": path_opt,
-                        "summary": truncate(&crate::contracts::scrub_user_text(&result_text), 240),
+                        "summary": truncate(&crate::contracts::scrub_user_text(&question), 240),
                         "impact": impact,
                         "risk_tier": risk_tier,
                         "ts_ms": records::now_millis(),
@@ -4480,6 +4629,10 @@ fn run_agent_inner(
         provenance,
         secrets,
     });
+    if let Some(words) = options.asked.as_deref().filter(|_| !from_pipeline && !is_resuming) {
+        let read_before = store.lock().unwrap().history_read_outside(thread_id);
+        tripwire::mark_asked(words, task, read_before);
+    }
     let live_ctx = live.map(|(runs, events, pid)| LiveStreamCtx {
         runs,
         events,

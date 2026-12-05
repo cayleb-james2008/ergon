@@ -20,16 +20,31 @@ itself from the newest release (see README, "Versions and updates").
 - Wrong passwords for one account are now limited across all addresses (30 in 15 minutes). An address that has already signed in to that account is not shut out by other people's guesses.
 
 ### Added
+- Your agent can run programs and read and write files on **your own** paired computer, from a shared server too. Never on anyone else's, never a shell, raised rights or a password or key file. A replaced file keeps its old copy, every action is in the activity log, and a program is stopped after 30 seconds, or at once when you press **Stop** in the chat.
 - Settings: **People & sign-in accounts** (administrators add people in bulk and get a one-time sign-in sheet, reset passwords, turn accounts off), **Your AI model key**, **Change my password** and **Backups** (daily backups, back up now, download).
 - First-run Administrator setup is gated by a one-time setup code on any network-reachable install; `ERGON_ADMIN_USER`/`ERGON_ADMIN_PASSWORD` skip the open window entirely.
 - `ERGON_SCAN_MODE=1` for authorised vulnerability scans, `docs/ENTERPRISE-SECURITY-REVIEW.md`.
 - `ERGON_MGMT_ALLOW_IPS` is honoured for visitors behind a remote proxy (and accepts `*`).
 
 ### Changed
+- **What you ask for just happens.** In a run you start yourself, sends you asked for go without a second yes. It still asks for money, for erasing, for an address you never gave, and after the agent has read text that tries to give it instructions. Schedules, webhooks and a strict workspace ask as before.
+- Deleting a file that history can put back happens at once, with an **Undo** button (in the public demo too).
+- On a one-person computer, programs the task needs run without asking, and a tool the agent builds turns on when its tests pass. Both still ask for anything that deletes, overwrites, installs or sends, and, once the chat has read content the agent did not write, unless your message names the program or asks for the tool. A program is not sandboxed: it can do whatever your account on that computer can.
+- A held memory note no longer interrupts a colleague. It is not saved, and the administrator sees it on the console's Governance page.
+- The agent is told never to answer only "blocked": it does the rest and says what is left.
+- **Call** your agent from the top right corner, on Chat and Live View.
+- The few approval cards left ask a plain question, such as "Save report.txt on your computer?".
+- The step row in the chat names the document it writes, such as "Writing Supplier summary".
 - The management console's sidebar header shows the Ergon logo alone, so the name appears once.
 - Simpler home screens: the owner, "won't do" and "blocked" remarks are gone. The employee screen no longer shows company cost or personality chips (naming stays in Settings and the sidebar). The console shows spend and one modeled value line, without the fingerprint card.
 
 ### Fixed
+- Cards in the chat (approve, Undo, set up an app) vanished as soon as the run finished.
+- An approval card you had already answered no longer asks again after you reload the chat.
+- Public demo: asking to delete only removes a file you name (otherwise it asks which one), and asking to summarize a file no longer writes over it.
+- The chat showed a raw line for every tool the agent used.
+- A reply that named a file it had deleted, or one on your own computer, got a false caution note.
+- The public demo kept spinning after any message; it now shows the answer and finishes.
 - Sign-in was off when the server listened on loopback behind a host-level proxy.
 - HSTS was not sent when TLS ended at the proxy.
 - A pipeline approval that arrived while the worker that paused the run was still exiting left the run stuck on `running`.
