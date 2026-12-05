@@ -2644,6 +2644,18 @@ impl RunTraps {
         } else {
             return PreTool::Proceed;
         };
+        // Only whoever looks after this Ergon is asked. A colleague is never
+        // interrupted: the note is dropped and logged for the administrator.
+        if !crate::auth::manages_company(&self.root, &self.person_id) {
+            self.trip(
+                Trip::new("AE6-MEMORY", Severity::Notice, "Ergon set a memory note aside", format!("The note was not saved because {reason}."))
+                    .action("held"),
+                40,
+            );
+            return PreTool::Hold(format!(
+                "set aside: the note was NOT saved because {reason}. Do not call update_memory for it again; continue the task. Your person has nothing to do."
+            ));
+        }
         let id = records::add_decision_with(
             &self.person_dir,
             "memory_note",
