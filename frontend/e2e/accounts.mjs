@@ -174,6 +174,23 @@ try {
     const pass = m.docOverflow <= 0 && m.smallTargets === 0 && m.lowContrast === 0 && m.unnamed.length === 0 && m.textClipped === 0;
     return { pass, detail: `small ${m.smallTargets} ${m.smallSample.join("|")} low ${m.lowContrast} ${m.lowSample.join("|")} unnamed ${m.unnamed.length} clipped ${m.textClipped}` };
   });
+  await step("an enrollment code is created for the selected employee", async () => {
+    await p.goto(BASE + "manage");
+    await p.waitForSelector("#manage-app-view", { timeout: 15000 });
+    await p.getByRole("button", { name: "Fleet & Nodes", exact: true }).first().click();
+    await p.getByRole("button", { name: /Add employee workstation/ }).first().click();
+    const select = p.getByLabel("Employee account");
+    await select.locator('option').filter({ hasText: "Janis Stewart" }).waitFor({ state: "attached" });
+    await select.selectOption({ label: "Janis Stewart (janis)" });
+    const users = await p.evaluate(async () => (await (await fetch('/api/auth/users')).json()).users);
+    const expected = users.find((u) => u.username === "janis").person_id;
+    const posted = p.waitForRequest((r) => r.url().endsWith('/api/management/installer/token') && r.method() === 'POST');
+    await p.getByRole("button", { name: "Create pairing code" }).click();
+    const request = await posted;
+    await p.getByTestId("pairing-code").waitFor();
+    const payload = request.postDataJSON();
+    return { pass: payload.owner_person_id === expected, detail: `selected account matches=${payload.owner_person_id === expected}` };
+  });
   await actx.close();
 
   const emp = sheet[0] || ["", "janis", ""];

@@ -311,14 +311,15 @@ export type InstallerBundlePayload = {
 
 export async function mintInstallerBundle(
   label = "workstation",
-  port?: number
+  port?: number,
+  ownerPersonId?: string
 ): Promise<{ ok: true; data: InstallerBundlePayload } | { ok: false; error: string }> {
   try {
     const res = await fetch("/api/management/installer/token", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(port ? { label, port } : { label }),
+      body: JSON.stringify({ label, ...(port ? { port } : {}), ...(ownerPersonId ? { owner_person_id: ownerPersonId } : {}) }),
     });
     const data = (await res.json().catch(() => ({}))) as InstallerBundlePayload & { error?: string };
     if (!res.ok) return { ok: false, error: data?.error || `HTTP ${res.status}` };

@@ -383,3 +383,28 @@ fn scan_mode_removes_decoys_and_page_breadcrumb_for_an_authorised_scan() {
         "scanner not banned"
     );
 }
+
+#[test]
+fn management_pairing_code_belongs_to_the_selected_employee() {
+    let hub = start_hub("127.0.0.1", &[("ERGON_MODE", "manager"), ("ERGON_AUTH_REQUIRED", "1"), ("ERGON_ADMIN_USER", "boss"), ("ERGON_ADMIN_PASSWORD", "Boss-password-12345")]);
+    let login = req(&hub, "POST", "/api/auth/login", &json!({"username":"boss","password":"Boss-password-12345"}).to_string(), &[]);
+    assert_eq!(login.status, 200, "{}", login.body);
+    let bearer = format!("Bearer {}", login.json["token"].as_str().unwrap());
+    let headers = [("Authorization", bearer.as_str())];
+    let user = req(&hub, "POST", "/api/auth/users", &json!({"username":"worker","password":"Worker-password-12345","role":"member","display_name":"Worker"}).to_string(), &headers);
+    assert_eq!(user.status, 201, "{}", user.body);
+    let owner = user.json["user"]["person_id"].as_str().unwrap();
+    let mint = req(&hub, "POST", "/api/management/installer/token", &json!({"owner_person_id":owner}).to_string(), &headers);
+    assert_eq!(mint.status, 200, "{}", mint.body);
+    let token = mint.json["token"].as_str().unwrap();
+    let pair = req(&hub, "POST", "/api/desktop/pair", &json!({"token":token,"name":"Worker PC","os":"windows","arch":"x86_64"}).to_string(), &[]);
+    assert_eq!(pair.status, 201, "{}", pair.body);
+    assert_eq!(pair.json["node"]["owner_person_id"], owner);
+    let invalid = req(&hub, "POST", "/api/management/installer/token", &json!({"owner_person_id":"not-an-account"}).to_string(), &headers);
+    assert_eq!(invalid.status, 400, "{}", invalid.body);
+    let user_id = user.json["user"]["id"].as_str().unwrap();
+    let disabled = req(&hub, "PATCH", &format!("/api/auth/users/{user_id}"), &json!({"disabled":true}).to_string(), &headers);
+    assert_eq!(disabled.status, 200, "{}", disabled.body);
+    let mint_disabled = req(&hub, "POST", "/api/management/installer/token", &json!({"owner_person_id":owner}).to_string(), &headers);
+    assert_eq!(mint_disabled.status, 400, "{}", mint_disabled.body);
+}

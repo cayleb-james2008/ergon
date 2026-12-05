@@ -1532,6 +1532,18 @@ pub fn try_route_manage(
                 serde_json::from_slice(&req.body).unwrap_or(Value::Null)
             };
             let label = parsed["label"].as_str().unwrap_or("workstation");
+            let owner = match parsed.get("owner_person_id") {
+                Some(value) => {
+                    let Some(id) = value.as_str().map(str::trim).filter(|id| !id.is_empty()) else {
+                        return Some(respond_err(stream, 400, "select an employee account"));
+                    };
+                    if !state.auth.list_users().iter().any(|u| !u.disabled && u.person_id == id) {
+                        return Some(respond_err(stream, 400, "employee account not found or disabled"));
+                    }
+                    id
+                }
+                None => &person.id,
+            };
             let expires_secs = parsed["expires_secs"].as_u64().unwrap_or(86_400);
             let target_port = employee_port_for(
                 parsed["port"].as_u64().map(|p| p.clamp(1, 65535) as u16),
@@ -1540,7 +1552,7 @@ pub fn try_route_manage(
             let hub_id = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir).ok();
             match desktop_control::mint_pair_token(
                 &root_cfg.data_dir,
-                &person.id,
+                owner,
                 &person.id,
                 label,
                 Some(expires_secs),

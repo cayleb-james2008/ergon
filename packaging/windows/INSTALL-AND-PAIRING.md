@@ -32,7 +32,7 @@ If any step fails, the setup shows the real error (the hub's own refusal text wh
 
 ## Network exposure
 
-**Employee installer: loopback-only by default.** An employee PC only reaches *out* to the hub (the workstation agent connects to the hub's address), so nothing needs to reach in. The service binds `127.0.0.1`, no Windows Firewall rule is created, and Windows shows no "allow this app?" prompt. The app then opens straight to the employee's own workspace with no "create the first administrator" step, because a loopback-only service is not network-reachable. Opt in to phone and same-network access with the checkbox ("Also let phones and other PCs on this network open Ergon on this PC") or `--phone`; that binds `0.0.0.0` and adds one rule (see below).
+**Employee installer: loopback-only by default.** The workstation agent connects out to the hub. The local service binds `127.0.0.1` and creates no Windows Firewall rule. Its workspace and model configuration are local: enrollment alone does not sign the desktop window in to the hub or supply the hub's model key. To use a hub account, sign in to the hub URL in a browser. Opt in to phone and same-network access with the checkbox ("Also let phones and other PCs on this network open Ergon on this PC") or `--phone`; that binds `0.0.0.0` and adds one rule (see below).
 
 **Management installer: the hub port is reachable by employee PCs by default**, because employees pair over the network. The management pages themselves are **loopback-only** (`/manage` and its API answer only to the hub PC) regardless of how the hub is bound. Untick "Let employee PCs on this network reach the hub" (or pass `--no-phone`) for a hub used from this PC alone: it then binds `127.0.0.1` and creates no rule.
 
@@ -47,4 +47,3 @@ The employee app takes the next free port when 8787 is taken (a service on loopb
 ## Updates
 
 A management build follows the management release (`ERGON_UPDATE_REPO`, default `cayleb-james2008/ergon-management`). It refuses to check or apply anything from the public employee release, so it can never turn itself into the employee edition. The management release repository is private; until an access token is supported, update a management hub by running the new management installer.
-</Content>

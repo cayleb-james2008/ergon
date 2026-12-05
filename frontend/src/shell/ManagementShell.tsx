@@ -29,7 +29,9 @@ import { SettingsSheet } from "@/shell/SettingsSheet";
 import { Count, Dot, PhasePill } from "@/parts";
 import {
   mintInstallerBundle,
+  listAuthUsers,
   type AuthMePayload,
+  type AuthUserRecord,
   type InstallerBundlePayload,
   type Status,
 } from "@/lib/api";
@@ -107,10 +109,23 @@ export function EnrollEmployeeSheet({
 }) {
   const [bundle, setBundle] = useState<InstallerBundlePayload | null>(null);
   const [minting, setMinting] = useState(false);
+  const [users, setUsers] = useState<AuthUserRecord[]>([]);
+  const [owner, setOwner] = useState("");
+  const [accountsError, setAccountsError] = useState("");
+  const [loadingAccounts, setLoadingAccounts] = useState(true);
+
+  const loadUsers = async () => {
+    setLoadingAccounts(true);
+    const res = await listAuthUsers();
+    if (res.ok) { setUsers(res.data.users.filter((u) => !u.disabled)); setAccountsError(""); }
+    else setAccountsError(res.error || "Could not load accounts.");
+    setLoadingAccounts(false);
+  };
 
   const mint = async () => {
+    if (!owner) return;
     setMinting(true);
-    const res = await mintInstallerBundle("workstation");
+    const res = await mintInstallerBundle("workstation", undefined, owner === "__local__" ? undefined : owner);
     setMinting(false);
     if (res.ok) setBundle(res.data);
     else toast.error(res.error);
@@ -129,7 +144,9 @@ export function EnrollEmployeeSheet({
     <FocusSheet
       thing="installer"
       onOpen={() => {
-        if (!bundle) void mint();
+        setOwner("");
+        setBundle(null);
+        void loadUsers();
       }}
       trigger={
         <span
@@ -158,6 +175,16 @@ export function EnrollEmployeeSheet({
             <s.Close />
           </div>
 
+          <label className="flex flex-col gap-2 text-sm">
+            Employee account
+            <select disabled={minting || loadingAccounts || !!accountsError} value={owner} onChange={(e) => { setOwner(e.target.value); setBundle(null); }} className="rounded-md border border-hairline bg-surface px-3 py-2">
+              <option value="">{loadingAccounts ? "Loading accounts…" : "Choose an account"}</option>
+              {users.length === 0 && !accountsError && <option value="__local__">This local administrator</option>}
+              {users.map((u) => <option key={u.id} value={u.person_id}>{u.display_name} ({u.username})</option>)}
+            </select>
+          </label>
+          {accountsError && <p role="alert" className="text-sm">{accountsError}</p>}
+
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-board px-3 py-2">
             <div className="flex min-w-0 items-center gap-2">
               <Lock className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
@@ -166,8 +193,8 @@ export function EnrollEmployeeSheet({
                 <div className="truncate font-mono text-xs text-ink-2">{activeFingerprint}</div>
               </div>
             </div>
-            <Button variant="outline" size="xs" loading={minting} onClick={() => void mint()}>
-              Mint fresh token
+            <Button variant="outline" size="xs" loading={minting} disabled={!owner} onClick={() => void mint()}>
+              {bundle ? "Mint fresh token" : "Create pairing code"}
             </Button>
           </div>
 
