@@ -296,6 +296,10 @@ fn only_an_administrator_installs_or_removes_the_voice_engine() {
 
 #[test]
 fn on_a_shared_server_an_offline_computer_is_offline_not_the_server() {
+    // Other tests here switch on the stand-in screen driver for the whole
+    // process; this one is about what happens without it.
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    std::env::remove_var("ERGON_DESKTOP_DRIVER");
     let env = TestEnv::new("offline-node");
     let root = env.cfg.data_dir.clone();
     let token = desktop_control::mint_pair_token(&root, "alice", "alice", "laptop", None).unwrap();
