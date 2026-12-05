@@ -434,13 +434,14 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             RouteAccess::AuthenticatedSelf
         }
         ("GET" | "POST", p) if p.starts_with("/api/management/") => RouteAccess::RequireAdmin,
+        // One voice engine serves everyone, and installing it downloads up to 2 GB.
+        ("POST", "/api/voice/install" | "/api/voice/install/cancel" | "/api/voice/uninstall") => {
+            RouteAccess::RequireAdmin
+        }
         ("GET", "/api/voice/config" | "/api/voice/status")
         | (
             "POST",
             "/api/voice/turn"
-                | "/api/voice/install"
-                | "/api/voice/install/cancel"
-                | "/api/voice/uninstall"
                 | "/api/voice/settings"
                 | "/api/voice/turn-check"
                 | "/api/voice/stt"

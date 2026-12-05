@@ -372,7 +372,7 @@ export function SettingsSheet({
                       phase={voiceStatus?.installed ? voiceStatus.profile : "Not installed"}
                       tone={voiceStatus?.installed ? "active" : "inactive"}
                     />
-                    {voiceStatus?.installed && (
+                    {voiceStatus?.installed && voiceStatus.can_manage !== false && (
                       <ConfirmMorph
                         label="Remove"
                         prompt="Remove local voice models?"

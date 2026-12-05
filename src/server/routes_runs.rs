@@ -1237,6 +1237,7 @@ pub(super) fn try_route_runs_and_chat(
         }
         ("GET", "/api/voice/status") => {
             let mut v = state.voice.status_json();
+            v["can_manage"] = json!(auth::manages_company(&state.cfg.data_dir, &person.id));
             v["person_id"] = json!(person.id);
             v["person_name"] = json!(person.name);
             v["supports_browser_speech"] = json!(true);
@@ -1244,6 +1245,7 @@ pub(super) fn try_route_runs_and_chat(
         }
         ("GET", "/api/voice/config") => {
             let mut v = state.voice.status_json();
+            v["can_manage"] = json!(auth::manages_company(&state.cfg.data_dir, &person.id));
             v["enabled"] = json!(true);
             v["person_id"] = json!(person.id);
             v["person_name"] = json!(person.name);

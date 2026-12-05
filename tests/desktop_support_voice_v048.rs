@@ -272,6 +272,29 @@ fn on_a_shared_server_ticket_and_other_peoples_team_boards_are_for_administrator
 }
 
 #[test]
+fn only_an_administrator_installs_or_removes_the_voice_engine() {
+    use ergon_rs::auth::{route_access, RouteAccess};
+    // The install route is checked here without calling it: a call starts a real download.
+    for path in ["/api/voice/install", "/api/voice/install/cancel", "/api/voice/uninstall"] {
+        assert_eq!(route_access("POST", path), RouteAccess::RequireAdmin, "{path}");
+    }
+    assert_eq!(route_access("POST", "/api/voice/turn"), RouteAccess::AuthenticatedSelf);
+
+    let env = TestEnv::new("voice-admin");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin, alice, _bob) = setup_admin_and_employees(addr);
+    let refused = http_req(addr, "POST", "/api/voice/install/cancel", Some(&alice), &[], Some(json!({})));
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    // The screens need to know who may see the install and remove buttons.
+    for (cookie, expected) in [(&admin, true), (&alice, false)] {
+        for path in ["/api/voice/status", "/api/voice/config"] {
+            let v = http_req(addr, "GET", path, Some(cookie), &[], None).json();
+            assert_eq!(v["can_manage"], json!(expected), "{path}: {v}");
+        }
+    }
+}
+
+#[test]
 fn a_server_several_people_sign_in_to_gives_the_assistant_no_programs() {
     let env = TestEnv::new("shared-no-programs");
     let p_cfg = env.cfg.person_config(&Person {
