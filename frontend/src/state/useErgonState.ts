@@ -42,6 +42,7 @@ import {
   rejectPromotion,
   rerollAgentIdentity,
   runManagementNodeAction,
+  savedChatMessages,
   scrubUserText,
   switchSwarmWorkerModel,
   updateAgentIdentity,
@@ -301,13 +302,7 @@ export function useErgonState() {
       if (b.main_thread) {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
-          setMessages(
-            b.main_thread.messages.map((m: ChatMessageEntry, i: number) => ({
-              ...m,
-              id: m.id || `boot-msg-${i}`,
-              content: scrubUserText(m.content || ""),
-            }))
-          );
+          setMessages(savedChatMessages(b.main_thread.messages));
         }
       }
       if (Array.isArray(b.tasks)) setTasks(b.tasks);
@@ -333,17 +328,9 @@ export function useErgonState() {
     if (swarmsRes.ok) setTasks(swarmsRes.data.swarms ?? []);
     if (ticketsRes.ok) setTickets(ticketsRes.data.tickets ?? []);
 
-    const threadRes = await call<{ messages?: Array<{ role: string; content: string }> }>(
-      "/api/threads/main"
-    );
+    const threadRes = await call<{ messages?: ChatMessageEntry[] }>("/api/threads/main");
     if (threadRes.ok && Array.isArray(threadRes.data.messages)) {
-      setMessages(
-        threadRes.data.messages.map((m, i) => ({
-          id: `legacy-msg-${i}`,
-          role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant",
-          content: scrubUserText(m.content || ""),
-        }))
-      );
+      setMessages(savedChatMessages(threadRes.data.messages));
     }
   }, []);
 

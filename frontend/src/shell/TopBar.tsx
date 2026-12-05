@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Columns2, Command as CommandIcon, Info, PanelRight, Search } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -78,6 +78,7 @@ export function TopBar({
   onOpenMobileSidebar,
   onOpenCommandMenu,
   onOpenInspector,
+  callButton,
 }: {
   face: AppFace;
   onFaceChange: (next: AppFace) => void;
@@ -91,6 +92,8 @@ export function TopBar({
   onOpenMobileSidebar: () => void;
   onOpenCommandMenu: () => void;
   onOpenInspector: () => void;
+  /** Call your agent: always the last thing, in the top right corner. */
+  callButton?: ReactNode;
 }) {
   const navTabs: Array<{ id: AppFace; label: string }> = [
     { id: "chat", label: "Chat" },
@@ -222,6 +225,8 @@ export function TopBar({
             </Tooltip>
           </>
         )}
+
+        {callButton}
       </div>
     </header>
   );

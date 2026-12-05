@@ -3,6 +3,7 @@ import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar } from "@/shell/Sidebar";
 import { TopBar } from "@/shell/TopBar";
+import { VoiceDrawer } from "@/shell/VoiceDrawer";
 import { ManagementShell, type ManagementSection } from "@/shell/ManagementShell";
 import { CommandMenu } from "@/shell/CommandMenu";
 import { AuthGate } from "@/shell/AuthGate";
@@ -255,6 +256,13 @@ export function App() {
               onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
               onOpenCommandMenu={() => setCommandOpen(true)}
               onOpenInspector={() => setInspectorOpen(true)}
+              callButton={
+                <VoiceDrawer
+                  threadId={ergon.threadId}
+                  agentName={agentName}
+                  onTranscriptSent={() => void ergon.reloadAuth()}
+                />
+              }
             />
 
             <main className="flex min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
@@ -284,7 +292,6 @@ export function App() {
                         void ergon.loadSwarm(swarmId);
                         navigateFace("live");
                       }}
-                      onVoiceTranscript={() => void ergon.reloadAuth()}
                     />
                   </div>
                   <div className="hidden min-h-0 min-w-0 flex-col xl:flex">
@@ -343,7 +350,6 @@ export function App() {
                     void ergon.loadSwarm(swarmId);
                     navigateFace("live");
                   }}
-                  onVoiceTranscript={() => void ergon.reloadAuth()}
                 />
               )}
             </main>
