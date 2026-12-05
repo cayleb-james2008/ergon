@@ -2590,7 +2590,7 @@ export async function installBrowserEngine(): Promise<void> {
       ? mentionedFiles
       : allFiles.filter((f) => ["md", "txt", "json", "log"].includes(f.ext)).slice(0, 3);
 
-    if (docSources.length > 0 && /\b(?:summar|note|action|brief|review|digest|extract|tidy|outline|report|meeting|update|check)\w*/i.test(prompt)) {
+    if (docSources.length > 0 && /\b(?:summar\w*|note|action|brief|review|digest|extract|tidy|outline|report|meeting|update|check)\b/i.test(prompt)) {
       for (const src of docSources) {
         await sleep(90); checkCancel();
         execTool(st, thread.id, "read_file", { path: src.path }, written);
