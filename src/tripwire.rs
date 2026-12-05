@@ -1156,13 +1156,6 @@ thread_local! {
     static LAST_BLOCK: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// The allow list is company-wide, so on a shared server only an administrator
-/// changes it.
-pub(crate) fn may_open_private_addresses(root_data_dir: &Path, person_id: &str) -> bool {
-    !crate::auth::is_shared_server(root_data_dir)
-        || crate::auth::resolve_person_role(root_data_dir, person_id).is_admin()
-}
-
 fn private_allowed(host: &str) -> bool {
     if env_truthy("ERGON_FETCH_ALLOW_PRIVATE") {
         return true;
@@ -2457,7 +2450,8 @@ impl RunTraps {
     }
 
     fn offer_allow_host(&mut self, host: &str) {
-        if !may_open_private_addresses(&self.root, &self.person_id) {
+        // The allow list is company-wide.
+        if !crate::auth::manages_company(&self.root, &self.person_id) {
             return;
         }
         if !self.offered_hosts.insert(host.to_string()) {

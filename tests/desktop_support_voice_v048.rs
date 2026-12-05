@@ -217,6 +217,61 @@ fn setup_admin_and_employees(addr: SocketAddr) -> (String, String, String) {
 }
 
 #[test]
+fn on_a_shared_server_ticket_and_other_peoples_team_boards_are_for_administrators() {
+    use ergon_rs::swarm::routes::{dispatch_swarm_route, SwarmRouteRequest};
+    use ergon_rs::swarm::scheduler::execute_swarm_tool_with_events;
+    let env = TestEnv::new("shared-boards");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, alice, _bob) = setup_admin_and_employees(addr);
+    let me = http_req(addr, "GET", "/api/auth/me", Some(&admin_cookie), &[], None).json();
+    let admin = me["user"]["person_id"].as_str().unwrap_or_else(|| panic!("{me}")).to_string();
+    let root = env.cfg.data_dir.clone();
+    let ctx = |person: &str| ToolCtx {
+        library: Arc::new(Mutex::new(library::Library::load(&root))),
+        root_data_dir: root.clone(),
+        person_id: person.to_string(),
+    };
+    let cfg_of = |person: &str| {
+        let c = env.cfg.person_config(&Person {
+            id: person.to_string(),
+            name: person.to_string(),
+            role: "member".to_string(),
+        });
+        c.ensure_dirs().unwrap();
+        c
+    };
+    let call = |person: &str, args: Value| {
+        execute_swarm_tool_with_events(&cfg_of(person), &ctx(person), "swarm", &args, None).unwrap()
+    };
+    // The administrator opens a board for a support ticket.
+    call(&admin, json!({"action": "status", "ticket_id": "tkt-7"})).unwrap();
+
+    let refused = call("alice", json!({"action": "status", "ticket_id": "tkt-7"})).unwrap_err();
+    assert!(refused.contains("administrator"), "{refused}");
+    for path in [
+        "/api/swarms?include_tickets=1",
+        "/api/swarms/ticket-tkt-7",
+        "/api/swarms/ticket-tkt-7?ticket_id=tkt-7",
+    ] {
+        let r = http_req(addr, "GET", path, Some(&alice), &[], None);
+        assert!(!r.body.contains("ticket-tkt-7\""), "{path}: {} {}", r.status, r.body);
+    }
+    let made = http_req(addr, "POST", "/api/swarms", Some(&alice), &[], Some(json!({"ticket_id": "tkt-7"})));
+    assert_eq!(made.status, 403, "{}", made.body);
+
+    // The administrator still sees it.
+    let route = SwarmRouteRequest {
+        method: "GET",
+        path: "/api/swarms",
+        query: "include_tickets=1",
+        body: &[],
+        if_match: None,
+    };
+    let listed = dispatch_swarm_route(&cfg_of(&admin), &root, &admin, None, &route).unwrap();
+    assert!(String::from_utf8_lossy(&listed.body).contains("ticket-tkt-7"));
+}
+
+#[test]
 fn a_server_several_people_sign_in_to_gives_the_assistant_no_programs() {
     let env = TestEnv::new("shared-no-programs");
     let p_cfg = env.cfg.person_config(&Person {

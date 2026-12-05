@@ -13,6 +13,7 @@ itself from the newest release (see README, "Versions and updates").
 - `git`, `rg` and `sort` now wait for approval, because each can be made to start another program. A remembered workflow that gains a new command asks again.
 - Programs the assistant runs no longer receive Ergon's own environment settings.
 - On a shared server, naming a private address no longer opens it, and only an administrator can add one to the company-wide allow list.
+- On a shared server, support-ticket team boards and other people's team boards are for administrators only.
 
 ### Added
 - Settings: **People & sign-in accounts** (administrators add people in bulk and get a one-time sign-in sheet, reset passwords, turn accounts off), **Your AI model key**, **Change my password** and **Backups** (daily backups, back up now, download).

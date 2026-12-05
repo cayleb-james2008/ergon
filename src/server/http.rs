@@ -1299,7 +1299,7 @@ pub(super) fn settle_tripwire_decision(
                 _ => "Noted — nothing else needed doing.".to_string(),
             }
         }
-        ("allow_host", true) if !tripwire::may_open_private_addresses(root, &person.id) => {
+        ("allow_host", true) if !auth::manages_company(root, &person.id) => {
             "Only an administrator can open that address, in Settings → Security.".to_string()
         }
         ("allow_host", true) => {

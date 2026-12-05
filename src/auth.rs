@@ -1080,6 +1080,12 @@ pub fn is_shared_server(root_data_dir: &Path) -> bool {
     hub || AuthStore::load_users_file(&AuthStore::users_path(root_data_dir)).len() > 1
 }
 
+/// Company-wide settings and records: the only person on their own computer,
+/// or an administrator of a shared server.
+pub fn manages_company(root_data_dir: &Path, person_id: &str) -> bool {
+    !is_shared_server(root_data_dir) || resolve_person_role(root_data_dir, person_id).is_admin()
+}
+
 fn env_truthy(name: &str) -> bool {
     std::env::var(name)
         .ok()

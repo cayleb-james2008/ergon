@@ -1697,6 +1697,9 @@ pub fn resolve_swarm_dir_for_tool(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        if !crate::auth::manages_company(&ctx.root_data_dir, &ctx.person_id) {
+            return Err("support ticket boards are for an administrator".to_string());
+        }
         let dir = board::ticket_swarm_dir(&ctx.root_data_dir, ticket_id)?;
         return Ok((dir, format!("ticket-{ticket_id}"), Some(ticket_id.to_string())));
     }
