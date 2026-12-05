@@ -40,6 +40,7 @@ itself from the newest release (see README, "Versions and updates").
 ### Fixed
 - Cards in the chat (approve, Undo, set up an app) vanished as soon as the run finished.
 - An approval you answered from Today no longer shows as still waiting when you go back to the chat.
+- Public demo: asking to delete only removes a file you name (otherwise it asks which one), and asking to summarize a file no longer writes over it.
 - The chat showed a raw line for every tool the agent used.
 - A reply that named a file it had deleted, or one on your own computer, got a false caution note.
 - The public demo kept spinning after any message; it now shows the answer and finishes.

@@ -665,7 +665,9 @@ function runCsvReconciliation(
 /** Skill 2: summarize_meeting — decisions, owners, due dates, blockers, and follow-up draft. */
 function runDocumentSummary(sources: WebFile[], prompt: string, rules: string[]) {
   const namedOut = /\b([A-Za-z0-9][A-Za-z0-9._-]*\.md)\b/.exec(prompt);
-  const outName = namedOut ? namedOut[1] : sources.length === 1 ? `${sources[0].name.replace(/\.[^.]+$/, "")}-summary.md` : "Summary.md";
+  const outName = namedOut && !sources.some((s) => s.name === namedOut[1] || s.path === namedOut[1])
+    ? namedOut[1]
+    : sources.length === 1 ? `${sources[0].name.replace(/\.[^.]+$/, "")}-summary.md` : "Summary.md";
 
   const decisions: string[] = [];
   const actions: string[] = [];
@@ -2363,10 +2365,18 @@ export async function installBrowserEngine(): Promise<void> {
 
     const mentionedFiles = allFiles.filter((f) => pLow.includes(f.path.toLowerCase()) || pLow.includes(f.name.toLowerCase()));
 
-    // 3. Deleting runs when asked; a copy is kept so it can be undone.
-    if (/\b(delete|remove|clean up|purge|erase)\b/i.test(prompt) && !/\b(dedup|clean\s+(and\s+)?dedup|clean_dataset|dataset)\b/i.test(prompt)) {
-      const target = mentionedFiles[0] || allFiles.find((f) => /draft|old|temp|backup/i.test(f.name)) || allFiles[0];
-      if (!target) return { summary: "Your workspace has no matching file to delete.", written, deletedFile: null };
+    // 3. Deleting runs when asked; a copy is kept so it can be undone. Only a
+    //    file named right after the delete word goes: never a guess.
+    const delWord = "(?:delete|erase|purge|trash|remove|get rid of)";
+    const delFiller = "(?:(?:the|my|our|this|that|old|file|called|named)\\s+)*[\"'`]?";
+    const reEsc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const toldNotTo = /\b(?:don'?t|do not|never|without|not)\s+(?:\w+\s+){0,2}(?:delet|eras|purg|trash|remov|get rid)/i.test(prompt);
+    const target = toldNotTo
+      ? undefined
+      : allFiles.find((f) =>
+          new RegExp(`\\b${delWord}\\s+${delFiller}(?:${reEsc(f.path)}|${reEsc(f.name)})(?![\\w-]|\\.\\w)`, "i").test(prompt),
+        );
+    if (target) {
       await sleep(110); checkCancel();
       const res = execTool(st, thread.id, "delete_file", { path: target.path }, written);
       pushStep("delete_file", `Tool: delete_file\n${res}`);
@@ -2374,6 +2384,19 @@ export async function installBrowserEngine(): Promise<void> {
         summary: `I deleted ${target.path}. Use Undo to put it back.`,
         written,
         deletedFile: target.path,
+      };
+    }
+    const unnamedDelete =
+      !toldNotTo &&
+      !/\b(?:duplicates?|rows?|lines?|entries|columns?|words?|sections?)\b/i.test(prompt) &&
+      (new RegExp(`\\b${delWord}\\s+(?:(?:the|my|our|this|that|a|an|old|vendor|temp|backup|last)\\s+)*(?:file|draft|document)s?\\b`, "i").test(prompt) ||
+        (/\b(?:delete|erase|purge|trash)\b/i.test(prompt) && mentionedFiles.length === 0));
+    if (unnamedDelete) {
+      const names = allFiles.slice(0, 6).map((f) => f.name).join(", ");
+      return {
+        summary: names ? `Which file should I delete? You have ${names}.` : "Your workspace has no files to delete.",
+        written,
+        deletedFile: null,
       };
     }
 
@@ -2567,7 +2590,7 @@ export async function installBrowserEngine(): Promise<void> {
       ? mentionedFiles
       : allFiles.filter((f) => ["md", "txt", "json", "log"].includes(f.ext)).slice(0, 3);
 
-    if (docSources.length > 0 && /\b(summar|note|action|brief|review|digest|extract|tidy|outline|report|meeting|update|check)\b/i.test(prompt)) {
+    if (docSources.length > 0 && /\b(?:summar|note|action|brief|review|digest|extract|tidy|outline|report|meeting|update|check)\w*/i.test(prompt)) {
       for (const src of docSources) {
         await sleep(90); checkCancel();
         execTool(st, thread.id, "read_file", { path: src.path }, written);
@@ -2588,10 +2611,12 @@ export async function installBrowserEngine(): Promise<void> {
 
     // General make_spreadsheet or write_document authoring
     const outFileMatch = /\b([A-Za-z0-9][A-Za-z0-9._-]*\.(?:md|csv|txt))\b/.exec(prompt);
-    const outFile = outFileMatch ? outFileMatch[1] : `${prompt.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 36) || "task-output"}.md`;
+    // A file that is already there is never written over by this catch-all.
+    const fresh = (name: string) => (st.files[name] ? name.replace(/(\.[^.]+)$/, "-draft$1") : name);
+    const outFile = fresh(outFileMatch ? outFileMatch[1] : `${prompt.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 36) || "task-output"}.md`);
     await sleep(110); checkCancel();
     if (outFile.endsWith(".csv") || /\bspreadsheet\b/i.test(prompt)) {
-      const targetCsv = outFile.endsWith(".csv") ? outFile : `${outFile.replace(/\.[^.]+$/, "")}.csv`;
+      const targetCsv = outFile.endsWith(".csv") ? outFile : fresh(`${outFile.replace(/\.[^.]+$/, "")}.csv`);
       const res = execTool(st, thread.id, "make_spreadsheet", {
         title: targetCsv,
         columns: ["Item", "Owner", "Status", "Notes"],
