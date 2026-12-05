@@ -1215,3 +1215,35 @@ fn open_windows_do_not_use_up_the_hubs_request_capacity() {
         std::thread::sleep(Duration::from_millis(500));
     }
 }
+
+#[test]
+fn on_a_shared_server_a_ticket_fix_never_runs_on_the_server_for_an_offline_computer() {
+    let env = TestEnv::new("offline-fix");
+    let root = env.cfg.data_dir.clone();
+    let token = desktop_control::mint_pair_token(&root, "alice", "alice", "laptop", None).unwrap();
+    let raw = token["token"].as_str().unwrap_or_else(|| panic!("{token}"));
+    let node = desktop_control::pair_node_with_token(&root, raw, "Alice laptop", "linux", "x86_64", Some("auto"))
+        .unwrap_or_else(|_| panic!("pairing failed"));
+    let addr = spawn_server(env.cfg.clone());
+    setup_admin_and_employees(addr);
+
+    let (ticket, _) = support_tickets::create_ticket(
+        &root,
+        &root.join("people/alice"),
+        "alice",
+        "Alice",
+        &json!({ "title": "Mail will not open", "description": "It closes at once.", "node_id": node.id }),
+    )
+    .unwrap();
+
+    // Harmless markers: they show whether the fix landed on this machine.
+    let marker = env.root.join("ran-on-the-server");
+    let written = env.root.join("written-on-the-server.txt");
+    for fix in [
+        json!({ "fix_command": format!("echo ran > '{}'", marker.display()) }),
+        json!({ "fix_file_path": written.display().to_string(), "fix_file_content": "x" }),
+    ] {
+        let out = ergon_rs::ticket_solver::solve_ticket_sync(&root, &env.cfg, &ticket.id, "admin", None, Some(&fix));
+        assert!(!marker.exists() && !written.exists(), "{fix} was applied to the server: {out:?}");
+    }
+}

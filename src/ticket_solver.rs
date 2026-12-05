@@ -353,6 +353,21 @@ fn dispatch_node_action(
         );
     }
 
+    // A shared server never stands in for an offline computer: a command or a file
+    // meant for it would land on the server. The other methods check this themselves.
+    // A `sim:` command on a simulated computer runs no program.
+    let simulated = method == "exec.run"
+        && params["command"].as_str().is_some_and(|c| c.starts_with("sim:"))
+        && desktop_driver::should_use_sim(
+            desktop_control::get_node(root_data_dir, node_id).map(|n| n.driver).as_deref(),
+        );
+    if matches!(method, "exec.run" | "fs.read" | "fs.write")
+        && !simulated
+        && crate::auth::is_shared_server(root_data_dir)
+    {
+        return Err("that computer is not connected right now".to_string());
+    }
+
     // Local/sim fallback when node is local-only (not over WebSocket tunnel)
     match method {
         "session.status" => desktop_control::execute_desktop_action(

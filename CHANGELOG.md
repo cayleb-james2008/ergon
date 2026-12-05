@@ -16,6 +16,7 @@ itself from the newest release (see README, "Versions and updates").
 - On a shared server, support-ticket team boards and other people's team boards are for administrators only.
 - Only an administrator can install, cancel or remove the voice engine.
 - On a shared server, a screen action for a paired computer that is not connected says so instead of acting on the server's own screen.
+- On a shared server, a support-ticket fix for a computer that is not connected is no longer run or written on the server.
 - Wrong passwords for one account are now limited across all addresses (30 in 15 minutes). An address that has already signed in to that account is not shut out by other people's guesses.
 
 ### Added
