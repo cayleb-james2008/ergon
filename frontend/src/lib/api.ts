@@ -293,6 +293,10 @@ export type InstallerBundlePayload = {
   hub_urls: string[];
   hub_pubkey_hex?: string;
   hub_fingerprint?: string;
+  /** One line (`ergonpair1.…`) with hub address, one-time token and hub key: paste it into Ergon-Setup.exe. */
+  pairing_code?: string;
+  /** The port the employee PC will use; never the hub's own port. */
+  employee_port?: number;
   windows_binary_ready: boolean;
   windows_setup_exe_ready?: boolean;
   phone_urls: string[];
@@ -307,14 +311,14 @@ export type InstallerBundlePayload = {
 
 export async function mintInstallerBundle(
   label = "workstation",
-  port = 8787
+  port?: number
 ): Promise<{ ok: true; data: InstallerBundlePayload } | { ok: false; error: string }> {
   try {
     const res = await fetch("/api/management/installer/token", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ label, port }),
+      body: JSON.stringify(port ? { label, port } : { label }),
     });
     const data = (await res.json().catch(() => ({}))) as InstallerBundlePayload & { error?: string };
     if (!res.ok) return { ok: false, error: data?.error || `HTTP ${res.status}` };

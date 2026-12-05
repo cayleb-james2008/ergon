@@ -348,26 +348,6 @@ export function ManageApp({
         },
       });
     });
-    if (items.length === 0) {
-      items.push(
-        {
-          id: "demo-approval",
-          title: "Approve next week's schedule change",
-          detail: "A manager is waiting on one yes or no. Owned by you; nothing sends until you act.",
-          action: "Handle",
-          source: "demo",
-          onAction: () => toast.success("Marked the schedule change handled here — demo data, nothing sent."),
-        },
-        {
-          id: "demo-expense",
-          title: "Review one unmatched expense",
-          detail: "One receipt has no job attached. The agent will not pay or chase it on its own.",
-          action: "Review",
-          source: "demo",
-          onAction: () => toast.success("Marked the expense reviewed here — demo data, nothing sent."),
-        }
-      );
-    }
     return items;
   }, [onSelectSection, openTickets, pendingPromos]);
 
@@ -383,11 +363,7 @@ export function ManageApp({
         check: "Passed" as const,
         source: "live" as const,
       }));
-    if (real.length > 0) return real;
-    return [
-      { id: "demo-balances", title: "Balances checked and summarized", date: "Jan 15, 2027", check: "Passed" as const, source: "demo" as const },
-      { id: "demo-claims", title: "Old claims flagged for follow-up", date: "Jan 15, 2027", check: "Passed" as const, source: "demo" as const },
-    ];
+    return real;
   }, [finishedTasks]);
 
   const firstCost = useMemo<FirstCost>(() => {

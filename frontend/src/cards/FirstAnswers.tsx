@@ -81,11 +81,11 @@ export function FirstAnswers({
         <div className="min-w-0">
           <h1 className="text-title font-medium text-ink">Your work today, {owner}</h1>
           <p className="hidden text-sm text-ink-2 sm:block">
-            {agentName} works for you. Signed in as {owner}; this view only shows your work.
+            {agentName.charAt(0).toUpperCase() + agentName.slice(1)} works for you. Signed in as {owner}; this view only shows your work.
           </p>
         </div>
         <Button type="button" onClick={onAsk} className="shrink-0">
-          Ask {agentName} for X
+          Ask {agentName} for something
           <ArrowRight className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
         </Button>
       </div>
@@ -156,6 +156,9 @@ export function FirstAnswers({
           <h2 id="first-done-heading" className="text-ui font-medium text-ink">
             Agent work since you last looked
           </h2>
+          {done.length === 0 && (
+            <p className="text-sm text-ink-2">Nothing finished yet. Finished work shows up here with its check mark.</p>
+          )}
           <ul className="flex min-w-0 flex-col gap-2">
             {done.slice(0, 3).map((d) => (
               <li key={d.id} className="flex min-w-0 items-start justify-between gap-2">
@@ -197,20 +200,20 @@ export function FirstAnswers({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Tag k="neutral">MODELED</Tag>
-            <Tag k="ops">DEMO</Tag>
+            {cost.source === "demo" && <Tag k="ops">DEMO</Tag>}
             <span className="text-sm font-medium tabular-nums text-ink">{money(cost.modeledUsd)}</span>
             <span className="text-xs text-ink-2">modeled value, not earned</span>
           </div>
           <p className="text-xs text-ink-2">
             {cost.accepted} accepted results. {money(cost.budgetUsd)} budget today.
-            <span className="hidden sm:inline"> Modeled at $150 per accepted result (DEMO rate).</span>
+            <span className="hidden sm:inline"> Modeled at $150 per accepted result (a planning rate, not measured).</span>
           </p>
           <div className="flex items-center gap-1.5 text-xs text-ink-2">
             <TrendingUp className="size-3 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
             <span>
               {cost.source === "demo"
                 ? "DEMO example data."
-                : "DEMO hub figures; modeled value is an estimate, not revenue."}
+                : "Modeled value is an estimate, not revenue."}
             </span>
           </div>
         </article>

@@ -292,26 +292,6 @@ export function ChatSpine({
         source: "live" as const,
         onAction: () => toast.success("Checked in on " + scrubUserText(g.title) + " — the goal is unchanged."),
       }));
-    if (items.length === 0) {
-      items.push(
-        {
-          id: "demo-install-list",
-          title: "Confirm tomorrow's install list",
-          detail: "One crew has a open slot. The agent will not book the customer on its own.",
-          action: "Confirm",
-          source: "demo",
-          onAction: () => toast.success("Marked the install list confirmed here — demo data, nothing was booked."),
-        },
-        {
-          id: "demo-price-sheet",
-          title: "Review one quoted price",
-          detail: "A quote is waiting on your yes. The agent will not send it without you.",
-          action: "Review",
-          source: "demo",
-          onAction: () => toast.success("Marked the quote reviewed here — demo data, nothing was sent."),
-        }
-      );
-    }
     return items;
   }, [goals]);
 
@@ -327,11 +307,7 @@ export function ChatSpine({
         check: "Passed" as const,
         source: "live" as const,
       }));
-    if (real.length > 0) return real;
-    return [
-      { id: "demo-notes", title: "Notes turned into a clean brief", date: "Jan 15, 2027", check: "Passed" as const, source: "demo" as const },
-      { id: "demo-expenses", title: "Expenses matched to receipts", date: "Jan 14, 2027", check: "Passed" as const, source: "demo" as const },
-    ];
+    return real;
   }, [tasks]);
 
   const firstCost = useMemo<FirstCost>(() => {
