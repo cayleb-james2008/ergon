@@ -48,7 +48,11 @@ $IsHost = ($Role -eq "host")
 if ([string]::IsNullOrWhiteSpace($HostAddress)) {
     $HostAddress = if ($IsHost -or $PhoneAccess) { "0.0.0.0" } else { "127.0.0.1" }
 }
-if ($IsHost -or $PhoneAccess) {
+# LAN exposure is explicit: the hub role (or -PhoneAccess) binds 0.0.0.0 and adds ONE inbound rule
+# (this program, this TCP port, Private+Domain profiles only). Pass -HostAddress 127.0.0.1 to keep
+# the service loopback-only; then no firewall rule is created. Management pages are loopback-only
+# in the server regardless of the bind address.
+if (($IsHost -or $PhoneAccess) -and ($HostAddress -notin @("127.0.0.1", "::1", "localhost"))) {
     $FirewallRule = $true
 }
 

@@ -427,8 +427,17 @@ impl InstallLog {
 // Port selection, hub preflight, enrollment
 // ---------------------------------------------------------------------------
 
+/// A port is free only if nothing answers on loopback and loopback can bind it. Never bind
+/// 0.0.0.0 here: on Windows a wildcard listener makes Defender Firewall pop up "allow this app
+/// on public and private networks?" for the installer itself. A wildcard listener held by
+/// another program (a hub on this PC) still answers the loopback connect, so it is caught too.
 fn port_is_free(port: u16) -> bool {
-    std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    let loopback = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&loopback, Duration::from_millis(400)).is_ok() {
+        return false;
+    }
+    TcpListener::bind(loopback).is_ok()
 }
 
 /// `requested` if free, otherwise the next free port above it. The employee edition
@@ -968,9 +977,16 @@ mod tests {
         assert_eq!(pick_port(8787, |_| true), Some(8787));
         assert_eq!(pick_port(8787, |p| p >= 8789), Some(8789));
         assert_eq!(pick_port(65535, |_| false), None);
+        // a wildcard listener held by another program (hub on the same PC)
         let held = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
         let busy = held.local_addr().unwrap().port();
         assert_ne!(pick_port(busy, port_is_free), Some(busy));
+        // a loopback-only listener (the Windows case that slipped past a wildcard-only check)
+        let lo = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let lo_port = lo.local_addr().unwrap().port();
+        assert!(!port_is_free(lo_port));
+        drop(lo);
+        assert!(port_is_free(lo_port));
     }
 
     #[test]

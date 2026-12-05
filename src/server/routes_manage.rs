@@ -1102,6 +1102,11 @@ pub fn try_route_manage(
                         v["lease_holder"] = live["lease_holder"].clone();
                         v["latency_ms"] = live["latency_ms"].clone();
                         v["status"] = json!("online");
+                        // heartbeats live in the tunnel registry, not in the stored node
+                        let hb = live["last_heartbeat_ms"].as_u64().unwrap_or(0);
+                        if hb > n.last_seen_ms {
+                            v["last_seen_ms"] = json!(hb);
+                        }
                     } else if n.pubkey_hex.is_some() {
                         v["status"] = json!("offline");
                     }

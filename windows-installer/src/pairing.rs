@@ -18,8 +18,20 @@ use url::Url;
 pub const CODE_PREFIX: &str = "ergonpair1.";
 const MAX_UNWRAP_DEPTH: usize = 5;
 const WRAPPER_PARAMS: &[&str] = &[
-    "q", "url", "u", "target", "dest", "destination", "redirect", "redirect_url", "redirect_uri",
-    "link", "continue", "next", "r", "to",
+    "q",
+    "url",
+    "u",
+    "target",
+    "dest",
+    "destination",
+    "redirect",
+    "redirect_url",
+    "redirect_uri",
+    "link",
+    "continue",
+    "next",
+    "r",
+    "to",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -41,13 +53,17 @@ fn is_hex64(s: &str) -> bool {
 }
 
 fn is_token(s: &str) -> bool {
-    s.starts_with("ergd_") && s.len() >= 12 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    s.starts_with("ergd_")
+        && s.len() >= 12
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Strips whitespace, quotes and angle brackets that mail clients and chat apps add.
 fn clean(raw: &str) -> String {
     let s: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    s.trim_matches(|c| matches!(c, '"' | '\'' | '<' | '>' | '`' | '(' | ')' | ',' | ';')).to_string()
+    s.trim_matches(|c| matches!(c, '"' | '\'' | '<' | '>' | '`' | '(' | ')' | ',' | ';'))
+        .to_string()
 }
 
 fn describe(s: &str) -> String {
@@ -64,7 +80,11 @@ fn host_is_consumer_web(host: &str) -> Option<&'static str> {
     let ends = |d: &str| h == d || h.ends_with(&format!(".{d}"));
     if ends("google.com") || ends("gmail.com") || ends("googleusercontent.com") {
         Some("a Google/Gmail link")
-    } else if ends("outlook.com") || ends("office.com") || ends("live.com") || ends("protection.outlook.com") {
+    } else if ends("outlook.com")
+        || ends("office.com")
+        || ends("live.com")
+        || ends("protection.outlook.com")
+    {
         Some("an Outlook/Microsoft link")
     } else {
         None
@@ -73,13 +93,24 @@ fn host_is_consumer_web(host: &str) -> Option<&'static str> {
 
 fn origin_of(u: &Url) -> Result<String, String> {
     if !matches!(u.scheme(), "http" | "https") {
-        return Err(format!("the address must start with http:// or https:// (got '{}://')", u.scheme()));
+        return Err(format!(
+            "the address must start with http:// or https:// (got '{}://')",
+            u.scheme()
+        ));
     }
     if !u.username().is_empty() || u.password().is_some() {
         return Err("the hub address must not contain a user name or password".to_string());
     }
     let host = u.host_str().ok_or("the hub address has no host name")?;
-    let mut out = format!("{}://{}", u.scheme(), if host.contains(':') { format!("[{host}]") } else { host.to_string() });
+    let mut out = format!(
+        "{}://{}",
+        u.scheme(),
+        if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        }
+    );
     if let Some(p) = u.port() {
         out.push_str(&format!(":{p}"));
     }
@@ -88,23 +119,41 @@ fn origin_of(u: &Url) -> Result<String, String> {
 
 fn is_hub_path(path: &str) -> bool {
     let p = path.trim_end_matches('/');
-    p.is_empty() || p == "/manage" || p.starts_with("/api/install/") || p == "/pair" || p == "/api/desktop/pair"
+    p.is_empty()
+        || p == "/manage"
+        || p.starts_with("/api/install/")
+        || p == "/pair"
+        || p == "/api/desktop/pair"
 }
 
 fn parse_url_input(raw: &str, depth: usize, out: &mut Pairing) -> Result<(), String> {
     if depth > MAX_UNWRAP_DEPTH {
-        return Err("the pasted link is wrapped too many times to find the hub address".to_string());
+        return Err(
+            "the pasted link is wrapped too many times to find the hub address".to_string(),
+        );
     }
-    let u = Url::parse(raw).map_err(|e| format!("'{}' is not a valid web address ({e})", describe(raw)))?;
+    let u = Url::parse(raw)
+        .map_err(|e| format!("'{}' is not a valid web address ({e})", describe(raw)))?;
     // An installer link carries the token itself.
-    let token_q = u.query_pairs().find(|(k, _)| k == "token").map(|(_, v)| v.to_string());
-    let hub_q = u.query_pairs().find(|(k, _)| k == "hub").map(|(_, v)| v.to_string());
+    let token_q = u
+        .query_pairs()
+        .find(|(k, _)| k == "token")
+        .map(|(_, v)| v.to_string());
+    let hub_q = u
+        .query_pairs()
+        .find(|(k, _)| k == "hub")
+        .map(|(_, v)| v.to_string());
     let host = u.host_str().unwrap_or("").to_string();
     if let Some(t) = token_q.as_deref().map(clean).filter(|t| is_token(t)) {
         if is_hub_path(u.path()) {
             out.token = t;
-            if let Some(h) = hub_q.as_deref().map(clean).filter(|h| h.starts_with("http")) {
-                out.hub_url = origin_of(&Url::parse(&h).map_err(|e| format!("bad hub= value: {e}"))?)?;
+            if let Some(h) = hub_q
+                .as_deref()
+                .map(clean)
+                .filter(|h| h.starts_with("http"))
+            {
+                out.hub_url =
+                    origin_of(&Url::parse(&h).map_err(|e| format!("bad hub= value: {e}"))?)?;
             } else {
                 out.hub_url = origin_of(&u)?;
             }
@@ -115,7 +164,10 @@ fn parse_url_input(raw: &str, depth: usize, out: &mut Pairing) -> Result<(), Str
     for (k, v) in u.query_pairs() {
         if WRAPPER_PARAMS.contains(&k.as_ref()) {
             let inner = clean(&v);
-            if inner.starts_with("http://") || inner.starts_with("https://") || inner.starts_with(CODE_PREFIX) {
+            if inner.starts_with("http://")
+                || inner.starts_with("https://")
+                || inner.starts_with(CODE_PREFIX)
+            {
                 return parse_input(&inner, depth + 1, out);
             }
         }
@@ -140,9 +192,13 @@ fn parse_code(code: &str, out: &mut Pairing) -> Result<(), String> {
     let bytes = URL_SAFE_NO_PAD
         .decode(body.trim_end_matches('='))
         .map_err(|_| "the pairing code is damaged (it was cut off or changed while copying). Copy it again, the whole line".to_string())?;
-    let v: Value = serde_json::from_slice(&bytes).map_err(|_| "the pairing code is damaged (not readable after decoding)".to_string())?;
+    let v: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "the pairing code is damaged (not readable after decoding)".to_string())?;
     if v["v"].as_u64() != Some(1) {
-        return Err("this pairing code is from a newer Ergon console; download the latest Ergon-Setup.exe".to_string());
+        return Err(
+            "this pairing code is from a newer Ergon console; download the latest Ergon-Setup.exe"
+                .to_string(),
+        );
     }
     let hub = v["hub"].as_str().unwrap_or("").trim();
     let token = v["token"].as_str().unwrap_or("").trim();
@@ -156,7 +212,9 @@ fn parse_code(code: &str, out: &mut Pairing) -> Result<(), String> {
     if !key.is_empty() && !is_hex64(&key) {
         return Err("the pairing code contains a malformed hub key".to_string());
     }
-    out.hub_url = origin_of(&Url::parse(hub).map_err(|e| format!("the pairing code has a bad hub address: {e}"))?)?;
+    out.hub_url = origin_of(
+        &Url::parse(hub).map_err(|e| format!("the pairing code has a bad hub address: {e}"))?,
+    )?;
     out.token = token.to_string();
     out.hub_pubkey_hex = key;
     Ok(())
@@ -182,7 +240,10 @@ fn parse_input(raw: &str, depth: usize, out: &mut Pairing) -> Result<(), String>
         return parse_url_input(&s, depth, out);
     }
     // host[:port] without a scheme
-    if s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']')) && s.contains(|c: char| c.is_ascii_digit() || c == '.') {
+    if s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+        && s.contains(|c: char| c.is_ascii_digit() || c == '.')
+    {
         let guess = format!("http://{s}");
         if let Ok(u) = Url::parse(&guess) {
             if u.host_str().is_some() {
@@ -230,11 +291,14 @@ pub fn require_complete(p: &Pairing, already_enrolled: bool) -> Result<(), Strin
 /// Decides what a reply from `GET {hub}/api/health` means for the installer.
 pub fn judge_health_body(status: u16, content_type: &str, body: &str) -> Result<(), String> {
     if status != 200 {
-        return Err(format!("the address answered with HTTP {status}, not as an Ergon hub"));
+        return Err(format!(
+            "the address answered with HTTP {status}, not as an Ergon hub"
+        ));
     }
     let v: Value = serde_json::from_str(body).map_err(|_| {
         if content_type.contains("html") || body.trim_start().starts_with('<') {
-            "the address returned a web page, not an Ergon hub (is this a redirect or login page?)".to_string()
+            "the address returned a web page, not an Ergon hub (is this a redirect or login page?)"
+                .to_string()
         } else {
             "the address did not answer like an Ergon hub".to_string()
         }
@@ -255,7 +319,11 @@ mod tests {
     const KEY: &str = "0f0e0d0c0b0a09080706050403020100ffeeddccbbaa99887766554433221100";
 
     fn sample() -> Pairing {
-        Pairing { hub_url: "http://10.0.0.5:8473".into(), token: "ergd_abc123XYZ-_".into(), hub_pubkey_hex: KEY.into() }
+        Pairing {
+            hub_url: "http://10.0.0.5:8473".into(),
+            token: "ergd_abc123XYZ-_".into(),
+            hub_pubkey_hex: KEY.into(),
+        }
     }
 
     #[test]
@@ -284,7 +352,8 @@ mod tests {
     fn google_redirect_wrapper_is_unwrapped() {
         let inner = "http://10.0.0.5:8473/api/install/windows?token=ergd_abc123XYZ-_&port=8788";
         let enc: String = url::form_urlencoded::byte_serialize(inner.as_bytes()).collect();
-        let wrapped = format!("https://www.google.com/url?q={enc}&sa=D&source=gmail&ust=1&usg=AOvVaw");
+        let wrapped =
+            format!("https://www.google.com/url?q={enc}&sa=D&source=gmail&ust=1&usg=AOvVaw");
         let p = resolve(&[&wrapped]).unwrap();
         assert_eq!(p.hub_url, "http://10.0.0.5:8473");
         assert_eq!(p.token, "ergd_abc123XYZ-_");
@@ -326,10 +395,21 @@ mod tests {
 
     #[test]
     fn health_judgement() {
-        assert!(judge_health_body(200, "application/json", r#"{"ok":true,"name":"ergon","mode":"manager"}"#).is_ok());
+        assert!(judge_health_body(
+            200,
+            "application/json",
+            r#"{"ok":true,"name":"ergon","mode":"manager"}"#
+        )
+        .is_ok());
         let e = judge_health_body(200, "text/html", "<html>sign in</html>").unwrap_err();
         assert!(e.contains("web page"), "{e}");
-        assert!(judge_health_body(200, "application/json", r#"{"name":"ergon","mode":"employee"}"#).unwrap_err().contains("employee workstation"));
+        assert!(judge_health_body(
+            200,
+            "application/json",
+            r#"{"name":"ergon","mode":"employee"}"#
+        )
+        .unwrap_err()
+        .contains("employee workstation"));
         assert!(judge_health_body(404, "", "").is_err());
     }
 }
