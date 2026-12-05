@@ -973,8 +973,83 @@ pub struct DesktopActionOutput {
     pub result: Value,
 }
 
+/// The longest a program the assistant starts on a paired computer may run.
+const PC_WORK_TIMEOUT_MS: u64 = 30_000;
+
+/// Rebuild the request for a program or file on a paired computer from the
+/// few fields that are allowed.
+pub fn pc_work_params(exec_action: &str, args: &Value) -> Result<Value, String> {
+    let text = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let allowed = |path: &str| {
+        if crate::desktop_driver::is_sensitive_fs_path(Path::new(path)) {
+            Err("forbidden: passwords, keys and wallets stay closed".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    if exec_action == "exec.run" {
+        let program = text("program").ok_or("run needs args.program")?;
+        if !crate::cli_anything::is_safe_binary_name(program) {
+            return Err(format!("blocked: '{program}' is not a program the assistant may start"));
+        }
+        let list = match &args["args"] {
+            Value::Null => Vec::new(),
+            Value::Array(items) => items
+                .iter()
+                .map(|v| v.as_str().map(str::to_string).ok_or("run args must be strings"))
+                .collect::<Result<Vec<_>, _>>()?,
+            _ => return Err("run needs args.args as a list of strings".to_string()),
+        };
+        for arg in &list {
+            allowed(arg.split_once('=').map_or(arg.as_str(), |(_, value)| value))?;
+        }
+        return Ok(json!({
+            "command": program,
+            "args": list,
+            "shell": false,
+            "elevated": false,
+            "timeout_ms": PC_WORK_TIMEOUT_MS,
+            "cwd": text("cwd"),
+        }));
+    }
+    let path = text("path").ok_or("this needs args.path")?;
+    allowed(path)?;
+    if exec_action == "fs.read" {
+        return Ok(json!({"path": path}));
+    }
+    let content = args["content"].as_str().ok_or("write_file needs args.content")?;
+    Ok(json!({"path": path, "content": content, "keep_previous": true}))
+}
+
+/// Carry out, or drop, work on the person's computer that waited for them.
+pub fn settle_pc_work(root_data_dir: &Path, person_id: &str, decision: &Value, approve: bool) -> String {
+    if !approve {
+        return "Declined — nothing was done on your computer.".to_string();
+    }
+    let payload = &decision["payload"];
+    match execute_desktop_action(
+        root_data_dir,
+        person_id,
+        false,
+        payload["node_id"].as_str(),
+        payload["action"].as_str().unwrap_or(""),
+        payload,
+    ) {
+        Ok(out) => format!(
+            "Approved and done on your computer: {}",
+            truncate(&out.result.to_string(), 600)
+        ),
+        Err(e) => format!("Approved, but it failed: {}", e.message()),
+    }
+}
+
 fn summarize_action_params(action: &str, args: &Value) -> String {
     match action {
+        "exec.run" => truncate(
+            &format!("{} {}", args["command"].as_str().unwrap_or(""), args["args"]),
+            160,
+        ),
+        "fs.read" | "fs.write" => truncate(args["path"].as_str().unwrap_or(""), 160),
         "click" | "double_click" => format!(
             "x={}, y={}, button={}",
             args["x"].as_i64().unwrap_or(0),
@@ -1178,6 +1253,9 @@ pub fn execute_desktop_action(
             | "scroll"
             | "status"
             | "view_screen"
+            | "run"
+            | "read_file"
+            | "write_file"
     ) {
         return Err(DesktopActionErr::BadRequest(format!(
             "unsupported desktop_action '{clean_action}'"
@@ -1186,8 +1264,19 @@ pub fn execute_desktop_action(
     let exec_action = match clean_action.as_str() {
         "view_screen" | "screen.capture" => "screenshot",
         "a11y.tree" => "a11y_tree",
+        "run" => "exec.run",
+        "read_file" => "fs.read",
+        "write_file" => "fs.write",
         other => other,
     };
+    // Programs and files: only these exact fields reach the computer, so a
+    // caller can never ask for a shell or for raised rights.
+    let pc_work = matches!(exec_action, "exec.run" | "fs.read" | "fs.write");
+    let pc_params = pc_work
+        .then(|| pc_work_params(exec_action, args))
+        .transpose()
+        .map_err(DesktopActionErr::BadRequest)?;
+    let args = pc_params.as_ref().unwrap_or(args);
 
     let (idx, node_id, owner, driver, is_admin_remote, use_remote_tunnel) = {
         let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -1239,8 +1328,21 @@ pub fn execute_desktop_action(
             )));
         }
 
+        // Nobody's agent runs programs or opens files on someone else's
+        // computer, administrators included.
+        if pc_work && owner != caller_person_id {
+            return Err(DesktopActionErr::Forbidden(
+                "403 forbidden: programs and files are only for your own computer".to_string(),
+            ));
+        }
+
         let is_admin_remote = caller_is_admin && owner != caller_person_id;
         let connected = crate::remote_tunnel::is_node_connected(&node_id);
+        if pc_work && !connected {
+            return Err(DesktopActionErr::NotFound(
+                "that computer is not connected right now".to_string(),
+            ));
+        }
         (
             idx,
             node_id,
@@ -1266,7 +1368,7 @@ pub fn execute_desktop_action(
             caller_person_id,
             actor_role,
             None,
-            10_000,
+            if pc_work { PC_WORK_TIMEOUT_MS + 5_000 } else { 10_000 },
         );
         let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let mut nodes_store = NodesStore::load(root_data_dir);

@@ -2193,6 +2193,7 @@ fn system_prompt_for_session(
          - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
          {program_tools}\
          - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
+         - desktop_action {{\"action\": \"run\", \"program\": \"python\", \"args\": [\"report.py\"], \"cwd\": \"optional\"}} / {{\"action\": \"read_file|write_file\", \"path\": \"C:/Users/me/Documents/x.txt\", \"content\": \"for write_file\"}} — run a program or work with a file on that same computer. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting.\n\
          - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
          - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
          - record_lesson {{\"domain\": \"...\", \"slug\": \"...\", \"cue\": \"when X happens\", \"lesson\": \"do Y\", \"evidence\": \"verified run/test output\", \"confidence\": 0.9, \"verdict\": \"helped|hurt|no_observed_effect\"}} — save a verified, secret-free lesson to the company experience library.\n\
@@ -3686,6 +3687,7 @@ fn run_loop(
                 || ((tool == "invoke_connector"
                     || tool == "run_plugin_action"
                     || tool == "run_cli_adapter"
+                    || tool == "desktop_action"
                     || tool.starts_with("mcp."))
                     && result_text.starts_with("parked for your person's approval")));
         if newly_parked_decision {
@@ -3763,6 +3765,7 @@ fn run_loop(
                 || ((tool == "invoke_connector"
                 || tool == "run_plugin_action"
                 || tool == "run_cli_adapter"
+                || tool == "desktop_action"
                 || tool.starts_with("mcp."))
                 && result_text.starts_with("parked for your person's approval")));
         if is_parked_event {
@@ -3806,6 +3809,11 @@ fn run_loop(
                 ),
                 "run_cli_adapter" => (
                     "Runs a local workspace CLI command.".to_string(),
+                    "medium",
+                    Some(truncate(&args.to_string(), 400)),
+                ),
+                "desktop_action" => (
+                    "Does this on your own computer.".to_string(),
                     "medium",
                     Some(truncate(&args.to_string(), 400)),
                 ),

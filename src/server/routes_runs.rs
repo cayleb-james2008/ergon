@@ -58,6 +58,17 @@ fn settle_decision_for_card_action(
             records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
                 .unwrap_or(decision);
         (updated, final_outcome)
+    } else if decision["kind"].as_str() == Some("pc_work") {
+        let final_outcome = crate::desktop_control::settle_pc_work(
+            &root_cfg.data_dir,
+            &person.id,
+            &decision,
+            approve,
+        );
+        let updated =
+            records::set_decision_outcome(&runtime.cfg.data_dir, decision_id, &final_outcome)
+                .unwrap_or(decision);
+        (updated, final_outcome)
     } else if decision["kind"].as_str() == Some("cli_adapter") {
         let final_outcome =
             crate::cli_anything::settle_cli_adapter_decision(&runtime.cfg, &decision, approve);

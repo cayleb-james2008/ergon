@@ -172,6 +172,42 @@ fn network_targets_known(by: &AskedBy, args: &[String]) -> bool {
     })
 }
 
+/// Places where a written file starts by itself later.
+const STARTS_ITSELF: &[&str] = &[
+    "autostart", "startup", "launchagents", "launchdaemons", ".bashrc", ".bash_profile",
+    ".profile", ".zshrc", ".zprofile", "microsoft.powershell_profile", "systemd/user", "crontab",
+];
+
+/// Whether the message points at this file: its name, or a folder on the way
+/// to it.
+fn pointed_at(now: &str, path: &str) -> bool {
+    let said = tokens(now);
+    let low = path.to_lowercase();
+    let mut parts: Vec<&str> = low.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    let file = parts.pop().unwrap_or("");
+    (!file.is_empty() && now.contains(file))
+        || parts.iter().any(|folder| {
+            !matches!(*folder, "c:" | "home" | "users" | "mnt")
+                && folder.len() >= 3
+                && said.iter().any(|w| w == folder)
+        })
+}
+
+/// Whether a file on the person's own paired computer may be opened or written
+/// without a second yes.
+pub fn pc_file_runs_without_asking(
+    by: &AskedBy,
+    path: &str,
+    write: bool,
+    read_outside: bool,
+) -> bool {
+    let low = path.to_lowercase().replace('\\', "/");
+    if write && STARTS_ITSELF.iter().any(|place| low.contains(place)) {
+        return false;
+    }
+    !read_outside || pointed_at(&by.now, path)
+}
+
 /// Whether the message that started this run asked for a tool to be made.
 pub fn asked_for_a_tool(by: &AskedBy, name: &str) -> bool {
     let said = tokens(&by.now);

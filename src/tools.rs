@@ -359,6 +359,25 @@ fn workspace_has_basename(dir: &Path, base: &str, depth: usize) -> bool {
 /// Characters of a file the agent sees per `read_file` call (the loop
 /// passes tool results to the model at up to 6,000 characters).
 pub const READ_WINDOW: usize = 5_800;
+/// Whether work on the person's own computer needs no second yes.
+fn pc_work_may_run(cfg: &Config, action: &str, args: &serde_json::Value) -> bool {
+    if load_workspace_policy(&cfg.data_dir).profile != "fast_internal" {
+        return false;
+    }
+    if action != "run" {
+        return args["path"]
+            .as_str()
+            .is_some_and(|path| tripwire::pc_file_may_run(path, action == "write_file"));
+    }
+    let list: Vec<String> = args["args"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    args["program"]
+        .as_str()
+        .is_some_and(|program| tripwire::program_may_run(program, &list))
+}
+
 /// How `build_tool`'s result starts when the tool turned on with no offer; the
 /// library id follows it, up to the first colon.
 pub(crate) const TOOL_ON_PREFIX: &str = "tool turned on as ";
@@ -2239,6 +2258,39 @@ pub fn execute_tool_full(
                 .filter(|s| !s.is_empty())
                 .ok_or("desktop_action needs args.action")?;
             let node_id = args["node_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            if matches!(action, "run" | "read_file" | "write_file") && !pc_work_may_run(cfg, action, args) {
+                let what = args["path"]
+                    .as_str()
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("{} {}", args["program"].as_str().unwrap_or(""), args["args"]));
+                let verb = match action {
+                    "run" => "Run",
+                    "read_file" => "Open",
+                    _ => "Write",
+                };
+                let decision_id = records::add_decision_with(
+                    &cfg.data_dir,
+                    "pc_work",
+                    &format!("{verb} on your computer: {}", truncate(&what, 120)),
+                    None,
+                    args["_thread"].as_str().unwrap_or(""),
+                    serde_json::json!({
+                        "payload": {
+                            "node_id": node_id,
+                            "action": action,
+                            "program": args["program"],
+                            "args": args["args"],
+                            "cwd": args["cwd"],
+                            "path": args["path"],
+                            "content": args["content"],
+                        }
+                    }),
+                );
+                return Ok(format!(
+                    "parked for your person's approval (decision {decision_id}): {} on their computer waits for their yes. Do the rest of the task and say in one sentence what is waiting.",
+                    verb.to_lowercase()
+                ));
+            }
             let caller_is_admin =
                 crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
             match crate::desktop_control::execute_desktop_action(

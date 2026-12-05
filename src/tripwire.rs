@@ -2329,6 +2329,19 @@ pub fn library_memory_write_refused() {
     });
 }
 
+/// Whether a file on the person's own computer may be opened or written
+/// without a second yes. Never outside a run the person started.
+pub(crate) fn pc_file_may_run(path: &str, write: bool) -> bool {
+    with_current(|t| {
+        t.halted.is_none()
+            && !t.injected
+            && t.asked.as_ref().is_some_and(|by| {
+                crate::asked::pc_file_runs_without_asking(by, path, write, t.read_outside || t.read_before)
+            })
+    })
+    .unwrap_or(false)
+}
+
 /// Whether a tool the agent just built and tested may turn on without a
 /// second yes. Never outside a run the person started.
 pub(crate) fn tool_may_turn_on(name: &str, source: &str) -> bool {
@@ -2365,6 +2378,21 @@ const READING_PROGRAMS: &[&str] = &[
     "cat", "curl", "diff", "gh", "git", "grep", "head", "jq", "pdftotext", "rg", "sort",
     "sqlite3", "tail", "uniq", "wc", "wget",
 ];
+
+/// Whether a program run's output is what other files or servers say: it is a
+/// reading program, or it was handed a file.
+fn program_output_is_outside(args: &Value, is_outside_file: impl Fn(&str) -> bool) -> bool {
+    let program = args["program"].as_str().unwrap_or("").to_ascii_lowercase();
+    let words: Vec<&str> = args["args"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    // Git's setup commands print nothing anyone else wrote.
+    if program == "git" && matches!(words.first(), Some(&("init" | "add" | "commit"))) {
+        return false;
+    }
+    READING_PROGRAMS.contains(&program.as_str()) || words.iter().any(|w| is_outside_file(w))
+}
 
 const EGRESS_TOOLS: &[&str] = &[
     "fetch_url",
@@ -2825,27 +2853,23 @@ impl RunTraps {
                 false
             }
             "read_file" => !args["path"].as_str().is_some_and(|p| self.written.contains(&named(p))),
-            "run_cli_adapter" => {
-                let program = args["program"].as_str().unwrap_or("").to_ascii_lowercase();
-                let words: Vec<&str> = args["args"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(Value::as_str).collect())
-                    .unwrap_or_default();
-                // Git's setup commands print nothing anyone else wrote.
-                if program == "git" && matches!(words.first(), Some(&("init" | "add" | "commit"))) {
-                    return false;
-                }
-                READING_PROGRAMS.contains(&program.as_str())
-                    || words.iter().any(|w| {
-                        !self.written.contains(&named(w)) && self.workspace.join(w).is_file()
-                    })
-            }
+            "run_cli_adapter" => program_output_is_outside(args, |w| {
+                !self.written.contains(&named(w)) && self.workspace.join(w).is_file()
+            }),
+            // On the person's computer: a write answers with a receipt only,
+            // and a program's files cannot be looked up from here.
+            "desktop_action" => match args["action"].as_str() {
+                Some("write_file" | "status") => false,
+                Some("run") => program_output_is_outside(args, |w| w.contains(['.', '/', '\\'])),
+                _ => true,
+            },
             _ => !OWN_RESULT_TOOLS.contains(&tool),
         }
     }
 
     fn post_tool(&mut self, tool: &str, args: &Value, result: &Result<String, String>) {
-        if result.is_ok() && self.brought_in_content(tool, args) {
+        let ran = result.as_ref().is_ok_and(|r| !r.starts_with("parked for your person's approval"));
+        if ran && self.brought_in_content(tool, args) {
             self.read_outside = true;
         }
         match result {

@@ -457,6 +457,13 @@ pub fn run_fs_write(args: &Value) -> Result<Value, String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("create parent dir: {e}"))?;
     }
+    // The assistant's writes keep what they replace, so nothing is lost.
+    let mut previous = None;
+    if args["keep_previous"].as_bool() == Some(true) && path.is_file() {
+        let kept = format!("{raw}.before-ergon-{}", now_millis());
+        std::fs::copy(path, &kept).map_err(|e| format!("could not keep the old copy: {e}"))?;
+        previous = Some(kept);
+    }
     crate::tools::atomic_write_bytes(path, content.as_bytes())
         .map_err(|e| format!("fs.write failed: {e}"))?;
     Ok(json!({
@@ -464,6 +471,7 @@ pub fn run_fs_write(args: &Value) -> Result<Value, String> {
         "path": raw,
         "bytes": content.len(),
         "sha256": sha256_hex(content.as_bytes()),
+        "previous_copy": previous,
         "ts_ms": now_millis(),
     }))
 }

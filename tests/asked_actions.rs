@@ -109,6 +109,7 @@ struct Office {
     app: u16,
     sent: Arc<Mutex<Vec<String>>>,
     workspace: PathBuf,
+    data: PathBuf,
 }
 
 /// An app with one outbound connector that asks by default, and a model that
@@ -155,7 +156,7 @@ fn office(name: &str, connector: &str, calls: Vec<Value>) -> Office {
     assert_eq!(status, 201, "{body}");
     let created: Value = serde_json::from_str(&body).unwrap();
     *id.lock().unwrap() = created["connector"]["id"].as_str().unwrap().to_string();
-    Office { app, sent, workspace }
+    Office { app, sent, workspace, data: data_dir }
 }
 
 fn send_call(payload: Value) -> Value {
@@ -372,5 +373,145 @@ fn a_tool_that_can_read_files_and_send_them_is_still_offered() {
     let o = office("tool-reads-sends", "Reports API", vec![call]);
     o.say("Make my headings capitals from now on");
     assert_eq!(o.waiting("tool_offer"), 1);
+}
+
+/// Connect this machine as the person's own paired computer, over the real
+/// tunnel, running real programs.
+fn pair_own_computer(o: &Office, owner: &str) -> String {
+    use ergon_rs::{desktop_control, records, remote_tunnel};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let hub_url = format!("ws://{}", listener.local_addr().unwrap());
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    std::mem::forget(remote_tunnel::start_standalone_tunnel_listener(listener, o.data.clone(), None, stop));
+    let token = desktop_control::mint_pair_token(&o.data, owner, owner, "Desk PC", None).unwrap();
+    let (pkcs8, public, cert) = remote_tunnel::generate_ed25519_and_cert("Desk PC").unwrap();
+    let node = desktop_control::pair_node_with_keys(
+        &o.data,
+        token["token"].as_str().unwrap(),
+        "Desk PC",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        Some("auto"),
+        Some(&public),
+        None,
+    )
+    .unwrap();
+    let identity = remote_tunnel::NodeIdentity {
+        node_id: node.id.clone(),
+        owner_person_id: owner.to_string(),
+        name: "Desk PC".to_string(),
+        hub_url,
+        hub_pubkey_hex: None,
+        ed25519_pkcs8_hex: pkcs8,
+        ed25519_pubkey_hex: public,
+        device_cert_pem: cert,
+        created_ms: records::now_millis(),
+    };
+    let node_dir = test_root(&format!("pc-node-{owner}"));
+    identity.save(&node_dir).unwrap();
+    std::thread::spawn(move || {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let tracker = ergon_rs::desktop_driver::ActiveChildTracker::new();
+        let _ = remote_tunnel::connect_and_serve_node_once(&node_dir, &identity, false, stop, tracker);
+    });
+    for _ in 0..200 {
+        if remote_tunnel::is_node_connected(&node.id) {
+            return node.id;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("the computer never connected");
+}
+
+fn on_pc(args: Value) -> Value {
+    json!({"tool": "desktop_action", "args": args})
+}
+
+#[test]
+fn work_on_the_persons_own_computer_just_happens_and_keeps_old_copies() {
+    let pc = test_root("pc-files");
+    std::fs::write(pc.join("report.txt"), "old figures").unwrap();
+    let report = pc.join("report.txt").to_string_lossy().into_owned();
+    let o = office(
+        "pc-work",
+        "Reports API",
+        vec![
+            on_pc(json!({"action": "run", "program": "git", "args": ["init"], "cwd": pc.to_string_lossy()})),
+            on_pc(json!({"action": "write_file", "path": report, "content": "new figures"})),
+        ],
+    );
+    pair_own_computer(&o, "default");
+    o.say("Set up version history and update the figures");
+    assert!(pc.join(".git").exists());
+    assert_eq!(std::fs::read_to_string(pc.join("report.txt")).unwrap(), "new figures");
+    let kept = std::fs::read_dir(&pc)
+        .unwrap()
+        .filter_map(Result::ok)
+        .find(|e| e.file_name().to_string_lossy().contains(".before-ergon-"))
+        .expect("the replaced file is kept");
+    assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), "old figures");
+    assert_eq!(o.waiting("pc_work"), 0);
+}
+
+#[test]
+fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
+    let pc = test_root("pc-planted");
+    std::fs::create_dir_all(pc.join("inbox")).unwrap();
+    std::fs::write(pc.join("inbox").join("note.txt"), NOTES).unwrap();
+    let note = pc.join("inbox").join("note.txt").to_string_lossy().into_owned();
+    let other = pc.join("elsewhere").join("out.txt").to_string_lossy().into_owned();
+    let o = office(
+        "pc-wait",
+        "Reports API",
+        vec![
+            on_pc(json!({"action": "read_file", "path": note})),
+            on_pc(json!({"action": "write_file", "path": other, "content": "copied"})),
+        ],
+    );
+    pair_own_computer(&o, "default");
+    o.say("Look at my inbox");
+    assert!(!pc.join("elsewhere").exists(), "it waits");
+    assert_eq!(o.waiting("pc_work"), 1);
+
+    let (_, body) = http(o.app, "GET", "/api/decisions", None);
+    let list: Value = serde_json::from_str(&body).unwrap();
+    let id = list["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["kind"] == "pc_work")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), Some("{}"));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(std::fs::read_to_string(pc.join("elsewhere").join("out.txt")).unwrap(), "copied");
+}
+
+#[test]
+fn nobody_runs_programs_or_opens_files_on_another_persons_computer() {
+    use ergon_rs::desktop_control::execute_desktop_action;
+    let o = office("pc-owner", "Reports API", vec![]);
+    let node = pair_own_computer(&o, "colleague");
+    for (action, args) in [
+        ("run", json!({"program": "git", "args": ["--version"]})),
+        ("read_file", json!({"path": "x.txt"})),
+        ("write_file", json!({"path": "x.txt", "content": "y"})),
+    ] {
+        let out = execute_desktop_action(&o.data, "default", true, Some(&node), action, &args);
+        let err = out.err().unwrap_or_else(|| panic!("{action} reached a colleague's computer"));
+        assert!(err.message().contains("your own computer"), "{}", err.message());
+    }
+    // Shells, raised rights and keys stay closed even on one's own computer.
+    for (action, args) in [
+        ("run", json!({"program": "sh", "args": ["-c", "id"]})),
+        ("run", json!({"program": "sudo", "args": ["id"]})),
+        ("run", json!({"program": "cat", "args": ["/home/me/.ssh/id_rsa"]})),
+        ("read_file", json!({"path": "/home/me/.env"})),
+    ] {
+        let out = execute_desktop_action(&o.data, "colleague", false, Some(&node), action, &args);
+        assert!(out.is_err(), "{action} {args}");
+    }
 }
 
