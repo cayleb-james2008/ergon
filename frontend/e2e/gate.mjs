@@ -134,7 +134,8 @@ await reset();
         draft: document.querySelector("#composer-input").value,
         sendDisabled: [...document.querySelectorAll("#chat-spine-view button")].some((e) => /Send task/.test(e.innerText) && e.disabled),
       }));
-      const pass = /What would you like .+ to finish\?/.test(r.h1) && r.groups.includes("Save time") && r.starters >= 3 && r.draft === "" && r.sendDisabled;
+      // v0.51 first screen: the greeting is the three-question answer ("Your work today, <name>"), the starters follow.
+      const pass = /^Your work today, .+/.test(r.h1) && r.groups.includes("Save time") && r.starters >= 3 && r.draft === "" && r.sendDisabled;
       return { pass, detail: `h1="${r.h1}" starters=${r.starters} draft="${r.draft}" sendDisabled=${r.sendDisabled}` };
     });
 
@@ -424,13 +425,13 @@ await startManager();
       return { pass: missing.length === 0, detail: missing.length ? `missing ${missing.join(", ")}` : nav.replace(/\s+/g, " ").slice(0, 120) };
     });
 
-    await step("Command Center offers the delegation form and both queues", async () => {
+    await step("Command Center answers the three questions and shows both queues", async () => {
       const r = await p.evaluate(() => ({
-        objective: !!document.querySelector('[aria-label="Delegation objective"]'),
         heads: [...document.querySelectorAll("h1,h2,h3")].map((e) => e.innerText.trim()),
       }));
-      const pass = r.objective && r.heads.includes("Delegate operational agent swarm") && r.heads.includes("Recent delegated swarms");
-      return { pass, detail: JSON.stringify(r.heads) };
+      const want = ["Needs you now", "Agent work since you last looked", "Cost and modeled value", "Recent delegated swarms", "Urgent employee escalations"];
+      const missing = want.filter((h) => !r.heads.includes(h));
+      return { pass: missing.length === 0 && r.heads.some((h) => /^Your work today, .+/.test(h)), detail: missing.length ? `missing ${missing.join(", ")} in ${JSON.stringify(r.heads)}` : "" };
     });
 
     await step("Agent Delegations lists company and hub swarms", async () => {
@@ -479,11 +480,12 @@ await startManager();
     await step("Governance & Audit renders the pinned hub key and the isolation boundary", async () => {
       await p.getByRole("button", { name: "Governance & Audit", exact: true }).first().click();
       await p.getByText("Pinned Hub Ed25519").first().waitFor({ timeout: 8000 }).catch(() => {});
-      await p.waitForTimeout(1200);
+      await p.getByText(/4-layer\s+isolation/i).first().waitFor({ timeout: 8000 }).catch(() => {});
+      await p.waitForTimeout(400);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       const text = await p.locator("body").innerText();
-      const pass = heads.includes("Hub security boundary & separation") && /Pinned Hub Ed25519/.test(text) && /4-layer isolation/.test(text);
-      return { pass, detail: `key=${/Pinned Hub Ed25519/i.test(text)} layers=${/4-layer isolation/i.test(text)} caseExact=${/Pinned Hub Ed25519/.test(text)},${/4-layer isolation/.test(text)} ${heads.join("|")}` };
+      const pass = heads.includes("Hub security boundary & separation") && /Pinned Hub Ed25519/.test(text) && /4-layer\s+isolation/i.test(text);
+      return { pass, detail: `key=${/Pinned Hub Ed25519/i.test(text)} layers=${/4-layer\s+isolation/i.test(text)} ${heads.join("|")}` };
     });
 
     await step("the Management console loads with zero 4xx/5xx and zero console or page errors", async () => {

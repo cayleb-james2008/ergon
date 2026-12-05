@@ -82,6 +82,11 @@ pub struct AppState {
     pub trust_proxy: bool,
     /// True when the listener is bound to a non-loopback address.
     pub non_loopback_bind: bool,
+    /// True when this server can be reached by anyone other than the person at the
+    /// machine: a non-loopback bind, a reverse proxy in front of it (`ERGON_TRUST_PROXY`)
+    /// or a configured public URL. Account sign-in is always enforced then, even if the
+    /// process itself listens on 127.0.0.1 behind a host-level proxy.
+    pub network_exposed: bool,
     pub people: Arc<RwLock<PeopleState>>,
     pub runtimes: Arc<RwLock<HashMap<String, Arc<PersonRuntime>>>>,
     /// In-flight runs per person for live step progress streaming (`GET /api/runs/status` & `/api/runs/stream`).
@@ -139,6 +144,20 @@ pub fn parse_mgmt_allow_ips(raw: &str) -> Vec<IpAllowEntry> {
     for item in raw.split(',') {
         let trimmed = item.trim();
         if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "*" {
+            // Explicit opt-in: the console is reachable from any address, protected by
+            // HTTPS and an Admin sign-in only.
+            for (ip, bits) in [
+                (std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0u8),
+                (std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), 0u8),
+            ] {
+                out.push(IpAllowEntry {
+                    network: ip,
+                    prefix_len: bits,
+                });
+            }
             continue;
         }
         if let Some((ip_str, mask_str)) = trimmed.split_once('/') {
@@ -531,6 +550,7 @@ pub(super) fn serve_inner(
         }
     }
     let trust_proxy = env_truthy_server("ERGON_TRUST_PROXY");
+    let public_url_set = public_url.is_some();
     cfg.ensure_dirs()?;
     logging::init_if_unset(&cfg.data_dir);
     // The agent may never fetch this server's own API (egress guard).
@@ -566,6 +586,26 @@ pub(super) fn serve_inner(
     if let Err(e) = auth_store.bootstrap_admin_from_env(&people, &cfg) {
         crate::logging::error("ergon::server", &format!("ergon: ERGON_ADMIN_USER bootstrap error: {e}"));
     }
+    if auth_store.has_users() {
+        auth::AuthStore::clear_setup_code(&cfg.data_dir);
+    } else if non_loopback_bind || trust_proxy || public_url_set {
+        // Fresh install that other machines can reach: the first-run Admin setup is
+        // gated by a one-time code (see AuthStore::setup_code).
+        if let Some(code) = auth::AuthStore::setup_code(&cfg.data_dir) {
+            let shown = if std::env::var("ERGON_SETUP_CODE").is_ok() {
+                "the ERGON_SETUP_CODE you configured".to_string()
+            } else {
+                format!(
+                    "{code}   (also saved in {}/setup-code.txt)",
+                    cfg.data_dir.display()
+                )
+            };
+            crate::logging::warn(
+                "ergon::server",
+                &format!("ergon: FIRST-RUN SETUP CODE: {shown}. Enter it on the sign-in page to create the Admin account; it stops working once the Admin exists."),
+            );
+        }
+    }
     let library = library::Library::load(&cfg.data_dir);
     let auto_detected = cfg.api_key.is_none() && cfg.model_configured();
     let boot_model_configured =
@@ -595,6 +635,7 @@ pub(super) fn serve_inner(
         public_url,
         trust_proxy,
         non_loopback_bind,
+        network_exposed: non_loopback_bind || trust_proxy || public_url_set,
         people,
         runtimes: Arc::new(RwLock::new(HashMap::new())),
         live_runs: Arc::new(Mutex::new(HashMap::new())),
@@ -919,6 +960,9 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             Some(r) => r,
             None => break,
         };
+        // HSTS is also owed when TLS ends at the reverse proxy (Coolify/Traefik): the
+        // browser reached us over HTTPS even though this hop is plain HTTP.
+        TLS_CONN.set(state.tls.is_some() || effective_https(state, &req));
         let client = state.tripwire.client_ip(peer, req.forwarded_for.as_deref());
         if client != peer && client.map(|ip| state.tripwire.is_banned(ip)).unwrap_or(false) {
             reader.get_ref().shutdown_both();
@@ -956,7 +1000,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         let root_cfg = &state.cfg;
         let auth_enforced = state
             .auth
-            .is_enforced(state.tls.is_some(), state.non_loopback_bind);
+            .is_enforced(state.tls.is_some(), state.network_exposed);
         let raw_auth_token = auth::extract_bearer_token(req.authorization.as_deref())
             .or(req.session.as_deref());
         let presented_api_key = req
@@ -1097,14 +1141,33 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
                 KEEP_ALIVE_CONN.set(false);
                 return respond_err(reader.get_mut(), 404, "not found");
             }
-            let boundary_ip = if state.trust_proxy
-                && peer.is_some_and(|ip| normalize_boundary_ip(ip).is_loopback())
-            {
-                client.or(peer)
+            // Behind a trusted reverse proxy that is not on this machine (Coolify's Traefik is
+            // another container, so the TCP peer is a private Docker address) the real visitor is
+            // the forwarded client. A forwarded "127.0.0.1" is never accepted as local: only an
+            // address listed in ERGON_MGMT_ALLOW_IPS opens the console that way.
+            let via_remote_proxy = state.trust_proxy
+                && peer.is_some_and(|ip| !normalize_boundary_ip(ip).is_loopback())
+                && client.is_some()
+                && client != peer;
+            let boundary_ok = if via_remote_proxy {
+                client.is_some_and(|c| {
+                    !normalize_boundary_ip(c).is_loopback()
+                        && state
+                            .mgmt_allow_ips
+                            .iter()
+                            .any(|e| e.matches(normalize_boundary_ip(c)))
+                })
             } else {
-                peer
+                let boundary_ip = if state.trust_proxy
+                    && peer.is_some_and(|ip| normalize_boundary_ip(ip).is_loopback())
+                {
+                    client.or(peer)
+                } else {
+                    peer
+                };
+                is_management_peer_allowed(boundary_ip, &state.mgmt_allow_ips)
             };
-            if !is_management_peer_allowed(boundary_ip, &state.mgmt_allow_ips) {
+            if !boundary_ok {
                 KEEP_ALIVE_CONN.set(false);
                 return respond_err(
                     reader.get_mut(),

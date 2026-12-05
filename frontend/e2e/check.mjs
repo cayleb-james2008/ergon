@@ -3,7 +3,10 @@ import { build, start, stop, results, BASE, E2E, OUT } from "./fixture.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 
-const EXPECT = { gate: 127, graph: 6, replay: 20 };
+const GATE_CHECKS = 48;
+// replay.mjs and probe-graph.mjs targeted screens that no longer exist (Today paper, Work graph) and were removed.
+// gate.mjs declares every check once (see its header), so the count below is exact.
+const EXPECT = { gate: GATE_CHECKS };
 const args = new Set(process.argv.slice(2));
 await stop();
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop().finally(() => process.exit(130)));
@@ -11,7 +14,7 @@ fs.rmSync(OUT, { recursive: true, force: true });
 let crashed = null;
 try {
   if (!args.has("--skip-build")) build();
-  for (const step of ["gate", "probe-graph", "replay", ...(args.has("--shots") ? ["shots"] : [])]) {
+  for (const step of ["gate", ...(args.has("--shots") ? ["shots"] : [])]) {
     console.log(`\n== ${step} on ${await start({ fresh: true })}`);
     await import(`./${step}.mjs`);
   }

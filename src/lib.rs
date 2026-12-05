@@ -2304,10 +2304,71 @@ pub struct AgentOutcome {
 pub struct WriteLedger {
     pub written: Vec<String>,
     pub consumed: Vec<String>,
+    /// Files this run opened as inputs (read_file, query_table, skills that
+    /// take an input file ...). A summary naming one of these is citing its
+    /// source, not claiming it as a deliverable, so it earns no "did not
+    /// write" note.
+    pub read: Vec<String>,
     /// Tool steps that succeeded (a failed step is not work, EB2b).
     pub ok_steps: usize,
     /// Non-builtin library skills, tools, or subagents invoked during this run.
     pub used_artifacts: Vec<String>,
+}
+
+/// Record the input files a successful tool step was pointed at.
+/// A named file the run itself opened as an input is an honest source
+/// citation ("based on recall.csv"), not a claimed deliverable: remove it from
+/// the "named but not written by this run" list.
+pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<String> {
+    let base = |p: &str| {
+        p.rsplit('/')
+            .next()
+            .unwrap_or(p)
+            .trim()
+            .to_ascii_lowercase()
+    };
+    unwritten
+        .into_iter()
+        .filter(|u| {
+            let ub = base(u);
+            !read.iter().any(|r| r == u || base(r) == ub)
+        })
+        .collect()
+}
+
+fn credit_reads(ledger: &mut WriteLedger, args: &Value) {
+    const KEYS: &[&str] = &[
+        "path",
+        "file",
+        "filename",
+        "input_file",
+        "source",
+        "source_file",
+        "input",
+        "csv",
+        "table",
+        "from",
+    ];
+    let mut push = |v: &str| {
+        let v = v.trim();
+        if !v.is_empty() && v.len() < 512 && !ledger.read.iter().any(|r| r == v) {
+            ledger.read.push(v.to_string());
+        }
+    };
+    for k in KEYS {
+        if let Some(sv) = args[*k].as_str() {
+            push(sv);
+        }
+    }
+    for k in ["paths", "files", "inputs"] {
+        if let Some(arr) = args[k].as_array() {
+            for it in arr {
+                if let Some(sv) = it.as_str() {
+                    push(sv);
+                }
+            }
+        }
+    }
 }
 
 fn credit_writes(
@@ -2318,6 +2379,7 @@ fn credit_writes(
     result_text: &str,
     dynamic_skills: &std::collections::HashSet<String>,
 ) {
+    credit_reads(ledger, args);
     match tool {
         "write_file" | "patch_file" => {
             if let Some(p) = args["path"].as_str() {
@@ -4941,6 +5003,7 @@ fn run_agent_inner(
             ),
         );
     }
+    let unwritten_named = drop_files_this_run_read(unwritten_named, &ledger.read);
     if !unwritten_named.is_empty() {
         let wrote = if ledger.written.is_empty() {
             "no files".to_string()

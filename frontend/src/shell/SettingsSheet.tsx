@@ -34,6 +34,7 @@ import { SlidingNumber } from "@/components/ui/sliding-number";
 import { FocusSheet, openThing } from "@/chrome/FocusSheet";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill, Tag } from "@/parts";
+import { PeoplePanel } from "@/shell/PeoplePanel";
 import {
   convertDelegationItem,
   createDecisionPrecedent,
@@ -412,6 +413,8 @@ export function SettingsSheet({
               )}
             </div>
           </div>
+
+          {auth?.user?.role === "admin" && <PeoplePanel />}
 
           {serverMode !== "manager" && (
             <>

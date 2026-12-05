@@ -123,7 +123,7 @@ export function FirstAnswers({
             <ol className="flex min-w-0 flex-col gap-2">
               {openNeeds.map((n, i) => (
                 <li key={n.id} className="flex min-w-0 items-start gap-2">
-                  <span className="mt-0.5 font-mono text-xs tabular-nums text-icon">{i + 1}</span>
+                  <span className="mt-0.5 font-mono text-xs tabular-nums text-ink-2">{i + 1}</span>
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <span className="text-sm font-medium text-ink">{n.title}</span>

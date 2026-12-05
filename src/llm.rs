@@ -604,7 +604,122 @@ pub fn call_model_with_usage(
     call_model_with_usage_streaming(cfg, session, messages, None)
 }
 
+/// Words in a provider's error text that mean "the plan or credit is used up".
+const QUOTA_WORDS: &[&str] = &[
+    "quota",
+    "insufficient",
+    "credit",
+    "billing",
+    "balance",
+    "usage limit",
+    "limit reached",
+    "limit exceeded",
+    "exceeded your",
+    "out of tokens",
+    "payment required",
+    "plan limit",
+    "subscription",
+    "spend limit",
+];
+
+fn looks_like_quota_text(raw: &str) -> bool {
+    let l = raw.to_ascii_lowercase();
+    QUOTA_WORDS.iter().any(|w| l.contains(w))
+}
+
+/// `Some(plain English)` when `raw` is a model-service failure an employee
+/// should read as an instruction, not a stack of JSON. The provider's own
+/// short message is kept after the explanation so an administrator can still
+/// see what the service said. Errors that are not model-service failures
+/// (no key configured, the JSON-protocol retry marker, cancellation) map to
+/// `None` and pass through unchanged.
+pub fn friendly_model_error(raw: &str) -> Option<String> {
+    const MODEL_FAILURES: &[&str] = &[
+        "model endpoint returned HTTP",
+        "model response had no message content",
+        "model SSE stream",
+        "Anthropic response had no text",
+        "model call failed",
+        "reading model",
+        "model response was not JSON",
+    ];
+    if !MODEL_FAILURES.iter().any(|p| raw.starts_with(p)) {
+        return None;
+    }
+    let http_code: Option<u16> = raw
+        .strip_prefix("model endpoint returned HTTP ")
+        .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|d| d.parse().ok());
+    let provider_msg = raw
+        .find('{')
+        .and_then(|i| serde_json::from_str::<Value>(&raw[i..]).ok())
+        .and_then(|v| {
+            v["error"]["message"]
+                .as_str()
+                .or_else(|| v["error"].as_str())
+                .or_else(|| v["message"].as_str())
+                .map(|s| s.trim().to_string())
+        })
+        .filter(|s| !s.is_empty());
+    let quota = looks_like_quota_text(raw) || http_code == Some(402);
+    let lower = raw.to_ascii_lowercase();
+    let msg = if quota {
+        "The AI model's plan has run out of quota or credit, so it could not answer. \
+         Nothing was lost. Ask your administrator to top up the plan or change the model key in Settings, then send your request again."
+    } else if matches!(http_code, Some(401) | Some(403)) {
+        "The AI model refused the access key it was given. \
+         Ask your administrator to check the model key in Settings, then send your request again."
+    } else if http_code == Some(404) {
+        "The AI model name or address in Settings was not recognised by the model service. \
+         Ask your administrator to check the model settings."
+    } else if http_code == Some(429) {
+        "The AI model service is busy right now (too many requests). \
+         Wait a minute and send your request again."
+    } else if matches!(http_code, Some(c) if c >= 500) {
+        "The AI model service is having trouble right now. \
+         Wait a few minutes and send your request again."
+    } else if raw.starts_with("model call failed")
+        || lower.contains("timed out")
+        || lower.contains("connection")
+        || raw.starts_with("reading model")
+    {
+        "Ergon could not reach the AI model (network problem or the service took too long). \
+         Check the connection and send your request again; if it keeps happening, tell your administrator."
+    } else {
+        "The AI model sent back an empty answer. This usually means its plan is out of quota or the service is overloaded. \
+         Send your request again; if it repeats, ask your administrator to check the model plan in Settings."
+    };
+    let mut out = msg.to_string();
+    match (http_code, provider_msg) {
+        (Some(c), Some(m)) => out.push_str(&format!(
+            " (model service said HTTP {c}: {})",
+            truncate(&m, 160)
+        )),
+        (Some(c), None) => out.push_str(&format!(" (model service said HTTP {c})")),
+        (None, Some(m)) => out.push_str(&format!(" (model service said: {})", truncate(&m, 160))),
+        (None, None) => {}
+    }
+    Some(out)
+}
+
 pub fn call_model_with_usage_streaming(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    call_model_with_usage_streaming_raw(cfg, session, messages, stream_target).map_err(|e| {
+        match friendly_model_error(&e) {
+            Some(friendly) => {
+                crate::logging::warn("ergon::model", &format!("ergon: model call failed: {e}"));
+                friendly
+            }
+            None => e,
+        }
+    })
+}
+
+fn call_model_with_usage_streaming_raw(
     cfg: &Config,
     session: &str,
     messages: &[Value],
@@ -678,6 +793,28 @@ pub fn call_model_with_usage_streaming(
         let can_retry = attempt < MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
         match req.send_json(payload.clone()) {
             Ok(r) => break r,
+            // A 429 that says the plan is out of quota will not clear in a few
+            // seconds: report it now instead of waiting through the retries.
+            Err(ureq::Error::Status(429, r)) if can_retry => {
+                let retry_after = r.header("retry-after").map(str::to_string);
+                let body = r.into_string().unwrap_or_default();
+                if looks_like_quota_text(&body) {
+                    return Err(format!(
+                        "model endpoint returned HTTP 429: {}",
+                        truncate(&body, 400)
+                    ));
+                }
+                let wait = retry_delay(attempt, retry_after.as_deref());
+                crate::logging::warn(
+                    "ergon::model",
+                    &format!(
+                        "ergon: model endpoint returned HTTP 429; retrying in {} ms (attempt {}/{MODEL_ATTEMPTS})",
+                        wait.as_millis(),
+                        attempt + 1
+                    ),
+                );
+                std::thread::sleep(wait);
+            }
             Err(ureq::Error::Status(code, r)) if can_retry && retryable_status(code) => {
                 let wait = retry_delay(attempt, r.header("retry-after"));
                 crate::logging::warn(

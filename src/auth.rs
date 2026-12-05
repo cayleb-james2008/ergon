@@ -1199,6 +1199,49 @@ impl AuthStore {
             .map_err(|e| format!("save oidc_config.json: {e}"))
     }
 
+    /// First-run setup code. On a hub reachable from the network (container, VPS,
+    /// reverse proxy) the first visitor to a fresh install could otherwise claim the
+    /// Admin account. While no account exists the server therefore asks for a one-time
+    /// code that only the person with access to the server log / data volume can read.
+    /// `ERGON_SETUP_CODE` pins it; otherwise one is generated into
+    /// `<data>/setup-code.txt` (0600) and removed once the Admin exists.
+    pub fn setup_code(data_dir: &Path) -> Option<String> {
+        if let Ok(v) = std::env::var("ERGON_SETUP_CODE") {
+            let v = v.trim();
+            if v.len() >= 8 {
+                return Some(v.to_string());
+            }
+        }
+        let path = data_dir.join("setup-code.txt");
+        if let Ok(existing) = std::fs::read_to_string(&path) {
+            let t = existing.trim();
+            if t.len() >= 8 {
+                return Some(t.to_string());
+            }
+        }
+        let bytes = secure_random_bytes(10).ok()?;
+        let code: String = bytes
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join("");
+        let code = format!(
+            "{}-{}-{}-{}-{}",
+            &code[0..4],
+            &code[4..8],
+            &code[8..12],
+            &code[12..16],
+            &code[16..20]
+        );
+        let _ = std::fs::create_dir_all(data_dir);
+        atomic_write_bytes_with_mode(&path, format!("{code}\n").as_bytes(), Some(0o600)).ok()?;
+        Some(code)
+    }
+
+    pub fn clear_setup_code(data_dir: &Path) {
+        let _ = std::fs::remove_file(data_dir.join("setup-code.txt"));
+    }
+
     /// Bootstrap initial admin account from `ERGON_ADMIN_USER` + `ERGON_ADMIN_PASSWORD`
     /// when no accounts exist yet.
     pub fn bootstrap_admin_from_env(

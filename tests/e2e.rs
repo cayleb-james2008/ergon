@@ -1524,6 +1524,60 @@ fn done_gate_checks_named_files_against_the_write_ledger() {
     );
 }
 
+/// A run that reads an input file and answers from it must not be told it
+/// "did not write" that file: naming the source is an honest citation. (A
+/// correct saved answer used to be followed by a false trailing warning.)
+/// A file the run never opened is still flagged.
+#[test]
+fn done_gate_does_not_flag_input_files_the_run_read() {
+    let root = test_root("gate3-read");
+    let stub = start_stub_model(vec![
+        "{\"tool\": \"read_file\", \"args\": {\"path\": \"recall.csv\"}}".to_string(),
+        "{\"done\": true, \"summary\": \"From recall.csv: 2 patients are overdue. RESULT: [P1, P2]\"}".to_string(),
+        "{\"done\": true, \"summary\": \"Delivered Other.md, all compiled.\"}".to_string(),
+    ]);
+    let cfg = test_config(
+        &root,
+        Some("k"),
+        format!("http://127.0.0.1:{}/v1", stub.port),
+    );
+    std::fs::write(
+        cfg.workspace_dir.join("recall.csv"),
+        "id,due\nP1,2026-01-01\nP2,2026-01-02\n",
+    )
+    .unwrap();
+    std::fs::write(cfg.workspace_dir.join("Other.md"), "old").unwrap();
+    let port = start_app(cfg);
+    let chat = |msg: &str| -> String {
+        let (status, body) = http(
+            port,
+            "POST",
+            "/api/chat",
+            Some(&format!("{{\"message\": \"{msg}\"}}")),
+        );
+        assert_eq!(status, 200);
+        let v: Value = serde_json::from_str(&body).unwrap();
+        v["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["content"].as_str().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let t1 = chat("which patients are overdue in recall.csv");
+    assert!(t1.contains("RESULT: [P1, P2]"), "{t1}");
+    assert!(
+        !t1.contains("did not write") && !t1.contains("treat the summary above with caution"),
+        "an input file the run read is a source citation, not a missing deliverable: {t1}"
+    );
+    let t2 = chat("deliver the other report");
+    assert!(
+        t2.contains("did not write"),
+        "an unread, unwritten file is still flagged: {t2}"
+    );
+}
+
 /// Round-3 F5 residual: people.json corruption in ANY shape (bare
 /// array, empty object, number) is backed up, exactly like threads.
 #[test]

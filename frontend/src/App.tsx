@@ -178,6 +178,7 @@ export function App() {
           }
         >
           <ManageApp
+            signedInName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || undefined}
             section={mgmtSection}
             onSelectSection={setMgmtSection}
             nodes={ergon.nodes}

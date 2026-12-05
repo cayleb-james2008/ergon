@@ -2977,6 +2977,8 @@ export type AuthMePayload = {
   authenticated: boolean;
   auth_required: boolean;
   needs_setup: boolean;
+  /** True on a fresh, network-reachable install: the Admin setup needs the code from the server log. */
+  setup_code_required?: boolean;
   oidc_enabled: boolean;
   tls: boolean;
   user: AuthPrincipal | null;
@@ -3018,6 +3020,7 @@ export async function fetchAuthMe(): Promise<Res<AuthMePayload>> {
 export async function setupInitialAdmin(body: {
   username: string;
   password: string;
+  setup_code?: string;
   display_name?: string;
   email?: string;
 }): Promise<Res<{ ok: boolean; user: AuthUserRecord; token: string; expires_at_ms: number }>> {

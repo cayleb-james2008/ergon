@@ -145,6 +145,7 @@ function mapTicketColumn(status: unknown): string {
 
 export function ManageApp({
   section = "command",
+  signedInName,
   onSelectSection,
   nodes,
   tickets,
@@ -169,6 +170,8 @@ export function ManageApp({
   onApprovePromotion,
   onRejectPromotion,
 }: {
+  /** Display name of the signed-in administrator (first-screen greeting). */
+  signedInName?: string;
   section?: ManagementSection;
   onSelectSection?: (s: ManagementSection) => void;
   nodes: ManagementNode[];
@@ -410,7 +413,7 @@ export function ManageApp({
     return b;
   }, [managementSecurity]);
 
-  const firstOwner = teamAgents[0]?.human_owner_name || "You";
+  const firstOwner = teamAgents[0]?.human_owner_name || signedInName || "You";
   const firstDonts = teamAgents[0]?.donts_policy?.join(", ") || "send messages, spend money, or change prices without approval";
 
   const fleetHealthPct = useMemo(() => {
