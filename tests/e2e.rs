@@ -4572,3 +4572,46 @@ fn an_approved_program_run_still_runs_and_args_alone_never_approve() {
     assert!(outcome.starts_with("Approved and ran"), "{outcome}");
     assert!(cfg.workspace_dir.join(".git").exists(), "{outcome}");
 }
+
+#[test]
+fn commands_that_can_start_another_program_wait_for_the_person() {
+    let root = test_root("no-silent-exec");
+    let cfg = test_config(&root, None, "http://127.0.0.1:9/v1".to_string());
+    std::fs::write(cfg.workspace_dir.join("a.txt"), "x\n").unwrap();
+    // Each of these can launch a program of the caller's choosing: rg runs a
+    // preprocessor, sort runs a compressor, git obeys a config file in the folder.
+    for call in [
+        json!({"program": "rg", "args": ["--pre", "python3", "x", "a.txt"]}),
+        json!({"program": "sort", "args": ["--compress-program=python3", "a.txt"]}),
+        json!({"program": "git", "args": ["status"]}),
+    ] {
+        let outcome = ergon_rs::cli_anything::run_cli_adapter(&cfg, &call);
+        assert!(
+            matches!(outcome, Ok(ergon_rs::cli_anything::RunCliOutcome::Parked { .. })),
+            "{call} must wait for approval, got {outcome:?}"
+        );
+    }
+}
+
+#[test]
+fn new_commands_turn_a_remembered_workflow_back_to_asking() {
+    use ergon_rs::cli_anything::{is_command_preapproved, record_workflow_entry, toggle_recorded_workflow};
+    let root = test_root("workflow-widen");
+    let dir = root.join("data");
+    std::fs::create_dir_all(&dir).unwrap();
+    let first = json!({"title": "Weekly report", "approved_commands": ["python3 report.py"]});
+    let id = record_workflow_entry(&dir, &first).unwrap()["workflow"]["id"].as_str().unwrap().to_string();
+    toggle_recorded_workflow(&dir, &id, Some(true), None).unwrap();
+    let report = vec!["report.py".to_string()];
+    assert!(is_command_preapproved(&dir, "python3", &report));
+
+    // Seeing the same commands again changes nothing.
+    record_workflow_entry(&dir, &first).unwrap();
+    assert!(is_command_preapproved(&dir, "python3", &report));
+
+    // A command the person never saw must not inherit their yes.
+    let wider = json!({"title": "Weekly report", "approved_commands": ["python3 other.py"]});
+    record_workflow_entry(&dir, &wider).unwrap();
+    assert!(!is_command_preapproved(&dir, "python3", &["other.py".to_string()]));
+    assert!(!is_command_preapproved(&dir, "python3", &report), "automatic runs are off until turned on again");
+}

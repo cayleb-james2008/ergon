@@ -1067,7 +1067,7 @@ pub const DEFAULT_METHOD_PACK: &[MethodArea] = &[
             MethodEntry {
                 id: "cli_software_adapter",
                 label: "CLI software adapter",
-                summary: "Probe local tools with discover_software, run_cli_adapter, and record_workflow",
+                summary: "Probe local tools where you have them and keep the habit with record_workflow",
             },
         ],
     },

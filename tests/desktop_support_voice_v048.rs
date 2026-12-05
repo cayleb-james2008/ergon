@@ -217,6 +217,51 @@ fn setup_admin_and_employees(addr: SocketAddr) -> (String, String, String) {
 }
 
 #[test]
+fn a_server_several_people_sign_in_to_gives_the_assistant_no_programs() {
+    let env = TestEnv::new("shared-no-programs");
+    let p_cfg = env.cfg.person_config(&Person {
+        id: "alice".to_string(),
+        name: "Alice".to_string(),
+        role: "member".to_string(),
+    });
+    p_cfg.ensure_dirs().unwrap();
+    let ctx = ToolCtx {
+        library: Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir))),
+        root_data_dir: env.cfg.data_dir.clone(),
+        person_id: "alice".to_string(),
+    };
+    // One person's own computer: programs exist, and one waits for approval.
+    assert!(system_prompt(&p_cfg, &[]).contains("run_cli_adapter"));
+    let early = cli_anything::run_cli_adapter(&p_cfg, &json!({"program": "git", "args": ["init"]})).unwrap();
+    assert!(matches!(early, cli_anything::RunCliOutcome::Parked { .. }));
+
+    let addr = spawn_server(env.cfg.clone());
+    setup_admin_and_employees(addr);
+
+    for (tool, args) in [
+        ("run_cli_adapter", json!({"program": "ls", "args": ["."]})),
+        ("discover_software", json!({"binary": "git"})),
+    ] {
+        let err = execute_tool_full(&p_cfg, &ctx, tool, &args).unwrap_err();
+        assert!(err.contains("shared server"), "{tool}: {err}");
+    }
+    // Neither does an approval given for a card parked before the others joined.
+    let decisions = records::load_decisions(&p_cfg.data_dir);
+    let decision = decisions.iter().find(|d| d["kind"] == "cli_adapter").unwrap();
+    let outcome = cli_anything::settle_cli_adapter_decision(&p_cfg, decision, true);
+    assert!(outcome.contains("shared server"), "{outcome}");
+    assert!(!p_cfg.workspace_dir.join(".git").exists());
+    // And the assistant is not told it has them.
+    let prompt = system_prompt(&p_cfg, &[]);
+    for name in ["run_cli_adapter", "discover_software"] {
+        if let Some(at) = prompt.find(name) {
+            let from = prompt[..at].char_indices().rev().nth(160).map_or(0, |(i, _)| i);
+            panic!("prompt still offers {name}: ...{}...", &prompt[from..at + name.len()]);
+        }
+    }
+}
+
+#[test]
 fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
     let env = TestEnv::new("pillar1");
     let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
@@ -344,9 +389,22 @@ fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
     assert!(prompt.contains("Friday Invoice Rollup"));
     assert!(prompt.contains("NEVER offer takeover again"));
 
-    // 2. discover_software & run_cli_adapter safety
+    // 2. discover_software & run_cli_adapter safety. Programs exist only on one person's own
+    // computer, so these run on a desk without the accounts made above.
+    let desk = TestEnv::new("pillar1-desk");
+    let desk_cfg = desk.cfg.person_config(&Person {
+        id: "alice".to_string(),
+        name: "Alice".to_string(),
+        role: "member".to_string(),
+    });
+    desk_cfg.ensure_dirs().unwrap();
+    let desk_ctx = ToolCtx {
+        library: Arc::new(Mutex::new(library::Library::load(&desk.cfg.data_dir))),
+        root_data_dir: desk.cfg.data_dir.clone(),
+        person_id: "alice".to_string(),
+    };
     let disc_ok: Value = serde_json::from_str(
-        &execute_tool_full(&p_cfg, &ctx, "discover_software", &json!({ "binary": "git" }))
+        &execute_tool_full(&desk_cfg, &desk_ctx, "discover_software", &json!({ "binary": "git" }))
             .unwrap(),
     )
     .unwrap();
@@ -354,50 +412,50 @@ fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
     assert_eq!(disc_ok["tool"]["binary"], json!("git"));
 
     assert!(
-        execute_tool_full(&p_cfg, &ctx, "discover_software", &json!({ "binary": "bash" })).is_err(),
+        execute_tool_full(&desk_cfg, &desk_ctx, "discover_software", &json!({ "binary": "bash" })).is_err(),
         "shell binaries must be blocked in discover_software"
     );
     assert!(
-        execute_tool_full(&p_cfg, &ctx, "discover_software", &json!({ "binary": "git;id" })).is_err(),
+        execute_tool_full(&desk_cfg, &desk_ctx, "discover_software", &json!({ "binary": "git;id" })).is_err(),
         "shell injection in binary name must be blocked"
     );
 
     // run_cli_adapter blocks shell strings, shells, path traversal, and host paths outside workspace
     assert!(execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "sh", "args": ["-c", "id"] })
     )
     .is_err());
     assert!(execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "ls", "args": "-la" })
     )
     .is_err());
     assert!(execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "ls", "args": ["../../etc/passwd"] })
     )
     .is_err());
     assert!(execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "cat", "args": ["/etc/passwd"] })
     )
     .is_err());
 
     // Safe workspace-confined read-only invocation succeeds
-    std::fs::write(p_cfg.workspace_dir.join("hello.txt"), "hi\n").unwrap();
+    std::fs::write(desk_cfg.workspace_dir.join("hello.txt"), "hi\n").unwrap();
     let ls_res: Value = serde_json::from_str(
         &execute_tool_full(
-            &p_cfg,
-            &ctx,
+            &desk_cfg,
+            &desk_ctx,
             "run_cli_adapter",
             &json!({ "program": "ls", "args": ["."], "timeout_secs": 10 }),
         )
@@ -409,8 +467,8 @@ fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
 
     // Mutating/unknown command parks on workspace decision card when not pre-approved
     let parked = execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "git", "args": ["init"] }),
     )
@@ -419,7 +477,7 @@ fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
         parked.starts_with("parked for your person's approval"),
         "expected parked decision, got: {parked}"
     );
-    let decisions = records::load_decisions(&p_cfg.data_dir);
+    let decisions = records::load_decisions(&desk_cfg.data_dir);
     assert!(decisions.iter().any(|d| d["kind"] == "cli_adapter" && d["status"] == "pending"));
 
     // Pre-approved command in recorded_workflows runs directly without parking

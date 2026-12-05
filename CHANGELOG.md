@@ -6,6 +6,13 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Security
+- The model could mark its own program run as approved, and could set other server-only values such as the team-agent folder. Both are closed.
+- Team-agent helpers could call any tool; they are now limited to the file and board tools listed in their instructions.
+- On a server that several people sign in to, or a company hub, the assistant can no longer run or probe programs.
+- `git`, `rg` and `sort` now wait for approval, because each can be made to start another program. A remembered workflow that gains a new command asks again.
+- Programs the assistant runs no longer receive Ergon's own environment settings.
+
 ### Added
 - Settings: **People & sign-in accounts** (administrators add people in bulk and get a one-time sign-in sheet, reset passwords, turn accounts off), **Your AI model key**, **Change my password** and **Backups** (daily backups, back up now, download).
 - First-run Administrator setup is gated by a one-time setup code on any network-reachable install; `ERGON_ADMIN_USER`/`ERGON_ADMIN_PASSWORD` skip the open window entirely.

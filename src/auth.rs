@@ -1072,6 +1072,14 @@ pub fn resolve_person_role(root_data_dir: &Path, person_id: &str) -> Role {
     role_from_users(&users, env_truthy("ERGON_AUTH_REQUIRED"), person_id)
 }
 
+/// A server several people sign in to, or the company hub itself. A program
+/// launched there runs beside everyone's data, so the assistant gets none.
+pub fn is_shared_server(root_data_dir: &Path) -> bool {
+    let hub = cfg!(feature = "management")
+        && std::env::var("ERGON_MODE").ok().as_deref() == Some("manager");
+    hub || AuthStore::load_users_file(&AuthStore::users_path(root_data_dir)).len() > 1
+}
+
 fn env_truthy(name: &str) -> bool {
     std::env::var(name)
         .ok()

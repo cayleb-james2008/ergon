@@ -2188,6 +2188,7 @@ pub fn execute_tool_full(
             .to_string())
         }
         "discover_software" => {
+            crate::cli_anything::refuse_on_shared_server(&ctx.root_data_dir)?;
             let v = crate::cli_anything::discover_software(args)?;
             Ok(v.to_string())
         }

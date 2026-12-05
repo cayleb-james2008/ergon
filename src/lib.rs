@@ -2074,6 +2074,14 @@ fn system_prompt_for_session(
         suite_block.push('\n');
     }
     const MAX_SYSTEM_PROMPT_BYTES: usize = 24_576;
+    let (program_tools, software_charter) = if auth::is_shared_server(&root_dir) {
+        ("", "")
+    } else {
+        (
+            "- discover_software {\"binary\": \"git\"} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n- run_cli_adapter {\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15} — run a workspace-confined local CLI command using strict array arguments (mutating/unknown commands respect workspace approval gates unless pre-approved in recorded_workflows).\n",
+            "- Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n",
+        )
+    };
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         format!(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
@@ -2120,8 +2128,7 @@ fn system_prompt_for_session(
          - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
          - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
          - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
-         - discover_software {{\"binary\": \"git\"}} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n\
-         - run_cli_adapter {{\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15}} — run a workspace-confined local CLI command using strict array arguments (mutating/unknown commands respect workspace approval gates unless pre-approved in recorded_workflows).\n\
+         {program_tools}\
          - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
          - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
          - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
@@ -2147,7 +2154,7 @@ fn system_prompt_for_session(
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
-         - Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n\
+         {software_charter}\
          - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
          - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson and memory_retain.\n\
@@ -2163,7 +2170,9 @@ fn system_prompt_for_session(
             hindsight_block = hindsight_block,
             method_pack_block = method_pack_block,
             session_block = session_block,
-            identity_block = identity_block
+            identity_block = identity_block,
+            program_tools = program_tools,
+            software_charter = software_charter
         )
     };
     let mut mem_s = memory;
@@ -2173,7 +2182,7 @@ fn system_prompt_for_session(
     let mut ov_s = overlay_block;
     let mut prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !rec_s.is_empty() {
-        rec_s = "\n\n         [Recorded workflows folded — call discover_software/harness_steward when needed]".to_string();
+        rec_s = "\n\n         [Recorded workflows folded — call harness_steward when needed]".to_string();
         prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     }
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !micro_s.is_empty() {

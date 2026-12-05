@@ -258,6 +258,8 @@ pub fn record_workflow_entry(person_data_dir: &Path, args: &Value) -> Result<Val
         for cmd in approved_commands {
             if !w.approved_commands.iter().any(|existing| existing == &cmd) {
                 w.approved_commands.push(cmd);
+                // The person's yes was for the commands they could see then.
+                w.auto_takeover = false;
             }
         }
         if !trigger_pattern.is_empty() {
@@ -489,6 +491,12 @@ fn run_command_bounded(
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
+    // Ergon's own settings include the model key and admin password.
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().to_ascii_uppercase().starts_with("ERGON_") {
+            cmd.env_remove(key);
+        }
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("failed to launch '{program}': {e}"))?;
@@ -627,6 +635,16 @@ fn probe_single_software(bin: &str) -> Result<Value, String> {
     }))
 }
 
+pub(crate) fn refuse_on_shared_server(root_data_dir: &Path) -> Result<(), String> {
+    if crate::auth::is_shared_server(root_data_dir) {
+        return Err(
+            "blocked: this is a shared server, so the assistant cannot run programs on it"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 pub fn discover_software(args: &Value) -> Result<Value, String> {
     let requested = args["binary"]
         .as_str()
@@ -675,6 +693,9 @@ pub fn discover_software(args: &Value) -> Result<Value, String> {
     }))
 }
 
+/// Commands that run without asking. `git`, `rg` and `sort` are left out on
+/// purpose: each can be made to launch another program (a config file in the
+/// folder, `--pre`, `--compress-program`).
 fn is_read_only_cli_invocation(program: &str, args: &[String]) -> bool {
     let low = program.to_ascii_lowercase();
     if args
@@ -686,27 +707,10 @@ fn is_read_only_cli_invocation(program: &str, args: &[String]) -> bool {
     }
     if matches!(
         low.as_str(),
-        "ls" | "cat" | "head" | "tail" | "wc" | "grep" | "rg" | "diff" | "sort" | "uniq" | "which" | "where" | "pwd" | "echo"
+        "ls" | "cat" | "head" | "tail" | "wc" | "grep" | "diff" | "uniq" | "which" | "where" | "pwd" | "echo"
     ) {
         // Disallow in-place or write flags just in case
         return !args.iter().any(|a| a == "-o" || a.starts_with("--output"));
-    }
-    if low == "git" {
-        if let Some(sub) = args.iter().find(|a| !a.starts_with('-')) {
-            let safe_sub = matches!(
-                sub.as_str(),
-                "status" | "log" | "diff" | "show" | "branch" | "tag" | "rev-parse" | "ls-files"
-            );
-            let bad_flag = args.iter().any(|a| {
-                a == "-c"
-                    || a.starts_with("-c")
-                    || a.starts_with("--exec")
-                    || a.starts_with("--upload-pack")
-                    || a == "-o"
-                    || a.starts_with("--output")
-            });
-            return safe_sub && !bad_flag;
-        }
     }
     false
 }
@@ -724,6 +728,7 @@ pub fn run_cli_adapter(cfg: &Config, args: &Value) -> Result<RunCliOutcome, Stri
 /// `already_approved` is true only when the person settled the decision card.
 /// It is not read from `args`, which a model writes.
 fn run_cli(cfg: &Config, args: &Value, already_approved: bool) -> Result<RunCliOutcome, String> {
+    refuse_on_shared_server(&records::infer_root_data_dir(&cfg.data_dir))?;
     let raw_program = args["program"]
         .as_str()
         .or_else(|| args["binary"].as_str())
