@@ -120,7 +120,7 @@ Source: `packaging/windows/INSTALL-AND-PAIRING.md` and `windows-installer/src/in
 
 The employee installer's default is **off**: the service binds `127.0.0.1` and no inbound firewall rule is created. With phone access **on** (`--phone`, or select the box), it binds `0.0.0.0:<port>` and creates a Private/Domain inbound rule, making the PC's Ergon page reachable from other PCs on those networks. Other software on the PC may still be visible to a network scanner.
 
-**Recommendation for a corporate roll-out: install with phone access off** (`Ergon-Setup.exe --silent --no-phone --code "ergonpair1…"`). Employees can sign in to the hub in a browser. The local window and hub use separate local state; workstation enrollment alone does not prove that the local window uses the hub account or model configuration. Phone access can be enabled deliberately later.
+**Recommendation for a corporate roll-out: install with phone access off** (`Ergon-Setup.exe --silent --no-phone --code "ergonpair1…"`). A paired desktop opens the hub sign-in and uses the signed-in hub account's workspace and model configuration. An unpaired desktop uses its local workspace. The remote hub must use HTTPS with a certificate trusted by the PC. Phone access can be enabled deliberately later.
 
 Even with it on, a fresh PC install's first-run page asks for the setup code unless the visitor is on that PC itself, so a neighbour on the LAN cannot claim the local administrator account (Verified: `tests/production_defaults.rs`).
 
@@ -129,7 +129,7 @@ Even with it on, a fresh PC install's first-run page asks for the setup code unl
 - **Unsigned installer and program.** Verified: the public repository has no Authenticode signing secrets configured (`gh secret list` is empty), so `Ergon-Setup.exe` and `ergon.exe` are **not code-signed**. Windows SmartScreen will warn, and AppLocker or WDAC policies that require a signed publisher will block the install. Fix: sign the artifacts (`docs/SIGNING.md`; a code-signing certificate or Azure Trusted Signing), or have IT allow the files by SHA-256 hash (from the release's `SHA256SUMS`) or by path.
 - **Remote-control capability.** Ergon's node agent can show and, with the administrator's approval and an audit trail, control an employee's desktop for support (hash-chained session log). Security tools classify that as remote-access software. It must be approved in the EDR policy as intended software.
 - **A listening service** (only when phone access is on) and a **service that starts at boot**.
-- **Outbound HTTPS** from the PC to a TLS-configured hub, and from the hub to its configured model service. The local employee application has separate model configuration; installing the workstation agent does not supply the hub's model key to it.
+- **Outbound HTTPS** from a paired PC to the hub, and from the hub to its configured model service. The hub retains its model key; an unpaired local workspace has separate model configuration.
 - The first run on a Public-profile network may show a Windows "allow public and private networks?" prompt for `ergon.exe`; **Cancel** keeps pairing and the local app working (observed on a Windows 11 VM by the installer author).
 
 ---

@@ -177,6 +177,64 @@ fn base_origin_for(host: &str, port: u16) -> String {
     format!("http://{h}:{port}")
 }
 
+/// A paired employee signs in to the hub, not to a separate local workspace.
+/// Never send login credentials over cleartext to a remote machine.
+fn workspace_url(raw: &str) -> Result<url::Url, &'static str> {
+    let url = url::Url::parse(raw).map_err(|_| "The paired hub address is invalid.")?;
+    if !url.username().is_empty() || url.password().is_some() || url.host_str().is_none() {
+        return Err("The paired hub address is invalid.");
+    }
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        return Err("The paired hub must use HTTPS. Ask your administrator for a secure hub address.");
+    }
+    Ok(url)
+}
+
+fn paired_hub(opts: &DesktopOpts) -> Result<Option<url::Url>, &'static str> {
+    use std::io::Read;
+    if opts.mode.as_deref() == Some("manager") {
+        return Ok(None);
+    }
+    let data = opts.data_dir.as_ref().map(PathBuf::from).or_else(|| {
+        std::env::var_os("ProgramData").map(|root| PathBuf::from(root).join("Ergon").join("data"))
+    });
+    let Some(path) = data.map(|p| p.join("node_identity.json")) else { return Ok(None); };
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("The paired workstation identity could not be read. Ask your administrator for help."),
+    };
+    let mut bytes = Vec::new();
+    file.take(65_537).read_to_end(&mut bytes)
+        .map_err(|_| "The paired workstation identity could not be read. Ask your administrator for help.")?;
+    if bytes.len() > 65_536 {
+        return Err("The paired workstation identity is invalid. Ask your administrator for help.");
+    }
+    let identity: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "The paired workstation identity is invalid. Ask your administrator for help.")?;
+    if identity["node_id"].as_str().is_none_or(|s| s.trim().is_empty()) {
+        return Err("The paired workstation identity is invalid. Ask your administrator for help.");
+    }
+    let raw = identity["hub_url"].as_str().ok_or("The paired hub address is missing.")?;
+    let url = workspace_url(raw)?;
+    if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+        return Err("The paired hub address is invalid.");
+    }
+    Ok(Some(url))
+}
+
+fn show_start_error(message: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        unsafe { let _ = MessageBoxW(None, &HSTRING::from(message), w!("Ergon could not open"), MB_OK | MB_ICONERROR); }
+    }
+    #[cfg(not(target_os = "windows"))]
+    eprintln!("Ergon could not open: {message}");
+}
+
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn same_app_origin(raw_url: &str, app_origin: &str) -> bool {
     let (Ok(target), Ok(app)) = (url::Url::parse(raw_url), url::Url::parse(app_origin)) else {
@@ -202,7 +260,7 @@ fn same_app_origin(raw_url: &str, app_origin: &str) -> bool {
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn is_allowed_in_app_url(raw_url: &str, app_origin: &str) -> bool {
     let raw = raw_url.trim();
-    if raw.eq_ignore_ascii_case("about:blank") || raw.starts_with("data:") {
+    if raw.eq_ignore_ascii_case("about:blank") {
         return true;
     }
     if let Some(inner) = raw.strip_prefix("blob:") {
@@ -440,6 +498,24 @@ fn main() {
         std::process::exit(run_node_agent_wrapper(&opts.node_agent_args));
     }
 
+    let remote = if let Some(ref raw) = opts.explicit_url {
+        workspace_url(raw).map(Some)
+    } else {
+        paired_hub(&opts)
+    };
+    match remote {
+        Ok(Some(target)) => {
+            let origin = target.origin().ascii_serialization();
+            run_windows_window(target.as_str(), &origin, opts.mode.as_deref() == Some("manager"), None);
+            return;
+        }
+        Err(message) => {
+            show_start_error(message);
+            std::process::exit(1);
+        }
+        Ok(None) => {}
+    }
+
     let origin = base_origin_for(&opts.host, opts.port);
     let (owned_server, detected_mode) = ensure_backend_running(&opts, &origin);
     let effective_mode = opts
@@ -448,13 +524,13 @@ fn main() {
         .or(detected_mode.as_deref())
         .unwrap_or("employee");
     let is_manager = effective_mode == "manager";
-    let target_url = opts.explicit_url.clone().unwrap_or_else(|| {
+    let target_url = {
         if is_manager {
             format!("{origin}/manage")
         } else {
             format!("{origin}/")
         }
-    });
+    };
 
     run_windows_window(&target_url, &origin, is_manager, owned_server);
 }
@@ -501,6 +577,7 @@ mod tests {
         assert!(is_allowed_in_app_url("blob:https://hub.example/123", "https://hub.example"));
         assert!(!is_allowed_in_app_url("blob:https://evil.test/123", "https://hub.example"));
         assert!(!same_app_origin("data:text/html,example", "https://hub.example"));
+        assert!(!is_allowed_in_app_url("data:text/html,example", "https://hub.example"));
         assert!(!same_app_origin("about:blank", "https://hub.example"));
     }
 }

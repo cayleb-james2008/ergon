@@ -12,7 +12,9 @@ Two installers exist. They install side by side (different service, folder and u
 
 ## Pairing an employee PC: paste one thing
 
-In the hub's management console, "Add employee workstation" produces a **pairing code**, one line that starts with `ergonpair1.`. It carries the hub address, the one-time token and the hub's public key. The employee runs `Ergon-Setup.exe`, pastes the code into the single field, and clicks Install.
+In the hub's management console, "Add employee workstation" asks you to select the employee account and produces a **pairing code**, one line that starts with `ergonpair1.`. It carries the hub address, the one-time token and the hub's public key. The employee runs `Ergon-Setup.exe`, pastes the code into the single field, and clicks Install. The hub must use HTTPS with a certificate trusted by the PC; plain HTTP is accepted only for a hub on the same machine's loopback address.
+
+For a hub using a private certificate authority, IT must trust that CA in Windows for the desktop WebView and set `ERGON_HUB_CA_CERT` to the public CA PEM file when launching setup. Setup copies the public certificate into the Ergon data directory for the background agent, which does not inherit setup's environment. Treat that directory as security-sensitive and manage CA rotation deliberately. Publicly trusted certificates do not need this setting.
 
 The setup also accepts, in the same field: the installer link from the console (even when a mail scanner or Google has wrapped it in a redirect), a bare hub address plus token, or the hub key. A link to a web page (for example a Gmail message) is refused with advice, before anything is installed.
 
@@ -32,7 +34,7 @@ If any step fails, the setup shows the real error (the hub's own refusal text wh
 
 ## Network exposure
 
-**Employee installer: loopback-only by default.** The workstation agent connects out to the hub. The local service binds `127.0.0.1` and creates no Windows Firewall rule. Its workspace and model configuration are local: enrollment alone does not sign the desktop window in to the hub or supply the hub's model key. To use a hub account, sign in to the hub URL in a browser. Opt in to phone and same-network access with the checkbox ("Also let phones and other PCs on this network open Ergon on this PC") or `--phone`; that binds `0.0.0.0` and adds one rule (see below).
+**Employee installer: loopback-only by default.** The workstation agent connects out to the hub. The local service binds `127.0.0.1` and creates no Windows Firewall rule. After pairing, the desktop app opens the hub's sign-in screen; the employee signs in using the account selected when the code was created. An unpaired installation continues to open its local workspace. If the hub address is invalid or uses remote HTTP, the app shows an error rather than silently opening a different workspace. Opt in to phone and same-network access with the checkbox ("Also let phones and other PCs on this network open Ergon on this PC") or `--phone`; that binds `0.0.0.0` and adds one rule (see below).
 
 **Management installer: the hub port is reachable by employee PCs by default**, because employees pair over the network. The management pages themselves are **loopback-only** (`/manage` and its API answer only to the hub PC) regardless of how the hub is bound. Untick "Let employee PCs on this network reach the hub" (or pass `--no-phone`) for a hub used from this PC alone: it then binds `127.0.0.1` and creates no rule.
 

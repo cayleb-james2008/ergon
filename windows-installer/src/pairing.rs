@@ -288,6 +288,18 @@ pub fn require_complete(p: &Pairing, already_enrolled: bool) -> Result<(), Strin
     }
 }
 
+/// Credentials and pairing tokens must not travel to a remote cleartext hub.
+pub fn require_secure_hub(hub: &str) -> Result<(), String> {
+    if hub.is_empty() { return Ok(()); }
+    let url = Url::parse(hub).map_err(|_| "the hub address is invalid".to_string())?;
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if url.scheme() == "https" || (url.scheme() == "http" && loopback) {
+        Ok(())
+    } else {
+        Err("the hub must use HTTPS for employee sign-in and pairing. Ask your administrator for a secure hub address".to_string())
+    }
+}
+
 /// Decides what a reply from `GET {hub}/api/health` means for the installer.
 pub fn judge_health_body(status: u16, content_type: &str, body: &str) -> Result<(), String> {
     if status != 200 {

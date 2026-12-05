@@ -199,16 +199,25 @@ fn register_node_agent_task(
     Ok(())
 }
 
-fn create_shortcuts(desktop_exe: &Path, install_dir: &Path, is_host: bool, port: u16) -> Result<(), String> {
+fn create_shortcuts(desktop_exe: &Path, install_dir: &Path, data_dir: &Path, is_host: bool, port: u16) -> Result<(), String> {
     let label = if is_host {
         "Ergon Management Console"
     } else {
         "Ergon"
     };
+    // Windows file names cannot contain quotes; double trailing backslashes before
+    // the closing quote so CommandLineToArgvW keeps the data path intact.
+    let data = data_dir.to_string_lossy();
+    if data.contains('"') {
+        return Err("the data directory cannot contain a quote".into());
+    }
+    let data = data.replace('\'', "''");
+    let trailing = data.len() - data.trim_end_matches('\\').len();
+    let quoted_data = format!("\"{}{}\"", data, "\\".repeat(trailing));
     let args = if is_host {
-        format!("--host 127.0.0.1 --port {port} --mode manager")
+        format!("--host 127.0.0.1 --port {port} --mode manager --data {quoted_data}")
     } else {
-        format!("--host 127.0.0.1 --port {port}")
+        format!("--host 127.0.0.1 --port {port} --data {quoted_data}")
     };
     let desc = if is_host {
         "Ergon Host Management Console"
@@ -596,6 +605,8 @@ where
         let already = data_dir.join("node_identity.json").exists();
         crate::pairing::require_complete(&pairing, already)
             .map_err(|e| format!("The pairing details are incomplete: {e}"))?;
+        crate::pairing::require_secure_hub(&pairing.hub_url)
+            .map_err(|e| format!("Cannot pair: {e}"))?;
         if !pairing.hub_url.is_empty() {
             log.line(&format!(
                 "pairing: hub={} token_present={} key_pinned={}",
@@ -675,6 +686,22 @@ where
     let mut enrolled_node = false;
     if !is_host && !pairing.hub_url.is_empty() && !pairing.token.is_empty() {
         on_progress(50, "Pairing this PC with your Management Hub...");
+        // Scheduled tasks do not inherit the setup process's environment. Persist
+        // an explicitly supplied public CA for subsequent agent connections.
+        if let Some(source) = std::env::var_os("ERGON_HUB_CA_CERT").filter(|p| !p.is_empty()) {
+            use std::io::Read;
+            let mut pem = Vec::new();
+            std::fs::File::open(&source)
+                .map_err(|e| format!("cannot read the configured hub CA: {e}"))?
+                .take(1_048_577)
+                .read_to_end(&mut pem)
+                .map_err(|e| format!("cannot read the configured hub CA: {e}"))?;
+            if pem.is_empty() || pem.len() > 1_048_576 {
+                return Err("the configured hub CA is empty or exceeds 1 MiB".into());
+            }
+            std::fs::write(data_dir.join("hub-ca.pem"), &pem)
+                .map_err(|e| format!("cannot save the configured hub CA: {e}"))?;
+        }
         enroll_with_hub(
             &cli_exe,
             &pairing.hub_url,
@@ -749,7 +776,7 @@ where
     // edition, that task belongs to the employee install.
 
     on_progress(88, "Creating desktop and Start Menu shortcuts...");
-    create_shortcuts(&desktop_exe, install_dir, is_host, port)?;
+    create_shortcuts(&desktop_exe, install_dir, data_dir, is_host, port)?;
     register_add_remove_programs(install_dir, &desktop_exe, &uninstaller_exe, port);
 
     on_progress(95, "Verifying local Ergon service health...");
@@ -936,13 +963,14 @@ foreach ($d in $folders) {
     Ok(())
 }
 
-pub fn launch_desktop_app(install_dir: &Path, _role: &str, port: u16) -> Result<(), String> {
+pub fn launch_desktop_app(install_dir: &Path, data_dir: &Path, _role: &str, port: u16) -> Result<(), String> {
     let desktop_exe = install_dir.join("ergon-desktop.exe");
     if !desktop_exe.exists() {
         return Err(format!("{} not found", desktop_exe.display()));
     }
     let mut cmd = Command::new(&desktop_exe);
     cmd.args(["--host", "127.0.0.1", "--port", &port.to_string()]);
+    cmd.arg("--data").arg(data_dir);
     if is_management_edition() {
         cmd.args(["--mode", "manager"]);
     }
@@ -1033,6 +1061,22 @@ mod tests {
             format!("http://{}", l.local_addr().unwrap())
         };
         assert!(preflight_hub(&dead, &log).unwrap_err().contains("cannot reach"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn remote_cleartext_hub_is_refused_before_installing() {
+        let root = scratch("insecure-hub");
+        let (inst, data) = (root.join("program"), root.join("data"));
+        let cfg = PreconfiguredSetup {
+            hub_url: "http://10.0.2.2:18955".into(),
+            pair_token: "ergd_1234567890abcdef".into(),
+            ..PreconfiguredSetup::default()
+        };
+        let err = run_install(&cfg, &inst, &data, |_, _| {}).unwrap_err();
+        assert!(err.contains("HTTPS"), "{err}");
+        assert!(!inst.exists() && !data.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
