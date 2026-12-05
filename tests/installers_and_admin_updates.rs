@@ -164,7 +164,8 @@ fn start_server_with_mock_updater(
         Updater::new(UpdateConfig {
             bin: "ergon",
             current: env!("CARGO_PKG_VERSION"),
-            repo: "cayleb-james2008/ergon".to_string(),
+            // This fake release tests the generic updater, not the protected employee repository.
+            repo: "test/management-release".to_string(),
             api: format!("http://127.0.0.1:{mock_port}"),
             mode: Mode::Notify,
             exe: exe.to_path_buf(),

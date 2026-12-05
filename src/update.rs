@@ -45,15 +45,14 @@ pub fn default_repo() -> &'static str {
     }
 }
 
-/// True when `repo` would replace a management build with the employee edition. Only the real
-/// GitHub API counts: an operator who points `ERGON_UPDATE_API` at a mirror chose that deliberately.
+/// True when `repo` would replace a management build with the employee edition.
 pub fn crosses_edition(repo: &str, management_build: bool) -> bool {
     management_build && repo.trim().eq_ignore_ascii_case(PUBLIC_REPO)
 }
 
 impl Updater {
     fn would_cross_edition(&self) -> bool {
-        self.cfg.api == DEFAULT_API && crosses_edition(&self.cfg.repo, cfg!(feature = "management"))
+        crosses_edition(&self.cfg.repo, cfg!(feature = "management"))
     }
 }
 
@@ -1129,6 +1128,9 @@ mod tests {
             let snap = up.check_now();
             assert!(snap["error"].as_str().unwrap_or("").contains("management edition"), "{snap}");
             assert_eq!(snap["can_apply"], false);
+            let mirror = Updater::new(Config { api: "http://127.0.0.1:1".into(), ..up.cfg.clone() });
+            assert!(mirror.apply_authorized().unwrap_err().contains("management edition"));
+            assert!(mirror.check_now()["error"].as_str().unwrap_or("").contains("management edition"));
         } else {
             assert_eq!(default_repo(), PUBLIC_REPO);
         }
