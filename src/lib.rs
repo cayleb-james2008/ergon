@@ -3387,6 +3387,7 @@ fn run_loop(
             }
         };
         let mut args = reply["args"].clone();
+        tools::strip_server_keys(&mut args);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }

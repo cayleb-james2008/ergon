@@ -664,6 +664,15 @@ pub fn scope_aggregate_args(
 // Tools
 // ---------------------------------------------------------------------------
 
+/// Argument keys starting with `_` are the server's own (the calling thread,
+/// the team-agent folder). A model's arguments are untrusted, so these are
+/// dropped before the server adds its own.
+pub(crate) fn strip_server_keys(args: &mut Value) {
+    if let Some(obj) = args.as_object_mut() {
+        obj.retain(|key, _| !key.starts_with('_'));
+    }
+}
+
 pub fn execute_tool(cfg: &Config, name: &str, args: &Value) -> Result<String, String> {
     let root_dir = records::infer_root_data_dir(&cfg.data_dir);
     let person_id = records::infer_person_id(&cfg.data_dir);

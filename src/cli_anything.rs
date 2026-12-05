@@ -718,6 +718,12 @@ pub enum RunCliOutcome {
 }
 
 pub fn run_cli_adapter(cfg: &Config, args: &Value) -> Result<RunCliOutcome, String> {
+    run_cli(cfg, args, false)
+}
+
+/// `already_approved` is true only when the person settled the decision card.
+/// It is not read from `args`, which a model writes.
+fn run_cli(cfg: &Config, args: &Value, already_approved: bool) -> Result<RunCliOutcome, String> {
     let raw_program = args["program"]
         .as_str()
         .or_else(|| args["binary"].as_str())
@@ -784,7 +790,6 @@ pub fn run_cli_adapter(cfg: &Config, args: &Value) -> Result<RunCliOutcome, Stri
         .as_u64()
         .unwrap_or(15)
         .clamp(1, MAX_TIMEOUT_SECS);
-    let already_approved = args["_approved"].as_bool() == Some(true);
     let policy = crate::load_workspace_policy(&cfg.data_dir);
     let read_only = is_read_only_cli_invocation(raw_program, &arg_vec);
     let preapproved = is_command_preapproved(&cfg.data_dir, raw_program, &arg_vec);
@@ -844,12 +849,7 @@ pub fn settle_cli_adapter_decision(cfg: &Config, decision: &Value, approve: bool
     if !approve {
         return "Declined — CLI command was not run.".to_string();
     }
-    let p = &decision["payload"];
-    let mut patched = p.clone();
-    if let Some(obj) = patched.as_object_mut() {
-        obj.insert("_approved".to_string(), json!(true));
-    }
-    match run_cli_adapter(cfg, &patched) {
+    match run_cli(cfg, &decision["payload"], true) {
         Ok(RunCliOutcome::Executed(res)) => {
             let code = res["exit_code"].as_i64().unwrap_or(-1);
             let out = res["stdout"].as_str().unwrap_or("");
