@@ -999,7 +999,7 @@ impl Drop for PcRunning {
 }
 
 /// The person pressed Stop: end what their assistant is running on their computer.
-pub fn stop_pc_work(person_id: &str) {
+pub fn stop_pc_work(root_data_dir: &Path, person_id: &str) {
     let nodes: Vec<String> = PC_RUNNING
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -1008,7 +1008,7 @@ pub fn stop_pc_work(person_id: &str) {
         .map(|(_, node)| node.clone())
         .collect();
     for node in nodes {
-        let _ = crate::remote_tunnel::rpc_call_from_control(
+        let stopped = crate::remote_tunnel::rpc_call_from_control(
             &node,
             "exec.stop",
             json!({}),
@@ -1017,6 +1017,21 @@ pub fn stop_pc_work(person_id: &str) {
             None,
             5_000,
         );
+        record_audit_entry(
+            root_data_dir,
+            person_id,
+            "employee",
+            false,
+            &node,
+            person_id,
+            "exec.stop",
+            "stop pressed in the chat",
+            stopped.is_ok(),
+            None,
+            None,
+            None,
+        )
+        .ok();
     }
 }
 

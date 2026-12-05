@@ -497,6 +497,21 @@ fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
     let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), Some("{}"));
     assert_eq!(status, 200, "{body}");
     assert_eq!(std::fs::read_to_string(pc.join("elsewhere").join("out.txt")).unwrap(), "copied");
+
+    // Answered from Today, the saved card must not come back asking again.
+    for path in ["/api/threads/main", "/api/session/bootstrap"] {
+        let (_, body) = http(o.app, "GET", path, None);
+        let saved: Value = serde_json::from_str(&body).unwrap();
+        let messages = if saved["main_thread"].is_object() { &saved["main_thread"]["messages"] } else { &saved["messages"] };
+        let card = messages
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["ui_cards"].as_array().cloned().unwrap_or_default())
+            .find(|c| c["kind"] == "PermissionGateCard")
+            .expect("the saved card");
+        assert_eq!(card["status"], "approved", "{path}: {card}");
+    }
 }
 
 #[test]
@@ -556,6 +571,11 @@ fn stop_ends_a_program_running_on_the_persons_computer() {
     let took = pressed.elapsed();
     assert!(took < std::time::Duration::from_secs(10), "still running after Stop: {took:?}");
     assert!(!pc.join("finished").exists());
+    let logged = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        ergon_rs::desktop_control::get_sessions_and_audit(&o.data).to_string().contains("exec.stop")
+    });
+    assert!(logged, "Stop is in the activity log");
 }
 
 #[test]

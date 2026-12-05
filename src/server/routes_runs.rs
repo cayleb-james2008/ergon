@@ -10,6 +10,26 @@ fn request_origin_from(req: &Request) -> String {
     }
 }
 
+/// A saved approval card shows how its decision ended, wherever it was answered.
+fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
+    let decisions = records::load_decisions(person_data_dir);
+    for message in thread["messages"].as_array_mut().into_iter().flatten() {
+        for card in message["ui_cards"].as_array_mut().into_iter().flatten() {
+            if card["kind"] != "PermissionGateCard" || card["status"] != "pending" {
+                continue;
+            }
+            let ended = decisions
+                .iter()
+                .find(|d| d["id"] == card["decision_id"])
+                .and_then(|d| d["status"].as_str())
+                .filter(|status| *status != "pending");
+            if let Some(status) = ended {
+                card["status"] = json!(status);
+            }
+        }
+    }
+}
+
 fn settle_decision_for_card_action(
     state: &Arc<AppState>,
     person: &Person,
@@ -842,7 +862,8 @@ pub(super) fn try_route_runs_and_chat(
             } else {
                 // A program the run started on their own computer ends too.
                 let who = person.id.clone();
-                std::thread::spawn(move || crate::desktop_control::stop_pc_work(&who));
+                let root = state.cfg.data_dir.clone();
+                std::thread::spawn(move || crate::desktop_control::stop_pc_work(&root, &who));
                 let ts_ms = records::now_millis();
                 let mut cancelled_run_ids = Vec::with_capacity(matched.len() + matching_pipes.len());
                 for (run_id, thread_id) in &matched {
@@ -1495,7 +1516,7 @@ pub(super) fn try_route_runs_and_chat(
                     || desktop_control::is_caller_admin(&state.cfg.data_dir, &person.id));
             let mode = if is_manager { "manager" } else { "employee" };
             let identity = crate::agent_identity::load_or_init(&runtime.cfg.data_dir, &person.id);
-            let (main_thread, tasks) = {
+            let (mut main_thread, tasks) = {
                 let mut store = runtime.store.lock().unwrap();
                 store.reload();
                 store.ensure_main_session();
@@ -1518,6 +1539,7 @@ pub(super) fn try_route_runs_and_chat(
                 let tasks = store.list_json()["threads"].clone();
                 (main_thread, tasks)
             };
+            show_settled_cards(&mut main_thread, &runtime.cfg.data_dir);
             let idx = person_idx(state, person, runtime);
             let (_, files) = idx.list_files_scoped(0, Some(50), "", None, None);
             let active_swarm = std::fs::read_to_string(runtime.cfg.data_dir.join("swarms.json"))
@@ -1970,7 +1992,10 @@ pub(super) fn try_route_runs_and_chat(
             let id = path.trim_start_matches("/api/threads/");
             let store = runtime.store.lock().unwrap();
             match store.thread_json(id) {
-                Some(v) => respond_json(stream, 200, &v),
+                Some(mut v) => {
+                    show_settled_cards(&mut v, &runtime.cfg.data_dir);
+                    respond_json(stream, 200, &v)
+                }
                 None => respond_err(stream, 404, "thread not found"),
             }
         }
