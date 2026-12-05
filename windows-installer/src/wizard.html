@@ -241,24 +241,32 @@
       <div style="font-size:12.5px; color:var(--ink-2); line-height:1.45;">
         Installs the standalone Ergon desktop app, local phone Wi-Fi access, and optional pinned workstation agent.
       </div>
-      <div class="field-row" id="hubFields">
-        <div class="field">
-          <label for="hubUrl">Management Hub URL (optional)</label>
-          <input id="hubUrl" type="text" placeholder="http://192.168.1.50:8787" />
+      <div class="field" id="codeField">
+        <label for="pairCode">Pairing code from your IT admin</label>
+        <input id="pairCode" type="text" autocomplete="off" spellcheck="false" placeholder="ergonpair1...." />
+        <div style="font-size:11.5px; color:var(--ink-2); margin-top:4px;">Paste the one line you were sent. It carries the hub address, the one-time token and the hub key, so nothing else is needed.</div>
+      </div>
+      <details id="advanced" style="font-size:12.5px; color:var(--ink-2);">
+        <summary style="cursor:pointer;">Advanced: enter the pieces by hand</summary>
+        <div class="field-row" id="hubFields" style="margin-top:8px;">
+          <div class="field">
+            <label for="hubUrl">Management Hub address</label>
+            <input id="hubUrl" type="text" placeholder="http://192.168.1.50:8473" />
+          </div>
+          <div class="field">
+            <label for="port">Local Port (this PC)</label>
+            <input id="port" type="number" value="8787" min="1" max="65535" />
+          </div>
         </div>
-        <div class="field">
-          <label for="port">Local Port</label>
-          <input id="port" type="number" value="8787" min="1" max="65535" />
+        <div class="field" id="tokenField" style="margin-top:8px;">
+          <label for="pairToken">One-time token</label>
+          <input id="pairToken" type="text" placeholder="ergd_..." />
         </div>
-      </div>
-      <div class="field" id="tokenField">
-        <label for="pairToken">Pairing Code (optional)</label>
-        <input id="pairToken" type="text" placeholder="ergd_..." />
-      </div>
-      <div class="field" id="pubkeyField">
-        <label for="hubPubkey">Pinned Hub Ed25519 Key (optional)</label>
-        <input id="hubPubkey" type="text" placeholder="64-char hex key (auto-filled from hub installer)" />
-      </div>
+        <div class="field" id="pubkeyField" style="margin-top:8px;">
+          <label for="hubPubkey">Pinned hub key (optional, only if your admin gave you one)</label>
+          <input id="hubPubkey" type="text" placeholder="64-char hex key" />
+        </div>
+      </details>
       <label class="check">
         <input id="phoneAccess" type="checkbox" checked />
         <span>Allow phone and Wi-Fi access on this network (Windows Firewall rule)</span>
@@ -284,6 +292,10 @@
         <label for="adminPassword">Initial Admin Password (min 8 chars, optional)</label>
         <input id="adminPassword" type="password" placeholder="Create local admin password" />
       </div>
+      <label class="check">
+        <input id="lanAccess" type="checkbox" checked />
+        <span>Let employee PCs on this network reach the hub. Opens TCP port <b id="lanPortLabel">8787</b> in Windows Firewall for Private and Domain networks only. The management pages stay reachable from this PC only. Untick for a hub used from this PC alone.</span>
+      </label>
     </div>
   </div>
 
@@ -345,8 +357,13 @@ function initSetup(cfg) {
     document.getElementById("employeeForm").classList.add("hidden");
     document.getElementById("managementForm").classList.remove("hidden");
     if (cfg.port) document.getElementById("mgmtPort").value = String(cfg.port);
+    document.getElementById("lanAccess").checked = cfg.phone_access !== false;
+    const syncLan = function() { document.getElementById("lanPortLabel").textContent = String(document.getElementById("mgmtPort").value || 8787); };
+    document.getElementById("mgmtPort").addEventListener("input", syncLan);
+    syncLan();
     return;
   }
+  if (cfg.hub_url && !cfg.preconfigured) document.getElementById("advanced").open = true;
   if (cfg.hub_url) document.getElementById("hubUrl").value = cfg.hub_url;
   if (cfg.hub_pubkey_hex) document.getElementById("hubPubkey").value = cfg.hub_pubkey_hex;
   if (cfg.pair_token) document.getElementById("pairToken").value = cfg.pair_token;
@@ -361,6 +378,7 @@ function initSetup(cfg) {
 }
 
 function startInstall() {
+  window.__lastAction = "install";
   document.getElementById("installForm").classList.add("hidden");
   document.getElementById("banner").style.display = "none";
   document.getElementById("installBtn").disabled = true;
@@ -371,7 +389,7 @@ function startInstall() {
       action: "install",
       role: "host",
       port: Number(document.getElementById("mgmtPort").value || 8787),
-      phone_access: true,
+      phone_access: document.getElementById("lanAccess").checked,
       admin_user: document.getElementById("adminUser").value.trim(),
       admin_password: document.getElementById("adminPassword").value
     });
@@ -380,6 +398,7 @@ function startInstall() {
   sendIpc({
     action: "install",
     role: "employee",
+    pair_code: document.getElementById("pairCode").value.trim(),
     hub_url: document.getElementById("hubUrl").value.trim(),
     hub_pubkey_hex: document.getElementById("hubPubkey").value.trim(),
     pair_token: document.getElementById("pairToken").value.trim(),
@@ -389,6 +408,7 @@ function startInstall() {
 }
 
 function startUninstall() {
+  window.__lastAction = "uninstall";
   document.getElementById("uninstallForm").classList.add("hidden");
   document.getElementById("uninstallBtn").disabled = true;
   document.getElementById("cancelBtn").disabled = true;
@@ -434,6 +454,9 @@ window.onSetupEvent = function(ev) {
     b.textContent = ev.message || "Setup failed.";
     b.classList.add("err");
     b.style.display = "block";
+    b.style.whiteSpace = "pre-wrap";
+    document.getElementById("progressBox").style.display = "none";
+    document.getElementById(window.__lastAction === "uninstall" ? "uninstallForm" : "installForm").classList.remove("hidden");
     document.getElementById("installBtn").disabled = false;
     document.getElementById("uninstallBtn").disabled = false;
     document.getElementById("cancelBtn").disabled = false;

@@ -556,7 +556,7 @@ pub(super) fn serve_inner(
             "ERGON",
             "ergon",
             env!("CARGO_PKG_VERSION"),
-            "cayleb-james2008/ergon",
+            update::default_repo(),
             gate_token_is_none,
             Some(&cfg.data_dir),
         )

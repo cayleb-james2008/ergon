@@ -10,6 +10,8 @@ pub struct PreconfiguredSetup {
     pub hub_url: String,
     pub hub_pubkey_hex: String,
     pub pair_token: String,
+    /// One-string pairing code (or installer link) pasted by the employee; see `pairing`.
+    pub pair_code: String,
     pub port: u16,
     pub phone_access: bool,
     pub admin_user: String,
@@ -23,6 +25,7 @@ impl Default for PreconfiguredSetup {
             hub_url: String::new(),
             hub_pubkey_hex: String::new(),
             pair_token: String::new(),
+            pair_code: String::new(),
             port: 8787,
             phone_access: true,
             admin_user: String::new(),
@@ -41,6 +44,7 @@ pub struct SetupCli {
     pub hub_url: Option<String>,
     pub hub_pubkey_hex: Option<String>,
     pub pair_token: Option<String>,
+    pub pair_code: Option<String>,
     pub port: Option<u16>,
     pub phone_access: Option<bool>,
     pub install_dir: Option<String>,
@@ -109,6 +113,13 @@ pub fn parse_cli_args(args: &[String]) -> SetupCli {
         } else if a == "--admin-password" {
             if let Some(v) = args.get(i + 1) {
                 cli.admin_password = Some(v.clone());
+                i += 1;
+            }
+        } else if let Some(v) = a.strip_prefix("--code=").or_else(|| a.strip_prefix("--pair-code=")) {
+            cli.pair_code = Some(v.trim().to_string());
+        } else if a == "--code" || a == "--pair-code" {
+            if let Some(v) = args.get(i + 1) {
+                cli.pair_code = Some(v.trim().to_string());
                 i += 1;
             }
         } else if let Some(v) = a.strip_prefix("--token=") {
@@ -197,6 +208,7 @@ pub fn parse_and_strip_trailer(bytes: &[u8]) -> (&[u8], Option<PreconfiguredSetu
             .trim()
             .to_ascii_lowercase(),
         pair_token: val["pair_token"].as_str().unwrap_or("").trim().to_string(),
+        pair_code: String::new(),
         port: val["port"]
             .as_u64()
             .and_then(|p| u16::try_from(p).ok())
@@ -248,6 +260,9 @@ pub fn merge_config(embedded: Option<&PreconfiguredSetup>, cli: &SetupCli) -> Pr
     if let Some(ref t) = cli.pair_token {
         out.pair_token = t.clone();
     }
+    if let Some(ref c) = cli.pair_code {
+        out.pair_code = c.clone();
+    }
     if let Some(p) = cli.port {
         out.port = p;
     }
@@ -280,6 +295,7 @@ mod tests {
             hub_url: "http://192.168.1.50:18411".to_string(),
             hub_pubkey_hex: "aa11bb22".repeat(8),
             pair_token: "ergd_test_token_123".to_string(),
+            pair_code: String::new(),
             port: 9090,
             phone_access: false,
             admin_user: String::new(),
@@ -318,6 +334,7 @@ mod tests {
             hub_url: "http://10.0.2.2:18411".to_string(),
             hub_pubkey_hex: "0123456789abcdef".repeat(4),
             pair_token: "ergd_abc".to_string(),
+            pair_code: String::new(),
             port: 8787,
             phone_access: true,
             admin_user: String::new(),
