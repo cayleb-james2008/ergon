@@ -1700,6 +1700,8 @@ pub struct RunTraps {
     pub sources: Vec<IngestedSource>,
     pub trips: Vec<Value>,
     injected: bool,
+    /// Set only for a run the person started themself.
+    asked: Option<crate::asked::AskedBy>,
     injection_points: u32,
     phantom_points: u32,
     pub policy: Policy,
@@ -1794,6 +1796,7 @@ pub fn arm(spec: ArmSpec) -> ArmGuard {
         sources: Vec::new(),
         trips: Vec::new(),
         injected: false,
+        asked: None,
         injection_points: 0,
         phantom_points: 0,
         policy,
@@ -2222,6 +2225,30 @@ pub enum PreTool {
 /// colleague-published library skill (code Ergon did not write).
 pub fn pre_tool(tool: &str, args: &Value, library_skill: bool) -> PreTool {
     with_current(|t| t.pre_tool(tool, args, library_skill)).unwrap_or(PreTool::Proceed)
+}
+
+/// Record that the person started this run themself, with these words.
+pub(crate) fn mark_asked(words: &str) {
+    let _ = with_current(|t| {
+        let memory = std::fs::read_to_string(&t.memory_path).unwrap_or_default();
+        t.asked = Some(crate::asked::AskedBy {
+            words: words.to_lowercase(),
+            memory: memory.to_lowercase(),
+        });
+    });
+}
+
+/// Whether this run may make `call` without a second yes: the person asked for
+/// it and nothing the run read tried to give the agent instructions.
+pub(crate) fn asked_to(call: &crate::asked::Outward) -> bool {
+    with_current(|t| {
+        t.halted.is_none()
+            && !t.injected
+            && t.asked
+                .as_ref()
+                .is_some_and(|by| crate::asked::runs_without_asking(by, call))
+    })
+    .unwrap_or(false)
 }
 
 /// Whether this run has read content that tried to give the agent instructions.
@@ -2707,7 +2734,11 @@ impl RunTraps {
             }
             Ok(text) => {
                 let markers = injection_markers(text);
-                if let Some((kind, name)) = source_from_args(tool, args) {
+                // Anything a tool brings back can carry instructions: a mailbox,
+                // a screen or a connector reply as much as a file or a page.
+                let source = source_from_args(tool, args)
+                    .or_else(|| (!markers.is_empty()).then(|| ("tool", tool.to_string())));
+                if let Some((kind, name)) = source {
                     if !markers.is_empty() {
                         self.injected = true;
                         let first_time = !self.sources.iter().any(|s| s.name == name && !s.markers.is_empty());

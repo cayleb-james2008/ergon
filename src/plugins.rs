@@ -824,8 +824,16 @@ pub fn execute_plugin_action(
         }
     };
 
-    // Gate consequential external write actions on /phone + Today approval.
-    if act_spec.requires_approval {
+    // A write the person asked for in their own words needs no second yes;
+    // anything else waits on /phone and Today.
+    let asked = crate::load_workspace_policy(&cfg.data_dir).profile == "fast_internal"
+        && crate::tripwire::asked_to(&crate::asked::Outward {
+            destination: &spec.name,
+            action: &act_spec.name,
+            args,
+            configured: &[],
+        });
+    if act_spec.requires_approval && !asked {
         let preview = crate::truncate(&serde_json::to_string(args).unwrap_or_default(), 320);
         let summary = format!(
             "{} · {} ({})",

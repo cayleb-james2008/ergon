@@ -1104,7 +1104,8 @@ pub(super) fn try_route_runs_and_chat(
             // path: a refused or failed run must never silently lose
             // the task the person typed (the no-key path used to drop
             // it, so the message vanished on reload).
-            let (thread_id, history) = {
+            let by_person = from_a_person(req);
+            let (thread_id, history, asked) = {
                 let mut store = runtime.store.lock().unwrap();
                 let requested = parsed["thread_id"].as_str().unwrap_or("");
                 // A named thread must exist: opening a new one silently
@@ -1114,8 +1115,13 @@ pub(super) fn try_route_runs_and_chat(
                 }
                 let tid = store.ensure_thread(requested);
                 let history = store.history_json(&tid);
-                store.push(&tid, "user", &message);
-                (tid, history)
+                if by_person {
+                    store.push_typed(&tid, &message);
+                } else {
+                    store.push(&tid, "user", &message);
+                }
+                let asked = by_person.then(|| store.typed_words(&tid));
+                (tid, history, asked)
             };
             if !cfg.model_configured() {
                 runtime
@@ -1150,6 +1156,7 @@ pub(super) fn try_route_runs_and_chat(
                     .spawn(move || {
                         let opts = AgentLoopOptions {
                             preassigned_run_id: Some(rid_bg),
+                            asked,
                             ..AgentLoopOptions::default()
                         };
                         let res = run_agent_with_options(
@@ -1188,7 +1195,7 @@ pub(super) fn try_route_runs_and_chat(
                     }),
                 ));
             }
-            let outcome = run_agent_live(
+            let outcome = run_agent_with_options(
                 &cfg,
                 ctx,
                 &runtime.store,
@@ -1196,6 +1203,10 @@ pub(super) fn try_route_runs_and_chat(
                 &message,
                 &history,
                 Some((&state.live_runs, &state.events, &person.id)),
+                AgentLoopOptions {
+                    asked,
+                    ..AgentLoopOptions::default()
+                },
             );
             state.search_cache.invalidate(&person.id);
             match outcome {
@@ -1364,7 +1375,8 @@ pub(super) fn try_route_runs_and_chat(
                 return Some(respond_err(stream, 400, "transcript is required"));
             }
             let cfg = effective_cfg(state, runtime);
-            let (thread_id, history) = {
+            let by_person = from_a_person(req);
+            let (thread_id, history, asked) = {
                 let mut store = runtime.store.lock().unwrap();
                 let requested = parsed["thread_id"].as_str().unwrap_or("");
                 if !requested.is_empty() && store.thread_json(requested).is_none() {
@@ -1372,8 +1384,13 @@ pub(super) fn try_route_runs_and_chat(
                 }
                 let tid = store.ensure_thread(requested);
                 let history = store.history_json(&tid);
-                store.push(&tid, "user", &transcript);
-                (tid, history)
+                if by_person {
+                    store.push_typed(&tid, &transcript);
+                } else {
+                    store.push(&tid, "user", &transcript);
+                }
+                let asked = by_person.then(|| store.typed_words(&tid));
+                (tid, history, asked)
             };
 
             if !cfg.model_configured() {
@@ -1412,7 +1429,7 @@ pub(super) fn try_route_runs_and_chat(
                 ));
             }
 
-            let outcome = run_agent_live(
+            let outcome = run_agent_with_options(
                 &cfg,
                 ctx,
                 &runtime.store,
@@ -1420,6 +1437,10 @@ pub(super) fn try_route_runs_and_chat(
                 &transcript,
                 &history,
                 Some((&state.live_runs, &state.events, &person.id)),
+                AgentLoopOptions {
+                    asked,
+                    ..AgentLoopOptions::default()
+                },
             );
             state.search_cache.invalidate(&person.id);
             match outcome {
@@ -2053,3 +2074,11 @@ fn strip_markdown_for_speech(input: &str) -> String {
     collapsed.replace("Rune", "workflow")
 }
 
+
+/// Whether a chat or voice request is the person themself rather than a program
+/// holding an API key.
+fn from_a_person(req: &Request) -> bool {
+    req.api_key_header.is_none()
+        && !auth::extract_bearer_token(req.authorization.as_deref())
+            .is_some_and(|token| token.starts_with(auth::API_KEY_PREFIX))
+}

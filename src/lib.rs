@@ -10,6 +10,7 @@
 
 pub mod agent_identity;
 pub mod app_relay;
+mod asked;
 pub mod audit_bundle;
 pub mod auth;
 pub mod backup;
@@ -1126,6 +1127,8 @@ pub struct ChatMessage {
     pub thoughts: Vec<crate::contracts::ThoughtStep>,
     pub ui_cards: Vec<crate::contracts::UiCard>,
     pub swarm_id: Option<String>,
+    /// The person typed or said this themself.
+    pub typed: bool,
 }
 
 impl ChatMessage {
@@ -1138,11 +1141,13 @@ impl ChatMessage {
             thoughts: Vec::new(),
             ui_cards: Vec::new(),
             swarm_id: None,
+            typed: false,
         }
     }
 
     pub fn to_json(&self) -> Value {
         json!({
+            "typed": self.typed,
             "id": self.id,
             "role": self.role,
             "content": self.content,
@@ -1268,6 +1273,7 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
                     thoughts,
                     ui_cards,
                     swarm_id,
+                    typed: m["typed"].as_bool() == Some(true),
                 });
             }
         }
@@ -1537,6 +1543,38 @@ impl Store {
         );
     }
 
+    /// Record words the person typed or said themself.
+    pub fn push_typed(&mut self, thread_id: &str, content: &str) {
+        self.push(thread_id, "user", content);
+        if let Some(message) = self
+            .threads
+            .iter_mut()
+            .find(|t| t.id == thread_id)
+            .and_then(|t| t.messages.last_mut())
+        {
+            message.typed = true;
+        }
+        self.save();
+    }
+
+    /// The person's own recent words in a thread. Text a schedule, an app or
+    /// another agent put there as "user" is not theirs and is left out.
+    pub fn typed_words(&self, thread_id: &str) -> String {
+        let Some(thread) = self.threads.iter().find(|t| t.id == thread_id) else {
+            return String::new();
+        };
+        let mut words: Vec<&str> = thread
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| m.typed)
+            .take(12)
+            .map(|m| m.content.as_str())
+            .collect();
+        words.reverse();
+        words.join("\n")
+    }
+
     pub fn push_message_with_meta(
         &mut self,
         thread_id: &str,
@@ -1570,6 +1608,7 @@ impl Store {
                 thoughts,
                 ui_cards,
                 swarm_id,
+                typed: false,
             });
             changed = true;
         }
@@ -2266,6 +2305,9 @@ pub struct AgentLoopOptions {
     pub snapshot: Option<AgentSnapshot>,
     pub external_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     pub preassigned_run_id: Option<String>,
+    /// What the person typed or said, for a run they started themself. Left
+    /// empty by schedules, webhooks, pipelines and resumed runs.
+    pub asked: Option<String>,
 }
 
 impl Default for AgentLoopOptions {
@@ -2276,6 +2318,7 @@ impl Default for AgentLoopOptions {
             snapshot: None,
             external_cancel: None,
             preassigned_run_id: None,
+            asked: None,
         }
     }
 }
@@ -4486,6 +4529,9 @@ fn run_agent_inner(
         provenance,
         secrets,
     });
+    if let Some(words) = options.asked.as_deref().filter(|_| !from_pipeline && !is_resuming) {
+        tripwire::mark_asked(words);
+    }
     let live_ctx = live.map(|(runs, events, pid)| LiveStreamCtx {
         runs,
         events,
