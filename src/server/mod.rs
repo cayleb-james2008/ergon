@@ -1135,7 +1135,9 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         let is_mgmt_surface = req.path == "/manage"
             || req.path.starts_with("/manage/")
             || (req.path.starts_with("/api/management/") && !is_hmac_ticket_ingest)
-            || (is_manager_runtime && matches!(req.path.as_str(), "/" | "/phone"));
+            // An authenticated hub also serves employees from its root. The
+            // management routes remain IP-restricted and require admin auth.
+            || (is_manager_runtime && !auth_enforced && matches!(req.path.as_str(), "/" | "/phone"));
         if is_mgmt_surface {
             if cfg!(not(feature = "management")) {
                 KEEP_ALIVE_CONN.set(false);

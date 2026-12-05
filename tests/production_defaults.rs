@@ -177,6 +177,19 @@ fn proxied_hub_enforces_accounts_even_when_it_listens_on_loopback() {
 }
 
 #[test]
+fn manager_hub_serves_employee_sign_in_without_opening_management_console() {
+    let mut env = proxy_env();
+    env.push(("ERGON_MODE", "manager"));
+    let hub = start_hub("127.0.0.1", &env);
+    let home = req(&hub, "GET", "/", "", OUTSIDER);
+    assert_eq!(home.status, 200, "employee sign-in must load: {}", home.body);
+    let manage = req(&hub, "GET", "/manage", "", OUTSIDER);
+    assert_eq!(manage.status, 403, "management must remain restricted");
+    let private = req(&hub, "GET", "/api/files", "", OUTSIDER);
+    assert_eq!(private.status, 401, "employee data requires sign-in");
+}
+
+#[test]
 fn container_bind_enforces_accounts_with_no_proxy_settings_at_all() {
     let hub = start_hub("0.0.0.0", &[]);
     let r = req(&hub, "GET", "/api/files", "", &[]);

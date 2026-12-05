@@ -40,6 +40,7 @@ const server = spawn(BIN, ["--no-open", "--host", "127.0.0.1", "--port", String(
     ERGON_ADMIN_PASSWORD: ADMIN_PASS,
     ERGON_ADMIN_NAME: "Olivia Owner",
     ERGON_AUTH_REQUIRED: "1",
+    ...(process.env.E2E_MANAGER_MODE === "1" ? { ERGON_MODE: "manager" } : {}),
     ERGON_DISABLE_HOST_APP_SCAN: "1",
     ERGON_UPDATE_MODE: "off",
     ERGON_MODEL_BASE_URL: "http://127.0.0.1:9",

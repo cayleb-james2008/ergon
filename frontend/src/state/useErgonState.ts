@@ -292,9 +292,10 @@ export function useErgonState() {
       if (b.identity) {
         setIdentity(normalizeIdentity(b.identity));
       }
-      if (compiled && (window.location.pathname.startsWith("/manage") || b.mode === "manager")) {
+      const managerAllowed = authRes.ok && (!authRes.data.auth_required || Boolean(authRes.data.user?.is_admin));
+      if (compiled && managerAllowed && (window.location.pathname.startsWith("/manage") || b.mode === "manager")) {
         setFace((cur) => (cur === "chat" && b.mode === "manager" ? "manage" : cur));
-      } else if (!compiled) {
+      } else if (!compiled || (!managerAllowed && !window.location.pathname.startsWith("/manage"))) {
         setFace((cur) => (cur === "manage" ? "chat" : cur));
       }
       if (b.main_thread) {
