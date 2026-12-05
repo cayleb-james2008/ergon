@@ -1129,6 +1129,8 @@ pub struct ChatMessage {
     pub swarm_id: Option<String>,
     /// The person typed or said this themself.
     pub typed: bool,
+    /// A reply written after reading content from outside.
+    pub outside: bool,
 }
 
 impl ChatMessage {
@@ -1142,12 +1144,14 @@ impl ChatMessage {
             ui_cards: Vec::new(),
             swarm_id: None,
             typed: false,
+            outside: false,
         }
     }
 
     pub fn to_json(&self) -> Value {
         json!({
             "typed": self.typed,
+            "outside": self.outside,
             "id": self.id,
             "role": self.role,
             "content": self.content,
@@ -1274,6 +1278,7 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
                     ui_cards,
                     swarm_id,
                     typed: m["typed"].as_bool() == Some(true),
+                    outside: m["outside"].as_bool() == Some(true),
                 });
             }
         }
@@ -1609,6 +1614,7 @@ impl Store {
                 ui_cards,
                 swarm_id,
                 typed: false,
+                outside: role == "assistant" && tripwire::read_outside(),
             });
             changed = true;
         }
@@ -1640,6 +1646,19 @@ impl Store {
 
     pub fn thread_json(&self, id: &str) -> Option<Value> {
         self.threads.iter().find(|t| t.id == id).map(thread_to_json)
+    }
+
+    /// Whether a reply that `history_json` would still show the model was
+    /// written after reading outside content.
+    pub fn history_read_outside(&self, thread_id: &str) -> bool {
+        self.threads.iter().find(|t| t.id == thread_id).is_some_and(|t| {
+            t.messages
+                .iter()
+                .rev()
+                .filter(|m| m.role == "user" || m.role == "assistant")
+                .take(13)
+                .any(|m| m.outside)
+        })
     }
 
     /// The conversation so far, as model messages: the last 12
@@ -2117,7 +2136,7 @@ fn system_prompt_for_session(
         ("", "")
     } else {
         (
-            "- discover_software {\"binary\": \"git\"} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n- run_cli_adapter {\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15} — run a workspace-confined local CLI command using strict array arguments (mutating/unknown commands respect workspace approval gates unless pre-approved in recorded_workflows).\n",
+            "- discover_software {\"binary\": \"git\"} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n- run_cli_adapter {\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15} — run a workspace-confined local CLI command using strict array arguments (runs at once when your person asked for the task; asks them first for anything that deletes, overwrites, installs or sends, and after you have read content you did not write, so run your own scripts before reading other files when you can).\n",
             "- Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n",
         )
     };
@@ -4530,7 +4549,8 @@ fn run_agent_inner(
         secrets,
     });
     if let Some(words) = options.asked.as_deref().filter(|_| !from_pipeline && !is_resuming) {
-        tripwire::mark_asked(words);
+        let read_before = store.lock().unwrap().history_read_outside(thread_id);
+        tripwire::mark_asked(words, task, read_before);
     }
     let live_ctx = live.map(|(runs, events, pid)| LiveStreamCtx {
         runs,

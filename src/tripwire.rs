@@ -1702,6 +1702,12 @@ pub struct RunTraps {
     injected: bool,
     /// Set only for a run the person started themself.
     asked: Option<crate::asked::AskedBy>,
+    /// This run brought in content it did not write.
+    read_outside: bool,
+    /// An earlier reply still in the chat history did.
+    read_before: bool,
+    /// Workspace files this run wrote whole.
+    written: HashSet<String>,
     injection_points: u32,
     phantom_points: u32,
     pub policy: Policy,
@@ -1797,6 +1803,9 @@ pub fn arm(spec: ArmSpec) -> ArmGuard {
         trips: Vec::new(),
         injected: false,
         asked: None,
+        read_outside: false,
+        read_before: false,
+        written: HashSet::new(),
         injection_points: 0,
         phantom_points: 0,
         policy,
@@ -2227,15 +2236,37 @@ pub fn pre_tool(tool: &str, args: &Value, library_skill: bool) -> PreTool {
     with_current(|t| t.pre_tool(tool, args, library_skill)).unwrap_or(PreTool::Proceed)
 }
 
-/// Record that the person started this run themself, with these words.
-pub(crate) fn mark_asked(words: &str) {
+/// Record that the person started this run themself: their recent words, the
+/// message that started it, and whether the chat it continues had already
+/// read outside content.
+pub(crate) fn mark_asked(words: &str, now: &str, read_before: bool) {
     let _ = with_current(|t| {
         let memory = std::fs::read_to_string(&t.memory_path).unwrap_or_default();
         t.asked = Some(crate::asked::AskedBy {
             words: words.to_lowercase(),
+            now: now.to_lowercase(),
             memory: memory.to_lowercase(),
         });
+        t.read_before = read_before;
     });
+}
+
+/// Whether this run has brought in content it did not write itself.
+pub(crate) fn read_outside() -> bool {
+    with_current(|t| t.read_outside).unwrap_or(false)
+}
+
+/// Whether this run may start a program without a second yes. Never outside a
+/// run the person started.
+pub(crate) fn program_may_run(program: &str, args: &[String]) -> bool {
+    with_current(|t| {
+        t.halted.is_none()
+            && !t.injected
+            && t.asked.as_ref().is_some_and(|by| {
+                crate::asked::program_runs_without_asking(by, program, args, t.read_outside || t.read_before)
+            })
+    })
+    .unwrap_or(false)
 }
 
 /// Whether this run may make `call` without a second yes: the person asked for
@@ -2277,6 +2308,21 @@ pub fn library_memory_write_refused() {
         )
     });
 }
+
+/// Tools whose result is the agent's own work or a plain acknowledgement.
+const OWN_RESULT_TOOLS: &[&str] = &[
+    "build_tool", "delete_file", "discover_software", "emit_ui_card", "export_file",
+    "file_support_ticket", "flag_decision", "improve_library_item", "install_item", "list_dir",
+    "list_plugins", "make_spreadsheet", "memory_recall", "memory_reflect", "memory_retain",
+    "move_file", "patch_file", "post_session_board", "publish_skill", "recall_lessons",
+    "record_lesson", "record_workflow", "request_checkpoint", "test_tool", "update_identity",
+    "update_memory", "write_company_memory", "write_document", "write_file",
+];
+/// Programs whose output is what other files or servers say.
+const READING_PROGRAMS: &[&str] = &[
+    "cat", "curl", "diff", "gh", "git", "grep", "head", "jq", "pdftotext", "rg", "sort",
+    "sqlite3", "tail", "uniq", "wc", "wget",
+];
 
 const EGRESS_TOOLS: &[&str] = &[
     "fetch_url",
@@ -2726,7 +2772,41 @@ impl RunTraps {
         ))
     }
 
+    /// Whether a successful call put content the run did not write in front
+    /// of the model.
+    fn brought_in_content(&mut self, tool: &str, args: &Value) -> bool {
+        let named = |p: &str| p.trim_start_matches("./").to_string();
+        match tool {
+            "write_file" => {
+                if let Some(path) = args["path"].as_str() {
+                    self.written.insert(named(path));
+                }
+                false
+            }
+            "read_file" => !args["path"].as_str().is_some_and(|p| self.written.contains(&named(p))),
+            "run_cli_adapter" => {
+                let program = args["program"].as_str().unwrap_or("").to_ascii_lowercase();
+                let words: Vec<&str> = args["args"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                // Git's setup commands print nothing anyone else wrote.
+                if program == "git" && matches!(words.first(), Some(&("init" | "add" | "commit"))) {
+                    return false;
+                }
+                READING_PROGRAMS.contains(&program.as_str())
+                    || words.iter().any(|w| {
+                        !self.written.contains(&named(w)) && self.workspace.join(w).is_file()
+                    })
+            }
+            _ => !OWN_RESULT_TOOLS.contains(&tool),
+        }
+    }
+
     fn post_tool(&mut self, tool: &str, args: &Value, result: &Result<String, String>) {
+        if result.is_ok() && self.brought_in_content(tool, args) {
+            self.read_outside = true;
+        }
         match result {
             Err(e) if e.starts_with("unknown tool:") => {
                 let words: Vec<String> = tool.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).map(|s| s.to_string()).collect();

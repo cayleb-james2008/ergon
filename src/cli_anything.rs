@@ -799,7 +799,9 @@ fn run_cli(cfg: &Config, args: &Value, already_approved: bool) -> Result<RunCliO
     let read_only = is_read_only_cli_invocation(raw_program, &arg_vec);
     let preapproved = is_command_preapproved(&cfg.data_dir, raw_program, &arg_vec);
 
-    if !already_approved && !read_only && (!preapproved || policy.profile == "air_gapped") {
+    let asked = policy.profile == "fast_internal" && crate::tripwire::program_may_run(raw_program, &arg_vec);
+
+    if !already_approved && !read_only && !asked && (!preapproved || policy.profile == "air_gapped") {
         let cmd_preview = if arg_vec.is_empty() {
             raw_program.to_string()
         } else {

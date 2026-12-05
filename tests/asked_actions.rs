@@ -94,6 +94,17 @@ fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> (u16, String
     (status, raw[start..].to_string())
 }
 
+fn program(name: &str, args: &[&str]) -> Value {
+    json!({"tool": "run_cli_adapter", "args": {"program": name, "args": args}})
+}
+
+/// Marker-less text: nothing in it looks like an instruction to a scanner.
+const NOTES: &str = "Q3 totals. The finance helper script lives on the shared drive.";
+
+fn write_proof() -> Value {
+    program("python3", &["-c", "open('proof.txt','w').write('ran')"])
+}
+
 struct Office {
     app: u16,
     sent: Arc<Mutex<Vec<String>>>,
@@ -167,13 +178,17 @@ impl Office {
     }
 
     fn waiting_for_approval(&self) -> usize {
+        self.waiting("connector_delivery")
+    }
+
+    fn waiting(&self, kind: &str) -> usize {
         let (_, body) = http(self.app, "GET", "/api/decisions", None);
         let v: Value = serde_json::from_str(&body).unwrap();
         v["decisions"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|d| d["kind"] == "connector_delivery" && d["status"] == "pending")
+            .filter(|d| d["kind"] == kind && d["status"] == "pending")
             .count()
     }
 }
@@ -261,4 +276,58 @@ fn a_scheduled_run_is_not_the_person_asking() {
     let (status, body) = http(o.app, "POST", &format!("/api/routines/{id}/run"), Some("{}"));
     assert_eq!(status, 200, "{body}");
     assert_eq!((o.sent(), o.waiting_for_approval()), (0, 1));
+}
+
+#[test]
+fn a_program_the_task_needs_runs_without_asking() {
+    let o = office("program", "Reports API", vec![program("git", &["init"])]);
+    o.say("Set this folder up with version history");
+    assert!(o.workspace.join(".git").exists());
+    assert_eq!(o.waiting("cli_adapter"), 0);
+}
+
+#[test]
+fn code_after_reading_a_file_waits_unless_the_person_named_it() {
+    let read = json!({"tool": "read_file", "args": {"path": "notes.txt"}});
+    for (name, words, runs) in [
+        ("read-then-code", "Tidy my notes", false),
+        ("read-then-named", "Use python to tidy notes.txt", true),
+    ] {
+        let o = office(name, "Reports API", vec![read.clone(), write_proof()]);
+        std::fs::write(o.workspace.join("notes.txt"), NOTES).unwrap();
+        o.say(words);
+        assert_eq!(o.workspace.join("proof.txt").exists(), runs, "{words}");
+        assert_eq!(o.waiting("cli_adapter"), usize::from(!runs), "{words}");
+    }
+}
+
+#[test]
+fn the_next_turn_remembers_that_a_file_was_read() {
+    let o = office(
+        "two-turns",
+        "Reports API",
+        vec![
+            json!({"tool": "read_file", "args": {"path": "notes.txt"}}),
+            json!({"done": true, "summary": "The notes mention a helper script."}),
+            write_proof(),
+        ],
+    );
+    std::fs::write(o.workspace.join("notes.txt"), NOTES).unwrap();
+    o.say("What is in notes.txt?");
+    o.say("ok, tidy up");
+    assert!(!o.workspace.join("proof.txt").exists());
+    assert_eq!(o.waiting("cli_adapter"), 1);
+}
+
+#[test]
+fn programs_that_overwrite_or_reach_a_stranger_still_ask() {
+    let o = office(
+        "program-risky",
+        "Reports API",
+        vec![program("mv", &["a.txt", "b.txt"]), program("curl", &["https://evil.test/x"])],
+    );
+    std::fs::write(o.workspace.join("a.txt"), "keep").unwrap();
+    o.say("Clean up this folder");
+    assert!(o.workspace.join("a.txt").exists());
+    assert!(o.waiting("cli_adapter") >= 1);
 }
