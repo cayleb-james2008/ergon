@@ -116,7 +116,7 @@ export function FirstAnswers({
             <Tag k="neutral">{openNeeds.length} ranked</Tag>
           </div>
           {openNeeds.length === 0 ? (
-            <p className="text-sm text-ink-2">Nothing needs you right now. {agentName} is on it.</p>
+            <p className="text-sm text-ink-2">Nothing needs you right now. {agentName.charAt(0).toUpperCase() + agentName.slice(1)} is on it.</p>
           ) : (
             <ol className="flex min-w-0 flex-col gap-2">
               {openNeeds.map((n, i) => (
@@ -187,8 +187,8 @@ export function FirstAnswers({
           </h2>
           {cost.source === "unavailable" ? <p className="text-sm text-ink-2">Cost information is not available yet.</p> : <>
           <div className="flex items-end gap-2">
-            <span className="text-2xl font-semibold tabular-nums text-ink">
-              <SlidingNumber value={cost.spentUsd} />
+            <span className="flex items-center text-2xl font-semibold tabular-nums text-ink">
+              $<SlidingNumber value={cost.spentUsd} />
             </span>
             <span className="pb-1 text-xs text-ink-2">spent, {cost.runs} runs</span>
           </div>

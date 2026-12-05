@@ -586,9 +586,9 @@ export function ManageApp({
             <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
           </div>
           <div className="flex items-center justify-between gap-3">
-            <div className="text-2xl font-semibold tabular-nums text-ink">
+            <div className="flex items-baseline gap-1 text-2xl font-semibold tabular-nums text-ink">
               <SlidingNumber value={onlineNodes.length} />
-              <span className="text-sm font-normal text-ink-2"> / {nodes.length}</span>
+              <span className="text-sm font-normal text-ink-2">/ {nodes.length}</span>
             </div>
             {fleetHealthPct !== null && (
               <ProgressCircle value={fleetHealthPct} radius={22} strokeWidth={5} variant="success">
