@@ -388,17 +388,8 @@ export function ManagementShell({
             collapsed && "justify-center px-0"
           )}
         >
-          <div className="flex min-w-0 items-center gap-2">
-            <ErgonLogo size="sm" markOnly={collapsed} />
-            {!collapsed && (
-              <div className="min-w-0">
-                <div className="truncate text-sm font-semibold tracking-tight text-ink">
-                  Ergon Control
-                </div>
-                <div className="truncate text-xs text-ink-2">Operations Hub</div>
-              </div>
-            )}
-          </div>
+          <ErgonLogo size="sm" markOnly={collapsed} />
+
           {!onCloseMobile && (
             <Button
               variant="ghost"

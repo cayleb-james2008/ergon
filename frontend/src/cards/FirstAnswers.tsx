@@ -1,4 +1,4 @@
-import { ArrowRight, Check, Lock, TrendingUp } from "lucide-react";
+import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/kibo-ui/pill";
 import { SlidingNumber } from "@/components/ui/sliding-number";
@@ -57,30 +57,25 @@ export function FirstAnswers({
   done,
   cost,
   owner,
-  donts,
   agentName,
   onAsk,
-  blocked,
 }: {
   needs: FirstNeed[];
   done: FirstDone[];
-  cost: FirstCost;
+  /** Company spend and value; the management console passes it, the employee screen does not. */
+  cost?: FirstCost;
   owner: string;
-  donts: string;
   agentName: string;
   onAsk: () => void;
-  blocked: string[];
 }) {
   const openNeeds = needs.slice(0, 3);
+  const agent = agentName.charAt(0).toUpperCase() + agentName.slice(1);
 
   return (
     <section aria-label="Today at a glance" className="flex min-w-0 flex-col gap-2 sm:gap-3">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-title font-medium text-ink">Your work today, {owner}</h1>
-          <p className="hidden text-sm text-ink-2 sm:block">
-            {agentName.charAt(0).toUpperCase() + agentName.slice(1)} works for you. Signed in as {owner}; this view only shows your work.
-          </p>
         </div>
         <Button type="button" onClick={onAsk} className="shrink-0">
           Ask {agentName} for something
@@ -88,35 +83,24 @@ export function FirstAnswers({
         </Button>
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-ink-2">
-        <span className="max-w-full whitespace-normal rounded-full border border-hairline bg-surface px-2.5 py-0.5 text-xs text-ink-2">Owner: {owner}</span>
-        <span className="max-w-full whitespace-normal rounded-full border border-hairline bg-surface px-2.5 py-0.5 text-xs text-ink-2">Won’t do: {donts}</span>
-        {blocked.map((b) => (
-          <span
-            key={b}
-            role="status"
-            className="flex min-w-0 items-center gap-1.5 rounded-md border border-hairline bg-board px-2.5 py-1"
-          >
-            <Lock className="size-3 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <span className="min-w-0">Blocked: {b}. Nothing sent or shared.</span>
-          </span>
-        ))}
-      </div>
-
-      <div className="grid min-w-0 gap-2 sm:gap-3 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.95fr)]">
+      <div
+        className={cn(
+          "grid min-w-0 gap-2 sm:gap-3",
+          cost
+            ? "lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.95fr)]"
+            : "sm:grid-cols-2"
+        )}
+      >
         <article
           aria-labelledby="first-needs-heading"
           data-answers="1"
           className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-hairline bg-surface p-3 shadow-card sm:gap-2 sm:p-4"
         >
-          <div className="flex items-center justify-between gap-2">
-            <h2 id="first-needs-heading" className="text-ui font-medium text-ink">
-              Needs you now
-            </h2>
-            <Tag k="neutral">{openNeeds.length} ranked</Tag>
-          </div>
+          <h2 id="first-needs-heading" className="text-ui font-medium text-ink">
+            Needs you now
+          </h2>
           {openNeeds.length === 0 ? (
-            <p className="text-sm text-ink-2">Nothing needs you right now. {agentName.charAt(0).toUpperCase() + agentName.slice(1)} is on it.</p>
+            <p className="text-sm text-ink-2">Nothing needs you right now. {agent} is on it.</p>
           ) : (
             <ol className="flex min-w-0 flex-col gap-2">
               {openNeeds.map((n, i) => (
@@ -177,38 +161,34 @@ export function FirstAnswers({
           </ul>
         </article>
 
-        <article
-          aria-labelledby="first-cost-heading"
-          data-answers="3"
-          className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-hairline bg-surface p-3 shadow-card sm:gap-2 sm:p-4"
-        >
-          <h2 id="first-cost-heading" className="text-ui font-medium text-ink">
-            Cost and modeled value
-          </h2>
-          {cost.source === "unavailable" ? <p className="text-sm text-ink-2">Cost information is not available yet.</p> : <>
-          <div className="flex items-end gap-2">
-            <span className="flex items-center text-2xl font-semibold tabular-nums text-ink">
-              $<SlidingNumber value={cost.spentUsd} />
-            </span>
-            <span className="pb-1 text-xs text-ink-2">spent, {cost.runs} runs</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Tag k="neutral">MODELED</Tag>
-            <span className="text-sm font-medium tabular-nums text-ink">{money(cost.modeledUsd)}</span>
-            <span className="text-xs text-ink-2">modeled value, not earned</span>
-          </div>
-          <p className="text-xs text-ink-2">
-            {cost.accepted} accepted results. {money(cost.budgetUsd)} budget today.
-            <span className="hidden sm:inline"> Modeled at $150 per accepted result (a planning rate, not measured).</span>
-          </p>
-          <div className="flex items-center gap-1.5 text-xs text-ink-2">
-            <TrendingUp className="size-3 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <span>
-              Modeled value is an estimate, not revenue.
-            </span>
-          </div>
-          </>}
-        </article>
+        {cost && (
+          <article
+            aria-labelledby="first-cost-heading"
+            data-answers="3"
+            className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-hairline bg-surface p-3 shadow-card sm:gap-2 sm:p-4"
+          >
+            <h2 id="first-cost-heading" className="text-ui font-medium text-ink">
+              Cost and modeled value
+            </h2>
+            {cost.source === "unavailable" ? (
+              <p className="text-sm text-ink-2">Cost information is not available yet.</p>
+            ) : (
+              <>
+                <div className="flex items-end gap-2">
+                  <span className="flex items-center text-2xl font-semibold tabular-nums text-ink">
+                    $<SlidingNumber value={cost.spentUsd} />
+                  </span>
+                  <span className="pb-1 text-xs text-ink-2">spent, {cost.runs} runs</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Tag k="neutral">MODELED</Tag>
+                  <span className="text-sm font-medium tabular-nums text-ink">{money(cost.modeledUsd)}</span>
+                  <span className="text-xs text-ink-2">value, estimated at $150 per accepted result</span>
+                </div>
+              </>
+            )}
+          </article>
+        )}
       </div>
     </section>
   );

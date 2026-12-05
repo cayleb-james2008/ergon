@@ -377,19 +377,7 @@ export function ManageApp({
     };
   }, [economics]);
 
-  const firstBlocked = useMemo(() => {
-    const b: string[] = [];
-    if (managementSecurity && !managementSecurity.auth_enforced) {
-      b.push("Hub sign-in is off, so management changes stay on this device");
-    }
-    if (managementSecurity?.mgmt_ip_boundary === "loopback_only") {
-      b.push("Remote hub access is closed (loopback only)");
-    }
-    return b;
-  }, [managementSecurity]);
-
   const firstOwner = teamAgents[0]?.human_owner_name || signedInName || "You";
-  const firstDonts = teamAgents[0]?.donts_policy?.join(", ") || "send messages, spend money, or change prices without approval";
 
   // No computers means there is no health figure to show, not a perfect one.
   const fleetHealthPct = nodes.length ? Math.round((onlineNodes.length / nodes.length) * 100) : null;
@@ -559,16 +547,14 @@ export function ManageApp({
         done={firstDone}
         cost={firstCost}
         owner={firstOwner}
-        donts={firstDonts}
         agentName="your agent"
-        blocked={firstBlocked}
         onAsk={() => {
           onSelectSection?.("delegations");
           toast.success("Tell your agent what you need in plain words — the full setup is on the next screen.");
         }}
       />
 
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-3">
         <div className="flex flex-col justify-between gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-ink-2">Delegated Swarms</span>
@@ -611,28 +597,6 @@ export function ManageApp({
             <span className="text-xs text-ink-2">{tickets.length} total on hub</span>
             <Button variant="link" size="xs" onClick={() => onSelectSection?.("tickets")}>
               Open triage
-            </Button>
-          </div>
-        </div>
-
-        <div className="flex flex-col justify-between gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-ink-2">Security &amp; Promotions</span>
-            <ShieldCheck className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-sm font-semibold text-ink">
-              {managementSecurity?.hub_fingerprint || "Ed25519 Hub"}
-            </span>
-            <PhasePill
-              phase={managementSecurity?.mgmt_ip_boundary === "allowlist" ? "CIDR" : "Local"}
-              tone="active"
-            />
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-ink-2">{pendingPromos.length} pending promotions</span>
-            <Button variant="link" size="xs" onClick={() => onSelectSection?.("governance")}>
-              Review
             </Button>
           </div>
         </div>

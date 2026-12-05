@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarClock, Check, ExternalLink, Globe, Paperclip, Pencil, Play, Plus, Send, Share2, Square, Target, Users, X } from "lucide-react";
+import { CalendarClock, Check, ExternalLink, Globe, Paperclip, Play, Plus, Send, Share2, Square, Target, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,6 @@ import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
 import {
   FirstAnswers,
   plainDate,
-  type FirstCost,
   type FirstDone,
   type FirstNeed,
 } from "@/cards/FirstAnswers";
@@ -29,8 +28,6 @@ import { announce } from "@/lib/announce";
 import {
   adoptBreakthrough,
   createGoal,
-  getEconomicsSummary,
-  type EconomicsSummary,
   getGoals,
   getPlaybookRecommendations,
   publishInteractiveArtifact,
@@ -185,7 +182,6 @@ export function ChatSpine({
   const [publishingMsgId, setPublishingMsgId] = useState<string | null>(null);
   const [publishedByMsg, setPublishedByMsg] = useState<Record<string, InteractiveArtifactPayload>>({});
 
-  const [economics, setEconomics] = useState<EconomicsSummary | null>(null);
   const [goalPanelOpen, setGoalPanelOpen] = useState(false);
   const [goals, setGoals] = useState<GoalLoop[]>([]);
   const [goalObjective, setGoalObjective] = useState("");
@@ -212,9 +208,6 @@ export function ChatSpine({
       if (active && res.ok) {
         setGoals(res.data.goals);
       }
-    });
-    void getEconomicsSummary().then((res) => {
-      if (active && res.ok) setEconomics(res.data);
     });
     return () => {
       active = false;
@@ -296,18 +289,6 @@ export function ChatSpine({
     return real;
   }, [tasks]);
 
-  const firstCost = useMemo<FirstCost>(() => {
-    const accepted = economics?.accepted_deliverables ?? 0;
-    return {
-      spentUsd: economics?.total_cost_usd ?? 0,
-      runs: (economics as (EconomicsSummary & { total_runs?: number }) | null)?.total_runs ?? 0,
-      accepted,
-      budgetUsd: economics?.daily_budget_usd ?? 25,
-      modeledUsd: accepted * 150,
-      source: economics ? "live" : "unavailable",
-    };
-  }, [economics]);
-
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -359,11 +340,8 @@ export function ChatSpine({
               <FirstAnswers
                 needs={firstNeeds}
                 done={firstDone}
-                cost={firstCost}
                 owner={personName}
-                donts="send messages, spend money, or change prices without approval"
                 agentName={agentName}
-                blocked={["Nothing sent outside without your say-so"]}
                 onAsk={() => {
                   setDraft("");
                   toast.success("Type what you need — " + agentName + " will handle the steps.");
@@ -371,28 +349,8 @@ export function ChatSpine({
                 }}
               />
               <p className="max-w-lg text-sm text-ink-2">
-                {identity.greeting || "Ask in plain words. Approvals and live progress stay in this thread."}
+                {identity.greeting || "Ask in plain words."}
               </p>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {identity.tagline && (
-                  <Pill className="h-6 px-2.5 text-xs text-ink-2">{identity.tagline}</Pill>
-                )}
-                {identity.traits.slice(0, 3).map((t) => (
-                  <Pill key={t} className="h-6 px-2 text-xs text-ink-2">
-                    {t}
-                  </Pill>
-                ))}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => openThing("identity")}
-                  className="h-6 gap-1 px-2 text-xs text-ink-2 hover:text-ink"
-                >
-                  <Pencil className="size-3" strokeWidth={1.5} aria-hidden="true" />
-                  Name or customize
-                </Button>
-              </div>
               <div className="flex w-full min-w-0 flex-col gap-4">
                 {groupedSuggestions.map((group) => (
                   <div key={group.id} className="flex w-full min-w-0 flex-col gap-2">

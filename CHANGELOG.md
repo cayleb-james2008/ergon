@@ -25,6 +25,10 @@ itself from the newest release (see README, "Versions and updates").
 - `ERGON_SCAN_MODE=1` for authorised vulnerability scans, `docs/ENTERPRISE-SECURITY-REVIEW.md`.
 - `ERGON_MGMT_ALLOW_IPS` is honoured for visitors behind a remote proxy (and accepts `*`).
 
+### Changed
+- The management console's sidebar header shows the Ergon logo alone, so the name appears once.
+- Simpler home screens: the owner, "won't do" and "blocked" remarks are gone. The employee screen no longer shows company cost or personality chips (naming stays in Settings and the sidebar). The console shows spend and one modeled value line, without the fingerprint card.
+
 ### Fixed
 - Sign-in was off when the server listened on loopback behind a host-level proxy.
 - HSTS was not sent when TLS ended at the proxy.
