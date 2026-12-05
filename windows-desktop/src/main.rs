@@ -178,41 +178,54 @@ fn base_origin_for(host: &str, port: u16) -> String {
 }
 
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn is_allowed_in_app_url(raw_url: &str, app_origin: &str) -> bool {
-    let lower = raw_url.trim().to_ascii_lowercase();
-    if lower.starts_with("about:") || lower.starts_with("blob:") || lower.starts_with("data:") {
+fn same_app_origin(raw_url: &str, app_origin: &str) -> bool {
+    let (Ok(target), Ok(app)) = (url::Url::parse(raw_url), url::Url::parse(app_origin)) else {
+        return false;
+    };
+    if !matches!(target.scheme(), "http" | "https")
+        || !matches!(app.scheme(), "http" | "https")
+        || !target.username().is_empty() || target.password().is_some()
+    {
+        return false;
+    }
+    if target.origin() == app.origin() {
         return true;
     }
-    let app_port = app_origin
-        .rsplit_once(':')
-        .and_then(|(_, p)| p.split('/').next())
-        .unwrap_or("8787");
-    let loopback_127 = format!("http://127.0.0.1:{app_port}/");
-    let loopback_127_exact = format!("http://127.0.0.1:{app_port}");
-    let loopback_local = format!("http://localhost:{app_port}/");
-    let loopback_local_exact = format!("http://localhost:{app_port}");
-    lower.starts_with(&loopback_127)
-        || lower == loopback_127_exact
-        || lower.starts_with(&loopback_local)
-        || lower == loopback_local_exact
-        || lower.starts_with(&app_origin.to_ascii_lowercase())
+    // Preserve the existing localhost/127.0.0.1 alias, but only for the same
+    // scheme and port and only when the app itself runs on loopback.
+    let is_local = |host: Option<&str>| matches!(host, Some("localhost" | "127.0.0.1"));
+    is_local(target.host_str()) && is_local(app.host_str())
+        && target.scheme() == app.scheme()
+        && target.port_or_known_default() == app.port_or_known_default()
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn is_allowed_in_app_url(raw_url: &str, app_origin: &str) -> bool {
+    let raw = raw_url.trim();
+    if raw.eq_ignore_ascii_case("about:blank") || raw.starts_with("data:") {
+        return true;
+    }
+    if let Some(inner) = raw.strip_prefix("blob:") {
+        return same_app_origin(inner, app_origin);
+    }
+    same_app_origin(raw, app_origin)
 }
 
 #[allow(dead_code)]
 fn open_external_url(url: &str) {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+    if !url::Url::parse(trimmed).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some()) {
         return;
     }
     #[cfg(target_os = "windows")]
     {
-        let mut cmd = Command::new("cmd.exe");
-        cmd.args(["/C", "start", "", trimmed])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        apply_hidden_flags(&mut cmd);
-        let _ = cmd.spawn();
+        use windows::core::{w, HSTRING, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        // Do not pass a URL through cmd.exe: query strings can contain shell metacharacters.
+        unsafe {
+            let _ = ShellExecuteW(None, w!("open"), &HSTRING::from(trimmed), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -385,7 +398,7 @@ fn run_windows_window(target_url: &str, origin: &str, is_manager: bool, mut owne
                         let mut uri = windows_core::PWSTR::null();
                         if args.Uri(&mut uri).is_ok() && !uri.is_null() {
                             let s = webview2_com::take_pwstr(uri);
-                            if is_allowed_in_app_url(&s, &origin_perm) {
+                            if same_app_origin(&s, &origin_perm) {
                                 let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
                             }
                         }
@@ -479,5 +492,15 @@ mod tests {
         assert!(is_allowed_in_app_url("http://127.0.0.1:8787/manage", "http://127.0.0.1:8787"));
         assert!(is_allowed_in_app_url("http://localhost:8787/", "http://127.0.0.1:8787"));
         assert!(!is_allowed_in_app_url("https://example.com/docs", "http://127.0.0.1:8787"));
+        assert!(!is_allowed_in_app_url("http://127.0.0.1:8787.evil.example/", "http://127.0.0.1:8787"));
+        assert!(!is_allowed_in_app_url("http://127.0.0.1:8787@evil.example/", "http://127.0.0.1:8787"));
+        assert!(!is_allowed_in_app_url("https://hub.example.evil.test/", "https://hub.example"));
+        assert!(!is_allowed_in_app_url("https://hub.example:444/", "https://hub.example"));
+        assert!(is_allowed_in_app_url("https://hub.example/work", "https://hub.example"));
+        assert!(!is_allowed_in_app_url("http://hub.example/", "https://hub.example"));
+        assert!(is_allowed_in_app_url("blob:https://hub.example/123", "https://hub.example"));
+        assert!(!is_allowed_in_app_url("blob:https://evil.test/123", "https://hub.example"));
+        assert!(!same_app_origin("data:text/html,example", "https://hub.example"));
+        assert!(!same_app_origin("about:blank", "https://hub.example"));
     }
 }

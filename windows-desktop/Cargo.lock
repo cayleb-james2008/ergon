@@ -437,6 +437,7 @@ version = "0.51.0"
 dependencies = [
  "tao",
  "ureq",
+ "url",
  "webview2-com",
  "windows",
  "windows-core",
