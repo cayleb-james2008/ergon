@@ -644,6 +644,7 @@ pub fn enroll_or_load_identity_pinned(
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
+        .tls_config(build_client_tls_config(data_dir)?)
         .build();
     let resp = agent
         .post(&pair_url)
@@ -2020,18 +2021,33 @@ fn parse_ws_target(hub_url: &str) -> Result<(bool, String, u16, String), String>
     Ok((use_tls, host, port, ws_path))
 }
 
-fn build_client_tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
+fn build_client_tls_config(data_dir: &Path) -> Result<Arc<rustls::ClientConfig>, String> {
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    if let Ok(pem_path) = std::env::var("ERGON_HUB_CA_CERT") {
-        if !pem_path.trim().is_empty() {
-            use rustls_pki_types::pem::PemObject;
-            if let Ok(iter) = rustls_pki_types::CertificateDer::pem_file_iter(pem_path.trim()) {
-                for item in iter.flatten() {
-                    let _ = root_store.add(item);
-                }
+    let configured_ca = match std::env::var_os("ERGON_HUB_CA_CERT").filter(|p| !p.is_empty()) {
+        Some(path) => Some(std::path::PathBuf::from(path)),
+        None => {
+            let saved = data_dir.join("hub-ca.pem");
+            if saved.try_exists().map_err(|e| format!("Cannot inspect the saved hub CA certificate: {e}"))? {
+                Some(saved)
+            } else {
+                None
             }
         }
+    };
+    if let Some(pem_path) = configured_ca {
+            use rustls_pki_types::pem::PemObject;
+            let iter = rustls_pki_types::CertificateDer::pem_file_iter(&pem_path)
+                .map_err(|e| format!("Cannot read the configured hub CA certificate: {e}"))?;
+            let mut added = 0;
+            for item in iter {
+                let cert = item.map_err(|e| format!("Invalid hub CA certificate: {e}"))?;
+                root_store.add(cert).map_err(|e| format!("Invalid hub CA certificate: {e}"))?;
+                added += 1;
+            }
+            if added == 0 {
+                return Err("The configured hub CA file contains no certificates".into());
+            }
     }
     let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
@@ -2136,7 +2152,7 @@ pub fn connect_and_serve_node_once(
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(10)));
 
     let mut stream = if use_tls {
-        let tls_cfg = build_client_tls_config()?;
+        let tls_cfg = build_client_tls_config(data_dir)?;
         let server_name = rustls_pki_types::ServerName::try_from(host.clone())
             .map_err(|_| format!("invalid TLS server name '{host}'"))?;
         let conn = rustls::ClientConnection::new(tls_cfg, server_name)
