@@ -631,9 +631,9 @@ fn shell_has_themes_settings_people_and_memory_view() {
         "a light theme must be defined"
     );
     assert!(body.contains("[data-theme=\"dark\"]") || body.contains("[data-theme=dark]"), "a dark theme must be defined");
-    assert!(bundle_text.contains("Appearance") && bundle_text.contains("Theme"), "appearance/theme toggle missing from settings");
+    assert!(bundle_text.contains("Make your workspace feel right for you.") && bundle_text.contains("Theme"), "theme toggle missing from settings");
     assert!(bundle_text.contains("ergon-theme"), "theme choice must persist via localStorage");
-    assert!(bundle_text.contains("Experience mode"), "experience mode toggle missing from settings");
+    assert!(bundle_text.contains("Chat with your assistant") && bundle_text.contains("Add the work board and extra views"), "workspace mode toggle missing from settings");
     assert!(bundle_text.contains("Need help"), "help/support ticket trigger missing");
     assert!(bundle_text.contains("Active tasks appear here.") || bundle_text.contains("Tasks"), "tasks section missing");
     assert!(body.contains(":focus-visible"), "keyboard focus must be visible");
