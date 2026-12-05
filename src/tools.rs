@@ -1788,11 +1788,11 @@ pub fn execute_tool_full(
             {
                 check_engagement_path_allowed(&cfg.workspace_dir, &pfx, rel, false)?;
             }
-            // Consequential: the file is NOT deleted here. The action
-            // parks as a decision for the person; approval executes
-            // it for real. The agent is told plainly that it is
-            // parked, so its summary cannot claim a deletion that has
-            // not happened.
+            // A file that history can put back is deleted at once; the
+            // person gets Undo. Anything else (a link, a folder, a file
+            // too large to keep, a run that read planted instructions, or
+            // a strict workspace) parks as a decision, and approval
+            // executes it. The agent is told plainly which happened.
             // The final component is not resolved: a symlink to a
             // file is itself a file that exists and can be parked
             // for deletion (of the link, never its target).
@@ -1801,6 +1801,24 @@ pub fn execute_tool_full(
                 return Err(format!("delete_file: no such file: {rel}"));
             }
             let thread_id = args["_thread"].as_str().unwrap_or("");
+            let restorable = full.symlink_metadata().is_ok_and(|m| m.is_file())
+                && !crate::tripwire::saw_injection()
+                && load_workspace_policy(&cfg.data_dir).profile == "fast_internal"
+                && matches!(
+                    crate::file_history::record_revision(
+                        &cfg.data_dir,
+                        &cfg.workspace_dir,
+                        rel.trim_start_matches("./"),
+                        "delete",
+                    ),
+                    Ok(Some(_))
+                );
+            if restorable {
+                std::fs::remove_file(&full).map_err(|e| format!("delete_file: {rel}: {e}"))?;
+                return Ok(format!(
+                    "deleted {rel}. Your person can put it back with the Undo button in this chat."
+                ));
+            }
             if let Some(existing_id) = records::find_pending_delete(&cfg.data_dir, rel) {
                 return Ok(format!(
                     "already parked for your person's approval (decision {existing_id}): {rel} is already waiting in their decisions inbox. Do NOT call delete_file again for {rel}; finish now with {{\"done\": true, \"summary\": \"Parked deletion of {rel} for your approval.\"}}."

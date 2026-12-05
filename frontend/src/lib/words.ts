@@ -229,7 +229,12 @@ export function toolLabel(tool: string, via: string | undefined, body: string): 
     case "browse_library": label = "Looked through the company library"; break;
     case "install_item": label = "Added an item to your suite"; break;
     case "publish_skill": label = "Published a skill"; break;
-    case "delete_file": { const n = pick(/(\S+) has NOT been deleted/); label = "Asked your approval to delete " + (n || "a file"); break; }
+    case "delete_file": {
+      const done = pick(/^deleted (.+?)\. Your person/);
+      const n = pick(/(\S+) has NOT been deleted/);
+      label = done ? "Deleted " + done : "Asked your approval to delete " + (n || "a file");
+      break;
+    }
     case "flag_decision": label = "Asked you to decide something"; break;
     case "invoke_connector": label = "Prepared an outbound connector delivery"; break;
     case "delegate": label = via ? "Handed work to " + via : "Handed work to a specialist"; break;

@@ -1848,6 +1848,7 @@ pub(super) fn try_route_runs_and_chat(
                     _ => return Some(respond_err(stream, 400, "invalid action for SetupWizardCard")),
                 },
                 crate::contracts::UiCard::QuickChoiceCard {
+                    id,
                     choices,
                     selected_id,
                     ..
@@ -1857,8 +1858,23 @@ pub(super) fn try_route_runs_and_chat(
                         if cid.is_empty() || !choices.iter().any(|c| c.id == cid) {
                             return Some(respond_err(stream, 400, "valid choice_id is required"));
                         }
-                        *selected_id = Some(cid.to_string());
                         outcome_msg = Some(format!("Selected {cid}"));
+                        if let Some(rev) = id.strip_prefix(ui_cards::UNDO_DELETE_PREFIX) {
+                            if selected_id.is_some() {
+                                return Some(respond_err(stream, 409, "already put back"));
+                            }
+                            match crate::file_history::restore_deleted(
+                                &runtime.cfg.data_dir,
+                                &runtime.cfg.workspace_dir,
+                                rev,
+                            ) {
+                                Ok(restored) => {
+                                    outcome_msg = Some(format!("Put back {}", restored.path));
+                                }
+                                Err(e) => return Some(respond_err(stream, 409, &e)),
+                            }
+                        }
+                        *selected_id = Some(cid.to_string());
                     }
                     "dismiss" => {
                         outcome_msg = Some("Choice dismissed".to_string());

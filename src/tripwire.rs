@@ -2224,6 +2224,11 @@ pub fn pre_tool(tool: &str, args: &Value, library_skill: bool) -> PreTool {
     with_current(|t| t.pre_tool(tool, args, library_skill)).unwrap_or(PreTool::Proceed)
 }
 
+/// Whether this run has read content that tried to give the agent instructions.
+pub fn saw_injection() -> bool {
+    with_current(|t| t.injected).unwrap_or(false)
+}
+
 /// Observe one tool call's outcome (sandbox escapes, phantom tools,
 /// injected content).
 pub fn post_tool(tool: &str, args: &Value, result: &Result<String, String>) {

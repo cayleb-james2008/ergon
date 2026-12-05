@@ -845,7 +845,9 @@ export function useErgonState() {
             : payload.action === "deny"
               ? "Action held."
               : payload.action === "choose"
-                ? "Selection saved."
+                ? payload.choice_id === "undo"
+                  ? "File put back."
+                  : "Selection saved."
                 : "Updated card.";
         toast.success(label);
         announce(label);

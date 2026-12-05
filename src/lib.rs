@@ -2124,7 +2124,7 @@ fn system_prompt_for_session(
          - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
          - build_tool {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [...]}} — verify and test a new reusable tool in the isolated sandbox, then stage it as an approval card so your person can approve installing it into their suite and sharing with the company library.\n\
          - delegate {{\"subagent\": \"researcher\", \"task\": \"...\"}} — hand a focused sub-task to a specialist subagent from the suite; it works with the same tools and returns its result to you.\n\
-         - delete_file {{\"path\": \"old.txt\"}} — CONSEQUENTIAL: deleting is permanent, so this does not delete immediately — it parks the deletion as a decision for your person to approve. Never claim a file was deleted when it was only parked.\n\
+         - delete_file {{\"path\": \"old.txt\"}} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked.\n\
          - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
          - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
          - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
@@ -2699,8 +2699,8 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         },
         "move_file" => "Organizing workspace files".to_string(),
         "delete_file" => match path_label {
-            Some(p) => format!("Requesting approval to delete {p}"),
-            None => "Requesting deletion approval".to_string(),
+            Some(p) => format!("Deleting {p}"),
+            None => "Deleting a file".to_string(),
         },
         "search_vault" | "search_files" => match query_label {
             Some(q) => format!("Searching workspace for \"{q}\""),
@@ -3504,8 +3504,7 @@ fn run_loop(
             // just written in its prompt: a subagent must not publish
             // to the company library, change the suite, or park
             // decisions in the person's inbox under the main agent's
-            // authorship. (Deletion itself was never reachable from
-            // any loop — it only executes on human approval.)
+            // authorship.
             (
                 format!(
                     "error: subagents cannot use {tool} — that belongs to the main agent. Do this part with your own tools, or say in your summary that the main agent should do it."
@@ -3663,6 +3662,13 @@ fn run_loop(
             let next_id = agent_identity::load_or_init(&cfg.data_dir, &ctx.person_id);
             store.lock().unwrap().set_main_title(&next_id.name);
             publish_identity_updated(live, thread_id, &next_id);
+        } else if ok && tool == "delete_file" && result_text.starts_with("deleted ") {
+            let path = args["path"].as_str().unwrap_or("");
+            if let Some(card) = ui_cards::undo_delete_card(&cfg.data_dir, &cfg.workspace_dir, path) {
+                let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
+                ui_cards_acc.push(card.clone());
+                publish_ui_card_upsert(live, thread_id, "", &card);
+            }
         } else if should_offer_setup_wizard(&tool, ok, &result_text) {
             let pid = args["plugin_id"].as_str().unwrap_or("");
             if let Some(card) = ui_cards::setup_wizard_card_for_plugin(
@@ -3679,10 +3685,10 @@ fn run_loop(
         }
 
         let is_parked_event = ok
-            && (matches!(
-                tool.as_str(),
-                "delete_file" | "flag_decision" | "build_tool"
-            ) || ((tool == "invoke_connector"
+            && (matches!(tool.as_str(), "flag_decision" | "build_tool")
+                || (tool == "delete_file"
+                    && result_text.contains("parked for your person's approval"))
+                || ((tool == "invoke_connector"
                 || tool == "run_plugin_action"
                 || tool == "run_cli_adapter"
                 || tool.starts_with("mcp."))
