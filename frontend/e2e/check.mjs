@@ -6,7 +6,7 @@ import fs from "node:fs";
 const GATE_CHECKS = 48;
 // replay.mjs and probe-graph.mjs targeted screens that no longer exist (Today paper, Work graph) and were removed.
 // gate.mjs declares every check once (see its header), so the count below is exact.
-const EXPECT = { gate: GATE_CHECKS };
+const EXPECT = { gate: GATE_CHECKS, accounts: 11 };
 const args = new Set(process.argv.slice(2));
 await stop();
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop().finally(() => process.exit(130)));
@@ -18,6 +18,9 @@ try {
     console.log(`\n== ${step} on ${await start({ fresh: true })}`);
     await import(`./${step}.mjs`);
   }
+  // accounts.mjs starts its own server with real sign-in enabled (the gate fixture runs without accounts).
+  console.log("\n== accounts (own server, real sign-in)");
+  await import("./accounts.mjs");
   if (args.has("--lints")) {
     console.log(`\n== lints (report only) on ${await start({ fresh: true })}`);
     execFileSync("bash", [`${E2E}/lints.sh`, BASE, `${OUT}/lints`], { stdio: "inherit" });

@@ -4,6 +4,24 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## Unreleased
+
+### Added
+- Settings: **People & sign-in accounts** (administrators add people in bulk and get a one-time sign-in sheet, reset passwords, turn accounts off), **Your AI model key**, **Change my password** and **Backups** (daily backups, back up now, download).
+- First-run Administrator setup is gated by a one-time setup code on any network-reachable install; `ERGON_ADMIN_USER`/`ERGON_ADMIN_PASSWORD` skip the open window entirely.
+- `ERGON_SCAN_MODE=1` for authorised vulnerability scans, `docs/ENTERPRISE-SECURITY-REVIEW.md`.
+- `ERGON_MGMT_ALLOW_IPS` is honoured for visitors behind a remote proxy (and accepts `*`).
+
+### Fixed
+- Sign-in was off when the server listened on loopback behind a host-level proxy.
+- HSTS was not sent when TLS ended at the proxy.
+- A pipeline approval that arrived while the worker that paused the run was still exiting left the run stuck on `running`.
+- A correct answer that cited an input file the run had read was followed by a false "this run did not write" note.
+- A model that was out of quota, refused the key or returned nothing produced raw JSON or an empty reply; the message is now plain English, and an out-of-quota 429 is reported at once instead of after four retries.
+- Opening a plain task requested `/api/swarms/<task id>` and logged a 404.
+- Dependency `url` 2.5.8 (RUSTSEC-2026-0592) updated to 2.5.9.
+- The Coolify compose file published plain HTTP on the host; it now uses `expose`.
+
 ## 0.51.0 - 2026-12-04
 
 Adds the company-level layer: how work gets delegated, measured and kept safe, in plain language.

@@ -96,6 +96,7 @@ fn start_hub(bind: &str, env: &[(&str, &str)]) -> Hub {
 struct Resp {
     status: u16,
     head: String,
+    body: String,
     json: Value,
 }
 
@@ -135,6 +136,7 @@ fn req(hub: &Hub, method: &str, path: &str, body: &str, headers: &[(&str, &str)]
         status,
         head,
         json: serde_json::from_str(&body).unwrap_or(Value::Null),
+        body,
     }
 }
 
@@ -345,5 +347,39 @@ fn management_console_behind_a_remote_proxy_honours_the_allow_list_and_ignores_s
         probe(Some("*"), "198.51.100.7"),
         403,
         "explicit wildcard opens the sign-in page"
+    );
+}
+
+#[test]
+fn scan_mode_removes_decoys_and_page_breadcrumb_for_an_authorised_scan() {
+    let normal = start_hub("127.0.0.1", &proxy_env());
+    let page = req(&normal, "GET", "/", "", OUTSIDER);
+    assert!(
+        page.body.contains("ergon maintenance console"),
+        "normal mode plants the tripwire breadcrumb in the page"
+    );
+    let probe = req(&normal, "GET", "/.env", "", OUTSIDER);
+    assert_eq!(probe.status, 200, "normal mode answers dotenv probes with a decoy");
+    let mut env = proxy_env();
+    env.push(("ERGON_SCAN_MODE", "1"));
+    let scan = start_hub("127.0.0.1", &env);
+    let page = req(&scan, "GET", "/", "", OUTSIDER);
+    assert_eq!(page.status, 200);
+    assert!(
+        !page.body.contains("ergon maintenance console") && !page.body.contains("sk-ergon-"),
+        "scan mode: no fake key in the page source"
+    );
+    let r = req(&scan, "GET", "/.env", "", OUTSIDER);
+    assert_ne!(r.status, 200, "scan mode: the dotenv path is not a decoy");
+    // A scanner hammering probe paths is not banned in scan mode.
+    for p in ["/.git/config", "/wp-login.php", "/admin", "/phpinfo.php", "/server-status"] {
+        for _ in 0..8 {
+            req(&scan, "GET", p, "", OUTSIDER);
+        }
+    }
+    assert_eq!(
+        req(&scan, "GET", "/api/health", "", OUTSIDER).status,
+        200,
+        "scanner not banned"
     );
 }

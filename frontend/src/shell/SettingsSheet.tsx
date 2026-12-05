@@ -34,6 +34,9 @@ import { SlidingNumber } from "@/components/ui/sliding-number";
 import { FocusSheet, openThing } from "@/chrome/FocusSheet";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill, Tag } from "@/parts";
+import { BackupsPanel } from "@/shell/BackupsPanel";
+import { ModelKeyPanel } from "@/shell/ModelKeyPanel";
+import { PasswordPanel } from "@/shell/PasswordPanel";
 import { PeoplePanel } from "@/shell/PeoplePanel";
 import {
   convertDelegationItem,
@@ -414,7 +417,10 @@ export function SettingsSheet({
             </div>
           </div>
 
+          {auth?.user && <ModelKeyPanel />}
+          {auth?.user && <PasswordPanel />}
           {auth?.user?.role === "admin" && <PeoplePanel />}
+          {auth?.user?.role === "admin" && <BackupsPanel />}
 
           {serverMode !== "manager" && (
             <>
