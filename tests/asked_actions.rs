@@ -515,3 +515,35 @@ fn nobody_runs_programs_or_opens_files_on_another_persons_computer() {
     }
 }
 
+
+#[cfg(unix)]
+#[test]
+fn stop_ends_a_program_running_on_the_persons_computer() {
+    let pc = test_root("pc-stop");
+    let script = "import pathlib,time; pathlib.Path('started').write_text('x'); time.sleep(25); pathlib.Path('finished').write_text('x')";
+    let o = office(
+        "pc-stop",
+        "Reports API",
+        vec![on_pc(json!({"action": "run", "program": "python3", "args": ["-c", script], "cwd": pc.to_string_lossy()}))],
+    );
+    pair_own_computer(&o, "default");
+    let app = o.app;
+    let chat = std::thread::spawn(move || {
+        let body = json!({"message": "Run that python3 job on my computer", "thread_id": "main"});
+        http(app, "POST", "/api/chat", Some(&body.to_string()))
+    });
+    for _ in 0..500 {
+        if pc.join("started").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(pc.join("started").exists(), "the program started");
+    let pressed = std::time::Instant::now();
+    let (status, body) = http(app, "POST", "/api/runs/active/cancel", Some("{}"));
+    assert_eq!(status, 200, "{body}");
+    let _ = chat.join().unwrap();
+    let took = pressed.elapsed();
+    assert!(took < std::time::Duration::from_secs(10), "still running after Stop: {took:?}");
+    assert!(!pc.join("finished").exists());
+}

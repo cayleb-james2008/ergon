@@ -840,6 +840,9 @@ pub(super) fn try_route_runs_and_chat(
             if matched.is_empty() && matching_pipes.is_empty() {
                 respond_err(stream, 404, "no matching active run")
             } else {
+                // A program the run started on their own computer ends too.
+                let who = person.id.clone();
+                std::thread::spawn(move || crate::desktop_control::stop_pc_work(&who));
                 let ts_ms = records::now_millis();
                 let mut cancelled_run_ids = Vec::with_capacity(matched.len() + matching_pipes.len());
                 for (run_id, thread_id) in &matched {

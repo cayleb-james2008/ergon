@@ -1148,7 +1148,7 @@ pub fn get_node_lease(node_id: &str) -> Option<NodeWriteLease> {
 fn is_mutating_rpc_method(method: &str, params: &Value) -> bool {
     match method {
         "screen.capture" | "a11y.tree" | "fs.read" | "diag.bundle" | "session.status"
-        | "list_windows" | "ticket.sync" => false,
+        | "list_windows" | "ticket.sync" | "exec.stop" => false,
         "exec.run" => {
             if params["read_only"].as_bool() == Some(true)
                 && params["elevated"].as_bool() != Some(true)
@@ -2368,6 +2368,30 @@ pub fn connect_and_serve_node_once(
                         }
                         let _ = write_ws_frame(&mut stream, WsOpcode::Close, b"", true);
                         return Ok(());
+                    }
+
+                    // Stop: end the programs running now and stay connected.
+                    if method == "exec.stop" {
+                        let killed = tracker.kill_all();
+                        let _ = append_node_audit(
+                            data_dir,
+                            msg["meta"]["actor_id"].as_str().unwrap_or("hub"),
+                            msg["meta"]["actor_role"].as_str().unwrap_or("employee"),
+                            None,
+                            "exec.stop",
+                            true,
+                            None,
+                            None,
+                        );
+                        let reply = json!({
+                            "jsonrpc": "2.0",
+                            "id": rpc_id,
+                            "result": { "ok": true, "killed_pids": killed }
+                        });
+                        if let Ok(bytes) = encode_ws_json(&reply, e2ee_key.as_ref()) {
+                            let _ = write_ws_frame(&mut stream, WsOpcode::Text, &bytes, true);
+                        }
+                        continue;
                     }
 
                     // Dispatch RPC on a worker thread so `session.disconnect` can preempt

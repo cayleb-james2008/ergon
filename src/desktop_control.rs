@@ -976,6 +976,50 @@ pub struct DesktopActionOutput {
 /// The longest a program the assistant starts on a paired computer may run.
 const PC_WORK_TIMEOUT_MS: u64 = 30_000;
 
+/// Programs running now on someone's own computer: (person, computer).
+static PC_RUNNING: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+struct PcRunning(String, String);
+
+impl PcRunning {
+    fn start(person_id: &str, node_id: &str) -> Self {
+        let entry = (person_id.to_string(), node_id.to_string());
+        PC_RUNNING.lock().unwrap_or_else(|p| p.into_inner()).push(entry.clone());
+        PcRunning(entry.0, entry.1)
+    }
+}
+
+impl Drop for PcRunning {
+    fn drop(&mut self) {
+        let mut running = PC_RUNNING.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(i) = running.iter().position(|(p, n)| *p == self.0 && *n == self.1) {
+            running.remove(i);
+        }
+    }
+}
+
+/// The person pressed Stop: end what their assistant is running on their computer.
+pub fn stop_pc_work(person_id: &str) {
+    let nodes: Vec<String> = PC_RUNNING
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .filter(|(person, _)| person == person_id)
+        .map(|(_, node)| node.clone())
+        .collect();
+    for node in nodes {
+        let _ = crate::remote_tunnel::rpc_call_from_control(
+            &node,
+            "exec.stop",
+            json!({}),
+            person_id,
+            "employee",
+            None,
+            5_000,
+        );
+    }
+}
+
 /// Rebuild the request for a program or file on a paired computer from the
 /// few fields that are allowed.
 pub fn pc_work_params(exec_action: &str, args: &Value) -> Result<Value, String> {
@@ -1361,6 +1405,8 @@ pub fn execute_desktop_action(
             "status" => "session.status",
             other => other,
         };
+        let running = (pc_work && rpc_method == "exec.run")
+            .then(|| PcRunning::start(caller_person_id, &node_id));
         let rpc_res = crate::remote_tunnel::rpc_call_from_control(
             &node_id,
             rpc_method,
@@ -1370,6 +1416,7 @@ pub fn execute_desktop_action(
             None,
             if pc_work { PC_WORK_TIMEOUT_MS + 5_000 } else { 10_000 },
         );
+        drop(running);
         let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let mut nodes_store = NodesStore::load(root_data_dir);
         let mut sessions_store = SessionsStore::load(root_data_dir);

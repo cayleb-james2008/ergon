@@ -20,7 +20,7 @@ itself from the newest release (see README, "Versions and updates").
 - Wrong passwords for one account are now limited across all addresses (30 in 15 minutes). An address that has already signed in to that account is not shut out by other people's guesses.
 
 ### Added
-- Your agent can run programs and read and write files on **your own** paired computer, from a shared server too. Never on anyone else's, never a shell, raised rights or a password or key file. A replaced file keeps its old copy, every action is in the activity log, and a program is stopped after 30 seconds.
+- Your agent can run programs and read and write files on **your own** paired computer, from a shared server too. Never on anyone else's, never a shell, raised rights or a password or key file. A replaced file keeps its old copy, every action is in the activity log, and a program is stopped after 30 seconds, or at once when you press **Stop** in the chat.
 - Settings: **People & sign-in accounts** (administrators add people in bulk and get a one-time sign-in sheet, reset passwords, turn accounts off), **Your AI model key**, **Change my password** and **Backups** (daily backups, back up now, download).
 - First-run Administrator setup is gated by a one-time setup code on any network-reachable install; `ERGON_ADMIN_USER`/`ERGON_ADMIN_PASSWORD` skip the open window entirely.
 - `ERGON_SCAN_MODE=1` for authorised vulnerability scans, `docs/ENTERPRISE-SECURITY-REVIEW.md`.
