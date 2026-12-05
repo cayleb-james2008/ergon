@@ -792,4 +792,7 @@ fn a_colleague_is_never_asked_about_a_held_memory_note() {
     assert!(sec["events"].to_string().contains("for bea"), "{sec}");
     let today = http_h(port, "GET", "/api/today", None, &[&admin]).json();
     assert!(today["events"].to_string().contains("for bea"), "{today}");
+    // The console's Governance page reads this one.
+    let console = http_h(port, "GET", "/api/management/security", None, &[&admin]).json();
+    assert!(console["set_aside_notes"].to_string().contains("for bea"), "{console}");
 }

@@ -30,7 +30,7 @@ itself from the newest release (see README, "Versions and updates").
 - **What you ask for just happens.** In a run you start yourself, sends you asked for go without a second yes. It still asks for money, for erasing, for an address you never gave, and after the agent has read text that tries to give it instructions. Schedules, webhooks and a strict workspace ask as before.
 - Deleting a file that history can put back happens at once, with an **Undo** button (in the public demo too).
 - On a one-person computer, programs the task needs run without asking, and a tool the agent builds turns on when its tests pass. Both still ask for anything that deletes, overwrites, installs or sends, and, once the chat has read content the agent did not write, unless your message names the program or asks for the tool. A program is not sandboxed: it can do whatever your account on that computer can.
-- A held memory note no longer interrupts a colleague. It is not saved, and the administrator sees a line on Today.
+- A held memory note no longer interrupts a colleague. It is not saved, and the administrator sees it on the console's Governance page.
 - The agent is told never to answer only "blocked": it does the rest and says what is left.
 - **Call** your agent from the top right corner, on Chat and Live View.
 - The few approval cards left ask a plain question, such as "Save report.txt on your computer?".

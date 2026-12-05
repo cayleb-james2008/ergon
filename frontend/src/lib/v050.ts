@@ -438,6 +438,7 @@ export type ManagementSecurityPayload = {
   tls_enabled: boolean;
   e2ee_enforced: boolean;
   network_host_installers_disabled: boolean;
+  set_aside_notes?: Array<{ ts: number; title: string; detail: string }>;
 };
 
 export type ManagementSwarmSummary = SwarmSummary & {
