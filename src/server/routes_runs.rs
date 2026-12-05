@@ -622,8 +622,8 @@ pub(super) fn try_route_runs_and_chat(
             let _place = if once {
                 None
             } else {
-                match state.live.take(format!("person:{}", person.id)) {
-                    Ok(place) => Some(place),
+                match live::take(format!("person:{}", person.id)) {
+                    Ok(place) => place,
                     Err((status, msg)) => return Some(respond_err(stream, status, msg)),
                 }
             };

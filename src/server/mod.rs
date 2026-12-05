@@ -54,8 +54,6 @@ pub struct LiveModelConfig {
 pub struct AppState {
     /// Root config (data dir + startup model route).
     pub cfg: Config,
-    /// Open windows and paired computers, counted apart from ordinary requests.
-    live: Arc<live::LiveConns>,
     /// Live mutable model configuration updated by POST /api/config without restarting.
     pub model_cfg: Arc<Mutex<LiveModelConfig>>,
     /// The company library — one shared store of skills, subagents
@@ -633,7 +631,6 @@ pub(super) fn serve_inner(
     let mgmt_allow_ips =
         parse_mgmt_allow_ips(&std::env::var("ERGON_MGMT_ALLOW_IPS").unwrap_or_default());
     let state = Arc::new(AppState {
-        live: Arc::default(),
         cfg,
         model_cfg,
         library: Arc::new(Mutex::new(library)),
@@ -740,6 +737,7 @@ pub(super) fn serve_inner(
     const WARM_WORKER_FLOOR: usize = 2;
     // Requests being served. Long-lived connections leave this count (see `live`).
     let active_conns = Arc::new(AtomicUsize::new(0));
+    let live_conns = Arc::<live::LiveConns>::default();
     struct PoolInner {
         queue: VecDeque<(std::net::TcpStream, live::RequestPlace)>,
         idle_workers: usize,
@@ -778,17 +776,21 @@ pub(super) fn serve_inner(
                     let _ = stream.flush();
                     continue;
                 }
-                let guard = live::RequestPlace(active_conns.clone());
+                let guard = live::RequestPlace {
+                    active: active_conns.clone(),
+                    live: live_conns.clone(),
+                };
                 let (lock, cvar) = &*pool;
                 let mut inner = lock.lock().unwrap_or_else(|p| p.into_inner());
                 inner.queue.push_back((stream, guard));
                 if inner.queue.len() > inner.idle_workers + inner.starting_workers
-                    && inner.total_workers < MAX_ACTIVE_CONNS + state.live.count()
+                    && inner.total_workers < MAX_ACTIVE_CONNS + live_conns.count()
                 {
                     inner.total_workers += 1;
                     inner.starting_workers += 1;
                     let pool_w = pool.clone();
                     let state_w = state.clone();
+                    let live_w = live_conns.clone();
                     if std::thread::Builder::new()
                         .name("ergon-http".to_string())
                         .stack_size(2 * 1024 * 1024)
@@ -828,7 +830,7 @@ pub(super) fn serve_inner(
                                             && (g.shutting_down
                                                 || (wait_res.timed_out()
                                                     && g.total_workers
-                                                    > WARM_WORKER_FLOOR + state_w.live.count()))
+                                                    > WARM_WORKER_FLOOR + live_w.count()))
                                         {
                                             break None;
                                         }
@@ -879,7 +881,7 @@ pub(super) fn serve_inner(
     let deadline = std::time::Instant::now() + grace;
     let mut logged_drain = false;
     loop {
-        let conns = active_conns.load(Ordering::SeqCst) + state.live.count();
+        let conns = active_conns.load(Ordering::SeqCst) + live_conns.count();
         let runs = RUNS_IN_FLIGHT.load(Ordering::SeqCst);
         let routines = state
             .running_routines

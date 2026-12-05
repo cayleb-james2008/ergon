@@ -13,11 +13,16 @@ const MAX_LIVE: usize = 2048;
 const MAX_LIVE_PER_OWNER: usize = 64;
 
 /// One of the places for connections that are serving a request.
-pub(super) struct RequestPlace(pub(super) Arc<AtomicUsize>);
+pub(super) struct RequestPlace {
+    /// Requests being served by this server.
+    pub(super) active: Arc<AtomicUsize>,
+    /// This server's long-lived connections, for a request that turns into one.
+    pub(super) live: Arc<LiveConns>,
+}
 
 impl Drop for RequestPlace {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.active.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -42,27 +47,35 @@ impl LiveConns {
         self.total.load(Ordering::SeqCst)
     }
 
-    /// Moves this worker's connection from a request place to a long-lived one.
-    /// `Err` carries the HTTP status and message to answer with.
-    pub(super) fn take(self: &Arc<Self>, owner: String) -> Result<LivePlace, (u16, &'static str)> {
-        {
-            let mut owners = self.owners.lock().unwrap_or_else(|p| p.into_inner());
-            if self.count() >= MAX_LIVE {
-                return Err((503, "server busy — too many live connections"));
-            }
-            let held = owners.entry(owner.clone()).or_insert(0);
-            if *held >= MAX_LIVE_PER_OWNER {
-                return Err((429, "too many open windows — close some and try again"));
-            }
-            *held += 1;
-            self.total.fetch_add(1, Ordering::SeqCst);
+    fn claim(self: &Arc<Self>, owner: String) -> Result<LivePlace, (u16, &'static str)> {
+        let mut owners = self.owners.lock().unwrap_or_else(|p| p.into_inner());
+        if self.count() >= MAX_LIVE {
+            return Err((503, "server busy — too many live connections"));
         }
-        REQUEST_PLACE.with(|place| place.borrow_mut().take());
+        let held = owners.entry(owner.clone()).or_insert(0);
+        if *held >= MAX_LIVE_PER_OWNER {
+            return Err((429, "too many open windows — close some and try again"));
+        }
+        *held += 1;
+        self.total.fetch_add(1, Ordering::SeqCst);
         Ok(LivePlace {
             conns: self.clone(),
             owner,
         })
     }
+}
+
+/// Moves the connection this worker is serving from a request place to a
+/// long-lived one. A thread that serves no accepted connection holds no request
+/// place, so there is nothing to count. `Err` carries the HTTP status and message.
+pub(super) fn take(owner: String) -> Result<Option<LivePlace>, (u16, &'static str)> {
+    let live = REQUEST_PLACE.with(|place| place.borrow().as_ref().map(|r| r.live.clone()));
+    let Some(live) = live else {
+        return Ok(None);
+    };
+    let place = live.claim(owner)?;
+    REQUEST_PLACE.with(|place| place.borrow_mut().take());
+    Ok(Some(place))
 }
 
 impl Drop for LivePlace {

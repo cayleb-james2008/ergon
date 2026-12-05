@@ -503,7 +503,7 @@ pub fn try_route_manage(
                 &nonce,
                 &sig,
             ) {
-                Ok(node) => match state.live.take(format!("node:{}", node.id)) {
+                Ok(node) => match live::take(format!("node:{}", node.id)) {
                     Ok(_place) => crate::remote_tunnel::upgrade_and_serve_tunnel_io_with_nonce(
                         ServerTunnelIo(stream),
                         &ws_key,
