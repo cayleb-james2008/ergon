@@ -34,6 +34,7 @@ itself from the newest release (see README, "Versions and updates").
 - The agent is told never to answer only "blocked": it does the rest and says what is left.
 - **Call** your agent from the top right corner, on Chat and Live View.
 - The few approval cards left ask a plain question, such as "Save report.txt on your computer?".
+- The step row in the chat names the document it writes, such as "Writing Supplier summary".
 - The management console's sidebar header shows the Ergon logo alone, so the name appears once.
 - Simpler home screens: the owner, "won't do" and "blocked" remarks are gone. The employee screen no longer shows company cost or personality chips (naming stays in Settings and the sidebar). The console shows spend and one modeled value line, without the fingerprint card.
 

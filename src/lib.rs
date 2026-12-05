@@ -2800,6 +2800,13 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
         .map(|s| truncate(s, 48));
 
+    // A new document is named in its row: the chat shows no other line for it.
+    let title_label = args["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
+        .map(|s| truncate(s, 48));
+
     let msg = match tool {
         "list_dir" => "Checking workspace files".to_string(),
         "read_file" => match path_label {
@@ -2832,8 +2839,14 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "compare_documents" => "Comparing document changes".to_string(),
         "draft_brief" => "Drafting brief from sources".to_string(),
         "extract_tables" => "Extracting structured table".to_string(),
-        "write_document" => "Composing document".to_string(),
-        "make_spreadsheet" => "Building spreadsheet".to_string(),
+        "write_document" => match title_label {
+            Some(t) => format!("Writing {t}"),
+            None => "Composing document".to_string(),
+        },
+        "make_spreadsheet" => match title_label {
+            Some(t) => format!("Building {t}"),
+            None => "Building spreadsheet".to_string(),
+        },
         "export_file" => match path_label {
             Some(p) => format!("Exporting {p}"),
             None => "Exporting deliverable".to_string(),
