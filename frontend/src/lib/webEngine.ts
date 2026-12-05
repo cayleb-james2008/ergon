@@ -9293,6 +9293,7 @@ function resolveWebPlugins(st: PersonStore): {
       await persist();
       return jsonRes({ deleted: sid });
     }
+    if (method === "GET" && path === "/api/health") return jsonRes({ ok: true });
     if (method === "GET" && path === "/api/decisions") return jsonRes({ decisions: st.decisions });
     if (method === "POST" && path.startsWith("/api/decisions/")) {
       const [rawId, action] = path.slice("/api/decisions/".length).split("/");
