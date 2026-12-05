@@ -739,11 +739,9 @@ where
             &pc_name,
         )
         .map_err(|e| format!("could not register the workstation agent task: {e}"))?;
-    } else if is_host {
-        let _ = hidden_cmd("schtasks.exe")
-            .args(["/Delete", "/TN", "ErgonNodeAgent", "/F"])
-            .output();
     }
+    // The hub edition never touches ErgonNodeAgent: on a PC that also runs the employee
+    // edition, that task belongs to the employee install.
 
     on_progress(88, "Creating desktop and Start Menu shortcuts...");
     create_shortcuts(&desktop_exe, install_dir, is_host, port)?;
@@ -835,21 +833,35 @@ where
         .args(["advfirewall", "firewall", "delete", "rule", &format!("name={rule}")])
         .output();
 
+    // The two editions share the "Ergon" Start Menu folder and the public desktop, so each one
+    // removes only its own shortcut and the folder only when nothing else is left in it.
+    let own_lnk = if is_management_edition() {
+        "Ergon Management Console.lnk"
+    } else {
+        "Ergon.lnk"
+    };
     let ps_clean = r#"
-$items = @(
+$lnk = '__LNK__'
+$folders = @(
   (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Ergon'),
-  (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Ergon'),
-  (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Ergon.lnk'),
-  (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'Ergon Management Console.lnk'),
-  (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Ergon.lnk'),
-  (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Ergon Management Console.lnk')
+  (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Ergon')
 )
-foreach ($i in $items) {
-  if (Test-Path -LiteralPath $i) { Remove-Item -LiteralPath $i -Recurse -Force -ErrorAction SilentlyContinue }
+$files = @(
+  (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) $lnk),
+  (Join-Path ([Environment]::GetFolderPath('Desktop')) $lnk)
+) + ($folders | ForEach-Object { Join-Path $_ $lnk })
+foreach ($f in $files) {
+  if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
 }
-"#;
+foreach ($d in $folders) {
+  if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue)) {
+    Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
+  }
+}
+"#
+    .replace("__LNK__", own_lnk);
     let _ = hidden_cmd("powershell.exe")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_clean])
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_clean])
         .output();
 
     let key = arp_reg_key();
