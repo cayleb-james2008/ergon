@@ -8,6 +8,7 @@ import {
   Inbox,
   Laptop,
   LayoutDashboard,
+  KeyRound,
   Lock,
   Menu,
   MessageSquare,
@@ -46,6 +47,7 @@ export type ManagementSection =
   | "fleet"
   | "growth"
   | "readiness"
+  | "keys"
   | "governance";
 
 const NAV_ITEMS: Array<{
@@ -89,6 +91,12 @@ const NAV_ITEMS: Array<{
     label: "Readiness & Evals",
     desc: "6-dimension maturity scorecard, champions & blind model benchmarks",
     Icon: Gauge,
+  },
+  {
+    id: "keys",
+    label: "AI Keys",
+    desc: "Assign, test and replace each employee's model key",
+    Icon: KeyRound,
   },
   {
     id: "governance",

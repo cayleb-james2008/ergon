@@ -787,66 +787,12 @@ pub(super) fn try_route_system(
         ("GET", "/api/config/personal") => {
             respond_json(stream, 200, &personal_config_json(state, runtime))
         }
-        ("PUT" | "POST", "/api/config/personal") => {
-            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-            if parsed["reset_to_company"].as_bool() == Some(true) {
-                if let Err(e) = clear_person_model_override(&runtime.cfg.data_dir) {
-                    return Some(respond_err(stream, 500, &e));
-                }
-                return Some(respond_json(stream, 200, &personal_config_json(state, runtime)));
-            }
-            let cur = load_person_model_override(&runtime.cfg.data_dir).unwrap_or_default();
-            let next_base = match parsed.get("model_base_url").and_then(|v| v.as_str()) {
-                Some(raw) => {
-                    let b = raw.trim().trim_end_matches('/').to_string();
-                    if b.is_empty() {
-                        None
-                    } else if !(b.starts_with("http://") || b.starts_with("https://"))
-                        || parse_url_host_port(&b).is_none()
-                    {
-                        return Some(respond_err(
-                            stream,
-                            400,
-                            "model_base_url must be a valid http:// or https:// URL",
-                        ));
-                    } else {
-                        Some(b)
-                    }
-                }
-                None => cur.model_base_url,
-            };
-            let next_model = match parsed.get("model_id").and_then(|v| v.as_str()) {
-                Some(raw) => {
-                    let m = raw.trim().to_string();
-                    if m.is_empty() { None } else { Some(m) }
-                }
-                None => cur.model_id,
-            };
-            let clear_key = parsed["clear_api_key"].as_bool().unwrap_or(false);
-            let next_key = if clear_key {
-                None
-            } else if let Some(raw_k) = parsed.get("api_key").and_then(|v| v.as_str()) {
-                let k = raw_k.trim().to_string();
-                if k.is_empty() { cur.api_key } else { Some(k) }
-            } else {
-                cur.api_key
-            };
-            let ov = PersonModelOverride {
-                model_base_url: next_base,
-                model_id: next_model,
-                api_key: next_key,
-            };
-            if let Err(e) = save_person_model_override(&runtime.cfg.data_dir, &ov) {
-                return Some(respond_err(stream, 500, &e));
-            }
-            respond_json(stream, 200, &personal_config_json(state, runtime))
-        }
-        ("DELETE", "/api/config/personal") => {
-            if let Err(e) = clear_person_model_override(&runtime.cfg.data_dir) {
-                return Some(respond_err(stream, 500, &e));
-            }
-            respond_json(stream, 200, &personal_config_json(state, runtime))
-        }
+        // Employees cannot set, change or clear their own key: the management app assigns them.
+        ("PUT" | "POST" | "DELETE", "/api/config/personal") => respond_err(
+            stream,
+            403,
+            "model keys are assigned by your administrator in the management app",
+        ),
         ("GET", "/api/people") => {
             if auth_enforced && !principal.is_some_and(|p| p.role.is_admin()) {
                 return Some(respond_json(

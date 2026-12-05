@@ -3708,23 +3708,37 @@ export async function fetchPersonalModelConfig(): Promise<Res<PersonalModelConfi
   return call<PersonalModelConfigPayload>("/api/config/personal");
 }
 
-export async function savePersonalModelConfig(payload: {
-  model_base_url?: string;
-  model_id?: string;
-  api_key?: string;
-  clear_api_key?: boolean;
-  reset_to_company?: boolean;
-}): Promise<Res<PersonalModelConfigPayload>> {
-  return call<PersonalModelConfigPayload>("/api/config/personal", {
-    method: "POST",
-    body: payload,
-  });
+export type EmployeeModelKey = {
+  user_id: string;
+  username: string;
+  display_name: string;
+  disabled: boolean;
+  has_key: boolean;
+  key_hint: string | null;
+  model_base_url: string | null;
+  model_id: string | null;
+  check: { ok: boolean; error: string | null; checked_ms: number } | null;
+};
+
+export async function listEmployeeModelKeys(): Promise<Res<{ keys: EmployeeModelKey[]; company_key: boolean }>> {
+  return call("/api/management/model-keys");
 }
 
-export async function clearPersonalModelConfig(): Promise<Res<PersonalModelConfigPayload>> {
-  return call<PersonalModelConfigPayload>("/api/config/personal", {
-    method: "DELETE",
-  });
+export async function assignEmployeeModelKey(payload: {
+  user_id: string;
+  api_key: string;
+  model_base_url?: string;
+  model_id?: string;
+}): Promise<Res<EmployeeModelKey>> {
+  return call("/api/management/model-keys", { method: "POST", body: payload });
+}
+
+export async function revokeEmployeeModelKey(user_id: string): Promise<Res<EmployeeModelKey>> {
+  return call("/api/management/model-keys/revoke", { method: "POST", body: { user_id } });
+}
+
+export async function checkEmployeeModelKey(user_id: string): Promise<Res<EmployeeModelKey>> {
+  return call("/api/management/model-keys/check", { method: "POST", body: { user_id } });
 }
 
 export async function resetDismissedPluginRecommendations(): Promise<
