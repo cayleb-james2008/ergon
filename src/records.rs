@@ -2082,6 +2082,7 @@ impl ModelPrice {
 
 pub fn builtin_model_pricing() -> BTreeMap<String, ModelPrice> {
     let entries: &[(&str, f64, f64, f64)] = &[
+        ("hy4-flash", 0.07, 0.28, 0.07),
         ("deepseek-v4.1-flash", 0.14, 0.28, 0.035),
         ("deepseek-v4.1-flash-free", 0.14, 0.28, 0.035),
         ("deepseek-chat", 0.27, 1.10, 0.07),

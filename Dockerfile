@@ -29,7 +29,7 @@ ENV ERGON_HOST=0.0.0.0 \
     ERGON_TRUST_PROXY=1 \
     ERGON_DISABLE_HOST_APP_SCAN=1 \
     ERGON_MODEL_BASE_URL=https://opencode.ai/zen/go/v1 \
-    ERGON_MODEL_ID=deepseek-v4.1-flash
+    ERGON_MODEL_ID=hy4-flash
 
 VOLUME ["/data"]
 EXPOSE 8787
