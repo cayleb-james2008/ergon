@@ -67,11 +67,15 @@ pub(super) fn try_route_company_work(
                 );
             }
             if let Some(events) = today["events"].as_array_mut() {
-                for e in tripwire::events_for(&root_cfg.data_dir, &person.id, 200) {
+                // Colleagues' set-aside memory notes show here for whoever
+                // looks after this Ergon: they are a line, never a question.
+                let set_aside = tripwire::set_aside_for_admin(&root_cfg.data_dir, &person.id, 20);
+                let own = tripwire::events_for(&root_cfg.data_dir, &person.id, 200);
+                for (e, always) in own.into_iter().map(|e| (e, false)).chain(set_aside.into_iter().map(|e| (e, true))) {
                     let ts = e["ts"].as_u64().unwrap_or(0);
                     let sev = tripwire::Severity::from_label(e["severity"].as_str().unwrap_or(""));
                     let title = e["title"].as_str().unwrap_or("");
-                    if sev >= tripwire::Severity::Warning
+                    if (always || sev >= tripwire::Severity::Warning)
                         && records::date_string_local(ts) == date
                         && !decision_titles.iter().any(|t| t == title)
                     {

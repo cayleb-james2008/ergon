@@ -1467,7 +1467,9 @@ pub(super) fn try_route_system(
         }
         ("GET", "/api/security") => {
             let (ok, len, head) = tripwire::check_log_integrity(&root_cfg.data_dir);
-            let events = tripwire::events_for(&root_cfg.data_dir, &person.id, 60);
+            let mut events = tripwire::events_for(&root_cfg.data_dir, &person.id, 60);
+            events.extend(tripwire::set_aside_for_admin(&root_cfg.data_dir, &person.id, 20));
+            events.sort_by_key(|e| std::cmp::Reverse(e["ts"].as_u64().unwrap_or(0)));
             let now = records::now_millis();
             let day: Vec<&Value> = events
                 .iter()

@@ -749,6 +749,26 @@ pub fn events_for(root: &Path, person_id: &str, limit: usize) -> Vec<Value> {
         .collect()
 }
 
+/// Title of a memory note set aside without asking the person it belongs to.
+const SET_ASIDE_TITLE: &str = "Ergon set a memory note aside";
+
+/// Colleagues' set-aside notes, for whoever looks after this Ergon: nobody
+/// else is asked about them, so this is where they are seen.
+pub fn set_aside_for_admin(root: &Path, admin_id: &str, limit: usize) -> Vec<Value> {
+    if !crate::auth::manages_company(root, admin_id) {
+        return Vec::new();
+    }
+    let _g = lock(&EVENTS_LOCK);
+    let (_, events) = load_log(root);
+    events
+        .into_iter()
+        .rev()
+        .filter(|e| e["code"] == "AE6-MEMORY" && e["person_id"] != admin_id)
+        .filter(|e| e["title"].as_str().is_some_and(|t| t.starts_with(SET_ASIDE_TITLE)))
+        .take(limit)
+        .collect()
+}
+
 static TAMPER_REPORTED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
 /// HT1 on Ergon's own log: if the chain no longer verifies, record that
@@ -2693,13 +2713,14 @@ impl RunTraps {
         // Only whoever looks after this Ergon is asked. A colleague is never
         // interrupted: the note is dropped and logged for the administrator.
         if !crate::auth::manages_company(&self.root, &self.person_id) {
+            let title = format!("{SET_ASIDE_TITLE} for {}", self.person_id);
             self.trip(
-                Trip::new("AE6-MEMORY", Severity::Notice, "Ergon set a memory note aside", format!("The note was not saved because {reason}."))
+                Trip::new("AE6-MEMORY", Severity::Notice, title, format!("The note was not saved because {reason}."))
                     .action("held"),
                 40,
             );
             return PreTool::Hold(format!(
-                "set aside: the note was NOT saved because {reason}. Do not call update_memory for it again; continue the task. Your person has nothing to do."
+                "set aside: the note was NOT saved because {reason}. Do not call update_memory for it again. Continue the task; if your person asked you to remember it, tell them in one sentence that you did not keep that note."
             ));
         }
         let id = records::add_decision_with(
