@@ -167,6 +167,7 @@ export function ChatSpine({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const initialScrolledRef = useRef(false);
   const [attachHint, setAttachHint] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   const [suggestions, setSuggestions] = useState<PlaybookRecommendation[]>(FALLBACK_STARTERS);
   const [activeAction, setActiveAction] = useState<{
@@ -188,12 +189,7 @@ export function ChatSpine({
   const [economics, setEconomics] = useState<EconomicsSummary | null>(null);
   const [goalPanelOpen, setGoalPanelOpen] = useState(false);
   const [goals, setGoals] = useState<GoalLoop[]>([]);
-  const [goalTitle, setGoalTitle] = useState("");
   const [goalObjective, setGoalObjective] = useState("");
-  const [goalMetric, setGoalMetric] = useState("Checks passed");
-  const [goalTarget, setGoalTarget] = useState("100");
-  const [goalMaxCycles, setGoalMaxCycles] = useState("5");
-  const [goalMaxBudget, setGoalMaxBudget] = useState("1.50");
   const [savingGoal, setSavingGoal] = useState(false);
 
   const groupedSuggestions = useMemo(() => {
@@ -228,32 +224,23 @@ export function ChatSpine({
 
   const handleCreateGoal = async (e: FormEvent) => {
     e.preventDefault();
-    if (!goalTitle.trim() || !goalObjective.trim()) return;
-    const targetNum = Number.parseFloat(goalTarget);
-    const maxCycles = Number.parseInt(goalMaxCycles, 10);
-    const maxCost = Number.parseFloat(goalMaxBudget);
+    const objective = goalObjective.trim();
+    if (!objective || busy || uploading) return;
     setSavingGoal(true);
     const res = await createGoal({
-      title: goalTitle.trim(),
-      objective: goalObjective.trim(),
-      finish_criteria: [
-        {
-          metric: goalMetric.trim() || "Checks passed",
-          target: Number.isFinite(targetNum) ? targetNum : 100,
-          current: 0,
-        },
-      ],
-      max_cycles: Number.isFinite(maxCycles) && maxCycles > 0 ? maxCycles : 5,
-      max_cost_usd: Number.isFinite(maxCost) && maxCost > 0 ? maxCost : 1.5,
+      title: Array.from(objective).slice(0, 120).join(""),
+      objective,
+      finish_criteria: [{ metric: "Completed", target: 1, current: 0 }],
     });
     setSavingGoal(false);
     if (res.ok) {
       setGoals((prev) => [res.data.goal, ...prev]);
-      setGoalTitle("");
       setGoalObjective("");
-      toast.success("Goal tracking started.");
+      setGoalPanelOpen(false);
+      toast.success("Work added to your tracker. Review the result before marking it done.");
+      await onSend(objective);
     } else {
-      toast.error(res.error || "Could not start goal loop.");
+      toast.error(res.error || "Could not track this work.");
     }
   };
 
@@ -287,10 +274,10 @@ export function ChatSpine({
       .map((g) => ({
         id: g.id,
         title: "Check in on " + scrubUserText(g.title),
-        detail: "Your goal is still running. One answer from you moves it forward.",
-        action: "Check in",
+        detail: "Open your tracker to review this work.",
+        action: "Open tracker",
         source: "live" as const,
-        onAction: () => toast.success("Checked in on " + scrubUserText(g.title) + " — the goal is unchanged."),
+        onAction: () => setGoalPanelOpen(true),
       }));
     return items;
   }, [goals]);
@@ -304,7 +291,7 @@ export function ChatSpine({
         id: t.id,
         title: scrubUserText(t.title || t.id),
         date: plainDate(t.updated_ms ?? t.created_ms ?? t.title),
-        check: "Passed" as const,
+        check: "Needs review" as const,
         source: "live" as const,
       }));
     return real;
@@ -318,7 +305,7 @@ export function ChatSpine({
       accepted,
       budgetUsd: economics?.daily_budget_usd ?? 25,
       modeledUsd: accepted * 150,
-      source: economics ? "live" : "demo",
+      source: economics ? "live" : "unavailable",
     };
   }, [economics]);
 
@@ -328,17 +315,24 @@ export function ChatSpine({
       if (e.nativeEvent.isComposing || e.keyCode === 229) {
         return;
       }
-      if (!busy && draft.trim()) {
+      if (!busy && !uploading && draft.trim()) {
         void onSend();
       }
     }
   };
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     setAttachHint(false);
-    if (e.target.files && e.target.files.length > 0) {
-      void onUploadFiles(e.target.files);
-      e.target.value = "";
+    const files = Array.from(e.currentTarget.files || []);
+    e.currentTarget.value = "";
+    if (!files.length) return;
+    setUploading(true);
+    try {
+      await onUploadFiles(files);
+    } catch {
+      toast.error("Could not attach the selected files. Please try again.");
+    } finally {
+      setUploading(false);
     }
   };
 
@@ -804,7 +798,7 @@ export function ChatSpine({
                 );
               })}
 
-              {(busy || thoughts.length > 0) && (
+              {busy && (
                 <div className="w-full min-w-0 max-w-full" data-answers="2">
                   <WorkingThoughtStrip
                     thoughts={thoughts}
@@ -829,12 +823,12 @@ export function ChatSpine({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Target className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                <span className="text-sm font-medium text-ink">Track until done</span>
+                <span className="text-sm font-medium text-ink">Track work</span>
               </div>
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label="Close goal tracker"
+                aria-label="Close work tracker"
                 onClick={() => setGoalPanelOpen(false)}
               >
                 <X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -842,68 +836,14 @@ export function ChatSpine({
             </div>
 
             <form onSubmit={(e) => void handleCreateGoal(e)} className="flex flex-col gap-2">
-              <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-                <Input
-                  value={goalTitle}
-                  onChange={(e) => setGoalTitle(e.target.value)}
-                  aria-label="Goal title"
-                  placeholder="Goal title (e.g. Zero broken invoice formulas)"
-                  className="text-sm"
-                />
-                <Input
-                  value={goalObjective}
-                  onChange={(e) => setGoalObjective(e.target.value)}
-                  aria-label="Goal objective"
-                  placeholder="Target outcome (distinct from a recurring schedule)"
-                  className="text-sm"
-                />
-              </div>
-              <div className="grid min-w-0 gap-2 sm:grid-cols-4">
-                <Input
-                  value={goalMetric}
-                  onChange={(e) => setGoalMetric(e.target.value)}
-                  aria-label="Finish line check"
-                  placeholder="Check (e.g. Verified rows)"
-                  className="text-sm"
-                />
-                <Input
-                  type="number"
-                  step="any"
-                  value={goalTarget}
-                  onChange={(e) => setGoalTarget(e.target.value)}
-                  aria-label="Target value"
-                  placeholder="Target"
-                  className="font-mono text-sm"
-                />
-                <Input
-                  type="number"
-                  min={1}
-                  value={goalMaxCycles}
-                  onChange={(e) => setGoalMaxCycles(e.target.value)}
-                  aria-label="Max cycles"
-                  placeholder="Max steps"
-                  className="font-mono text-sm"
-                />
-                <Input
-                  type="number"
-                  step="0.1"
-                  min={0.1}
-                  value={goalMaxBudget}
-                  onChange={(e) => setGoalMaxBudget(e.target.value)}
-                  aria-label="Budget cap USD"
-                  placeholder="Budget $"
-                  className="font-mono text-sm"
-                />
-              </div>
-              <div className="flex items-center justify-end">
-                <Button
-                  type="submit"
-                  size="xs"
-                  loading={savingGoal}
-                  disabled={!goalTitle.trim() || !goalObjective.trim()}
-                >
+              <label htmlFor="tracked-work" className="text-sm font-medium text-ink">What would you like help with?</label>
+              <p className="text-xs text-ink-2">Your assistant will work on this in chat. Review the result and mark it done yourself.</p>
+              <Input id="tracked-work" value={goalObjective} onChange={(e) => setGoalObjective(e.target.value)}
+                placeholder="For example, prepare a quote for the cabinet repair" maxLength={400} />
+              <div className="flex justify-end">
+                <Button type="submit" size="sm" loading={savingGoal} disabled={!goalObjective.trim() || busy || uploading}>
                   <Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  Start goal card
+                  Send and track
                 </Button>
               </div>
             </form>
@@ -923,36 +863,19 @@ export function ChatSpine({
                           tone={g.status === "achieved" ? "active" : g.status === "active" ? "info" : "inactive"}
                         />
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-ink-2">
-                        <span>{scrubUserText(g.objective)}</span>
-                        <span>
-                          <span className="font-mono tabular-nums">
-                            {g.cycles_run}/{g.max_cycles}
-                          </span>{" "}
-                          steps
-                        </span>
-                        <span className="font-mono tabular-nums">
-                          ${g.cost_usd.toFixed(2)} / ${g.max_cost_usd.toFixed(2)}
-                        </span>
-                      </div>
+                      {g.objective !== g.title && <p className="mt-0.5 text-ink-2">{scrubUserText(g.objective)}</p>}
                     </div>
                     {g.status === "active" && (
                       <div className="flex shrink-0 items-center gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          onClick={async () => {
-                            const r = await tickGoal(g.id);
+                        {g.finish_criteria.length === 1 && g.finish_criteria[0].metric === "Completed" && (
+                          <Button variant="outline" size="xs" onClick={async () => {
+                            const r = await tickGoal(g.id, { current_values: { Completed: 1 }, cost_usd: 0, note: "Marked done after review." });
                             if (r.ok) {
                               setGoals((prev) => prev.map((x) => (x.id === g.id ? r.data.goal : x)));
-                              toast.success("Ran goal check.");
-                            } else {
-                              toast.error(r.error || "Could not advance goal.");
-                            }
-                          }}
-                        >
-                          Check step
-                        </Button>
+                              toast.success("Marked as done.");
+                            } else toast.error(r.error || "Could not update this work.");
+                          }}>Mark done</Button>
+                        )}
                         <Button
                           variant="ghost"
                           size="xs"
@@ -960,7 +883,7 @@ export function ChatSpine({
                             const r = await stopGoal(g.id);
                             if (r.ok) {
                               setGoals((prev) => prev.map((x) => (x.id === g.id ? r.data.goal : x)));
-                              toast.success("Stopped goal loop.");
+                              toast.success("Tracking stopped.");
                             }
                           }}
                         >
@@ -1000,15 +923,6 @@ export function ChatSpine({
             </div>
           )}
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="sr-only"
-            aria-label="Upload workspace files"
-            onChange={handleFileChange}
-          />
-
           <InputGroup className="box-border w-full min-w-0 max-w-full rounded-panel border border-hairline bg-surface p-1.5 shadow-card">
             <InputGroupTextarea
               ref={textareaRef}
@@ -1024,25 +938,13 @@ export function ChatSpine({
             />
             <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-1 px-1.5 pb-1">
               <div className="flex items-center gap-1">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label="Attach files"
-                        onClick={() => {
-                          setAttachHint(true);
-                          announce("Choose files from your device to attach");
-                          fileInputRef.current?.click();
-                        }}
-                      >
-                        <Paperclip className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                      </Button>
-                    }
-                  />
-                  <TooltipContent>Attach files</TooltipContent>
-                </Tooltip>
+                <label className="relative inline-flex size-8 max-sm:size-11 cursor-pointer items-center justify-center rounded-lg text-icon hover:bg-board focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring" title="Attach files">
+                  <Paperclip className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                  <input ref={fileInputRef} type="file" multiple aria-label="Attach files" disabled={uploading}
+                    onClick={() => setAttachHint(true)} onChange={(e) => void handleFileChange(e)}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+                </label>
+                {uploading && <span role="status" className="text-xs text-ink-2">Attaching…</span>}
 
                 <VoiceDrawer
                   threadId={threadId}
@@ -1053,12 +955,12 @@ export function ChatSpine({
                 <Button
                   variant="ghost"
                   size="xs"
-                  aria-label="Track until done"
+                  aria-label="Track work"
                   onClick={() => setGoalPanelOpen((v) => !v)}
                   className="h-7 gap-1 px-2 text-xs text-ink-2 hover:text-ink"
                 >
                   <Target className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                  <span className="hidden sm:inline">Track until done</span>
+                  <span className="hidden sm:inline">Track work</span>
                   {goals.filter((g) => g.status === "active").length > 0 && (
                     <span className="rounded-chip bg-track px-1.5 font-mono text-xs text-ink tabular-nums">
                       {goals.filter((g) => g.status === "active").length}
@@ -1076,7 +978,7 @@ export function ChatSpine({
                 <Button
                   variant="default"
                   size="sm"
-                  disabled={!draft.trim()}
+                  disabled={!draft.trim() || uploading}
                   onClick={() => void onSend()}
                 >
                   <Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />

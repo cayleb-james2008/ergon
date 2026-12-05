@@ -103,6 +103,7 @@ try {
     await p.locator('[data-thing="settings"]').first().click();
     await p.waitForSelector('[role="dialog"]', { timeout: 8000 });
     await p.waitForTimeout(700);
+    await p.getByTestId("advanced-settings").locator("summary").click();
   };
 
   const { ctx: actx, p } = await open();

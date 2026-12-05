@@ -401,6 +401,8 @@ function MorphingDialogImage({
 export type MorphingDialogCloseProps = {
   children?: React.ReactNode;
   className?: string;
+  ariaLabel?: string;
+  onClick?: () => void;
   variants?: {
     initial: Variant;
     animate: Variant;
@@ -412,18 +414,21 @@ function MorphingDialogClose({
   children,
   className,
   variants,
+  ariaLabel = 'Close dialog',
+  onClick,
 }: MorphingDialogCloseProps) {
   const { setIsOpen, uniqueId } = useMorphingDialog();
 
   const handleClose = useCallback(() => {
     setIsOpen(false);
-  }, [setIsOpen]);
+    onClick?.();
+  }, [setIsOpen, onClick]);
 
   return (
     <motion.button
       onClick={handleClose}
       type='button'
-      aria-label='Close dialog'
+      aria-label={ariaLabel}
       key={`dialog-close-${uniqueId}`}
       className={cn('absolute top-6 right-6', className)}
       initial='initial'

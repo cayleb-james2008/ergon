@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { ArrowRight, Check, Lock, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/kibo-ui/pill";
@@ -12,7 +11,7 @@ export type FirstNeed = {
   detail: string;
   action: string;
   onAction: () => void;
-  source?: "live" | "demo";
+  source?: "live" | "unavailable";
 };
 
 export type FirstDone = {
@@ -21,7 +20,7 @@ export type FirstDone = {
   date: string;
   check: "Passed" | "Not checked" | "Needs review";
   owner?: string;
-  source?: "live" | "demo";
+  source?: "live" | "unavailable";
 };
 
 export type FirstCost = {
@@ -30,7 +29,7 @@ export type FirstCost = {
   accepted: number;
   budgetUsd: number;
   modeledUsd: number;
-  source?: "live" | "demo";
+  source?: "live" | "unavailable";
 };
 
 export function plainDate(value?: number | string): string {
@@ -72,8 +71,7 @@ export function FirstAnswers({
   onAsk: () => void;
   blocked: string[];
 }) {
-  const [handled, setHandled] = useState<string[]>([]);
-  const openNeeds = needs.filter((n) => !handled.includes(n.id)).slice(0, 3);
+  const openNeeds = needs.slice(0, 3);
 
   return (
     <section aria-label="Today at a glance" className="flex min-w-0 flex-col gap-2 sm:gap-3">
@@ -127,7 +125,6 @@ export function FirstAnswers({
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <span className="text-sm font-medium text-ink">{n.title}</span>
-                      {n.source === "demo" && <Tag k="neutral">DEMO</Tag>}
                     </div>
                     <p className="hidden text-xs text-ink-2 sm:block">{n.detail}</p>
                   </div>
@@ -135,10 +132,7 @@ export function FirstAnswers({
                     type="button"
                     size="xs"
                     className="shrink-0"
-                    onClick={() => {
-                      setHandled((prev) => [...prev, n.id]);
-                      n.onAction();
-                    }}
+                    onClick={n.onAction}
                   >
                     {n.action}
                   </Button>
@@ -167,7 +161,6 @@ export function FirstAnswers({
                   <div className="font-mono text-xs tabular-nums text-ink-2">
                     {d.date}
                     {d.owner ? " · " + d.owner : ""}
-                    {d.source === "demo" ? " · DEMO" : ""}
                   </div>
                 </div>
                 <Pill
@@ -192,6 +185,7 @@ export function FirstAnswers({
           <h2 id="first-cost-heading" className="text-ui font-medium text-ink">
             Cost and modeled value
           </h2>
+          {cost.source === "unavailable" ? <p className="text-sm text-ink-2">Cost information is not available yet.</p> : <>
           <div className="flex items-end gap-2">
             <span className="text-2xl font-semibold tabular-nums text-ink">
               <SlidingNumber value={cost.spentUsd} />
@@ -200,7 +194,6 @@ export function FirstAnswers({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Tag k="neutral">MODELED</Tag>
-            {cost.source === "demo" && <Tag k="ops">DEMO</Tag>}
             <span className="text-sm font-medium tabular-nums text-ink">{money(cost.modeledUsd)}</span>
             <span className="text-xs text-ink-2">modeled value, not earned</span>
           </div>
@@ -211,11 +204,10 @@ export function FirstAnswers({
           <div className="flex items-center gap-1.5 text-xs text-ink-2">
             <TrendingUp className="size-3 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
             <span>
-              {cost.source === "demo"
-                ? "DEMO example data."
-                : "Modeled value is an estimate, not revenue."}
+              Modeled value is an estimate, not revenue.
             </span>
           </div>
+          </>}
         </article>
       </div>
     </section>

@@ -149,12 +149,13 @@ export function SettingsSheet({
   const [decisionTitle, setDecisionTitle] = useState("");
   const [decisionRationale, setDecisionRationale] = useState("");
   const [savingDecision, setSavingDecision] = useState(false);
+  const isManagerConsole = serverMode === "manager" && Boolean(auth?.user?.is_admin);
 
   const loadSettingsPanels = () => {
     void getVoiceStatus().then((res) => {
       if (res.ok) setVoiceStatus(res.data);
     });
-    if (serverMode !== "manager") {
+    if (!isManagerConsole) {
       void getContextDigest().then((res) => {
         if (res.ok) setContextDigest(res.data.digest);
       });
@@ -229,8 +230,8 @@ export function SettingsSheet({
   ];
 
   const modeOptions: Array<{ id: UiMode; label: string; desc: string }> = [
-    { id: "simple", label: "Simple", desc: "Calm single-agent workspace" },
-    { id: "advanced", label: "Advanced", desc: "Swarm board, split view & inspector" },
+    { id: "simple", label: "Simple", desc: "Chat with your assistant" },
+    { id: "advanced", label: "More tools", desc: "Add the work board and extra views" },
   ];
 
   return (
@@ -255,11 +256,21 @@ export function SettingsSheet({
             <div>
               <s.Title className="text-title font-medium text-ink">Settings</s.Title>
               <s.Desc className="mt-0.5 text-sm text-ink-2">
-                Appearance, workspace mode, and connected device status.
+                Make your workspace feel right for you.
               </s.Desc>
             </div>
             <s.Close />
           </div>
+
+          {!isManagerConsole && identity && (
+            <div className="flex items-center justify-between gap-3 rounded-panel bg-board p-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-ink">Your assistant: {identity.name}</p>
+                <p className="mt-1 text-xs text-ink-2">Change their name, style, and how they work with you.</p>
+              </div>
+              <s.CloseAction onClick={() => openThing("identity")}>Customize</s.CloseAction>
+            </div>
+          )}
 
           <div className="flex flex-col gap-2 border-t border-hairline pt-4">
             <span className="text-xs font-medium text-ink-3">
@@ -279,6 +290,7 @@ export function SettingsSheet({
                   <Button
                     key={id}
                     data-id={id}
+                    aria-pressed={theme === id}
                     variant="ghost"
                     size="sm"
                     onClick={() => setTheme(id)}
@@ -295,11 +307,11 @@ export function SettingsSheet({
             </div>
           </div>
 
-          {serverMode !== "manager" && (
+          {!isManagerConsole && (
             <div className="flex flex-col gap-2 border-t border-hairline pt-4">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
                 <SlidersHorizontal className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Experience mode
+                Workspace
               </span>
               <div className="grid gap-2 sm:grid-cols-2">
                 {modeOptions.map((opt) => {
@@ -310,6 +322,7 @@ export function SettingsSheet({
                       variant={active ? "default" : "outline"}
                       className="h-auto sm:h-auto flex-col items-start gap-0.5 px-3 py-2.5 text-left"
                       onClick={() => setUiMode(opt.id)}
+                      aria-pressed={active}
                     >
                       <span className="text-sm font-medium">{opt.label}</span>
                       <span className="text-xs font-normal opacity-80">{opt.desc}</span>
@@ -323,24 +336,9 @@ export function SettingsSheet({
           <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
               <Shield className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-              {serverMode === "manager" ? "Hub & admin session" : "Account & device"}
+              {isManagerConsole ? "Hub & admin session" : "Account & device"}
             </span>
             <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-sm">
-              {serverMode !== "manager" && identity && (
-                <div className="flex items-center justify-between gap-2 border-b border-hairline pb-2">
-                  <div className="min-w-0">
-                    <div className="font-medium text-ink">Companion: {identity.name}</div>
-                    <div className="truncate text-xs text-ink-2">{identity.tagline}</div>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={() => openThing("identity")}
-                  >
-                    Customize
-                  </Button>
-                </div>
-              )}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Signed in</span>
                 <span className="font-medium text-ink">
@@ -349,7 +347,7 @@ export function SettingsSheet({
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Role</span>
-                <PhasePill phase={serverMode === "manager" ? "Admin Hub" : auth?.user?.role || "Employee"} tone="info" />
+                <PhasePill phase={isManagerConsole ? "Admin Hub" : auth?.user?.role || "Employee"} tone="info" />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Model</span>
@@ -361,7 +359,7 @@ export function SettingsSheet({
                 <span className="text-ink-2">Engine version</span>
                 <span className="font-mono text-xs text-ink-2">{status?.version || "0.50.0"}</span>
               </div>
-              {serverMode !== "manager" && (
+              {!isManagerConsole && (
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-ink-2">
                     <Mic className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -417,12 +415,17 @@ export function SettingsSheet({
             </div>
           </div>
 
+          <details className="group border-t border-hairline pt-4" data-testid="advanced-settings">
+            <summary className="cursor-pointer list-none rounded-lg px-1 py-2 text-sm font-medium text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              More settings <span className="ml-1 text-xs font-normal text-ink-2">Account, connections, and workspace tools</span>
+            </summary>
+            <div className="flex flex-col gap-5 pt-2">
           {auth?.user && <ModelKeyPanel />}
           {auth?.user && <PasswordPanel />}
           {auth?.user?.role === "admin" && <PeoplePanel />}
           {auth?.user?.role === "admin" && <BackupsPanel />}
 
-          {serverMode !== "manager" && (
+          {!isManagerConsole && (
             <>
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -911,6 +914,8 @@ export function SettingsSheet({
               </div>
             </>
           )}
+            </div>
+          </details>
         </div>
       )}
       footer={(s) => (

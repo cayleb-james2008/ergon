@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { LifeBuoy, Send } from "lucide-react";
+import { Activity, Image, LifeBuoy, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { FocusSheet } from "@/chrome/FocusSheet";
-import { Count, PhasePill } from "@/parts";
+import { Count } from "@/parts";
 import { attachUserInvalidAriaSync } from "@/lib/formValidation";
 import type { SupportTicket } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -77,9 +77,9 @@ export function HelpSheet({
         <div className="flex flex-col gap-5">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <s.Title className="text-title font-medium text-ink">IT &amp; Agent Help</s.Title>
+              <s.Title className="text-title font-medium text-ink">How can we help?</s.Title>
               <s.Desc className="mt-0.5 text-sm text-ink-2">
-                File an IT support ticket. An autonomous solver or IT manager can assist directly.
+                Tell your support team what happened. We’ll keep your request here so you can follow it.
               </s.Desc>
             </div>
             <s.Close />
@@ -97,7 +97,7 @@ export function HelpSheet({
                 data-error="help-summary-error"
                 value={summary}
                 onChange={(e) => setSummary(e.target.value)}
-                placeholder="Example: VPN disconnects when opening finance drive"
+                placeholder="For example, I can’t open a file"
               />
               <span id="help-summary-error" className="field-error">
                 Describe the issue in at least 4 characters.
@@ -117,27 +117,24 @@ export function HelpSheet({
               />
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant={includeDiagnostics ? "default" : "outline"}
-                size="xs"
-                onClick={() => setIncludeDiagnostics((v) => !v)}
-              >
-                {includeDiagnostics ? "Diagnostics attached" : "Attach diagnostics"}
-              </Button>
-              <Button
-                variant={includeScreen ? "default" : "outline"}
-                size="xs"
-                onClick={() => setIncludeScreen((v) => !v)}
-              >
-                {includeScreen ? "Allow remote screen view" : "Share screen on request"}
-              </Button>
-            </div>
+            <fieldset className="rounded-lg bg-board p-3">
+              <legend className="px-1 text-xs font-medium text-ink-2">Include with your request</legend>
+              <label className="flex cursor-pointer items-start gap-3 py-2">
+                <input type="checkbox" className="mt-1 size-4 accent-blue" checked={includeDiagnostics} onChange={(e) => setIncludeDiagnostics(e.target.checked)} />
+                <Activity className="mt-0.5 size-4 shrink-0 text-icon" aria-hidden="true" />
+                <span className="min-w-0"><span className="block text-sm font-medium text-ink">App details</span><span className="block text-xs text-ink-2">Version, device type, and recent error details can help support.</span></span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-3 border-t border-hairline py-2">
+                <input type="checkbox" className="mt-1 size-4 accent-blue" checked={includeScreen} onChange={(e) => setIncludeScreen(e.target.checked)} />
+                <Image className="mt-0.5 size-4 shrink-0 text-icon" aria-hidden="true" />
+                <span className="min-w-0"><span className="block text-sm font-medium text-ink">Include a screenshot</span><span className="block text-xs text-ink-2">Ergon will try to capture your current screen when you send this request.</span></span>
+              </label>
+            </fieldset>
 
             <div className="pt-1">
               <Button type="submit" size="sm" loading={submitting}>
                 <Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Send IT ticket
+                Send request
               </Button>
             </div>
           </form>
@@ -169,10 +166,6 @@ export function HelpSheet({
                         />
                         <span>{t.status.replace("_", " ")}</span>
                       </Pill>
-                      <PhasePill
-                        phase={t.status === "resolved" ? "Done" : "Open"}
-                        tone={t.status === "resolved" ? "active" : "info"}
-                      />
                     </div>
                   </li>
                 ))}

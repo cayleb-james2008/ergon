@@ -781,7 +781,7 @@ export function useErgonState() {
         continue;
       }
       const body = await fileUploadBody(file);
-      const r = await call<{ ok?: boolean; path?: string }>("/api/files", {
+      const r = await call<{ ok?: boolean; path?: string }>("/api/files/upload", {
         method: "POST",
         body: { path: file.name, ...body },
       });
