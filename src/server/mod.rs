@@ -82,6 +82,11 @@ pub struct AppState {
     pub trust_proxy: bool,
     /// True when the listener is bound to a non-loopback address.
     pub non_loopback_bind: bool,
+    /// True when this server can be reached by anyone other than the person at the
+    /// machine: a non-loopback bind, a reverse proxy in front of it (`ERGON_TRUST_PROXY`)
+    /// or a configured public URL. Account sign-in is always enforced then, even if the
+    /// process itself listens on 127.0.0.1 behind a host-level proxy.
+    pub network_exposed: bool,
     pub people: Arc<RwLock<PeopleState>>,
     pub runtimes: Arc<RwLock<HashMap<String, Arc<PersonRuntime>>>>,
     /// In-flight runs per person for live step progress streaming (`GET /api/runs/status` & `/api/runs/stream`).
@@ -139,6 +144,20 @@ pub fn parse_mgmt_allow_ips(raw: &str) -> Vec<IpAllowEntry> {
     for item in raw.split(',') {
         let trimmed = item.trim();
         if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "*" {
+            // Explicit opt-in: the console is reachable from any address, protected by
+            // HTTPS and an Admin sign-in only.
+            for (ip, bits) in [
+                (std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0u8),
+                (std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), 0u8),
+            ] {
+                out.push(IpAllowEntry {
+                    network: ip,
+                    prefix_len: bits,
+                });
+            }
             continue;
         }
         if let Some((ip_str, mask_str)) = trimmed.split_once('/') {
@@ -464,6 +483,7 @@ pub fn serve_with_updater(
 mod background;
 mod handoff;
 mod http;
+mod live;
 mod routes_company;
 mod routes_enterprise;
 mod routes_files;
@@ -531,6 +551,7 @@ pub(super) fn serve_inner(
         }
     }
     let trust_proxy = env_truthy_server("ERGON_TRUST_PROXY");
+    let public_url_set = public_url.is_some();
     cfg.ensure_dirs()?;
     logging::init_if_unset(&cfg.data_dir);
     // The agent may never fetch this server's own API (egress guard).
@@ -541,7 +562,13 @@ pub(super) fn serve_inner(
             (addr.port(), !addr.ip().is_loopback())
         })
         .unwrap_or((8787, false));
-    let local_ips = detect_local_ipv4_addrs();
+    // A server bound to this machine only cannot be reached at its network addresses,
+    // so none are offered to phones or other computers.
+    let local_ips = if non_loopback_bind {
+        detect_local_ipv4_addrs()
+    } else {
+        Vec::new()
+    };
     if non_loopback_bind {
         for ip in &local_ips {
             if !allowed_hosts.iter().any(|h| h.eq_ignore_ascii_case(ip)) {
@@ -556,7 +583,7 @@ pub(super) fn serve_inner(
             "ERGON",
             "ergon",
             env!("CARGO_PKG_VERSION"),
-            "cayleb-james2008/ergon",
+            update::default_repo(),
             gate_token_is_none,
             Some(&cfg.data_dir),
         )
@@ -565,6 +592,26 @@ pub(super) fn serve_inner(
     let auth_store = Arc::new(auth::AuthStore::load(&cfg.data_dir));
     if let Err(e) = auth_store.bootstrap_admin_from_env(&people, &cfg) {
         crate::logging::error("ergon::server", &format!("ergon: ERGON_ADMIN_USER bootstrap error: {e}"));
+    }
+    if auth_store.has_users() {
+        auth::AuthStore::clear_setup_code(&cfg.data_dir);
+    } else if non_loopback_bind || trust_proxy || public_url_set {
+        // Fresh install that other machines can reach: the first-run Admin setup is
+        // gated by a one-time code (see AuthStore::setup_code).
+        if let Some(code) = auth::AuthStore::setup_code(&cfg.data_dir) {
+            let shown = if std::env::var("ERGON_SETUP_CODE").is_ok() {
+                "the ERGON_SETUP_CODE you configured".to_string()
+            } else {
+                format!(
+                    "{code}   (also saved in {}/setup-code.txt)",
+                    cfg.data_dir.display()
+                )
+            };
+            crate::logging::warn(
+                "ergon::server",
+                &format!("ergon: FIRST-RUN SETUP CODE: {shown}. Enter it on the sign-in page to create the Admin account; it stops working once the Admin exists."),
+            );
+        }
     }
     let library = library::Library::load(&cfg.data_dir);
     let auto_detected = cfg.api_key.is_none() && cfg.model_configured();
@@ -595,6 +642,7 @@ pub(super) fn serve_inner(
         public_url,
         trust_proxy,
         non_loopback_bind,
+        network_exposed: non_loopback_bind || trust_proxy || public_url_set,
         people,
         runtimes: Arc::new(RwLock::new(HashMap::new())),
         live_runs: Arc::new(Mutex::new(HashMap::new())),
@@ -687,15 +735,11 @@ pub(super) fn serve_inner(
     }
     const MAX_ACTIVE_CONNS: usize = 128;
     const WARM_WORKER_FLOOR: usize = 2;
+    // Requests being served. Long-lived connections leave this count (see `live`).
     let active_conns = Arc::new(AtomicUsize::new(0));
-    struct ConnGuard(Arc<AtomicUsize>);
-    impl Drop for ConnGuard {
-        fn drop(&mut self) {
-            self.0.fetch_sub(1, Ordering::SeqCst);
-        }
-    }
+    let live_conns = Arc::<live::LiveConns>::default();
     struct PoolInner {
-        queue: VecDeque<(std::net::TcpStream, ConnGuard)>,
+        queue: VecDeque<(std::net::TcpStream, live::RequestPlace)>,
         idle_workers: usize,
         starting_workers: usize,
         total_workers: usize,
@@ -732,17 +776,21 @@ pub(super) fn serve_inner(
                     let _ = stream.flush();
                     continue;
                 }
-                let guard = ConnGuard(active_conns.clone());
+                let guard = live::RequestPlace {
+                    active: active_conns.clone(),
+                    live: live_conns.clone(),
+                };
                 let (lock, cvar) = &*pool;
                 let mut inner = lock.lock().unwrap_or_else(|p| p.into_inner());
                 inner.queue.push_back((stream, guard));
                 if inner.queue.len() > inner.idle_workers + inner.starting_workers
-                    && inner.total_workers < MAX_ACTIVE_CONNS
+                    && inner.total_workers < MAX_ACTIVE_CONNS + live_conns.count()
                 {
                     inner.total_workers += 1;
                     inner.starting_workers += 1;
                     let pool_w = pool.clone();
                     let state_w = state.clone();
+                    let live_w = live_conns.clone();
                     if std::thread::Builder::new()
                         .name("ergon-http".to_string())
                         .stack_size(2 * 1024 * 1024)
@@ -781,7 +829,8 @@ pub(super) fn serve_inner(
                                         if g.queue.is_empty()
                                             && (g.shutting_down
                                                 || (wait_res.timed_out()
-                                                    && g.total_workers > WARM_WORKER_FLOOR))
+                                                    && g.total_workers
+                                                    > WARM_WORKER_FLOOR + live_w.count()))
                                         {
                                             break None;
                                         }
@@ -790,8 +839,9 @@ pub(super) fn serve_inner(
                                 let Some((conn, conn_guard)) = job else {
                                     break;
                                 };
+                                live::REQUEST_PLACE.with(|p| *p.borrow_mut() = Some(conn_guard));
                                 let _ = handle_connection(conn, &state_w);
-                                drop(conn_guard);
+                                live::REQUEST_PLACE.with(|p| p.borrow_mut().take());
                             }
                         })
                         .is_err()
@@ -831,7 +881,7 @@ pub(super) fn serve_inner(
     let deadline = std::time::Instant::now() + grace;
     let mut logged_drain = false;
     loop {
-        let conns = active_conns.load(Ordering::SeqCst);
+        let conns = active_conns.load(Ordering::SeqCst) + live_conns.count();
         let runs = RUNS_IN_FLIGHT.load(Ordering::SeqCst);
         let routines = state
             .running_routines
@@ -919,6 +969,9 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             Some(r) => r,
             None => break,
         };
+        // HSTS is also owed when TLS ends at the reverse proxy (Coolify/Traefik): the
+        // browser reached us over HTTPS even though this hop is plain HTTP.
+        TLS_CONN.set(state.tls.is_some() || effective_https(state, &req));
         let client = state.tripwire.client_ip(peer, req.forwarded_for.as_deref());
         if client != peer && client.map(|ip| state.tripwire.is_banned(ip)).unwrap_or(false) {
             reader.get_ref().shutdown_both();
@@ -956,7 +1009,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         let root_cfg = &state.cfg;
         let auth_enforced = state
             .auth
-            .is_enforced(state.tls.is_some(), state.non_loopback_bind);
+            .is_enforced(state.tls.is_some(), state.network_exposed);
         let raw_auth_token = auth::extract_bearer_token(req.authorization.as_deref())
             .or(req.session.as_deref());
         let presented_api_key = req
@@ -1091,20 +1144,41 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         let is_mgmt_surface = req.path == "/manage"
             || req.path.starts_with("/manage/")
             || (req.path.starts_with("/api/management/") && !is_hmac_ticket_ingest)
-            || (is_manager_runtime && matches!(req.path.as_str(), "/" | "/phone"));
+            // An authenticated hub also serves employees from its root. The
+            // management routes remain IP-restricted and require admin auth.
+            || (is_manager_runtime && !auth_enforced && matches!(req.path.as_str(), "/" | "/phone"));
         if is_mgmt_surface {
             if cfg!(not(feature = "management")) {
                 KEEP_ALIVE_CONN.set(false);
                 return respond_err(reader.get_mut(), 404, "not found");
             }
-            let boundary_ip = if state.trust_proxy
-                && peer.is_some_and(|ip| normalize_boundary_ip(ip).is_loopback())
-            {
-                client.or(peer)
+            // Behind a trusted reverse proxy that is not on this machine (Coolify's Traefik is
+            // another container, so the TCP peer is a private Docker address) the real visitor is
+            // the forwarded client. A forwarded "127.0.0.1" is never accepted as local: only an
+            // address listed in ERGON_MGMT_ALLOW_IPS opens the console that way.
+            let via_remote_proxy = state.trust_proxy
+                && peer.is_some_and(|ip| !normalize_boundary_ip(ip).is_loopback())
+                && client.is_some()
+                && client != peer;
+            let boundary_ok = if via_remote_proxy {
+                client.is_some_and(|c| {
+                    !normalize_boundary_ip(c).is_loopback()
+                        && state
+                            .mgmt_allow_ips
+                            .iter()
+                            .any(|e| e.matches(normalize_boundary_ip(c)))
+                })
             } else {
-                peer
+                let boundary_ip = if state.trust_proxy
+                    && peer.is_some_and(|ip| normalize_boundary_ip(ip).is_loopback())
+                {
+                    client.or(peer)
+                } else {
+                    peer
+                };
+                is_management_peer_allowed(boundary_ip, &state.mgmt_allow_ips)
             };
-            if !is_management_peer_allowed(boundary_ip, &state.mgmt_allow_ips) {
+            if !boundary_ok {
                 KEEP_ALIVE_CONN.set(false);
                 return respond_err(
                     reader.get_mut(),

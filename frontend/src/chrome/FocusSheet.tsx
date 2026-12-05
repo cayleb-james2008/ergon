@@ -24,6 +24,7 @@ export type Slots = {
   Sub: (p: { children: ReactNode; className?: string }) => ReactNode;
   Desc: (p: { children: ReactNode; className?: string }) => ReactNode;
   Close: () => ReactNode;
+  CloseAction: (p: { children: ReactNode; onClick: () => void }) => ReactNode;
 };
 
 const closeBtnCls = "shrink-0 text-icon hover:text-ink";
@@ -39,6 +40,11 @@ const dialogSlots: Slots = {
       <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
     </MorphingDialogClose>
   ),
+  CloseAction: ({ children, onClick }) => (
+    <MorphingDialogClose ariaLabel="Customize assistant" onClick={onClick} className="static rounded-lg border border-input bg-popover px-3 py-1.5 text-sm font-medium text-ink hover:bg-board focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+      {children}
+    </MorphingDialogClose>
+  ),
 };
 
 const drawerSlots: Slots = {
@@ -51,6 +57,9 @@ const drawerSlots: Slots = {
         <X className="size-4" strokeWidth={1.5} aria-hidden="true" />
       </Button>
     </Drawer.Close>
+  ),
+  CloseAction: ({ children, onClick }) => (
+    <Drawer.Close asChild><Button variant="outline" size="sm" onClick={onClick}>{children}</Button></Drawer.Close>
   ),
 };
 

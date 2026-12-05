@@ -217,6 +217,151 @@ fn setup_admin_and_employees(addr: SocketAddr) -> (String, String, String) {
 }
 
 #[test]
+fn on_a_shared_server_ticket_and_other_peoples_team_boards_are_for_administrators() {
+    use ergon_rs::swarm::routes::{dispatch_swarm_route, SwarmRouteRequest};
+    use ergon_rs::swarm::scheduler::execute_swarm_tool_with_events;
+    let env = TestEnv::new("shared-boards");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, alice, _bob) = setup_admin_and_employees(addr);
+    let me = http_req(addr, "GET", "/api/auth/me", Some(&admin_cookie), &[], None).json();
+    let admin = me["user"]["person_id"].as_str().unwrap_or_else(|| panic!("{me}")).to_string();
+    let root = env.cfg.data_dir.clone();
+    let ctx = |person: &str| ToolCtx {
+        library: Arc::new(Mutex::new(library::Library::load(&root))),
+        root_data_dir: root.clone(),
+        person_id: person.to_string(),
+    };
+    let cfg_of = |person: &str| {
+        let c = env.cfg.person_config(&Person {
+            id: person.to_string(),
+            name: person.to_string(),
+            role: "member".to_string(),
+        });
+        c.ensure_dirs().unwrap();
+        c
+    };
+    let call = |person: &str, args: Value| {
+        execute_swarm_tool_with_events(&cfg_of(person), &ctx(person), "swarm", &args, None).unwrap()
+    };
+    // The administrator opens a board for a support ticket.
+    call(&admin, json!({"action": "status", "ticket_id": "tkt-7"})).unwrap();
+
+    let refused = call("alice", json!({"action": "status", "ticket_id": "tkt-7"})).unwrap_err();
+    assert!(refused.contains("administrator"), "{refused}");
+    for path in [
+        "/api/swarms?include_tickets=1",
+        "/api/swarms/ticket-tkt-7",
+        "/api/swarms/ticket-tkt-7?ticket_id=tkt-7",
+    ] {
+        let r = http_req(addr, "GET", path, Some(&alice), &[], None);
+        assert!(!r.body.contains("ticket-tkt-7\""), "{path}: {} {}", r.status, r.body);
+    }
+    let made = http_req(addr, "POST", "/api/swarms", Some(&alice), &[], Some(json!({"ticket_id": "tkt-7"})));
+    assert_eq!(made.status, 403, "{}", made.body);
+
+    // The administrator still sees it.
+    let route = SwarmRouteRequest {
+        method: "GET",
+        path: "/api/swarms",
+        query: "include_tickets=1",
+        body: &[],
+        if_match: None,
+    };
+    let listed = dispatch_swarm_route(&cfg_of(&admin), &root, &admin, None, &route).unwrap();
+    assert!(String::from_utf8_lossy(&listed.body).contains("ticket-tkt-7"));
+}
+
+#[test]
+fn only_an_administrator_installs_or_removes_the_voice_engine() {
+    use ergon_rs::auth::{route_access, RouteAccess};
+    // The install route is checked here without calling it: a call starts a real download.
+    for path in ["/api/voice/install", "/api/voice/install/cancel", "/api/voice/uninstall"] {
+        assert_eq!(route_access("POST", path), RouteAccess::RequireAdmin, "{path}");
+    }
+    assert_eq!(route_access("POST", "/api/voice/turn"), RouteAccess::AuthenticatedSelf);
+
+    let env = TestEnv::new("voice-admin");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin, alice, _bob) = setup_admin_and_employees(addr);
+    let refused = http_req(addr, "POST", "/api/voice/install/cancel", Some(&alice), &[], Some(json!({})));
+    assert_eq!(refused.status, 403, "{}", refused.body);
+    // The screens need to know who may see the install and remove buttons.
+    for (cookie, expected) in [(&admin, true), (&alice, false)] {
+        for path in ["/api/voice/status", "/api/voice/config"] {
+            let v = http_req(addr, "GET", path, Some(cookie), &[], None).json();
+            assert_eq!(v["can_manage"], json!(expected), "{path}: {v}");
+        }
+    }
+}
+
+#[test]
+fn on_a_shared_server_an_offline_computer_is_offline_not_the_server() {
+    let env = TestEnv::new("offline-node");
+    let root = env.cfg.data_dir.clone();
+    let token = desktop_control::mint_pair_token(&root, "alice", "alice", "laptop", None).unwrap();
+    let raw = token["token"].as_str().unwrap_or_else(|| panic!("{token}"));
+    let node = desktop_control::pair_node_with_token(&root, raw, "Alice laptop", "linux", "x86_64", Some("auto"))
+        .unwrap_or_else(|_| panic!("pairing failed"));
+    let addr = spawn_server(env.cfg.clone());
+    setup_admin_and_employees(addr);
+    // "status" only reports, so a wrong fallback here cannot touch a real screen.
+    for admin in [false, true] {
+        let out = desktop_control::execute_desktop_action(
+            &root, "alice", admin, Some(&node.id), "status", &json!({}),
+        );
+        match out {
+            Ok(v) => panic!("ran on this server instead of the paired computer: {}", v.result),
+            Err(e) => assert!(format!("{e:?}").contains("not connected"), "{e:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_server_several_people_sign_in_to_gives_the_assistant_no_programs() {
+    let env = TestEnv::new("shared-no-programs");
+    let p_cfg = env.cfg.person_config(&Person {
+        id: "alice".to_string(),
+        name: "Alice".to_string(),
+        role: "member".to_string(),
+    });
+    p_cfg.ensure_dirs().unwrap();
+    let ctx = ToolCtx {
+        library: Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir))),
+        root_data_dir: env.cfg.data_dir.clone(),
+        person_id: "alice".to_string(),
+    };
+    // One person's own computer: programs exist, and one waits for approval.
+    assert!(system_prompt(&p_cfg, &[]).contains("run_cli_adapter"));
+    let early = cli_anything::run_cli_adapter(&p_cfg, &json!({"program": "git", "args": ["init"]})).unwrap();
+    assert!(matches!(early, cli_anything::RunCliOutcome::Parked { .. }));
+
+    let addr = spawn_server(env.cfg.clone());
+    setup_admin_and_employees(addr);
+
+    for (tool, args) in [
+        ("run_cli_adapter", json!({"program": "ls", "args": ["."]})),
+        ("discover_software", json!({"binary": "git"})),
+    ] {
+        let err = execute_tool_full(&p_cfg, &ctx, tool, &args).unwrap_err();
+        assert!(err.contains("shared server"), "{tool}: {err}");
+    }
+    // Neither does an approval given for a card parked before the others joined.
+    let decisions = records::load_decisions(&p_cfg.data_dir);
+    let decision = decisions.iter().find(|d| d["kind"] == "cli_adapter").unwrap();
+    let outcome = cli_anything::settle_cli_adapter_decision(&p_cfg, decision, true);
+    assert!(outcome.contains("shared server"), "{outcome}");
+    assert!(!p_cfg.workspace_dir.join(".git").exists());
+    // And the assistant is not told it has them.
+    let prompt = system_prompt(&p_cfg, &[]);
+    for name in ["run_cli_adapter", "discover_software"] {
+        if let Some(at) = prompt.find(name) {
+            let from = prompt[..at].char_indices().rev().nth(160).map_or(0, |(i, _)| i);
+            panic!("prompt still offers {name}: ...{}...", &prompt[from..at + name.len()]);
+        }
+    }
+}
+
+#[test]
 fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
     let env = TestEnv::new("pillar1");
     let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
@@ -344,9 +489,22 @@ fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
     assert!(prompt.contains("Friday Invoice Rollup"));
     assert!(prompt.contains("NEVER offer takeover again"));
 
-    // 2. discover_software & run_cli_adapter safety
+    // 2. discover_software & run_cli_adapter safety. Programs exist only on one person's own
+    // computer, so these run on a desk without the accounts made above.
+    let desk = TestEnv::new("pillar1-desk");
+    let desk_cfg = desk.cfg.person_config(&Person {
+        id: "alice".to_string(),
+        name: "Alice".to_string(),
+        role: "member".to_string(),
+    });
+    desk_cfg.ensure_dirs().unwrap();
+    let desk_ctx = ToolCtx {
+        library: Arc::new(Mutex::new(library::Library::load(&desk.cfg.data_dir))),
+        root_data_dir: desk.cfg.data_dir.clone(),
+        person_id: "alice".to_string(),
+    };
     let disc_ok: Value = serde_json::from_str(
-        &execute_tool_full(&p_cfg, &ctx, "discover_software", &json!({ "binary": "git" }))
+        &execute_tool_full(&desk_cfg, &desk_ctx, "discover_software", &json!({ "binary": "git" }))
             .unwrap(),
     )
     .unwrap();
@@ -354,50 +512,50 @@ fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
     assert_eq!(disc_ok["tool"]["binary"], json!("git"));
 
     assert!(
-        execute_tool_full(&p_cfg, &ctx, "discover_software", &json!({ "binary": "bash" })).is_err(),
+        execute_tool_full(&desk_cfg, &desk_ctx, "discover_software", &json!({ "binary": "bash" })).is_err(),
         "shell binaries must be blocked in discover_software"
     );
     assert!(
-        execute_tool_full(&p_cfg, &ctx, "discover_software", &json!({ "binary": "git;id" })).is_err(),
+        execute_tool_full(&desk_cfg, &desk_ctx, "discover_software", &json!({ "binary": "git;id" })).is_err(),
         "shell injection in binary name must be blocked"
     );
 
     // run_cli_adapter blocks shell strings, shells, path traversal, and host paths outside workspace
     assert!(execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "sh", "args": ["-c", "id"] })
     )
     .is_err());
     assert!(execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "ls", "args": "-la" })
     )
     .is_err());
     assert!(execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "ls", "args": ["../../etc/passwd"] })
     )
     .is_err());
     assert!(execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "cat", "args": ["/etc/passwd"] })
     )
     .is_err());
 
     // Safe workspace-confined read-only invocation succeeds
-    std::fs::write(p_cfg.workspace_dir.join("hello.txt"), "hi\n").unwrap();
+    std::fs::write(desk_cfg.workspace_dir.join("hello.txt"), "hi\n").unwrap();
     let ls_res: Value = serde_json::from_str(
         &execute_tool_full(
-            &p_cfg,
-            &ctx,
+            &desk_cfg,
+            &desk_ctx,
             "run_cli_adapter",
             &json!({ "program": "ls", "args": ["."], "timeout_secs": 10 }),
         )
@@ -409,8 +567,8 @@ fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
 
     // Mutating/unknown command parks on workspace decision card when not pre-approved
     let parked = execute_tool_full(
-        &p_cfg,
-        &ctx,
+        &desk_cfg,
+        &desk_ctx,
         "run_cli_adapter",
         &json!({ "program": "git", "args": ["init"] }),
     )
@@ -419,7 +577,7 @@ fn pillar1_workflow_recording_dismissal_memory_and_cli_adapter_safety() {
         parked.starts_with("parked for your person's approval"),
         "expected parked decision, got: {parked}"
     );
-    let decisions = records::load_decisions(&p_cfg.data_dir);
+    let decisions = records::load_decisions(&desk_cfg.data_dir);
     assert!(decisions.iter().any(|d| d["kind"] == "cli_adapter" && d["status"] == "pending"));
 
     // Pre-approved command in recorded_workflows runs directly without parking
@@ -1007,4 +1165,93 @@ fn pillar4_voice_config_and_turn_markdown_stripping_and_thread_persistence() {
     assert!(!spoken.contains("https://"), "spoken_text must strip link URLs: {spoken}");
     assert!(spoken.contains("All tasks are complete!"));
     assert!(spoken.contains("the report"));
+}
+
+/// Opens a live stream the way a window does and returns the status with the socket.
+fn open_window(addr: SocketAddr, cookie: &str) -> (u16, TcpStream) {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let raw = format!("GET /api/runs/stream HTTP/1.1\r\nHost: {addr}\r\nCookie: {cookie}\r\n\r\n");
+    stream.write_all(raw.as_bytes()).unwrap();
+    let mut status_line = [0u8; 12];
+    stream.read_exact(&mut status_line).unwrap();
+    let status = std::str::from_utf8(&status_line[9..]).unwrap().parse().unwrap();
+    (status, stream)
+}
+
+#[test]
+fn open_windows_do_not_use_up_the_hubs_request_capacity() {
+    let env = TestEnv::new("live-windows");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin, alice, bob) = setup_admin_and_employees(addr);
+
+    // More open windows than the hub's 128 places for requests.
+    let mut windows = Vec::new();
+    for cookie in [&admin, &alice, &bob] {
+        for _ in 0..50 {
+            let (status, stream) = open_window(addr, cookie);
+            assert_eq!(status, 200, "window {} was refused", windows.len() + 1);
+            windows.push(stream);
+        }
+    }
+    let me = http_req(addr, "GET", "/api/auth/me", Some(&alice), &[], None);
+    assert_eq!(me.status, 200, "{}", me.body);
+
+    // One person cannot take every live place.
+    let mut more = Vec::new();
+    for _ in 50..64 {
+        let (status, stream) = open_window(addr, &alice);
+        assert_eq!(status, 200);
+        more.push(stream);
+    }
+    assert_eq!(open_window(addr, &alice).0, 429);
+    assert_eq!(open_window(addr, &bob).0, 200);
+
+    // Closing windows frees their places.
+    drop(more);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while open_window(addr, &alice).0 != 200 {
+        assert!(std::time::Instant::now() < deadline, "closed windows were never released");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[test]
+fn on_a_shared_server_a_ticket_fix_never_runs_on_the_server_for_an_offline_computer() {
+    let env = TestEnv::new("offline-fix");
+    let root = env.cfg.data_dir.clone();
+    let token = desktop_control::mint_pair_token(&root, "alice", "alice", "laptop", None).unwrap();
+    let raw = token["token"].as_str().unwrap_or_else(|| panic!("{token}"));
+    let node = desktop_control::pair_node_with_token(&root, raw, "Alice laptop", "linux", "x86_64", Some("auto"))
+        .unwrap_or_else(|_| panic!("pairing failed"));
+    let addr = spawn_server(env.cfg.clone());
+    setup_admin_and_employees(addr);
+
+    let (ticket, _) = support_tickets::create_ticket(
+        &root,
+        &root.join("people/alice"),
+        "alice",
+        "Alice",
+        &json!({ "title": "Mail will not open", "description": "It closes at once.", "node_id": node.id }),
+    )
+    .unwrap();
+
+    // Harmless markers: they show whether the fix landed on this machine.
+    let marker = env.root.join("ran-on-the-server");
+    let written = env.root.join("written-on-the-server.txt");
+    for fix in [
+        json!({ "fix_command": format!("echo ran > '{}'", marker.display()) }),
+        json!({ "fix_file_path": written.display().to_string(), "fix_file_content": "x" }),
+    ] {
+        let out = ergon_rs::ticket_solver::solve_ticket_sync(&root, &env.cfg, &ticket.id, "admin", None, Some(&fix));
+        assert!(!marker.exists() && !written.exists(), "{fix} was applied to the server: {out:?}");
+    }
+}
+
+#[test]
+fn a_server_only_this_machine_can_reach_offers_no_phone_address() {
+    let env = TestEnv::new("loopback-urls");
+    let addr = spawn_server(env.cfg.clone());
+    let status = http_req(addr, "GET", "/api/status", None, &[], None).json();
+    assert_eq!(status["network_urls"], json!([]), "{status}");
 }

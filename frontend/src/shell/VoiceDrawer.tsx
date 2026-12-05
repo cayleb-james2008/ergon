@@ -433,7 +433,18 @@ export function VoiceDrawer({
         )}
 
         {/* State 1: Not installed yet -> Clean frontier tier picker + Install Voice Chat CTA */}
-        {!isInstalledReady && !useBrowserFallback && installState !== "installing" && installState !== "starting" && (
+        {!isInstalledReady && !useBrowserFallback && installState !== "installing" && installState !== "starting" && status?.can_manage === false && (
+          <div className="mt-4 flex flex-col items-start gap-3">
+            <p className="text-sm text-ink-2">
+              Your administrator can add local voice for everyone. You can talk using your browser now.
+            </p>
+            <Button size="sm" onClick={() => setUseBrowserFallback(true)}>
+              Use browser voice
+            </Button>
+          </div>
+        )}
+
+        {!isInstalledReady && !useBrowserFallback && installState !== "installing" && installState !== "starting" && status?.can_manage !== false && (
           <div className="mt-4 flex min-w-0 flex-col gap-3">
             {typeof hardwareCpuCores === "number" && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-board px-3 py-2 text-xs text-ink-2">
@@ -533,9 +544,11 @@ export function VoiceDrawer({
                   <p className="text-xs text-ink-2">{progressDetail}</p>
                 </div>
               </div>
-              <Button variant="outline" size="xs" onClick={() => void handleCancelInstall()}>
-                Cancel
-              </Button>
+              {status?.can_manage !== false && (
+                <Button variant="outline" size="xs" onClick={() => void handleCancelInstall()}>
+                  Cancel
+                </Button>
+              )}
             </div>
           </div>
         )}

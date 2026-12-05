@@ -64,6 +64,16 @@ fn desktop_pair_rate_allowed(client: Option<std::net::IpAddr>) -> bool {
     true
 }
 
+/// Fresh, network-reachable install: the first Admin may only be created by someone
+/// who can read the server log / data volume (a code), unless they are at the machine
+/// itself (loopback client) or the Admin is bootstrapped from ERGON_ADMIN_USER.
+fn setup_code_required(state: &AppState, client_ip: Option<std::net::IpAddr>) -> bool {
+    if state.auth.has_users() || !state.network_exposed {
+        return false;
+    }
+    !client_ip.is_some_and(|ip| normalize_boundary_ip(ip).is_loopback())
+}
+
 /// Routes UI pages, auth/OIDC/RBAC, server status/config, updates, people, library/suite, and security.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn try_route_system(
@@ -110,6 +120,7 @@ pub(super) fn try_route_system(
                 "management_compiled": cfg!(feature = "management"),
                 "auth_required": auth_enforced,
                 "needs_setup": !state.auth.has_users(),
+                "setup_code_required": setup_code_required(state, client_ip),
                 "oidc_enabled": state.auth.oidc_enabled(),
                 "tls": tls_enabled,
                 "public_url": state.public_url,
@@ -128,6 +139,7 @@ pub(super) fn try_route_system(
                 "authenticated": principal.is_some(),
                 "auth_required": auth_enforced,
                 "needs_setup": !state.auth.has_users(),
+                "setup_code_required": setup_code_required(state, client_ip),
                 "oidc_enabled": state.auth.oidc_enabled(),
                 "tls": tls_enabled,
                 "public_url": state.public_url,
@@ -147,6 +159,26 @@ pub(super) fn try_route_system(
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
+            if setup_code_required(state, client_ip) {
+                let expected = auth::AuthStore::setup_code(&root_cfg.data_dir).unwrap_or_default();
+                let given = parsed["setup_code"].as_str().unwrap_or("").trim();
+                if expected.is_empty()
+                    || !crate::tripwire::ct_eq(given.as_bytes(), expected.as_bytes())
+                {
+                    crate::logging::warn(
+                        "ergon::auth",
+                        &format!(
+                            "ergon: refused first-run Admin setup from {} (missing or wrong setup code)",
+                            client_ip.map(|i| i.to_string()).unwrap_or_else(|| "unknown".to_string())
+                        ),
+                    );
+                    return Some(respond_err(
+                        stream,
+                        403,
+                        "first-run setup code required: it is printed in the server log (Coolify: your Ergon resource, Logs) and saved as setup-code.txt in the data folder",
+                    ));
+                }
+            }
             let username = parsed["username"].as_str().unwrap_or("").trim();
             let password = parsed["password"].as_str().unwrap_or("");
             let display_name = parsed["display_name"]
@@ -167,6 +199,7 @@ pub(super) fn try_route_system(
                     return Some(respond_err(stream, st, &msg));
                 }
             };
+            auth::AuthStore::clear_setup_code(&root_cfg.data_dir);
             let linked_person = person_by_id(state, &user.person_id);
             let _ = runtime_for(state, &linked_person);
             let (raw_token, expires_at_ms) = match state.auth.create_session(&user, "password") {

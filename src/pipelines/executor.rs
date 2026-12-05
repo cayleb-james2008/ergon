@@ -488,6 +488,58 @@ pub(super) fn unregister_cancel_flag(run_id: &str, gen_id: u64) {
     }
 }
 
+/// Test hook: occupy a run's worker slot exactly as a worker that has parked
+/// the run but not yet finished exiting would. Returns the slot generation to
+/// pass to [`release_worker_slot_for_test`].
+#[doc(hidden)]
+pub fn hold_worker_slot_for_test(run_id: &str) -> Option<u64> {
+    claim_worker_slot(run_id, false).map(|(gen_id, _)| gen_id)
+}
+
+#[doc(hidden)]
+pub fn release_worker_slot_for_test(run_id: &str, gen_id: u64) {
+    unregister_cancel_flag(run_id, gen_id);
+}
+
+/// Resume/retry race guard. A worker that has just parked a run at a checkpoint
+/// persists `paused_checkpoint` BEFORE its slot is released (events are still
+/// being published). An approval landing in that instant flips the run to
+/// `running`, finds the slot taken, and used to start no worker, leaving the run
+/// stuck on `running` for ever. When a resume left the run `running` with no
+/// worker of its own, wait (bounded) for the old worker to finish exiting and
+/// start the new one. Exits at once if the run is no longer `running`.
+pub(super) fn ensure_worker_after_resume(env: PipelineExecEnv, run_id: String, start_index: usize) {
+    let _ = std::thread::Builder::new()
+        .name(format!("ergon-resume-guard-{run_id}"))
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                let Some(run) = get_run(&env.cfg.data_dir, &run_id) else {
+                    return;
+                };
+                if run.status != "running" {
+                    return;
+                }
+                if let Some(slot) = claim_worker_slot(&run_id, false) {
+                    // Re-check under the slot: another path may have finished the run.
+                    let still_running =
+                        get_run(&env.cfg.data_dir, &run_id).is_some_and(|r| r.status == "running");
+                    if still_running {
+                        let idx = get_run(&env.cfg.data_dir, &run_id)
+                            .map(|r| r.current_step_index)
+                            .unwrap_or(start_index);
+                        spawn_pipeline_worker_with_slot(env, run_id, idx, slot);
+                    } else {
+                        unregister_cancel_flag(&run_id, slot.0);
+                    }
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        });
+}
+
 pub(super) fn register_subpipeline_child(parent_run_id: &str, child_run_id: &str) {
     if parent_run_id.is_empty() || child_run_id.is_empty() {
         return;
@@ -3104,6 +3156,8 @@ pub fn resume_pipeline(
             if async_exec {
                 if let Some(slot) = worker_slot {
                     spawn_pipeline_worker_with_slot(env, run_id.to_string(), start_idx, slot);
+                } else {
+                    ensure_worker_after_resume(env, run_id.to_string(), start_idx);
                 }
                 Ok(run)
             } else {
@@ -3292,6 +3346,8 @@ pub fn resume_pipeline(
             if async_exec {
                 if let Some(slot) = worker_slot {
                     spawn_pipeline_worker_with_slot(env, run_id.to_string(), next_index, slot);
+                } else {
+                    ensure_worker_after_resume(env, run_id.to_string(), next_index);
                 }
                 Ok(run)
             } else {
@@ -3388,6 +3444,8 @@ pub fn retry_pipeline(
     if async_exec {
         if let Some(slot) = worker_slot {
             spawn_pipeline_worker_with_slot(env, run_id.to_string(), idx, slot);
+        } else {
+            ensure_worker_after_resume(env, run_id.to_string(), idx);
         }
         Ok(updated)
     } else {

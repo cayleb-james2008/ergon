@@ -177,42 +177,113 @@ fn base_origin_for(host: &str, port: u16) -> String {
     format!("http://{h}:{port}")
 }
 
+/// A paired employee signs in to the hub, not to a separate local workspace.
+/// Never send login credentials over cleartext to a remote machine.
+fn workspace_url(raw: &str) -> Result<url::Url, &'static str> {
+    let url = url::Url::parse(raw).map_err(|_| "The paired hub address is invalid.")?;
+    if !url.username().is_empty() || url.password().is_some() || url.host_str().is_none() {
+        return Err("The paired hub address is invalid.");
+    }
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        return Err("The paired hub must use HTTPS. Ask your administrator for a secure hub address.");
+    }
+    Ok(url)
+}
+
+fn paired_hub(opts: &DesktopOpts) -> Result<Option<url::Url>, &'static str> {
+    use std::io::Read;
+    if opts.mode.as_deref() == Some("manager") {
+        return Ok(None);
+    }
+    let data = opts.data_dir.as_ref().map(PathBuf::from).or_else(|| {
+        std::env::var_os("ProgramData").map(|root| PathBuf::from(root).join("Ergon").join("data"))
+    });
+    let Some(path) = data.map(|p| p.join("node_identity.json")) else { return Ok(None); };
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("The paired workstation identity could not be read. Ask your administrator for help."),
+    };
+    let mut bytes = Vec::new();
+    file.take(65_537).read_to_end(&mut bytes)
+        .map_err(|_| "The paired workstation identity could not be read. Ask your administrator for help.")?;
+    if bytes.len() > 65_536 {
+        return Err("The paired workstation identity is invalid. Ask your administrator for help.");
+    }
+    let identity: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "The paired workstation identity is invalid. Ask your administrator for help.")?;
+    if identity["node_id"].as_str().is_none_or(|s| s.trim().is_empty()) {
+        return Err("The paired workstation identity is invalid. Ask your administrator for help.");
+    }
+    let raw = identity["hub_url"].as_str().ok_or("The paired hub address is missing.")?;
+    let url = workspace_url(raw)?;
+    if url.path() != "/" || url.query().is_some() || url.fragment().is_some() {
+        return Err("The paired hub address is invalid.");
+    }
+    Ok(Some(url))
+}
+
+fn show_start_error(message: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
+        unsafe { let _ = MessageBoxW(None, &HSTRING::from(message), w!("Ergon could not open"), MB_OK | MB_ICONERROR); }
+    }
+    #[cfg(not(target_os = "windows"))]
+    eprintln!("Ergon could not open: {message}");
+}
+
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-fn is_allowed_in_app_url(raw_url: &str, app_origin: &str) -> bool {
-    let lower = raw_url.trim().to_ascii_lowercase();
-    if lower.starts_with("about:") || lower.starts_with("blob:") || lower.starts_with("data:") {
+fn same_app_origin(raw_url: &str, app_origin: &str) -> bool {
+    let (Ok(target), Ok(app)) = (url::Url::parse(raw_url), url::Url::parse(app_origin)) else {
+        return false;
+    };
+    if !matches!(target.scheme(), "http" | "https")
+        || !matches!(app.scheme(), "http" | "https")
+        || !target.username().is_empty() || target.password().is_some()
+    {
+        return false;
+    }
+    if target.origin() == app.origin() {
         return true;
     }
-    let app_port = app_origin
-        .rsplit_once(':')
-        .and_then(|(_, p)| p.split('/').next())
-        .unwrap_or("8787");
-    let loopback_127 = format!("http://127.0.0.1:{app_port}/");
-    let loopback_127_exact = format!("http://127.0.0.1:{app_port}");
-    let loopback_local = format!("http://localhost:{app_port}/");
-    let loopback_local_exact = format!("http://localhost:{app_port}");
-    lower.starts_with(&loopback_127)
-        || lower == loopback_127_exact
-        || lower.starts_with(&loopback_local)
-        || lower == loopback_local_exact
-        || lower.starts_with(&app_origin.to_ascii_lowercase())
+    // Preserve the existing localhost/127.0.0.1 alias, but only for the same
+    // scheme and port and only when the app itself runs on loopback.
+    let is_local = |host: Option<&str>| matches!(host, Some("localhost" | "127.0.0.1"));
+    is_local(target.host_str()) && is_local(app.host_str())
+        && target.scheme() == app.scheme()
+        && target.port_or_known_default() == app.port_or_known_default()
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn is_allowed_in_app_url(raw_url: &str, app_origin: &str) -> bool {
+    let raw = raw_url.trim();
+    if raw.eq_ignore_ascii_case("about:blank") {
+        return true;
+    }
+    if let Some(inner) = raw.strip_prefix("blob:") {
+        return same_app_origin(inner, app_origin);
+    }
+    same_app_origin(raw, app_origin)
 }
 
 #[allow(dead_code)]
 fn open_external_url(url: &str) {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+    if !url::Url::parse(trimmed).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some()) {
         return;
     }
     #[cfg(target_os = "windows")]
     {
-        let mut cmd = Command::new("cmd.exe");
-        cmd.args(["/C", "start", "", trimmed])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        apply_hidden_flags(&mut cmd);
-        let _ = cmd.spawn();
+        use windows::core::{w, HSTRING, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        // Do not pass a URL through cmd.exe: query strings can contain shell metacharacters.
+        unsafe {
+            let _ = ShellExecuteW(None, w!("open"), &HSTRING::from(trimmed), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        }
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -385,7 +456,7 @@ fn run_windows_window(target_url: &str, origin: &str, is_manager: bool, mut owne
                         let mut uri = windows_core::PWSTR::null();
                         if args.Uri(&mut uri).is_ok() && !uri.is_null() {
                             let s = webview2_com::take_pwstr(uri);
-                            if is_allowed_in_app_url(&s, &origin_perm) {
+                            if same_app_origin(&s, &origin_perm) {
                                 let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
                             }
                         }
@@ -427,6 +498,24 @@ fn main() {
         std::process::exit(run_node_agent_wrapper(&opts.node_agent_args));
     }
 
+    let remote = if let Some(ref raw) = opts.explicit_url {
+        workspace_url(raw).map(Some)
+    } else {
+        paired_hub(&opts)
+    };
+    match remote {
+        Ok(Some(target)) => {
+            let origin = target.origin().ascii_serialization();
+            run_windows_window(target.as_str(), &origin, opts.mode.as_deref() == Some("manager"), None);
+            return;
+        }
+        Err(message) => {
+            show_start_error(message);
+            std::process::exit(1);
+        }
+        Ok(None) => {}
+    }
+
     let origin = base_origin_for(&opts.host, opts.port);
     let (owned_server, detected_mode) = ensure_backend_running(&opts, &origin);
     let effective_mode = opts
@@ -435,13 +524,13 @@ fn main() {
         .or(detected_mode.as_deref())
         .unwrap_or("employee");
     let is_manager = effective_mode == "manager";
-    let target_url = opts.explicit_url.clone().unwrap_or_else(|| {
+    let target_url = {
         if is_manager {
             format!("{origin}/manage")
         } else {
             format!("{origin}/")
         }
-    });
+    };
 
     run_windows_window(&target_url, &origin, is_manager, owned_server);
 }
@@ -479,5 +568,16 @@ mod tests {
         assert!(is_allowed_in_app_url("http://127.0.0.1:8787/manage", "http://127.0.0.1:8787"));
         assert!(is_allowed_in_app_url("http://localhost:8787/", "http://127.0.0.1:8787"));
         assert!(!is_allowed_in_app_url("https://example.com/docs", "http://127.0.0.1:8787"));
+        assert!(!is_allowed_in_app_url("http://127.0.0.1:8787.evil.example/", "http://127.0.0.1:8787"));
+        assert!(!is_allowed_in_app_url("http://127.0.0.1:8787@evil.example/", "http://127.0.0.1:8787"));
+        assert!(!is_allowed_in_app_url("https://hub.example.evil.test/", "https://hub.example"));
+        assert!(!is_allowed_in_app_url("https://hub.example:444/", "https://hub.example"));
+        assert!(is_allowed_in_app_url("https://hub.example/work", "https://hub.example"));
+        assert!(!is_allowed_in_app_url("http://hub.example/", "https://hub.example"));
+        assert!(is_allowed_in_app_url("blob:https://hub.example/123", "https://hub.example"));
+        assert!(!is_allowed_in_app_url("blob:https://evil.test/123", "https://hub.example"));
+        assert!(!same_app_origin("data:text/html,example", "https://hub.example"));
+        assert!(!is_allowed_in_app_url("data:text/html,example", "https://hub.example"));
+        assert!(!same_app_origin("about:blank", "https://hub.example"));
     }
 }

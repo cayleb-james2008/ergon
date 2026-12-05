@@ -49,3 +49,14 @@ ergon verify path/to/bundle.json --workspace ./data/workspace
 Security and isolation regressions are tested in `tests/management_separation_v050.rs`, `tests/installer_hub_v050.rs`, `tests/tripwire.rs`, `tests/hardening_v032.rs`, `tests/hardening_v036.rs`, `tests/auth_tls_rbac.rs`, and `evals/run_evals.py`.
 
 To report a security issue privately, open a confidential GitHub Security Advisory on `cayleb-james2008/ergon`.
+
+---
+
+## 5. Production defaults for a hosted install (Coolify, Docker, any reverse proxy)
+
+- **Sign-in cannot be off on a reachable server.** A non-loopback bind, `ERGON_TRUST_PROXY=1` or a configured `ERGON_PUBLIC_URL` each force account sign-in on, even when the process itself listens on `127.0.0.1` behind a host-level proxy.
+- **No open first-run window.** `ERGON_ADMIN_USER` + `ERGON_ADMIN_PASSWORD` create the administrator at startup. Without them, the first-run page needs a one-time setup code printed in the server log and stored in `data/setup-code.txt` (0600); only someone at the machine itself (a loopback client) is exempt. The code is deleted once the administrator exists, and refused attempts are logged.
+- **Admin console behind a proxy.** `/manage` is closed to everyone except loopback and `ERGON_MGMT_ALLOW_IPS`. Behind a trusted proxy the forwarded client address is checked against that list; a forwarded `127.0.0.1` is never treated as local. `*` is an explicit opt-in.
+- **HSTS** is sent whenever the request reached the proxy over HTTPS, not only when Ergon terminates TLS itself.
+- **Authorised vulnerability scans:** `ERGON_SCAN_MODE=1` turns off the decoy files, the page breadcrumb and address bans for the duration of the scan. See `docs/ENTERPRISE-SECURITY-REVIEW.md`, which separates verified facts from assumptions and lists what to pre-approve.
+- **Compose:** `docker-compose.coolify.yml` publishes no host port (`expose:` only), drops all capabilities and sets `no-new-privileges`.

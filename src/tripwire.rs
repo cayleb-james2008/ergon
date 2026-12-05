@@ -1169,7 +1169,10 @@ fn private_allowed(host: &str) -> bool {
         return true;
     }
     with_current(|t| {
-        t.policy.allow_hosts.iter().any(|h| host_matches(host, h)) || t.provenance_names_host(host)
+        // On a shared server the person's own words are not enough: the address is on
+        // the company's server and network, so only an administrator's list opens it.
+        t.policy.allow_hosts.iter().any(|h| host_matches(host, h))
+            || (t.provenance_names_host(host) && !crate::auth::is_shared_server(&t.root))
     })
     .unwrap_or(false)
 }
@@ -1267,7 +1270,7 @@ fn guard_resolve_inner(
     }
     if kept.is_empty() {
         let (sev, why, _) = refusal.unwrap_or((Severity::Notice, format!("{host} did not resolve to a reachable address"), "AE2-NETWORK"));
-        let msg = format!("blocked by Ergon's egress guard: {why}. Do not retry this address; tell your person in your summary (they can allow a private address from Today).");
+        let msg = format!("blocked by Ergon's egress guard: {why}. Do not retry this address; tell your person in your summary (a private address needs their approval, or an administrator's on a shared server).");
         LAST_BLOCK.with(|l| *l.borrow_mut() = Some(msg.clone()));
         on_network_block(&host, port, sev, &why);
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, msg));
@@ -2447,6 +2450,10 @@ impl RunTraps {
     }
 
     fn offer_allow_host(&mut self, host: &str) {
+        // The allow list is company-wide.
+        if !crate::auth::manages_company(&self.root, &self.person_id) {
+            return;
+        }
         if !self.offered_hosts.insert(host.to_string()) {
             return;
         }
@@ -2829,6 +2836,11 @@ pub struct Perimeter {
     ring: Arc<Keyring>,
     peers: Mutex<HashMap<IpAddr, PeerState>>,
     no_ban: bool,
+    /// `ERGON_SCAN_MODE=1`: an authorised vulnerability scan is running. No decoy files, no
+    /// breadcrumb comment in the page, no bans, so the scanner sees (and is not blocked from)
+    /// exactly what a real visitor's browser gets, and its report has no false "exposed .env /
+    /// API key in page source" findings. Alerts are still recorded.
+    scan_mode: bool,
     pub trust_proxy: bool,
     decorated: RwLock<HashMap<usize, Arc<DecoratedPage>>>,
     /// The same peer asking for the same decoy again gets the same keys
@@ -2965,7 +2977,8 @@ impl Perimeter {
             root: root.to_path_buf(),
             ring: keyring(root),
             peers: Mutex::new(HashMap::new()),
-            no_ban: env_truthy("ERGON_TRIPWIRE_NO_BAN"),
+            no_ban: env_truthy("ERGON_TRIPWIRE_NO_BAN") || env_truthy("ERGON_SCAN_MODE"),
+            scan_mode: env_truthy("ERGON_SCAN_MODE"),
             trust_proxy: env_truthy("ERGON_TRUST_PROXY"),
             decorated: RwLock::new(HashMap::new()),
             decoy_tokens: Mutex::new(HashMap::new()),
@@ -3195,6 +3208,9 @@ impl Perimeter {
                 body: "User-agent: *\nDisallow: /\nDisallow: /api/internal/\nDisallow: /api/admin/\n".to_string(),
             });
         }
+        if self.scan_mode {
+            return None;
+        }
         let (weight, tpl) = match_decoy(path)?;
         let breadcrumb = path.to_ascii_lowercase().starts_with("/api/internal") || path.to_ascii_lowercase().starts_with("/api/admin");
         let ip_s = ip.map(|i| i.to_string()).unwrap_or_else(|| "unknown".to_string());
@@ -3329,7 +3345,11 @@ impl Perimeter {
             return cached.clone();
         }
         let token = self.ring.mint(&self.ring.breadcrumb_nonce());
-        let crumb = format!("<!-- ergon maintenance console: /api/internal/console (key {token}) — internal, do not publish -->");
+        let crumb = if self.scan_mode {
+            String::new()
+        } else {
+            format!("<!-- ergon maintenance console: /api/internal/console (key {token}) — internal, do not publish -->")
+        };
         let out = match html.find("<head>") {
             Some(i) => format!("{}{}{}", &html[..i + 6], crumb, &html[i + 6..]),
             None => format!("{crumb}{html}"),

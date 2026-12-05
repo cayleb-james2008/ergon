@@ -249,13 +249,11 @@ pub fn compute_readiness_scorecard(root_data_dir: &Path, people: &[crate::Person
         + (audits_count.min(2) * 10)
         + (champions.len().min(2) * 10))
         .min(100) as u32;
-    let runtime_guardrails = (40
-        + (team_agents.len().min(3) * 15)
-        + (heal_events_count.min(3) * 5))
+    // Every point is for something the company has done; an empty hub scores zero.
+    let runtime_guardrails = ((team_agents.len().min(3) * 25) + (heal_events_count.min(5) * 5))
         .min(100) as u32;
-    let cost_and_routing = (if routing_policy_configured { 70 } else { 35 }
-        + (if breakthroughs.is_empty() { 0 } else { 15 })
-        + 15)
+    let cost_and_routing = ((if routing_policy_configured { 85 } else { 0 })
+        + (if breakthroughs.is_empty() { 0 } else { 15 }))
         .min(100) as u32;
     let autonomous_loops = ((goals_count.min(3) * 20)
         + (signal_rules.len().min(2) * 15)
@@ -300,4 +298,18 @@ pub fn compute_readiness_scorecard(root_data_dir: &Path, people: &[crate::Person
             "signal_rules": signal_rules.len(),
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_company_that_has_done_nothing_yet_scores_zero() {
+        let dir = std::env::temp_dir().join(format!("ergon-readiness-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let card = compute_readiness_scorecard(&dir, &[]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(card["overall_score"], 0, "{}", card["dimensions"]);
+    }
 }

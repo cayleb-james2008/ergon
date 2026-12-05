@@ -4,6 +4,9 @@
 //   2. a form control wrapped in a <label> is measured against the label, which is the real target.
 export const MEASURE = () => {
   const vis = (el) => {
+    // Descendants of a closed native disclosure are not exposed, even if
+    // Chromium retains their layout boxes for content-visibility.
+    if (el.closest("details:not([open])") && !el.closest("summary")) return false;
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none";

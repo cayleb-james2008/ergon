@@ -1494,6 +1494,20 @@ fn has_live_model(cfg: &Config) -> bool {
     cfg.model_configured()
 }
 
+/// Every tool a worker may use. A worker thread runs outside the run's safety
+/// monitor, so this is a hard limit and not only the list in its instructions.
+const WORKER_TOOLS: [&str; 9] = [
+    "post_message",
+    "read_board",
+    "swarm_wait",
+    "swarm",
+    "read_file",
+    "write_file",
+    "patch_file",
+    "list_dir",
+    "search_files",
+];
+
 fn tool_allowed_for_scope(scope: &Value, tool: &str) -> bool {
     if scope.is_null() {
         return true;
@@ -1527,12 +1541,13 @@ fn run_ergon_worker_turn(
         "You are swarm worker `{worker_name}` (role: `{}`).\n\
          Workspace: `{}` (mode: `{}`).\n\
          Channels: {:?} (plus `main`).\n\
-         Tools available: `post_message`, `read_board`, `swarm_wait`, `swarm`, `read_file`, `write_file`, `patch_file`, `list_dir`, `search_files`.\n\
+         Tools available: `{}`.\n\
          PROTOCOL: Reply with ONE JSON object: {{\"tool\":\"<name>\",\"args\":{{...}}}} or {{\"done\":true,\"summary\":\"...\"}}.",
         member.role,
         member.workspace_path,
         member.workspace_mode,
         member.channels,
+        WORKER_TOOLS.join("`, `"),
     );
     if !member.capability_scope.is_null() {
         prompt.push_str(&format!("\nCapability scope: {}", member.capability_scope));
@@ -1584,6 +1599,7 @@ fn run_ergon_worker_turn(
         if !args.is_object() {
             args = json!({});
         }
+        crate::tools::strip_server_keys(&mut args);
         if let Some(obj) = args.as_object_mut() {
             obj.insert("_agent".to_string(), json!(worker_name));
             obj.insert("_swarm_id".to_string(), json!(handle.swarm_id));
@@ -1615,7 +1631,9 @@ fn run_ergon_worker_turn(
             }),
         );
 
-        let tool_res = if !tool_allowed_for_scope(&member.capability_scope, &tool) {
+        let tool_res = if !WORKER_TOOLS.contains(&tool.as_str()) {
+            Err(format!("tool '{tool}' is not one a worker may use"))
+        } else if !tool_allowed_for_scope(&member.capability_scope, &tool) {
             Err(format!(
                 "tool '{tool}' denied by capability_scope for worker '{worker_name}'"
             ))
@@ -1679,6 +1697,9 @@ pub fn resolve_swarm_dir_for_tool(
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
+        if !crate::auth::manages_company(&ctx.root_data_dir, &ctx.person_id) {
+            return Err("support ticket boards are for an administrator".to_string());
+        }
         let dir = board::ticket_swarm_dir(&ctx.root_data_dir, ticket_id)?;
         return Ok((dir, format!("ticket-{ticket_id}"), Some(ticket_id.to_string())));
     }

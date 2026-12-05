@@ -585,6 +585,30 @@ pub fn enroll_or_load_identity(
     enroll_or_load_identity_pinned(data_dir, hub_url, token, name, None)
 }
 
+/// Turns a failed `POST /api/desktop/pair` into a message an employee can act on:
+/// the hub's own refusal text for HTTP errors, plain advice for network errors.
+pub fn explain_enroll_error(pair_url: &str, err: ureq::Error) -> String {
+    match err {
+        ureq::Error::Status(code, resp) => {
+            let body = resp.into_string().unwrap_or_default();
+            let hub_msg = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v["error"].as_str().or_else(|| v["message"].as_str()).map(str::to_string))
+                .unwrap_or_else(|| body.chars().take(200).collect());
+            let advice = match code {
+                400 | 401 | 403 => "The pairing token was rejected: it may be expired, already used, or for a different hub. Ask your admin for a new pairing code.",
+                404 | 405 => "That address is not an Ergon hub (it has no pairing endpoint). Check the address; it must be the hub itself, not a web page or a redirect.",
+                429 => "Too many pairing attempts. Wait a minute and try again.",
+                _ => "The hub refused the pairing request.",
+            };
+            format!("enrollment refused by {pair_url} (HTTP {code}): {advice} Hub said: {}", if hub_msg.is_empty() { "(no message)" } else { &hub_msg })
+        }
+        ureq::Error::Transport(t) => format!(
+            "enrollment could not reach {pair_url}: {t}. Check that the hub PC is on and reachable from this PC (same network or VPN) and that its firewall allows the hub port."
+        ),
+    }
+}
+
 pub fn enroll_or_load_identity_pinned(
     data_dir: &Path,
     hub_url: &str,
@@ -620,6 +644,7 @@ pub fn enroll_or_load_identity_pinned(
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
+        .tls_config(build_client_tls_config(data_dir)?)
         .build();
     let resp = agent
         .post(&pair_url)
@@ -632,10 +657,10 @@ pub fn enroll_or_load_identity_pinned(
             "driver": desktop_driver::active_driver_name(None),
             "pubkey_hex": pub_hex,
         }))
-        .map_err(|e| format!("enrollment failed against {pair_url}: {e}"))?;
-    let v: Value = resp
-        .into_json()
-        .map_err(|e| format!("invalid enrollment JSON: {e}"))?;
+        .map_err(|e| explain_enroll_error(&pair_url, e))?;
+    let v: Value = resp.into_json().map_err(|e| {
+        format!("{pair_url} answered, but not like an Ergon hub (invalid enrollment JSON: {e}); check that the address is the hub's, not a web page or redirect")
+    })?;
     let returned_hub_pub = v["hub_pubkey_hex"]
         .as_str()
         .map(str::trim)
@@ -1546,6 +1571,10 @@ pub fn upgrade_and_serve_tunnel_io<S: TunnelIo>(
     )
 }
 
+/// A paired computer sends a heartbeat every 10 seconds. One that has sent nothing
+/// for this long is gone (asleep, unplugged), and its connection is closed.
+const TUNNEL_SILENCE_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+
 /// Full-duplex RFC 6455 WebSocket upgrade signing the Hub Ed25519 identity challenge.
 #[allow(clippy::too_many_arguments)]
 pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
@@ -1658,6 +1687,7 @@ pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
 
     stream.set_tunnel_read_timeout(Some(Duration::from_millis(15)));
 
+    let mut last_received = std::time::Instant::now();
     loop {
         while let Ok(out_msg) = out_rx.try_recv() {
             let payload = match encode_ws_json(&out_msg, e2ee_key.as_ref()) {
@@ -1677,7 +1707,12 @@ pub fn upgrade_and_serve_tunnel_io_with_nonce<S: TunnelIo>(
             break;
         }
 
-        match read_ws_frame_nonblocking_idle(&mut stream) {
+        let received = read_ws_frame_nonblocking_idle(&mut stream);
+        if matches!(received, Ok(Some(_))) {
+            last_received = std::time::Instant::now();
+        }
+        match received {
+            Ok(None) if last_received.elapsed() >= TUNNEL_SILENCE_LIMIT => break,
             Ok(None) => continue,
             Ok(Some(frame)) => match frame.opcode {
                 WsOpcode::Close => break,
@@ -1996,18 +2031,33 @@ fn parse_ws_target(hub_url: &str) -> Result<(bool, String, u16, String), String>
     Ok((use_tls, host, port, ws_path))
 }
 
-fn build_client_tls_config() -> Result<Arc<rustls::ClientConfig>, String> {
+fn build_client_tls_config(data_dir: &Path) -> Result<Arc<rustls::ClientConfig>, String> {
     let mut root_store = rustls::RootCertStore::empty();
     root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    if let Ok(pem_path) = std::env::var("ERGON_HUB_CA_CERT") {
-        if !pem_path.trim().is_empty() {
-            use rustls_pki_types::pem::PemObject;
-            if let Ok(iter) = rustls_pki_types::CertificateDer::pem_file_iter(pem_path.trim()) {
-                for item in iter.flatten() {
-                    let _ = root_store.add(item);
-                }
+    let configured_ca = match std::env::var_os("ERGON_HUB_CA_CERT").filter(|p| !p.is_empty()) {
+        Some(path) => Some(std::path::PathBuf::from(path)),
+        None => {
+            let saved = data_dir.join("hub-ca.pem");
+            if saved.try_exists().map_err(|e| format!("Cannot inspect the saved hub CA certificate: {e}"))? {
+                Some(saved)
+            } else {
+                None
             }
         }
+    };
+    if let Some(pem_path) = configured_ca {
+            use rustls_pki_types::pem::PemObject;
+            let iter = rustls_pki_types::CertificateDer::pem_file_iter(&pem_path)
+                .map_err(|e| format!("Cannot read the configured hub CA certificate: {e}"))?;
+            let mut added = 0;
+            for item in iter {
+                let cert = item.map_err(|e| format!("Invalid hub CA certificate: {e}"))?;
+                root_store.add(cert).map_err(|e| format!("Invalid hub CA certificate: {e}"))?;
+                added += 1;
+            }
+            if added == 0 {
+                return Err("The configured hub CA file contains no certificates".into());
+            }
     }
     let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
@@ -2112,7 +2162,7 @@ pub fn connect_and_serve_node_once(
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(10)));
 
     let mut stream = if use_tls {
-        let tls_cfg = build_client_tls_config()?;
+        let tls_cfg = build_client_tls_config(data_dir)?;
         let server_name = rustls_pki_types::ServerName::try_from(host.clone())
             .map_err(|_| format!("invalid TLS server name '{host}'"))?;
         let conn = rustls::ClientConnection::new(tls_cfg, server_name)
@@ -2420,6 +2470,38 @@ pub fn reset_nonce_cache_for_tests() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_computer_that_goes_silent_is_dropped() {
+        let dir = std::env::temp_dir().join(format!("ergon-silent-node-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let token =
+            desktop_control::mint_pair_token(&dir, "alice", "admin", "Desk", None).unwrap();
+        let node = desktop_control::pair_node_with_keys(
+            &dir,
+            token["token"].as_str().unwrap(),
+            "Desk",
+            "linux",
+            "x86_64",
+            Some("sim"),
+            None,
+            None,
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        // Connected, then nothing: what a sleeping or unplugged computer looks like.
+        let _silent = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (hub_side, _) = listener.accept().unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let hub_dir = dir.clone();
+        std::thread::spawn(move || {
+            let _ = upgrade_and_serve_tunnel_io(hub_side, "key", hub_dir, node, None, None);
+            let _ = done_tx.send(());
+        });
+        let closed = done_rx.recv_timeout(Duration::from_secs(10));
+        let _ = std::fs::remove_dir_all(&dir);
+        closed.expect("the hub kept a silent tunnel open");
+    }
 
     #[test]
     fn rfc6455_sha1_test_vector() {

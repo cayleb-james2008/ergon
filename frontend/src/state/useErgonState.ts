@@ -292,9 +292,10 @@ export function useErgonState() {
       if (b.identity) {
         setIdentity(normalizeIdentity(b.identity));
       }
-      if (compiled && (window.location.pathname.startsWith("/manage") || b.mode === "manager")) {
+      const managerAllowed = authRes.ok && (!authRes.data.auth_required || Boolean(authRes.data.user?.is_admin));
+      if (compiled && managerAllowed && (window.location.pathname.startsWith("/manage") || b.mode === "manager")) {
         setFace((cur) => (cur === "chat" && b.mode === "manager" ? "manage" : cur));
-      } else if (!compiled) {
+      } else if (!compiled || (!managerAllowed && !window.location.pathname.startsWith("/manage"))) {
         setFace((cur) => (cur === "manage" ? "chat" : cur));
       }
       if (b.main_thread) {
@@ -350,9 +351,23 @@ export function useErgonState() {
     void loadBootstrap();
   }, [loadBootstrap]);
 
-  const loadSwarm = useCallback(async (swarmId: string) => {
-    setSelectedSwarmId(swarmId);
-    const res = await fetchSwarmDetail(swarmId);
+  const loadSwarm = useCallback(async (id: string) => {
+    // The sidebar lists conversation threads ("tasks") as well as swarms, so the
+    // id we are handed is often a plain thread id. Resolve it against the real
+    // swarm list first: asking /api/swarms/<thread id> directly is a guaranteed
+    // 404 (and the 3 s delta poll would repeat it for as long as the view is open).
+    const listed = await fetchSwarms();
+    const known = listed.ok
+      ? listed.data.swarms.find((sw) => sw.id === id || sw.thread_id === id)
+      : undefined;
+    if (!known) {
+      setSelectedSwarmId(null);
+      setActiveSwarm(null);
+      lastBoardSeqRef.current = 0;
+      return;
+    }
+    setSelectedSwarmId(known.id);
+    const res = await fetchSwarmDetail(known.id);
     if (res.ok) {
       setActiveSwarm(res.data);
       lastBoardSeqRef.current = res.data.board.at(-1)?.seq ?? 0;
@@ -588,6 +603,19 @@ export function useErgonState() {
       if (d?.summary) {
         announce(`Task finished: ${scrubUserText(String(d.summary))}`);
       }
+      // A run that failed (model out of quota, key rejected, service down) used to
+      // end silently: the spinner stopped and the employee saw an empty reply.
+      // Say what happened, in the words the server already made plain.
+      const failure = d?.status === "error" && typeof d.error === "string" ? d.error.trim() : "";
+      if (failure) {
+        const text = scrubUserText(failure);
+        setMessages((prev) => [
+          ...prev,
+          { id: `run-error-${Date.now()}`, role: "assistant", content: text, ts_ms: Date.now() },
+        ]);
+        toast.error(text.length > 220 ? `${text.slice(0, 217)}…` : text);
+        announce(`Task could not finish: ${text}`);
+      }
       void loadBootstrap();
     };
 
@@ -753,7 +781,7 @@ export function useErgonState() {
         continue;
       }
       const body = await fileUploadBody(file);
-      const r = await call<{ ok?: boolean; path?: string }>("/api/files", {
+      const r = await call<{ ok?: boolean; path?: string }>("/api/files/upload", {
         method: "POST",
         body: { path: file.name, ...body },
       });

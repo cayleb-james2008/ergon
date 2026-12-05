@@ -293,6 +293,10 @@ export type InstallerBundlePayload = {
   hub_urls: string[];
   hub_pubkey_hex?: string;
   hub_fingerprint?: string;
+  /** One line (`ergonpair1.…`) with hub address, one-time token and hub key: paste it into Ergon-Setup.exe. */
+  pairing_code?: string;
+  /** The port the employee PC will use; never the hub's own port. */
+  employee_port?: number;
   windows_binary_ready: boolean;
   windows_setup_exe_ready?: boolean;
   phone_urls: string[];
@@ -307,14 +311,15 @@ export type InstallerBundlePayload = {
 
 export async function mintInstallerBundle(
   label = "workstation",
-  port = 8787
+  port?: number,
+  ownerPersonId?: string
 ): Promise<{ ok: true; data: InstallerBundlePayload } | { ok: false; error: string }> {
   try {
     const res = await fetch("/api/management/installer/token", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ label, port }),
+      body: JSON.stringify({ label, ...(port ? { port } : {}), ...(ownerPersonId ? { owner_person_id: ownerPersonId } : {}) }),
     });
     const data = (await res.json().catch(() => ({}))) as InstallerBundlePayload & { error?: string };
     if (!res.ok) return { ok: false, error: data?.error || `HTTP ${res.status}` };
@@ -2977,6 +2982,8 @@ export type AuthMePayload = {
   authenticated: boolean;
   auth_required: boolean;
   needs_setup: boolean;
+  /** True on a fresh, network-reachable install: the Admin setup needs the code from the server log. */
+  setup_code_required?: boolean;
   oidc_enabled: boolean;
   tls: boolean;
   user: AuthPrincipal | null;
@@ -3018,6 +3025,7 @@ export async function fetchAuthMe(): Promise<Res<AuthMePayload>> {
 export async function setupInitialAdmin(body: {
   username: string;
   password: string;
+  setup_code?: string;
   display_name?: string;
   email?: string;
 }): Promise<Res<{ ok: boolean; user: AuthUserRecord; token: string; expires_at_ms: number }>> {

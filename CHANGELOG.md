@@ -4,6 +4,47 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## Unreleased
+
+### Security
+- The model could mark its own program run as approved, and could set other server-only values such as the team-agent folder. Both are closed.
+- Team-agent helpers could call any tool; they are now limited to the file and board tools listed in their instructions.
+- On a server that several people sign in to, or a company hub, the assistant can no longer run or probe programs.
+- `git`, `rg` and `sort` now wait for approval, because each can be made to start another program. A remembered workflow that gains a new command asks again.
+- Programs the assistant runs no longer receive Ergon's own environment settings.
+- On a shared server, naming a private address no longer opens it, and only an administrator can add one to the company-wide allow list.
+- On a shared server, support-ticket team boards and other people's team boards are for administrators only.
+- Only an administrator can install, cancel or remove the voice engine.
+- On a shared server, a screen action for a paired computer that is not connected says so instead of acting on the server's own screen.
+- On a shared server, a support-ticket fix for a computer that is not connected is no longer run or written on the server.
+- Wrong passwords for one account are now limited across all addresses (30 in 15 minutes). An address that has already signed in to that account is not shut out by other people's guesses.
+
+### Added
+- Settings: **People & sign-in accounts** (administrators add people in bulk and get a one-time sign-in sheet, reset passwords, turn accounts off), **Your AI model key**, **Change my password** and **Backups** (daily backups, back up now, download).
+- First-run Administrator setup is gated by a one-time setup code on any network-reachable install; `ERGON_ADMIN_USER`/`ERGON_ADMIN_PASSWORD` skip the open window entirely.
+- `ERGON_SCAN_MODE=1` for authorised vulnerability scans, `docs/ENTERPRISE-SECURITY-REVIEW.md`.
+- `ERGON_MGMT_ALLOW_IPS` is honoured for visitors behind a remote proxy (and accepts `*`).
+
+### Changed
+- The management console's sidebar header shows the Ergon logo alone, so the name appears once.
+- Simpler home screens: the owner, "won't do" and "blocked" remarks are gone. The employee screen no longer shows company cost or personality chips (naming stays in Settings and the sidebar). The console shows spend and one modeled value line, without the fingerprint card.
+
+### Fixed
+- Sign-in was off when the server listened on loopback behind a host-level proxy.
+- HSTS was not sent when TLS ended at the proxy.
+- A pipeline approval that arrived while the worker that paused the run was still exiting left the run stuck on `running`.
+- A correct answer that cited an input file the run had read was followed by a false "this run did not write" note.
+- A model that was out of quota, refused the key or returned nothing produced raw JSON or an empty reply; the message is now plain English, and an out-of-quota 429 is reported at once instead of after four retries.
+- Opening a plain task requested `/api/swarms/<task id>` and logged a 404.
+- Dependency `url` 2.5.8 (RUSTSEC-2026-0592) updated to 2.5.9.
+- The Coolify compose file published plain HTTP on the host; it now uses `expose`.
+- A hub stopped answering once 128 windows and paired computers were connected. Their long-lived connections now have a separate allowance (2048, at most 64 for one person or computer).
+- The hub kept the connection of a computer that had gone silent; it now closes it after a minute.
+- Figures that were not measured are gone: the readiness score gave an empty company points, fleet health read 100% with no computers, the swarm chart was made up, and a run without a plan showed 35%.
+- The theme choices in Settings show their icon beside the name again.
+- A server that only this computer can reach no longer offers network addresses for phones.
+- Releases build and publish `Ergon-Setup.exe` and the desktop window themselves, and Windows file properties show the real version.
+
 ## 0.51.0 - 2026-12-04
 
 Adds the company-level layer: how work gets delegated, measured and kept safe, in plain language.

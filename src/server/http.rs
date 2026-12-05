@@ -1299,6 +1299,9 @@ pub(super) fn settle_tripwire_decision(
                 _ => "Noted — nothing else needed doing.".to_string(),
             }
         }
+        ("allow_host", true) if !auth::manages_company(root, &person.id) => {
+            "Only an administrator can open that address, in Settings → Security.".to_string()
+        }
         ("allow_host", true) => {
             let host = decision["path"].as_str().unwrap_or("");
             match tripwire::update_policy(root, "allow", host, true) {

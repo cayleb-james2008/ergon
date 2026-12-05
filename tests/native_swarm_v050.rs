@@ -687,6 +687,65 @@ fn real_ergon_llm_worker_turn_and_stopped_auto_revive() {
 }
 
 #[test]
+fn a_worker_can_only_use_the_tools_it_was_told_about() {
+    let env = TestEnv::new("worker-tools");
+    let bus = RunEventBus::new();
+    // A worker thread runs outside the run's safety monitor, so the tool
+    // list in its instructions is also its limit.
+    let mock_addr = start_mock_model(vec![
+        r#"{"tool":"update_memory","args":{"note":"WORKER-WROTE-STANDING-MEMORY"}}"#.to_string(),
+        r#"{"tool":"post_message","args":{"text":"@coordinator [done] finished"}}"#.to_string(),
+        r#"{"done":true,"summary":"posted done"}"#.to_string(),
+    ]);
+    let mut cfg = env.person_cfg.clone();
+    cfg.model_base_url = format!("http://{mock_addr}/v1");
+    cfg.model_id = "mock-llm".to_string();
+    cfg.api_key = Some("mock-key".to_string());
+
+    let sw_dir = board::person_swarm_dir(&cfg.data_dir, "sw-tools").unwrap();
+    let handle = scheduler::open_or_create_swarm(
+        &sw_dir,
+        "sw-tools",
+        "Worker Tool List",
+        "alice",
+        None,
+        &cfg,
+        &env.cfg.data_dir,
+        Some(bus.clone()),
+        Some(env.ctx.clone()),
+    )
+    .unwrap();
+    // A scope the coordinating model writes may narrow the list, never widen it.
+    handle
+        .add_workers(
+            "coordinator",
+            "helper",
+            "Do the work and report",
+            None,
+            Some("inherit"),
+            None,
+            None,
+            None,
+            None,
+            Some(json!({ "allowed_tools": ["update_memory"] })),
+            None,
+            None,
+        )
+        .unwrap();
+    let wait_res = handle
+        .swarm_wait("coordinator", 0, true, Some(Duration::from_secs(6)))
+        .unwrap();
+    assert!(!wait_res.timed_out);
+
+    let memory = std::fs::read_to_string(&cfg.memory_path).unwrap_or_default();
+    assert!(!memory.contains("WORKER-WROTE-STANDING-MEMORY"), "{memory}");
+    assert!(bus.events_since(0).iter().any(|e| e.event == "agent_tool_activity"
+        && e.data["tool"] == "update_memory"
+        && e.data["state"] == "error"));
+    let _ = handle.kill_swarm();
+}
+
+#[test]
 fn workspace_isolation_git_worktree_collisions_merge_tree_and_remote_lease() {
     let env = TestEnv::new("workspaces");
     init_git_repo(&env.person_cfg.workspace_dir);
@@ -973,6 +1032,7 @@ fn http_routes_over_tcp_and_zero_rpg_ranks_in_session_manager() {
         public_url: None,
         trust_proxy: false,
         non_loopback_bind: false,
+        network_exposed: false,
         people: Arc::new(std::sync::RwLock::new(ergon_rs::PeopleState::default())),
         runtimes: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
         live_runs: Arc::new(Mutex::new(std::collections::HashMap::new())),

@@ -79,12 +79,15 @@ fn main() {
     println!("cargo:rerun-if-changed={}", ico_path.display());
     println!("cargo:rerun-if-changed={}", rgba_path.display());
 
+    // Windows shows these in the file's properties; they follow Cargo.toml.
+    let version = env!("CARGO_PKG_VERSION");
+    let version_commas = format!("{},0", version.replace('.', ","));
     let win_manifest = out_dir.join("setup.manifest");
     fs::write(
         &win_manifest,
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="0.50.0.0" processorArchitecture="*" name="Ergon.Setup" type="win32"/>
+  <assemblyIdentity version="{VERSION}.0" processorArchitecture="*" name="Ergon.Setup" type="win32"/>
   <description>Ergon Setup Installer</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -100,7 +103,7 @@ fn main() {
     </windowsSettings>
   </application>
 </assembly>
-"#,
+"#.replace("{VERSION}", version),
     )
     .expect("write setup.manifest");
 
@@ -123,8 +126,8 @@ fn main() {
             "1 ICON \"{ico_escaped}\"\n\
              1 24 \"{man_escaped}\"\n\
              1 VERSIONINFO\n\
-             FILEVERSION 0,50,0,0\n\
-             PRODUCTVERSION 0,50,0,0\n\
+             FILEVERSION {version_commas}\n\
+             PRODUCTVERSION {version_commas}\n\
              BEGIN\n\
                BLOCK \"StringFileInfo\"\n\
                BEGIN\n\
@@ -132,9 +135,9 @@ fn main() {
                  BEGIN\n\
                    VALUE \"CompanyName\", \"Ergon\"\n\
                    VALUE \"FileDescription\", \"{file_desc}\"\n\
-                   VALUE \"FileVersion\", \"0.50.0\"\n\
+                   VALUE \"FileVersion\", \"{version}\"\n\
                    VALUE \"ProductName\", \"{product_name}\"\n\
-                   VALUE \"ProductVersion\", \"0.50.0\"\n\
+                   VALUE \"ProductVersion\", \"{version}\"\n\
                  END\n\
                END\n\
                BLOCK \"VarFileInfo\"\n\

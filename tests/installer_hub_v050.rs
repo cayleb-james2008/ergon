@@ -142,6 +142,30 @@ fn installer_hub_enforces_tokens_and_renders_host_and_employee_scripts() {
     let token = mv["token"].as_str().unwrap();
     assert!(desktop_control::is_active_pair_token(&tmp.cfg.data_dir, token));
 
+    // One pasteable pairing code carries hub address, token and key; the employee port never
+    // equals the hub's own port (an employee can share the hub computer).
+    let code = mv["pairing_code"].as_str().expect("pairing_code");
+    assert!(code.starts_with("ergonpair1."), "{code}");
+    assert!(!code.contains(['=', '+', '/', ' ']), "{code}");
+    let hub_port: u16 = addr.port();
+    let employee_port = mv["employee_port"].as_u64().expect("employee_port") as u16;
+    assert_ne!(employee_port, hub_port, "employee port must not collide with the hub port");
+    let (st_mint2, _, mint_body2) = http_req(
+        addr,
+        "POST",
+        "/api/management/installer/token",
+        format!(r#"{{"label":"same-pc","port":{hub_port}}}"#).as_bytes(),
+    );
+    assert_eq!(st_mint2, 200);
+    let mv2: Value = serde_json::from_slice(&mint_body2).unwrap();
+    assert_ne!(mv2["employee_port"].as_u64().unwrap() as u16, hub_port);
+    assert!(
+        !mv["hub_url"].as_str().unwrap_or("").contains("127.0.0.1")
+            || mv["hub_urls"].as_array().is_some_and(|a| a.len() == 1),
+        "loopback hub_url must not lead when a reachable address exists: {}",
+        mv["hub_url"]
+    );
+
     // Employee PowerShell script downloads staged exe + registers ErgonService + ErgonNodeAgent pinned to hub_pubkey_hex.
     let (st_emp, _, emp_bytes) = http_req(
         addr,

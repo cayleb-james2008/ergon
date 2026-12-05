@@ -2074,6 +2074,14 @@ fn system_prompt_for_session(
         suite_block.push('\n');
     }
     const MAX_SYSTEM_PROMPT_BYTES: usize = 24_576;
+    let (program_tools, software_charter) = if auth::is_shared_server(&root_dir) {
+        ("", "")
+    } else {
+        (
+            "- discover_software {\"binary\": \"git\"} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n- run_cli_adapter {\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15} — run a workspace-confined local CLI command using strict array arguments (mutating/unknown commands respect workspace approval gates unless pre-approved in recorded_workflows).\n",
+            "- Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n",
+        )
+    };
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         format!(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
@@ -2120,8 +2128,7 @@ fn system_prompt_for_session(
          - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
          - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
          - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
-         - discover_software {{\"binary\": \"git\"}} — safely inspect installed local CLI tools/software (`--version`, `--help`, flags) without shell strings.\n\
-         - run_cli_adapter {{\"program\": \"git\", \"args\": [\"status\"], \"cwd\": \".\", \"timeout_secs\": 15}} — run a workspace-confined local CLI command using strict array arguments (mutating/unknown commands respect workspace approval gates unless pre-approved in recorded_workflows).\n\
+         {program_tools}\
          - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
          - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
          - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
@@ -2147,7 +2154,7 @@ fn system_prompt_for_session(
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
-         - Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n\
+         {software_charter}\
          - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
          - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson and memory_retain.\n\
@@ -2163,7 +2170,9 @@ fn system_prompt_for_session(
             hindsight_block = hindsight_block,
             method_pack_block = method_pack_block,
             session_block = session_block,
-            identity_block = identity_block
+            identity_block = identity_block,
+            program_tools = program_tools,
+            software_charter = software_charter
         )
     };
     let mut mem_s = memory;
@@ -2173,7 +2182,7 @@ fn system_prompt_for_session(
     let mut ov_s = overlay_block;
     let mut prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !rec_s.is_empty() {
-        rec_s = "\n\n         [Recorded workflows folded — call discover_software/harness_steward when needed]".to_string();
+        rec_s = "\n\n         [Recorded workflows folded — call harness_steward when needed]".to_string();
         prompt = render_full(&mem_s, &comp_s, &micro_s, &rec_s, &ov_s);
     }
     if prompt.len() > MAX_SYSTEM_PROMPT_BYTES && !micro_s.is_empty() {
@@ -2304,10 +2313,71 @@ pub struct AgentOutcome {
 pub struct WriteLedger {
     pub written: Vec<String>,
     pub consumed: Vec<String>,
+    /// Files this run opened as inputs (read_file, query_table, skills that
+    /// take an input file ...). A summary naming one of these is citing its
+    /// source, not claiming it as a deliverable, so it earns no "did not
+    /// write" note.
+    pub read: Vec<String>,
     /// Tool steps that succeeded (a failed step is not work, EB2b).
     pub ok_steps: usize,
     /// Non-builtin library skills, tools, or subagents invoked during this run.
     pub used_artifacts: Vec<String>,
+}
+
+/// Record the input files a successful tool step was pointed at.
+/// A named file the run itself opened as an input is an honest source
+/// citation ("based on recall.csv"), not a claimed deliverable: remove it from
+/// the "named but not written by this run" list.
+pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<String> {
+    let base = |p: &str| {
+        p.rsplit('/')
+            .next()
+            .unwrap_or(p)
+            .trim()
+            .to_ascii_lowercase()
+    };
+    unwritten
+        .into_iter()
+        .filter(|u| {
+            let ub = base(u);
+            !read.iter().any(|r| r == u || base(r) == ub)
+        })
+        .collect()
+}
+
+fn credit_reads(ledger: &mut WriteLedger, args: &Value) {
+    const KEYS: &[&str] = &[
+        "path",
+        "file",
+        "filename",
+        "input_file",
+        "source",
+        "source_file",
+        "input",
+        "csv",
+        "table",
+        "from",
+    ];
+    let mut push = |v: &str| {
+        let v = v.trim();
+        if !v.is_empty() && v.len() < 512 && !ledger.read.iter().any(|r| r == v) {
+            ledger.read.push(v.to_string());
+        }
+    };
+    for k in KEYS {
+        if let Some(sv) = args[*k].as_str() {
+            push(sv);
+        }
+    }
+    for k in ["paths", "files", "inputs"] {
+        if let Some(arr) = args[k].as_array() {
+            for it in arr {
+                if let Some(sv) = it.as_str() {
+                    push(sv);
+                }
+            }
+        }
+    }
 }
 
 fn credit_writes(
@@ -2318,6 +2388,7 @@ fn credit_writes(
     result_text: &str,
     dynamic_skills: &std::collections::HashSet<String>,
 ) {
+    credit_reads(ledger, args);
     match tool {
         "write_file" | "patch_file" => {
             if let Some(p) = args["path"].as_str() {
@@ -3325,6 +3396,7 @@ fn run_loop(
             }
         };
         let mut args = reply["args"].clone();
+        tools::strip_server_keys(&mut args);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -4941,6 +5013,7 @@ fn run_agent_inner(
             ),
         );
     }
+    let unwritten_named = drop_files_this_run_read(unwritten_named, &ledger.read);
     if !unwritten_named.is_empty() {
         let wrote = if ledger.written.is_empty() {
             "no files".to_string()

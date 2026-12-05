@@ -19,6 +19,8 @@ export type VoiceProfileCatalogItem = {
 
 export type VoiceStatusPayload = {
   ok: boolean;
+  /** False for an employee on a shared server: only an administrator installs or removes voice. */
+  can_manage?: boolean;
   state: "not_installed" | "installing" | "starting" | "installed" | "ready" | "error";
   installed: boolean;
   sidecar_running: boolean;

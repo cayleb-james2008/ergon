@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Columns2, Command as CommandIcon, Info, PanelRight, Search } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -16,7 +15,6 @@ import { MobileSidebarButton } from "@/shell/Sidebar";
 import { openThing } from "@/chrome/FocusSheet";
 import { NativePopover } from "@/chrome/NativePrimitives";
 import { Dot } from "@/parts";
-import * as preset from "@/motion";
 import type { AppFace, UiMode } from "@/state/useErgonState";
 import { cn } from "@/lib/utils";
 
@@ -94,9 +92,6 @@ export function TopBar({
   onOpenCommandMenu: () => void;
   onOpenInspector: () => void;
 }) {
-  const reduced = useReducedMotion();
-  const tabTransition = reduced ? preset.instant : preset.glide;
-
   const navTabs: Array<{ id: AppFace; label: string }> = [
     { id: "chat", label: "Chat" },
     { id: "live", label: "Live View" },
@@ -119,7 +114,6 @@ export function TopBar({
         >
           <TabsList variant="underline" size="sm" className="gap-0.5 sm:gap-1">
             {navTabs.map((t) => {
-              const active = face === t.id;
               return (
                 <TabsTrigger
                   key={t.id}
@@ -131,14 +125,6 @@ export function TopBar({
                     <span>{t.label}</span>
                     {t.id === "live" && busy && <Dot className="bg-blue" />}
                   </span>
-                  {active && (
-                    <motion.span
-                      layoutId="topbar-tab-glide"
-                      transition={tabTransition}
-                      aria-hidden="true"
-                      className="absolute inset-x-1 -bottom-1 h-0.5 rounded-full bg-blue"
-                    />
-                  )}
                 </TabsTrigger>
               );
             })}

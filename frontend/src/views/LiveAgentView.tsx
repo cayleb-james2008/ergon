@@ -61,7 +61,8 @@ export function LiveAgentView({
 
   const doneCount = (plan?.tasks ?? []).filter((t) => t.status === "done").length;
   const totalTasks = plan?.tasks?.length ?? 0;
-  const pct = totalTasks > 0 ? Math.round((doneCount / totalTasks) * 100) : isRunning ? 35 : 0;
+  // Progress is only a number once there is a plan to measure it against.
+  const pct = totalTasks > 0 ? Math.round((doneCount / totalTasks) * 100) : null;
 
   const trackerBlocks: TrackerBlockProps[] = useMemo(() => {
     if (!plan?.tasks?.length) {
@@ -135,9 +136,11 @@ export function LiveAgentView({
               </p>
             </div>
             <div className="flex items-center gap-3">
-              <ProgressCircle value={pct} radius={26} strokeWidth={5} showAnimation={false}>
-                <span className="font-mono text-xs font-medium text-ink tabular-nums">{pct}%</span>
-              </ProgressCircle>
+              {pct !== null && (
+                <ProgressCircle value={pct} radius={26} strokeWidth={5} showAnimation={false}>
+                  <span className="font-mono text-xs font-medium text-ink tabular-nums">{pct}%</span>
+                </ProgressCircle>
+              )}
             </div>
           </div>
 
@@ -304,9 +307,11 @@ export function LiveAgentView({
                 <Camera className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
                 <span>Screenshots &amp; progress</span>
               </span>
-              <ProgressCircle value={pct} radius={18} strokeWidth={4} showAnimation={false}>
-                <span className="font-mono text-xs tabular-nums">{pct}%</span>
-              </ProgressCircle>
+              {pct !== null && (
+                <ProgressCircle value={pct} radius={18} strokeWidth={4} showAnimation={false}>
+                  <span className="font-mono text-xs tabular-nums">{pct}%</span>
+                </ProgressCircle>
+              )}
             </div>
             {latestCapture ? (
               <div className="flex flex-col gap-1.5">

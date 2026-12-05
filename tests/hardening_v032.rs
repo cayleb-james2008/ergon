@@ -1212,3 +1212,75 @@ fn air_gapped_and_strict_client_policy_edge_cases() {
         assert!(sym_err.contains("symlink"), "{sym_err}");
     }
 }
+
+/// Resume race: approving a checkpoint while the worker that parked the run is
+/// still exiting (slot still registered) used to leave the run `running` with
+/// no worker for ever. The resume now starts a worker as soon as the slot frees.
+#[test]
+fn pipeline_resume_while_parking_worker_still_exiting_does_not_strand_run() {
+    for (label, body) in [
+        (
+            "dag",
+            json!({
+                "name": "Resume race dag",
+                "steps_v2": [
+                    {"id": "cp", "kind": "checkpoint",
+                     "checkpoint": {"prompt": "Approve?", "input_mode": "approve_reject"}},
+                    {"id": "after", "kind": "skill", "skill_id": "write_document",
+                     "args": {"title": "AfterRaceDag", "sections": ["ok"]}}
+                ]
+            }),
+        ),
+        (
+            "linear",
+            json!({
+                "name": "Resume race linear",
+                "steps": [
+                    {"kind": "checkpoint", "prompt": "Approve?", "input_mode": "approve_reject"},
+                    {"kind": "skill", "skill_id": "write_document",
+                     "args": {"title": "AfterRaceLinear", "sections": ["ok"]}}
+                ]
+            }),
+        ),
+    ] {
+        let td = TestDir::new(&format!("pipe-race-{label}"));
+        let addr = spawn_server(td.cfg.clone());
+        let (st, res) = http_req(addr, "POST", "/api/pipelines/run", &body.to_string());
+        if st != 202 {
+            // The linear spelling is optional; the DAG case is the regression guard.
+            assert_eq!(label, "linear", "{res}");
+            continue;
+        }
+        let run_id = res["run"]["run_id"].as_str().unwrap().to_string();
+        poll_run_until(addr, &run_id, |r| r["status"] == "paused_checkpoint");
+        // Occupy the slot like a worker that parked the run but has not exited yet.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let gen_id = loop {
+            if let Some(g) = pipelines::hold_worker_slot_for_test(&run_id) {
+                break g;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "parking worker never released its slot"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let (st, _) = http_req(
+            addr,
+            "POST",
+            &format!("/api/pipelines/runs/{run_id}/resume"),
+            r#"{"action":"approve"}"#,
+        );
+        assert_eq!(st, 202, "{label}");
+        std::thread::sleep(Duration::from_millis(300));
+        let (_, v) = http_req(addr, "GET", &format!("/api/pipelines/runs/{run_id}"), "");
+        assert_eq!(
+            v["run"]["status"],
+            json!("running"),
+            "{label}: slot held, worker must wait"
+        );
+        pipelines::release_worker_slot_for_test(&run_id, gen_id);
+        let done = poll_run_until(addr, &run_id, |r| r["status"] == "completed");
+        assert_eq!(done["status"], json!("completed"), "{label}");
+    }
+}

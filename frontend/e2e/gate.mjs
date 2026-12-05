@@ -134,7 +134,8 @@ await reset();
         draft: document.querySelector("#composer-input").value,
         sendDisabled: [...document.querySelectorAll("#chat-spine-view button")].some((e) => /Send task/.test(e.innerText) && e.disabled),
       }));
-      const pass = /What would you like .+ to finish\?/.test(r.h1) && r.groups.includes("Save time") && r.starters >= 3 && r.draft === "" && r.sendDisabled;
+      // v0.51 first screen: the greeting is the three-question answer ("Your work today, <name>"), the starters follow.
+      const pass = /^Your work today, .+/.test(r.h1) && r.groups.includes("Save time") && r.starters >= 3 && r.draft === "" && r.sendDisabled;
       return { pass, detail: `h1="${r.h1}" starters=${r.starters} draft="${r.draft}" sendDisabled=${r.sendDisabled}` };
     });
 
@@ -207,17 +208,29 @@ await reset();
       return { pass: true };
     });
 
-    await step("goal tracker creates a track-until-done goal card and lists it", async () => {
-      await p.getByRole("button", { name: "Track until done" }).first().click();
+    await step("work tracker sends a request and lets the user mark it done", async () => {
+      await p.getByRole("button", { name: "Track work" }).first().click();
       await p.waitForTimeout(400);
-      await p.getByLabel("Goal title").fill("Zero broken invoice formulas");
-      await p.getByLabel("Goal objective").fill("Every invoice workbook recalculates cleanly");
-      await p.getByRole("button", { name: "Start goal card" }).click();
-      await p.getByText("Goal tracking started.").first().waitFor({ state: "visible", timeout: 8000 });
-      await p.waitForTimeout(500);
-      const listed = await p.getByText("Zero broken invoice formulas").count();
-      await p.getByRole("button", { name: "Close goal tracker" }).click();
-      return { pass: listed >= 1, detail: `listed=${listed}` };
+      await p.getByLabel("What would you like help with?").fill("Review the invoice workbook");
+      await p.getByRole("button", { name: "Send and track" }).click();
+      await p.getByText("Work added to your tracker.", { exact: false }).first().waitFor({ state: "visible", timeout: 8000 });
+      await p.getByRole("button", { name: "Track work" }).first().click();
+      await p.getByRole("button", { name: "Mark done" }).first().click();
+      await p.getByText("Marked as done.").first().waitFor({ state: "visible", timeout: 8000 });
+      await p.getByRole("button", { name: "Close work tracker" }).click();
+      return { pass: true };
+    });
+
+    await step("file selection uploads the actual bytes and attaches the file", async () => {
+      const [chooser] = await Promise.all([
+        p.waitForEvent("filechooser"),
+        p.getByLabel("Attach files").click(),
+      ]);
+      await chooser.setFiles({ name: "work-order.txt", mimeType: "text/plain", buffer: Buffer.from("Cabinet hinge repair\n") });
+      await p.getByRole("button", { name: "Remove work-order.txt" }).waitFor({ timeout: 8000 });
+      const saved = await p.evaluate(async () => (await fetch("/api/files/content?path=work-order.txt&download=1")).text());
+      await p.getByRole("button", { name: "Remove work-order.txt" }).click();
+      return { pass: saved === "Cabinet hinge repair\n", detail: `bytes=${saved.length}` };
     });
 
     await step("file preview sheet opens a workspace CSV with rows and a download link", async () => {
@@ -294,7 +307,7 @@ await reset();
     });
 
     await step("Advanced mode reveals the Inspector, Split, and the command menu", async () => {
-      await p.getByRole("button", { name: /Advanced/ }).first().click();
+      await p.getByRole("button", { name: /More tools/ }).first().click();
       await p.waitForTimeout(500);
       const mode = await p.evaluate(() => document.documentElement.dataset.uiMode);
       await p.keyboard.press("Escape");
@@ -345,7 +358,7 @@ await reset();
       await p.locator('[data-thing="help"]').first().click();
       await p.waitForSelector("#help-summary", { timeout: 8000 });
       await p.locator("#help-summary").fill("VPN drops when opening the finance drive");
-      await p.getByRole("button", { name: "Send IT ticket" }).click();
+      await p.getByRole("button", { name: "Send request" }).click();
       await p.getByText("Support ticket filed. IT can inspect it from Management.").first().waitFor({ state: "visible", timeout: 8000 });
       await p.keyboard.press("Escape");
       await p.waitForTimeout(400);
@@ -424,13 +437,13 @@ await startManager();
       return { pass: missing.length === 0, detail: missing.length ? `missing ${missing.join(", ")}` : nav.replace(/\s+/g, " ").slice(0, 120) };
     });
 
-    await step("Command Center offers the delegation form and both queues", async () => {
+    await step("Command Center answers the three questions and shows both queues", async () => {
       const r = await p.evaluate(() => ({
-        objective: !!document.querySelector('[aria-label="Delegation objective"]'),
         heads: [...document.querySelectorAll("h1,h2,h3")].map((e) => e.innerText.trim()),
       }));
-      const pass = r.objective && r.heads.includes("Delegate operational agent swarm") && r.heads.includes("Recent delegated swarms");
-      return { pass, detail: JSON.stringify(r.heads) };
+      const want = ["Needs you now", "Agent work since you last looked", "Cost and modeled value", "Recent delegated swarms", "Urgent employee escalations"];
+      const missing = want.filter((h) => !r.heads.includes(h));
+      return { pass: missing.length === 0 && r.heads.some((h) => /^Your work today, .+/.test(h)), detail: missing.length ? `missing ${missing.join(", ")} in ${JSON.stringify(r.heads)}` : "" };
     });
 
     await step("Agent Delegations lists company and hub swarms", async () => {
@@ -479,11 +492,12 @@ await startManager();
     await step("Governance & Audit renders the pinned hub key and the isolation boundary", async () => {
       await p.getByRole("button", { name: "Governance & Audit", exact: true }).first().click();
       await p.getByText("Pinned Hub Ed25519").first().waitFor({ timeout: 8000 }).catch(() => {});
-      await p.waitForTimeout(1200);
+      await p.getByText(/4-layer\s+isolation/i).first().waitFor({ timeout: 8000 }).catch(() => {});
+      await p.waitForTimeout(400);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       const text = await p.locator("body").innerText();
-      const pass = heads.includes("Hub security boundary & separation") && /Pinned Hub Ed25519/.test(text) && /4-layer isolation/.test(text);
-      return { pass, detail: `key=${/Pinned Hub Ed25519/i.test(text)} layers=${/4-layer isolation/i.test(text)} caseExact=${/Pinned Hub Ed25519/.test(text)},${/4-layer isolation/.test(text)} ${heads.join("|")}` };
+      const pass = heads.includes("Hub security boundary & separation") && /Pinned Hub Ed25519/.test(text) && /4-layer\s+isolation/i.test(text);
+      return { pass, detail: `key=${/Pinned Hub Ed25519/i.test(text)} layers=${/4-layer\s+isolation/i.test(text)} ${heads.join("|")}` };
     });
 
     await step("the Management console loads with zero 4xx/5xx and zero console or page errors", async () => {

@@ -169,10 +169,11 @@ fn resolve_existing_swarm_dir(
     root_data_dir: &Path,
     swarm_id: &str,
     query: &str,
+    company: bool,
 ) -> Result<Option<ResolvedSwarmDir>, (u16, String)> {
     if let Some(tid) = query_param(query, "ticket_id")
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && company)
     {
         let dir = board::ticket_swarm_dir(root_data_dir, &tid).map_err(|e| (400, e))?;
         if dir.exists() {
@@ -194,7 +195,7 @@ fn resolve_existing_swarm_dir(
             ticket_id: None,
         }));
     }
-    if let Some(tid) = clean_id.strip_prefix("ticket-").map(str::to_string) {
+    if let Some(tid) = clean_id.strip_prefix("ticket-").filter(|_| company).map(str::to_string) {
         if let Ok(t_dir) = board::ticket_swarm_dir(root_data_dir, &tid) {
             if t_dir.exists() {
                 return Ok(Some(ResolvedSwarmDir {
@@ -206,7 +207,7 @@ fn resolve_existing_swarm_dir(
         }
     }
     #[cfg(feature = "management")]
-    if std::env::var("ERGON_MODE").ok().as_deref() == Some("manager") {
+    if company && std::env::var("ERGON_MODE").ok().as_deref() == Some("manager") {
         let root_sw = board::person_swarm_dir(root_data_dir, &clean_id);
         if let Ok(d) = root_sw {
             if d.exists() {
@@ -244,7 +245,13 @@ fn open_existing_handle(
     query: &str,
 ) -> Result<Arc<SwarmHandle>, (u16, String)> {
     let Some(resolved) =
-        resolve_existing_swarm_dir(person_cfg, root_data_dir, swarm_id, query)?
+        resolve_existing_swarm_dir(
+        person_cfg,
+        root_data_dir,
+        swarm_id,
+        query,
+        crate::auth::manages_company(root_data_dir, person_id),
+    )?
     else {
         return Err((404, format!("swarm '{swarm_id}' not found")));
     };
@@ -305,7 +312,9 @@ pub fn dispatch_swarm_route(
                 }
             }
         }
-        if query_param(req.query, "include_tickets").as_deref() == Some("1") {
+        if query_param(req.query, "include_tickets").as_deref() == Some("1")
+            && crate::auth::manages_company(root_data_dir, person_id)
+        {
             let t_root = root_data_dir.join("management").join("tickets");
             if let Ok(entries) = std::fs::read_dir(&t_root) {
                 for entry in entries.flatten() {
@@ -351,6 +360,12 @@ pub fn dispatch_swarm_route(
                     new_swarm_id()
                 }
             });
+        if ticket_id.is_some() && !crate::auth::manages_company(root_data_dir, person_id) {
+            return Some(SwarmRouteResponse::err(
+                403,
+                "support ticket boards are for an administrator",
+            ));
+        }
         let dir = if let Some(ref tid) = ticket_id {
             match board::ticket_swarm_dir(root_data_dir, tid) {
                 Ok(d) => d,
@@ -446,7 +461,13 @@ pub fn dispatch_swarm_route(
     // GET /api/swarms/:id/captures/:worker/:file
     if req.method == "GET" && segments.len() == 4 && segments[1] == "captures" {
         let Some(resolved) =
-            (match resolve_existing_swarm_dir(person_cfg, root_data_dir, swarm_id, req.query) {
+            (match resolve_existing_swarm_dir(
+                person_cfg,
+                root_data_dir,
+                swarm_id,
+                req.query,
+                crate::auth::manages_company(root_data_dir, person_id),
+            ) {
                 Ok(v) => v,
                 Err((st, msg)) => return Some(SwarmRouteResponse::err(st, &msg)),
             })

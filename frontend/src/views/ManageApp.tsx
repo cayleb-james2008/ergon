@@ -40,7 +40,6 @@ import {
 } from "@/components/ui/table";
 import { BarList } from "@/components/BarList/BarList";
 import { ProgressCircle } from "@/components/ProgressCircle/ProgressCircle";
-import { SparkAreaChart } from "@/components/SparkChart/SparkChart";
 import { Tracker, type TrackerBlockProps } from "@/components/Tracker/Tracker";
 import {
   KanbanBoard,
@@ -145,6 +144,7 @@ function mapTicketColumn(status: unknown): string {
 
 export function ManageApp({
   section = "command",
+  signedInName,
   onSelectSection,
   nodes,
   tickets,
@@ -169,6 +169,8 @@ export function ManageApp({
   onApprovePromotion,
   onRejectPromotion,
 }: {
+  /** Display name of the signed-in administrator (first-screen greeting). */
+  signedInName?: string;
   section?: ManagementSection;
   onSelectSection?: (s: ManagementSection) => void;
   nodes: ManagementNode[];
@@ -345,26 +347,6 @@ export function ManageApp({
         },
       });
     });
-    if (items.length === 0) {
-      items.push(
-        {
-          id: "demo-approval",
-          title: "Approve next week's schedule change",
-          detail: "A manager is waiting on one yes or no. Owned by you; nothing sends until you act.",
-          action: "Handle",
-          source: "demo",
-          onAction: () => toast.success("Marked the schedule change handled here — demo data, nothing sent."),
-        },
-        {
-          id: "demo-expense",
-          title: "Review one unmatched expense",
-          detail: "One receipt has no job attached. The agent will not pay or chase it on its own.",
-          action: "Review",
-          source: "demo",
-          onAction: () => toast.success("Marked the expense reviewed here — demo data, nothing sent."),
-        }
-      );
-    }
     return items;
   }, [onSelectSection, openTickets, pendingPromos]);
 
@@ -380,11 +362,7 @@ export function ManageApp({
         check: "Passed" as const,
         source: "live" as const,
       }));
-    if (real.length > 0) return real;
-    return [
-      { id: "demo-balances", title: "Balances checked and summarized", date: "Jan 15, 2027", check: "Passed" as const, source: "demo" as const },
-      { id: "demo-claims", title: "Old claims flagged for follow-up", date: "Jan 15, 2027", check: "Passed" as const, source: "demo" as const },
-    ];
+    return real;
   }, [finishedTasks]);
 
   const firstCost = useMemo<FirstCost>(() => {
@@ -399,36 +377,10 @@ export function ManageApp({
     };
   }, [economics]);
 
-  const firstBlocked = useMemo(() => {
-    const b: string[] = [];
-    if (managementSecurity && !managementSecurity.auth_enforced) {
-      b.push("Hub sign-in is off, so management changes stay on this device");
-    }
-    if (managementSecurity?.mgmt_ip_boundary === "loopback_only") {
-      b.push("Remote hub access is closed (loopback only)");
-    }
-    return b;
-  }, [managementSecurity]);
+  const firstOwner = teamAgents[0]?.human_owner_name || signedInName || "You";
 
-  const firstOwner = teamAgents[0]?.human_owner_name || "You";
-  const firstDonts = teamAgents[0]?.donts_policy?.join(", ") || "send messages, spend money, or change prices without approval";
-
-  const fleetHealthPct = useMemo(() => {
-    if (nodes.length === 0) return 100;
-    return Math.round((onlineNodes.length / nodes.length) * 100);
-  }, [nodes.length, onlineNodes.length]);
-
-  const opsThroughputData = useMemo(() => {
-    const base = Math.max(1, managementSwarms.length);
-    return [
-      { slot: "T-5", active: Math.max(1, base - 2) },
-      { slot: "T-4", active: Math.max(1, base - 1) },
-      { slot: "T-3", active: base },
-      { slot: "T-2", active: base + onlineNodes.length },
-      { slot: "T-1", active: base + openTickets.length },
-      { slot: "Now", active: Math.max(1, activeDelegations.length + onlineNodes.length) },
-    ];
-  }, [activeDelegations.length, managementSwarms.length, onlineNodes.length, openTickets.length]);
+  // No computers means there is no health figure to show, not a perfect one.
+  const fleetHealthPct = nodes.length ? Math.round((onlineNodes.length / nodes.length) * 100) : null;
 
   const fleetTrackerBlocks: TrackerBlockProps[] = useMemo(() => {
     if (nodes.length === 0) {
@@ -595,32 +547,21 @@ export function ManageApp({
         done={firstDone}
         cost={firstCost}
         owner={firstOwner}
-        donts={firstDonts}
         agentName="your agent"
-        blocked={firstBlocked}
         onAsk={() => {
           onSelectSection?.("delegations");
           toast.success("Tell your agent what you need in plain words — the full setup is on the next screen.");
         }}
       />
 
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid min-w-0 gap-3 sm:grid-cols-3">
         <div className="flex flex-col justify-between gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-ink-2">Delegated Swarms</span>
             <Activity className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
           </div>
-          <div className="flex items-end justify-between gap-2">
-            <div className="text-2xl font-semibold tabular-nums text-ink">
-              <SlidingNumber value={managementSwarms.length} />
-            </div>
-            <SparkAreaChart
-              data={opsThroughputData}
-              index="slot"
-              categories={["active"]}
-              colors={["blue"]}
-              className="h-10 w-24"
-            />
+          <div className="text-2xl font-semibold tabular-nums text-ink">
+            <SlidingNumber value={managementSwarms.length} />
           </div>
           <span className="text-xs text-ink-2">{activeDelegations.length} currently active</span>
         </div>
@@ -631,13 +572,15 @@ export function ManageApp({
             <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
           </div>
           <div className="flex items-center justify-between gap-3">
-            <div className="text-2xl font-semibold tabular-nums text-ink">
+            <div className="flex items-baseline gap-1 text-2xl font-semibold tabular-nums text-ink">
               <SlidingNumber value={onlineNodes.length} />
-              <span className="text-sm font-normal text-ink-2"> / {nodes.length}</span>
+              <span className="text-sm font-normal text-ink-2">/ {nodes.length}</span>
             </div>
-            <ProgressCircle value={fleetHealthPct} radius={22} strokeWidth={5} variant="success">
-              <span className="text-xs font-medium text-ink">{fleetHealthPct}%</span>
-            </ProgressCircle>
+            {fleetHealthPct !== null && (
+              <ProgressCircle value={fleetHealthPct} radius={22} strokeWidth={5} variant="success">
+                <span className="text-xs font-medium text-ink">{fleetHealthPct}%</span>
+              </ProgressCircle>
+            )}
           </div>
           <Tracker data={fleetTrackerBlocks} className="h-2" />
         </div>
@@ -654,28 +597,6 @@ export function ManageApp({
             <span className="text-xs text-ink-2">{tickets.length} total on hub</span>
             <Button variant="link" size="xs" onClick={() => onSelectSection?.("tickets")}>
               Open triage
-            </Button>
-          </div>
-        </div>
-
-        <div className="flex flex-col justify-between gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-ink-2">Security &amp; Promotions</span>
-            <ShieldCheck className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-sm font-semibold text-ink">
-              {managementSecurity?.hub_fingerprint || "Ed25519 Hub"}
-            </span>
-            <PhasePill
-              phase={managementSecurity?.mgmt_ip_boundary === "allowlist" ? "CIDR" : "Local"}
-              tone="active"
-            />
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-ink-2">{pendingPromos.length} pending promotions</span>
-            <Button variant="link" size="xs" onClick={() => onSelectSection?.("governance")}>
-              Review
             </Button>
           </div>
         </div>

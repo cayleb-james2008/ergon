@@ -2,6 +2,7 @@
 
 mod config;
 mod install;
+mod pairing;
 
 #[cfg(target_os = "windows")]
 use config::{is_management_edition, normalize_role};
@@ -114,7 +115,7 @@ fn run_gui_wizard(
                 }
                 "launch_ergon" => {
                     let (role, port) = done_info_ipc.lock().unwrap().clone();
-                    let _ = launch_desktop_app(&inst_dir_ipc, &role, port);
+                    let _ = launch_desktop_app(&inst_dir_ipc, &data_dir_ipc, &role, port);
                     let _ = proxy_ipc.send_event(UserEvent::CloseApp);
                 }
                 "install" => {
@@ -130,12 +131,13 @@ fn run_gui_wizard(
                             .trim()
                             .to_ascii_lowercase(),
                         pair_token: v["pair_token"].as_str().unwrap_or("").trim().to_string(),
+                        pair_code: v["pair_code"].as_str().unwrap_or("").trim().to_string(),
                         port: v["port"]
                             .as_u64()
                             .and_then(|p| u16::try_from(p).ok())
                             .filter(|&p| p > 0)
                             .unwrap_or(8787),
-                        phone_access: v["phone_access"].as_bool().unwrap_or(true),
+                        phone_access: v["phone_access"].as_bool().unwrap_or(is_management_edition()),
                         admin_user: v["admin_user"].as_str().unwrap_or("").trim().to_string(),
                         admin_password: v["admin_password"].as_str().unwrap_or("").to_string(),
                     };
@@ -291,7 +293,7 @@ fn main() {
             match run_install(&merged, &install_dir, &data_dir, |_, _| {}) {
                 Ok(res) => {
                     if !cli.no_launch {
-                        let _ = launch_desktop_app(&res.install_dir, &res.role, res.port);
+                        let _ = launch_desktop_app(&res.install_dir, &res.data_dir, &res.role, res.port);
                     }
                     std::process::exit(0);
                 }

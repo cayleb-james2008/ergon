@@ -1443,3 +1443,33 @@ fn cli_user_and_tls_init_commands() {
     assert!(data.join("tls/cert.pem").is_file());
     assert!(data.join("tls/key.pem").is_file());
 }
+
+#[test]
+fn guesses_for_one_account_are_slowed_from_any_number_of_addresses() {
+    let root = test_root("account_throttle");
+    let data = root.join("data");
+    for name in ["opsadmin", "second"] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ergon"))
+            .args(["user", "add", name, "--role", "admin", "--password", "CliAdminPass123"])
+            .env("ERGON_DATA_DIR", &data)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+    let store = ergon_rs::auth::AuthStore::load(&data);
+    let sign_in = |name: &str, password: &str, from: &str| {
+        store.login_local(name, password, from).map(|_| ()).map_err(|e| e.0)
+    };
+
+    // The owner has signed in from the office before.
+    assert_eq!(sign_in("opsadmin", "CliAdminPass123", "203.0.113.10"), Ok(()));
+    for n in 0..30 {
+        let from = format!("198.51.100.{n}");
+        assert_eq!(sign_in("opsadmin", "wrong-guess", &from), Err(401), "guess {n}");
+    }
+    // A new address gets no further tries, even with the right password...
+    assert_eq!(sign_in("opsadmin", "CliAdminPass123", "198.51.100.200"), Err(429));
+    // ...but the owner is not locked out from where they already sign in.
+    assert_eq!(sign_in("opsadmin", "CliAdminPass123", "203.0.113.10"), Ok(()));
+    assert_eq!(sign_in("second", "CliAdminPass123", "198.51.100.200"), Ok(()));
+}

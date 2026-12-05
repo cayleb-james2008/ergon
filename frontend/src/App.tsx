@@ -40,11 +40,12 @@ export function App() {
   // v0.51.0: the Management console only renders where the server allows it. Asking for /manage on an
   // employee install used to render the console and fire eleven /api/management/* requests that all
   // answered 403; now it says so plainly instead.
-  const canManage =
-    ergon.managementCompiled &&
-    (ergon.serverMode === "manager" || Boolean(ergon.auth?.user?.is_admin));
+  const canManage = ergon.managementCompiled && Boolean(ergon.auth) &&
+    (ergon.auth?.auth_required
+      ? Boolean(ergon.auth.authenticated && ergon.auth.user?.is_admin)
+      : ergon.serverMode === "manager" || Boolean(ergon.auth?.user?.is_admin));
   const wantsManage =
-    ergon.serverMode === "manager" ||
+    (ergon.serverMode === "manager" && canManage) ||
     ergon.face === "manage" ||
     (typeof window !== "undefined" && window.location.pathname.startsWith("/manage"));
   const showManage = canManage;
@@ -178,6 +179,7 @@ export function App() {
           }
         >
           <ManageApp
+            signedInName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || undefined}
             section={mgmtSection}
             onSelectSection={setMgmtSection}
             nodes={ergon.nodes}

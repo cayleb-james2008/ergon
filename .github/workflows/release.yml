@@ -2,7 +2,7 @@ name: release
 
 # Every push to main that carries a NEW version in Cargo.toml (and its CHANGELOG.md
 # entry) runs the locked test suite, builds release binaries and platform installers
-# (Windows .msi/.zip, Linux binaries), signs Windows artifacts when secrets
+# (Windows installer and .msi/.zip, Linux binaries), signs Windows artifacts when secrets
 # are provisioned, and publishes a GitHub Release `vX.Y.Z` with SHA256SUMS.
 # Pushing a tag `vX.Y.Z` by hand does the same. A push that does not change the
 # version does nothing.
@@ -145,6 +145,10 @@ jobs:
             -TimestampUrl $tsUrl
 
           Get-ChildItem -Path dist -Filter *.wixpdb -ErrorAction SilentlyContinue | Remove-Item -Force
+
+          # Ergon-Setup.exe, which employees are told to download, wraps the signed ergon.exe.
+          pwsh -File packaging/windows/build-setup.ps1 -CliExe $exePath -OutDir dist
+          if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

@@ -1,56 +1,72 @@
 # Self-Hosting Ergon on Coolify
 
-Run Ergon for your entire team on an office mini-PC or a \$5–\$10/month VPS with zero per-seat markup—your only variable cost is API credits (such as **OpenCode Go** at **\$20/employee** defaulting to **`deepseek-v4.1-flash`**, or your own Anthropic / OpenAI / local Ollama endpoint).
+Run Ergon for a whole team on one small VPS with Coolify. One container, one `/data` volume, no external database. Your only variable cost is model usage (for example one OpenCode Go plan per employee, or one company key).
 
-## Why Coolify + Ergon Fits
+## Which build do you deploy?
 
-- **Zero external databases:** One ~12 MiB binary + a single `/data` volume holds encrypted credentials (`secrets.enc.json`), workspace sandboxes, routines, and receipts.
-- **Automatic HTTPS for `/phone` & OAuth2:** Coolify's Traefik proxy provisions Let's Encrypt TLS automatically, and `ERGON_TRUST_PROXY=1` + `ERGON_PUBLIC_URL` ensure `Secure` session cookies and `https://` Google Workspace / Microsoft 365 OAuth callback URLs work out of the box.
-- **Shared key OR per-employee seats:** Configure a single company API key in Coolify, or let each employee enter their own **\$20/mo OpenCode Go seat key** in **Settings → Model connection → Personal AI seat key** (encrypted per person in `secrets.enc.json`, never in plaintext).
+| You want | Deploy | Why |
+|---|---|---|
+| **The company hub**: employees sign in with their own accounts, the admin console (`/manage`) works, employee PCs can be paired | **Build from this repository** (`Dockerfile`, Option B below) | The root `Dockerfile` builds with the `management` feature. It contains the admin console, the pairing endpoints and the Windows installer hand-out. |
+| Employees only, no console, no PC pairing | The public image `ghcr.io/cayleb-james2008/ergon` (Option A) | `Dockerfile.release` builds the public edition with `--no-default-features`: `/manage` and `/api/management/*` answer 404. |
 
----
+For a company install you almost always want the first row. The public image can not be used to pair employee desktops.
 
-## Option A — 2-Minute Deploy Using Prebuilt Image (Recommended)
+> A container image for a given release exists only if the release workflow got as far as publishing it. Check `https://github.com/cayleb-james2008/ergon/pkgs/container/ergon` for the tag you want. Building from the repository (Option B) never depends on that.
 
-1. In Coolify, click **+ New Resource → Docker Compose** and paste [docker-compose.coolify.yml](../docker-compose.coolify.yml).
-2. Under **Domains**, assign your hostname (e.g. `https://ergon.yourdomain.com`) mapped to port `8787`.
-3. Under **Environment Variables**, set:
-   - `ERGON_MODEL_BASE_URL=https://opencode.ai/zen/go/v1` (default)
-   - `ERGON_MODEL_ID=deepseek-v4.1-flash` (default)
-   - `ERGON_MODEL_API_KEY=<your-opencode-go-or-provider-key>` *(optional if each employee sets their own Personal AI seat key in Settings)*
-   - *(Optional initial admin)* `ERGON_ADMIN_USER=admin` and `ERGON_ADMIN_PASSWORD=<strong-password>`
-4. Click **Deploy**. Coolify waits for `ergon healthcheck` (`GET /api/health`) and switches traffic to HTTPS.
-5. Open your domain in a browser to complete initial admin setup (if not set via env vars) and add employees under **Settings → Users**.
+## Option B (company hub): build from Git
 
-## Option B — Build Directly from Git in Coolify
+1. In Coolify: **+ New Resource → Public/Private Repository**, repository `https://github.com/cayleb-james2008/ergon`, branch `main` (or a release tag).
+2. **Build Pack: Dockerfile**, base directory `/`, Dockerfile `Dockerfile`. The first build compiles Rust and takes several minutes on a 2 vCPU VPS; later builds reuse the cache.
+3. **Ports Exposes: `8787`** (this is the port the app listens on inside the container; do **not** map it to a host port).
+4. **Domains:** `https://ergon.example.com` (your name). Coolify's proxy (Traefik) gets the Let's Encrypt certificate and forwards to port 8787.
+5. **Storages:** add a persistent volume mounted at `/data`. Without it everything is lost on redeploy.
+6. **Environment variables** (the full list is in the table below). Minimum:
+   - `ERGON_PUBLIC_URL=https://ergon.example.com`
+   - `ERGON_TRUST_PROXY=1` (already the image default)
+   - `ERGON_ADMIN_USER=<admin username>` and `ERGON_ADMIN_PASSWORD=<long random password>`: the administrator exists from the first second, so nobody else can claim it.
+   - `ERGON_MGMT_ALLOW_IPS=<public address(es) of the admin's office or desktop box>`: who may open `/manage` (see "Admin console access").
+   - Model: `ERGON_MODEL_BASE_URL`, `ERGON_MODEL_ID`, and either `ERGON_MODEL_API_KEY` (one company key) or leave the key empty and let each employee save a personal key in Settings.
+7. **Deploy.** Healthy means `GET /api/health` answers 200 (the image's own `ergon healthcheck` does this).
+8. Open `https://ergon.example.com`, sign in as the admin, then **Settings → People & sign-in accounts** to create the employee accounts.
 
-1. In Coolify, add a **Public/Private Repository** pointed at `https://github.com/cayleb-james2008/ergon`.
-2. Choose **Build Pack: Dockerfile** (`Dockerfile` at repo root compiles `--release --locked` with embedded assets).
-3. Set persistent storage volume mount `/data` and port `8787`, plus `ERGON_PUBLIC_URL=https://ergon.yourdomain.com`, `ERGON_TRUST_PROXY=1`, and your model environment variables.
+## Option A (employees only): prebuilt public image
 
----
+Paste [docker-compose.coolify.yml](../docker-compose.coolify.yml) into a **Docker Compose** resource and set the domain to `https://ergon.example.com:8787` (the `:8787` tells Coolify which container port to route to). That file uses `expose:` and not `ports:`, so plain HTTP is never published on the VPS's public address.
 
-## Per-Employee OpenCode Go Seats (`$20/employee`)
+## Environment variables
 
-To isolate rate limits and track per-employee spend directly on their own plan:
+| Variable | What it does |
+|---|---|
+| `ERGON_PUBLIC_URL` | The public `https://` address. Needed for secure cookies, OAuth callbacks and links. |
+| `ERGON_TRUST_PROXY=1` | Believe Coolify's proxy about the visitor's address and `https`. Sign-in is enforced whenever this or a public URL is set, even if the process listens on loopback. |
+| `ERGON_ADMIN_USER` / `ERGON_ADMIN_PASSWORD` | Create the first administrator at startup. Recommended. Remove the password variable afterwards if you like; the account stays. |
+| `ERGON_SETUP_CODE` | Optional. If no admin is pre-set, the first-run page asks for a one-time code. If this is empty, the server generates one, prints it in the container log and stores it in `/data/setup-code.txt`. It stops working once the administrator exists. |
+| `ERGON_MGMT_ALLOW_IPS` | Comma list of addresses or CIDRs that may open the admin console through the proxy, e.g. `203.0.113.7,198.51.100.0/24`. Empty = nobody remotely. `*` = anyone who can sign in as an administrator (HTTPS and password only). A forwarded `127.0.0.1` is never accepted as local. |
+| `ERGON_MODEL_BASE_URL`, `ERGON_MODEL_ID`, `ERGON_MODEL_API_KEY` | Company default model and key. |
+| `ERGON_UPDATE_MODE=off` | A container is updated by redeploying, not by replacing its own binary. |
+| `ERGON_SCAN_MODE=1` | Only while IT runs an authorised vulnerability scan. See [ENTERPRISE-SECURITY-REVIEW.md](ENTERPRISE-SECURITY-REVIEW.md). |
+| `ERGON_SUPPORT_HUB_URL`, `ERGON_SUPPORT_HUB_SECRET` | Optional: send Help tickets to a support hub (HMAC-signed). |
 
-1. Keep `ERGON_MODEL_BASE_URL=https://opencode.ai/zen/go/v1` and `ERGON_MODEL_ID=deepseek-v4.1-flash` as the workspace default (you can leave `ERGON_MODEL_API_KEY` empty or provide a fallback key).
-2. Each employee opens **Settings → Model connection → Personal AI seat key**, clicks **OpenCode Go (DeepSeek v4.1 Flash)**, pastes their seat key, and clicks **Save personal key**.
-3. Keys are encrypted at rest inside `<person_data_dir>/secrets.enc.json` (`0600`) and fall back cleanly to the company default if cleared.
+The variables `ERGON_MODEL`, `ERGON_PROVIDER` and `ERGON_OPENCODE_GO_BASE_URL` are **not read by Ergon**. Use the `ERGON_MODEL_*` names above.
 
----
+## Admin console access (`/manage`)
 
-## Google Workspace & Microsoft 365 OAuth2 Behind Coolify
+The console is deliberately closed to everyone except the machine it runs on. Behind Coolify the visitor's address reaches Ergon in the `X-Forwarded-For` header, so you open the console by listing the admin's public address in `ERGON_MGMT_ALLOW_IPS` and redeploying. If the admin's address changes often, either list the office network range, reach the VPS over a VPN and list the VPN address, or (knowingly) set `*`. The console always needs an administrator sign-in on top.
 
-Because Ergon uses `ERGON_PUBLIC_URL` (and `X-Forwarded-Proto: https` with `ERGON_TRUST_PROXY=1`):
+## Pairing employee computers
 
-1. Open **Connected apps → Setup sign-in** and copy the `Redirect URI` (`https://ergon.yourdomain.com/api/plugins/oauth/callback`).
-2. Register that exact HTTPS URL in Google Cloud Console or Microsoft Entra ID.
-3. Every employee can then click **Sign in with Google** or **Sign in with Microsoft** in one click from desktop or `/phone`.
+On a hub built as above, **Fleet & Nodes → Add employee workstation** produces one line starting with `ergonpair1.`. The employee downloads `Ergon-Setup.exe` from the GitHub release page, runs it, pastes that line into the single field and clicks Install. Details: `packaging/windows/INSTALL-AND-PAIRING.md`.
 
----
+## Backups and updates
 
-## Backups & Upgrades
+- **Everything is in `/data`** (accounts, per-person keys encrypted at rest, workspace files, logs). Back up that volume. Ergon also writes zip backups under **Settings → Backups & Recovery**; copy them off the VPS.
+- **Update:** Coolify **Redeploy** (Option B pulls the latest commit or tag and rebuilds; Option A pulls the newest image). Take a Coolify volume snapshot or a Settings backup first.
+- **Roll back:** in Coolify, redeploy the previous commit or tag (Option B) or pin the previous image tag (Option A). Restore the pre-update backup if a release changed the data format.
 
-- **Persistent volume:** Everything lives under `/data`. Back up the Docker volume `ergon_data` or schedule built-in zip backups under **Settings → Backups & Recovery**.
-- **Upgrades:** Click **Redeploy / Pull latest image** in Coolify to pull the newest `ghcr.io/cayleb-james2008/ergon:latest` release (`linux/amd64` and `linux/arm64`).
+## Per-employee model seats
+
+Leave `ERGON_MODEL_API_KEY` empty (or set a fallback) and let each employee open **Settings → Model connection → Personal AI seat key**. Keys are encrypted per person in `secrets.enc.json` (`0600`) and fall back to the company default if cleared.
+
+## Google Workspace and Microsoft 365 sign-in
+
+Because Ergon uses `ERGON_PUBLIC_URL` with `ERGON_TRUST_PROXY=1`, callback URLs are `https://…`. In **Connected apps → Setup sign-in** copy the redirect URI and register that exact URL with Google Cloud or Microsoft Entra.

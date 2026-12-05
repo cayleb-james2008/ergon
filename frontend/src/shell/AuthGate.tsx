@@ -17,6 +17,7 @@ export function AuthGate({
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [setupCode, setSetupCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -37,6 +38,7 @@ export function AuthGate({
           username: username.trim(),
           password,
           display_name: displayName.trim() || undefined,
+          setup_code: auth.setup_code_required ? setupCode.trim() : undefined,
         })
       : await loginLocal({ username: username.trim(), password });
     setSubmitting(false);
@@ -58,11 +60,33 @@ export function AuthGate({
         </h1>
         <p className="mt-1 text-sm text-ink-2">
           {isSetup
-            ? "Create the first administrator account for this workspace."
+            ? "Create your sign-in. The first account on a workspace becomes its administrator: on your own PC that is you."
             : "Enter your workspace credentials to continue."}
         </p>
 
         <form ref={formRef} onSubmit={(e) => void handleSubmit(e)} noValidate className="mt-5 flex flex-col gap-3.5">
+          {isSetup && auth.setup_code_required && (
+            <div className="field-group flex flex-col gap-1">
+              <label htmlFor="auth-setup-code" className="text-xs font-medium text-ink">
+                Setup code
+              </label>
+              <Input
+                id="auth-setup-code"
+                required
+                autoComplete="off"
+                spellCheck={false}
+                value={setupCode}
+                onChange={(e) => setSetupCode(e.target.value)}
+                placeholder="xxxx-xxxx-xxxx-xxxx-xxxx"
+                className="font-mono"
+              />
+              <p className="text-xs text-ink-3">
+                Printed in the server log when this workspace first started (in Coolify: open the
+                Ergon resource, then Logs). It stops working once the administrator exists.
+              </p>
+            </div>
+          )}
+
           {isSetup && (
             <div className="field-group flex flex-col gap-1">
               <label htmlFor="auth-display" className="text-xs font-medium text-ink">

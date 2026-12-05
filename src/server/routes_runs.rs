@@ -618,6 +618,15 @@ pub(super) fn try_route_runs_and_chat(
                         .as_deref()
                         .and_then(|s| s.trim().parse::<u64>().ok())
                 });
+            // A held stream lasts as long as its window; `once` is an ordinary request.
+            let _place = if once {
+                None
+            } else {
+                match live::take(format!("person:{}", person.id)) {
+                    Ok(place) => place,
+                    Err((status, msg)) => return Some(respond_err(stream, status, msg)),
+                }
+            };
             // Capture cursor BEFORE snapshotting run state and BEFORE writing any
             // bytes to the socket so no event published concurrently is ever skipped.
             let cursor = requested_since.unwrap_or_else(|| state.events.head_seq());
@@ -1237,6 +1246,7 @@ pub(super) fn try_route_runs_and_chat(
         }
         ("GET", "/api/voice/status") => {
             let mut v = state.voice.status_json();
+            v["can_manage"] = json!(auth::manages_company(&state.cfg.data_dir, &person.id));
             v["person_id"] = json!(person.id);
             v["person_name"] = json!(person.name);
             v["supports_browser_speech"] = json!(true);
@@ -1244,6 +1254,7 @@ pub(super) fn try_route_runs_and_chat(
         }
         ("GET", "/api/voice/config") => {
             let mut v = state.voice.status_json();
+            v["can_manage"] = json!(auth::manages_company(&state.cfg.data_dir, &person.id));
             v["enabled"] = json!(true);
             v["person_id"] = json!(person.id);
             v["person_name"] = json!(person.name);
