@@ -188,17 +188,19 @@ pub fn intake(root: &Config, incoming: &Value) -> Result<Value, String> {
 
 /// The files a unified diff touches and how many lines it adds or removes.
 pub fn patch_facts(patch: &str) -> (Vec<String>, usize) {
+    // `git apply` drops the first folder of each path whatever it is called (a/, i/, x/), so the rules do too.
+    let strip = |p: &str| p.split('\t').next().unwrap_or(p).split_once('/').map_or(p, |(_, rest)| rest).to_string();
     let mut files: Vec<String> = Vec::new();
     let mut lines = 0;
     for l in patch.lines() {
         if let Some(rest) = l.strip_prefix("diff --git ") {
             // Both sides, so a rename out of a guarded folder is still seen.
             for p in rest.split_whitespace() {
-                files.push(p.trim_start_matches("a/").trim_start_matches("b/").to_string());
+                files.push(strip(p));
             }
         } else if let Some(p) = l.strip_prefix("+++ ").or_else(|| l.strip_prefix("--- ")) {
             if p != "/dev/null" {
-                files.push(p.trim_start_matches("a/").trim_start_matches("b/").to_string());
+                files.push(strip(p));
             }
         } else if let Some(p) = l.strip_prefix("rename from ").or_else(|| l.strip_prefix("rename to ")) {
             files.push(p.to_string());
@@ -231,10 +233,10 @@ pub fn set_patch(root: &Config, id: &str, patch: &str, actor: &str) -> Result<Va
         return Err("that patch is too large or contains something that looks like a key".into());
     }
     let (files, lines) = patch_facts(patch);
-    if files.is_empty() || lines == 0 || patch.contains("GIT binary patch") {
+    if files.is_empty() || lines == 0 || patch.contains("GIT binary patch") || files.iter().any(|f| f.contains('"') || f.contains("..")) {
         return Err("that is not a text patch with changes in it".into());
     }
-    if !matches!(s(&get(root, id).ok_or("no such fix")?, "status"), "new" | "failed" | "waiting") {
+    if !matches!(s(&get(root, id).ok_or("no such fix")?, "status"), "new" | "written" | "failed" | "waiting") {
         return Err("this fix is already approved or finished".into());
     }
     let r = risk(&files);
@@ -691,7 +693,7 @@ pub fn draft(root: &Config, id: &str, ask: &dyn Fn(&str, &str) -> Result<String,
         return Err("the text to replace is not there exactly once".into());
     }
     std::fs::write(&path, text.replacen(find, replace, 1)).map_err(|e| e.to_string())?;
-    let o = Command::new("git").args(["diff"]).current_dir(&work).output().map_err(|e| e.to_string())?;
+    let o = Command::new("git").args(["diff", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"]).current_dir(&work).output().map_err(|e| e.to_string())?;
     drop(_one);
     set_patch(root, id, &String::from_utf8_lossy(&o.stdout), "model")
 }

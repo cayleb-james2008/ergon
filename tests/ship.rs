@@ -114,6 +114,11 @@ fn the_rules_never_wave_through_anything_that_guards_ergon() {
     // A rename out of a guarded folder is still seen.
     assert_eq!(ship::risk(&ship::patch_facts("diff --git a/src/auth.rs b/docs/x.md\nrename from src/auth.rs\nrename to docs/x.md\n").0), "guarded");
 
+    // Whatever the two sides are called, git applies the same file, and so do the rules.
+    let odd = "diff --git i/src/server/mod.rs w/src/server/mod.rs\n--- i/src/server/mod.rs\n+++ w/src/server/mod.rs\n@@ -1 +1 @@\n-a\n+b\n";
+    assert_eq!(ship::patch_facts(odd), (vec!["src/server/mod.rs".to_string()], 2));
+    assert_eq!(ship::risk(&ship::patch_facts(odd).0), "guarded");
+
     let t = |risk: &str, lines: usize, passed: bool| json!({"status": "waiting", "risk": risk, "lines": lines, "result": {"passed": passed}});
     let all_auto = json!({"low": "auto", "normal": "auto", "guarded": "auto"});
     assert!(ship::automatic(&all_auto, &t("low", 2, true)));
