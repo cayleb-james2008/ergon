@@ -20,7 +20,8 @@ type Item = {
 
 const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench };
 
-export function Library({ files }: { files: WorkspaceFile[] }) {
+/** `files` undefined: only the shared tools, for the manager page that has its own heading. */
+export function Library({ files }: { files?: WorkspaceFile[] }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState(false);
@@ -81,12 +82,12 @@ export function Library({ files }: { files: WorkspaceFile[] }) {
   return (
     <section id="library-view" aria-label="Library" className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto bg-canvas px-4 py-5 sm:px-8 sm:py-8">
       <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-6">
-        <header>
+        {files && <header>
           <h1 className="text-title font-medium text-ink">Library</h1>
           <p className="mt-1 text-sm text-ink-2" role="status">
             {failed ? "Can't reach the library right now." : "Tools your company shares. One tap to use any of them."}
           </p>
-        </header>
+        </header>}
 
         <section aria-label="Shared by your company" className="flex flex-col gap-2">
           <h2 className="text-sm font-medium text-ink-2">Shared by your company</h2>
@@ -100,16 +101,17 @@ export function Library({ files }: { files: WorkspaceFile[] }) {
           </section>
         )}
 
+        {files && (
         <section aria-label="Your files" className="flex flex-col gap-2">
           <h2 className="flex items-center gap-1.5 text-sm font-medium text-ink-2">
             <FileText className="size-4" strokeWidth={1.5} aria-hidden="true" />
             Your files
           </h2>
-          {files.length === 0 ? (
+          {files!.length === 0 ? (
             <p className="text-sm text-ink-2">Files your agent makes show up here.</p>
           ) : (
             <ul className="rounded-xl border border-hairline bg-surface p-2">
-              {files.map((f) => (
+              {files!.map((f) => (
                 <li key={f.path}>
                   <FilePreviewTrigger file={f} />
                 </li>
@@ -117,6 +119,7 @@ export function Library({ files }: { files: WorkspaceFile[] }) {
             </ul>
           )}
         </section>
+        )}
       </div>
     </section>
   );

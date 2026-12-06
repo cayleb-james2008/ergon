@@ -3,12 +3,10 @@ import {
   Command as CommandIcon,
   Copy,
   Download,
-  GitBranch,
-  Gauge,
   Inbox,
   Laptop,
   LayoutDashboard,
-  KeyRound,
+  Library,
   Lock,
   Mail,
   Menu,
@@ -17,9 +15,8 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
-  ShieldCheck,
+  Settings2,
   Smartphone,
-  TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -28,7 +25,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { FocusSheet, VaulSideDrawer } from "@/chrome/FocusSheet";
 import { ErgonLogo } from "@/shell/ErgonLogo";
 import { SettingsSheet } from "@/shell/SettingsSheet";
-import { Count, Dot, PhasePill } from "@/parts";
+import { Count, Dot } from "@/parts";
 import {
   mintInstallerBundle,
   listAuthUsers,
@@ -47,72 +44,32 @@ export type ManagementSection =
   | "tickets"
   | "fleet"
   | "growth"
+  | "library"
   | "readiness"
   | "desk"
   | "keys"
   | "governance";
 
-const NAV_ITEMS: Array<{
-  id: ManagementSection;
-  label: string;
-  desc: string;
-  Icon: typeof LayoutDashboard;
-}> = [
-  {
-    id: "command",
-    label: "Command Center",
-    desc: "Delegate swarms & monitor company operations",
-    Icon: LayoutDashboard,
-  },
-  {
-    id: "delegations",
-    label: "Agent Delegations",
-    desc: "Supervise multi-agent swarms & steer workers",
-    Icon: GitBranch,
-  },
-  {
-    id: "tickets",
-    label: "IT Triage",
-    desc: "Escalated tickets & automated solver swarms",
-    Icon: Inbox,
-  },
-  {
-    id: "fleet",
-    label: "Fleet & Nodes",
-    desc: "Enrolled employee PCs & encrypted remote screen",
-    Icon: Laptop,
-  },
-  {
-    id: "growth",
-    label: "Growth & Pulse",
-    desc: "Economic leverage priorities, experiment loops & team pulse",
-    Icon: TrendingUp,
-  },
-  {
-    id: "readiness",
-    label: "Readiness & Evals",
-    desc: "6-dimension maturity scorecard, champions & blind model benchmarks",
-    Icon: Gauge,
-  },
-  {
-    id: "desk",
-    label: "Office desk",
-    desc: "Company mail routing and customer estimates",
-    Icon: Mail,
-  },
-  {
-    id: "keys",
-    label: "AI Keys",
-    desc: "Assign, test and replace each employee's model key",
-    Icon: KeyRound,
-  },
-  {
-    id: "governance",
-    label: "Governance & Audit",
-    desc: "Hub key pinning, promotions & hash-chained ledger",
-    Icon: ShieldCheck,
-  },
+/** The pages behind "Advanced": each keeps its own screen, reached from a tab strip. */
+export const ADVANCED_TABS: Array<{ id: ManagementSection; label: string }> = [
+  { id: "delegations", label: "Agent runs" },
+  { id: "keys", label: "Model keys" },
+  { id: "readiness", label: "Readiness" },
+  { id: "governance", label: "Security and audit" },
+  { id: "growth", label: "Growth loops" },
 ];
+
+const NAV_ITEMS: Array<{ id: ManagementSection; label: string; Icon: typeof LayoutDashboard }> = [
+  { id: "command", label: "Company", Icon: LayoutDashboard },
+  { id: "fleet", label: "People", Icon: Laptop },
+  { id: "library", label: "Library", Icon: Library },
+  { id: "desk", label: "Office desk", Icon: Mail },
+  { id: "tickets", label: "Help requests", Icon: Inbox },
+  { id: "delegations", label: "Advanced", Icon: Settings2 },
+];
+
+const isActiveNav = (id: ManagementSection, section: ManagementSection) =>
+  id === section || (id === "delegations" && ADVANCED_TABS.some((t) => t.id === section));
 
 export function EnrollEmployeeSheet({
   hubFingerprint,
@@ -386,14 +343,12 @@ export function ManagementShell({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const badgeCount = (id: ManagementSection): number | null => {
-    if (id === "delegations") return counts.swarms;
     if (id === "tickets") return counts.tickets;
-    if (id === "fleet") return counts.onlineNodes;
-    if (id === "governance") return counts.promotions;
+    if (id === "library") return counts.promotions;
     return null;
   };
 
-  const activeMeta = NAV_ITEMS.find((n) => n.id === section) ?? NAV_ITEMS[0];
+  const activeMeta = NAV_ITEMS.find((n) => isActiveNav(n.id, section)) ?? NAV_ITEMS[0];
 
   const renderRailBody = (collapsed: boolean, onCloseMobile?: () => void) => (
     <div className="flex h-full flex-col justify-between gap-3 bg-surface p-2.5">
@@ -425,7 +380,7 @@ export function ManagementShell({
 
         <nav aria-label="Management operations" className="flex flex-col gap-1">
           {NAV_ITEMS.map(({ id, label, Icon }) => {
-            const active = section === id;
+            const active = isActiveNav(id, section);
             const n = badgeCount(id);
             return (
               <Button
@@ -455,21 +410,6 @@ export function ManagementShell({
       </div>
 
       <div className="flex flex-col gap-1.5 border-t border-hairline pt-2.5">
-        {!collapsed && (
-          <div className="flex items-center justify-between gap-2 rounded-lg bg-board px-2.5 py-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Lock className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span className="truncate font-mono text-xs text-ink-2">
-                {security?.hub_fingerprint || "Ed25519 Hub"}
-              </span>
-            </div>
-            <PhasePill
-              phase={security?.mgmt_ip_boundary === "allowlist" ? "CIDR" : "Local"}
-              tone="active"
-            />
-          </div>
-        )}
-
         <SettingsSheet
           theme={theme}
           setTheme={setTheme}
@@ -517,7 +457,7 @@ export function ManagementShell({
         onOpenChange={setMobileOpen}
         side="left"
         title="Operations navigation"
-        description="Switch between Command Center, Agent Delegations, Tickets, Fleet, and Governance."
+        description="Switch between Company, People, Library, Office desk, Help requests, and Advanced."
       >
         {renderRailBody(false, () => setMobileOpen(false))}
       </VaulSideDrawer>
@@ -535,7 +475,6 @@ export function ManagementShell({
               <Menu className="size-4" strokeWidth={1.5} aria-hidden="true" />
             </Button>
             <h1 className="truncate text-sm font-semibold text-ink">{activeMeta.label}</h1>
-            <span className="hidden truncate text-xs text-ink-2 md:inline">{activeMeta.desc}</span>
           </div>
 
           <div className="flex min-w-0 items-center gap-2">

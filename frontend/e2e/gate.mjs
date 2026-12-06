@@ -440,31 +440,36 @@ await startManager();
     await waitManage(p);
     await p.waitForTimeout(1500);
 
-    await step("manager server boots the Control Center with all seven sections", async () => {
+    await step("manager server boots the Control Center with its six places", async () => {
       const nav = await p.locator('nav[aria-label="Management operations"]').innerText();
-      const want = ["Command Center", "Agent Delegations", "IT Triage", "Fleet & Nodes", "Growth & Pulse", "Readiness & Evals", "Governance & Audit"];
+      const want = ["Company", "People", "Library", "Office desk", "Help requests", "Advanced"];
       const missing = want.filter((w) => !nav.includes(w));
       return { pass: missing.length === 0, detail: missing.length ? `missing ${missing.join(", ")}` : nav.replace(/\s+/g, " ").slice(0, 120) };
     });
 
-    await step("Command Center answers the three questions and shows both queues", async () => {
-      const r = await p.evaluate(() => ({
-        heads: [...document.querySelectorAll("h1,h2,h3")].map((e) => e.innerText.trim()),
-      }));
-      const want = ["Needs you now", "Agent work since you last looked", "Cost and modeled value", "Recent delegated swarms", "Urgent employee escalations"];
-      const missing = want.filter((h) => !r.heads.includes(h));
-      return { pass: missing.length === 0 && r.heads.some((h) => /^Your work today, .+/.test(h)), detail: missing.length ? `missing ${missing.join(", ")} in ${JSON.stringify(r.heads)}` : "" };
+    await step("Company answers what needs me, what happened and who is working", async () => {
+      const heads = await p.evaluate(() => [...document.querySelectorAll("h1,h2,h3")].map((e) => e.innerText.trim()));
+      const want = ["Your company today", "Needs your yes", "People", "Ask your agent team"];
+      const missing = want.filter((h) => !heads.includes(h));
+      return { pass: missing.length === 0, detail: missing.length ? `missing ${missing.join(", ")} in ${JSON.stringify(heads)}` : "" };
     });
 
-    await step("Agent Delegations lists company and hub swarms", async () => {
-      await p.getByRole("button", { name: "Agent Delegations", exact: true }).first().click();
+    await step("Library lists what the company's agents share", async () => {
+      await p.getByRole("button", { name: "Library", exact: true }).first().click();
+      await p.waitForSelector("#manage-app-view h3", { timeout: 8000 });
+      const heads = await p.locator("h1,h2,h3").allInnerTexts();
+      return { pass: heads.includes("Company library") && heads.includes("Shared by your company"), detail: heads.slice(0, 4).join("|") };
+    });
+
+    await step("Advanced opens Agent runs, with company and hub swarms listed", async () => {
+      await p.getByRole("button", { name: "Advanced", exact: true }).first().click();
       await p.waitForTimeout(900);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       return { pass: heads.includes("All company & hub swarms"), detail: heads.join("|") };
     });
 
     await step("IT Triage renders the ticket queue", async () => {
-      await p.locator('nav[aria-label="Management operations"] button').filter({ hasText: "IT Triage" }).first().click();
+      await p.locator('nav[aria-label="Management operations"] button').filter({ hasText: "Help requests" }).first().click();
       await p.waitForTimeout(900);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       const tableView = await p.getByRole("button", { name: "Table view" }).count();
@@ -472,15 +477,16 @@ await startManager();
     });
 
     await step("Fleet & Nodes renders the workstation roster and enrollment", async () => {
-      await p.getByRole("button", { name: "Fleet & Nodes", exact: true }).first().click();
+      await p.getByRole("button", { name: "People", exact: true }).first().click();
       await p.waitForTimeout(900);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       const add = await p.getByRole("button", { name: /Add employee workstation/ }).count();
       return { pass: heads.includes("Enrolled employee workstations") && add >= 1, detail: `add=${add}` };
     });
 
-    await step("Growth & Pulse renders pulse, priorities, experiment loops, economics, triggers, and team assistants", async () => {
-      await p.getByRole("button", { name: "Growth & Pulse", exact: true }).first().click();
+    await step("Advanced: Growth loops renders pulse, priorities, experiment loops, economics, triggers, and team assistants", async () => {
+      await p.getByRole("button", { name: "Advanced", exact: true }).first().click();
+      await p.getByRole("button", { name: "Growth loops", exact: true }).first().click();
       await p.waitForTimeout(1200);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       const want = ["Institutional Pulse", "Economic Leverage Priorities", "Rapid Experiment Loops", "AI Economics & Routing", "Automatic Event Triggers", "Team Assistants Governance"];
@@ -488,8 +494,9 @@ await startManager();
       return { pass: missing.length === 0, detail: missing.length ? `missing ${missing.join(", ")}` : heads.join("|") };
     });
 
-    await step("Readiness & Evals renders the six-dimension scorecard, champions, and blind benchmarks", async () => {
-      await p.getByRole("button", { name: "Readiness & Evals", exact: true }).first().click();
+    await step("Advanced: Readiness renders the six-dimension scorecard, champions, and blind benchmarks", async () => {
+      await p.getByRole("button", { name: "Advanced", exact: true }).first().click();
+      await p.getByRole("button", { name: "Readiness", exact: true }).first().click();
       await p.waitForTimeout(1200);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       const want = ["6-Dimension Workspace Readiness", "Team Champions", "Private Blind Benchmarks"];
@@ -499,8 +506,9 @@ await startManager();
       return { pass: missing.length === 0 && champion === 1 && benchmark === 1, detail: `missing=${missing.join(",")} champion=${champion} benchmark=${benchmark}` };
     });
 
-    await step("Governance & Audit renders the pinned hub key and the isolation boundary", async () => {
-      await p.getByRole("button", { name: "Governance & Audit", exact: true }).first().click();
+    await step("Advanced: Security and audit renders the pinned hub key and the isolation boundary", async () => {
+      await p.getByRole("button", { name: "Advanced", exact: true }).first().click();
+      await p.getByRole("button", { name: "Security and audit", exact: true }).first().click();
       await p.getByText("Pinned Hub Ed25519").first().waitFor({ timeout: 8000 }).catch(() => {});
       await p.getByText(/4-layer\s+isolation/i).first().waitFor({ timeout: 8000 }).catch(() => {});
       await p.waitForTimeout(400);
@@ -512,7 +520,7 @@ await startManager();
 
     await step("the Management console loads with zero 4xx/5xx and zero console or page errors", async () => {
       const before = errs.length;
-      await p.getByRole("button", { name: "Command Center", exact: true }).first().click();
+      await p.getByRole("button", { name: "Company", exact: true }).first().click();
       await p.waitForTimeout(1000);
       const fresh = errs.slice(before);
       return { pass: fresh.length === 0, detail: fresh.slice(0, 3).join(" | ") };

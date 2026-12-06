@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
-  Activity,
   Award,
   Bell,
   Bot,
@@ -9,11 +8,12 @@ import {
   Eye,
   Gauge,
   GitBranch,
-  Inbox,
   Laptop,
   Lock,
   Monitor,
+  LifeBuoy,
   Play,
+  Share2,
   Plus,
   RefreshCw,
   Rocket,
@@ -41,7 +41,6 @@ import {
 } from "@/components/ui/table";
 import { BarList } from "@/components/BarList/BarList";
 import { ProgressCircle } from "@/components/ProgressCircle/ProgressCircle";
-import { Tracker, type TrackerBlockProps } from "@/components/Tracker/Tracker";
 import {
   KanbanBoard,
   KanbanCard,
@@ -52,16 +51,13 @@ import {
 import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { DeskView } from "@/views/DeskView";
+import { Library } from "@/views/Library";
+import { ApprovalCard } from "@/components/kokonutui/approval-card";
+import { MetricCard } from "@/components/arc/metric-card/metric-card";
+import "@/components/arc/tokens.css";
 import { ModelKeysPanel } from "@/views/ModelKeysPanel";
-import { EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
-import { Count, PhasePill, Tag } from "@/parts";
-import {
-  FirstAnswers,
-  plainDate,
-  type FirstCost,
-  type FirstDone,
-  type FirstNeed,
-} from "@/cards/FirstAnswers";
+import { ADVANCED_TABS, EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
+import { Count, Dot, PhasePill, Tag } from "@/parts";
 import {
   createManagementEval,
   createSignalRule,
@@ -314,86 +310,7 @@ export function ManageApp({
     () => promotions.filter((p) => p.status === "pending"),
     [promotions]
   );
-  const activeDelegations = useMemo(
-    () =>
-      managementSwarms.filter(
-        (s) => s.status === "running" || s.status === "waiting" || s.status === "active"
-      ),
-    [managementSwarms]
-  );
-
-  const firstNeeds = useMemo<FirstNeed[]>(() => {
-    const items: FirstNeed[] = [];
-    pendingPromos.slice(0, 2).forEach((p) => {
-      const title = scrubUserText(p.title || p.item_id || "Library update");
-      items.push({
-        id: "promo-" + p.id,
-        title: "Approve " + title,
-        detail: "A library change is waiting on you. Nothing is published until you say so.",
-        action: "Handle",
-        source: "live",
-        onAction: () =>
-          toast.success("Handled " + title + " in this view — nothing was published to the hub."),
-      });
-    });
-    openTickets.slice(0, 2).forEach((t) => {
-      const title = scrubUserText(t.title || t.summary || t.id);
-      items.push({
-        id: "ticket-" + t.id,
-        title: "Sort out " + title,
-        detail: "Raised by " + (t.person_name || t.person_id || "an employee") + ". One person owns the next step.",
-        action: "Open queue",
-        source: "live",
-        onAction: () => {
-          onSelectSection?.("tickets");
-          toast.success("Opened the queue for " + title + " — the ticket is unchanged.");
-        },
-      });
-    });
-    return items;
-  }, [onSelectSection, openTickets, pendingPromos]);
-
-  const firstDone = useMemo<FirstDone[]>(() => {
-    const real = finishedTasks
-      .filter((t) => t.status === "done")
-      .sort((a, b) => (b.updated_ms ?? 0) - (a.updated_ms ?? 0))
-      .slice(0, 3)
-      .map((t) => ({
-        id: t.id,
-        title: scrubUserText(t.title || t.id),
-        date: plainDate(t.updated_ms ?? t.created_ms ?? t.title),
-        check: "Passed" as const,
-        source: "live" as const,
-      }));
-    return real;
-  }, [finishedTasks]);
-
-  const firstCost = useMemo<FirstCost>(() => {
-    const accepted = economics?.accepted_deliverables ?? 0;
-    return {
-      spentUsd: economics?.total_cost_usd ?? 0,
-      runs: (economics as (EconomicsSummary & { total_runs?: number }) | null)?.total_runs ?? 0,
-      accepted,
-      budgetUsd: economics?.daily_budget_usd ?? 25,
-      modeledUsd: accepted * 150,
-      source: "live",
-    };
-  }, [economics]);
-
-  const firstOwner = teamAgents[0]?.human_owner_name || signedInName || "You";
-
-  // No computers means there is no health figure to show, not a perfect one.
-  const fleetHealthPct = nodes.length ? Math.round((onlineNodes.length / nodes.length) * 100) : null;
-
-  const fleetTrackerBlocks: TrackerBlockProps[] = useMemo(() => {
-    if (nodes.length === 0) {
-      return [{ tooltip: "No enrolled workstations yet", color: "bg-track" }];
-    }
-    return nodes.slice(0, 12).map((n) => ({
-      tooltip: `${n.owner_name || n.node_id}: ${n.status}`,
-      color: n.status === "online" || n.remote_active ? "bg-dot-green" : "bg-track",
-    }));
-  }, [nodes]);
+  const needsCount = pendingPromos.length + Math.min(openTickets.length, 3);
 
   const filteredTickets = useMemo(() => {
     return tickets.filter((t) => {
@@ -466,10 +383,10 @@ export function ManageApp({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <GitBranch className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-          <h2 className="text-ui font-medium text-ink">Delegate operational agent swarm</h2>
+          <h2 className="text-ui font-medium text-ink">Ask your agent team for something</h2>
         </div>
         <span className="text-xs text-ink-2">
-          Spawns coordinated scout, operator, and cold verifier workers
+          Your agents split it up and check each other
         </span>
       </div>
 
@@ -499,13 +416,13 @@ export function ManageApp({
           onChange={(e) => setDelegateObjective(e.target.value)}
           aria-label="Delegation objective"
           placeholder="Describe the objective for your agent team to execute across systems…"
-          className="min-w-0 sm:col-span-2"
+          className={cn("min-w-0", compact ? "sm:col-span-4" : "sm:col-span-2")}
         />
         <select
           aria-label="Delegation scope"
           value={delegateScope}
           onChange={(e) => setDelegateScope(e.target.value)}
-          className="h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+          className={cn("h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring", compact && "hidden")}
         >
           <option value="company">Company Ops</option>
           <option value="fleet">Fleet Rollout</option>
@@ -516,7 +433,7 @@ export function ManageApp({
           aria-label="Target workstation"
           value={delegateNodeId}
           onChange={(e) => setDelegateNodeId(e.target.value)}
-          className="h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+          className={cn("h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring", compact && "hidden")}
         >
           <option value="">All hubs &amp; workspaces</option>
           {nodes.map((n) => (
@@ -533,7 +450,7 @@ export function ManageApp({
           onChange={(e) => setDelegateTitle(e.target.value)}
           aria-label="Swarm title"
           placeholder="Optional run title (auto-summarized if blank)"
-          className="min-w-0 flex-1 sm:max-w-sm"
+          className={cn("min-w-0 flex-1 sm:max-w-sm", compact && "hidden")}
         />
         <Button type="submit" size="sm" loading={delegating} disabled={!delegateObjective.trim()}>
           <Play className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -543,147 +460,108 @@ export function ManageApp({
     </form>
   );
 
-  const renderCommandCenter = () => (
-    <div className="flex min-w-0 flex-col gap-5">
-      <FirstAnswers
-        needs={firstNeeds}
-        done={firstDone}
-        cost={firstCost}
-        owner={firstOwner}
-        agentName="your agent"
-        onAsk={() => {
-          onSelectSection?.("delegations");
-          toast.success("Tell your agent what you need in plain words — the full setup is on the next screen.");
-        }}
-      />
+  const renderCompany = () => (
+    <div className="flex min-w-0 flex-col gap-6">
+      <header>
+        <h1 className="text-title font-medium text-ink">Your company today</h1>
+        <p className="mt-1 text-sm text-ink-2" role="status">
+          {signedInName ? `Hi ${signedInName}. ` : ""}
+          {needsCount ? `${needsCount} ${needsCount === 1 ? "thing needs" : "things need"} you.` : "Nothing needs you right now."}
+        </p>
+      </header>
 
-      <div className="grid min-w-0 gap-3 sm:grid-cols-3">
-        <div className="flex flex-col justify-between gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-ink-2">Delegated Swarms</span>
-            <Activity className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-          </div>
-          <div className="text-2xl font-semibold tabular-nums text-ink">
-            <SlidingNumber value={managementSwarms.length} />
-          </div>
-          <span className="text-xs text-ink-2">{activeDelegations.length} currently active</span>
-        </div>
+      <div className="grid min-w-0 items-start gap-6 lg:grid-cols-2">
+        <section aria-label="Needs your yes" className="flex min-w-0 flex-col gap-2">
+          <h2 className="text-sm font-medium text-ink-2">Needs your yes</h2>
+          {needsCount === 0 && <Illo name="inbox">You're all caught up</Illo>}
+          {pendingPromos.map((p) => (
+            <ApprovalCard
+              key={p.id}
+              icon={Share2}
+              title={`Share “${scrubUserText(p.title || p.item_id)}” with everyone?`}
+              detail={scrubUserText(p.summary) || `Built by ${p.author_name || "one person"}.`}
+              yes="Share it"
+              no="Not yet"
+              onYes={() => onApprovePromotion(p.id)}
+              onNo={() => onRejectPromotion(p.id)}
+            />
+          ))}
+          {openTickets.slice(0, 3).map((t) => (
+            <ApprovalCard
+              key={t.id}
+              icon={LifeBuoy}
+              title={`${t.person_name || "An employee"} needs help`}
+              detail={scrubUserText(t.title || t.summary || t.id)}
+              yes="Fix it for them"
+              no="Open"
+              onYes={() => onDelegateTicket(t.id)}
+              onNo={async () => onSelectSection?.("tickets")}
+            />
+          ))}
+        </section>
 
-        <div className="flex flex-col justify-between gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-ink-2">Fleet Health</span>
-            <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-baseline gap-1 text-2xl font-semibold tabular-nums text-ink">
-              <SlidingNumber value={onlineNodes.length} />
-              <span className="text-sm font-normal text-ink-2">/ {nodes.length}</span>
+        <div className="flex min-w-0 flex-col gap-6">
+          <section aria-label="This week" className="arc-scope grid min-w-0 gap-3 sm:grid-cols-2">
+            <MetricCard label="Jobs finished" value={finishedTasks.length} context="By your agents" />
+            <MetricCard label="People connected" value={onlineNodes.length} context={`of ${nodes.length} computers`} />
+          </section>
+
+          <section aria-label="People" className="flex min-w-0 flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-medium text-ink-2">People</h2>
+              <Button variant="ghost" size="sm" onClick={() => onSelectSection?.("fleet")}>See everyone</Button>
             </div>
-            {fleetHealthPct !== null && (
-              <ProgressCircle value={fleetHealthPct} radius={22} strokeWidth={5} variant="success">
-                <span className="text-xs font-medium text-ink">{fleetHealthPct}%</span>
-              </ProgressCircle>
-            )}
-          </div>
-          <Tracker data={fleetTrackerBlocks} className="h-2" />
-        </div>
-
-        <div className="flex flex-col justify-between gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-ink-2">Escalated Tickets</span>
-            <Inbox className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-          </div>
-          <div className="text-2xl font-semibold tabular-nums text-ink">
-            <SlidingNumber value={openTickets.length} />
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-ink-2">{tickets.length} total on hub</span>
-            <Button variant="link" size="xs" onClick={() => onSelectSection?.("tickets")}>
-              Open triage
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-ui font-medium text-ink">Recent delegated swarms</h2>
-            <Button variant="outline" size="xs" onClick={() => onSelectSection?.("delegations")}>
-              View all ({managementSwarms.length})
-            </Button>
-          </div>
-          {managementSwarms.length === 0 ? (
-            <p className="rounded-md bg-board px-3 py-5 text-center text-xs text-ink-2">
-              No swarms delegated yet. Launch one above to spin up specialist agents.
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {managementSwarms.slice(0, 5).map((sw) => (
-                <li key={sw.id}>
-                  <Button
-                    variant="ghost"
-                    className="h-auto sm:h-auto w-full justify-between gap-2 rounded-lg border border-hairline bg-board px-3 py-2.5 text-left whitespace-normal hover:bg-track"
-                    onClick={() => {
-                      void onSelectSwarm?.(sw.id);
-                      onSelectSection?.("delegations");
-                    }}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-ink">
-                        {scrubUserText(sw.title || sw.id)}
-                      </div>
-                      <div className="truncate font-mono text-xs text-ink-2">
-                        {sw.scope || "ops"} · {sw.worker_count ?? 0} workers
-                      </div>
-                    </div>
-                    <PhasePill
-                      phase={sw.status}
-                      tone={sw.status === "running" ? "active" : "info"}
-                    />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-ui font-medium text-ink">Urgent employee escalations</h2>
-            <Button variant="outline" size="xs" onClick={() => onSelectSection?.("tickets")}>
-              Open board ({openTickets.length})
-            </Button>
-          </div>
-          {openTickets.length === 0 ? (
-            <p className="rounded-md bg-board px-3 py-5 text-center text-xs text-ink-2">
-              No open support tickets waiting on intervention.
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {openTickets.slice(0, 5).map((t) => (
-                <li
-                  key={t.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-board px-3 py-2"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium text-ink">
-                      {scrubUserText(t.title || t.summary || t.id)}
-                    </div>
-                    <div className="truncate text-xs text-ink-2">
-                      {t.person_name || t.person_id || "Employee"} · {t.status}
-                    </div>
+            {nodes.length === 0 ? (
+              <Illo name="team">People show up as they join</Illo>
+            ) : (
+              nodes.slice(0, 4).map((n) => {
+                const online = n.status === "online" || n.remote_active;
+                return (
+                  <div key={n.node_id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-hairline bg-surface p-4">
+                    <span className="min-w-0 truncate text-ui font-medium text-ink">{n.owner_name || n.node_id}</span>
+                    <span className="flex shrink-0 items-center gap-1.5 text-sm text-ink-2">
+                      <Dot className={online ? "bg-dot-green" : "bg-dot-amber"} />
+                      {online ? "Online" : "Offline"}
+                    </span>
                   </div>
-                  <Button size="xs" onClick={() => void onDelegateTicket(t.id)}>
-                    <Play className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                    Solve
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
+                );
+              })
+            )}
+          </section>
         </div>
       </div>
+
+      <section aria-label="Ask your agent team" className="flex min-w-0 flex-col gap-2">
+        <h2 className="text-sm font-medium text-ink-2">Ask your agent team</h2>
+        {renderDelegationComposer(true)}
+      </section>
+    </div>
+  );
+
+  const renderLibrary = () => (
+    <div className="flex min-w-0 flex-col gap-6">
+      <header>
+        <h1 className="text-title font-medium text-ink">Company library</h1>
+        <p className="mt-1 text-sm text-ink-2">Everything your company's agents share. It grows as they find better ways to work.</p>
+      </header>
+      {pendingPromos.length > 0 && (
+        <section aria-label="Waiting to be shared" className="flex min-w-0 flex-col gap-2">
+          <h2 className="text-sm font-medium text-ink-2">Waiting for your yes</h2>
+          {pendingPromos.map((p) => (
+            <ApprovalCard
+              key={p.id}
+              icon={Share2}
+              title={`Share “${scrubUserText(p.title || p.item_id)}” with everyone?`}
+              detail={scrubUserText(p.summary) || `Built by ${p.author_name || "one person"}.`}
+              yes="Share it"
+              no="Not yet"
+              onYes={() => onApprovePromotion(p.id)}
+              onNo={() => onRejectPromotion(p.id)}
+            />
+          ))}
+        </section>
+      )}
+      <Library files={[]} />
     </div>
   );
 
@@ -1636,7 +1514,7 @@ export function ManageApp({
                   aria-label="Priority category"
                   value={priorityCategory}
                   onChange={(e) => setPriorityCategory(e.target.value)}
-                  className="h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                  className={cn("h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring")}
                 >
                   <option value="operations">Operations</option>
                   <option value="acquisition">Acquisition</option>
@@ -1828,7 +1706,7 @@ export function ManageApp({
                       setOutcomeVerdict(v);
                     }
                   }}
-                  className="h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                  className={cn("h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring")}
                 >
                   <option value="winner">Winner</option>
                   <option value="reverted">Reverted</option>
@@ -2107,7 +1985,7 @@ export function ManageApp({
                   aria-label="Business event kind"
                   value={signalEventKind}
                   onChange={(e) => setSignalEventKind(e.target.value)}
-                  className="h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+                  className={cn("h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring")}
                 >
                   <option value="invoice_received">Invoice received</option>
                   <option value="support_spike">Support spike</option>
@@ -2595,7 +2473,26 @@ export function ManageApp({
       data-answers="3"
     >
       <div className="mx-auto flex w-full min-w-0 max-w-[1340px] flex-col gap-5">
-        {section === "command" && renderCommandCenter()}
+        {ADVANCED_TABS.some((t) => t.id === section) && (
+          <nav aria-label="Advanced" className="flex min-w-0 flex-wrap gap-1 border-b border-hairline">
+            {ADVANCED_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                aria-current={section === t.id ? "page" : undefined}
+                onClick={() => onSelectSection?.(t.id)}
+                className={cn(
+                  "-mb-px h-10 border-b-2 px-3 text-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                  section === t.id ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink"
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+        )}
+        {section === "command" && renderCompany()}
+        {section === "library" && renderLibrary()}
         {section === "delegations" && renderDelegations()}
         {section === "tickets" && renderTickets()}
         {section === "fleet" && renderFleet()}

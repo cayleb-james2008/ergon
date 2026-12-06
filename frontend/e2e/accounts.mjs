@@ -133,9 +133,9 @@ try {
       throw new Error(`no workspace after sign-in; url=${p.url()} page="${body}"`);
     });
     await p.waitForTimeout(800);
-    const heads = await p.evaluate(() => [...document.querySelectorAll("h1")].map((e) => e.innerText.trim()));
+    const heads = await p.evaluate(() => [...document.querySelectorAll("h1,[role=status]")].map((e) => e.innerText.trim()));
     await p.screenshot({ path: `${SHOTS}/admin-first-screen.png` });
-    return { pass: heads.some((h) => /^Your work today, Olivia Owner/.test(h)), detail: JSON.stringify(heads) };
+    return { pass: heads.includes("Your company today") && heads.some((h) => /^Hi Olivia Owner/.test(h)), detail: JSON.stringify(heads) };
   });
 
   let sheet = [];
@@ -172,7 +172,7 @@ try {
   await step("an enrollment code is created for the selected employee", async () => {
     await p.goto(BASE + "manage");
     await p.waitForSelector("#manage-app-view", { timeout: 15000 });
-    await p.getByRole("button", { name: "Fleet & Nodes", exact: true }).first().click();
+    await p.getByRole("button", { name: "People", exact: true }).first().click();
     await p.getByRole("button", { name: /Add employee workstation/ }).first().click();
     const select = p.getByLabel("Employee account");
     await select.locator('option').filter({ hasText: "Janis Stewart" }).waitFor({ state: "attached" });

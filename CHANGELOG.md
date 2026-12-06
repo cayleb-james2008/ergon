@@ -6,6 +6,8 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- The management console now has six places: Company, People, Library, Office desk, Help requests and Advanced (agent runs, model keys, readiness, security and audit, growth loops). Company shows what needs a decision, with the approval buttons right there.
+
 - Employees now have three places: Today (approve or decline right there, see what got done and what the agent learned), Chat and Library. The approval card is adapted from Kokonut UI (MIT).
 
 ### Changed
