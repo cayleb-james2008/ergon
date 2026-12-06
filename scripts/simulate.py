@@ -20,7 +20,7 @@ With --real-model the same people talk to a real model instead and the report re
 Prints findings ranked by impact and writes them, with timings, to --out. With --signals the
 findings also go into each box's own improvement loop, the way an agent reports friction.
 """
-import argparse, base64, concurrent.futures as cf, json, os, random, re, subprocess, sys, tempfile, threading, time
+import argparse, base64, concurrent.futures as cf, json, os, random, re, shutil, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loadtest as lt  # noqa: E402  (shared box, client and mock model server)
@@ -218,6 +218,9 @@ def step_for(plan, step, last):
 
 
 def model_reply(messages):
+    if any(isinstance(m.get("content"), list) and any(c.get("type") == "image_url" for c in m["content"]) for m in messages):
+        # Ergon asks the model to watch a screen recording; a stand-in can only say what a test pattern shows.
+        return {"steps": "1. Open the test pattern window.\n2. Watch the counter in the corner go up.", "questions": "Which app is this in real life?"}
     at, plan = None, None
     for i, m in enumerate(messages):
         c = m.get("content")
@@ -234,6 +237,16 @@ def model_reply(messages):
     step = sum(1 for m in later if m.get("role") == "assistant")
     last = next((m.get("content") for m in reversed(later) if m.get("role") == "user"), "") or ""
     return step_for(plan, step, last if isinstance(last, str) else json.dumps(last))
+
+
+def screen_recording(cache={}):
+    """A short real clip (ffmpeg's test pattern) when ffmpeg is here, else bytes that only look like one."""
+    if "clip" not in cache:
+        out = os.path.join(tempfile.mkdtemp(prefix="sim-clip-"), "clip.mp4")
+        made = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=4:size=640x360:rate=5", "-pix_fmt", "yuv420p", out],
+                              capture_output=True).returncode == 0 if shutil.which("ffmpeg") else False
+        cache["clip"] = open(out, "rb").read() if made else b"\x00\x00\x00\x18ftypmp42" + os.urandom(2048)
+    return cache["clip"]
 
 
 # ---------------------------------------------------------------- one company
@@ -543,7 +556,7 @@ class Company:
 
     def video(self, per, rng, msg):
         name = "screen-recording.mp4"
-        per.upload(name, base64.b64encode(b"\x00\x00\x00\x18ftypmp42" + os.urandom(2048)).decode(), b64=True)
+        per.upload(name, base64.b64encode(screen_recording()).decode(), b64=True)
         plan = say(msg, "video", file=name)
         per.chat(msg)
         if REAL:
