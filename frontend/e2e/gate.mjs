@@ -135,7 +135,7 @@ await reset();
     await step("chat boots to the companion greeting with grouped starters and an empty composer", async () => {
       const r = await p.evaluate(() => ({
         h1: (document.querySelector("#chat-spine-view h1") || {}).innerText || "",
-        groups: [...document.querySelectorAll("#chat-spine-view span")].map((e) => e.innerText.trim()),
+        groups: [...document.querySelectorAll("#chat-spine-view h3")].map((e) => e.innerText.trim()),
         starters: [...document.querySelectorAll("#chat-spine-view button")].filter((e) => /Turns workspace notes|Audits line-item|Flags risks/.test(e.innerText)).length,
         draft: document.querySelector("#composer-input").value,
         sendDisabled: [...document.querySelectorAll("#chat-spine-view button")].some((e) => /Send task/.test(e.innerText) && e.disabled),
@@ -465,7 +465,7 @@ await startManager();
       await p.getByRole("button", { name: "Advanced", exact: true }).first().click();
       await p.waitForTimeout(900);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
-      return { pass: heads.includes("All company & hub swarms"), detail: heads.join("|") };
+      return { pass: heads.includes("All agent runs"), detail: heads.join("|") };
     });
 
     await step("Help requests renders the request board, or says plainly that there are none", async () => {
@@ -495,7 +495,7 @@ await startManager();
       await p.getByRole("button", { name: "Growth loops", exact: true }).first().click();
       await p.waitForTimeout(1200);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
-      const want = ["Institutional Pulse", "Economic Leverage Priorities", "Rapid Experiment Loops", "AI Economics & Routing", "Automatic Event Triggers", "Team Assistants Governance"];
+      const want = ["Company pulse", "Priorities", "Experiments", "AI spending", "Automatic triggers", "Team assistants"];
       const missing = want.filter((w) => !heads.includes(w));
       return { pass: missing.length === 0, detail: missing.length ? `missing ${missing.join(", ")}` : heads.join("|") };
     });
@@ -505,7 +505,7 @@ await startManager();
       await p.getByRole("button", { name: "Readiness", exact: true }).first().click();
       await p.waitForTimeout(1200);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
-      const want = ["6-Dimension Workspace Readiness", "Team Champions", "Private Blind Benchmarks"];
+      const want = ["Readiness", "Team champions", "Private tests"];
       const missing = want.filter((w) => !heads.includes(w));
       const champion = await p.getByLabel("Champion name").count();
       const benchmark = await p.getByLabel("Benchmark title").count();
@@ -520,7 +520,7 @@ await startManager();
       await p.waitForTimeout(400);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       const text = await p.locator("body").innerText();
-      const pass = heads.includes("Hub security boundary & separation") && /Pinned Hub Ed25519/.test(text) && /4-layer\s+isolation/i.test(text);
+      const pass = heads.includes("Security and separation") && /Pinned Hub Ed25519/.test(text) && /4-layer\s+isolation/i.test(text);
       return { pass, detail: `key=${/Pinned Hub Ed25519/i.test(text)} layers=${/4-layer\s+isolation/i.test(text)} ${heads.join("|")}` };
     });
 

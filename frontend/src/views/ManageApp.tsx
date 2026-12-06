@@ -3,6 +3,9 @@ import {
   Award,
   Bell,
   Bot,
+  Brain,
+  FlaskConical,
+  Target,
   Check,
   DollarSign,
   Eye,
@@ -63,10 +66,7 @@ import { PeoplePanel } from "@/shell/PeoplePanel";
 import { BoxWatchPanel } from "@/views/BoxWatchPanel";
 import { ImprovePanel } from "@/views/ImprovePanel";
 import { ADVANCED_TABS, EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
-import { Count, Dot, Empty, PersonAvatar, PhasePill, SectionTitle, Tag, WorkFlow, type Tone } from "@/parts";
-
-const TONES: Tone[] = ["sky", "violet", "rose", "grey"];
-const initialsOf = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
+import { Count, Dot, Empty, PersonAvatar, PhasePill, SectionTitle, Tag, TONES, WorkFlow, initialsOf } from "@/parts";
 import {
   createManagementEval,
   listAuthUsers,
@@ -123,24 +123,24 @@ const WORKER_MODELS = ["default", "claude-sonnet-4-5", "gpt-5.2", "gemini-3-flas
 
 const DELEGATION_PLAYBOOKS = [
   {
-    label: "Fleet health sweep",
+    label: "Check every computer",
     scope: "fleet",
-    objective: "Inspect all paired workstations for disk pressure, stale tasks, and tunnel latency.",
+    objective: "Check every computer for low disk space, stuck tasks and slow connections.",
   },
   {
-    label: "Security & policy audit",
+    label: "Security check",
     scope: "audit",
-    objective: "Audit active workspace policies, pending skill promotions, and recent hash-chained entries.",
+    objective: "Review the company rules, workflows waiting for approval and the latest audit log entries.",
   },
   {
-    label: "Workflow skill rollout",
+    label: "Workflow readiness",
     scope: "company",
-    objective: "Verify company library skills and summarize readiness across employee teams.",
+    objective: "Check the company workflows and sum up how ready each team is to use them.",
   },
   {
-    label: "Backlog ticket triage",
+    label: "Sort help requests",
     scope: "company",
-    objective: "Classify open support escalations, group root causes, and draft remediation steps.",
+    objective: "Sort the open help requests, group them by cause and draft the fix for each.",
   },
 ];
 
@@ -411,7 +411,7 @@ export function ManageApp({
           <GitBranch className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
           <h2 className="text-ui font-medium text-ink">Ask your agent team for something</h2>
         </div>
-        <span className="text-xs text-ink-2">
+        <span className="text-sm text-ink-2">
           Your agents split it up and check each other
         </span>
       </div>
@@ -423,7 +423,7 @@ export function ManageApp({
               key={pb.label}
               type="button"
               variant="outline"
-              size="xs"
+              size="sm"
               onClick={() => {
                 setDelegateTitle(pb.label);
                 setDelegateScope(pb.scope);
@@ -440,28 +440,28 @@ export function ManageApp({
         <Input
           value={delegateObjective}
           onChange={(e) => setDelegateObjective(e.target.value)}
-          aria-label="Delegation objective"
+          aria-label="What should your agents do"
           placeholder="What should your agents do? For example, chase every invoice over 30 days late"
           className={cn("min-w-0", compact ? "sm:col-span-4" : "sm:col-span-2")}
         />
         <select
-          aria-label="Delegation scope"
+          aria-label="Kind of work"
           value={delegateScope}
           onChange={(e) => setDelegateScope(e.target.value)}
           className={cn("h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring", compact && "hidden")}
         >
-          <option value="company">Company Ops</option>
-          <option value="fleet">Fleet Rollout</option>
-          <option value="node">Workstation Repair</option>
-          <option value="audit">Audit &amp; Governance</option>
+          <option value="company">Company work</option>
+          <option value="fleet">Every computer</option>
+          <option value="node">Fix one computer</option>
+          <option value="audit">Checks and rules</option>
         </select>
         <select
-          aria-label="Target workstation"
+          aria-label="Which computer"
           value={delegateNodeId}
           onChange={(e) => setDelegateNodeId(e.target.value)}
           className={cn("h-9 rounded-md border border-hairline bg-surface px-2.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-ring", compact && "hidden")}
         >
-          <option value="">All hubs &amp; workspaces</option>
+          <option value="">All computers</option>
           {nodes.map((n) => (
             <option key={n.node_id} value={n.node_id}>
               {n.owner_name || n.node_id} ({n.os})
@@ -475,7 +475,7 @@ export function ManageApp({
           value={delegateTitle}
           onChange={(e) => setDelegateTitle(e.target.value)}
           aria-label="Run title"
-          placeholder="Optional run title (auto-summarized if blank)"
+          placeholder="Name this run (optional)"
           className={cn("min-w-0 flex-1 sm:max-w-sm", compact && "hidden")}
         />
         <Button type="submit" size="sm" loading={delegating} disabled={!delegateObjective.trim()}>
@@ -580,14 +580,10 @@ export function ManageApp({
   );
 
   const renderLibrary = () => (
-    <div className="flex min-w-0 flex-col gap-6">
-      <header>
-        <h1 className="text-title font-medium text-ink">Company library</h1>
-        <p className="mt-1 text-sm text-ink-2">Everything your company's agents share. It grows as they find better ways to work.</p>
-      </header>
+    <Library title="Company library" intro="Everything your company's agents share. It grows as they find better ways to work.">
       {pendingPromos.length > 0 && (
-        <section aria-label="Waiting to be shared" className="flex min-w-0 flex-col gap-2">
-          <h2 className="text-sm font-medium text-ink-2">Waiting for your yes</h2>
+        <section aria-label="Waiting to be shared" className="flex min-w-0 flex-col gap-2.5">
+          <SectionTitle icon={Inbox} title="Waiting for your yes" count={pendingPromos.length} />
           {pendingPromos.map((p) => (
             <ApprovalCard
               key={p.id}
@@ -602,8 +598,7 @@ export function ManageApp({
           ))}
         </section>
       )}
-      <Library files={[]} />
-    </div>
+    </Library>
   );
 
   const renderDelegations = () => (
@@ -613,12 +608,12 @@ export function ManageApp({
       <div className="grid min-w-0 gap-4 lg:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-ui font-medium text-ink">All company &amp; hub swarms</h2>
+            <h2 className="flex items-center gap-2 text-ui font-medium text-ink"><Bot className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />All agent runs</h2>
             <Count n={managementSwarms.length} />
           </div>
           {managementSwarms.length === 0 ? (
-            <p className="rounded-md bg-board px-3 py-6 text-center text-xs text-ink-2">
-              No swarms recorded yet.
+            <p className="rounded-md bg-board px-3 py-6 text-center text-sm text-ink-2">
+              No agent runs yet.
             </p>
           ) : (
             <ul className="flex max-h-[520px] flex-col gap-2 overflow-y-auto">
@@ -660,7 +655,7 @@ export function ManageApp({
           {activeSwarm?.swarm.status === "running" && <BorderTrail size={80} />}
           {!activeSwarm ? (
             <p className="rounded-md bg-board px-4 py-10 text-center text-sm text-ink-2">
-              Select a swarm on the left or delegate a new objective above to inspect workers and live board messages.
+              Pick a run on the left, or ask your agent team above, to see its agents and their messages.
             </p>
           ) : (
             <>
@@ -683,9 +678,9 @@ export function ManageApp({
                 </div>
                 {onKillSwarm && activeSwarm.swarm.status !== "killed" && (
                   <ConfirmMorph
-                    label="Stop swarm"
-                    prompt="Terminate all workers in this swarm?"
-                    confirmLabel="Stop swarm"
+                    label="Stop this run"
+                    prompt="Stop every agent in this run?"
+                    confirmLabel="Stop run"
                     size="xs"
                     onConfirm={() => onKillSwarm(activeSwarm.swarm.id)}
                   />
@@ -732,8 +727,8 @@ export function ManageApp({
               )}
 
               <div className="flex flex-col gap-2">
-                <span className="text-xs font-medium text-ink-2">
-                  Live swarm board ({activeSwarm.board.length})
+                <span className="text-sm font-medium text-ink-2">
+                  Messages between agents ({activeSwarm.board.length})
                 </span>
                 <ul className="flex max-h-60 flex-col gap-1.5 overflow-y-auto rounded-md border border-hairline bg-canvas p-2.5">
                   {activeSwarm.board.map((msg) => (
@@ -753,8 +748,8 @@ export function ManageApp({
                     <Input
                       value={boardDraft}
                       onChange={(e) => setBoardDraft(e.target.value)}
-                      aria-label="Send steering directive to swarm board"
-                      placeholder="Send directive to @operator or @all…"
+                      aria-label="Message the agents"
+                      placeholder="Message the agents…"
                       className="min-w-0 flex-1 font-mono text-xs"
                     />
                     <Button type="submit" size="xs" disabled={!boardDraft.trim()}>
@@ -1158,7 +1153,7 @@ export function ManageApp({
     <div className="flex min-w-0 flex-col gap-5">
       {!!managementSecurity?.set_aside_notes?.length && (
         <div className="flex min-w-0 flex-col gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card">
-          <h2 className="text-ui font-medium text-ink">Memory notes not kept</h2>
+          <h2 className="flex items-center gap-2 text-ui font-medium text-ink"><Brain className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />Memory notes not kept</h2>
           <ul className="flex min-w-0 flex-col gap-2">
             {managementSecurity.set_aside_notes.map((note) => (
               <li key={`${note.ts}-${note.title}`} className="min-w-0 break-words rounded-md bg-board px-3 py-2 text-xs text-ink-2">
@@ -1173,7 +1168,7 @@ export function ManageApp({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Lock className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <h2 className="text-ui font-medium text-ink">Hub security boundary &amp; separation</h2>
+            <h2 className="text-ui font-medium text-ink">Security and separation</h2>
           </div>
           <PhasePill phase="4-layer isolation" tone="active" />
         </div>
@@ -1412,7 +1407,7 @@ export function ManageApp({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <TrendingUp className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <h2 className="text-ui font-medium text-ink">Institutional Pulse</h2>
+              <h2 className="text-ui font-medium text-ink">Company pulse</h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -1554,7 +1549,7 @@ export function ManageApp({
         <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <h2 className="text-ui font-medium text-ink">Economic Leverage Priorities</h2>
+              <h2 className="flex items-center gap-2 text-ui font-medium text-ink"><Target className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />Priorities</h2>
               <Count n={bottlenecks.length} />
             </div>
             <Button
@@ -1731,7 +1726,7 @@ export function ManageApp({
         <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <h2 className="text-ui font-medium text-ink">Rapid Experiment Loops</h2>
+              <h2 className="flex items-center gap-2 text-ui font-medium text-ink"><FlaskConical className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />Experiments</h2>
               <Count n={experiments.length} />
             </div>
             <span className="text-xs text-ink-2">
@@ -1904,7 +1899,7 @@ export function ManageApp({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <DollarSign className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <h2 className="text-ui font-medium text-ink">AI Economics &amp; Routing</h2>
+              <h2 className="text-ui font-medium text-ink">AI spending</h2>
             </div>
             <PhasePill
               phase={
@@ -2015,7 +2010,7 @@ export function ManageApp({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Bell className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                <h2 className="text-ui font-medium text-ink">Automatic Event Triggers</h2>
+                <h2 className="text-ui font-medium text-ink">Automatic triggers</h2>
               </div>
               <Count n={signalRules.length} />
             </div>
@@ -2109,7 +2104,7 @@ export function ManageApp({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Bot className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                <h2 className="text-ui font-medium text-ink">Team Assistants Governance</h2>
+                <h2 className="text-ui font-medium text-ink">Team assistants</h2>
               </div>
               <Count n={teamAgents.length} />
             </div>
@@ -2250,7 +2245,7 @@ export function ManageApp({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Gauge className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                <h2 className="text-ui font-medium text-ink">6-Dimension Workspace Readiness</h2>
+                <h2 className="text-ui font-medium text-ink">Readiness</h2>
               </div>
               <ProgressCircle value={overallScore} radius={22} strokeWidth={5} variant="success">
                 <span className="font-mono text-xs font-medium text-ink tabular-nums">
@@ -2278,7 +2273,7 @@ export function ManageApp({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Award className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                <h2 className="text-ui font-medium text-ink">Team Champions</h2>
+                <h2 className="text-ui font-medium text-ink">Team champions</h2>
               </div>
               <Count n={champions.length} />
             </div>
@@ -2365,7 +2360,7 @@ export function ManageApp({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Eye className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <h2 className="text-ui font-medium text-ink">Private Blind Benchmarks</h2>
+              <h2 className="text-ui font-medium text-ink">Private tests</h2>
               <Count n={evals.length} />
             </div>
             <span className="text-xs text-ink-2">

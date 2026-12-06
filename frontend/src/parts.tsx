@@ -14,6 +14,8 @@ import { cn } from "@/lib/utils";
 export type TagKey = "plan" | "ops" | "design" | "research" | "mint" | "dev" | "neutral" | "sky";
 export type Tone = "rose" | "violet" | "sky" | "grey";
 export type Person = { initials: string; name: string; tone: Tone };
+export const TONES: Tone[] = ["sky", "violet", "rose", "grey"];
+export const initialsOf = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
 
 // Full class strings, so Tailwind can see them.
 const TAG: Record<TagKey, string> = {
@@ -45,7 +47,7 @@ export function Tag({ k, children }: { k: TagKey; children: ReactNode }) {
 export function Count({ n, className }: { n: number; className?: string }) {
   return (
     <Badge
-      className={cn("h-5 min-w-5 rounded-chip bg-track px-1 font-mono text-xs text-ink-2 sm:h-5 sm:min-w-5 sm:text-xs", className)}
+      className={cn("h-5 min-w-5 rounded-chip bg-track px-1 text-xs text-ink-2 tabular-nums sm:h-5 sm:min-w-5 sm:text-xs", className)}
     >
       <SlidingNumber value={n} />
     </Badge>
