@@ -63,7 +63,7 @@ export function AuthGate({
         </h1>
         <p className="mt-1 text-sm text-ink-2">
           {isSetup
-            ? "Create your sign-in. The first account on a workspace becomes its administrator: on your own PC that is you."
+            ? "Create your sign-in. This first account is the administrator: it adds everyone else."
             : "Enter your workspace credentials to continue."}
         </p>
 

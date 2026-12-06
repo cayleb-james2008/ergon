@@ -46,10 +46,7 @@ export function App() {
     (ergon.auth?.auth_required
       ? Boolean(ergon.auth.authenticated && ergon.auth.user?.is_admin)
       : ergon.serverMode === "manager" || Boolean(ergon.auth?.user?.is_admin));
-  const wantsManage =
-    (ergon.serverMode === "manager" && canManage) ||
-    ergon.face === "manage" ||
-    (typeof window !== "undefined" && window.location.pathname.startsWith("/manage"));
+  const wantsManage = ergon.face === "manage";
   const showManage = canManage;
   const isManagementApp = canManage && wantsManage;
   const manageBlocked = !canManage && wantsManage;
@@ -172,9 +169,7 @@ export function App() {
           status={ergon.status}
           onSignedOut={ergon.reloadAuth}
           onOpenCommandMenu={() => setCommandOpen(true)}
-          onExitManagement={
-            ergon.serverMode !== "manager" ? () => navigateFace("today") : undefined
-          }
+          onExitManagement={() => navigateFace("today")}
         >
           <ManageApp
             signedInName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || undefined}

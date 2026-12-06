@@ -330,3 +330,28 @@ fn a_checklist_that_went_stale_is_refused_and_an_expired_window_cannot_be_reopen
     assert!(e.contains("window to bring Lee Leaver back ended"), "{e}");
     w.nothing_was_sent();
 }
+
+#[test]
+fn the_people_page_asks_for_the_same_single_approval_and_only_admins_may() {
+    let w = World::new("people-page");
+    let (_, sam_cookie) = w.add_user("sam", "member", "Sam Member");
+    let joiner = json!({"kind": "joiner", "name": "Pat Newhire", "email": "pat@demo.example", "role": "installer"});
+    assert_eq!(http(w.port, "POST", "/api/management/it/changes", Some(&joiner), &[("Cookie", &sam_cookie)]).0, 403);
+
+    let (st, asked, _) = http(w.port, "POST", "/api/management/it/changes", Some(&joiner), &[("Cookie", &w.admin_cookie)]);
+    assert_eq!(st, 200, "{asked}");
+    assert!(asked["steps"].as_array().is_some_and(|s| s.iter().any(|x| x["id"] == "account")), "{asked}");
+    assert!(!w.can_sign_in("pat@demo.example"), "asking alone changes nothing");
+    let id = asked["decision_id"].as_str().unwrap();
+    assert!(w.pending().iter().any(|d| d["id"] == id), "the approval waits in the admin's own decisions");
+
+    assert!(w.answer(id, true).starts_with("Done"));
+    let (_, users, _) = http(w.port, "GET", "/api/auth/users", None, &[("Cookie", &w.admin_cookie)]);
+    let pat = users["users"].as_array().unwrap().iter().find(|u| u["username"] == "pat@demo.example").cloned().expect("account made");
+    assert_eq!(pat["role"], "installer");
+    assert!(mail::directory(&w.cfg).iter().any(|e| e["email"] == "pat@demo.example"));
+
+    let bad = json!({"kind": "joiner", "name": "No Mail", "email": "not-an-email"});
+    assert_eq!(http(w.port, "POST", "/api/management/it/changes", Some(&bad), &[("Cookie", &w.admin_cookie)]).0, 400);
+    w.nothing_was_sent();
+}

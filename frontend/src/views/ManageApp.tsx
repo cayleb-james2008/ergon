@@ -55,13 +55,16 @@ import { Library } from "@/views/Library";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { MetricCard } from "@/components/arc/metric-card/metric-card";
 import "@/components/arc/tokens.css";
-import { ModelKeysPanel } from "@/views/ModelKeysPanel";
+import { PeoplePanel } from "@/shell/PeoplePanel";
 import { BoxWatchPanel } from "@/views/BoxWatchPanel";
 import { ImprovePanel } from "@/views/ImprovePanel";
 import { ADVANCED_TABS, EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
 import { Count, Dot, PhasePill, Tag } from "@/parts";
 import {
   createManagementEval,
+  listAuthUsers,
+  resolveManagementTicket,
+  type AuthUserRecord,
   createSignalRule,
   createTeamAgent,
   getManagementEconomics,
@@ -102,11 +105,11 @@ import { cn } from "@/lib/utils";
 
 type TicketColumn = { id: string; name: string };
 const TICKET_COLUMNS: TicketColumn[] = [
-  { id: "open", name: "Open" },
-  { id: "triaging", name: "Triaging" },
-  { id: "in_progress", name: "In Progress" },
-  { id: "verifying", name: "Verifying" },
-  { id: "resolved", name: "Resolved" },
+  { id: "open", name: "New" },
+  { id: "triaging", name: "Looking into it" },
+  { id: "in_progress", name: "Being fixed" },
+  { id: "verifying", name: "Checking the fix" },
+  { id: "resolved", name: "Solved" },
 ];
 
 const WORKER_MODELS = ["default", "claude-sonnet-4-5", "gpt-5.2", "gemini-3-flash"];
@@ -142,6 +145,9 @@ function mapTicketColumn(status: unknown): string {
   if (s === "triaging" || s === "investigating") return "triaging";
   return "open";
 }
+
+const ticketWhen = (t: SupportTicket) =>
+  t.created_ms ? new Date(t.created_ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
 
 export function ManageApp({
   section = "command",
@@ -211,6 +217,11 @@ export function ManageApp({
   const [viewKind, setViewKind] = useState<"kanban" | "table">("kanban");
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [people, setPeople] = useState<AuthUserRecord[]>([]);
+  const [solveNote, setSolveNote] = useState("");
+  useEffect(() => {
+    if (section === "command") void listAuthUsers().then((r) => r.ok && setPeople(r.data.users.filter((u) => !u.disabled)));
+  }, [section]);
   const [remoteCommand, setRemoteCommand] = useState("");
   const [remoteOutput, setRemoteOutput] = useState("");
   const [remoteImage, setRemoteImage] = useState<string | null>(null);
@@ -296,9 +307,15 @@ export function ManageApp({
   }, []);
 
   useEffect(() => {
-    void onLoad();
     void loadGrowth();
-  }, [onLoad, loadGrowth]);
+  }, [loadGrowth]);
+
+  // New help requests and joins arrive from other people's desks: refresh on every page change and every 30s.
+  useEffect(() => {
+    void onLoad();
+    const t = window.setInterval(() => void onLoad(), 30_000);
+    return () => window.clearInterval(t);
+  }, [onLoad, section]);
 
   const onlineNodes = useMemo(
     () => nodes.filter((n) => n.status === "online" || n.remote_active),
@@ -417,7 +434,7 @@ export function ManageApp({
           value={delegateObjective}
           onChange={(e) => setDelegateObjective(e.target.value)}
           aria-label="Delegation objective"
-          placeholder="Describe the objective for your agent team to execute across systems…"
+          placeholder="What should your agents do? For example, chase every invoice over 30 days late"
           className={cn("min-w-0", compact ? "sm:col-span-4" : "sm:col-span-2")}
         />
         <select
@@ -450,13 +467,13 @@ export function ManageApp({
         <Input
           value={delegateTitle}
           onChange={(e) => setDelegateTitle(e.target.value)}
-          aria-label="Swarm title"
+          aria-label="Run title"
           placeholder="Optional run title (auto-summarized if blank)"
           className={cn("min-w-0 flex-1 sm:max-w-sm", compact && "hidden")}
         />
         <Button type="submit" size="sm" loading={delegating} disabled={!delegateObjective.trim()}>
           <Play className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-          Launch Agent Swarm
+          Ask the team
         </Button>
       </div>
     </form>
@@ -505,29 +522,26 @@ export function ManageApp({
         <div className="flex min-w-0 flex-col gap-6">
           <section aria-label="This week" className="arc-scope grid min-w-0 gap-3 sm:grid-cols-2">
             <MetricCard label="Jobs finished" value={finishedTasks.length} context="By your agents" />
-            <MetricCard label="People connected" value={onlineNodes.length} context={`of ${nodes.length} computers`} />
+            <MetricCard label="People" value={people.length} context={`${people.filter((u) => u.last_login_ms).length} signed in so far`} />
           </section>
 
           <section aria-label="People" className="flex min-w-0 flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-medium text-ink-2">People</h2>
-              <Button variant="ghost" size="sm" onClick={() => onSelectSection?.("fleet")}>See everyone</Button>
+              <Button variant="ghost" size="sm" onClick={() => onSelectSection?.("people")}>See everyone</Button>
             </div>
-            {nodes.length === 0 ? (
-              <Illo name="team">People show up as they join</Illo>
+            {people.length <= 1 ? (
+              <Illo name="team">Add your team under People</Illo>
             ) : (
-              nodes.slice(0, 4).map((n) => {
-                const online = n.status === "online" || n.remote_active;
-                return (
-                  <div key={n.node_id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-hairline bg-surface p-4">
-                    <span className="min-w-0 truncate text-ui font-medium text-ink">{n.owner_name || n.node_id}</span>
-                    <span className="flex shrink-0 items-center gap-1.5 text-sm text-ink-2">
-                      <Dot className={online ? "bg-dot-green" : "bg-dot-amber"} />
-                      {online ? "Online" : "Offline"}
-                    </span>
-                  </div>
-                );
-              })
+              people.slice(0, 5).map((u) => (
+                <div key={u.id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-hairline bg-surface p-4">
+                  <span className="min-w-0 truncate text-ui font-medium text-ink">{u.display_name}</span>
+                  <span className="flex shrink-0 items-center gap-1.5 text-sm text-ink-2">
+                    <Dot className={u.last_login_ms ? "bg-dot-green" : "bg-dot-amber"} />
+                    {u.last_login_ms ? "Signed in" : "Not signed in yet"}
+                  </span>
+                </div>
+              ))
             )}
           </section>
         </div>
@@ -744,7 +758,7 @@ export function ManageApp({
       <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-ui font-medium text-ink">Ticket triage queue</h2>
+            <h2 className="text-ui font-medium text-ink">Help requests</h2>
             <Count n={filteredTickets.length} />
           </div>
 
@@ -766,7 +780,7 @@ export function ManageApp({
                     onClick={() => setFilerFilter(f)}
                     className="border-0 bg-transparent hover:bg-transparent"
                   >
-                    {f === "all" ? "All" : f === "employee" ? "Employee" : "Agent-filed"}
+                    {f === "all" ? "All" : f === "employee" ? "From people" : "Filed by agents"}
                   </Button>
                 ))}
               </AnimatedBackground>
@@ -814,8 +828,8 @@ export function ManageApp({
                             onClick={() => selectTicket(t)}
                           >
                             <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                              <span className="truncate font-mono text-xs text-ink-2">{t.id}</span>
-                              <Tag k="ops">{t.severity || "normal"}</Tag>
+                              <span className="min-w-0 truncate text-xs text-ink-2">{ticketWhen(t)}</span>
+                              {t.severity && t.severity !== "normal" && <Tag k="ops">{t.severity}</Tag>}
                             </div>
                             <span className="w-full break-words text-sm font-medium text-ink [overflow-wrap:anywhere]">
                               {item.name}
@@ -842,7 +856,7 @@ export function ManageApp({
             <Table>
               <TableHeader className="sticky top-0 z-10 bg-surface">
                 <TableRow>
-                  <TableHead className="text-xs text-ink-2">ID</TableHead>
+                  <TableHead className="text-xs text-ink-2">When</TableHead>
                   <TableHead className="text-xs text-ink-2">Summary</TableHead>
                   <TableHead className="text-xs text-ink-2">Person</TableHead>
                   <TableHead className="text-xs text-ink-2">Status</TableHead>
@@ -851,7 +865,7 @@ export function ManageApp({
               <TableBody>
                 {filteredTickets.map((t) => (
                   <TableRow key={t.id}>
-                    <TableCell className="font-mono text-xs text-ink-2">{t.id}</TableCell>
+                    <TableCell className="text-xs text-ink-2">{ticketWhen(t)}</TableCell>
                     <TableCell>
                       <Button
                         variant="link"
@@ -885,18 +899,14 @@ export function ManageApp({
             <h2 className="break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">
               {selectedTicket
                 ? scrubUserText(selectedTicket.title || selectedTicket.summary || selectedTicket.id)
-                : "Select a ticket above"}
+                : "Pick a request above"}
             </h2>
           </div>
 
-          {selectedTicket && (
-            <Button
-              variant="default"
-              size="sm"
-              onClick={() => void onDelegateTicket(selectedTicket.id)}
-            >
+          {selectedTicket && selectedTicket.status !== "resolved" && (
+            <Button variant="outline" size="sm" onClick={() => void onDelegateTicket(selectedTicket.id)}>
               <Play className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-              Delegate to Ticket Solver
+              Let an agent try to fix it
             </Button>
           )}
         </div>
@@ -909,11 +919,39 @@ export function ManageApp({
               )}
             </p>
 
+            {selectedTicket.status === "resolved" ? (
+              <p className="rounded-md bg-board px-3 py-2 text-sm text-ink-2">
+                Solved{selectedTicket.resolution_note || selectedTicket.resolution ? `: ${selectedTicket.resolution_note || selectedTicket.resolution}` : "."}
+              </p>
+            ) : (
+              <form
+                className="flex flex-wrap items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void resolveManagementTicket(selectedTicket.id, solveNote.trim() || undefined).then((r) => {
+                    if (!r.ok) return void toast.error(r.error || "Could not mark it solved.");
+                    setSolveNote("");
+                    toast.success(`Marked solved. ${selectedTicket.person_name?.split(" ")[0] || "They"} will see it in Need help.`);
+                    void onLoad();
+                  });
+                }}
+              >
+                <Input
+                  value={solveNote}
+                  onChange={(e) => setSolveNote(e.target.value)}
+                  placeholder="Note for them (optional), e.g. Reset your Outlook password, it works now"
+                  aria-label="Note for the person who asked"
+                  className="min-w-0 flex-1"
+                />
+                <Button type="submit" size="sm">Mark solved</Button>
+              </form>
+            )}
+
             {solverSwarm && (
               <div className="flex min-w-0 flex-col gap-2 border-t border-hairline pt-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 truncate text-xs font-medium text-ink-2">
-                    Solver swarm ({solverSwarm.swarm.id})
+                    Agent working on it
                   </span>
                   <PhasePill phase={solverSwarm.swarm.status} tone="info" />
                 </div>
@@ -942,24 +980,24 @@ export function ManageApp({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            <h2 className="text-ui font-medium text-ink">Enrolled employee workstations</h2>
+            <h2 className="text-ui font-medium text-ink">Computers</h2>
             <Count n={nodes.length} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <EnrollEmployeeSheet
               hubFingerprint={managementSecurity?.hub_fingerprint}
-              triggerLabel="Add employee workstation"
+              triggerLabel="Add a computer"
               triggerVariant="default"
             />
             <Button variant="outline" size="xs" onClick={() => void onLoad()}>
-              Refresh fleet
+              Refresh
             </Button>
           </div>
         </div>
 
         {nodes.length === 0 ? (
           <p className="rounded-md bg-board px-3 py-4 text-xs text-ink-2">
-            No remote employee nodes paired yet. Use &ldquo;Add employee workstation&rdquo; to mint a pinned installer.
+            No computers connected yet. Ergon works in the browser on any computer or phone. Use &ldquo;Add a computer&rdquo; only when IT needs to reach an employee&rsquo;s PC to fix it.
           </p>
         ) : (
           <div className="flex flex-wrap gap-2">
@@ -2508,7 +2546,7 @@ export function ManageApp({
         {section === "growth" && renderGrowthPulse()}
         {section === "readiness" && renderReadinessEvals()}
         {section === "desk" && <DeskView isAdmin />}
-        {section === "keys" && <ModelKeysPanel />}
+        {section === "people" && <PeoplePanel />}
         {section === "governance" && renderGovernance()}
       </div>
     </section>

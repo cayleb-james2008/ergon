@@ -74,7 +74,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
   const routed = mail.filter((m) => m.action === "routed").length;
   const auto = est?.config?.default_mode === "auto";
 
-  if (loaded && people.length === 0) return <Illo name="team">No office desk set up yet.</Illo>;
+  if (loaded && people.length === 0) return <Illo name="team">Nothing here yet. Company mail is routed to its owner once people are set up under People and Outlook is connected in Settings.</Illo>;
 
   return (
     <section aria-label="Office desk" className="arc-scope flex min-w-0 flex-col gap-4" data-testid="desk-view">

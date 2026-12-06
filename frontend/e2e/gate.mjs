@@ -184,8 +184,8 @@ await reset();
       return { pass, detail: thread.replace(/\s+/g, " ").slice(0, 160) };
     });
 
-    await step("the finished reply offers Share with team, Run on a schedule, and Publish as interactive page", async () => {
-      const names = ["Share with team", "Run on a schedule", "Publish as interactive page"];
+    await step("the finished reply offers Share with team, Run on a schedule, and Share as a page", async () => {
+      const names = ["Share with team", "Run on a schedule", "Share as a page"];
       const counts = [];
       for (const n of names) counts.push(await p.getByRole("button", { name: n, exact: true }).count());
       return { pass: counts.every((c) => c >= 1), detail: JSON.stringify(counts) };
@@ -369,7 +369,7 @@ await reset();
       await p.waitForSelector("#help-summary", { timeout: 8000 });
       await p.locator("#help-summary").fill("VPN drops when opening the finance drive");
       await p.getByRole("button", { name: "Send request" }).click();
-      await p.getByText("Support ticket filed. IT can inspect it from Management.").first().waitFor({ state: "visible", timeout: 8000 });
+      await p.getByText("Sent to your administrator. You can follow it under Need help.").first().waitFor({ state: "visible", timeout: 8000 });
       await p.keyboard.press("Escape");
       await p.waitForTimeout(400);
       return { pass: true };
@@ -468,20 +468,25 @@ await startManager();
       return { pass: heads.includes("All company & hub swarms"), detail: heads.join("|") };
     });
 
-    await step("IT Triage renders the ticket queue", async () => {
+    await step("Help requests renders the request board", async () => {
       await p.locator('nav[aria-label="Management operations"] button').filter({ hasText: "Help requests" }).first().click();
       await p.waitForTimeout(900);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       const tableView = await p.getByRole("button", { name: "Table view" }).count();
-      return { pass: heads.includes("Ticket triage queue") && tableView >= 1, detail: `tableView=${tableView}` };
+      return { pass: heads.includes("Help requests") && tableView >= 1, detail: `tableView=${tableView}` };
     });
 
-    await step("Fleet & Nodes renders the workstation roster and enrollment", async () => {
+    await step("People offers setting people up, and Advanced → Computers keeps enrollment", async () => {
       await p.getByRole("button", { name: "People", exact: true }).first().click();
-      await p.waitForTimeout(900);
+      await p.getByTestId("people-panel").waitFor({ timeout: 8000 });
+      // This fixture runs without sign-in accounts, so the list is empty; the set-up form is what must be there.
+      const form = await p.locator("#people-lines").count();
+      await p.getByRole("button", { name: "Advanced", exact: true }).first().click();
+      await p.getByRole("button", { name: "Computers", exact: true }).first().click();
+      await p.waitForTimeout(600);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
-      const add = await p.getByRole("button", { name: /Add employee workstation/ }).count();
-      return { pass: heads.includes("Enrolled employee workstations") && add >= 1, detail: `add=${add}` };
+      const add = await p.getByRole("button", { name: /Add a computer/ }).count();
+      return { pass: form === 1 && heads.includes("Computers") && add >= 1, detail: `form=${form} add=${add}` };
     });
 
     await step("Advanced: Growth loops renders pulse, priorities, experiment loops, economics, triggers, and team assistants", async () => {
