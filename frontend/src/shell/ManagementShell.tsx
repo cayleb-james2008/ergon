@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   KeyRound,
   Lock,
+  Mail,
   Menu,
   MessageSquare,
   PanelLeftClose,
@@ -47,6 +48,7 @@ export type ManagementSection =
   | "fleet"
   | "growth"
   | "readiness"
+  | "desk"
   | "keys"
   | "governance";
 
@@ -91,6 +93,12 @@ const NAV_ITEMS: Array<{
     label: "Readiness & Evals",
     desc: "6-dimension maturity scorecard, champions & blind model benchmarks",
     Icon: Gauge,
+  },
+  {
+    id: "desk",
+    label: "Office desk",
+    desc: "Company mail routing and customer estimates",
+    Icon: Mail,
   },
   {
     id: "keys",

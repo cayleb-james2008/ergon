@@ -10,6 +10,9 @@ itself from the newest release (see README, "Versions and updates").
 - Sending mail is now off unless the server is started with `ERGON_MAIL_SEND=on`. While it is off, Gmail, Outlook, SMTP and calendar invitations send nothing, even after approval, and new Microsoft sign-ins do not ask for permission to send.
 - A mail send always waits for approval, even when you asked for it in your own words.
 
+### Added
+- The office desk is back: customer change emails get a priced reply held for the estimator's approval, the signed-off contract amendment, and company mail routed to whoever owns it with per-person visibility and an admin audit. Sending replies automatically is off by default and only an admin can switch it on.
+
 ## 0.51.1 - 2026-12-05
 
 ### Security

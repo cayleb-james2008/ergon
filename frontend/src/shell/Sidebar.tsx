@@ -5,6 +5,7 @@ import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ErgonLogo } from "@/shell/ErgonLogo";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
+import { DeskSheet } from "@/shell/DeskSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
 import { Dot } from "@/parts";
@@ -231,6 +232,7 @@ function SidebarInner({
       {/* Bottom footer: Need Help + Settings */}
       <div className="shrink-0 border-t border-hairline p-2">
         <div className="flex flex-col gap-1">
+          <DeskSheet collapsed={collapsed} isAdmin={auth?.user?.role === "admin"} />
           <HelpSheet
             tickets={tickets}
             onSubmitTicket={onSubmitTicket}
