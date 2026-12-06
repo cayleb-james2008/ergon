@@ -1089,7 +1089,34 @@ pub(super) fn try_route_system(
                 ),
             )
         }
+        ("GET", "/api/connections") => respond_json(
+            stream,
+            200,
+            &crate::connections::connections_json(
+                &root_cfg.data_dir,
+                &runtime.cfg.data_dir,
+                &req_origin,
+                admin_local_or_auth(state, req, principal, auth_enforced),
+            ),
+        ),
+        ("PUT" | "POST", "/api/connections/access") => {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required to change connections"));
+            }
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            match crate::connections::set_access(
+                &root_cfg.data_dir,
+                parsed["id"].as_str().unwrap_or(""),
+                parsed["access"].as_str().unwrap_or(""),
+            ) {
+                Ok(()) => respond_json(stream, 200, &json!({"ok": true})),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
         ("PUT" | "POST", "/api/plugins/oauth/apps") => {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required to register the company's sign-in app"));
+            }
             let parsed: Value = match serde_json::from_slice(&req.body) {
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
@@ -1258,7 +1285,27 @@ pub(super) fn try_route_system(
                 &crate::plugin_registry::registry_status_json(&root_cfg.data_dir),
             )
         }
+        ("GET", "/api/plugins/registry/updates") => {
+            respond_json(stream, 200, &crate::plugin_registry::pending_updates_json(&root_cfg.data_dir))
+        }
+        ("POST", "/api/plugins/registry/updates/approve" | "/api/plugins/registry/updates/rollback") => {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required to change the app catalog"));
+            }
+            let res = if req.path.ends_with("/approve") {
+                crate::plugin_registry::approve_pending_updates(&root_cfg.data_dir)
+            } else {
+                crate::plugin_registry::roll_back_updates(&root_cfg.data_dir).map(|()| json!({"rolled_back": true}))
+            };
+            match res {
+                Ok(v) => respond_json(stream, 200, &v),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
         ("PUT" | "POST", "/api/plugins/registry/config") => {
+            if !admin_local_or_auth(state, req, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required to change where catalog updates come from"));
+            }
             let parsed: Value = match serde_json::from_slice(&req.body) {
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),

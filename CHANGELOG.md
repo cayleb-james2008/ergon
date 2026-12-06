@@ -15,6 +15,14 @@ itself from the newest release (see README, "Versions and updates").
 ### Added
 - The office desk is back: customer change emails get a priced reply held for the estimator's approval, the signed-off contract amendment, and company mail routed to whoever owns it with per-person visibility and an admin audit. Sending replies automatically is off by default and only an admin can switch it on.
 
+### Added
+- **Connections** and **Library** pages in the management app. Connections shows the baseline apps (Microsoft 365, Teams, Google Workspace, Slack, QuickBooks Online, email, web hook), each marked Built or Not yet proven, with a one-time company setup, sign-in, and a read-only or read-and-write choice. Read-only is enforced when an action runs and narrows the permissions asked for at Microsoft and Google sign-in.
+- Office baseline in the shared library: an invoice follow-up skill, six helpers (inbox, replies, estimates, scheduling, collections, meeting briefs) and seven one-tap tasks. Existing installs get them too. The Library marks each item Baseline, Improved or Learned.
+
+### Security
+- App catalog updates fetched from a feed now wait for an administrator to approve them, can be undone, and are refused if they would let an app write without asking or move its sign-in. Before, they applied silently.
+- Only an administrator can register the company's Microsoft or Google sign-in app, or change where catalog updates come from.
+
 ## 0.51.1 - 2026-12-05
 
 ### Security

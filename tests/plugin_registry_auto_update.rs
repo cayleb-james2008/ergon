@@ -280,6 +280,14 @@ fn plugin_registry_sync_search_install_and_air_gapped_enforcement() {
         assert_eq!(mode, 0o600, "cache file must be 0600");
     }
 
+    // The fetched curated app is only staged: nothing changes until an administrator approves it.
+    let (_, before, _) = http_req(server_addr, "GET", "/api/plugins", "");
+    assert!(!before["plugins"].as_array().unwrap().iter().any(|p| p["id"] == "acme-erp"), "unapproved feed app went live");
+    let (_, waiting, _) = http_req(server_addr, "GET", "/api/plugins/registry/updates", "");
+    assert!(waiting["updates"].as_array().unwrap().iter().any(|u| u["id"] == "acme-erp" && u["kind"] == "new"), "{waiting}");
+    let (st_ok, _, raw_ok) = http_req(server_addr, "POST", "/api/plugins/registry/updates/approve", "{}");
+    assert_eq!(st_ok, 200, "{raw_ok}");
+
     let (st_list, list_val, raw_list) = http_req(server_addr, "GET", "/api/plugins", "");
     assert_eq!(st_list, 200, "{raw_list}");
     let listed = list_val["plugins"].as_array().unwrap();

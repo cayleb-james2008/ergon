@@ -9,12 +9,14 @@ import {
   Laptop,
   LayoutDashboard,
   KeyRound,
+  Library,
   Lock,
   Mail,
   Menu,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   Plus,
   Search,
   ShieldCheck,
@@ -50,6 +52,8 @@ export type ManagementSection =
   | "readiness"
   | "desk"
   | "keys"
+  | "connections"
+  | "library"
   | "governance";
 
 const NAV_ITEMS: Array<{
@@ -105,6 +109,18 @@ const NAV_ITEMS: Array<{
     label: "AI Keys",
     desc: "Assign, test and replace each employee's model key",
     Icon: KeyRound,
+  },
+  {
+    id: "connections",
+    label: "Connections",
+    desc: "Connect Microsoft 365, Google and other apps, and choose read-only or read and write",
+    Icon: Plug,
+  },
+  {
+    id: "library",
+    label: "Library",
+    desc: "Skills, helpers and tasks every agent shares: baseline, improved and learned",
+    Icon: Library,
   },
   {
     id: "governance",

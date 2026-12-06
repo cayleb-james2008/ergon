@@ -53,6 +53,8 @@ import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { DeskView } from "@/views/DeskView";
 import { ModelKeysPanel } from "@/views/ModelKeysPanel";
+import { ConnectionsPanel } from "@/views/ConnectionsPanel";
+import { LibraryPanel } from "@/views/LibraryPanel";
 import { EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
 import { Count, PhasePill, Tag } from "@/parts";
 import {
@@ -2603,6 +2605,8 @@ export function ManageApp({
         {section === "readiness" && renderReadinessEvals()}
         {section === "desk" && <DeskView isAdmin />}
         {section === "keys" && <ModelKeysPanel />}
+        {section === "connections" && <ConnectionsPanel />}
+        {section === "library" && <LibraryPanel />}
         {section === "governance" && renderGovernance()}
       </div>
     </section>
