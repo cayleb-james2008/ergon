@@ -55,3 +55,17 @@ Not covered: installed software and patch levels on PCs, the operating system un
 `import_records` (agent tool, admin/pm/ae/office) puts a company's earlier data into the shared company database: a workspace file (`.csv`, `.tsv`, `.jsonl`, `.xlsx`, `.json`, `.mbox`, `.eml`, `.vcf`) or rows an agent read from anything else (another app, a database through an MCP server, a page, a video via `learn_task`). One dataset per source, stored a line per row and read a line at a time, so a source can hold up to 1,000,000 rows (2 GB); CSV and JSON-lines files stream, Excel and JSON files load whole (25 MB). Importing again replaces the source, and a failed import keeps the old copy. Agents find it with `query_company_db` tables `imports` (what is there) and `imported` (search the rows), and a line in shared company memory tells every agent it exists.
 
 Administrators can save a source and have Ergon refresh it every N hours (`/api/import/sources`, or `every_hours` on a file import); a failed refresh keeps the old data and puts a note on the administrator's Today list. **Built**, proven over the real server and tools by `tests/import_records.rs`.
+
+### Databases (administrator, `/api/import/sources`)
+
+An administrator can connect a database the company used before. The connection text goes into the encrypted vault and is never shown again; the connection is tried before anything is saved. Without a query, every table comes in as its own dataset (`<source>-<table>`); with a query, only that one SELECT (anything else is refused). Ergon only reads: Postgres and MySQL sessions are set read-only, SQLite opens read-only. Use a read-only account on the old server anyway.
+
+| Source | Status |
+|---|---|
+| SQLite file | **Built**, proven (`tests/import_databases.rs`) |
+| PostgreSQL | **Built**, proven against a real PostgreSQL 16 (TLS checked against public roots; `sslmode=disable` for plain on-site servers) |
+| MySQL / MariaDB | **Built**, proven against a real MariaDB 10.11 |
+| SQL Server | Built, **not yet proven** against a real server. No encryption: works with servers that allow unencrypted connections (typical for older on-site ones). Dates in a custom query should be cast to text |
+| Access (.mdb/.accdb) | Built, **not yet proven**. Needs `mdbtools` on the Ergon box; on a Windows PC export the tables to CSV |
+
+`scripts/test-import-databases.sh` starts a throwaway PostgreSQL and MariaDB and runs the proofs.
