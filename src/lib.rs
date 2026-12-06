@@ -2201,8 +2201,16 @@ fn system_prompt_for_session(
         )
     };
     let today = records::date_string_local(records::now_millis());
-    let learn_first = if task.is_some_and(is_new_recurring_work) {
-        " This is new recurring work for this person: call learn_task first and follow what it says; do not do the work or send anything before that."
+    // The person's answers to the learning questions come in a later turn, and only chat text carries over.
+    let asked_in_thread = || {
+        let tid = thread_id.map(str::trim).filter(|s| !s.is_empty())?;
+        let history = Store::load(&cfg.data_dir.join("threads.json")).history_json(tid);
+        Some(history.iter().rev().take(6).any(|m| {
+            m["role"] == "user" && m["content"].as_str().is_some_and(is_new_recurring_work)
+        }))
+    };
+    let learn_first = if task.is_some_and(is_new_recurring_work) || asked_in_thread() == Some(true) {
+        " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that."
     } else {
         ""
     };
