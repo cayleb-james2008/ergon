@@ -52,7 +52,7 @@ fn read_only(q: &str) -> Result<String, String> {
     Ok(q.to_string())
 }
 
-fn secret(root: &Path, def: &Value) -> Result<String, String> {
+pub(crate) fn secret(root: &Path, def: &Value) -> Result<String, String> {
     let key = def["secret"].as_str().ok_or("this source has no saved connection")?;
     get_secret(root, key)?.ok_or_else(|| "the saved connection is missing; enter it again".to_string())
 }

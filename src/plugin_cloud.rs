@@ -1535,3 +1535,23 @@ pub fn graph_get(cfg: &Config, path: &str) -> Result<Option<(Value, String)>, St
     let v = graph_read(&cfg.data_dir, &url, &token, None, "Microsoft 365")?;
     Ok(Some((v, rec.account_email.unwrap_or_default())))
 }
+
+/// GET any JSON web address with a bearer token, through the same egress guard as every connector.
+pub fn rest_get(data_dir: &Path, url: &str, bearer: &str) -> Result<Value, String> {
+    http_get_json(data_dir, url, bearer, "web API")
+}
+
+/// One Google REST read for this person's connected Google account (GET only). `None` when not connected.
+pub fn google_get(cfg: &Config, origin: &str, path: &str) -> Result<Option<Value>, String> {
+    let root = records::infer_root_data_dir(&cfg.data_dir);
+    if !with_cloud_lock(|| load_connections_unlocked(&cfg.data_dir)).contains_key("google") {
+        return Ok(None);
+    }
+    let policy = crate::load_workspace_policy(&cfg.data_dir);
+    if policy.block_outbound_fetch || policy.profile == "air_gapped" {
+        return Err("blocked by Air-Gapped workspace policy: cloud suite REST access is disabled".to_string());
+    }
+    let Some(token) = ensure_valid_access_token(&root, &cfg.data_dir, "google")? else { return Ok(None) };
+    let url = google_endpoint(&resolve_app_config(&root, "google"), origin, path);
+    http_get_json(&cfg.data_dir, &url, &token, "Google").map(Some)
+}

@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::VecDeque;
 use std::path::Path;
 
-fn person_config(root: &Path, person: &str) -> Config {
+pub(crate) fn person_config(root: &Path, person: &str) -> Config {
     let root_cfg = Config { data_dir: root.to_path_buf(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"),
         model_base_url: String::new(), model_id: String::new(), api_key: None };
     if person == "default" { return root_cfg; }

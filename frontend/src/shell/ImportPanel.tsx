@@ -8,9 +8,13 @@ import { call } from "@/lib/api";
 type Saved = { kind: string; every_hours?: number; last_ok_ms?: number; last_error?: string };
 type Dataset = { source: string; rows: number; imported_ms?: number; saved?: Saved | null };
 
-const KINDS: { id: string; label: string; hint: string; needs: "file" | "connection" | "none" }[] = [
+const KINDS: { id: string; kind?: string; app?: string; label: string; hint: string; needs: "file" | "connection" | "sheet" | "none" }[] = [
   { id: "file", label: "A spreadsheet or export in Ergon's files", hint: "File name, for example old-invoices.csv", needs: "file" },
   { id: "outlook", label: "Your Outlook mail (Microsoft 365)", hint: "", needs: "none" },
+  { id: "googlesheet", label: "A Google Sheet (your own Google account)", hint: "Link to the sheet", needs: "sheet" },
+  { id: "hubspot-contacts", kind: "rest", app: "hubspot-contacts", label: "HubSpot contacts", hint: "HubSpot private app access token", needs: "connection" },
+  { id: "hubspot-companies", kind: "rest", app: "hubspot-companies", label: "HubSpot companies", hint: "HubSpot private app access token", needs: "connection" },
+  { id: "hubspot-deals", kind: "rest", app: "hubspot-deals", label: "HubSpot deals", hint: "HubSpot private app access token", needs: "connection" },
   { id: "postgres", label: "PostgreSQL database", hint: "postgres://user:password@host:5432/database", needs: "connection" },
   { id: "mysql", label: "MySQL or MariaDB database", hint: "mysql://user:password@host:3306/database", needs: "connection" },
   { id: "sqlserver", label: "SQL Server database", hint: "server=tcp:host,1433;user=name;password=...;database=name", needs: "connection" },
@@ -50,7 +54,7 @@ export function ImportPanel() {
     setBusy("add");
     const res = await call<{ rows: number }>("/api/import/sources", {
       method: "POST",
-      body: { name: name.trim(), kind, every_hours: hours, ...(k.needs === "none" ? {} : { [k.needs]: where.trim() }), ...(query.trim() ? { query: query.trim() } : {}) },
+      body: { name: name.trim(), kind: k.kind ?? kind, ...(k.app ? { app: k.app } : {}), every_hours: hours, ...(k.needs === "none" ? {} : { [k.needs]: where.trim() }), ...(query.trim() ? { query: query.trim() } : {}) },
     });
     setBusy(null);
     if (!res.ok) return toast.error(res.error || "Could not bring that in.");
@@ -136,7 +140,7 @@ export function ImportPanel() {
         {k.needs === "none" ? (
           <p className="text-sm text-ink-2">Brings in your own inbox, read only. Sign in to Microsoft 365 under Connections first. Other people's mail is never pulled in this way.</p>
         ) : (
-        <Input type={k.needs === "connection" ? "password" : "text"} value={where} onChange={(e) => setWhere(e.target.value)} placeholder={k.hint} aria-label={k.needs === "connection" ? "Connection" : "File name"} autoComplete="off" spellCheck={false} />
+        <Input type={k.needs === "connection" ? "password" : "text"} value={where} onChange={(e) => setWhere(e.target.value)} placeholder={k.hint} aria-label={k.needs === "connection" ? "Connection" : k.needs === "sheet" ? "Sheet link" : "File name"} autoComplete="off" spellCheck={false} />
         )}
         {k.needs === "connection" && (
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Only part of it? One SELECT here. Empty brings in everything" aria-label="Only this part" autoComplete="off" spellCheck={false} />
@@ -153,6 +157,7 @@ export function ImportPanel() {
           </Button>
         </div>
         {k.needs === "connection" && <p className="text-sm text-ink-2">The connection is stored encrypted and never shown again.</p>}
+        {k.needs === "sheet" && <p className="text-sm text-ink-2">Sign in to Google under Connections first. The first row is read as the column names.</p>}
       </form>
     </section>
   );
