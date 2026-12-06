@@ -88,6 +88,8 @@ struct Desk {
 
 impl Desk {
     fn new(name: &str) -> Desk {
+        // Sending is off by default on every server; these tests only ever reach the loopback mailbox below.
+        std::env::set_var("ERGON_MAIL_SEND", "on");
         let root = std::env::temp_dir().join(format!("ergon-desk-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let cfg = Config {

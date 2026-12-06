@@ -31,7 +31,7 @@ const smtp = net.createServer((s) => {
 });
 await new Promise((r) => smtp.listen(0, '127.0.0.1', r));
 const port = 18900 + Math.floor(Math.random() * 500);
-const server = spawn(bin, ['--no-open', '--port', String(port), '--data', mkdtempSync(join(tmpdir(), 'desk-'))], { env: { ...process.env, ERGON_ALLOW_LOCAL_CONNECTORS: '1', ERGON_DISABLE_SCHEDULER: '1' }, stdio: 'ignore' });
+const server = spawn(bin, ['--no-open', '--port', String(port), '--data', mkdtempSync(join(tmpdir(), 'desk-'))], { env: { ...process.env, ERGON_ALLOW_LOCAL_CONNECTORS: '1', ERGON_MAIL_SEND: 'on', ERGON_DISABLE_SCHEDULER: '1' }, stdio: 'ignore' });
 const base = `http://127.0.0.1:${port}`;
 const api = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { 'content-type': 'application/json' }, body: b && JSON.stringify(b) }); return [r.status, await r.json().catch(() => ({}))]; };
 for (let i = 0; i < 100; i++) { try { await fetch(base + '/api/health'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
