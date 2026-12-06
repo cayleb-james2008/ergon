@@ -205,7 +205,7 @@ try {
     const key = await ep.getByTestId("model-key-panel").count();
     await ep.screenshot({ path: `${SHOTS}/employee-settings.png` });
     return {
-      pass: /^Good (morning|afternoon|evening), Janis Stewart/.test(h1) && people === 0 && backups === 0 && key === 1,
+      pass: /^Good (morning|afternoon|evening), Janis$/.test(h1) && people === 0 && backups === 0 && key === 1,
       detail: `h1="${h1}" people=${people} backups=${backups} key=${key}`,
     };
   });

@@ -136,7 +136,7 @@ await reset();
       const r = await p.evaluate(() => ({
         h1: (document.querySelector("#chat-spine-view h1") || {}).innerText || "",
         groups: [...document.querySelectorAll("#chat-spine-view h3")].map((e) => e.innerText.trim()),
-        starters: [...document.querySelectorAll("#chat-spine-view button")].filter((e) => /Turns workspace notes|Audits line-item|Flags risks/.test(e.innerText)).length,
+        starters: [...document.querySelectorAll("#chat-spine-view button")].filter((e) => /Goes through your mail|Who it is with|Turns the newest notes/.test(e.innerText)).length,
         draft: document.querySelector("#composer-input").value,
         sendDisabled: [...document.querySelectorAll("#chat-spine-view button")].some((e) => /Send task/.test(e.innerText) && e.disabled),
       }));
