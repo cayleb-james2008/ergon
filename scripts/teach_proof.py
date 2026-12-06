@@ -128,7 +128,7 @@ class Llm:
 
     def say(self, system, user):
         body = json.dumps({"model": MODEL, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], "temperature": 0.3}).encode()
-        req = urllib.request.Request(BASE + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": "Bearer " + self.key})
+        req = urllib.request.Request(BASE + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": "Bearer " + self.key, "User-Agent": "ergon-teach-proof/1"})
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(req, timeout=120) as r:
@@ -231,18 +231,21 @@ def run_task(binary, key, llm, task, out):
             body["attachments"] = task["attach"]
         asked_before_building = None
         for turn in range(7):
-            body.update({"message": message, **({"thread_id": tid} if tid else {})})
+            body.update({"message": message, "thread_id": "main"})
             log.append({"who": "employee", "text": message})
             t0 = time.time()
             status, reply = e.call("POST", "/api/chat", body)
             body = {}
             if status != 200:
-                log.append({"who": "ergon", "error": reply})
+                _, t = e.call("GET", "/api/threads/main")
+                msgs = t.get("messages", []) if isinstance(t, dict) else []
+                last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=0)
+                log.append({"who": "ergon", "error": reply, "tools": [m["content"][:400] for m in msgs[last_user + 1:] if m.get("role") in ("step", "error")]})
                 break
-            tid = reply.get("id") or tid
+            tid = "main"
             msgs = reply.get("messages", [])
             last_user = max(i for i, m in enumerate(msgs) if m.get("role") == "user")
-            steps = [m["content"].split("\n")[0] for m in msgs[last_user + 1:] if m.get("role") == "step"]
+            steps = [m["content"][:400] for m in msgs[last_user + 1:] if m.get("role") == "step"]
             said = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")
             log.append({"who": "ergon", "seconds": round(time.time() - t0, 1), "tools": steps, "text": said})
             built = any("build_tool" in s for s in steps)
@@ -308,7 +311,14 @@ def main():
     key = open(a.key_file).read().strip()
     os.makedirs(a.out, exist_ok=True)
     llm = Llm(key)
-    results = [run_task(a.binary, key, llm, t, a.out) for t in TASKS if not a.only or t["name"] == a.only]
+    results = []
+    for t in TASKS:
+        if a.only and t["name"] != a.only:
+            continue
+        try:
+            results.append(run_task(a.binary, key, llm, t, a.out))
+        except Exception as ex:  # noqa: BLE001 - one task's crash must not hide the others' results
+            results.append({"task": t["name"], "role": t["role"], "passed": False, "checks": {"ran to the end": False}, "error": repr(ex)[:500]})
     lines = ["# Teach Ergon a task: real-model run", "", f"Model {MODEL}. {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Employee stand-in calls: {llm.calls}.", ""]
     for r in results:
         lines.append(f"## {r['task']} ({r['role']}): {'PASS' if r['passed'] else 'FAIL'}")

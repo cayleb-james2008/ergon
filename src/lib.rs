@@ -3593,7 +3593,7 @@ fn run_loop(
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
                 messages.push(json!({
                     "role": "user",
-                    "content": "Protocol reminder: wrap tool calls with a \"tool\" key and an \"args\" object, like {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}, or finish with {\"done\": true, \"summary\": \"...\"}."
+                    "content": "Protocol reminder: that reply had no \"tool\" name. Send exactly {\"tool\": \"<tool name>\", \"args\": {...}} with the arguments inside \"args\" (for example {\"tool\": \"record_workflow\", \"args\": {\"title\": \"...\", \"steps\": [...]}}), or finish with {\"done\": true, \"summary\": \"...\"}."
                 }));
                 continue;
             }
@@ -3832,6 +3832,8 @@ fn run_loop(
             None => format!("Tool: {tool}"),
         };
         steps.push(step_line.clone());
+        // A step went through: protocol slips are counted per step, not per run, so a long run is not ended by its third slip.
+        json_retries = 0;
         let rendered_step = format!("{step_line}\n{}", truncate(&result_text, 500));
         push_live_step(live, rendered_step.clone());
         let newly_parked_decision = ok
