@@ -788,7 +788,7 @@ fn call_model_with_usage_streaming_raw(
         if stream_target.is_some() {
             p["stream"] = json!(true);
         }
-        if cfg.model_base_url.contains(":11434") {
+        if cfg.model_base_url.contains(":11434") || std::env::var("ERGON_JSON_MODE").is_ok_and(|v| v == "1") {
             p["response_format"] = json!({"type": "json_object"});
         }
         // How long a thinking model thinks before each step ("none" answers far faster). "auto" thinks only

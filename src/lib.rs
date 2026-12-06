@@ -3574,10 +3574,13 @@ fn run_loop(
             step_index: local_steps,
         });
         llm::think_next_step(local_steps == 1 || matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
+        let call_t0 = std::time::Instant::now();
         let (reply, call_usage) =
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
             Err(e) if e.starts_with("model reply was not a JSON object:") && json_retries < 2 => {
+                // Thrown-away replies cost real time and were invisible: say how long this one took.
+                crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
                 messages.push(json!({
                     "role": "user",
@@ -3590,6 +3593,7 @@ fn run_loop(
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
+        crate::logging::info("ergon::model", &format!("step {local_steps}: {} ms, {} tokens out", call_t0.elapsed().as_millis(), call_usage.completion_tokens));
         let price = records::resolve_model_price(pricing, &call_usage.model_id);
         let call_cost = records::compute_call_cost_usd(
             &price,
