@@ -109,6 +109,14 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
             }
         });
         crate::duties::improve_cycle(&office, now);
+        crate::import::sync_due(&st.cfg.data_dir, now, |title, body| {
+            for u in &admins {
+                let person = st.people.read().unwrap().people.iter().find(|p| p.id == u.person_id).cloned();
+                if let Some(p) = person {
+                    watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), &p.id, "import_sync", title, body);
+                }
+            }
+        });
     });
 }
 

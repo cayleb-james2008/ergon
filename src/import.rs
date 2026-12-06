@@ -1,20 +1,31 @@
-//! Bring a company's older data (exports, spreadsheets, anything an agent can
-//! read from another system) into the shared company database, so every agent
-//! can query it. One dataset per source; importing a source again replaces it.
+//! Bring a company's older data (exports, spreadsheets, databases, anything an
+//! agent can read from another system) into the shared company database, so
+//! every agent can query it. One dataset per source; importing a source again
+//! replaces it, and a failed import leaves the old copy untouched. Sources an
+//! admin saves are refreshed on a schedule (see `sync_due`).
 
 use crate::auth::Role;
 use crate::company_db::{add_company_memory, company_dir, delete_company_memory, load_company_memory};
 use crate::records::now_millis;
-use crate::tools::atomic_write_bytes_with_mode;
+use crate::tools::{atomic_write_bytes_with_mode, sandbox_path};
 use crate::{tables, Config};
 use serde_json::{json, Map, Value};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
-const MAX_ROWS: usize = 50_000;
+const MAX_ROWS: usize = 1_000_000;
+const MAX_BYTES: u64 = 2 << 30;
 const MAX_CELL_CHARS: usize = 2_000;
 
-fn dataset_path(root: &Path, source: &str) -> PathBuf {
-    company_dir(root).join("imports").join(format!("{source}.json"))
+type Row = Result<Vec<String>, String>;
+/// A column list plus rows read one at a time, so a big source never sits in memory.
+pub struct Table {
+    pub columns: Vec<String>,
+    pub rows: Box<dyn Iterator<Item = Row>>,
+}
+
+fn dir(root: &Path) -> PathBuf {
+    company_dir(root).join("imports")
 }
 
 fn clean_source(raw: &str) -> Result<String, String> {
@@ -23,87 +34,391 @@ fn clean_source(raw: &str) -> Result<String, String> {
     if ok { Ok(s) } else { Err("source must be 1-40 letters, digits, - or _ (for example quickbooks-2023)".into()) }
 }
 
-/// Rows from an agent that read them from any other system (API, MCP, mail, a page).
-fn rows_from_json(columns: &Value, rows: &Value) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+// ---------- readers ----------
+
+struct Csv<R: Read> {
+    bytes: std::iter::Peekable<std::io::Bytes<BufReader<R>>>,
+    delim: u8,
+}
+
+impl<R: Read> Iterator for Csv<R> {
+    type Item = Row;
+    fn next(&mut self) -> Option<Row> {
+        let (mut row, mut field, mut quoted, mut seen) = (Vec::new(), Vec::new(), false, false);
+        let done = |row: &mut Vec<String>, field: &mut Vec<u8>| row.push(String::from_utf8_lossy(&std::mem::take(field)).into_owned());
+        loop {
+            let b = match self.bytes.next() {
+                None if !seen => return None,
+                None => { done(&mut row, &mut field); return Some(Ok(row)); }
+                Some(Err(e)) => return Some(Err(e.to_string())),
+                Some(Ok(b)) => b,
+            };
+            seen = true;
+            if quoted {
+                match (b, self.bytes.peek()) {
+                    (b'"', Some(Ok(b'"'))) => { self.bytes.next(); field.push(b'"'); }
+                    (b'"', _) => quoted = false,
+                    _ => field.push(b),
+                }
+            } else if b == b'"' && field.is_empty() {
+                quoted = true;
+            } else if b == self.delim {
+                done(&mut row, &mut field);
+            } else if b == b'\n' {
+                if row.is_empty() && field.is_empty() { seen = false; continue; } // blank line
+                done(&mut row, &mut field);
+                return Some(Ok(row));
+            } else if b != b'\r' {
+                field.push(b);
+            }
+        }
+    }
+}
+
+fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
+    let f = std::fs::File::open(path).map_err(|e| format!("could not open file: {e}"))?;
+    let mut rows = Csv { bytes: BufReader::new(f).bytes().peekable(), delim };
+    let columns = rows.next().ok_or("the file is empty")??
+        .into_iter().map(|c| c.trim_start_matches('\u{feff}').to_string()).collect();
+    Ok(Table { columns, rows: Box::new(rows) })
+}
+
+fn text(v: &Value) -> String {
+    match v { Value::String(s) => s.clone(), Value::Null => String::new(), o => o.to_string() }
+}
+
+fn open_jsonl(path: &Path) -> Result<Table, String> {
+    let lines = |p: &Path| -> Result<_, String> {
+        Ok(BufReader::new(std::fs::File::open(p).map_err(|e| format!("could not open file: {e}"))?).lines()
+            .filter_map(|l| l.ok().and_then(|l| serde_json::from_str::<Map<String, Value>>(&l).ok())))
+    };
+    let mut columns: Vec<String> = Vec::new();
+    for o in lines(path)?.take(500) {
+        for k in o.keys() { if !columns.contains(k) { columns.push(k.clone()); } }
+    }
+    if columns.is_empty() { return Err("no JSON objects found, one per line expected".into()); }
+    let cols = columns.clone();
+    Ok(Table { columns, rows: Box::new(lines(path)?.map(move |o| Ok(cols.iter().map(|c| o.get(c).map(text).unwrap_or_default()).collect()))) })
+}
+
+/// Pulls the usual fields from one mail message (headers + start of the body).
+fn mail_row(raw: &str) -> Vec<String> {
+    let (head, body) = raw.split_once("\n\n").unwrap_or((raw, ""));
+    let head = head.replace("\r\n", "\n").replace("\n ", " ").replace("\n\t", " ");
+    let h = |name: &str| head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string())).unwrap_or_default();
+    vec![h("From"), h("To"), h("Date"), h("Subject"), body.trim().chars().take(MAX_CELL_CHARS).collect()]
+}
+
+fn mail_table(rows: Box<dyn Iterator<Item = Row>>) -> Table {
+    Table { columns: ["from", "to", "date", "subject", "body"].map(String::from).to_vec(), rows }
+}
+
+fn open_mbox(path: &Path) -> Result<Table, String> {
+    let mut lines = BufReader::new(std::fs::File::open(path).map_err(|e| format!("could not open file: {e}"))?).split(b'\n');
+    let (mut cur, mut blank_before) = (String::new(), true);
+    Ok(mail_table(Box::new(std::iter::from_fn(move || loop {
+        match lines.next() {
+            None => return (!cur.trim().is_empty()).then(|| Ok(mail_row(&std::mem::take(&mut cur)))),
+            Some(Err(e)) => return Some(Err(e.to_string())),
+            Some(Ok(l)) => {
+                let l = String::from_utf8_lossy(&l).trim_end_matches('\r').to_string();
+                if blank_before && l.starts_with("From ") && !cur.trim().is_empty() {
+                    let msg = mail_row(&std::mem::take(&mut cur));
+                    blank_before = false;
+                    return Some(Ok(msg));
+                }
+                blank_before = l.is_empty();
+                if cur.len() < 100_000 { cur.push_str(&l); cur.push('\n'); }
+            }
+        }
+    }))))
+}
+
+fn open_vcf(path: &Path) -> Result<Table, String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| format!("could not read file: {e}"))?;
+    let rows = raw.replace("\r\n", "\n").split("BEGIN:VCARD").skip(1).map(|card| {
+        let f = |names: &[&str]| card.lines().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            names.contains(&k.split(';').next()?.to_ascii_uppercase().as_str()).then(|| v.replace(';', " ").trim().to_string())
+        }).unwrap_or_default();
+        Ok(vec![f(&["FN"]), f(&["EMAIL"]), f(&["TEL"]), f(&["ORG"]), f(&["ADR"]), f(&["NOTE"])])
+    }).collect::<Vec<Row>>();
+    Ok(Table { columns: ["name", "email", "phone", "organization", "address", "note"].map(String::from).to_vec(), rows: Box::new(rows.into_iter()) })
+}
+
+/// Opens a workspace file by what it is: csv/tsv/jsonl stream, xlsx/json load whole, mail and contacts are parsed.
+pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, String> {
+    let ext = rel.split('#').next().unwrap_or("").rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let full = || -> Result<PathBuf, String> { sandbox_path(&cfg.workspace_dir, &tables::validate_workspace_rel_path(rel)?) };
+    match ext.as_str() {
+        "csv" => open_csv(&full()?, b','),
+        "tsv" => open_csv(&full()?, b'\t'),
+        "jsonl" | "ndjson" => open_jsonl(&full()?),
+        "mbox" => open_mbox(&full()?),
+        "eml" => { let raw = std::fs::read_to_string(full()?).map_err(|e| e.to_string())?; Ok(mail_table(Box::new(std::iter::once(Ok(mail_row(&raw)))))) }
+        "vcf" => open_vcf(&full()?),
+        "xlsx" | "xlsm" | "json" => {
+            let t = tables::load_table(cfg, rel, sheet)?;
+            Ok(Table { columns: t.columns, rows: Box::new(t.rows.into_iter().map(Ok)) })
+        }
+        _ => Err(format!("cannot read .{ext} files. Supported: csv, tsv, xlsx, json, jsonl, mbox, eml, vcf. For anything else (an app, a PDF, a screen), read it with your other tools and pass columns + rows, or call learn_task")),
+    }
+}
+
+/// Rows an agent read from any other system, passed in directly (small amounts only).
+fn rows_from_json(columns: &Value, rows: &Value) -> Result<Table, String> {
     let cols: Vec<String> = columns.as_array().ok_or("columns must be a list of names")?
         .iter().map(|c| c.as_str().unwrap_or("").trim().to_string()).collect();
     if cols.is_empty() || cols.iter().any(|c| c.is_empty()) { return Err("columns must be non-empty names".into()); }
+    let n = cols.len();
     let data = rows.as_array().ok_or("rows must be a list of lists")?.iter().map(|r| {
         let cells = r.as_array().ok_or("each row must be a list")?;
-        Ok((0..cols.len()).map(|i| match cells.get(i) {
-            Some(Value::String(s)) => s.clone(),
-            Some(Value::Null) | None => String::new(),
-            Some(v) => v.to_string(),
-        }).collect())
-    }).collect::<Result<Vec<_>, &str>>()?;
-    Ok((cols, data))
+        Ok((0..n).map(|i| cells.get(i).map(text).unwrap_or_default()).collect())
+    }).collect::<Result<Vec<Vec<String>>, &str>>()?;
+    Ok(Table { columns: cols, rows: Box::new(data.into_iter().map(Ok)) })
 }
 
-/// Import a workspace file (`file`) or rows the agent supplies (`columns` + `rows`).
-/// Returns a short plain-words result for the agent.
-pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args: &Value) -> Result<String, String> {
-    if !role.can_manage_clients() {
-        return Err(format!("forbidden: role '{}' cannot import company data", role.as_str()));
-    }
-    let source = clean_source(args["source"].as_str().unwrap_or(""))?;
-    let (columns, rows) = match args["file"].as_str().map(str::trim).filter(|f| !f.is_empty()) {
-        Some(f) => {
-            let t = tables::load_table(cfg, f, args["sheet"].as_str()).map_err(|e| format!(
-                "{e}. Supported: .csv, .tsv, .xlsx, .json (list of objects). For anything else (a database, an app, a PDF, mail), read it with your other tools and pass columns + rows, or call learn_task."))?;
-            (t.columns, t.rows)
-        }
-        None => rows_from_json(&args["columns"], &args["rows"])?,
-    };
-    if rows.is_empty() { return Err("nothing to import: no rows".into()); }
-    if rows.len() > MAX_ROWS { return Err(format!("too many rows ({}); import at most {MAX_ROWS} per source, split by year or type", rows.len())); }
-    let columns: Vec<String> = columns.iter().enumerate()
+// ---------- storing ----------
+
+/// Writes the table as one JSON object per line, then swaps it in. Returns the row count.
+fn store(root: &Path, source: &str, origin: &str, by: &str, t: Table) -> Result<usize, String> {
+    let columns: Vec<String> = t.columns.iter().enumerate()
         .map(|(i, c)| if c.trim().is_empty() { format!("column_{}", i + 1) } else { c.trim().to_string() }).collect();
-    let data: Vec<Value> = rows.iter().map(|r| {
-        let mut o = Map::new();
-        for (c, v) in columns.iter().zip(r) { o.insert(c.clone(), json!(v.chars().take(MAX_CELL_CHARS).collect::<String>())); }
-        Value::Object(o)
-    }).collect();
-    let doc = json!({ "source": source, "origin": args["origin"].as_str().unwrap_or("").chars().take(200).collect::<String>(),
-        "columns": columns, "imported_ms": now_millis(), "imported_by": author, "rows": data });
-    atomic_write_bytes_with_mode(&dataset_path(root, &source), doc.to_string().as_bytes(), Some(0o600))
+    std::fs::create_dir_all(dir(root)).map_err(|e| format!("save import: {e}"))?;
+    let (path, tmp) = (dir(root).join(format!("{source}.jsonl")), dir(root).join(format!(".{source}.jsonl.tmp")));
+    let written = (|| -> Result<usize, String> {
+        let mut w = BufWriter::new(std::fs::File::create(&tmp).map_err(|e| format!("save import: {e}"))?);
+        #[cfg(unix)]
+        { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)); }
+        let (mut n, mut bytes) = (0usize, 0u64);
+        for row in t.rows {
+            let row = row?;
+            if n >= MAX_ROWS { return Err(format!("more than {MAX_ROWS} rows; import it in parts (by year or type)")); }
+            let mut o = Map::new();
+            for (i, c) in columns.iter().enumerate() {
+                o.insert(c.clone(), json!(row.get(i).map_or(String::new(), |v| v.chars().take(MAX_CELL_CHARS).collect())));
+            }
+            let line = Value::Object(o).to_string();
+            bytes += line.len() as u64 + 1;
+            if bytes > MAX_BYTES { return Err("source is bigger than 2 GB; import it in parts".into()); }
+            writeln!(w, "{line}").map_err(|e| format!("save import: {e}"))?;
+            n += 1;
+        }
+        w.flush().map_err(|e| format!("save import: {e}"))?;
+        w.get_ref().sync_all().map_err(|e| format!("save import: {e}"))?;
+        Ok(n)
+    })();
+    let n = match written {
+        Ok(0) => { let _ = std::fs::remove_file(&tmp); return Err("nothing to import: no rows".into()); }
+        Ok(n) => n,
+        Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(e); }
+    };
+    std::fs::rename(&tmp, &path).map_err(|e| format!("save import: {e}"))?;
+    let meta = json!({ "source": source, "origin": origin.chars().take(200).collect::<String>(), "columns": columns,
+        "rows": n, "imported_ms": now_millis(), "imported_by": by });
+    atomic_write_bytes_with_mode(&dir(root).join(format!("{source}.json")), meta.to_string().as_bytes(), Some(0o600))
         .map_err(|e| format!("save import: {e}"))?;
-    // One company-memory line per source so every agent knows the data exists.
+    Ok(n)
+}
+
+/// One company-memory line per source so every agent knows the data exists.
+fn announce(root: &Path, role: Role, author: &str, source: &str, rows: usize, columns: &[String]) -> Result<(), String> {
     let tag = format!("[import:{source}] ");
     for e in load_company_memory(root).iter().filter(|e| e.content.starts_with(&tag)) {
         let _ = delete_company_memory(root, role, &e.id);
     }
     let shown: Vec<&str> = columns.iter().take(25).map(String::as_str).collect();
-    let note = format!("{tag}{} rows imported from '{source}'. Columns: {}. Search with query_company_db table=imported query=<words>.", rows.len(), shown.join(", "));
-    add_company_memory(root, role, author, "fact", "company", &note).map_err(|(_, m)| m)?;
-    Ok(json!({ "ok": true, "source": source, "rows": rows.len(), "columns": columns }).to_string())
+    let note = format!("{tag}{rows} rows imported from '{source}'. Columns: {}. Search with query_company_db table=imported query=<words>.", shown.join(", "));
+    add_company_memory(root, role, author, "fact", "company", &note).map(|_| ()).map_err(|(_, m)| m)
 }
 
-fn datasets(root: &Path) -> Vec<Value> {
-    let Ok(dir) = std::fs::read_dir(company_dir(root).join("imports")) else { return vec![] };
-    let mut v: Vec<Value> = dir.flatten()
+fn finish(root: &Path, role: Role, author: &str, source: &str, origin: &str, t: Table) -> Result<String, String> {
+    let rows = store(root, source, origin, author, t)?;
+    let columns: Vec<String> = meta(root, source).map(|m| serde_json::from_value(m["columns"].clone()).unwrap_or_default()).unwrap_or_default();
+    announce(root, role, author, source, rows, &columns)?;
+    Ok(json!({ "ok": true, "source": source, "rows": rows, "columns": columns }).to_string())
+}
+
+fn meta(root: &Path, source: &str) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(dir(root).join(format!("{source}.json"))).ok()?).ok()
+}
+
+// ---------- agent tool ----------
+
+/// `import_records`: a workspace `file`, rows the agent supplies (`columns` + `rows`), or `from` a saved source.
+/// With `every_hours` (admin only) a file is saved and refreshed on that schedule.
+pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args: &Value) -> Result<String, String> {
+    if !role.can_manage_clients() {
+        return Err(format!("forbidden: role '{}' cannot import company data", role.as_str()));
+    }
+    if let Some(name) = args["from"].as_str() {
+        return run_saved(root, role, author, &clean_source(name)?);
+    }
+    let source = clean_source(args["source"].as_str().unwrap_or(""))?;
+    let origin = args["origin"].as_str().unwrap_or("");
+    match args["file"].as_str().map(str::trim).filter(|f| !f.is_empty()) {
+        Some(f) => {
+            let table = open_file(cfg, f, args["sheet"].as_str())?;
+            let out = finish(root, role, author, &source, origin, table)?;
+            if let Some(h) = args["every_hours"].as_u64() {
+                if !role.is_admin() { return Err("forbidden: only an administrator can schedule a refresh".into()); }
+                save_source(root, &source, json!({ "kind": "file", "file": f, "every_hours": h.clamp(1, 24 * 90) }))?;
+            }
+            Ok(out)
+        }
+        None => finish(root, role, author, &source, origin, rows_from_json(&args["columns"], &args["rows"])?),
+    }
+}
+
+// ---------- saved sources and the schedule ----------
+
+fn sources_path(root: &Path) -> PathBuf {
+    company_dir(root).join("import_sources.json")
+}
+
+pub fn load_sources(root: &Path) -> Map<String, Value> {
+    std::fs::read(sources_path(root)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_sources(root: &Path, s: &Map<String, Value>) -> Result<(), String> {
+    atomic_write_bytes_with_mode(&sources_path(root), Value::Object(s.clone()).to_string().as_bytes(), Some(0o600)).map_err(|e| format!("save sources: {e}"))
+}
+
+/// Remember how to fetch a source again. Keeps the last-run record if there is one.
+pub fn save_source(root: &Path, source: &str, def: Value) -> Result<(), String> {
+    let mut all = load_sources(root);
+    let mut def = def;
+    if let (Some(old), Some(new)) = (all.get(source).and_then(Value::as_object), def.as_object_mut()) {
+        for k in ["last_ok_ms", "last_error", "last_error_ms"] { if let Some(v) = old.get(k) { new.insert(k.into(), v.clone()); } }
+    }
+    all.insert(source.to_string(), def);
+    write_sources(root, &all)
+}
+
+pub fn forget_source(root: &Path, source: &str) -> Result<bool, String> {
+    let mut all = load_sources(root);
+    let had = all.remove(source).is_some();
+    write_sources(root, &all)?;
+    Ok(had)
+}
+
+fn fetch(root: &Path, def: &Value) -> Result<Table, String> {
+    let root_cfg = Config { data_dir: root.to_path_buf(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"),
+        model_base_url: String::new(), model_id: String::new(), api_key: None };
+    match def["kind"].as_str().unwrap_or("") {
+        "file" => open_file(&root_cfg, def["file"].as_str().unwrap_or(""), None),
+        k => Err(format!("unknown source kind '{k}'")),
+    }
+}
+
+fn run_saved(root: &Path, role: Role, author: &str, source: &str) -> Result<String, String> {
+    let def = load_sources(root).get(source).cloned().ok_or_else(|| format!("no saved source named '{source}'"))?;
+    let res = fetch(root, &def).and_then(|t| finish(root, role, author, source, &format!("saved source {source}"), t));
+    let mut all = load_sources(root);
+    if let Some(d) = all.get_mut(source).and_then(Value::as_object_mut) {
+        match &res {
+            Ok(_) => { d.insert("last_ok_ms".into(), json!(now_millis())); d.remove("last_error"); }
+            Err(e) => { d.insert("last_error".into(), json!(e.chars().take(300).collect::<String>())); d.insert("last_error_ms".into(), json!(now_millis())); }
+        }
+        let _ = write_sources(root, &all);
+    }
+    res
+}
+
+/// Refreshes every saved source that is due. `notify` hears about each failure (once per failure).
+pub fn sync_due(root: &Path, now: u64, mut notify: impl FnMut(&str, &str)) -> usize {
+    let mut ran = 0;
+    for (name, def) in load_sources(root) {
+        let every = def["every_hours"].as_u64().unwrap_or(0);
+        let last = def["last_ok_ms"].as_u64().unwrap_or(0).max(def["last_error_ms"].as_u64().unwrap_or(0));
+        if every == 0 || now.saturating_sub(last) < every * 3_600_000 { continue; }
+        ran += 1;
+        if let Err(e) = run_saved(root, Role::Admin, "default", &name) {
+            notify(&format!("Old data from {name} was not refreshed"), &e);
+        }
+    }
+    ran
+}
+
+/// Saved sources with their last result, for the admin screen. Secrets never appear here.
+pub fn list(root: &Path) -> Vec<Value> {
+    let saved = load_sources(root);
+    let mut out: Vec<Value> = all_meta(root).into_iter().map(|mut m| {
+        m["saved"] = json!(saved.get(m["source"].as_str().unwrap_or("")));
+        m
+    }).collect();
+    for (name, def) in &saved {
+        if !out.iter().any(|m| m["source"] == name.as_str()) { out.push(json!({ "source": name, "rows": 0, "saved": def })); }
+    }
+    out
+}
+
+/// Admin: save a source (`name`, `kind`, `file`, `every_hours`) and fetch it once now.
+pub fn save_and_run(root: &Path, admin: &str, body: &Value) -> Result<Value, String> {
+    let name = clean_source(body["name"].as_str().unwrap_or(""))?;
+    let mut def = json!({ "kind": body["kind"].as_str().unwrap_or("file"), "every_hours": body["every_hours"].as_u64().unwrap_or(0).min(24 * 90) });
+    for k in ["file"] {
+        if let Some(v) = body[k].as_str() { def[k] = json!(v); }
+    }
+    fetch(root, &def).map(drop)?; // a source that cannot even be opened is not saved
+    save_source(root, &name, def)?;
+    run_now(root, admin, &name)
+}
+
+pub fn run_now(root: &Path, admin: &str, name: &str) -> Result<Value, String> {
+    let out = run_saved(root, Role::Admin, admin, &clean_source(name)?)?;
+    serde_json::from_str(&out).map_err(|e| e.to_string())
+}
+
+pub fn forget(root: &Path, name: &str) -> Result<bool, String> {
+    forget_source(root, &clean_source(name)?)
+}
+
+// ---------- reading it back ----------
+
+fn all_meta(root: &Path) -> Vec<Value> {
+    let Ok(d) = std::fs::read_dir(dir(root)) else { return vec![] };
+    let mut v: Vec<Value> = d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json"))
         .filter_map(|e| serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()).collect();
     v.sort_by(|a, b| a["source"].as_str().cmp(&b["source"].as_str()));
     v
 }
 
-/// `imports`: one row per source. `imported`: every row of every source, each tagged with `_source`.
-pub fn query_rows(root: &Path, role: Role, table: &str) -> Result<Vec<Value>, (u16, String)> {
+/// `imports`: one row per source. `imported`: matching rows of every source, each tagged `_source`.
+/// Returns (matching rows, the first `limit` of them). Reads a file line by line.
+pub fn query(root: &Path, role: Role, table: &str, q: Option<&str>, limit: usize) -> Result<(usize, Vec<Value>), (u16, String)> {
     if !role.can_manage_clients() {
         return Err((403, "forbidden: role cannot read imported company data".into()));
     }
-    let sets = datasets(root);
-    Ok(if table == "imports" {
-        sets.iter().map(|d| json!({ "source": d["source"], "rows": d["rows"].as_array().map_or(0, Vec::len),
-            "columns": d["columns"], "imported_ms": d["imported_ms"], "origin": d["origin"] })).collect()
-    } else {
-        sets.iter().flat_map(|d| d["rows"].as_array().into_iter().flatten().map(|r| {
-            let mut o = r.as_object().cloned().unwrap_or_default();
-            o.insert("_source".into(), d["source"].clone());
-            Value::Object(o)
-        })).collect()
-    })
+    let sets = all_meta(root);
+    if table == "imports" {
+        let rows: Vec<Value> = sets.iter().map(|d| {
+            let s = d["source"].as_str().unwrap_or("");
+            let mut d = d.clone();
+            d["saved"] = json!(load_sources(root).get(s));
+            d
+        }).filter(|d| q.is_none_or(|q| crate::company_db::value_matches_query(d, q))).collect();
+        return Ok((rows.len(), rows.into_iter().take(limit).collect()));
+    }
+    let (mut total, mut out) = (0, Vec::new());
+    for d in &sets {
+        let source = d["source"].as_str().unwrap_or("");
+        let Ok(f) = std::fs::File::open(dir(root).join(format!("{source}.jsonl"))) else { continue };
+        for line in BufReader::new(f).lines().map_while(Result::ok) {
+            // Cheap text test first; the exact one only runs on lines that pass it.
+            if q.is_some_and(|q| !q.chars().any(|c| c == '"' || c == '\\' || c.is_control()) && !line.to_ascii_lowercase().contains(q)) { continue; }
+            let Ok(Value::Object(mut o)) = serde_json::from_str(&line) else { continue };
+            o.insert("_source".into(), json!(source));
+            let v = Value::Object(o);
+            if q.is_none_or(|q| crate::company_db::value_matches_query(&v, q)) {
+                total += 1;
+                if out.len() < limit { out.push(v); }
+            }
+        }
+    }
+    Ok((total, out))
 }
 
 pub fn count(root: &Path) -> usize {
-    datasets(root).iter().map(|d| d["rows"].as_array().map_or(0, Vec::len)).sum()
+    all_meta(root).iter().map(|d| d["rows"].as_u64().unwrap_or(0) as usize).sum()
 }
