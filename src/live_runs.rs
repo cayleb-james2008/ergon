@@ -198,18 +198,38 @@ impl PersistedLiveRun {
     }
 }
 
+/// The last parsed or written file, keyed by path, length and mtime: every
+/// tool step of every run reads this shared file, so it is parsed only when
+/// something other than this process changed it.
+type Parsed = (PathBuf, u64, std::time::SystemTime, Vec<PersistedLiveRun>);
+static PARSED: Mutex<Option<Parsed>> = Mutex::new(None);
+
+fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let md = std::fs::metadata(path).ok()?;
+    Some((md.len(), md.modified().ok()?))
+}
+
 fn load_unlocked(root_data_dir: &Path) -> (Vec<PersistedLiveRun>, Option<String>) {
     let path = live_runs_path(root_data_dir);
+    if let Some((len, mtime)) = stamp(&path) {
+        if let Some((p, l, m, runs)) = PARSED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            if *p == path && *l == len && *m == mtime {
+                return (runs.clone(), None);
+            }
+        }
+    }
     let Ok(text) = std::fs::read_to_string(&path) else {
         return (Vec::new(), None);
     };
     match serde_json::from_str::<Value>(&text) {
         Ok(v) => match v.get("runs").and_then(|r| r.as_array()) {
             Some(arr) => {
-                let runs = arr
+                let runs: Vec<PersistedLiveRun> = arr
                     .iter()
                     .filter_map(PersistedLiveRun::from_json)
                     .collect();
+                *PARSED.lock().unwrap_or_else(|e| e.into_inner()) =
+                    stamp(&path).map(|(len, mtime)| (path.clone(), len, mtime, runs.clone()));
                 (runs, None)
             }
             None => {
@@ -250,10 +270,14 @@ fn save_unlocked(root_data_dir: &Path, runs: &mut Vec<PersistedLiveRun>) -> Resu
         "version": 1,
         "runs": runs.iter().map(PersistedLiveRun::to_storage_json).collect::<Vec<_>>(),
     });
-    let bytes = serde_json::to_vec_pretty(&payload)
+    let bytes = serde_json::to_vec(&payload)
         .map_err(|e| format!("serialize live_runs.json: {e}"))?;
-    atomic_write_bytes_with_mode(&live_runs_path(root_data_dir), &bytes, Some(0o600))
-        .map_err(|e| format!("write live_runs.json: {e}"))
+    let path = live_runs_path(root_data_dir);
+    atomic_write_bytes_with_mode(&path, &bytes, Some(0o600))
+        .map_err(|e| format!("write live_runs.json: {e}"))?;
+    *PARSED.lock().unwrap_or_else(|e| e.into_inner()) =
+        stamp(&path).map(|(len, mtime)| (path, len, mtime, runs.clone()));
+    Ok(())
 }
 
 pub fn load_all(root_data_dir: &Path) -> Vec<PersistedLiveRun> {

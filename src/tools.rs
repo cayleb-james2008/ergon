@@ -76,9 +76,28 @@ pub(crate) fn atomic_write_bytes_with_mode(
     });
     if let Err(e) = write_res {
         let _ = std::fs::remove_file(&tmp);
+        if e.kind() == std::io::ErrorKind::StorageFull {
+            log_disk_full(full);
+        }
         return Err(e);
     }
     Ok(())
+}
+
+/// Most saves are best-effort, so a full disk would otherwise go unseen in
+/// the log. Said at most once a minute.
+fn log_disk_full(path: &Path) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = crate::records::now_millis();
+    let last = LAST.load(Ordering::Relaxed);
+    if now.saturating_sub(last) >= 60_000
+        && LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    {
+        let msg = format!("disk full: could not save {}; new changes are not kept until space is freed", path.display());
+        // The log file is on the same full disk; stderr reaches the service log.
+        eprintln!("[{}] ERROR [storage] {msg}", crate::logging::now_utc_iso());
+        crate::logging::error("storage", &msg);
+    }
 }
 
 /// Resolve `rel` inside `root`, rejecting absolute paths and any escape
@@ -418,6 +437,16 @@ fn pc_work_may_run(cfg: &Config, action: &str, args: &serde_json::Value) -> bool
 
 /// How `build_tool`'s result starts when the tool turned on with no offer; the
 /// library id follows it, up to the first colon.
+/// How an agent learns a task nobody built a tool for yet. Kept out of the
+/// system prompt; `learn_task` hands it over when it is needed.
+pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
+1. browse_library first. If a tool already does this, use it and stop here.
+2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 5 short numbered questions in plain words: which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right. Do not build in that reply.
+3. Build once you know enough. Call build_tool with a script and tests made from the person's own example (their numbers or words in expect_output_contains or expect_files), plus one test for a missing or empty input. Pass \"try_on\": [their real files] and \"try_args\": [...] so the tool runs once on copies of their real files before anyone says yes. Scripts are Rune: pub fn main(a, b) returns a string; host_workspace_read(path) (Excel comes back as CSV, Word and PDF as text), host_workspace_write(path, text) (returns \"ok\"; pass a copy, text.clone(), if you use text again), host_workspace_list(dir), host_parse_csv(text) (rows of cells), host_fetch_url(url); money is safest as whole cents.
+4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. Save the confirmed steps with record_workflow so next time follows them.
+5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which).
+6. When they correct a result later, fix the tool, not just the file: add a test that checks their correction, then improve_library_item with the fixed source, and update_memory with the preference.";
+
 pub(crate) const TOOL_ON_PREFIX: &str = "tool turned on as ";
 
 /// One window of a long text, with an explicit way to read on: a 40-page
@@ -797,6 +826,7 @@ fn execute_tool_with_scope(
             }
             let full = sandbox_path(&cfg.workspace_dir, base)?;
             let content = match docs::doc_kind(base) {
+                _ if crate::video::is_video(base) => crate::video::watch(cfg, &full, "")?,
                 Some(kind) => docs::agent_view(&full, base, kind, sheet)?,
                 None => std::fs::read_to_string(&full).map_err(|e| {
                     if e.kind() == std::io::ErrorKind::InvalidData {
@@ -1818,6 +1848,14 @@ pub fn execute_tool_full(
                 tool_builder::verify_and_test_tool_for(&ctx.root_data_dir, &cfg.data_dir, &params, source, &tests)?;
             Ok(report.to_json().to_string())
         }
+        "learn_task" => {
+            let task = args["task"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("learn_task needs args.task")?;
+            let seen = match args["video"].as_str().map(str::trim).filter(|v| !v.is_empty()) {
+                Some(rel) => format!("\n\n{}", crate::video::watch(cfg, &sandbox_path(&cfg.workspace_dir, rel)?, task)?),
+                None => String::new(),
+            };
+            Ok(format!("Learning a new task: {task}{seen}\n\n{LEARN_STEPS}"))
+        }
         "build_tool" => {
             let name = args["name"]
                 .as_str()
@@ -1830,6 +1868,24 @@ pub fn execute_tool_full(
                 .to_string();
             let tests = parse_tool_tests(&args["tests"])?;
             let thread_id = args["_thread"].as_str().unwrap_or("");
+            let try_on = string_list(&args["try_on"]);
+            let try_args = string_list(&args["try_args"]);
+            // A try-out on copies of the person's real files, so they see the result before any yes.
+            let tried = if try_on.is_empty() && try_args.is_empty() {
+                None
+            } else {
+                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on)?;
+                let out = truncate(out.trim(), 300);
+                // The card names what the try-out made and opens it; the agent also sees the tool's answer.
+                let (card, agent) = match made.first() {
+                    None => (format!("Tried on your files, it answered: {out}"), String::new()),
+                    Some(_) => (
+                        format!("Tried on copies of your files, it made {}", made.iter().map(|m| m.rsplit('/').next().unwrap_or(m)).collect::<Vec<_>>().join(", ")),
+                        format!(" Saved as {}. It answered: {out}", made.join(", ")),
+                    ),
+                };
+                Some((card, made.first().cloned(), agent))
+            };
             let pkg = tool_builder::stage_tool(
                 &ctx.root_data_dir,
                 &cfg.data_dir,
@@ -1840,6 +1896,7 @@ pub fn execute_tool_full(
                 source,
                 tests,
             )?;
+            let tried_note = tried.as_ref().map(|(n, _, a)| format!(" {n}.{a}")).unwrap_or_default();
             // On one person's own computer, a tool the task needed turns on
             // as soon as its tests pass. Anyone else's would reach colleagues,
             // so a shared server and a strict workspace still offer it.
@@ -1852,13 +1909,14 @@ pub fn execute_tool_full(
                     tool_builder::publish_and_install(&ctx.root_data_dir, &cfg.data_dir, &mut library, &pkg)?
                 };
                 return Ok(format!(
-                    "{TOOL_ON_PREFIX}{}: passed {}/{} sandbox tests. Call it by that id.",
+                    "{TOOL_ON_PREFIX}{}: passed {}/{} sandbox tests. Call it by that id.{tried_note}",
                     item.id, pkg.test_report.passed, pkg.test_report.total
                 ));
             }
-            let pkg = tool_builder::park_tool_offer(&ctx.root_data_dir, cfg, thread_id, pkg)?;
+            let tried_ref = tried.as_ref().map(|(n, f, _)| (n.as_str(), f.as_deref()));
+            let pkg = tool_builder::park_tool_offer(&ctx.root_data_dir, cfg, thread_id, pkg, tried_ref)?;
             Ok(format!(
-                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it.",
+                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it.{tried_note}",
                 pkg.name, pkg.decision_id, pkg.id, pkg.test_report.passed, pkg.test_report.total
             ))
         }

@@ -2199,8 +2199,37 @@ pub fn build_sigv4_s3_put(
     creds: &S3Credentials,
     now_ms: u64,
 ) -> Result<SignedS3PutRequest, String> {
-    let (url, host, canonical_uri) =
+    let target = (endpoint, bucket, region, object_key, path_style);
+    sign_s3_request("PUT", target, &[], payload_sha256, creds, now_ms)
+}
+
+/// (endpoint, bucket, region, object key, path style)
+type S3Target<'a> = (Option<&'a str>, &'a str, &'a str, &'a str, bool);
+
+/// SigV4-sign one S3 request; `query` pairs become the canonical query string.
+fn sign_s3_request(
+    method: &str,
+    (endpoint, bucket, region, object_key, path_style): S3Target,
+    query: &[(&str, &str)],
+    payload_sha256: &str,
+    creds: &S3Credentials,
+    now_ms: u64,
+) -> Result<SignedS3PutRequest, String> {
+    let (mut url, host, canonical_uri) =
         parse_s3_endpoint(endpoint, bucket, region, object_key, path_style)?;
+    let mut pairs: Vec<(String, String)> = query
+        .iter()
+        .map(|(k, v)| (aws_uri_encode(k, true), aws_uri_encode(v, true)))
+        .collect();
+    pairs.sort();
+    let canonical_query = pairs
+        .iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    if !canonical_query.is_empty() {
+        url = format!("{url}?{canonical_query}");
+    }
     let (y, m, d) = records::civil_from_millis(now_ms);
     let secs_in_day = (now_ms / 1_000) % 86_400;
     let hh = secs_in_day / 3_600;
@@ -2230,7 +2259,7 @@ pub fn build_sigv4_s3_put(
     let signed_headers = signed_header_names.join(";");
 
     let canonical_request = format!(
-        "PUT\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_sha256}"
+        "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_sha256}"
     );
     let canonical_request_hash = sha256_hex(canonical_request.as_bytes());
     let credential_scope = format!("{date_stamp}/{region}/s3/aws4_request");
@@ -2263,34 +2292,28 @@ pub fn build_sigv4_s3_put(
     })
 }
 
-/// PUT `body` (`len` bytes, SHA-256 `payload_sha256`) as one object. The body
-/// is streamed with a fixed Content-Length, so a multi-GB archive is never
-/// held in memory. (S3 caps a single PUT at 5 GB.)
-fn s3_put_object(
+/// One signed S3 request with a streamed body of `len` bytes. Returns the
+/// URL and the response headers' ETag and body (multipart needs both).
+#[allow(clippy::too_many_arguments)] // each arg is a distinct part of the request
+fn s3_request(
     offsite: &BackupOffsiteConfig,
+    method: &str,
     object_key: &str,
+    query: &[(&str, &str)],
     content_type: &str,
     body: impl Read,
     len: u64,
     payload_sha256: &str,
     creds: &S3Credentials,
-) -> Result<String, String> {
+) -> Result<(String, String, String), String> {
     let bucket = offsite
         .s3_bucket
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("S3 offsite bucket is not configured")?;
-    let signed = build_sigv4_s3_put(
-        offsite.s3_endpoint.as_deref(),
-        bucket,
-        &offsite.s3_region,
-        object_key,
-        offsite.s3_path_style,
-        payload_sha256,
-        creds,
-        records::now_millis(),
-    )?;
+    let target = (offsite.s3_endpoint.as_deref(), bucket, offsite.s3_region.as_str(), object_key, offsite.s3_path_style);
+    let signed = sign_s3_request(method, target, query, payload_sha256, creds, records::now_millis())?;
 
     // Per-socket-op timeouts, not a whole-request one: a large archive can
     // legitimately take longer than any fixed total to upload.
@@ -2300,7 +2323,7 @@ fn s3_put_object(
         .timeout_write(std::time::Duration::from_secs(120))
         .build();
     let mut req = agent
-        .put(&signed.url)
+        .request(method, &signed.url)
         .set("Host", &signed.host)
         .set("Content-Type", content_type)
         .set("Content-Length", &len.to_string())
@@ -2310,19 +2333,101 @@ fn s3_put_object(
     if let Some(ref tok) = signed.session_token {
         req = req.set("x-amz-security-token", tok);
     }
-
     match req.send(body) {
-        Ok(resp) => {
-            let status = resp.status();
-            if (200..300).contains(&status) {
-                Ok(signed.url)
-            } else {
-                Err(format!("S3 PUT returned HTTP {status}"))
-            }
+        Ok(resp) if (200..300).contains(&resp.status()) => {
+            let etag = resp.header("ETag").unwrap_or("").to_string();
+            let mut text = String::new();
+            let _ = resp.into_reader().take(1 << 20).read_to_string(&mut text);
+            let url = signed.url.split('?').next().unwrap_or("").to_string();
+            Ok((url, etag, text))
         }
-        Err(ureq::Error::Status(code, _)) => Err(format!("S3 PUT failed with HTTP {code}")),
-        Err(ureq::Error::Transport(t)) => Err(format!("S3 PUT transport error: {}", t.kind())),
+        Ok(resp) => Err(format!("S3 {method} returned HTTP {}", resp.status())),
+        Err(ureq::Error::Status(code, _)) => Err(format!("S3 {method} failed with HTTP {code}")),
+        Err(ureq::Error::Transport(t)) => Err(format!("S3 {method} transport error: {}", t.kind())),
     }
+}
+
+/// PUT `body` (`len` bytes, SHA-256 `payload_sha256`) as one object, streamed.
+fn s3_put_object(
+    offsite: &BackupOffsiteConfig,
+    object_key: &str,
+    content_type: &str,
+    body: impl Read,
+    len: u64,
+    payload_sha256: &str,
+    creds: &S3Credentials,
+) -> Result<String, String> {
+    s3_request(offsite, "PUT", object_key, &[], content_type, body, len, payload_sha256, creds)
+        .map(|(url, _, _)| url)
+}
+
+/// A single PUT stops at 5 GB, so larger archives go up in parts.
+const S3_MULTIPART_ABOVE: u64 = 4 * 1024 * 1024 * 1024;
+const S3_PART_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Upload the archive at `path`: one PUT up to `multipart_above` bytes,
+/// otherwise a multipart upload of `part_bytes` parts. Each part is hashed
+/// in one streamed pass and sent in another, so memory stays flat. A failed
+/// multipart upload is aborted so no half-object lingers in the bucket.
+#[allow(clippy::too_many_arguments)]
+fn s3_upload_file(
+    offsite: &BackupOffsiteConfig,
+    object_key: &str,
+    path: &Path,
+    len: u64,
+    sha256: &str,
+    creds: &S3Credentials,
+    multipart_above: u64,
+    part_bytes: u64,
+) -> Result<String, String> {
+    use std::io::{Seek, SeekFrom};
+    let open = || std::fs::File::open(path).map_err(|e| format!("open backup archive for upload: {e}"));
+    if len <= multipart_above {
+        return s3_put_object(offsite, object_key, "application/zip", std::io::BufReader::new(open()?), len, sha256, creds);
+    }
+    let empty = sha256_hex(b"");
+    let (_, _, created) = s3_request(offsite, "POST", object_key, &[("uploads", "")], "application/zip", std::io::empty(), 0, &empty, creds)?;
+    let upload_id = xml_tag(&created, "UploadId").ok_or("S3 did not return an UploadId")?;
+    let parts = (|| {
+        let mut done = String::new();
+        let mut offset = 0u64;
+        let mut number = 1u32;
+        while offset < len {
+            let size = part_bytes.min(len - offset);
+            let mut f = open()?;
+            f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+            let mut hasher = sha2::Sha256::new();
+            std::io::copy(&mut (&mut f).take(size), &mut hasher).map_err(|e| e.to_string())?;
+            let part_sha = hex_lower(&hasher.finalize());
+            f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
+            let n = number.to_string();
+            let query = [("partNumber", n.as_str()), ("uploadId", upload_id.as_str())];
+            let (_, etag, _) = s3_request(offsite, "PUT", object_key, &query, "application/octet-stream", std::io::BufReader::new(f.take(size)), size, &part_sha, creds)?;
+            done.push_str(&format!("<Part><PartNumber>{number}</PartNumber><ETag>{etag}</ETag></Part>"));
+            offset += size;
+            number += 1;
+        }
+        Ok::<_, String>(done)
+    })();
+    let finish = parts.and_then(|done| {
+        let body = format!("<CompleteMultipartUpload>{done}</CompleteMultipartUpload>");
+        let (url, _, reply) = s3_request(offsite, "POST", object_key, &[("uploadId", upload_id.as_str())], "application/xml", body.as_bytes(), body.len() as u64, &sha256_hex(body.as_bytes()), creds)?;
+        // S3 can answer 200 with an error document for a failed completion.
+        if reply.contains("<Error>") {
+            return Err(format!("S3 multipart completion failed: {}", xml_tag(&reply, "Code").unwrap_or_default()));
+        }
+        Ok(url)
+    });
+    if finish.is_err() {
+        let _ = s3_request(offsite, "DELETE", object_key, &[("uploadId", upload_id.as_str())], "application/xml", std::io::empty(), 0, &empty, creds);
+    }
+    finish
+}
+
+fn xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let start = xml.find(&format!("<{tag}>"))? + tag.len() + 2;
+    let end = xml[start..].find(&format!("</{tag}>"))? + start;
+    Some(xml[start..end].to_string())
 }
 
 /// Parse a CLI `--offsite` string into a `BackupOffsiteConfig`.
@@ -2613,19 +2718,16 @@ pub fn run_backup_with_config(
                 format!("{prefix}/{filename}")
             };
             let sha_key = format!("{zip_key}.sha256");
-            let upload_res = std::fs::File::open(&archive_path)
-                .map_err(|e| format!("open backup archive for upload: {e}"))
-                .and_then(|f| {
-                    s3_put_object(
-                        &cfg.offsite,
-                        &zip_key,
-                        "application/zip",
-                        std::io::BufReader::new(f),
-                        built.zip_len,
-                        &built.sha256,
-                        &creds,
-                    )
-                })
+            let upload_res = s3_upload_file(
+                &cfg.offsite,
+                &zip_key,
+                &archive_path,
+                built.zip_len,
+                &built.sha256,
+                &creds,
+                S3_MULTIPART_ABOVE,
+                S3_PART_BYTES,
+            )
             .and_then(|zip_url| {
                 let _ = s3_put_object(
                     &cfg.offsite,
@@ -3114,5 +3216,79 @@ mod tests {
         assert_eq!(list_backups(&out).len(), 1);
         assert!(verify_backup_archive_path(&dest).valid);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Loopback S3 stand-in: records each request and reassembles parts.
+    fn fake_s3(fail_complete: bool) -> (String, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Vec<u8>)>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", listener.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut r = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let mut it = line.split_whitespace();
+                let (method, target) = (it.next().unwrap_or("").to_string(), it.next().unwrap_or("").to_string());
+                let mut len = 0usize;
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() { break; }
+                    if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") { len = v.trim().parse().unwrap(); }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                let (status, etag, reply) = match method.as_str() {
+                    "POST" if target.contains("uploads") => (200, String::new(), "<InitiateMultipartUploadResult><UploadId>up-1</UploadId></InitiateMultipartUploadResult>".to_string()),
+                    "PUT" => (200, format!("\"etag-{}\"", log.lock().unwrap().len()), String::new()),
+                    "POST" if fail_complete => (200, String::new(), "<Error><Code>InvalidPart</Code></Error>".to_string()),
+                    _ => (200, String::new(), "<CompleteMultipartUploadResult/>".to_string()),
+                };
+                log.lock().unwrap().push((method, target, body));
+                let mut out = stream;
+                let _ = write!(out, "HTTP/1.1 {status} OK\r\nETag: {etag}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            }
+        });
+        (addr, seen)
+    }
+
+    #[test]
+    fn large_offsite_upload_goes_in_parts_and_a_failed_one_is_aborted() {
+        let dir = std::env::temp_dir().join(format!("ergon-s3-multipart-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.zip");
+        let data: Vec<u8> = (0..2500u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &data).unwrap();
+        let creds = S3Credentials { access_key: "k".into(), secret_key: "s".into(), session_token: None };
+        let sha = sha256_hex(&data);
+
+        let (ep, seen) = fake_s3(false);
+        let offsite = BackupOffsiteConfig { kind: "s3".into(), s3_endpoint: Some(ep), s3_bucket: Some("b".into()), ..Default::default() };
+        let url = s3_upload_file(&offsite, "x/a.zip", &path, data.len() as u64, &sha, &creds, 1000, 1000).unwrap();
+        assert!(url.ends_with("/b/x/a.zip"));
+        let log = seen.lock().unwrap();
+        let parts: Vec<_> = log.iter().filter(|(m, _, _)| m == "PUT").collect();
+        assert_eq!(parts.len(), 3);
+        assert!(parts.iter().all(|(_, t, _)| t.contains("uploadId=up-1")));
+        assert_eq!(parts.iter().flat_map(|(_, _, b)| b.clone()).collect::<Vec<_>>(), data);
+        let done = String::from_utf8(log.last().unwrap().2.clone()).unwrap();
+        assert!(done.contains("<PartNumber>3</PartNumber>") && done.contains("etag-"));
+        drop(log);
+
+        let (ep, seen) = fake_s3(false);
+        let offsite_small = BackupOffsiteConfig { s3_endpoint: Some(ep), ..offsite.clone() };
+        s3_upload_file(&offsite_small, "x/a.zip", &path, data.len() as u64, &sha, &creds, 4000, 1000).unwrap();
+        assert_eq!(seen.lock().unwrap().iter().map(|(m, _, _)| m.as_str()).collect::<Vec<_>>(), ["PUT"]);
+
+        let (ep, seen) = fake_s3(true);
+        let offsite_bad = BackupOffsiteConfig { s3_endpoint: Some(ep), ..offsite };
+        let err = s3_upload_file(&offsite_bad, "x/a.zip", &path, data.len() as u64, &sha, &creds, 1000, 1000).unwrap_err();
+        assert!(err.contains("InvalidPart"), "{err}");
+        let log = seen.lock().unwrap();
+        assert_eq!(log.last().map(|(m, t, _)| (m.as_str(), t.contains("uploadId=up-1"))), Some(("DELETE", true)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
