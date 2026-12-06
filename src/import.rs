@@ -158,12 +158,34 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
         "mbox" => open_mbox(&full()?),
         "eml" => { let raw = std::fs::read_to_string(full()?).map_err(|e| e.to_string())?; Ok(mail_table(Box::new(std::iter::once(Ok(mail_row(&raw)))))) }
         "vcf" => open_vcf(&full()?),
+        "txt" | "md" => document(rel, std::fs::read_to_string(full()?).map_err(|e| e.to_string())?.split("\n\n").map(str::to_string).collect()),
+        "pdf" => {
+            let bytes = std::fs::read(full()?).map_err(|e| e.to_string())?;
+            document(rel, crate::docs::pdf_extract_pages_raw(&bytes)?)
+        }
         "xlsx" | "xlsm" | "json" => {
             let t = tables::load_table(cfg, rel, sheet)?;
             Ok(Table { columns: t.columns, rows: Box::new(t.rows.into_iter().map(Ok)) })
         }
-        _ => Err(format!("cannot read .{ext} files. Supported: csv, tsv, xlsx, json, jsonl, mbox, eml, vcf. For anything else (an app, a PDF, a screen), read it with your other tools and pass columns + rows, or call learn_task")),
+        _ => Err(format!("cannot read .{ext} files. Supported: csv, tsv, xlsx, json, jsonl, mbox, eml, vcf, pdf, txt, md. For anything else (an app, a screen), read it with your other tools and pass columns + rows, or call learn_task")),
     }
+}
+
+/// A document as rows of file, part and text: one row per PDF page, or per run of paragraphs (about 4,000 characters) in plain text.
+// shortcut: a PDF page with no text layer (a scan) becomes a row with a note, until the OCR step lands.
+fn document(rel: &str, parts: Vec<String>) -> Result<Table, String> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut run = String::new();
+    for part in parts {
+        let part = part.trim();
+        if part.is_empty() { if !rel.ends_with(".pdf") { continue; } else { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), "[no text on this page: a scan that needs reading by OCR]".into()]); continue; } }
+        if rel.ends_with(".pdf") { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), part.into()]); continue; }
+        if !run.is_empty() && run.len() + part.len() > 4000 { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), std::mem::take(&mut run)]); }
+        if !run.is_empty() { run.push_str("\n\n"); }
+        run.push_str(part);
+    }
+    if !run.is_empty() { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), run]); }
+    Ok(Table { columns: ["file", "part", "text"].map(String::from).to_vec(), rows: Box::new(rows.into_iter().map(Ok)) })
 }
 
 /// Rows an agent read from any other system, passed in directly (small amounts only).

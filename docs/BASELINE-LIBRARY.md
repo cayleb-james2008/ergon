@@ -72,7 +72,11 @@ An administrator can connect a database the company used before. The connection 
 
 ### Mail history (Outlook / Microsoft 365)
 
-An administrator can bring in their own Outlook mailbox (inbox, sent items, archive or all; optionally only the last N days) with read-only Microsoft Graph, one row per message (from, to, date, subject, first 255 characters of the text; drafts skipped). It always reads the signed-in person's own mailbox, so a company-wide copy of someone else's mail is never made without that person doing it themselves. **Built**, proven against the stand-in Microsoft service (`tests/plugin_oauth_cloud.rs`: two pages followed, drafts skipped, only GET requests reach the mailbox). **Not proven** on a real Microsoft 365 tenant.
+An administrator can bring in their own Outlook mailbox (inbox, sent items, archive or all; optionally only the last N days) with read-only Microsoft Graph, one row per message (id, from, to, cc, date, subject, the text the message adds without the quoted thread, whether it has attachments; drafts skipped). After the first run only mail since the last good run is asked for, and rows merge by id, so a refresh is small and never duplicates. It always reads the signed-in person's own mailbox, so a company-wide copy of someone else's mail is never made without that person doing it themselves. **Built**, proven against the stand-in Microsoft service (`tests/plugin_oauth_cloud.rs`: two pages followed, drafts skipped, only GET requests reach the mailbox). **Not proven** on a real Microsoft 365 tenant.
+
+### Updates by key, and documents
+
+Give any import a `key` column (an id) and a re-import updates changed rows, adds new ones and removes nothing, instead of replacing the whole copy. PDF, text and Markdown files come in as rows of file, part and text (one row per PDF page, or per run of paragraphs). A scanned PDF page has no text layer, so it becomes a row saying so until the OCR step lands. `scripts/import_proof.py` is the real-model check that an agent maps unfamiliar exports (odd column names) and answers from them; it needs the model service, so it has not been run in the cloud.
 
 ### Business apps and web APIs
 
