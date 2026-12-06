@@ -5282,30 +5282,6 @@ export function setConnectionAccess(id: string, access: Connection["access"]) {
   return call<{ ok: boolean }>("/api/connections/access", { method: "POST", body: { id, access } });
 }
 
-export type LibraryEntry = {
-  id: string;
-  kind: "skill" | "subagent" | "app" | "tool";
-  name: string;
-  description: string;
-  author: string;
-  version: number;
-  origin: "baseline" | "improved" | "learned";
-  proof: "built" | "not_yet_proven" | null;
-  builtin: boolean;
-  params: string[];
-  fields: string[];
-  instructions: string;
-  template: string;
-};
-
-export function listLibrary() {
-  return call<{ items: LibraryEntry[] }>("/api/library");
-}
-
-export function installSuiteItem(itemId: string) {
-  return call<{ installed: string }>("/api/suite/install", { method: "POST", body: { item_id: itemId } });
-}
-
 export type CatalogUpdate = { id: string; name: string; kind: "new" | "changed"; changes: string[]; refused: string | null };
 
 export function listCatalogUpdates() {

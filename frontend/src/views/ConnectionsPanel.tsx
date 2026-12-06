@@ -18,6 +18,45 @@ import {
   type ConnectionsPayload,
 } from "@/lib/api";
 
+/** What a permission means, in plain words. Anything not listed is shown as the provider names it. */
+const SCOPE_WORDS: Record<string, string> = {
+  "User.Read": "See who you are",
+  "Mail.Read": "Read your mail",
+  "Mail.ReadWrite": "Read and organise your mail",
+  "Mail.Send": "Send mail as you (always asks you first)",
+  "Calendars.Read": "Read your calendar",
+  "Calendars.ReadWrite": "Read and change your calendar",
+  "Files.Read": "Read your files",
+  "Files.ReadWrite": "Read and change your files",
+  "ChannelMessage.Read.All": "Read Teams channel messages",
+  "ChannelMessage.Send": "Post in Teams channels (always asks you first)",
+  "Team.ReadBasic.All": "See which teams you are in",
+  "gmail.readonly": "Read your Gmail",
+  "gmail.modify": "Read and organise your Gmail",
+  "calendar.readonly": "Read your calendar",
+  "calendar": "Read and change your calendar",
+  "drive.readonly": "Read your Drive files",
+  "drive.file": "Add and change files Ergon makes in Drive",
+  "documents.readonly": "Read your documents",
+  "documents": "Read and change your documents",
+  "spreadsheets.readonly": "Read your spreadsheets",
+  "spreadsheets": "Read and change your spreadsheets",
+  "presentations.readonly": "Read your presentations",
+  "presentations": "Read and change your presentations",
+};
+const HIDDEN_SCOPES = new Set(["openid", "email", "profile", "offline_access"]);
+
+function scopeWords(scopes: string | null): string[] {
+  const out = new Set<string>();
+  for (const raw of (scopes ?? "").split(/\s+/)) {
+    const key = raw.split("/").pop() ?? raw;
+    if (raw && !HIDDEN_SCOPES.has(raw)) out.add(SCOPE_WORDS[key] ?? key);
+  }
+  return [...out];
+}
+
+const BRAND = { microsoft: "Microsoft", google: "Google" } as const;
+
 const RISK = { low: "success", medium: "warning", high: "error" } as const;
 
 function SetupForm({ c, redirect, onDone }: { c: Connection; redirect: string | null; onDone: () => void }) {
@@ -45,7 +84,10 @@ function SetupForm({ c, redirect, onDone }: { c: Connection; redirect: string | 
 
   return (
     <div className="flex flex-col gap-3 rounded-md bg-board p-3 text-sm">
-      <p className="font-medium text-ink">One-time setup for your company</p>
+      <p className="font-medium text-ink">One-time setup, done once for the whole company</p>
+      <p className="text-ink-2">
+        {BRAND[provider]} only lets an app sign people in after it is registered with them. You do that once here; after that, everyone just signs in on {BRAND[provider]}'s own page, and no password is ever typed into Ergon.
+      </p>
       <ol className="list-decimal space-y-1 pl-5 text-ink-2">
         {c.setup.map((s) => (
           <li key={s}>{s}</li>
@@ -135,7 +177,7 @@ function ConnectionCard({ c, data, reload }: { c: Connection; data: ConnectionsP
         ))}
       </ul>
       <p className="text-xs text-ink-3">
-        {c.risk_note} Signs in with: {c.auth}.
+        {c.risk_note} How it signs in: {c.auth}.
       </p>
 
       {built && data.can_manage && (
@@ -156,28 +198,45 @@ function ConnectionCard({ c, data, reload }: { c: Connection; data: ConnectionsP
         </div>
       )}
 
+      {oauth && c.connected && (
+        <div className="flex flex-col gap-1 text-xs text-ink-3">
+          <p className="font-medium text-ink-2">What Ergon can do on your account</p>
+          <ul className="list-disc pl-5">
+            {scopeWords(c.scopes).map((w) => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-ink-2" role="status">
-          {c.status === "connected" ? `Connected${c.account ? ` as ${c.account}` : ""}` : c.status === "needs_setup" ? (c.configured ? "Ready to sign in" : "Not connected") : "Cannot be connected yet"}
+          {c.status === "connected"
+            ? `Signed in${c.account ? ` as ${c.account}` : ""}`
+            : c.status === "not_available"
+              ? "Cannot be connected yet"
+              : oauth && !c.configured
+                ? data.can_manage ? "Needs one-time company setup" : "Ask your administrator to set this up once"
+                : "Not signed in"}
         </span>
         {c.status === "not_available" && (
           <Button size="xs" variant="outline" disabled>
             Connect
           </Button>
         )}
-        {oauth && c.status !== "connected" && data.can_manage && (
-          <Button size="xs" variant="outline" onClick={() => setOpen((o) => !o)}>
-            {open ? "Hide setup" : c.configured ? "Change setup" : "Connect"}
-          </Button>
-        )}
         {oauth && c.configured && c.status !== "connected" && (
           <Button size="xs" loading={busy} onClick={() => void signIn()}>
-            Sign in
+            Sign in with {BRAND[c.provider!]}
+          </Button>
+        )}
+        {oauth && c.status !== "connected" && data.can_manage && (
+          <Button size="xs" variant="outline" onClick={() => setOpen((o) => !o)}>
+            {open ? "Hide setup" : c.configured ? "Change company setup" : "Set up sign-in"}
           </Button>
         )}
         {oauth && c.connected && (
-          <Button size="xs" variant="outline" disabled={busy} onClick={() => void act(() => disconnectPluginOAuth(c.provider!), "Signed out.")}>
-            Sign out
+          <Button size="xs" variant="outline" disabled={busy} onClick={() => void act(() => disconnectPluginOAuth(c.provider!), "Disconnected. You can also remove Ergon under your account's app permissions.")}>
+            Disconnect
           </Button>
         )}
         {!oauth && built && (
@@ -260,14 +319,14 @@ export function ConnectionsPanel() {
       <div>
         <h2 className="text-ui font-medium text-ink">Connections</h2>
         <p className="text-xs text-ink-3">
-          Connect the apps your agents work in. Reading is free; anything that sends, posts or changes something waits for a person to approve it. Each company approves each service once (for Microsoft and Google that is a one-time app registration, and your IT admin may need to consent).
+          Connect the apps your agents work in. Sign in on the service's own page; no passwords or keys are typed into Ergon. Reading is free; anything that sends, posts or changes something waits for a person to approve it. Each service still needs a one-time company setup (for Microsoft and Google, registering the app once), and your IT admin may need to consent.
         </p>
       </div>
       {data && <CatalogUpdates canManage={data.can_manage} />}
       {!data ? (
         <p className="text-sm text-ink-3">Loading…</p>
       ) : (
-        <ul className="grid min-w-0 gap-3 lg:grid-cols-2">
+        <ul className="flex min-w-0 flex-col gap-3">
           {data.connections.map((c) => (
             <ConnectionCard key={c.id} c={c} data={data} reload={load} />
           ))}
