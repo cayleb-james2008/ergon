@@ -244,6 +244,23 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// `ERGON_SECRET_KEY` should be a random 256-bit key (64 hex chars or 32
+/// bytes base64). A passphrase still works (existing installs keep their
+/// vault), but it gets one unsalted SHA-256, so say so once, loudly.
+fn warn_if_passphrase_key(raw: &str) {
+    let trimmed = raw.trim();
+    if decode_hex_32(trimmed).is_some() || base64_decode(trimmed).is_ok_and(|d| d.len() == 32) {
+        return;
+    }
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        let msg = "ERGON_SECRET_KEY is a passphrase, not a random 256-bit key: the secret vault is only as strong as that passphrase. \
+                   Use 64 hex characters (for example `openssl rand -hex 32`) on new installs; changing the key means re-entering saved secrets.";
+        crate::logging::warn("ergon::secret_store", msg);
+        eprintln!("WARNING: {msg}");
+    });
+}
+
 fn derive_key_from_str(raw: &str) -> KeyBytes {
     let trimmed = raw.trim();
     if let Some(exact) = decode_hex_32(trimmed) {
@@ -562,6 +579,7 @@ fn resolve_master_key(
     if ov.as_ref().and_then(|o| o.key.as_ref()).is_none() {
         if let Ok(env_key) = std::env::var("ERGON_SECRET_KEY") {
             if !env_key.trim().is_empty() {
+                warn_if_passphrase_key(&env_key);
                 return Ok(Some((derive_key_from_str(&env_key), KeySource::Env)));
             }
         }

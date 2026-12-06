@@ -766,6 +766,15 @@ fn read_stdio_jsonrpc_response(
     }
 }
 
+/// Inherited by stdio MCP children (npx/uvx/python need these to start).
+const STDIO_ENV_ALLOWLIST: &[&str] = &[
+    "PATH", "HOME", "USERPROFILE", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP",
+    "SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA",
+    "PROGRAMFILES", "ProgramFiles", "ProgramData", "HOMEDRIVE", "HOMEPATH",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+    "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
+];
+
 fn run_stdio_mcp_session(
     cfg: &Config,
     server: &McpServerSpec,
@@ -781,11 +790,14 @@ fn run_stdio_mcp_session(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .env_remove("ERGON_MODEL_API_KEY")
-        .env_remove("ERGON_API_KEY")
-        .env_remove("ERGON_GATE_TOKEN")
-        .env_remove("ERGON_MCP_INBOUND_TOKEN")
-        .env_remove("ERGON_SECRET_KEY");
+        // The child gets a clean environment: only what a program needs to
+        // start, plus the env this server declares. Never the server's secrets.
+        .env_clear();
+    for name in STDIO_ENV_ALLOWLIST {
+        if let Some(v) = std::env::var_os(name) {
+            cmd.env(name, v);
+        }
+    }
     for (k, v) in env_pairs {
         validate_env_var_name(&k)?;
         cmd.env(k, v);
