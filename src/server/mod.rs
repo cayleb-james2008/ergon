@@ -121,6 +121,8 @@ pub struct AppState {
     pub mgmt_allow_ips: Vec<IpAllowEntry>,
     /// Server startup instant for uptime reporting in diagnostics.
     pub started_at: std::time::Instant,
+    /// How long one request may take to arrive once it starts (`ERGON_REQUEST_DEADLINE_SECS`, default 30).
+    pub request_deadline: std::time::Duration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -664,6 +666,9 @@ pub(super) fn serve_inner(
         local_ips,
         mgmt_allow_ips,
         started_at: std::time::Instant::now(),
+        request_deadline: std::time::Duration::from_secs(
+            std::env::var("ERGON_REQUEST_DEADLINE_SECS").ok().and_then(|v| v.trim().parse().ok()).filter(|&s| s > 0).unwrap_or(30),
+        ),
     });
     // Recover any stale "running" pipeline runs left behind by a prior server exit.
     {
@@ -779,12 +784,16 @@ pub(super) fn serve_inner(
 
     while !shutdown_requested() {
         match listener.accept() {
-            Ok((mut stream, _)) => {
+            Ok((mut stream, addr)) => {
                 // Ensure accepted client sockets use blocking I/O with explicit
                 // per-phase timeouts even on OSes where accept inherits O_NONBLOCK.
                 let _ = stream.set_nonblocking(false);
                 let prev = active_conns.fetch_add(1, Ordering::SeqCst);
-                if prev >= MAX_ACTIVE_CONNS {
+                // One public address may not hold every place (slowloris). Behind a
+                // trusted proxy every visitor shares the proxy's address: not counted.
+                let peer_ip = (!state.trust_proxy).then_some(addr.ip());
+                let ip_place = if prev < MAX_ACTIVE_CONNS { live_conns.claim_ip(peer_ip) } else { None };
+                if ip_place.is_none() {
                     active_conns.fetch_sub(1, Ordering::SeqCst);
                     let body = r#"{"error":"server busy — too many concurrent connections"}"#;
                     let resp = format!(
@@ -798,6 +807,7 @@ pub(super) fn serve_inner(
                 let guard = live::RequestPlace {
                     active: active_conns.clone(),
                     live: live_conns.clone(),
+                    ip: ip_place.flatten(),
                 };
                 let (lock, cvar) = &*pool;
                 let mut inner = lock.lock().unwrap_or_else(|p| p.into_inner());
@@ -936,6 +946,8 @@ pub(super) fn serve_inner(
 
 pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<AppState>) -> std::io::Result<()> {
     let _ = stream.set_nodelay(true);
+    // A client that stops reading cannot pin this worker on a blocked write.
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
     // A banned scanner is dropped before one byte of its request is read
     // (never this computer: loopback is never banned).
     let peer = stream.peer_addr().ok().map(|a| a.ip());
@@ -987,7 +999,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         } else {
             std::time::Duration::from_secs(2)
         };
-        let req = match read_request_from(&mut reader, initial_wait, req_idx > 0) {
+        let req = match read_request_from(&mut reader, initial_wait, req_idx > 0, state.request_deadline) {
             Some(r) => r,
             None => break,
         };
