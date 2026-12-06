@@ -818,10 +818,16 @@ fn check_auto_rollback_unlocked(
     let active_v = versions[pos].active_version;
     let baseline = versions[pos].baseline_live_score;
     let outcomes = load_outcomes_unlocked(root_data_dir);
-    let matching: Vec<&OutcomeRecord> = outcomes
+    // One vote per person: only each person's latest outcome counts, so one
+    // caller repeating a denial can never roll back a shared item alone.
+    let mut latest: HashMap<&str, &OutcomeRecord> = HashMap::new();
+    for o in outcomes
         .iter()
         .filter(|o| o.artifact_id == artifact_id && o.artifact_version == active_v)
-        .collect();
+    {
+        latest.insert(o.person_id.as_str(), o);
+    }
+    let matching: Vec<&OutcomeRecord> = latest.into_values().collect();
 
     if matching.len() < 2 {
         return (None, None);
@@ -2140,7 +2146,7 @@ pub fn improve_library_item(
     // queue a company promotion proposal instead of overwriting shared library.json.
     let auth_has_users = crate::auth::AuthStore::load(root_data_dir).has_users();
     let can_mutate_shared = !auth_has_users
-        || crate::auth::resolve_person_role(root_data_dir, author).can_manage_clients();
+        || crate::auth::resolve_person_role(root_data_dir, author).is_admin();
 
     let new_test_values = args["tests"].as_array().cloned().unwrap_or_default();
 
@@ -2727,11 +2733,17 @@ mod tests {
         );
         assert!(o1.rolled_back_to.is_none());
 
-        let o2 = record_outcome(
+        // The same person denying again is still one vote: no rollback on their say alone.
+        let o1_again = record_outcome(
             &root_data,
             Some(&mut lib),
-            make_outcome("greeter-tool", "tool", 2, "run-2", Some(false), 1),
+            make_outcome("greeter-tool", "tool", 2, "run-1b", Some(false), 1),
         );
+        assert!(o1_again.rolled_back_to.is_none(), "one person cannot roll back a shared item");
+
+        let mut bob = make_outcome("greeter-tool", "tool", 2, "run-2", Some(false), 1);
+        bob.person_id = "bob".to_string();
+        let o2 = record_outcome(&root_data, Some(&mut lib), bob);
         assert_eq!(o2.rolled_back_to, Some(1));
         assert_eq!(lib.get("greeter-tool").unwrap().version, 1);
         assert!(lib.get("greeter-tool").unwrap().source.contains("hello ${name}"));
