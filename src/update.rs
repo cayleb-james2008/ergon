@@ -9,6 +9,11 @@
 //! replaces the running executable (atomically on Unix; by renaming the old
 //! file aside on Windows). The new version runs after a restart.
 //!
+//! The program being replaced is kept beside it as `<name>.prev`. The new
+//! version is on trial until it answers its own health check; one that crashes
+//! while starting, or never answers, is swapped back (see "keeping the previous
+//! program" below).
+//!
 //! Safety rules: nothing is fetched when the mode is `off`; the API base must be
 //! https (plain http is allowed for a loopback address only, so tests can use a
 //! local server); a download is size-capped and must match its declared size;
@@ -22,8 +27,12 @@
 //!   `<PREFIX>_UPDATE_API`   API base, default `https://api.github.com`
 //!   `<PREFIX>_UPDATE_DEV`   `1` allows replacing a cargo-built binary (tests)
 
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::{DigitallySignedStruct, SignatureScheme};
+use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 use serde_json::{json, Value};
-use std::io::Read;
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -474,6 +483,7 @@ impl Updater {
             "release_url": s.latest.as_ref().filter(|_| available).map(|r| r.url.clone()),
             "error": s.error,
             "staged": s.applied,
+            "undone": read_record(&self.cfg.exe).undone,
             "can_apply": self.cfg.may_apply && s.mode != Mode::Off && available && s.applied.is_none() && !self.is_dev_build() && !self.would_cross_edition(),
             "dev_build": self.is_dev_build(),
         })
@@ -498,6 +508,7 @@ impl Updater {
             "release_url": s.latest.as_ref().filter(|_| available).map(|r| r.url.clone()),
             "error": s.error,
             "staged": s.applied,
+            "undone": read_record(&self.cfg.exe).undone,
             "is_admin": is_admin,
             "can_manage": is_admin,
             "gated": gated,
@@ -555,6 +566,16 @@ impl Updater {
         Ok(rel.version)
     }
 
+    /// What `auto` mode does with a newer release: install it, unless it is one
+    /// that was swapped back here. A person can still choose that one.
+    fn apply_unattended(&self) -> Result<(), String> {
+        let latest = self.state.lock().unwrap().latest.as_ref().map(|r| r.version.clone());
+        if latest.is_some() && latest == read_record(&self.cfg.exe).undone {
+            return Ok(());
+        }
+        self.apply().map(|_| ())
+    }
+
     /// Starts the new build in place of this process. Does not return on success.
     pub fn restart(&self) -> Result<(), String> {
         self.restart_inner(self.cfg.may_apply)
@@ -587,7 +608,7 @@ impl Updater {
                 if mode != Mode::Off {
                     let snap = me.check_now();
                     if mode == Mode::Auto && snap["available"] == json!(true) {
-                        if let Err(e) = me.apply() {
+                        if let Err(e) = me.apply_unattended() {
                             me.state.lock().unwrap().error = Some(e);
                         }
                     }
@@ -643,8 +664,16 @@ fn install(cfg: &Config, rel: &Release) -> Result<(), String> {
         let _ = std::fs::remove_file(&staged);
         return Err(e);
     }
+    let before = match keep_previous(&cfg.exe, cfg.current, &rel.version) {
+        Ok(before) => before,
+        Err(e) => {
+            let _ = std::fs::remove_file(&staged);
+            return Err(e);
+        }
+    };
     if let Err(e) = swap(&cfg.exe, &staged) {
         let _ = std::fs::remove_file(&staged);
+        let _ = write_record(&cfg.exe, &before);
         return Err(e);
     }
     Ok(())
@@ -722,9 +751,8 @@ fn swap(exe: &Path, staged: &Path) -> Result<(), String> {
 /// Removes files a previous update left next to the executable.
 fn cleanup_leftovers(exe: &Path) {
     let _ = std::fs::remove_file(exe.with_extension("old"));
-    if let Some(dir) = exe.parent() {
-        let _ = std::fs::remove_file(dir.join(format!("{}.new", file_name(exe))));
-    }
+    let _ = std::fs::remove_file(beside(exe, "new"));
+    let _ = std::fs::remove_file(beside(exe, "prev.new"));
 }
 
 #[cfg(unix)]
@@ -738,6 +766,350 @@ fn relaunch(exe: &Path, args: &[String]) -> Result<(), String> {
 fn relaunch(exe: &Path, args: &[String]) -> Result<(), String> {
     std::process::Command::new(exe).args(args).spawn().map_err(|e| format!("could not start the new build: {e}"))?;
     std::process::exit(0);
+}
+
+// ------------------------------------------------- keeping the previous program
+//
+// An update copies the program it is about to replace to `<name>.prev` and notes
+// the new version "on trial" in `<name>.update.json`, both beside the executable.
+// The next start of the new version holds `<name>.update.lock` and confirms
+// itself once its server answers. If an earlier start never got that far, or the
+// server stays silent, the previous program is put back and started instead.
+//
+// shortcut: this restores the program, not the data folder. Before the first
+// release that rewrites stored data so that the old program cannot read it, that
+// release must not be swapped back by itself.
+
+/// How long a new version runs before it is first asked whether it is answering.
+const ANSWER_AFTER: Duration = Duration::from_secs(15);
+const ASK_EVERY: Duration = Duration::from_secs(2);
+/// How long a new version may stay silent before the previous one returns.
+const TRIAL_DEADLINE: Duration = Duration::from_secs(180);
+
+#[derive(Clone, Default, Debug, PartialEq)]
+struct Record {
+    /// The installed version, until it has answered once.
+    trial: Option<Trial>,
+    /// The last version that was swapped back; `auto` mode leaves it alone.
+    undone: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Trial {
+    version: String,
+    /// The version kept as `<name>.prev`.
+    from: String,
+    /// Starts that have neither answered nor been stopped on purpose.
+    starts: u64,
+}
+
+fn beside(exe: &Path, suffix: &str) -> PathBuf {
+    exe.with_file_name(format!("{}.{suffix}", file_name(exe)))
+}
+
+fn read_record(exe: &Path) -> Record {
+    let v: Value = std::fs::read(beside(exe, "update.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let t = &v["trial"];
+    Record {
+        trial: t["version"].as_str().map(|version| Trial {
+            version: version.to_string(),
+            from: t["from"].as_str().unwrap_or("").to_string(),
+            starts: t["starts"].as_u64().unwrap_or(0),
+        }),
+        undone: v["undone"].as_str().map(str::to_string),
+    }
+}
+
+fn write_record(exe: &Path, r: &Record) -> Result<(), String> {
+    let trial = r.trial.as_ref().map(|t| json!({"version": t.version, "from": t.from, "starts": t.starts}));
+    let path = beside(exe, "update.json");
+    let body = json!({"trial": trial, "undone": r.undone}).to_string();
+    crate::tools::atomic_write_bytes_with_mode(&path, body.as_bytes(), Some(0o644)).map_err(|e| format!("cannot write {}: {}", file_name(&path), e.kind()))
+}
+
+/// Run before the swap. Returns the record as it was, to restore if the swap fails.
+fn keep_previous(exe: &Path, current: &str, new: &str) -> Result<Record, String> {
+    let before = read_record(exe);
+    let prev = beside(exe, "prev");
+    let from = match &before.trial {
+        // The installed program has never answered, so the one kept before it is
+        // still the last that worked.
+        Some(t) if prev.is_file() => t.from.clone(),
+        _ => {
+            let part = beside(exe, "prev.new");
+            let copied = std::fs::copy(exe, &part).and_then(|_| {
+                // Best effort: an install without write permission cannot be synced.
+                if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&part) {
+                    let _ = f.sync_all();
+                }
+                std::fs::rename(&part, &prev)
+            });
+            if let Err(e) = copied {
+                let _ = std::fs::remove_file(&part);
+                return Err(format!("cannot keep a copy of {}, so it was not replaced: {}", file_name(exe), e.kind()));
+            }
+            current.to_string()
+        }
+    };
+    let mut record = before.clone();
+    record.trial = Some(Trial { version: new.to_string(), from, starts: 0 });
+    if record.undone.as_deref() == Some(new) {
+        record.undone = None;
+    }
+    write_record(exe, &record)?;
+    Ok(before)
+}
+
+/// Puts the kept program back over a version that did not work. Returns the
+/// version it restored.
+fn go_back(exe: &Path) -> Result<String, String> {
+    let mut record = read_record(exe);
+    let Some(trial) = record.trial.take() else { return Err("no new version is on trial".to_string()) };
+    let prev = beside(exe, "prev");
+    if !prev.is_file() {
+        let _ = write_record(exe, &record);
+        return Err(format!("{} is missing", file_name(&prev)));
+    }
+    // Noted before the swap, so that `auto` mode cannot reinstall it even if
+    // this process is cut short here.
+    record.undone = Some(trial.version.clone());
+    write_record(exe, &Record { trial: Some(trial.clone()), undone: record.undone.clone() })?;
+    swap(exe, &prev)?;
+    let _ = write_record(exe, &record);
+    Ok(trial.from)
+}
+
+/// A start of a new version that has not answered yet. The lock is held for the
+/// life of the process, so a second launch leaves the trial alone.
+pub struct TrialRun {
+    exe: PathBuf,
+    version: String,
+    _lock: std::fs::File,
+}
+
+impl TrialRun {
+    fn pending(&self) -> bool {
+        read_record(&self.exe).trial.is_some_and(|t| t.version == self.version)
+    }
+
+    fn change(&self, f: impl FnOnce(&mut Record)) {
+        if self.pending() {
+            let mut record = read_record(&self.exe);
+            f(&mut record);
+            if let Err(e) = write_record(&self.exe, &record) {
+                crate::logging::warn("ergon::update", &e);
+            }
+        }
+    }
+
+    /// It answered: it stays.
+    fn confirm(&self) {
+        self.change(|r| r.trial = None);
+    }
+
+    /// Stopped for a reason that says nothing about this version.
+    fn stopped_on_purpose(&self) {
+        self.change(|r| {
+            if let Some(t) = &mut r.trial {
+                t.starts = 0;
+            }
+        });
+    }
+}
+
+pub enum Boot {
+    Normal,
+    OnTrial(TrialRun),
+    /// The previous program (this version of it) was put back; start it instead.
+    WentBack(String),
+}
+
+/// Looks at the record before serving. `running` is this build's version.
+pub fn boot_guard(exe: &Path, running: &str) -> Boot {
+    if read_record(exe).trial.is_none() {
+        return Boot::Normal;
+    }
+    let Ok(lock) = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(beside(exe, "update.lock")) else {
+        return Boot::Normal;
+    };
+    if lock.try_lock().is_err() {
+        // Another process is the trial run: opening Ergon again is not a failure.
+        return Boot::Normal;
+    }
+    let mut record = read_record(exe);
+    let Some(trial) = record.trial.as_mut() else { return Boot::Normal };
+    if trial.version != running {
+        // Reinstalled some other way: nothing here is on trial any more.
+        record.trial = None;
+        let _ = write_record(exe, &record);
+        return Boot::Normal;
+    }
+    if trial.starts > 0 {
+        return match go_back(exe) {
+            Ok(from) => Boot::WentBack(from),
+            Err(e) => {
+                crate::logging::error("ergon::update", &format!("version {running} did not start properly and the previous one could not be put back: {e}"));
+                Boot::Normal
+            }
+        };
+    }
+    trial.starts = 1;
+    if let Err(e) = write_record(exe, &record) {
+        crate::logging::warn("ergon::update", &e);
+        return Boot::Normal;
+    }
+    Boot::OnTrial(TrialRun { exe: exe.to_path_buf(), version: running.to_string(), _lock: lock })
+}
+
+static TRIAL: std::sync::OnceLock<TrialRun> = std::sync::OnceLock::new();
+
+/// Called when the program is about to serve. Starts the previous program in
+/// place of this one if the new version has already failed once, and watches a
+/// version that is on trial.
+pub fn guard_start(exe: &Path, running: &str, args: &[String]) {
+    match boot_guard(exe, running) {
+        Boot::Normal => {}
+        Boot::WentBack(from) => {
+            crate::logging::error("ergon::update", &format!("version {running} did not start properly; going back to {from}"));
+            if let Err(e) = relaunch(exe, args) {
+                crate::logging::error("ergon::update", &e);
+            }
+        }
+        Boot::OnTrial(trial) => {
+            // From here on a stop request is recorded instead of killing the
+            // process outright, so it is not mistaken for a failed start.
+            crate::server::install_shutdown_handlers();
+            if TRIAL.set(trial).is_err() {
+                return;
+            }
+            let args = args.to_vec();
+            std::thread::spawn(move || {
+                let Some(trial) = TRIAL.get() else { return };
+                if swap_back_if_silent(trial, TRIAL_DEADLINE, crate::server::shutdown_requested) {
+                    crate::logging::error("ergon::update", &format!("version {} never answered; the previous version is back", trial.version));
+                    if let Err(e) = relaunch(&trial.exe, &args) {
+                        crate::logging::error("ergon::update", &e);
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// Waits for a trial to be confirmed. True if the deadline passed first and the
+/// previous program was put back.
+fn swap_back_if_silent(trial: &TrialRun, deadline: Duration, stopping: impl Fn() -> bool) -> bool {
+    let started = std::time::Instant::now();
+    while trial.pending() && !stopping() {
+        let left = deadline.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return match go_back(&trial.exe) {
+                Ok(_) => true,
+                Err(e) => {
+                    crate::logging::error("ergon::update", &format!("the previous version could not be put back: {e}"));
+                    false
+                }
+            };
+        }
+        std::thread::sleep(left.min(Duration::from_millis(200)));
+    }
+    false
+}
+
+/// For the server, once it accepts connections: if this start is a trial, ask it
+/// whether it answers and keep the new version when it does. `cert_sha256` is set
+/// when it serves HTTPS, `gate` when it expects the hosting gate header.
+pub fn confirm_when_answering(addr: SocketAddr, cert_sha256: Option<String>, gate: Option<String>) {
+    let Some(trial) = TRIAL.get() else { return };
+    std::thread::spawn(move || {
+        std::thread::sleep(ANSWER_AFTER);
+        while trial.pending() {
+            if answers_health(addr, cert_sha256.as_deref(), gate.as_deref()) {
+                trial.confirm();
+                crate::logging::info("ergon::update", &format!("version {} is answering; the update is kept", trial.version));
+                return;
+            }
+            std::thread::sleep(ASK_EVERY);
+        }
+    });
+}
+
+/// A stop that was asked for, or an address that cannot be opened, is not the
+/// new version's failure.
+pub fn trial_stopped_on_purpose() {
+    if let Some(trial) = TRIAL.get() {
+        trial.stopped_on_purpose();
+    }
+}
+
+/// Whether this server answers its own health check. Any answer short of a 5xx
+/// counts: a refusal still shows the program is serving, and no setting of a hub
+/// may undo a good update.
+fn answers_health(mut addr: SocketAddr, cert_sha256: Option<&str>, gate: Option<&str>) -> bool {
+    if addr.ip().is_unspecified() {
+        let loopback: IpAddr = if addr.is_ipv4() { Ipv4Addr::LOCALHOST.into() } else { Ipv6Addr::LOCALHOST.into() };
+        addr.set_ip(loopback);
+    }
+    let wait = Duration::from_secs(5);
+    let Ok(mut socket) = TcpStream::connect_timeout(&addr, wait) else { return false };
+    let _ = socket.set_read_timeout(Some(wait));
+    let _ = socket.set_write_timeout(Some(wait));
+    let gate = gate.filter(|g| !g.contains(['\r', '\n'])).map(|g| format!("X-Ergon-Gate: {g}\r\n")).unwrap_or_default();
+    // The loopback name passes the server's Host check on every setup.
+    let request = format!("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{gate}Connection: close\r\n\r\n", addr.port());
+    let Some(pin) = cert_sha256 else { return answered(&mut socket, &request) };
+    let Ok(mut tls) = pinned_client(pin, addr.ip()) else { return false };
+    answered(&mut rustls::Stream::new(&mut tls, &mut socket), &request)
+}
+
+fn answered(stream: &mut (impl Read + Write), request: &str) -> bool {
+    if stream.write_all(request.as_bytes()).and_then(|()| stream.flush()).is_err() {
+        return false;
+    }
+    // "HTTP/1.1 200" is 12 bytes.
+    let mut head = [0u8; 12];
+    stream.read_exact(&mut head).is_ok() && head.starts_with(b"HTTP/1.") && (b'1'..=b'4').contains(&head[9])
+}
+
+/// A TLS client that talks only to the certificate this server loaded. It is
+/// often self-signed, so there is no chain to check.
+fn pinned_client(cert_sha256: &str, ip: IpAddr) -> Result<rustls::ClientConnection, rustls::Error> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = Arc::new(OnlyThisCert { sha256: cert_sha256.to_string(), provider: provider.clone() });
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
+    rustls::ClientConnection::new(Arc::new(config), ServerName::IpAddress(ip.into()))
+}
+
+#[derive(Debug)]
+struct OnlyThisCert {
+    sha256: String,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+}
+
+impl ServerCertVerifier for OnlyThisCert {
+    fn verify_server_cert(&self, end_entity: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
+        if crate::tripwire::sha256_hex(end_entity.as_ref()) == self.sha256 {
+            Ok(ServerCertVerified::assertion())
+        } else {
+            Err(rustls::Error::General("not this server's certificate".to_string()))
+        }
+    }
+
+    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.provider.signature_verification_algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider.signature_verification_algorithms.supported_schemes()
+    }
 }
 
 // ----------------------------------------------------------------- tests
@@ -1134,5 +1506,131 @@ mod tests {
         } else {
             assert_eq!(default_repo(), PUBLIC_REPO);
         }
+    }
+
+    // ---- keeping the previous program
+
+    const NEW: &[u8] = b"#!/bin/sh\necho 'ergon 0.3.0'\n";
+
+    /// An install as an update leaves it: the new program in place, the one it
+    /// replaced beside it, and the new version on trial.
+    #[cfg(unix)]
+    fn on_trial(name: &str) -> (PathBuf, PathBuf) {
+        let dir = tmp(name);
+        let exe = fake_exe(&dir, "0.3.0");
+        std::fs::write(dir.join("ergon.prev"), "#!/bin/sh\necho 'ergon 0.2.0'\n").unwrap();
+        write_record(&exe, &Record { trial: Some(Trial { version: "0.3.0".into(), from: "0.2.0".into(), starts: 0 }), undone: None }).unwrap();
+        (dir, exe)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installing_keeps_the_program_it_replaces_even_when_installed_twice() {
+        let dir = tmp("keep");
+        let exe = fake_exe(&dir, "0.2.0");
+        let old = std::fs::read(&exe).unwrap();
+        let m = mock("0.3.0", NEW.to_vec(), Some(sha256_hex(NEW)), None);
+        updater(&m, &exe, Mode::Notify, true).apply().unwrap();
+        assert_eq!(std::fs::read(dir.join("ergon.prev")).unwrap_or_default(), old);
+        assert_eq!(read_record(&exe).trial, Some(Trial { version: "0.3.0".into(), from: "0.2.0".into(), starts: 0 }));
+
+        // A newer release installed before any restart keeps the program that is
+        // known to work, not the one nobody has run yet.
+        let newer = b"#!/bin/sh\necho 'ergon 0.4.0'\n".to_vec();
+        let m = mock("0.4.0", newer.clone(), Some(sha256_hex(&newer)), None);
+        updater(&m, &exe, Mode::Notify, true).apply().unwrap();
+        assert_eq!(std::fs::read(dir.join("ergon.prev")).unwrap_or_default(), old);
+        assert_eq!(read_record(&exe).trial.map(|t| (t.version, t.from)), Some(("0.4.0".into(), "0.2.0".into())));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn auto_mode_leaves_a_swapped_back_version_to_a_person() {
+        let dir = tmp("undone");
+        let exe = fake_exe(&dir, "0.2.0");
+        let before = std::fs::read(&exe).unwrap();
+        write_record(&exe, &Record { trial: None, undone: Some("0.3.0".into()) }).unwrap();
+        let m = mock("0.3.0", NEW.to_vec(), Some(sha256_hex(NEW)), None);
+        let u = updater(&m, &exe, Mode::Auto, true);
+        assert_eq!(u.check_now()["undone"], json!("0.3.0"));
+        u.apply_unattended().unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), before, "not installed again by itself");
+        assert_eq!(u.apply().unwrap(), "0.3.0", "a person may still choose it");
+        assert_eq!(read_record(&exe).undone, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_version_that_stays_silent_is_swapped_back_without_waiting_for_a_restart() {
+        let (_dir, exe) = on_trial("silent");
+        let Boot::OnTrial(trial) = boot_guard(&exe, "0.3.0") else { panic!("not on trial") };
+        assert!(swap_back_if_silent(&trial, Duration::from_millis(200), || false));
+        assert!(std::fs::read_to_string(&exe).unwrap().contains("0.2.0"));
+        assert_eq!(read_record(&exe), Record { trial: None, undone: Some("0.3.0".into()) });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_confirmed_or_stopping_version_is_left_in_place() {
+        let (_dir, exe) = on_trial("answered");
+        let Boot::OnTrial(trial) = boot_guard(&exe, "0.3.0") else { panic!("not on trial") };
+        assert!(!swap_back_if_silent(&trial, Duration::from_millis(200), || true), "asked to stop");
+        trial.confirm();
+        assert!(!swap_back_if_silent(&trial, Duration::from_millis(200), || false), "it answered");
+        assert!(std::fs::read_to_string(&exe).unwrap().contains("0.3.0"));
+        assert_eq!(read_record(&exe), Record::default());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_put_there_some_other_way_is_not_on_trial() {
+        let (_dir, exe) = on_trial("replaced");
+        assert!(matches!(boot_guard(&exe, "0.5.0"), Boot::Normal));
+        assert_eq!(read_record(&exe).trial, None);
+        assert!(std::fs::read_to_string(&exe).unwrap().contains("0.3.0"), "left as it is");
+    }
+
+    #[test]
+    fn the_self_check_accepts_only_this_servers_own_certificate() {
+        let dir = tmp("pin");
+        let (cert, key) = crate::tls::ensure_self_signed_cert(&dir, &[]).unwrap();
+        let tls = crate::tls::load_tls_config(&cert, &key, true).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tls.server_config.clone();
+        std::thread::spawn(move || {
+            for mut sock in listener.incoming().flatten() {
+                let mut conn = rustls::ServerConnection::new(server.clone()).unwrap();
+                let mut stream = rustls::Stream::new(&mut conn, &mut sock);
+                if stream.read(&mut [0u8; 512]).is_ok() {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    let _ = stream.flush();
+                }
+            }
+        });
+        assert!(answers_health(addr, Some(&tls.fingerprint_sha256), None));
+        assert!(!answers_health(addr, Some(&"0".repeat(64)), None), "someone else's certificate is refused");
+        assert!(!answers_health(addr, None, None), "plain HTTP gets no answer from an HTTPS server");
+    }
+
+    #[test]
+    fn a_refusal_counts_as_answering_and_a_server_error_does_not() {
+        for (status, expected) in [("200 OK", true), ("401 Unauthorized", true), ("403 Forbidden", true), ("500 Internal Server Error", false), ("503 Service Unavailable", false)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut request = [0u8; 512];
+                let n = sock.read(&mut request).unwrap();
+                let _ = write!(sock, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                String::from_utf8_lossy(&request[..n]).to_string()
+            });
+            assert_eq!(answers_health(addr, None, Some("hosting-secret")), expected, "{status}");
+            let request = server.join().unwrap();
+            assert!(request.starts_with("GET /api/health HTTP/1.1\r\n"), "{request}");
+            assert!(request.contains("\r\nX-Ergon-Gate: hosting-secret\r\n"), "{request}");
+        }
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert!(!answers_health(silent, None, None), "nothing listening");
     }
 }

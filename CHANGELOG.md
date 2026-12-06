@@ -8,6 +8,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Security
 - Employee AI keys can only be assigned by an administrator, in the management app (new **AI Keys** page: add, replace, test and remove, showing only the last four characters). Employees can no longer set, change or clear their own key or model address.
+- CI and the release workflow rebuild the screens from `frontend/` and refuse a committed `assets/` folder that differs, so nothing ships that is not in the source. CI also runs the browser checks.
 - The model could mark its own program run as approved, and could set other server-only values such as the team-agent folder. Both are closed.
 - Team-agent helpers could call any tool; they are now limited to the file and board tools listed in their instructions.
 - On a server that several people sign in to, or a company hub, the assistant can no longer run or probe programs.
@@ -21,6 +22,7 @@ itself from the newest release (see README, "Versions and updates").
 - Wrong passwords for one account are now limited across all addresses (30 in 15 minutes). An address that has already signed in to that account is not shut out by other people's guesses.
 
 ### Added
+- An update keeps the program it replaces (`ergon.prev` beside it, `ergon.exe.prev` on Windows). A new version that does not start properly is swapped back by itself, and `auto` mode does not install it again. This restores the program, not the data folder.
 - Your agent can run programs and read and write files on **your own** paired computer, from a shared server too. Never on anyone else's, never a shell, raised rights or a password or key file. A replaced file keeps its old copy, every action is in the activity log, and a program is stopped after 30 seconds, or at once when you press **Stop** in the chat.
 - Settings: **People & sign-in accounts** (administrators add people in bulk and get a one-time sign-in sheet, reset passwords, turn accounts off), **Your AI model key**, **Change my password** and **Backups** (daily backups, back up now, download).
 - First-run Administrator setup is gated by a one-time setup code on any network-reachable install; `ERGON_ADMIN_USER`/`ERGON_ADMIN_PASSWORD` skip the open window entirely.
