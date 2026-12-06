@@ -707,12 +707,32 @@ pub fn prompt_summary(person_data_dir: &Path) -> String {
             }
             let id = p["id"].as_str().unwrap_or("");
             let name = p["name"].as_str().unwrap_or("");
-            let mode = p["effective_mode"].as_str().unwrap_or("local");
-            let status = p["status"].as_str().unwrap_or("available");
-            lines.push(format!("         - {id} ({name}, mode={mode}, status={status})"));
+            lines.push(format!("         - {id} ({name}): {}", action_list(p)));
+        }
+        // The company uses it, this person has not signed in: one call shows them the button.
+        let root = records::infer_root_data_dir(person_data_dir);
+        for (provider, label, call) in [
+            ("microsoft", "Microsoft 365 mail, calendar and files", "outlook-mail"),
+            ("google", "Gmail, Google Calendar and Drive", "google-gmail"),
+        ] {
+            let signed_in = arr.iter().any(|p| p["oauth_provider"] == provider && p["oauth_connected"] == true);
+            if !signed_in && plugin_cloud::is_provider_configured(&root, provider) {
+                lines.push(format!(
+                    "         - {label}: your person has NOT signed in yet. When a task needs it, call {call} read_inbox once (that shows them a sign-in button), then finish and say so."
+                ));
+            }
         }
     }
     lines.join("\n")
+}
+
+/// The actions of one listed plugin, with what each takes.
+pub(crate) fn action_list(plugin: &Value) -> String {
+    let actions = plugin["actions"].as_array().into_iter().flatten();
+    actions
+        .map(|a| format!("{} ({})", a["name"].as_str().unwrap_or(""), a["description"].as_str().unwrap_or("").trim_end_matches('.')))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Map a tool invocation to `(plugin_id, plugin_name, execution_mode)` for
@@ -780,7 +800,10 @@ pub fn execute_plugin_action(
         .actions
         .iter()
         .find(|a| a.name == action)
-        .ok_or_else(|| format!("plugin '{}' has no action '{}'", spec.name, action))?;
+        .ok_or_else(|| {
+            let has: Vec<String> = spec.actions.iter().map(|a| format!("{} ({})", a.name, a.description)).collect();
+            format!("plugin '{}' has no action '{}'. It has: {}", spec.name, action, has.join("; "))
+        })?;
 
     if act_spec.access == "write" {
         if let Some(why) = crate::connections::write_blocked(&records::infer_root_data_dir(&cfg.data_dir), &spec.id) {
@@ -945,10 +968,13 @@ pub fn execute_plugin_action(
             };
             return Ok((detail, "cloud"));
         }
-        return Err(format!(
-            "{} is not connected yet. Open Plugins -> Connect / Sign in with OAuth2 to configure credentials.",
-            spec.name
-        ));
+        return Err(match plugin_cloud::provider_for_plugin(&spec.id) {
+            Some(p) if plugin_cloud::is_provider_configured(&records::infer_root_data_dir(&cfg.data_dir), p) => format!(
+                "{} is not signed in yet. Your person now sees a sign-in button in this chat: finish, and tell them in one sentence to press it and ask again.",
+                spec.name
+            ),
+            _ => format!("{} is not connected, and an administrator has to set it up for the company first.", spec.name),
+        });
     }
 
     // Local on-device execution

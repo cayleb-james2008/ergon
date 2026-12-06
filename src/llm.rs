@@ -479,6 +479,18 @@ fn consume_anthropic_sse_data_line(
     false
 }
 
+/// Whether a streamed reply went on after its one whole object. Only the first
+/// is used, and some models write for minutes after it, so listening stops there.
+fn ran_on(text: &str, len_before: usize) -> bool {
+    if text.len() == len_before || !text[..len_before].trim_end().ends_with('}') {
+        return false;
+    }
+    let text = text.trim_start();
+    let mut objects = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    matches!(objects.next(), Some(Ok(v)) if v.get("tool").is_some() || v.get("done").is_some())
+        && !text[objects.byte_offset()..].trim().is_empty()
+}
+
 fn finalize_sse_reply(
     content_buf: &str,
     tool_calls: &BTreeMap<usize, SseToolCallAccum>,
@@ -893,6 +905,7 @@ fn call_model_with_usage_streaming_raw(
             if bytes_seen > MAX_SSE_STREAM_BYTES * 2 {
                 return Err("model SSE stream exceeded maximum size".to_string());
             }
+            let len_before = content_buf.len();
             let done = if anthropic {
                 consume_anthropic_sse_data_line(
                     &line,
@@ -914,7 +927,7 @@ fn call_model_with_usage_streaming_raw(
                     stream_target,
                 )
             };
-            if done {
+            if done || ran_on(&content_buf, len_before) {
                 break;
             }
         }
@@ -1117,4 +1130,20 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
         }
     }
     Err(format!("model reply was not a JSON object: {}", truncate(raw, 300)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ran_on;
+
+    #[test]
+    fn listening_stops_after_the_one_object() {
+        let call = r#"{"tool":"write_file","args":{"content":"a } b"}}"#;
+        assert!(ran_on(&format!("{call}</think>"), call.len()));
+        assert!(ran_on(&format!("{call}\n{{\"tool\""), call.len()));
+        // Still inside the object, or only a line break after it.
+        assert!(!ran_on(call, call.find("} b").unwrap() + 1));
+        assert!(!ran_on(&format!("{call}\n"), call.len()));
+        assert!(!ran_on("I'll look {now} first", 14));
+    }
 }

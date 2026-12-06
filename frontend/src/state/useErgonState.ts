@@ -265,6 +265,19 @@ export function useErgonState() {
     });
   }, []);
 
+  // Back from Microsoft's or Google's sign-in page.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const connected = url.searchParams.get("plugin_connected");
+    const error = url.searchParams.get("plugin_oauth_error");
+    if (!connected && !error) return;
+    if (connected) toast.success(`${connected === "google" ? "Google" : "Microsoft"} is connected. Your agent can use your mail and calendar now.`);
+    else toast.error("The sign-in did not finish. Please try again.", { description: scrubUserText(error ?? "") });
+    url.searchParams.delete("plugin_connected");
+    url.searchParams.delete("plugin_oauth_error");
+    window.history.replaceState(null, "", url);
+  }, []);
+
   const landedRef = useRef(false);
   const loadBootstrap = useCallback(async () => {
     const authRes = await fetchAuthMe();
@@ -726,6 +739,7 @@ export function useErgonState() {
         thread_id: threadId,
         message: text,
         attachments: sentAttachments.length ? sentAttachments : undefined,
+        utc_offset_minutes: -new Date().getTimezoneOffset(),
       });
 
       // Fallback to legacy /api/chat payload if v0.50 returns 404 or expects message directly

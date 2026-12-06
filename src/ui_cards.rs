@@ -119,6 +119,24 @@ pub fn upsert_card(
     Ok(entry)
 }
 
+/// After a sign-in, the cards that asked for it say so.
+pub fn mark_signed_in(person_data_dir: &Path, provider: &str) {
+    let _g = UI_CARDS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut items = load_unlocked(person_data_dir);
+    let mut changed = false;
+    for item in &mut items {
+        if let UiCard::SetupWizardCard { plugin_id, status, .. } = &mut item.card {
+            if status != "connected" && plugin_cloud::provider_for_plugin(plugin_id) == Some(provider) {
+                *status = "connected".to_string();
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        let _ = save_unlocked(person_data_dir, &items);
+    }
+}
+
 pub fn get_card(person_data_dir: &Path, card_id: &str) -> Option<StoredUiCard> {
     let _g = UI_CARDS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     load_unlocked(person_data_dir)
@@ -290,22 +308,15 @@ pub fn setup_wizard_card_for_plugin(
         if suite_entry.and_then(|s| s["connected"].as_bool()) == Some(true) {
             return None;
         }
-        let live_url = plugin_cloud::start_oauth_flow(
-            root_data_dir,
-            person_id,
-            &person_cfg.data_dir,
-            provider,
-            origin,
-            "/",
-        )
-        .ok();
         let app_configured =
             suite_entry.and_then(|s| s["app_configured"].as_bool()) == Some(true);
-        let oauth_start_url = live_url.or_else(|| {
-            Some(format!(
-                "/api/plugins/oauth/start?provider={provider}&return_to=%2F"
-            ))
-        });
+        // Only an administrator can set the company's connection up; anyone
+        // else would get a form they cannot fill in.
+        if !app_configured && !crate::desktop_control::is_caller_admin(root_data_dir, person_id) {
+            return None;
+        }
+        // Opened from the page, so the sign-in comes back to the address the person uses.
+        let oauth_start_url = Some(format!("/api/plugins/oauth/start?provider={provider}&return_to=%2F%3Fface%3Dchat"));
         let mut fields = Vec::new();
         if !app_configured {
             fields.push(WizardField {
