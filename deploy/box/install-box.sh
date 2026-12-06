@@ -338,9 +338,17 @@ envs=$(jq -n \
    | {data: map({key:.[0],value:.[1],is_buildtime:false,is_preview:false})}')
 api PATCH "/applications/$ERGON_APP/envs/bulk" -d "$envs" >/dev/null
 BUILD_START=$(date +%s)
-api POST "/deploy?uuid=$ERGON_APP&force=false" >/dev/null
-ergon_up() { [ "$(api GET "/applications/$ERGON_APP" | jq -r .status)" = "running:healthy" ]; }
+DEPLOY=$(api POST "/deploy?uuid=$ERGON_APP&force=false" | jq -r '.deployments[0].deployment_uuid // empty')
+# The old version still answers while the new one builds, so wait for this deployment itself, then for health.
+ergon_up() {
+  local d=finished
+  [ -z "$DEPLOY" ] || d=$(api GET "/deployments/$DEPLOY" | jq -r .status)
+  case "$d" in failed|cancelled-by-user) BUILD_FAILED=1; return 0 ;; esac
+  [ "$d" = finished ] && [ "$(api GET "/applications/$ERGON_APP" | jq -r .status)" = "running:healthy" ]
+}
+BUILD_FAILED=
 wait_for 3600 "the Ergon build to finish and start" ergon_up
+[ -z "$BUILD_FAILED" ] || die "Ergon did not build; see the deployment in Coolify. The version that was running still runs."
 BUILD_SECS=$(( $(date +%s) - BUILD_START ))
 
 # ---- 5. Firewall (last, once the private network is proven to work) ----------------------------

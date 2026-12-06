@@ -698,5 +698,5 @@ pub fn draft(root: &Config, id: &str, ask: &dyn Fn(&str, &str) -> Result<String,
 pub fn overview(root: &Config) -> Value {
     let st = read(root, "state.json", json!({}));
     let tickets: Vec<Value> = list(root).into_iter().rev().take(50).collect();
-    json!({"operator": true, "tickets": tickets, "policy": policy(root), "version": st["version"], "auto_max_lines": AUTO_MAX_LINES, "audit_ok": crate::improve::verify_audit(root)})
+    json!({"operator": true, "tickets": tickets, "policy": policy(root), "version": st["version"], "auto_max_lines": AUTO_MAX_LINES, "public_key": public_key(root).ok(), "audit_ok": crate::improve::verify_audit(root)})
 }
