@@ -13,6 +13,7 @@ type Item = {
   name: string;
   description: string;
   author?: string;
+  url?: string;
   version?: number;
   builtin?: boolean;
   test_report?: { all_passed?: boolean } | null;
@@ -30,6 +31,7 @@ export function Library({ files }: { files?: WorkspaceFile[] }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState<Item | null>(null);
 
   const load = useCallback(async () => {
     const [lib, suite] = await Promise.all([
@@ -74,10 +76,14 @@ export function Library({ files }: { files?: WorkspaceFile[] }) {
             </p>
             {item.test_report?.all_passed && <p className="text-xs text-ink-2">Passed its tests</p>}
             {has ? (
-              <p className="flex h-9 items-center gap-1.5 text-sm text-ink-2">
-                <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                Ready to use
-              </p>
+              item.url ? (
+                <Button variant="outline" onClick={() => setOpen(item)}>Open</Button>
+              ) : (
+                <p className="flex h-9 items-center gap-1.5 text-sm text-ink-2">
+                  <Check className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                  Ready to use
+                </p>
+              )
             ) : (
               <Button variant="outline" onClick={() => void use(item)}>Use this</Button>
             )}
@@ -96,6 +102,16 @@ export function Library({ files }: { files?: WorkspaceFile[] }) {
             {failed ? "Can't reach the library right now." : "Tools your company shares. One tap to use any of them."}
           </p>
         </header>}
+
+        {open?.url && (
+          <section aria-label={open.name} className="flex min-w-0 flex-col gap-2" data-testid="company-app">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-medium text-ink-2">{scrubUserText(open.name)}</h2>
+              <Button size="sm" variant="outline" onClick={() => setOpen(null)}>Close</Button>
+            </div>
+            <iframe title={open.name} src={open.url} sandbox="allow-scripts allow-forms allow-same-origin allow-popups" className="h-[70vh] w-full rounded-xl border border-hairline bg-surface" />
+          </section>
+        )}
 
         <section aria-label="Shared by your company" className="flex flex-col gap-2">
           <h2 className="text-sm font-medium text-ink-2">Shared by your company</h2>
