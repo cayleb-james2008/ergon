@@ -598,3 +598,82 @@ fn deleting_or_saving_on_your_computer_raises_no_false_warning() {
     assert!(pc.join("summary.txt").exists());
     assert!(!body.contains("not in the workspace"), "{body}");
 }
+
+#[test]
+fn a_tool_the_person_says_yes_to_finishes_the_task() {
+    let read = json!({"tool": "read_file", "args": {"path": "notes.txt"}});
+    let ask = json!({"done": true, "summary": "I built a tool for this; say yes and I'll run it on extra.csv."});
+    let call = json!({"tool": "shout", "args": {"text": "quiet words"}});
+    let o = office("tool-then-finish", "Reports API", vec![read, word_tool(), ask, call]);
+    std::fs::write(o.workspace.join("notes.txt"), NOTES).unwrap();
+    std::fs::write(o.workspace.join("extra.csv"), "a,b\n").unwrap();
+    let first = o.say("Tidy my notes");
+    assert!(!first.contains("did not write"), "a run waiting on the person claims no file yet: {first}");
+    let (_, body) = http(o.app, "GET", "/api/decisions", None);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let id = v["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "tool_offer").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, _) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), None);
+    assert_eq!(status, 200);
+    let finished = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        http(o.app, "GET", "/api/threads/main", None).1.contains("QUIET WORDS")
+    });
+    assert!(finished, "after the yes the agent runs the new tool without being asked again");
+}
+
+#[test]
+fn a_coworkers_library_tool_says_how_to_get_it() {
+    use ergon_rs::{execute_tool_full, library, ToolCtx};
+    let root = test_root("library-hint");
+    let cfg = Config {
+        data_dir: root.clone(),
+        workspace_dir: root.join("workspace"),
+        memory_path: root.join("memory.md"),
+        model_base_url: String::new(),
+        model_id: String::new(),
+        api_key: None,
+    };
+    let mut lib = library::Library::load(&root);
+    let src = "pub fn main(text) { text.to_uppercase() }".to_string();
+    let item = lib.publish_tool("Shout", "Upper-cases text", vec!["text".into()], src, vec![], json!({"passed": 1, "total": 1, "all_passed": true}), "a coworker").unwrap();
+    let ctx = ToolCtx { library: Arc::new(Mutex::new(lib)), root_data_dir: root, person_id: "me".into() };
+    let err = execute_tool_full(&cfg, &ctx, &item.id, &json!({"text": "hi"})).unwrap_err();
+    assert!(err.contains("install_item"), "{err}");
+}
+
+#[test]
+fn a_model_that_forgets_the_tool_wrapper_now_and_then_still_finishes() {
+    let read = json!({"tool": "read_file", "args": {"path": "notes.txt"}});
+    let o = office("forgets-wrapper", "Reports API", vec![json!({"path": "notes.txt"}), read, json!({"limit": 100}), json!({"path": "notes.txt", "limit": 100})]);
+    std::fs::write(o.workspace.join("notes.txt"), NOTES).unwrap();
+    o.say("Read my notes"); // a 500 here means the slip after a good step ended the task
+}
+
+#[test]
+fn a_summary_that_claims_an_unmade_file_gets_one_chance_to_make_it() {
+    let claim = json!({"done": true, "summary": "Saved the totals to totals.csv."});
+    let write = json!({"tool": "write_file", "args": {"path": "totals.csv", "content": "total\n42\n"}});
+    let read = json!({"tool": "read_file", "args": {"path": "sales.csv"}});
+    let o = office("claims-early", "Reports API", vec![read, claim, write]);
+    std::fs::write(o.workspace.join("sales.csv"), "amount\n40\n2\n").unwrap();
+    let reply = o.say("Add up my sales into totals.csv");
+    assert!(o.workspace.join("totals.csv").exists(), "the claim was turned into the file: {reply}");
+    assert!(!reply.contains("not in the workspace"), "{reply}");
+}
+
+#[test]
+fn asked_for_routines_are_scheduled_and_stopped_and_unknown_apps_say_stop() {
+    use ergon_rs::{execute_tool_full, library, ToolCtx};
+    let root = test_root("schedule");
+    let cfg = Config { data_dir: root.clone(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
+    let ctx = ToolCtx { library: Arc::new(Mutex::new(library::Library::load(&root))), root_data_dir: root.clone(), person_id: "me".into() };
+    let task = "Send me the overdue invoice list";
+    let out = execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": task, "when": "weekly mon 08:30"})).unwrap();
+    assert!(out.starts_with("Scheduled"), "{out}");
+    execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": task, "when": "daily 09:00"})).unwrap();
+    assert_eq!(ergon_rs::routines::list_routines(&root).len(), 1, "asking again changes the time, it does not add a second");
+    execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": task, "when": "off"})).unwrap();
+    assert!(ergon_rs::routines::list_routines(&root).is_empty());
+    let err = execute_tool_full(&cfg, &ctx, "run_plugin_action", &json!({"plugin_id": "dentrix", "action": "list_patients"})).unwrap_err();
+    assert!(err.contains("stop trying"), "{err}");
+}

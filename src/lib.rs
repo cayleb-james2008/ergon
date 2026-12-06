@@ -2260,6 +2260,7 @@ fn system_prompt_for_session(
          - delete_file {{\"path\": \"old.txt\"}} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked.\n\
          - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
          - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
+         - schedule_task {{\"task\": \"what to do each time, in your person's words\", \"when\": \"daily 08:30|weekdays 08:30|weekly mon 08:30|every 2h|off\"}} — when your person asks for something to happen regularly, set it up so it runs on its own (\"off\" stops it).\n\
          - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
          {program_tools}\
          - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
@@ -2300,7 +2301,7 @@ fn system_prompt_for_session(
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. If a request is too vague to do right (which file, which people, which dates), finish by asking your person one short question instead of guessing. Only save a workflow or schedule a task when your person asks for it to repeat. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -3482,6 +3483,7 @@ fn run_loop(
     // MAX_COMPACTED_STEPS = 48 when compacted multi-step execution is enabled).
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
+    let mut claim_checked = false;
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
     loop {
@@ -3583,6 +3585,19 @@ fn run_loop(
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or("Task complete.")
                 .to_string();
+            // A summary that names a file nobody made gets one chance to make it, or to say it wasn't made.
+            // A file the run already tried ("I could not find ghost.txt") is an honest report, not a claim.
+            let (mut missing, _) = check_mentions(&summary, &cfg.workspace_dir, &ledger.written, &ledger.consumed);
+            missing.retain(|f| !messages.iter().any(|m| m["role"] == "assistant" && m["content"].as_str().is_some_and(|c| c.contains(f.as_str()))));
+            if !missing.is_empty() && !claim_checked {
+                claim_checked = true;
+                messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
+                messages.push(json!({
+                    "role": "user",
+                    "content": format!("Your summary names {}, which is not in your person's files. If it should exist, make it now with a tool. If not, finish again with a summary that does not say it was made.", missing.join(", "))
+                }));
+                continue;
+            }
             let raw_done_thought = reply["thought"]
                 .as_str()
                 .or_else(|| reply["reasoning"].as_str())
@@ -3614,7 +3629,12 @@ fn run_loop(
             });
         }
         let tool = match reply["tool"].as_str() {
-            Some(t) if !t.trim().is_empty() => t.to_string(),
+            // A good reply earns the next slip its own reminders: a weaker model that forgets the
+            // wrapper twice in a long task should be nudged again, not have the task fail.
+            Some(t) if !t.trim().is_empty() => {
+                json_retries = 0;
+                t.to_string()
+            }
             _ if json_retries < 2 => {
                 json_retries += 1;
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
@@ -5288,6 +5308,11 @@ fn run_agent_inner(
         );
     }
     let unwritten_named = drop_files_this_run_read(unwritten_named, &ledger.read);
+    // A run that ends waiting on the person ("say yes and I'll run it on clients.csv") claims nothing yet.
+    let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
+        d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started
+    });
+    let unwritten_named = if waiting_on_person { Vec::new() } else { unwritten_named };
     if !unwritten_named.is_empty() {
         let wrote = if ledger.written.is_empty() {
             "no files".to_string()

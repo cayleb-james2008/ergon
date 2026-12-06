@@ -138,8 +138,10 @@ fn overdue_invoices_and_quiet_quotes_become_held_drafts_and_nothing_is_sent() {
     assert!(lines.contains("INV-0042") && lines.contains("Q-7"), "{lines}");
 
     // A second pass in the same hour, or the same day, repeats nothing.
-    assert!(run(&w, now + 3_600_000, &mut pings).iter().all(|d| *d != "followups" && *d != "brief"));
-    run(&w, now + 3 * 3_600_000, &mut pings);
+    // Later the same day; near midnight that is only a second later, so the test never crosses into tomorrow.
+    let later = |hours: u64| Some(now + hours * 3_600_000).filter(|t| records::date_string_local(*t) == records::date_string_local(now)).unwrap_or(now + 1_000);
+    assert!(run(&w, later(1), &mut pings).iter().all(|d| *d != "followups" && *d != "brief"));
+    run(&w, later(3), &mut pings);
     assert_eq!(held(&w).len(), 2);
     assert_eq!(records::load_decisions(&w.admin_dir).iter().filter(|d| d["kind"] == "daily_brief").count(), 1);
     assert_eq!(w.smtp.load(Ordering::SeqCst), 0);
@@ -253,4 +255,27 @@ fn placeholders_are_spotted_and_ordinary_text_is_not() {
     for ok in ["See https://x.example/a[1] for details", "Invoice [INV-0042] is due", "Hello Karen, a reminder about INV-0042.", "Net 30 (due 12/05)"] {
         assert!(!improve::has_placeholder(ok), "{ok}");
     }
+}
+
+#[test]
+fn ignored_cards_are_nudged_then_set_aside_and_security_ones_wait() {
+    let w = world("ignored");
+    let card = |kind: &str, days_old: u64| {
+        let id = records::add_decision(&w.admin_dir, kind, &format!("{kind} {days_old}"), None, "");
+        let mut all = records::load_decisions(&w.admin_dir);
+        all.iter_mut().find(|d| d["id"] == id).unwrap()["ts"] = json!(records::now_millis() - days_old * DAY);
+        std::fs::write(records::decisions_path(&w.admin_dir), json!({"decisions": all}).to_string()).unwrap();
+        id
+    };
+    let week = card("tool_offer", 8);
+    let old = card("tool_offer", 15);
+    let alarm = card("security_notice", 30);
+    run(&w, records::now_millis(), &mut Vec::new());
+
+    let all = records::load_decisions(&w.admin_dir);
+    let status = |id: &str| all.iter().find(|d| d["id"] == id).unwrap()["status"].as_str().unwrap().to_string();
+    assert_eq!((status(&week), status(&old), status(&alarm)), ("pending".into(), "expired".into(), "pending".into()));
+    assert!(all.iter().find(|d| d["id"] == old).unwrap()["outcome"].as_str().unwrap().contains("Nothing was done"));
+    let brief = all.iter().find(|d| d["kind"] == "daily_brief").unwrap()["steps"].to_string();
+    assert!(brief.contains("waited over a week") && brief.contains("1 request(s) nobody answered"), "{brief}");
 }

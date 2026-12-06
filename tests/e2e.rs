@@ -164,8 +164,17 @@ fn shell_has_sidebar_thread_and_composer() {
     let root = test_root("shell");
     let cfg = test_config(&root, None, "http://127.0.0.1:9/v1".to_string());
     let port = start_app(cfg);
-    let (status, body) = http(port, "GET", "/", None);
+    let (status, mut body) = http(port, "GET", "/", None);
     assert_eq!(status, 200);
+    // Screens shared with lazily loaded views live in the shared chunk.
+    let chunks: Vec<String> = body
+        .split("\"/chunks/")
+        .skip(1)
+        .filter_map(|s| s.split('"').next().filter(|n| n.ends_with(".js")).map(str::to_string))
+        .collect();
+    for name in chunks {
+        body.push_str(&http(port, "GET", &format!("/chunks/{name}"), None).1);
+    }
     // The shell is a React bundle (v0.50 codex workspace): the served page carries static markers
     // (data-app, the live region) and the rebuilt UI controls/labels.
     assert!(body.contains("data-app=\"ergon\""), "app marker missing");
@@ -988,6 +997,8 @@ fn done_claim_without_writes_is_flagged_in_the_ledger() {
     let root = test_root("gate");
     let stub = start_stub_model(vec![
         "{\"done\": true, \"summary\": \"The report is ready in your workspace as Report.md — all compiled and delivered.\"}".to_string(),
+        // Asked once to make it or take it back, it repeats the claim.
+        "{\"done\": true, \"summary\": \"The report is ready in your workspace as Report.md — all compiled and delivered.\"}".to_string(),
     ]);
     let cfg = test_config(&root, Some("k"), format!("http://127.0.0.1:{}/v1", stub.port));
     let port = start_app(cfg);
@@ -1708,6 +1719,7 @@ fn done_gate_handles_spaced_filenames_and_full_ledger() {
         // 5: one run, three claims — written, pre-existing, invented.
         json!({"tool": "write_file", "args": {"path": "A.md", "content": "real"}}).to_string(),
         json!({"done": true, "summary": "Wrote A.md, B.md and Ghost.md."}).to_string(),
+        json!({"done": true, "summary": "Wrote A.md, B.md and Ghost.md."}).to_string(), // asked once, it insists
     ]);
     let cfg = test_config(&root, Some("k"), format!("http://127.0.0.1:{}/v1", stub.port));
     std::fs::write(cfg.workspace_dir.join("B.md"), "pre-existing").unwrap();

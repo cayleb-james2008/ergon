@@ -14,3 +14,5 @@ __pycache__/
 /.harness/
 /MVP.md
 graphify-out/
+sim-results.json
+target/

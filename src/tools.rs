@@ -2059,6 +2059,29 @@ pub fn execute_tool_full(
             }
             execute_tool_with_scope(cfg, &ctx.root_data_dir, &ctx.person_id, name, args)
         }
+        "schedule_task" => {
+            // A planted message must not leave behind something that runs again and again.
+            if crate::tripwire::saw_injection() {
+                return Err("This task read a message that tries to give you orders, so Ergon will not set up a repeating task now. Tell your person; they can ask for it again.".to_string());
+            }
+            let task = args["task"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("schedule_task needs args.task: what to do each time")?;
+            let when = args["when"].as_str().unwrap_or("weekdays 08:30");
+            let routines = crate::routines::list_routines(&cfg.data_dir);
+            let same = routines.iter().find(|r| r["prompt"].as_str().is_some_and(|p| p.trim().eq_ignore_ascii_case(task)));
+            if when.trim().eq_ignore_ascii_case("off") {
+                let id = same.and_then(|r| r["id"].as_str()).ok_or_else(|| {
+                    let all: Vec<&str> = routines.iter().filter_map(|r| r["prompt"].as_str()).collect();
+                    format!("No scheduled task is exactly \"{task}\". The scheduled tasks are: {}", all.join(" | "))
+                })?;
+                crate::routines::delete_routine(&cfg.data_dir, id)?;
+                return Ok(format!("Stopped: \"{task}\" will not run again."));
+            }
+            if let Some(id) = same.and_then(|r| r["id"].as_str()) {
+                crate::routines::delete_routine(&cfg.data_dir, id)?;
+            }
+            let r = crate::routines::create_routine_with_options(&cfg.data_dir, &truncate(task, 48), task, when, None, None, true)?;
+            Ok(format!("Scheduled: \"{task}\" runs {}. To stop it, your person asks you and you call schedule_task with \"when\": \"off\".", r["schedule"].as_str().unwrap_or(when)))
+        }
         "record_workflow" => {
             let v = crate::cli_anything::record_workflow_entry(&cfg.data_dir, args)?;
             Ok(v.to_string())
@@ -2603,6 +2626,11 @@ pub fn execute_tool_full(
                 if let Some((source, values)) = runnable {
                     return skills::run_library_skill(cfg, &source, &values);
                 }
+            }
+            // A coworker's tool from the company library: say how to get it rather than "unknown tool".
+            let shared = ctx.library.lock().unwrap().get(name).is_some_and(|i| matches!(i.kind.as_str(), "skill" | "tool") && !i.builtin);
+            if shared && !suite.installed.iter().any(|i| i == name) {
+                return Err(format!("'{name}' is in the company library but not in your suite yet: call install_item {{\"item_id\": \"{name}\"}}, then call it again."));
             }
             execute_tool_with_scope(cfg, &ctx.root_data_dir, &ctx.person_id, name, args)
         }
