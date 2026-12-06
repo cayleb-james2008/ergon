@@ -29,6 +29,16 @@ IT desk set: helpers `it-onboarder`, `access-reviewer`, `help-desk`, `mail-secur
 
 Each item is marked **Built** (an automated test runs it; only the invoice skill so far) or **Not yet proven**, and **Baseline** (as shipped), **Improved** (shipped, then bettered in place by agents) or **Learned** (made by an agent).
 
+## Standing duties (IT desk)
+
+Run on a schedule by Ergon itself (`src/it_duties.rs`, `src/phish.rs`), not by a model, and speak up through the Today list only when a person must decide. **Built**, with tests (`tests/it_duties.rs`, unit tests in `src/phish.rs`):
+
+- Weekly access review of Ergon's own accounts and access keys.
+- Mail check on new mail in connected Outlook mailboxes: suspicious messages are held for a yes or no. Rule based, so it can miss a clever fake or hold a real message.
+- Backups, restore test, updates and certificate expiry are watched by the box watch (`src/watch.rs`).
+
+Not covered: installed software and patch levels on PCs, the operating system under Ergon, accounts inside Microsoft, Google and other apps, and mail that never reaches a connected Outlook mailbox. Box Health lists these as Partly or Not covered.
+
 ## Updates
 
 - Ergon's own baseline items update with Ergon releases (admin-approved app update with automatic swap-back).

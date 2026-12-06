@@ -41,7 +41,7 @@ fn poll_person(root: &Config, person: &Person, st: &mut Value) -> Result<Vec<Val
         "/me/mailFolders/inbox/messages?$top=1&$orderby=receivedDateTime%20desc&$select=id,receivedDateTime".to_string()
     } else {
         let filter = if cursor.is_empty() { String::new() } else { format!("&$filter=receivedDateTime%20ge%20{cursor}") };
-        format!("/me/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime%20asc{filter}&$select=id,subject,from,receivedDateTime,body,isDraft")
+        format!("/me/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime%20asc{filter}&$select=id,subject,from,replyTo,hasAttachments,receivedDateTime,body,isDraft")
     };
     let Some((page, account)) = plugin_cloud::graph_get(&cfg, &q)? else {
         return Ok(vec![]);
@@ -64,6 +64,22 @@ fn poll_person(root: &Config, person: &Person, st: &mut Value) -> Result<Vec<Val
             continue;
         }
         let mail = Mail { from: sender(m).to_string(), to: account.clone(), subject: s(m, "subject").to_string(), body: s(&m["body"], "content").to_string() };
+        let reply_to: Vec<String> = m["replyTo"].as_array().into_iter().flatten().filter_map(|r| r["emailAddress"]["address"].as_str().map(str::to_string)).collect();
+        let msg = crate::phish::Msg {
+            from_name: s(&m["from"]["emailAddress"], "name"),
+            from_addr: &mail.from,
+            reply_to: &reply_to,
+            subject: &mail.subject,
+            body: &mail.body,
+            has_attachments: m["hasAttachments"] == true,
+        };
+        // A message that looks fake is held for the person's yes or no: not routed, drafted or answered.
+        if let Some(reasons) = crate::it_duties::screen_mail(root, &cfg.data_dir, &msg, &mail) {
+            out.push(json!({"kind": "held", "subject": mail.subject, "reasons": reasons}));
+            seen.push(json!(id));
+            mine["cursor"] = json!(s(m, "receivedDateTime"));
+            continue;
+        }
         out.push(match inbound(root, &mail) {
             Ok(v) => v,
             Err(e) => json!({"kind": "error", "error": e, "subject": mail.subject}),

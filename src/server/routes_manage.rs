@@ -94,6 +94,13 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
                 }
             }
         });
+        let duties = crate::it_duties::Ctx { root: &st.cfg, auth: &st.auth, people: &st.people };
+        crate::it_duties::run_due(&duties, now, |pid, title, body| {
+            let person = st.people.read().unwrap().people.iter().find(|p| p.id == pid).cloned();
+            if let Some(p) = person {
+                watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), pid, "it_duty", title, body);
+            }
+        });
     });
 }
 

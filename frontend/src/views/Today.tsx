@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowUp, Lightbulb, LoaderCircle, Send, ShieldQuestion, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { ArrowUp, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +19,7 @@ type Decision = {
   steps?: ChangeStep[];
   title?: string;
   yes?: string;
+  no?: string;
   hold?: boolean;
 };
 type Offer = { id: string; title: string; detail: string };
@@ -42,6 +43,9 @@ function decisionLook(d: Decision, agent: string) {
   if (d.kind === "it_change") {
     const icon = d.hold ? UserMinus : /back/i.test(d.title ?? "") ? UserCheck : UserPlus;
     return { icon, title: d.title ?? "Make this change?", yes: d.yes ?? "Yes", no: "Not now", hold: !!d.hold };
+  }
+  if (d.kind === "phish_hold" || d.kind === "it_finding") {
+    return { icon: d.kind === "phish_hold" ? ShieldAlert : ShieldQuestion, title: d.title ?? "Take a look", yes: d.yes ?? "Got it", no: d.no ?? "Not now", hold: false };
   }
   if (d.kind === "delete") return { icon: Trash2, title: "Delete a file?", yes: "Delete it", no: "Keep it", hold: true };
   if (d.kind === "tool_offer") return { icon: Wrench, title: "Would this help?", yes: "Yes, use it", no: "No thanks", hold: false };

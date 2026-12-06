@@ -167,7 +167,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<usize, String> {
     Ok(n)
 }
 
-fn connected_providers(person_dir: &Path) -> Vec<&'static str> {
+pub(crate) fn connected_providers(person_dir: &Path) -> Vec<&'static str> {
     PROVIDERS.iter().copied().filter(|p| plugin_cloud::connected_account_label(person_dir, p).is_some()).collect()
 }
 

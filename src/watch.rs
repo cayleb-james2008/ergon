@@ -240,10 +240,10 @@ fn not_covered() -> [Value; 2] {
 const IT_DESK: [(&str, &str, &str); 8] = [
     ("Backups and restore", "covered", "Scheduled backups, a daily restore test of the newest one, and an alert when either goes stale or fails."),
     ("Updates and patching", "partly", "Ergon updates itself and swaps back a bad update. The operating system underneath is not patched by Ergon."),
-    ("Accounts and access", "partly", "Admins add people, reset passwords, turn accounts off, and failed sign-ins are throttled and watched. No periodic access review yet."),
+    ("Accounts and access", "partly", "Admins add people, reset passwords, turn accounts off, and failed sign-ins are throttled and watched."),
     ("Onboarding and offboarding", "partly", "One approval sets up a new person (account, starter agent set, mail directory) or shuts a leaver down (sessions, keys, saved sign-ins, files and mail handed over, undo window). Ergon cannot remove access inside Microsoft, Google or other outside apps, or enroll a PC for them."),
     ("Device and software inventory", "partly", "Enrolled PCs are listed with their status. Installed software and patch levels are not collected."),
-    ("Email and phishing safety", "not_covered", "Ergon does not scan mail for phishing or watch the company mailbox for threats."),
+    ("Email and phishing safety", "not_covered", "Turn on mail routing and Ergon checks new mail in connected mailboxes for fakes."),
     ("Help requests", "partly", "Support tickets are triaged and a solver can fix some on connected PCs. There is no service-level tracking."),
     ("Key and secret health", "partly", "Employee AI keys are tested and flagged when broken. Other stored passwords and keys are not tracked for expiry."),
 ];
@@ -263,7 +263,14 @@ pub fn collect(i: &Inputs, now: u64) -> Value {
     ];
     checks.extend(not_covered());
     let worst = ["bad", "warn"].into_iter().find(|w| checks.iter().any(|c| c["status"] == *w)).unwrap_or("ok");
-    let it_desk: Vec<Value> = IT_DESK.iter().map(|(area, status, detail)| json!({"area": area, "status": status, "detail": detail})).collect();
+    let live = crate::it_duties::coverage(&i.data_dir, now);
+    let it_desk: Vec<Value> = IT_DESK
+        .iter()
+        .map(|(area, status, detail)| match live.iter().find(|(a, _, _)| a == area) {
+            Some((_, s, d)) => json!({"area": area, "status": s, "detail": d}),
+            None => json!({"area": area, "status": status, "detail": detail}),
+        })
+        .collect();
     json!({"status": worst, "checked_ms": now, "checks": checks, "it_desk": it_desk})
 }
 

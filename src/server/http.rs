@@ -1278,6 +1278,10 @@ pub(super) fn settle_it_change(
     decision: &Value,
     approve: bool,
 ) -> Option<(Value, String)> {
+    if let Some(outcome) = crate::it_duties::settle(&state.cfg, decision, approve) {
+        let updated = records::set_decision_outcome(&runtime.cfg.data_dir, decision["id"].as_str()?, &outcome).unwrap_or_else(|| decision.clone());
+        return Some((updated, outcome));
+    }
     if decision["kind"].as_str()? != crate::it_desk::KIND {
         return None;
     }
