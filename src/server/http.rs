@@ -1651,6 +1651,8 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
         || path.starts_with("/api/backups/")
         || path == "/api/desktop/sessions"
         || path == "/api/library/apps"
+        || path == "/api/connections/access"
+        || path.starts_with("/api/plugins/registry/updates/")
         || path.starts_with("/api/management/")
         || matches!(
             path,

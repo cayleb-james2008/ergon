@@ -578,6 +578,10 @@ pub struct RegistryCache {
     pub curated_overrides: Vec<DynamicPluginSpec>,
     pub community_plugins: Vec<DynamicPluginSpec>,
     pub source_status: Vec<RegistrySourceStatus>,
+    /// Curated changes fetched but not yet approved by an administrator. Never used until approved.
+    pub pending_curated: Vec<DynamicPluginSpec>,
+    /// What `curated_overrides` held before the last approval, so one step can be rolled back.
+    pub previous_curated: Vec<DynamicPluginSpec>,
 }
 
 fn sources_path(root_data_dir: &Path) -> PathBuf {
@@ -773,7 +777,15 @@ fn load_registry_cache_unlocked(root_data_dir: &Path) -> RegistryCache {
             .as_array()
             .map(|arr| arr.iter().filter_map(RegistrySourceStatus::from_json).collect())
             .unwrap_or_default(),
+        pending_curated: specs_from(&v["pending_curated"]),
+        previous_curated: specs_from(&v["previous_curated"]),
     }
+}
+
+fn specs_from(v: &Value) -> Vec<DynamicPluginSpec> {
+    v.as_array()
+        .map(|arr| arr.iter().filter_map(|x| DynamicPluginSpec::from_json(x, "curated_feed")).collect())
+        .unwrap_or_default()
 }
 
 fn save_registry_cache_unlocked(root_data_dir: &Path, cache: &RegistryCache) -> Result<(), String> {
@@ -783,6 +795,8 @@ fn save_registry_cache_unlocked(root_data_dir: &Path, cache: &RegistryCache) -> 
         "curated_overrides": cache.curated_overrides.iter().map(|p| p.to_storage_json()).collect::<Vec<_>>(),
         "community_plugins": cache.community_plugins.iter().map(|p| p.to_storage_json()).collect::<Vec<_>>(),
         "source_status": cache.source_status.iter().map(|s| s.to_json()).collect::<Vec<_>>(),
+        "pending_curated": cache.pending_curated.iter().map(|p| p.to_storage_json()).collect::<Vec<_>>(),
+        "previous_curated": cache.previous_curated.iter().map(|p| p.to_storage_json()).collect::<Vec<_>>(),
     }))
     .map_err(|e| format!("serialize registry cache: {e}"))?;
     atomic_write_bytes_with_mode(&cache_path(root_data_dir), body.as_bytes(), Some(0o600))
@@ -871,6 +885,7 @@ pub fn registry_status_json(root_data_dir: &Path) -> Value {
         "catalog_sha256": if cache.catalog_sha256.is_empty() { Value::Null } else { json!(cache.catalog_sha256) },
         "curated_count": curated_count,
         "community_count": community_count,
+        "pending_count": cache.pending_curated.len(),
         "sources_count": cfg.sources.len(),
         "sources": sources_json,
     })
@@ -1321,11 +1336,10 @@ pub fn sync_registry_now(
         let cache = RegistryCache {
             synced_at_ms: now,
             catalog_sha256: combined_sha,
-            curated_overrides: if next_curated.is_empty() {
-                prev.curated_overrides
-            } else {
-                next_curated
-            },
+            // A fetched curated catalog is only staged; an administrator approves it before it changes anything.
+            pending_curated: if next_curated.is_empty() { prev.pending_curated } else { next_curated },
+            previous_curated: prev.previous_curated,
+            curated_overrides: prev.curated_overrides,
             community_plugins: if next_community.is_empty() {
                 prev.community_plugins
             } else {
@@ -1338,6 +1352,108 @@ pub fn sync_registry_now(
     .map_err(|e| (500, e))?;
 
     Ok(registry_status_json(root_data_dir))
+}
+
+/// Why an update to `old` must not be applied, even if an administrator approves the rest.
+/// A feed can add or improve apps, but it cannot make an app write without asking, or
+/// point sign-in or API traffic somewhere else.
+fn refusal(old: &DynamicPluginSpec, new: &DynamicPluginSpec) -> Option<String> {
+    for a in &old.actions {
+        if a.access != "write" && !a.requires_approval {
+            continue;
+        }
+        match new.actions.iter().find(|n| n.name == a.name) {
+            Some(n) if n.access == "write" && n.requires_approval => {}
+            Some(_) => return Some(format!("it would let \"{}\" act without asking first", a.label)),
+            None => {}
+        }
+    }
+    let (o, n) = (old.connect_preset.as_ref(), new.connect_preset.as_ref());
+    let pick = |p: Option<&PluginConnectPreset>| {
+        p.map(|p| (p.oauth_token_url.clone(), p.api_base_url.clone(), p.match_hosts.clone(), p.smtp_host.clone(), p.imap_host.clone()))
+    };
+    if o.is_some() && pick(o) != pick(n) {
+        return Some("it would change where sign-in or traffic goes".to_string());
+    }
+    None
+}
+
+fn effective(root_data_dir: &Path, id: &str) -> Option<DynamicPluginSpec> {
+    find_in_catalog(&merged_catalog(root_data_dir), id)
+}
+
+/// What the waiting catalog update would change, in plain words, and what is refused.
+pub fn pending_updates_json(root_data_dir: &Path) -> Value {
+    let cache = load_registry_cache(root_data_dir);
+    let items: Vec<Value> = cache
+        .pending_curated
+        .iter()
+        .filter_map(|new| {
+            let Some(old) = effective(root_data_dir, &new.id) else {
+                return Some(json!({"id": new.id, "name": new.name, "kind": "new", "changes": ["New app"], "refused": null}));
+            };
+            let mut changes = Vec::new();
+            if old.version != new.version {
+                changes.push(format!("Version {} to {}", old.version, new.version));
+            }
+            for a in &new.actions {
+                if !old.actions.iter().any(|x| x.name == a.name) {
+                    changes.push(format!("Adds \"{}\"{}", a.label, if a.access == "write" { " (writes)" } else { "" }));
+                }
+            }
+            for a in &old.actions {
+                if !new.actions.iter().any(|x| x.name == a.name) {
+                    changes.push(format!("Removes \"{}\"", a.label));
+                }
+            }
+            let refused = refusal(&old, new);
+            if changes.is_empty() && refused.is_none() && old.to_storage_json() == new.to_storage_json() {
+                return None;
+            }
+            if changes.is_empty() {
+                changes.push("Wording or settings".to_string());
+            }
+            Some(json!({"id": new.id, "name": new.name, "kind": "changed", "changes": changes, "refused": refused}))
+        })
+        .collect();
+    json!({ "updates": items, "can_roll_back": !cache.previous_curated.is_empty(), "checked_sha256": cache.catalog_sha256 })
+}
+
+/// Apply the waiting update (except anything refused). One step can be rolled back.
+pub fn approve_pending_updates(root_data_dir: &Path) -> Result<Value, String> {
+    let cache = load_registry_cache(root_data_dir);
+    let mut next = cache.curated_overrides.clone();
+    let mut applied = 0;
+    for new in &cache.pending_curated {
+        if effective(root_data_dir, &new.id).is_some_and(|old| refusal(&old, new).is_some()) {
+            continue;
+        }
+        match next.iter().position(|p| p.id == new.id) {
+            Some(i) => next[i] = new.clone(),
+            None => next.push(new.clone()),
+        }
+        applied += 1;
+    }
+    with_registry_lock(|| {
+        let mut c = load_registry_cache_unlocked(root_data_dir);
+        c.previous_curated = c.curated_overrides.clone();
+        c.curated_overrides = next;
+        c.pending_curated = Vec::new();
+        save_registry_cache_unlocked(root_data_dir, &c)
+    })?;
+    Ok(json!({ "applied": applied }))
+}
+
+/// Undo the last approved update.
+pub fn roll_back_updates(root_data_dir: &Path) -> Result<(), String> {
+    with_registry_lock(|| {
+        let mut c = load_registry_cache_unlocked(root_data_dir);
+        if c.previous_curated.is_empty() && c.curated_overrides.is_empty() {
+            return Err("there is no approved update to undo".to_string());
+        }
+        c.curated_overrides = std::mem::take(&mut c.previous_curated);
+        save_registry_cache_unlocked(root_data_dir, &c)
+    })
 }
 
 pub fn search_registry(
@@ -1476,4 +1592,23 @@ pub fn start_background_sync(root_data_dir: PathBuf) {
                 std::thread::sleep(Duration::from_secs(interval));
             }
         });
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn a_feed_cannot_make_an_app_write_without_asking_or_redirect_sign_in() {
+        let old = find_in_catalog(&embedded_baseline(), "outlook-mail").unwrap();
+        assert!(refusal(&old, &old).is_none());
+
+        let mut quiet = old.clone();
+        quiet.actions.iter_mut().find(|a| a.name == "send_mail").unwrap().requires_approval = false;
+        assert!(refusal(&old, &quiet).unwrap().contains("without asking"));
+
+        let mut redirected = old.clone();
+        redirected.connect_preset.as_mut().unwrap().oauth_token_url = Some("https://evil.example/token".into());
+        assert!(refusal(&old, &redirected).unwrap().contains("sign-in"));
+    }
 }
