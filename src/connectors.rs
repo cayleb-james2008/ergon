@@ -4851,12 +4851,22 @@ fn invoke_connector_as(
         let payload_preview = crate::truncate(&redacted, 400);
         let safe_payload: Value = serde_json::from_str(&redacted)
             .unwrap_or_else(|_| json!(payload_preview));
-        let summary = format!(
-            "Send outbound {} via \"{}\" ({})",
-            if connector.kind == "smtp_relay" { "SMTP" } else { connector.method.as_str() },
-            connector.name,
-            safe_url
-        );
+        // Email is what people approve on their phone: say who gets what, not the plumbing.
+        let to = match &safe_payload["to"] {
+            Value::Array(a) => a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+            v => v.as_str().unwrap_or("").to_string(),
+        };
+        let summary = if connector.kind == "smtp_relay" && !to.is_empty() {
+            let subject = safe_payload["subject"].as_str().unwrap_or("(no subject)");
+            format!("Send the email \"{}\" to {}", crate::truncate(subject, 120), crate::truncate(&to, 120))
+        } else {
+            format!(
+                "Send outbound {} via \"{}\" ({})",
+                if connector.kind == "smtp_relay" { "SMTP" } else { connector.method.as_str() },
+                connector.name,
+                safe_url
+            )
+        };
         let mut detail = if policy.profile == "strict_client" {
             format!(
                 "Strict Client policy requires human approval before sending data to {safe_url}. Payload SHA-256: {payload_sha256}."
