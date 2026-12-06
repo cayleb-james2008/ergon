@@ -23,6 +23,6 @@ This installs the public employee edition (`ghcr.io/cayleb-james2008/ergon`). Th
 
 ## What has been tested
 
-Run with rootless podman as the Docker engine, the real public image (v0.51.2) and `--tls-internal`: sign-in over HTTPS through Caddy (HTTP/2) works and a wrong password is refused, a backup is made and copied out, an update pulls and keeps Ergon answering, a bad image is detected and the old one comes back with the data and admin intact, and plain HTTP is redirected to HTTPS.
+On a clean Debian 12 virtual machine with no Docker, running the exact command above from GitHub with `--tls-internal`: Docker was installed, Ergon and Caddy came up on ports 80 and 443 (HTTP redirects to HTTPS), the admin signed in over HTTPS, a backup was made and copied to `backups/`, `update.sh` kept Ergon answering, and after a full reboot Ergon came back by itself with the same admin and data. Earlier, with podman and a deliberately bad image, a failed update put the old version back with data intact.
 
-Not tested: installing Docker on a clean machine, a real domain with a Let's Encrypt certificate, ports 80 and 443 (tests used 18480 and 18443), and the nightly cron entry. The update's pull step was not run together with the bad-image case (the bad image was local only).
+Not tested: a real domain with a Let's Encrypt certificate (needs a public name), and the nightly 03:15 backup actually firing (the schedule entry is in place; the same script was run by hand).
