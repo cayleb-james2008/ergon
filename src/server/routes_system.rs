@@ -66,12 +66,13 @@ fn desktop_pair_rate_allowed(client: Option<std::net::IpAddr>) -> bool {
 
 /// Fresh, network-reachable install: the first Admin may only be created by someone
 /// who can read the server log / data volume (a code), unless they are at the machine
-/// itself (loopback client) or the Admin is bootstrapped from ERGON_ADMIN_USER.
-fn setup_code_required(state: &AppState, client_ip: Option<std::net::IpAddr>) -> bool {
+/// itself (the real TCP peer is loopback and nothing was forwarded by a proxy) or the
+/// Admin is bootstrapped from ERGON_ADMIN_USER.
+fn setup_code_required(state: &AppState, req: &Request) -> bool {
     if state.auth.has_users() || !state.network_exposed {
         return false;
     }
-    !client_ip.is_some_and(|ip| normalize_boundary_ip(ip).is_loopback())
+    !direct_local_request(req)
 }
 
 /// Routes UI pages, auth/OIDC/RBAC, server status/config, updates, people, library/suite, and security.
@@ -120,7 +121,7 @@ pub(super) fn try_route_system(
                 "management_compiled": cfg!(feature = "management"),
                 "auth_required": auth_enforced,
                 "needs_setup": !state.auth.has_users(),
-                "setup_code_required": setup_code_required(state, client_ip),
+                "setup_code_required": setup_code_required(state, req),
                 "oidc_enabled": state.auth.oidc_enabled(),
                 "tls": tls_enabled,
                 "public_url": state.public_url,
@@ -139,7 +140,7 @@ pub(super) fn try_route_system(
                 "authenticated": principal.is_some(),
                 "auth_required": auth_enforced,
                 "needs_setup": !state.auth.has_users(),
-                "setup_code_required": setup_code_required(state, client_ip),
+                "setup_code_required": setup_code_required(state, req),
                 "oidc_enabled": state.auth.oidc_enabled(),
                 "tls": tls_enabled,
                 "public_url": state.public_url,
@@ -159,7 +160,7 @@ pub(super) fn try_route_system(
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
-            if setup_code_required(state, client_ip) {
+            if setup_code_required(state, req) {
                 let expected = auth::AuthStore::setup_code(&root_cfg.data_dir).unwrap_or_default();
                 let given = parsed["setup_code"].as_str().unwrap_or("").trim();
                 if expected.is_empty()
@@ -416,16 +417,23 @@ pub(super) fn try_route_system(
         ("GET", "/api/auth/oidc/login") => {
             let next = query_param(&req.query, "next").unwrap_or_else(|| "/".to_string());
             match state.auth.start_oidc_login(&next, &req_origin) {
-                Ok(auth_url) => {
+                Ok((auth_url, oidc_state)) => {
+                    let bind = format!(
+                        "{}={}; Path=/api/auth/oidc; HttpOnly; SameSite=Lax; Max-Age=600{}",
+                        auth::OIDC_STATE_COOKIE,
+                        crate::tripwire::sha256_hex(oidc_state.as_bytes()),
+                        if tls_enabled { "; Secure" } else { "" }
+                    );
                     if query_param(&req.query, "json").as_deref() == Some("1") {
-                        respond_json(stream, 200, &json!({"authorization_url": auth_url}))
+                        let body = json!({"authorization_url": auth_url}).to_string();
+                        respond_h(stream, 200, "application/json", &body, &[("Set-Cookie", bind)])
                     } else {
                         respond_h(
                             stream,
                             302,
                             "text/plain; charset=utf-8",
                             "",
-                            &[("Location", auth_url)],
+                            &[("Location", auth_url), ("Set-Cookie", bind)],
                         )
                     }
                 }
@@ -444,6 +452,26 @@ pub(super) fn try_route_system(
             }
             let code = query_param(&req.query, "code").unwrap_or_default();
             let state_param = query_param(&req.query, "state").unwrap_or_default();
+            let bound = req
+                .cookie_raw
+                .as_deref()
+                .unwrap_or("")
+                .split(';')
+                .filter_map(|c| c.trim().split_once('='))
+                .find(|(k, _)| *k == auth::OIDC_STATE_COOKIE)
+                .is_some_and(|(_, v)| {
+                    crate::tripwire::ct_eq(
+                        v.trim().as_bytes(),
+                        crate::tripwire::sha256_hex(state_param.trim().as_bytes()).as_bytes(),
+                    )
+                });
+            if !bound {
+                return Some(respond_err(
+                    stream,
+                    400,
+                    "invalid or expired OIDC state parameter (start sign-in again from this browser)",
+                ));
+            }
             match state
                 .auth
                 .complete_oidc_callback(&code, &state_param, &state.people, root_cfg)
@@ -1233,7 +1261,12 @@ pub(super) fn try_route_system(
             }
             let code = query_param(&req.query, "code").unwrap_or_default();
             let state_param = query_param(&req.query, "state").unwrap_or_default();
-            let session_pid = principal.map(|p| p.active_person_id.as_str());
+            // Without sign-in enforced there is no session; the request's person stands in.
+            let session_pid = match principal {
+                Some(p) => Some(p.active_person_id.as_str()),
+                None if !auth_enforced => Some(person.id.as_str()),
+                None => None,
+            };
             match crate::plugin_cloud::complete_oauth_callback(
                 &root_cfg.data_dir,
                 &code,
@@ -1371,10 +1404,12 @@ pub(super) fn try_route_system(
                 Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
             };
+            let is_admin = !auth_enforced || principal.is_some_and(|p| p.role.is_admin());
             match crate::plugins::install_registry_plugin(
                 &root_cfg.data_dir,
                 &runtime.cfg.data_dir,
                 &parsed,
+                is_admin,
             ) {
                 Ok(v) => respond_json(stream, 200, &v),
                 Err((status, msg)) => respond_err(stream, status, &msg),

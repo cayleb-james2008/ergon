@@ -12,7 +12,7 @@ The rules that never bend:
 4. **Safety rules cannot be proposed away.** Approval gates, sign-in, backups and the audit trail are off limits to the loop.
 5. **Private data never leaves.** Learning shared between companies carries patterns only, never documents, names, amounts or addresses.
 
-The scale of it: eight layers learn, from seven kinds of signals, through one proposal path. The table below is honest about which parts are built and proven, which are built but only partly proven, and which are design only. What is still thin: edits to a draft and "Stop" pressed mid-run are not captured, and the one real-model run (see `evidence/self-improvement/real-model/`) is small. Signals are now captured automatically for yes and no on every card, repeated requests, tool errors, slow steps, help requests and cards left a week.
+The scale of it: eight layers learn, from seven kinds of signals, through one proposal path. The table below is honest about which parts are built and proven, which are built but only partly proven, and which are design only. What is still thin: the one real-model run (see `evidence/self-improvement/real-model/`) is one rewrite on made-up invoices, and the slow-step rule is tested as a rule, not by waiting 15 s in a live run. Signals are now captured automatically for yes and no on every card, repeated requests, tool errors, slow steps, help requests and cards left a week.
 
 ## Where it stands (read this before anything else)
 
@@ -44,7 +44,7 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 | Signal | Source | What it tells us | Status |
 |---|---|---|---|
 | **Approve / deny** | Approve or Deny on a held follow-up draft (recorded with which wording wrote it) | Was the agent right? | **Built for every card** (`tests/improve_signals.rs`); drafts also record which wording wrote them (`tests/duties_followups.rs`) |
-| **Edit** | A person changes a draft before sending, or edits a result | How far off was it? (measured as how much of the text changed) | **Partly built.** The measure and its storage exist (`improve::edit_ratio`, tested); nothing yet sends the text a person edited, so it is not captured automatically |
+| **Edit** | A person changes a draft before sending, or edits a result | How far off was it? (measured as how much of the text changed) | **Built, proven.** A person can change a held draft on Today before saying yes; the new text is what is sent, and only the amount changed is recorded (`improve::note_edit`, tested) |
 | **Retry** | Someone asks again for the same thing | The first answer missed | **Built.** The same request within fifteen minutes counts, kept as a hash only (`tests/improve_signals.rs`) |
 | **Error, slow or failed task** | Task and connector logs, self-heal log | Where it breaks or crawls | **Built.** Tool failures and steps over fifteen seconds are recorded by tool name, never input (in the agent loop; no test of its own yet). Cards left a week count as abandoned |
 | **Friction and bug reports** | An agent notices something wrong with Ergon itself and says so | Product problems we would not otherwise see | **Built.** The agent tool `suggest_improvement` and `POST /api/improve/proposals` (`tests/improve_signals.rs`, `tests/improve_routes.rs`) |
@@ -94,7 +94,7 @@ The proof lives in `evidence/self-improvement/`, with a run log, the recorded ca
 
 ### From signals to proposals
 
-A prompt with five or more negative signals in a fortnight is a hotspot. When an administrator has switched on automatic proposals (off by default, `POST /api/improve/auto`), Ergon asks the model for a rewrite from counts only, files it as a proposal, tests it, and puts it on the administrators' Today list if it passes. `evidence/self-improvement/friction-run-log.md` shows the whole road with scripted stand-ins; `evidence/self-improvement/real-model/` shows one real-model run. Only counts, kinds and the names of things ever leave a company (`improve::shareable_signals`: counts with at least five events behind them, no names, notes or text).
+A prompt with five or more negative signals in a fortnight is a hotspot. Automatic proposals are on by default; an administrator can switch them off on the Company page (`POST /api/improve/auto`). When on, Ergon asks the model for a rewrite from counts only, files it as a proposal, tests it, and puts it on the administrators' Today list if it passes. `evidence/self-improvement/friction-run-log.md` shows the whole road with scripted stand-ins; `evidence/self-improvement/real-model/` shows one real-model run (127 calls, 3 repeats: held-back checks 81.0% to 85.7%). Only counts, kinds and the names of things ever leave a company (`improve::shareable_signals`: counts with at least five events behind them, no names, notes or text).
 
 ## The weekly report ("Ergon got better this week")
 

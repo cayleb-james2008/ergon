@@ -62,11 +62,20 @@ pub struct MergeTreeReport {
     pub output: String,
 }
 
+/// `git` with repository hooks and fsmonitor switched off: the workspace is
+/// agent-writable, so its repo config must not get to run programs.
+fn safe_git() -> Command {
+    let mut cmd = Command::new("git");
+    let no_hooks = if cfg!(windows) { "core.hooksPath=NUL" } else { "core.hooksPath=/dev/null" };
+    cmd.args(["-c", "core.fsmonitor=false", "-c", no_hooks]);
+    cmd
+}
+
 fn git_repo_root(dir: &Path) -> Option<PathBuf> {
     if !dir.exists() {
         return None;
     }
-    let out = Command::new("git")
+    let out = safe_git()
         .arg("-C")
         .arg(dir)
         .args(["rev-parse", "--show-toplevel"])
@@ -80,7 +89,7 @@ fn git_repo_root(dir: &Path) -> Option<PathBuf> {
         return None;
     }
     // Also require at least one commit (HEAD) for worktree/clone isolation.
-    let head = Command::new("git")
+    let head = safe_git()
         .arg("-C")
         .arg(&root)
         .args(["rev-parse", "--verify", "HEAD"])
@@ -297,18 +306,18 @@ pub fn provision_workspace(
                     swarm_id.chars().take(24).collect::<String>(),
                     worker
                 );
-                let _ = Command::new("git")
+                let _ = safe_git()
                     .arg("-C")
                     .arg(&repo_root)
                     .args(["worktree", "remove", "--force"])
                     .arg(&wt_dir)
                     .output();
-                let _ = Command::new("git")
+                let _ = safe_git()
                     .arg("-C")
                     .arg(&repo_root)
                     .args(["branch", "-D", &branch])
                     .output();
-                let out = Command::new("git")
+                let out = safe_git()
                     .arg("-C")
                     .arg(&repo_root)
                     .args(["worktree", "add", "-b", &branch])
@@ -356,7 +365,7 @@ pub fn provision_workspace(
                 if clone_dir.exists() {
                     let _ = std::fs::remove_dir_all(&clone_dir);
                 }
-                let out = Command::new("git")
+                let out = safe_git()
                     .arg("clone")
                     .arg("--no-hardlinks")
                     .arg(&repo_root)
@@ -374,7 +383,7 @@ pub fn provision_workspace(
                     swarm_id.chars().take(24).collect::<String>(),
                     worker
                 );
-                let _ = Command::new("git")
+                let _ = safe_git()
                     .arg("-C")
                     .arg(&clone_dir)
                     .args(["checkout", "-b", &branch])
@@ -429,7 +438,7 @@ pub fn cleanup_workspace(
     }
 
     if let Some(repo_root) = git_repo_root(base_workspace) {
-        let branch_out = Command::new("git")
+        let branch_out = safe_git()
             .arg("-C")
             .arg(workspace_path)
             .args(["rev-parse", "--abbrev-ref", "HEAD"])
@@ -441,7 +450,7 @@ pub fn cleanup_workspace(
             .filter(|b| b.starts_with("swarm-"));
 
         if mode == WorkspaceMode::Share {
-            let _ = Command::new("git")
+            let _ = safe_git()
                 .arg("-C")
                 .arg(&repo_root)
                 .args(["worktree", "remove", "--force"])
@@ -449,7 +458,7 @@ pub fn cleanup_workspace(
                 .output();
         }
         if let Some(br) = branch_name {
-            let _ = Command::new("git")
+            let _ = safe_git()
                 .arg("-C")
                 .arg(&repo_root)
                 .args(["branch", "-D", &br])
@@ -476,7 +485,7 @@ fn modified_files_in_worker_workspace(
         return files;
     }
     if ws_path.join(".git").exists() {
-        if let Ok(out) = Command::new("git")
+        if let Ok(out) = safe_git()
             .arg("-C")
             .arg(ws_path)
             .args(["status", "--porcelain"])
@@ -493,7 +502,7 @@ fn modified_files_in_worker_workspace(
                 }
             }
         }
-        if let Ok(out) = Command::new("git")
+        if let Ok(out) = safe_git()
             .arg("-C")
             .arg(ws_path)
             .args(["diff", "--name-only", "HEAD@{1}..HEAD"])
@@ -567,7 +576,7 @@ pub fn git_merge_tree_dry_run(
     base_ref: &str,
     branch_ref: &str,
 ) -> Result<MergeTreeReport, String> {
-    let modern = Command::new("git")
+    let modern = safe_git()
         .arg("-C")
         .arg(repo_dir)
         .args(["merge-tree", "--write-tree", base_ref, branch_ref])
@@ -583,14 +592,14 @@ pub fn git_merge_tree_dry_run(
         });
     }
     if stderr.contains("unknown option") || stderr.contains("usage:") {
-        let mb = Command::new("git")
+        let mb = safe_git()
             .arg("-C")
             .arg(repo_dir)
             .args(["merge-base", base_ref, branch_ref])
             .output()
             .map_err(|e| format!("git merge-base: {e}"))?;
         let base_oid = String::from_utf8_lossy(&mb.stdout).trim().to_string();
-        let legacy = Command::new("git")
+        let legacy = safe_git()
             .arg("-C")
             .arg(repo_dir)
             .args(["merge-tree", &base_oid, base_ref, branch_ref])
@@ -618,4 +627,17 @@ pub fn git_merge_tree_dry_run(
         conflicts,
         output: format!("{stdout}\n{stderr}").trim().to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swarm_git_never_runs_repo_hooks_or_fsmonitor() {
+        let cmd = safe_git();
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|a| a == "core.fsmonitor=false"), "{args:?}");
+        assert!(args.iter().any(|a| a.starts_with("core.hooksPath=")), "{args:?}");
+    }
 }

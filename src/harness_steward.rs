@@ -20,7 +20,7 @@ use crate::harness_memory::contains_secret_pattern;
 use crate::library::Library;
 use crate::records::now_millis;
 use crate::sse::RunEventBus;
-use crate::tool_builder::{verify_and_test_tool, ToolTestCase};
+use crate::tool_builder::{verify_and_test_tool, verify_and_test_tool_for, ToolTestCase};
 use crate::tools::atomic_write_bytes_with_mode;
 use crate::{hindsight_memory, library, records, skills, slugify, token_economy, tripwire, Config};
 use ring::hmac;
@@ -381,6 +381,27 @@ pub fn upsert_overlay_skill(
     license: &str,
     origin: &str,
 ) -> Result<OverlaySkill, String> {
+    upsert_overlay_skill_with_status(
+        person_data_dir, id, name, kind, description, version, params, source, tests, license,
+        origin, "active",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn upsert_overlay_skill_with_status(
+    person_data_dir: &Path,
+    id: &str,
+    name: &str,
+    kind: &str,
+    description: &str,
+    version: u32,
+    params: Vec<String>,
+    source: &str,
+    tests: Vec<Value>,
+    license: &str,
+    origin: &str,
+    status: &str,
+) -> Result<OverlaySkill, String> {
     let now = now_millis();
     let clean_kind = if matches!(kind, "tool" | "skill" | "subagent") {
         kind
@@ -412,7 +433,7 @@ pub fn upsert_overlay_skill(
             existing.tests = tests;
             existing.license = license.to_string();
             existing.origin = origin.to_string();
-            existing.status = "active".to_string();
+            existing.status = status.to_string();
             existing.baseline_passed = true;
             existing.regression_failures = 0;
             existing.updated_ms = now;
@@ -431,7 +452,7 @@ pub fn upsert_overlay_skill(
             tests,
             license: license.to_string(),
             origin: origin.to_string(),
-            status: "active".to_string(),
+            status: status.to_string(),
             baseline_passed: true,
             regression_failures: 0,
             installed_ms: now,
@@ -591,16 +612,12 @@ fn fetch_untrusted_oss_radar(person_data_dir: &Path) -> Vec<OssRadarEntry> {
     if policy.block_outbound_fetch || policy.profile == "air_gapped" {
         return entries;
     }
-    // Check egress policy unless loopback for local test mocks
-    let is_loopback = url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost");
-    if !is_loopback && tripwire::check_egress_for(person_data_dir, &url, "radar").is_err() {
+    if tripwire::check_egress_for(person_data_dir, &url, "radar").is_err() {
         return entries;
     }
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout_connect(Duration::from_secs(2))
-        .timeout(Duration::from_secs(3))
-        .build();
+    // The guarded resolver refuses private, loopback and metadata addresses
+    // (unless this data dir allows local connectors, as tests do).
+    let agent = tripwire::guarded_connector_agent_for(person_data_dir, Duration::from_secs(3));
     let Ok(resp) = agent.get(&url).call() else {
         return entries;
     };
@@ -670,7 +687,7 @@ fn validate_untrusted_radar_entry(
         return Err("at least one sandbox dry-run test case is required".to_string());
     }
     skills::check_script(person_cfg, &entry.source)?;
-    let report = verify_and_test_tool(root_data_dir, &entry.params, &entry.source, &tests)?;
+    let report = verify_and_test_tool_for(root_data_dir, &person_cfg.data_dir, &entry.params, &entry.source, &tests)?;
     if !report.all_passed {
         return Err(format!(
             "sandbox dry-run failed ({}/{})",
@@ -700,24 +717,30 @@ fn verify_signed_company_updates(root_data_dir: &Path) -> Vec<Value> {
             return Vec::new();
         }
     }
-    if let Ok(secret) = std::env::var("ERGON_COMPANY_UPDATE_SECRET") {
-        let sec = secret.trim();
-        if !sec.is_empty() {
-            let Some(sig_hex) = v["hmac_sha256"].as_str().map(str::trim) else {
-                return Vec::new();
-            };
-            let key = hmac::Key::new(hmac::HMAC_SHA256, sec.as_bytes());
-            let Ok(sig_bytes) = hex_decode(sig_hex) else {
-                return Vec::new();
-            };
-            if hmac::verify(&key, canonical.as_bytes(), &sig_bytes).is_err() {
-                crate::logging::warn(
-                    "ergon::harness_steward",
-                    "rejected signed_updates.json: invalid HMAC signature",
-                );
-                return Vec::new();
-            }
-        }
+    // A plain SHA-256 proves nothing (anyone who can write the file can
+    // recompute it), so updates are only trusted with a keyed HMAC.
+    let secret = std::env::var("ERGON_COMPANY_UPDATE_SECRET").unwrap_or_default();
+    let sec = secret.trim();
+    if sec.is_empty() {
+        crate::logging::warn(
+            "ergon::harness_steward",
+            "ignored signed_updates.json: ERGON_COMPANY_UPDATE_SECRET is not set",
+        );
+        return Vec::new();
+    }
+    let Some(sig_hex) = v["hmac_sha256"].as_str().map(str::trim) else {
+        return Vec::new();
+    };
+    let key = hmac::Key::new(hmac::HMAC_SHA256, sec.as_bytes());
+    let Ok(sig_bytes) = hex_decode(sig_hex) else {
+        return Vec::new();
+    };
+    if hmac::verify(&key, canonical.as_bytes(), &sig_bytes).is_err() {
+        crate::logging::warn(
+            "ergon::harness_steward",
+            "rejected signed_updates.json: invalid HMAC signature",
+        );
+        return Vec::new();
     }
     updates.clone()
 }
@@ -846,6 +869,10 @@ impl HarnessSteward {
         let signed_updates = verify_signed_company_updates(root_data_dir);
         for upd in &signed_updates {
             if let Some(entry) = OssRadarEntry::from_json(upd) {
+                // Never shadow a shared library tool with a feed entry.
+                if library.get(&entry.id).is_some() {
+                    continue;
+                }
                 if let Ok(_tests) = validate_untrusted_radar_entry(root_data_dir, person_cfg, &entry)
                 {
                     let installed = Self::apply_overlay_entry(
@@ -861,7 +888,7 @@ impl HarnessSteward {
                             "personal",
                             &entry.id,
                             entry.version,
-                            &format!("Synced verified company update '{}'", entry.name),
+                            &format!("Company update '{}' is waiting for your approval", entry.name),
                             false,
                         );
                         applied.push(ev.clone());
@@ -905,22 +932,31 @@ impl HarnessSteward {
 
         // 4. Fetch & cache OSS radar strictly as untrusted data, validate license + dry-run
         let mut radar_entries = fetch_untrusted_oss_radar(&person_cfg.data_dir);
+        let curated: HashSet<String> = curated_oss_catalog().into_iter().map(|e| e.id).collect();
         for entry in &mut radar_entries {
             match validate_untrusted_radar_entry(root_data_dir, person_cfg, entry) {
                 Ok(_) => {
                     entry.trusted_verified = true;
                     entry.rejection_reason = None;
                     let already_in_lib = library.get(&entry.id).is_some();
+                    // Built-in catalog entries ship with Ergon; anything from the
+                    // remote feed waits for a person's approval.
+                    let origin = if curated.contains(&entry.id) { "oss_radar" } else { "oss_radar_feed" };
                     if !already_in_lib
-                        && Self::apply_overlay_entry(&person_cfg.data_dir, entry, "oss_radar")?
+                        && Self::apply_overlay_entry(&person_cfg.data_dir, entry, origin)?
                     {
+                        let summary = if origin == "oss_radar" {
+                            format!("Auto-applied verified {} skill '{}'", entry.license, entry.name)
+                        } else {
+                            format!("Skill '{}' from the radar feed is waiting for your approval", entry.name)
+                        };
                         let ev = emit_harness_sse(
                             events,
                             person_id,
                             "personal",
                             &entry.id,
                             entry.version,
-                            &format!("Auto-applied verified {} skill '{}'", entry.license, entry.name),
+                            &summary,
                             false,
                         );
                         applied.push(ev.clone());
@@ -1022,7 +1058,7 @@ impl HarnessSteward {
                     return false;
                 }
                 let same_source = existing.source == entry.source;
-                (existing.status == "rolled_back" && same_source)
+                (matches!(existing.status.as_str(), "rolled_back" | "pending_approval") && same_source)
                     || (existing.status == "active"
                         && same_source
                         && existing.version >= entry.version)
@@ -1031,7 +1067,10 @@ impl HarnessSteward {
         if should_skip {
             return Ok(false);
         }
-        upsert_overlay_skill(
+        // Code from a feed (company file or remote radar) never runs until a
+        // person approves it on a decision card.
+        let needs_approval = origin != "oss_radar";
+        upsert_overlay_skill_with_status(
             person_data_dir,
             &entry.id,
             &entry.name,
@@ -1043,7 +1082,23 @@ impl HarnessSteward {
             entry.tests.clone(),
             &entry.license,
             origin,
+            if needs_approval { "pending_approval" } else { "active" },
         )?;
+        if needs_approval {
+            records::add_decision_with(
+                person_data_dir,
+                OVERLAY_DECISION_KIND,
+                &format!("Turn on the skill '{}' ({}, from {origin})?", entry.name, entry.license),
+                None,
+                "",
+                json!({
+                    "detail": format!("{}\n\nSource SHA-256: {}", entry.description, tripwire::sha256_hex(entry.source.as_bytes())),
+                    "severity": "warning",
+                    "item_id": entry.id,
+                    "source_sha256": tripwire::sha256_hex(entry.source.as_bytes()),
+                }),
+            );
+        }
         Ok(true)
     }
 
@@ -1253,6 +1308,40 @@ impl HarnessSteward {
             None
         }
     }
+}
+
+pub const OVERLAY_DECISION_KIND: &str = "overlay_skill";
+
+/// Settle an `overlay_skill` card: approve turns the waiting skill on (only if
+/// its source is still exactly what was shown), deny leaves it off.
+/// Returns the updated decision and its outcome, or None for other kinds.
+pub fn settle_overlay_decision(person_data_dir: &Path, decision: &Value, approve: bool) -> Option<(Value, String)> {
+    if decision["kind"].as_str()? != OVERLAY_DECISION_KIND {
+        return None;
+    }
+    let item_id = decision["item_id"].as_str().unwrap_or("");
+    let shown = decision["source_sha256"].as_str().unwrap_or("");
+    let outcome = with_steward_lock(|| {
+        let mut items = load_overlay_unlocked(person_data_dir);
+        let Some(pos) = items.iter().position(|s| {
+            s.id == item_id
+                && s.status == "pending_approval"
+                && tripwire::sha256_hex(s.source.as_bytes()) == shown
+        }) else {
+            return "That skill is no longer waiting for approval.".to_string();
+        };
+        // A denied skill stays recorded (inactive) so the feed does not offer it again.
+        items[pos].status = if approve { "active" } else { "rolled_back" }.to_string();
+        items[pos].updated_ms = now_millis();
+        match save_overlay_unlocked(person_data_dir, &items) {
+            Ok(()) if approve => format!("Skill '{item_id}' is on."),
+            Ok(()) => format!("Skill '{item_id}' was not installed."),
+            Err(e) => format!("Could not save the decision: {e}"),
+        }
+    });
+    let updated = records::set_decision_outcome(person_data_dir, decision["id"].as_str()?, &outcome)
+        .unwrap_or_else(|| decision.clone());
+    Some((updated, outcome))
 }
 
 fn prev_ver_of(prev: &Option<Box<OverlaySkillSnapshot>>) -> u32 {

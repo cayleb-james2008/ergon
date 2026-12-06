@@ -3706,7 +3706,7 @@ fn run_loop(
                         let res = execute_tool_full(cfg, ctx, &tool, &args);
                         tripwire::post_tool(&tool, &args, &res);
                         // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
-                        let signal = if res.is_err() { Some("error") } else if t_tool.elapsed().as_secs() >= 15 { Some("slow") } else { None };
+                        let signal = improve::step_signal(res.is_err(), t_tool.elapsed().as_secs());
                         if let Some(kind) = signal {
                             improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), kind, &format!("tool:{tool}"), &ctx.person_id);
                         }

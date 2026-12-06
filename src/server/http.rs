@@ -295,7 +295,7 @@ impl SockStream for &mut std::net::TcpStream {
 #[cfg(test)]
 pub(crate) fn read_request(stream: &mut std::net::TcpStream) -> Option<Request> {
     let mut reader = BufReader::with_capacity(2048, stream);
-    read_request_from(&mut reader, std::time::Duration::from_secs(30), false)
+    read_request_from(&mut reader, std::time::Duration::from_secs(30), false, std::time::Duration::from_secs(30))
 }
 
 #[inline]
@@ -303,6 +303,9 @@ pub(super) fn read_request_from<S: SockStream>(
     reader: &mut BufReader<S>,
     initial_timeout: std::time::Duration,
     idle_keep_alive: bool,
+    // Once the first byte arrives, the whole request (line, head, body) must
+    // arrive within this, however slowly it trickles in.
+    limit: std::time::Duration,
 ) -> Option<Request> {
     let deadline = std::cell::Cell::new(std::time::Instant::now() + initial_timeout);
     let arm = |s: &S| -> Option<()> {
@@ -321,15 +324,14 @@ pub(super) fn read_request_from<S: SockStream>(
         } else {
             remain
         };
-        reader.get_ref().set_rt(slice).ok()?;
         let room = MAX_HEAD_BYTES.saturating_sub(line_buf.len());
         let before = line_buf.len();
-        match (&mut *reader)
-            .take(room as u64 + 1)
-            .read_until(b'\n', &mut line_buf)
-        {
+        match read_line_until(reader, room, &mut line_buf, std::time::Instant::now() + slice) {
             Ok(0) => return None,
             Ok(_) => {
+                if before == 0 {
+                    deadline.set(std::time::Instant::now() + limit);
+                }
                 if line_buf.len() > MAX_HEAD_BYTES {
                     return refuse_head(reader);
                 }
@@ -348,7 +350,10 @@ pub(super) fn read_request_from<S: SockStream>(
                 ) =>
             {
                 if line_buf.len() > before {
-                    deadline.set(std::time::Instant::now() + std::time::Duration::from_secs(30));
+                    // The clock starts at the first byte; later bytes do not reset it.
+                    if before == 0 {
+                        deadline.set(std::time::Instant::now() + limit);
+                    }
                     continue;
                 }
                 if idle_keep_alive && line_buf.is_empty() {
@@ -359,8 +364,6 @@ pub(super) fn read_request_from<S: SockStream>(
             Err(_) => return None,
         }
     };
-    // Once request-line bytes arrived, give the remaining head up to 30s total.
-    deadline.set(std::time::Instant::now() + std::time::Duration::from_secs(30));
     let request_line = std::str::from_utf8(&line_buf)
         .map(|s| s.to_string())
         .unwrap_or_else(|_| String::from_utf8_lossy(&line_buf).into_owned());
@@ -409,9 +412,8 @@ pub(super) fn read_request_from<S: SockStream>(
     let mut e2ee_pub: Option<String> = None;
     let mut head_bytes = n_req;
     loop {
-        arm(reader.get_ref())?;
         let room = MAX_HEAD_BYTES - head_bytes;
-        let n = match head_line_into(reader, room, &mut line_buf) {
+        let n = match head_line_into(reader, room, &mut line_buf, deadline.get()) {
             Ok(Some(read)) => read,
             Ok(None) => return refuse_head(reader),
             Err(_) => return None,
@@ -591,13 +593,20 @@ pub(super) fn read_request_from<S: SockStream>(
         s.shutdown_write();
         return None;
     }
-    if body_limit == MAX_UPLOAD_BODY_BYTES && content_length > MAX_BODY_BYTES {
+    // A large upload (file, voice, evidence) gets longer to arrive, but still a fixed total.
+    if content_length > MAX_BODY_BYTES {
         deadline.set(std::time::Instant::now() + std::time::Duration::from_secs(180));
     }
-    arm(reader.get_ref())?;
     let mut body = vec![0u8; content_length];
-    if content_length > 0 {
-        reader.read_exact(&mut body).ok()?;
+    let mut filled = 0;
+    while filled < content_length {
+        arm(reader.get_ref())?;
+        match reader.read(&mut body[filled..]) {
+            Ok(0) => return None,
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
     }
     Some(Request {
         method,
@@ -642,17 +651,56 @@ pub(super) fn read_request_from<S: SockStream>(
 /// Reads one request-head line of at most `room` bytes into `buf`, returning its
 /// length. `Ok(None)` means the line is longer than `room`: it is never buffered
 /// past the cap (E2).
-pub(super) fn head_line_into<R: Read>(
-    reader: &mut BufReader<R>,
+pub(super) fn head_line_into<S: SockStream>(
+    reader: &mut BufReader<S>,
     room: usize,
     buf: &mut Vec<u8>,
+    until: std::time::Instant,
 ) -> std::io::Result<Option<usize>> {
     buf.clear();
-    let n = (&mut *reader).take(room as u64 + 1).read_until(b'\n', buf)?;
+    let n = read_line_until(reader, room, buf, until)?;
     if n > room {
         return Ok(None);
     }
     Ok(Some(n))
+}
+
+/// Appends up to and including the next `\n` (at most `room + 1` bytes) to `buf`.
+/// The read timeout is re-armed before every read, so a client sending one
+/// byte at a time cannot hold the connection past `until`.
+fn read_line_until<S: SockStream>(
+    reader: &mut BufReader<S>,
+    room: usize,
+    buf: &mut Vec<u8>,
+    until: std::time::Instant,
+) -> std::io::Result<usize> {
+    let mut n = 0;
+    loop {
+        let remain = until
+            .checked_duration_since(std::time::Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or(std::io::ErrorKind::TimedOut)?;
+        reader.get_ref().set_rt(remain)?;
+        let avail = match reader.fill_buf() {
+            Ok(a) => a,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if avail.is_empty() {
+            return Ok(n);
+        }
+        let want = (room + 1 - n).min(avail.len());
+        let (take, done) = match avail[..want].iter().position(|&b| b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (want, false),
+        };
+        buf.extend_from_slice(&avail[..take]);
+        reader.consume(take);
+        n += take;
+        if done || n > room {
+            return Ok(n);
+        }
+    }
 }
 
 /// Answers an over-long request head with 431 at once, then reads and
@@ -753,7 +801,7 @@ pub(super) fn gate_authenticated(state: &AppState, req: &Request) -> bool {
     false
 }
 
-/// Update management is admin-only: in multi-user auth mode an authenticated
+/// Update management is admin-only: in multi-user auth mode only an authenticated
 /// `Role::Admin` principal (including audited break-glass) qualifies; otherwise
 /// fall back to the hosting-layer token / loopback rules in `is_update_admin`.
 pub(super) fn update_admin_ok(
@@ -762,8 +810,8 @@ pub(super) fn update_admin_ok(
     principal: Option<&auth::AuthPrincipal>,
     auth_enforced: bool,
 ) -> bool {
-    if auth_enforced && principal.is_some_and(|p| p.role == auth::Role::Admin) {
-        return true;
+    if auth_enforced {
+        return principal.is_some_and(|p| p.role == auth::Role::Admin);
     }
     is_update_admin(state, req)
 }
@@ -773,9 +821,9 @@ pub(super) fn update_admin_ok(
 /// - Explicit non-admin `X-Ergon-Role` always denies (`403`).
 /// - Dedicated `ERGON_ADMIN_TOKEN`, if set, must match.
 /// - Behind `ERGON_GATE_TOKEN`, allows ONLY authenticated admins presenting
-///   `Authorization: Bearer` / `X-Ergon-Token` / `X-Ergon-Admin-Token` matching the gate token,
-///   or a trusted hosting proxy's `X-Ergon-Role: admin` header. Never trusts editable
-///   `person.role` fields or standalone client-supplied `X-Ergon-Admin` headers.
+///   `Authorization: Bearer` / `X-Ergon-Token` / `X-Ergon-Admin-Token` matching the gate token.
+///   Never trusts a client-supplied `X-Ergon-Role: admin`, editable `person.role` fields
+///   or standalone `X-Ergon-Admin` headers.
 /// - Without `ERGON_GATE_TOKEN`, allows loopback local admins and refuses non-loopback LAN hosts.
 pub(super) fn is_update_admin(state: &AppState, req: &Request) -> bool {
     let bearer = bearer_token(req);
@@ -801,15 +849,9 @@ pub(super) fn is_update_admin(state: &AppState, req: &Request) -> bool {
         {
             return false;
         }
-        let token_admin = bearer.is_some_and(|t| ct_eq(t, gate_expected))
+        return bearer.is_some_and(|t| ct_eq(t, gate_expected))
             || x_token.is_some_and(|t| ct_eq(t, gate_expected))
             || x_admin_token.is_some_and(|t| ct_eq(t, gate_expected));
-        let role_admin = req
-            .actor_role
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(is_admin_role_label);
-        return token_admin || role_admin;
     }
 
     if x_admin_token.is_some() {
@@ -896,6 +938,10 @@ pub(super) fn respond_head(
         head.push_str("Keep-Alive: timeout=2, max=10000\r\n");
     }
     for (name, value) in extra_headers {
+        // A value carrying CR/LF would split the response (header injection); drop it.
+        if value.contains(['\r', '\n']) {
+            continue;
+        }
         let _ = write!(&mut head, "{name}: {value}\r\n");
     }
     let has = |n: &str| extra_headers.iter().any(|(h, _)| h.eq_ignore_ascii_case(n));
@@ -969,6 +1015,10 @@ pub(super) fn respond_bytes_inner(
         head.push_str("Keep-Alive: timeout=2, max=10000\r\n");
     }
     for (name, value) in extra_headers {
+        // A value carrying CR/LF would split the response (header injection); drop it.
+        if value.contains(['\r', '\n']) {
+            continue;
+        }
         let _ = write!(&mut head, "{name}: {value}\r\n");
     }
     // Hardening on every response (unless the caller set its own).
@@ -1437,7 +1487,7 @@ pub(super) fn respond_safety_stop(
 
 pub(super) fn page_csp_for_state(state: &AppState, page: &'static str) -> String {
     let origins = state.library.lock().unwrap().allowed_app_origins();
-    tripwire::csp_for_html_with_origins(page, &origins)
+    tripwire::csp_for_html_with_origins(page, &origins, !state.network_exposed)
 }
 
 pub(super) fn accepts_gzip(header: Option<&str>) -> bool {
@@ -1669,7 +1719,32 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
         return Ok(());
     }
 
-    if path == "/api/keys"
+    // A leaked key must never become a way to take over its owner's password.
+    if path == "/api/auth/password" {
+        return Err("forbidden: API keys cannot change account passwords".to_string());
+    }
+
+    // A scoped key reaches the inbound MCP endpoint with its own `mcp` scope.
+    if method == "POST" && path == "/api/mcp/inbound" {
+        return if p.has_scope("mcp") {
+            Ok(())
+        } else {
+            Err("forbidden: API key lacks required scope 'mcp'".to_string())
+        };
+    }
+
+    // Webhook subscriptions are admin-only by role; a key reaches them with the `webhooks` scope.
+    if path == "/api/webhooks/subscriptions" || path.starts_with("/api/webhooks/subscriptions/") {
+        return if p.has_scope("webhooks") {
+            Ok(())
+        } else {
+            Err("forbidden: API key lacks required scope 'webhooks'".to_string())
+        };
+    }
+
+    // Every admin-only route (the central table, plus a few admin reads) needs the `admin` scope.
+    if auth::route_access(method, path) == auth::RouteAccess::RequireAdmin
+        || path == "/api/keys"
         || path.starts_with("/api/keys/")
         || path == "/api/auth/users"
         || path.starts_with("/api/auth/users/")
@@ -1703,22 +1778,6 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
             Ok(())
         } else {
             Err("forbidden: API key lacks required scope 'admin'".to_string())
-        };
-    }
-
-    if method == "POST" && path == "/api/mcp/inbound" {
-        return if p.has_scope("mcp") {
-            Ok(())
-        } else {
-            Err("forbidden: API key lacks required scope 'mcp'".to_string())
-        };
-    }
-
-    if path == "/api/webhooks/subscriptions" || path.starts_with("/api/webhooks/subscriptions/") {
-        return if p.has_scope("webhooks") {
-            Ok(())
-        } else {
-            Err("forbidden: API key lacks required scope 'webhooks'".to_string())
         };
     }
 

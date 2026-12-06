@@ -869,10 +869,7 @@ pub(super) fn try_route_knowledge_and_routines(
                 .unwrap_or("stdio")
                 .trim()
                 .eq_ignore_ascii_case("stdio");
-            if is_stdio
-                && (state.gate_token.is_some()
-                    || !host_allowed(req.host.as_deref().unwrap_or(""), &[]))
-            {
+            if is_stdio && (state.gate_token.is_some() || !direct_local_request(req)) {
                 return Some(respond_json(
                     stream,
                     403,
@@ -900,6 +897,16 @@ pub(super) fn try_route_knowledge_and_routines(
             let id = percent_decode(raw_id).trim().to_string();
             if id.is_empty() || id.contains('/') || id.contains("..") {
                 return Some(respond_err(stream, 400, "invalid MCP server id"));
+            }
+            // Discovering a stdio server starts its program: same loopback-only rule as adding one.
+            if mcp::is_stdio_server(&runtime.cfg.data_dir, &id)
+                && (state.gate_token.is_some() || !direct_local_request(req))
+            {
+                return Some(respond_json(
+                    stream,
+                    403,
+                    &json!({"error": "stdio MCP servers can only be started from this machine (loopback-only)"}),
+                ));
             }
             match mcp::discover_mcp_server(&runtime.cfg, &id) {
                 Ok(v) => respond_json(stream, 200, &v),

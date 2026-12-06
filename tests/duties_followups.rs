@@ -41,6 +41,29 @@ fn fake_calendar(attendee: &str) -> SocketAddr {
     addr
 }
 
+/// A model that always answers with the same text, wrapped the way the duties ask for it.
+fn fixed_model(text: &str) -> String {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let content = json!({"output": text}).to_string();
+    std::thread::spawn(move || {
+        for st in l.incoming().flatten() {
+            let mut r = BufReader::new(st.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" { break; }
+                if let Some(v) = h.to_lowercase().strip_prefix("content-length:") { len = v.trim().parse().unwrap_or(0); }
+            }
+            let mut body = vec![0u8; len];
+            let _ = std::io::Read::read_exact(&mut r, &mut body);
+            let out = json!({"choices": [{"message": {"role": "assistant", "content": content}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string();
+            let _ = (&st).write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());
+        }
+    });
+    format!("http://{addr}/v1")
+}
+
 struct World {
     cfg: Config,
     people: RwLock<ergon_rs::PeopleState>,
@@ -182,4 +205,52 @@ fn meeting_prep_card_lists_what_ergon_knows_about_the_guest_once() {
     assert!(lines.contains("INV-0042"), "{lines}");
     run(&w, now + 2 * 3_600_000, &mut Vec::new());
     assert_eq!(records::load_decisions(&w.admin_dir).iter().filter(|d| d["kind"] == "meeting_prep").count(), 1);
+}
+
+#[test]
+fn a_model_draft_with_a_blank_left_in_it_is_replaced_and_noted_never_held() {
+    let mut w = world("blank");
+    w.cfg.model_base_url = fixed_model("Dear Karen,\n\nPlease pay soon.\n\nThanks,\n[Your Name]");
+    w.cfg.model_id = "m".into();
+    w.cfg.api_key = Some("k".into());
+    owed_invoice(&w, 41);
+    run(&w, records::now_millis(), &mut Vec::new());
+    let drafts = held(&w);
+    assert_eq!(drafts.len(), 1, "{drafts:?}");
+    let body = drafts[0]["payload"]["body"].as_str().unwrap();
+    assert!(!improve::has_placeholder(body) && body.contains("quick reminder"), "{body}");
+    let sig = improve::signals(&w.cfg);
+    assert!(sig.iter().any(|e| e["kind"] == "friction" && e["target"] == duties::INVOICE_TARGET), "{sig:?}");
+    assert_eq!(w.smtp.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn changing_a_held_draft_before_the_yes_is_recorded_as_an_edit_and_is_what_gets_sent() {
+    let w = world("edit");
+    owed_invoice(&w, 41);
+    run(&w, records::now_millis(), &mut Vec::new());
+    let id = held(&w)[0]["id"].as_str().unwrap().to_string();
+    // Blanks are refused; a real change is stored, with a fresh fingerprint, and leaves one edit signal without text.
+    let old = records::edit_pending_draft(&w.dana_dir, &id, "Hi Karen, could you pay INV-0042 this week? Thanks, Dana").unwrap();
+    improve::note_edit(&w.cfg, &id, &old, "Hi Karen, could you pay INV-0042 this week? Thanks, Dana");
+    let d = held(&w).remove(0);
+    assert_eq!(d["payload"]["body"], "Hi Karen, could you pay INV-0042 this week? Thanks, Dana");
+    assert!(d["payload_preview"].as_str().unwrap().contains("this week"));
+    let sig = improve::signals(&w.cfg);
+    let e = sig.iter().find(|e| e["kind"] == "edit").expect("edit signal");
+    assert_eq!(e["target"], duties::INVOICE_TARGET);
+    assert!(e["edit_ratio"].as_f64().unwrap() > 0.2 && !e.to_string().contains("Karen"));
+    // Once it is no longer waiting, it cannot be rewritten.
+    records::resolve_decision(&desk::estimator_cfg_for(&w.cfg, "dana-whitfield").unwrap(), &id, false).unwrap();
+    assert!(records::edit_pending_draft(&w.dana_dir, &id, "too late").is_err());
+}
+
+#[test]
+fn placeholders_are_spotted_and_ordinary_text_is_not() {
+    for bad in ["Hi [Your Name]", "Dear {{client}},", "TODO: add amount", "Regards, [Company]"] {
+        assert!(improve::has_placeholder(bad), "{bad}");
+    }
+    for ok in ["See https://x.example/a[1] for details", "Invoice [INV-0042] is due", "Hello Karen, a reminder about INV-0042.", "Net 30 (due 12/05)"] {
+        assert!(!improve::has_placeholder(ok), "{ok}");
+    }
 }

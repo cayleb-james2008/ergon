@@ -8,7 +8,7 @@
 use crate::audit_bundle::EvidenceVerification;
 use crate::docs::crc32;
 use crate::receipts::sha256_hex;
-use crate::tools::atomic_write_bytes;
+use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
 use crate::tripwire::hmac_sha256;
 use crate::{records, sandbox_path_resolving};
 use serde_json::{json, Value};
@@ -190,6 +190,27 @@ impl BackupConfig {
                         return Err(
                             "offsite S3 endpoint must start with http:// or https://".to_string()
                         );
+                    }
+                    if let Some(rest) = trimmed.strip_prefix("http://") {
+                        // Plain HTTP would send backups and signed requests in the clear;
+                        // only allow it for a local test endpoint.
+                        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+                        let host = if authority.starts_with('[') {
+                            authority.split(']').next().unwrap_or("").trim_start_matches('[')
+                        } else {
+                            authority.rsplit_once(':').map(|(h, _)| h).unwrap_or(authority)
+                        };
+                        let loopback = host.eq_ignore_ascii_case("localhost")
+                            || host
+                                .parse::<std::net::IpAddr>()
+                                .map(|ip| ip.is_loopback())
+                                .unwrap_or(false);
+                        if authority.contains('@') || !loopback {
+                            return Err(
+                                "offsite S3 endpoint must use https:// (http:// is only allowed for localhost)"
+                                    .to_string(),
+                            );
+                        }
                     }
                 }
                 if self.offsite.s3_region.trim().is_empty() {
@@ -1016,6 +1037,14 @@ fn is_transient_temp_or_lock(file_name: &str) -> bool {
         || low.starts_with(".ergon-restore-stage-")
         || low.starts_with(".ergon-pre-restore-")
         || low == BACKUP_STATE_FILE
+        || is_key_material(&low)
+}
+
+/// Vault master keys and the first-run setup code never go into an archive:
+/// a backup must not carry the key that decrypts the secrets next to them.
+/// Keep `ERGON_SECRET_KEY` (or the `.vault.key` file / OS keychain) separately.
+fn is_key_material(low_name: &str) -> bool {
+    low_name == ".vault.key" || low_name == ".vault.key.dpapi" || low_name == "setup-code.txt"
 }
 
 fn canonical_or_normalized(p: &Path) -> PathBuf {
@@ -2183,7 +2212,7 @@ pub fn run_backup_with_config(
         }
     };
 
-    atomic_write_bytes(&archive_path, &built.zip_bytes)
+    atomic_write_bytes_with_mode(&archive_path, &built.zip_bytes, Some(0o600))
         .map_err(|e| format!("write backup archive '{}': {e}", archive_path.display()))?;
     let sha256_path = PathBuf::from(format!("{}.sha256", archive_path.display()));
     let sha256_body = format!("{}  {filename}\n", built.sha256);
@@ -2211,7 +2240,7 @@ pub fn run_backup_with_config(
                     format!("create offsite directory '{}': {e}", dest_root.display())
                 })?;
                 let dest_zip = dest_root.join(&filename);
-                atomic_write_bytes(&dest_zip, &built.zip_bytes)
+                atomic_write_bytes_with_mode(&dest_zip, &built.zip_bytes, Some(0o600))
                     .map_err(|e| format!("write offsite backup: {e}"))?;
                 let dest_sha = PathBuf::from(format!("{}.sha256", dest_zip.display()));
                 atomic_write_bytes(&dest_sha, sha256_body.as_bytes())
@@ -2384,6 +2413,29 @@ fn dir_has_non_backup_content(dir: &Path) -> bool {
     false
 }
 
+/// Key files (see `is_key_material`) under `root`, as (relative path, bytes).
+fn collect_key_material(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for entry in rd.flatten() {
+            let Ok(ft) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if ft.is_dir() && depth < 4 && !(depth == 0 && name == "backups") {
+                walk(root, &entry.path(), depth + 1, out);
+            } else if ft.is_file() && is_key_material(&name) && name != "setup-code.txt" {
+                if let (Ok(rel), Ok(bytes)) =
+                    (entry.path().strip_prefix(root), std::fs::read(entry.path()))
+                {
+                    out.push((rel.to_path_buf(), bytes));
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, 0, &mut out);
+    out
+}
+
 fn copy_dir_recursive_no_symlinks(src: &Path, dst: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|e| format!("create dir '{}': {e}", dst.display()))?;
     for entry in std::fs::read_dir(src).map_err(|e| format!("read dir '{}': {e}", src.display()))? {
@@ -2513,7 +2565,7 @@ pub fn restore_backup(
         let pre = build_backup_archive(&target_abs, std::slice::from_ref(&backups_dir))?;
         let (pre_name, pre_path) =
             pick_unique_backup_path(&backups_dir, pre.manifest.created_at_ms, "pre-restore");
-        atomic_write_bytes(&pre_path, &pre.zip_bytes)
+        atomic_write_bytes_with_mode(&pre_path, &pre.zip_bytes, Some(0o600))
             .map_err(|e| format!("write pre-restore safety snapshot: {e}"))?;
         let pre_sha_path = PathBuf::from(format!("{}.sha256", pre_path.display()));
         let _ = atomic_write_bytes(
@@ -2522,6 +2574,9 @@ pub fn restore_backup(
         );
         pre_restore_snapshot = Some(pre_name);
     }
+
+    // Backups never contain vault keys, so keep the keys already on disk.
+    let kept_keys = if target_exists { collect_key_material(&target_abs) } else { Vec::new() };
 
     // 6. Atomic swap into target_data_dir (preserving existing backups/ directory).
     if !target_exists {
@@ -2569,6 +2624,14 @@ pub fn restore_backup(
                 }
                 copy_dir_recursive_no_symlinks(&stage_dir, &target_abs)?;
             }
+        }
+    }
+
+    for (rel, bytes) in &kept_keys {
+        let dest = target_abs.join(rel);
+        if !dest.exists() {
+            atomic_write_bytes_with_mode(&dest, bytes, Some(0o600))
+                .map_err(|e| format!("keep vault key '{}': {e}", rel.display()))?;
         }
     }
 

@@ -13,6 +13,7 @@
 #   --dir DIR        install folder (default /opt/ergon)
 #   --http-port N / --https-port N   host ports (default 80 / 443)
 set -euo pipefail
+{ # Read to the end before running anything, so a cut-off download never runs half a script.
 
 DOMAIN="" DIR=/opt/ergon IMAGE=ghcr.io/cayleb-james2008/ergon:latest TLS="" HTTP_PORT=80 HTTPS_PORT=443
 while [ $# -gt 0 ]; do
@@ -27,6 +28,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "usage: install-server.sh <domain> [--tls-internal] [--image IMAGE] [--dir DIR]" >&2; exit 2; }
+[[ "$HTTP_PORT" =~ ^[0-9]{1,5}$ && "$HTTPS_PORT" =~ ^[0-9]{1,5}$ ]] || { echo "error: ports must be numbers" >&2; exit 2; }
+[[ "$IMAGE" =~ ^[A-Za-z0-9./:@_-]+$ ]] || { echo "error: bad image name" >&2; exit 2; }
 [ "$(id -u)" = 0 ] || { echo "error: run as root (sudo)" >&2; exit 1; }
 [ "$(uname -s)" = Linux ] || { echo "error: Linux only" >&2; exit 1; }
 
@@ -36,6 +39,7 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 
 mkdir -p "$DIR/backups"
+chmod 700 "$DIR/backups"
 cd "$DIR"
 
 # Settings and the generated admin password. Written once; a re-run keeps them.
@@ -48,6 +52,7 @@ ERGON_TLS="$TLS"
 HTTP_PORT=$HTTP_PORT
 HTTPS_PORT=$HTTPS_PORT
 HTTPS_SUFFIX=$([ "$HTTPS_PORT" = 443 ] || echo ":$HTTPS_PORT")
+ERGON_SECRET_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 ERGON_ADMIN_USER=admin
 ERGON_ADMIN_PASSWORD=$(head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24)
 CONF
@@ -65,6 +70,7 @@ services:
     expose: ["8787"]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+    pids_limit: 1024
     environment:
       ERGON_HOST: 0.0.0.0
       ERGON_PORT: "8787"
@@ -76,12 +82,17 @@ services:
       ERGON_PUBLIC_URL: https://${ERGON_DOMAIN}${HTTPS_SUFFIX}
       ERGON_ALLOWED_HOSTS: ${ERGON_DOMAIN}
       ERGON_ADMIN_USER: ${ERGON_ADMIN_USER}
-      ERGON_ADMIN_PASSWORD: ${ERGON_ADMIN_PASSWORD}
+      ERGON_ADMIN_PASSWORD: ${ERGON_ADMIN_PASSWORD:-}
+      # Kept out of the data volume, so backups never carry the key that unlocks their secrets.
+      ERGON_SECRET_KEY: ${ERGON_SECRET_KEY:-}
     volumes: ["ergon_data:/data"]
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
     ports: ["${HTTP_PORT}:80", "${HTTPS_PORT}:443"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
     environment:
       ERGON_DOMAIN: ${ERGON_DOMAIN}
     volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"]
@@ -98,12 +109,14 @@ cat > backup.sh <<'SH'
 #!/usr/bin/env bash
 # Makes a backup with Ergon's own tool, copies it here, and keeps the newest 14 copies on this server.
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")"
 out=$(docker compose --env-file ergon.conf exec -T ergon ergon backup --json)
 f=$(printf '%s' "$out" | sed -n 's/.*"path": *"\([^"]*\)".*/\1/p' | head -1)
 [ -n "$f" ] || { echo "backup failed: $out" >&2; exit 1; }
 docker compose --env-file ergon.conf cp "ergon:$f" "backups/$(date +%Y%m%d-%H%M%S)-$(basename "$f")"
-ls -1t backups/* | tail -n +15 | xargs -r rm -f
+chmod 600 backups/[0-9]*
+ls -1t backups/[0-9]* | tail -n +15 | xargs -r rm -f
 echo "backup saved in $PWD/backups"
 SH
 
@@ -113,8 +126,12 @@ cat > update.sh <<'SH'
 set -euo pipefail
 cd "$(dirname "$0")"
 dc() { docker compose --env-file ergon.conf "$@"; }
+# After a failed update ergon.conf points at the kept old version; try the real release again.
+latest=$(sed -n 's/^ERGON_IMAGE_LATEST=//p' ergon.conf)
+[ -z "$latest" ] || sed -i -e "s|^ERGON_IMAGE=.*|ERGON_IMAGE=$latest|" -e '/^ERGON_IMAGE_LATEST=/d' ergon.conf
 ./backup.sh
-old=$(dc images -q ergon | head -1)
+old=$(docker inspect --format '{{.Image}}' "$(dc ps -q ergon)" 2>/dev/null || true)
+[ -n "$old" ] || { echo "Ergon is not running; start it first: docker compose --env-file ergon.conf up -d" >&2; exit 1; }
 dc pull ergon
 dc up -d
 for _ in $(seq 1 30); do
@@ -123,11 +140,14 @@ for _ in $(seq 1 30); do
 done
 echo "The new version did not answer; going back to the previous one." >&2
 docker tag "$old" ergon-previous
-ERGON_IMAGE=ergon-previous dc up -d
+# Stays on the old version until someone runs this again with a working release.
+echo "ERGON_IMAGE_LATEST=$(sed -n 's/^ERGON_IMAGE=//p' ergon.conf)" >> ergon.conf
+sed -i 's|^ERGON_IMAGE=.*|ERGON_IMAGE=ergon-previous|' ergon.conf
+dc up -d
 exit 1
 SH
 chmod +x backup.sh update.sh
-printf '15 3 * * * root %s/backup.sh >/dev/null 2>&1\n' "$DIR" > /etc/cron.d/ergon-backup || echo "note: could not schedule the nightly backup" >&2
+printf '15 3 * * * root %s/backup.sh >>%s/backups/backup.log 2>&1\n' "$DIR" "$DIR" > /etc/cron.d/ergon-backup || echo "note: could not schedule the nightly backup" >&2
 
 docker compose --env-file ergon.conf up -d
 
@@ -142,3 +162,4 @@ echo
 echo "Ergon is running: https://$ERGON_DOMAIN$HTTPS_SUFFIX"
 if [ "${NEW:-}" = 1 ]; then echo "Sign in as admin. Password (also saved in $DIR/ergon.conf): $ERGON_ADMIN_PASSWORD"; fi
 echo "Update: sudo $DIR/update.sh     Backup now: sudo $DIR/backup.sh (runs nightly at 03:15)"
+}

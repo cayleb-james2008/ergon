@@ -48,6 +48,9 @@ fn settle_decision_for_card_action(
             .unwrap_or((decision, outcome));
     let (decision, outcome) = settle_it_change(state, runtime, person, &decision, approve)
         .unwrap_or((decision, outcome));
+    let (decision, outcome) =
+        crate::harness_steward::settle_overlay_decision(&runtime.cfg.data_dir, &decision, approve)
+            .unwrap_or((decision, outcome));
     let (decision, outcome) = if decision["kind"].as_str() == Some("mcp_tool_call") {
         let final_outcome = if approve {
             mcp::settle_mcp_decision(&runtime.cfg, &decision)
@@ -838,6 +841,10 @@ pub(super) fn try_route_runs_and_chat(
                 list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
                 list.into_iter().map(|(_, rid, tid)| (rid, tid)).collect()
             };
+            // Stopping a run mid-way says the work was heading the wrong way.
+            for _ in &matched {
+                improve::signal_in(&root_cfg.data_dir, "retry", "chat", &person.id);
+            }
             let mut candidate_pipes = pipelines::list_runs(&runtime.cfg.data_dir, Some("running"), 50);
             if id != "active" && !id.is_empty() {
                 candidate_pipes.extend(pipelines::list_runs(&runtime.cfg.data_dir, Some("paused_checkpoint"), 50));

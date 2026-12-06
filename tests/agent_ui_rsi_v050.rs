@@ -10,8 +10,8 @@
 //!    progressive-disclosure system prompt byte cap)
 
 use ergon_rs::{
-    execute_tool_full, harness_steward, hindsight_memory, library, run_agent_live, serve_with_gate,
-    sse::RunEventBus, system_prompt, token_economy, ui_cards, Config, LiveRuns, Person,
+    execute_tool_full, harness_steward, hindsight_memory, library, records, run_agent_live, serve_with_gate,
+    sse::RunEventBus, system_prompt, token_economy, tripwire, ui_cards, Config, LiveRuns, Person,
     SharedStore, Store, ToolCtx,
 };
 use serde_json::{json, Value};
@@ -700,6 +700,8 @@ fn harness_steward_reconcile_oss_license_dry_run_rollback_and_promotions() {
         ]
     }));
     std::env::set_var("ERGON_OSS_RADAR_URL", format!("http://{radar_addr}/radar.json"));
+    // The radar is fetched through the guarded resolver; allow the loopback mock.
+    let _local = tripwire::ScopedLocalPolicy::new(&env.cfg.data_dir, Some(true), None);
 
     let bus = RunEventBus::new();
     let cursor = bus.head_seq();
@@ -733,6 +735,16 @@ fn harness_steward_reconcile_oss_license_dry_run_rollback_and_promotions() {
         }
     }
 
+    // A feed skill waits for the person's approval before it can run.
+    let overlays = harness_steward::load_overlay_skills(&p_cfg.data_dir);
+    assert!(overlays.iter().any(|s| s.id == "json-keys-check" && s.status == "pending_approval"));
+    let card = records::load_decisions(&p_cfg.data_dir)
+        .into_iter()
+        .find(|d| d["kind"] == "overlay_skill" && d["item_id"] == "json-keys-check")
+        .expect("approval card for the feed skill");
+    harness_steward::settle_overlay_decision(&p_cfg.data_dir, &card, true).unwrap();
+    // The next reconcile treats the approved skill like any active overlay (promotion queue).
+    harness_steward::HarnessSteward::reconcile(&env.cfg.data_dir, &p_cfg, "alice", &lib_snap, Some(&bus)).unwrap();
     let overlays = harness_steward::load_overlay_skills(&p_cfg.data_dir);
     assert!(overlays.iter().any(|s| s.id == "json-keys-check" && s.status == "active"));
     assert!(!overlays.iter().any(|s| s.id == "gpl-blocked-tool"));

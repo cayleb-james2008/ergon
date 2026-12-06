@@ -748,6 +748,8 @@ fn a_worker_can_only_use_the_tools_it_was_told_about() {
 #[test]
 fn workspace_isolation_git_worktree_collisions_merge_tree_and_remote_lease() {
     let env = TestEnv::new("workspaces");
+    // The test folders sit inside the project's own checkout: stop git from treating the plain folder below as part of it.
+    std::env::set_var("GIT_CEILING_DIRECTORIES", env.root.parent().unwrap());
     init_git_repo(&env.person_cfg.workspace_dir);
     let sw_dir = board::person_swarm_dir(&env.person_cfg.data_dir, "sw-ws").unwrap();
     std::fs::create_dir_all(&sw_dir).unwrap();
@@ -1033,6 +1035,7 @@ fn http_routes_over_tcp_and_zero_rpg_ranks_in_session_manager() {
         trust_proxy: false,
         non_loopback_bind: false,
         network_exposed: false,
+        request_deadline: std::time::Duration::from_secs(30),
         people: Arc::new(std::sync::RwLock::new(ergon_rs::PeopleState::default())),
         runtimes: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
         live_runs: Arc::new(Mutex::new(std::collections::HashMap::new())),

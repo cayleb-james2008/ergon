@@ -34,6 +34,7 @@ pub const MAX_IMAP_MESSAGE_BYTES: usize = 25 * 1024 * 1024;
 const MAX_IMAP_MESSAGES_PER_POLL: usize = 25;
 pub const MAX_WEBHOOK_SKEW_MS: u64 = 5 * 60 * 1000;
 const MAX_WEBHOOK_REPLAY_ENTRIES: usize = 4096;
+const LEGACY_WEBHOOK_SIG_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_DELIVERY_LOG: usize = 500;
 const MAX_INTAKE_MANIFEST: usize = 2000;
 const MAX_RESPONSE_PREVIEW: usize = 512;
@@ -2369,16 +2370,25 @@ fn parse_webhook_timestamp_ms(raw: &str) -> Option<u64> {
 }
 
 fn check_and_record_webhook_replay(replay_key: String, now_ms: u64) -> bool {
+    check_and_record_webhook_replay_for(replay_key, now_ms, MAX_WEBHOOK_SKEW_MS)
+}
+
+/// Remember `replay_key` for `ttl_ms`; false when it was already seen.
+fn check_and_record_webhook_replay_for(replay_key: String, now_ms: u64, ttl_ms: u64) -> bool {
     let cache = WEBHOOK_REPLAY_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut map = cache.lock().unwrap_or_else(|p| p.into_inner());
-    map.retain(|_, ts| now_ms.saturating_sub(*ts) <= MAX_WEBHOOK_SKEW_MS);
+    // Values are expiry times.
+    map.retain(|_, exp| *exp > now_ms);
     if map.contains_key(&replay_key) {
         return false;
     }
     if map.len() >= MAX_WEBHOOK_REPLAY_ENTRIES {
-        map.clear();
+        // Drop the entry closest to expiry rather than forgetting everything.
+        if let Some(k) = map.iter().min_by_key(|(_, exp)| **exp).map(|(k, _)| k.clone()) {
+            map.remove(&k);
+        }
     }
-    map.insert(replay_key, now_ms);
+    map.insert(replay_key, now_ms.saturating_add(ttl_ms));
     true
 }
 
@@ -2467,6 +2477,8 @@ pub fn verify_and_ingest_webhook_with_meta(
         })?;
 
     let mut authed = false;
+    // (hash of the accepted signature, whether it covered the timestamp)
+    let mut signed_with: Option<(String, bool)> = None;
     if let Some(sig) = signature_hdr.map(str::trim).filter(|s| !s.is_empty()) {
         if let Some(hex_part) = sig
             .strip_prefix("sha256=")
@@ -2476,6 +2488,7 @@ pub fn verify_and_ingest_webhook_with_meta(
                 let expected_body =
                     tripwire::hmac_sha256(wh_secret.signing_secret.as_bytes(), body);
                 let mut sig_ok = tripwire::ct_eq(&presented, &expected_body);
+                let ts_bound = !sig_ok;
                 if !sig_ok {
                     if let Some(ts_str) = ts_raw {
                         let mut signed_msg = Vec::with_capacity(ts_str.len() + 1 + body.len());
@@ -2491,6 +2504,7 @@ pub fn verify_and_ingest_webhook_with_meta(
                 }
                 if sig_ok {
                     authed = true;
+                    signed_with = Some((tripwire::sha256_hex(&presented), ts_bound));
                 }
             }
         }
@@ -2508,6 +2522,16 @@ pub fn verify_and_ingest_webhook_with_meta(
         return Err((401, "invalid or missing webhook authentication".to_string()));
     }
 
+    // A signed request is accepted once. A timestamped signature only lives
+    // inside the skew window; a legacy body-only signature has no expiry of
+    // its own, so remember it much longer. (The static X-Ergon-Hook-Token has
+    // no per-request value to replay-key; prefer signatures.)
+    if let Some((sig_hash, ts_bound)) = &signed_with {
+        let ttl = if *ts_bound { 2 * MAX_WEBHOOK_SKEW_MS } else { LEGACY_WEBHOOK_SIG_TTL_MS };
+        if !check_and_record_webhook_replay_for(format!("sig:{trigger_id}:{sig_hash}"), now_ms, ttl) {
+            return Err((401, "replayed webhook delivery rejected".to_string()));
+        }
+    }
     let delivery_clean = delivery_hdr.map(str::trim).filter(|s| !s.is_empty());
     if let Some(did) = delivery_clean {
         let key = format!("del:{trigger_id}:{did}");
@@ -3776,6 +3800,41 @@ pub fn mail_send_enabled() -> bool {
 pub const MAIL_SEND_OFF: &str =
     "Sending mail is turned off on this server, so nothing was sent. The draft is unchanged.";
 
+fn smtp_attachment_paths(payload: &Value, attachment_rel: Option<&str>) -> Vec<String> {
+    let mut attachment_paths: Vec<String> = Vec::new();
+    if let Some(rel) = attachment_rel.map(str::trim).filter(|s| !s.is_empty()) {
+        attachment_paths.push(rel.to_string());
+    }
+    if let Some(f) = payload["file"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        if !attachment_paths.iter().any(|p| p == f) {
+            attachment_paths.push(f.to_string());
+        }
+    }
+    if let Some(arr) = payload["attachments"].as_array() {
+        for item in arr {
+            if let Some(p) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if !attachment_paths.iter().any(|existing| existing == p) {
+                    attachment_paths.push(p.to_string());
+                }
+            }
+        }
+    }
+    attachment_paths
+}
+
+/// SHA-256 over every file an SMTP send would attach, so an approval covers
+/// exactly the bytes the person was shown.
+fn smtp_attachments_sha256(workspace_dir: &Path, payload: &Value, attachment_rel: Option<&str>) -> String {
+    let mut all = String::new();
+    for rel in smtp_attachment_paths(payload, attachment_rel) {
+        let digest = read_smtp_workspace_attachment(workspace_dir, &rel)
+            .map(|(_, bytes)| tripwire::sha256_hex(&bytes))
+            .unwrap_or_else(|_| "unreadable".to_string());
+        all.push_str(&format!("{rel}\0{digest}\n"));
+    }
+    tripwire::sha256_hex(all.as_bytes())
+}
+
 pub fn execute_smtp_delivery(
     cfg: &Config,
     connector: &OutboundConnector,
@@ -3795,36 +3854,15 @@ pub fn execute_smtp_delivery(
         return Err("smtp_relay connector is missing smtp_config".to_string());
     };
 
-    let mut attachment_paths: Vec<String> = Vec::new();
-    if let Some(rel) = attachment_rel.map(str::trim).filter(|s| !s.is_empty()) {
-        attachment_paths.push(rel.to_string());
-    }
-    if let Some(f) = payload["file"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-        if !attachment_paths.iter().any(|p| p == f) {
-            attachment_paths.push(f.to_string());
-        }
-    }
-    if let Some(arr) = payload["attachments"].as_array() {
-        for item in arr {
-            if let Some(p) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                if !attachment_paths.iter().any(|existing| existing == p) {
-                    attachment_paths.push(p.to_string());
-                }
-            }
-        }
-    }
-
+    let attachment_paths = smtp_attachment_paths(payload, attachment_rel);
     let mut attachments = Vec::with_capacity(attachment_paths.len());
     for rel in &attachment_paths {
         attachments.push(read_smtp_workspace_attachment(&cfg.workspace_dir, rel)?);
     }
 
-    let from_addr = payload["from"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(smtp.from_addr.as_str());
-    let from_addr = validate_email_addr(from_addr, "smtp from_addr")?;
+    // The sender is always the connector's configured address; a payload
+    // cannot pick who the mail claims to come from.
+    let from_addr = validate_email_addr(smtp.from_addr.as_str(), "smtp from_addr")?;
 
     let mut to_addrs: Vec<String> = Vec::new();
     if let Some(s) = payload["to"].as_str() {
@@ -4715,6 +4753,30 @@ pub fn invoke_connector(
     attachment_rel: Option<&str>,
     thread_id: &str,
 ) -> Result<InvokeOutcome, String> {
+    invoke_connector_as(cfg, connector_id, payload, attachment_rel, thread_id, false)
+}
+
+/// Same as [`invoke_connector`] for a call the model made with the
+/// `invoke_connector` tool: mail it sends is always held for a person's
+/// approval, even on a connector set to send without one.
+pub fn invoke_connector_for_agent(
+    cfg: &Config,
+    connector_id: &str,
+    payload: &Value,
+    attachment_rel: Option<&str>,
+    thread_id: &str,
+) -> Result<InvokeOutcome, String> {
+    invoke_connector_as(cfg, connector_id, payload, attachment_rel, thread_id, true)
+}
+
+fn invoke_connector_as(
+    cfg: &Config,
+    connector_id: &str,
+    payload: &Value,
+    attachment_rel: Option<&str>,
+    thread_id: &str,
+    from_agent: bool,
+) -> Result<InvokeOutcome, String> {
     let connector = load_connector(&cfg.data_dir, connector_id)?;
     if !connector.enabled {
         return Err(format!("connector '{}' is disabled", connector.name));
@@ -4769,6 +4831,7 @@ pub fn invoke_connector(
     let method = if connector.kind == "smtp_relay" { "send" } else { connector.method.as_str() };
     // A send the person asked for in their own words needs no second yes.
     let effective_require_approval = policy.profile == "strict_client"
+        || (from_agent && connector.kind == "smtp_relay")
         || (connector.require_approval
             && !(policy.profile == "fast_internal"
                 && connector.kind != "smtp_relay"
@@ -4825,6 +4888,8 @@ pub fn invoke_connector(
                 "payload": safe_payload,
                 "payload_preview": payload_preview,
                 "payload_sha256": payload_sha256,
+                "attachments_sha256": (connector.kind == "smtp_relay")
+                    .then(|| smtp_attachments_sha256(&cfg.workspace_dir, &safe_payload, attachment_rel)),
             }),
         );
         let log = DeliveryLog {
@@ -5028,6 +5093,13 @@ pub fn settle_delivery_decision(cfg: &Config, decision: &Value) -> String {
         .or_else(|| decision["path"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    if connector.kind == "smtp_relay" {
+        if let Some(held) = decision["attachments_sha256"].as_str() {
+            if held != smtp_attachments_sha256(&cfg.workspace_dir, payload, attachment_rel) {
+                return "Approved, but an attachment changed after it was held for approval, so nothing was sent. Ask for the send again to review the current file.".to_string();
+            }
+        }
+    }
     let res = if connector.kind == "smtp_relay" {
         execute_smtp_delivery(cfg, &connector, payload, attachment_rel, thread_id, Some(decision_id))
     } else {

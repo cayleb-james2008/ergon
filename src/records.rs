@@ -438,6 +438,31 @@ pub fn set_decision_outcome(person_data_dir: &Path, id: &str, outcome: &str) -> 
     })
 }
 
+/// Rewrites the body of a held message before it is sent. Returns the old body.
+pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> Result<String, String> {
+    with_records_lock(|| {
+        let mut items = load_decisions(person_data_dir);
+        let d = items.iter_mut().find(|d| d["id"].as_str() == Some(id)).ok_or("decision not found")?;
+        let old = d["payload"]["body"].as_str().ok_or("this one has no message text to change")?.to_string();
+        if d["kind"] != "connector_delivery" || d["status"] != "pending" {
+            return Err("only a message still waiting for your yes can be changed".to_string());
+        }
+        d["payload"]["body"] = json!(new_body);
+        let text = d["payload"].to_string();
+        let sha = crate::tripwire::sha256_hex(text.as_bytes());
+        let old_sha = d["payload_sha256"].as_str().unwrap_or("").to_string();
+        d["payload_preview"] = json!(crate::truncate(&text, 400));
+        d["payload_sha256"] = json!(sha);
+        if !old_sha.is_empty() {
+            if let Some(detail) = d["detail"].as_str() {
+                d["detail"] = json!(detail.replace(&old_sha, &sha));
+            }
+        }
+        save_array(&decisions_path(person_data_dir), "decisions", &items);
+        Ok(old)
+    })
+}
+
 /// Resolve a pending decision. For an approved delete, the file is
 /// deleted for real through the sandbox; the outcome string says
 /// exactly what happened (including when the file was already gone).
@@ -809,7 +834,7 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     let pending_decisions: Vec<Value> = decisions
         .iter()
         .filter(|d| d["status"].as_str() == Some("pending"))
-        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"], "steps": d["steps"], "title": d["title"], "yes": d["yes"], "no": d["no"], "hold": d["hold"]}))
+        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"], "steps": d["steps"], "title": d["title"], "yes": d["yes"], "no": d["no"], "hold": d["hold"], "draft": d["payload"]["body"]}))
         .collect();
     let offers = load_offers(&cfg.data_dir);
     let pending_offers: Vec<Value> = offers

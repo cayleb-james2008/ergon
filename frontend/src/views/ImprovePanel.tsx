@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { actOnProposal, getImprove, type ImproveOverview } from "@/lib/api";
+import { actOnProposal, getImprove, setAutoPropose, type ImproveOverview } from "@/lib/api";
 
 const WORDS: Record<string, string> = {
   proposed: "Being tested", ready: "Waiting for you", failed: "Tested, did not help", canary: "Trying with a few people",
@@ -35,6 +35,12 @@ export function ImprovePanel() {
       <div className="min-w-0 rounded-xl border border-hairline bg-surface p-4">
         <p className="whitespace-pre-line text-sm text-ink">{data.report.text}</p>
         {data.report.paused && <p className="mt-2 text-xs text-ink-3">Improvements are paused.</p>}
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+          {data.report.auto_propose ? "Ergon looks for improvements by itself. Nothing is used without your yes." : "Ergon is not looking for improvements by itself."}
+          <Button size="sm" variant="outline" onClick={() => void setAutoPropose(!data.report.auto_propose).then(load)}>
+            {data.report.auto_propose ? "Turn off" : "Turn on"}
+          </Button>
+        </p>
       </div>
       {shown.length > 0 && (
         <ul className="flex flex-col gap-2">

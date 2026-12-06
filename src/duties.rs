@@ -173,7 +173,15 @@ fn est_cfg(ctx: &Ctx) -> Option<(Config, Value)> {
 fn draft(ctx: &Ctx, est: &(Config, Value), kind: &str, o: &Overdue) -> Result<String, String> {
     let (target, default) = if kind == "invoice" { (INVOICE_TARGET, INVOICE_PROMPT) } else { (QUOTE_TARGET, QUOTE_PROMPT) };
     let (prompt, arm) = improve::value_for(ctx.root, target, s(&est.1, "estimator"), default);
-    let body = model_text(&est.0, &prompt, &o.facts).unwrap_or_else(|| fallback(kind, o));
+    // A model answer with a blank left in it ("[Your Name]") is never held for a yes: use the plain template and note it.
+    let body = match model_text(&est.0, &prompt, &o.facts) {
+        Some(b) if !improve::has_placeholder(&b) => b,
+        Some(_) => {
+            improve::signal_in(&ctx.root.data_dir, "friction", target, s(&est.1, "estimator"));
+            fallback(kind, o)
+        }
+        None => fallback(kind, o),
+    };
     let signature = s(&est.1, "signature");
     let body = if signature.is_empty() { body } else { format!("{}\n\n{signature}", body.trim_end()) };
     let id = match connectors::invoke_connector(&est.0, s(&est.1, "draft_connector"), &json!({"to": o.to, "subject": o.subject, "body": body}), None, "")? {

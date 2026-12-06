@@ -118,6 +118,19 @@ pub(super) fn try_route_company_work(
                 None => {
                     return Some(respond_err(stream, 404, "not found"))}
             };
+            if action == "edit" {
+                let body = serde_json::from_slice::<Value>(&req.body).ok().and_then(|v| v["body"].as_str().map(str::to_string)).unwrap_or_default();
+                if body.trim().is_empty() || crate::improve::has_placeholder(&body) {
+                    return Some(respond_err(stream, 400, "Please fill in every blank, such as [Your Name], before saving."));
+                }
+                return Some(match records::edit_pending_draft(&runtime.cfg.data_dir, &id, &body) {
+                    Ok(old) => {
+                        crate::improve::note_edit(root_cfg, &id, &old, &body);
+                        respond_json(stream, 200, &json!({"ok": true}))
+                    }
+                    Err(e) => respond_err(stream, 400, &e),
+                });
+            }
             if action != "approve" && action != "deny" {
                 return Some(respond_err(stream, 404, "not found"));
             }
@@ -129,6 +142,8 @@ pub(super) fn try_route_company_work(
                     let (decision, outcome) = settle_tripwire_decision(state, runtime, person, &decision, action == "approve")
                         .unwrap_or((decision, outcome));
                     let (decision, outcome) = settle_it_change(state, runtime, person, &decision, action == "approve")
+                        .unwrap_or((decision, outcome));
+                    let (decision, outcome) = crate::harness_steward::settle_overlay_decision(&runtime.cfg.data_dir, &decision, action == "approve")
                         .unwrap_or((decision, outcome));
                     let (decision, outcome) = if decision["kind"].as_str() == Some("mcp_tool_call") {
                         let final_outcome = if action == "approve" {

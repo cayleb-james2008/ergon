@@ -22,7 +22,7 @@ For a company install you almost always want the first row. The public image can
 5. **Storages:** add a persistent volume mounted at `/data`. Without it everything is lost on redeploy.
 6. **Environment variables** (the full list is in the table below). Minimum:
    - `ERGON_PUBLIC_URL=https://ergon.example.com`
-   - `ERGON_TRUST_PROXY=1` (already the image default)
+   - `ERGON_TRUST_PROXY=1` (set in `docker-compose.coolify.yml`; the image itself no longer believes forwarded addresses)
    - `ERGON_ADMIN_USER=<admin username>` and `ERGON_ADMIN_PASSWORD=<long random password>`: the administrator exists from the first second, so nobody else can claim it.
    - `ERGON_MGMT_ALLOW_IPS=<public address(es) of the admin's office or desktop box>`: who may open `/manage` (see "Admin console access").
    - Model: `ERGON_MODEL_BASE_URL`, `ERGON_MODEL_ID`, and either `ERGON_MODEL_API_KEY` (one company key) or leave the key empty and assign each employee their own key in the management app (**AI Keys**).
@@ -59,7 +59,7 @@ On a hub built as above, **Fleet & Nodes → Add employee workstation** produces
 
 ## Backups and updates
 
-- **Everything is in `/data`** (accounts, per-person keys encrypted at rest, workspace files, logs). Back up that volume. Ergon also writes zip backups under **Settings → Backups & Recovery**; copy them off the VPS.
+- **Everything is in `/data`** (accounts, per-person keys encrypted at rest, workspace files, logs). Back up that volume. Ergon also writes zip backups under **Settings → Backups & Recovery**; copy them off the VPS. Those zips leave out the vault key (`/data/.vault.key`, or `ERGON_SECRET_KEY` if you set one) on purpose; keep a copy of it separately, or restored secrets cannot be decrypted.
 - **Update:** Coolify **Redeploy** (Option B pulls the latest commit or tag and rebuilds; Option A pulls the newest image). Take a Coolify volume snapshot or a Settings backup first.
 - **Roll back:** in Coolify, redeploy the previous commit or tag (Option B) or pin the previous image tag (Option A). Restore the pre-update backup if a release changed the data format.
 

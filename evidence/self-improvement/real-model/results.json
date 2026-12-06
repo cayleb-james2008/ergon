@@ -1,24 +1,46 @@
 {
-  "calls": 19,
+  "calls": 127,
   "failed_calls": 0,
+  "repeats": [
+    {
+      "mean": 0.8095238095238096,
+      "prompt": "before",
+      "runs": [
+        0.7959183673469388,
+        0.8163265306122449,
+        0.8163265306122449
+      ],
+      "std_dev": 0.00962050042430678
+    },
+    {
+      "mean": 0.8571428571428571,
+      "prompt": "after",
+      "runs": [
+        0.8571428571428571,
+        0.8571428571428571,
+        0.8571428571428571
+      ],
+      "std_dev": 0.0
+    }
+  ],
   "result": {
     "after": {
-      "all": 0.8519,
-      "edit_holdout": 0.8856,
-      "holdout": 0.8333
+      "all": 0.8639,
+      "edit_holdout": 0.8117,
+      "holdout": 0.8571
     },
     "before": {
-      "all": 0.7407,
-      "edit_holdout": 0.9671,
-      "holdout": 0.6667
+      "all": 0.7823,
+      "edit_holdout": 0.9679,
+      "holdout": 0.7755
     },
-    "cases": 9,
-    "gain": 0.1666,
+    "cases": 21,
+    "gain": 0.0816,
     "guard_failures": 0,
     "passed": true,
     "reason": "better on held-back cases and nothing that worked before broke",
     "regressions": 0
   },
-  "rewrite": "Write only a short, polite email body reminding the customer about the unpaid invoice. Use only the details provided—customer name, invoice number, amount, due date, and payment link or instructions if given. Do not invent details or add threats or late fees. Include a clear request to pay and a polite line inviting questions. If a needed detail is missing, use a simple placeholder.",
+  "rewrite": "Write only a short, polite email body reminding a customer about an unpaid invoice. Use only the details given; do not invent amounts, dates, payment links, bank details, fees, or claims. If a needed detail is missing, use a clear placeholder such as [invoice number] or [due date]. Include the invoice number, amount, due date, and payment instructions when provided, and ask the customer to confirm if they have already paid. Do not threaten or mention legal action. Return only the email body, with no subject line or commentary.",
   "status": "ready"
 }

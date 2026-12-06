@@ -554,6 +554,9 @@ fn redact_token_prefixes(input: &str) -> String {
         ("ghs_", 6, "[REDACTED_TOKEN]"),
         ("ghr_", 6, "[REDACTED_TOKEN]"),
         ("whtok_", 6, "[REDACTED_TOKEN]"),
+        ("whsec_", 6, "[REDACTED_TOKEN]"),
+        ("ergk_", 6, "[REDACTED_TOKEN]"),
+        ("ya29.", 6, "[REDACTED_TOKEN]"),
         ("AIza", 12, "[REDACTED_TOKEN]"),
     ];
 
@@ -1049,6 +1052,13 @@ fn collect_known_secrets(root_data_dir: &Path) -> Vec<String> {
         "ANTHROPIC_API_KEY",
         "ERGON_SMTP_PASS",
         "ERGON_IMAP_PASS",
+        "ERGON_SECRET_KEY",
+        "ERGON_SUPPORT_HUB_SECRET",
+        "ERGON_MCP_INBOUND_TOKEN",
+        "ERGON_BACKUP_S3_SECRET_KEY",
+        "ERGON_SETUP_CODE",
+        "ERGON_ADMIN_PASSWORD",
+        "ERGON_COMPANY_UPDATE_SECRET",
     ] {
         if let Ok(val) = std::env::var(env_name) {
             let trimmed = val.trim();
@@ -1090,6 +1100,13 @@ fn collect_known_secrets(root_data_dir: &Path) -> Vec<String> {
         }
     }
     for dir in &secret_dirs {
+        // Everything in the encrypted vault (model keys, OAuth tokens, ...).
+        for val in crate::secret_store::load_prefix_secrets(dir, "").unwrap_or_default().into_values() {
+            let t = val.trim();
+            if t.len() >= 4 {
+                set.insert(t.to_string());
+            }
+        }
         for val in connectors::collect_all_secret_values(dir) {
             let t = val.trim();
             if t.len() >= 4 {
@@ -1726,6 +1743,24 @@ pub fn help_config_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redacts_vault_values_extra_env_secrets_and_token_prefixes() {
+        let dir = std::env::temp_dir().join(format!("ergon-log-redact-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("people/alex")).unwrap();
+        crate::secret_store::set_secret(&dir.join("people/alex"), "plugin_oauth:google:refresh", "rt-alex-vault-secret-77").unwrap();
+        std::env::set_var("ERGON_SUPPORT_HUB_SECRET", "hub-secret-value-31337");
+        let known = collect_known_secrets(&dir);
+        let out = redact_bundle_text(
+            "x rt-alex-vault-secret-77 y hub-secret-value-31337 whsec_abcdef123456 ergk_abcdef123456 ya29.a0AfH6SMBxyz",
+            &known,
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        for leak in ["rt-alex-vault-secret-77", "hub-secret-value-31337", "whsec_abcdef", "ergk_abcdef", "ya29.a0Af"] {
+            assert!(!out.contains(leak), "{leak} leaked: {out}");
+        }
+    }
 
     #[test]
     fn redacts_common_secret_patterns_and_preserves_json() {
