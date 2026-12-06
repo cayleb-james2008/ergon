@@ -523,6 +523,23 @@ pub fn add_decision_with(
     id
 }
 
+/// A newer try of the same tool replaces its earlier card, so the person sees one question per tool.
+pub fn replace_pending_tool_offers(person_data_dir: &Path, tool_name: &str) {
+    with_records_lock(person_data_dir, || {
+        let mut items = load_decisions(person_data_dir);
+        let mut changed = false;
+        for d in items.iter_mut().filter(|d| d["status"] == "pending" && d["kind"] == "tool_offer" && d["tool_name"] == tool_name) {
+            d["status"] = json!("expired");
+            d["resolved_ts"] = json!(now_millis());
+            d["outcome"] = json!("Replaced by a newer try of the same tool.");
+            changed = true;
+        }
+        if changed {
+            save_array(&decisions_path(person_data_dir), "decisions", &items);
+        }
+    })
+}
+
 /// Cards nobody answers are set aside instead of piling up: notes (brief, meeting prep) after two days,
 /// requests after two weeks, and nothing they ask for is done. Security, money and review cards wait
 /// for a real answer. Returns how many were set aside.

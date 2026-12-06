@@ -390,6 +390,42 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
         .build()
         .map_err(|e| format!("register host_fetch_url: {e}"))?;
 
+    // query_table inside a tool: exact-decimal filter/group/sum, result rows as CSV text.
+    let qcfg = cfg.clone();
+    let root_data_dir_q = crate::records::infer_root_data_dir(&cfg.data_dir);
+    let person_id_q = crate::records::infer_person_id(&cfg.data_dir);
+    module
+        .function(["host_query_table"], move |spec: String| -> String {
+            let mut args: serde_json::Value = match serde_json::from_str(&spec) {
+                Ok(v) => v,
+                Err(e) => return format!("error: query spec is not JSON: {e}"),
+            };
+            // Tools write only through host_workspace_write, which keeps its own checks.
+            if let Some(o) = args.as_object_mut() {
+                o.remove("save_as");
+            }
+            if let Some((_, pfx)) =
+                crate::tools::active_isolation_scope(&root_data_dir_q, &qcfg.data_dir, &person_id_q)
+            {
+                if let Some(p) = args["path"].as_str() {
+                    let (base, _) = crate::docs::split_sheet(p);
+                    if let Err(e) = crate::tools::check_engagement_path_allowed(&qcfg.workspace_dir, &pfx, base, false) {
+                        return format!("error: {e}");
+                    }
+                }
+            }
+            match crate::tables::execute_query(&qcfg, &args) {
+                Ok(res) => {
+                    let mut rows = vec![res.columns];
+                    rows.extend(res.rows);
+                    crate::docs::rows_to_csv(&rows)
+                }
+                Err(e) => format!("error: {e}"),
+            }
+        })
+        .build()
+        .map_err(|e| format!("register host_query_table: {e}"))?;
+
     // --- pure deterministic data parsers (zero I/O) ---
     module
         .function(["host_parse_csv"], |raw: String| -> Vec<Vec<String>> {
