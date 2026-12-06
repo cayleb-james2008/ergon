@@ -12,7 +12,7 @@ The rules that never bend:
 4. **Safety rules cannot be proposed away.** Approval gates, sign-in, backups and the audit trail are off limits to the loop.
 5. **Private data never leaves.** Learning shared between companies carries patterns only, never documents, names, amounts or addresses.
 
-The scale of it: eight layers learn, from seven kinds of signals, through one proposal path. The table below is honest about which parts are built and proven, which are built but only partly proven, and which are design only. What is still thin: the one real-model run (see `evidence/self-improvement/real-model/`) is one rewrite on made-up invoices, and the slow-step and Stop signals are not tested on a live run. Signals are now captured automatically for yes and no on every card, repeated requests, tool errors, slow steps, help requests and cards left a week.
+The scale of it: eight layers learn, from seven kinds of signals, through one proposal path. The table below is honest about which parts are built and proven, which are built but only partly proven, and which are design only. What is still thin: the one real-model run (see `evidence/self-improvement/real-model/`) is one rewrite on made-up invoices, and the slow-step rule is tested as a rule, not by waiting 15 s in a live run. Signals are now captured automatically for yes and no on every card, repeated requests, tool errors, slow steps, help requests and cards left a week.
 
 ## Where it stands (read this before anything else)
 

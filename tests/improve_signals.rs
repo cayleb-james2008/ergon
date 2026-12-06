@@ -213,3 +213,50 @@ fn automatic_proposals_are_on_until_an_administrator_turns_them_off() {
     assert!(improve::auto_propose_on(&c));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_step_counts_as_slow_from_fifteen_seconds_and_a_failure_always_counts() {
+    assert_eq!(improve::step_signal(false, 14), None);
+    assert_eq!(improve::step_signal(false, 15), Some("slow"));
+    assert_eq!(improve::step_signal(true, 1), Some("error"));
+    assert_eq!(improve::step_signal(true, 60), Some("error"));
+}
+
+#[test]
+fn pressing_stop_on_a_live_run_leaves_one_signal_per_stopped_run() {
+    std::env::set_var("ERGON_MODE", "manager");
+    let (mut c, root) = cfg("live-stop");
+    // A model that takes its time, so the run is still going when Stop is pressed.
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    c.model_base_url = format!("http://{}/v1", l.local_addr().unwrap());
+    c.model_id = "slow".into();
+    c.api_key = Some("k".into());
+    std::thread::spawn(move || {
+        for mut st in l.incoming().flatten() {
+            std::thread::spawn(move || {
+                let _ = st.set_read_timeout(Some(Duration::from_millis(300)));
+                let mut buf = [0u8; 65536];
+                while st.read(&mut buf).unwrap_or(0) == buf.len() {}
+                std::thread::sleep(Duration::from_secs(6));
+                let out = json!({"choices": [{"message": {"role": "assistant", "content": r#"{"done":true,"summary":"late"}"#}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string();
+                let _ = st.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());
+            });
+        }
+    });
+    let sl = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = sl.local_addr().unwrap();
+    let cc = c.clone();
+    std::thread::spawn(move || { let _ = serve(sl, cc); });
+    std::thread::sleep(Duration::from_millis(60));
+    let chat = std::thread::spawn(move || call(addr, "POST", "/api/chat", &json!({"message": "Write the quarterly summary"})));
+    // Press Stop once the run is registered.
+    let mut stopped = false;
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_millis(150));
+        call(addr, "POST", "/api/runs/active/cancel", &Value::Null);
+        if kinds(&c).contains(&("retry".into(), "chat".into())) { stopped = true; break; }
+    }
+    assert!(stopped, "Stop on a live run should be recorded: {:?}", kinds(&c));
+    let _ = chat.join();
+    let _ = std::fs::remove_dir_all(&root);
+}

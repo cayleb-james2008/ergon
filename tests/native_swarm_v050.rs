@@ -748,6 +748,8 @@ fn a_worker_can_only_use_the_tools_it_was_told_about() {
 #[test]
 fn workspace_isolation_git_worktree_collisions_merge_tree_and_remote_lease() {
     let env = TestEnv::new("workspaces");
+    // The test folders sit inside the project's own checkout: stop git from treating the plain folder below as part of it.
+    std::env::set_var("GIT_CEILING_DIRECTORIES", env.root.parent().unwrap());
     init_git_repo(&env.person_cfg.workspace_dir);
     let sw_dir = board::person_swarm_dir(&env.person_cfg.data_dir, "sw-ws").unwrap();
     std::fs::create_dir_all(&sw_dir).unwrap();

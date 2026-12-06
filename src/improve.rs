@@ -682,6 +682,11 @@ pub fn signal_in(root_data_dir: &std::path::Path, kind: &str, target: &str, pers
     let _ = record_signal(&cfg_in(root_data_dir), kind, target, person_id, None, None, None, "");
 }
 
+/// How a finished tool step counts for the loop: a failure, or a step slow enough (15 s) that a person would notice.
+pub fn step_signal(failed: bool, secs: u64) -> Option<&'static str> {
+    if failed { Some("error") } else if secs >= 15 { Some("slow") } else { None }
+}
+
 /// Every settled card is a yes or a no about that kind of card.
 pub fn note_card(root: &Config, kind: &str, person_id: &str, approved: bool) {
     if kind != KIND {
