@@ -145,7 +145,7 @@ fn model_text(cfg: &Config, system: &str, user: &str) -> Option<String> {
     if !cfg.model_configured() {
         return None;
     }
-    let system = format!("{system}\n\nRespond with a JSON object: {{\"output\": \"<the email body>\"}}");
+    let system = format!("{system}\n\nRespond with a JSON object: {{\"output\": \"<your answer>\"}}");
     let messages = vec![json!({"role": "system", "content": system}), json!({"role": "user", "content": user})];
     let (reply, _) = crate::call_model_with_usage(cfg, "ergon-duties", &messages).ok()?;
     reply["output"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
@@ -340,6 +340,13 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
     ran
 }
 
+/// Writes a better wording from the current one and a counts-only summary of what went wrong.
+pub fn rewrite_with_model(cfg: &Config) -> impl Fn(&str, &str) -> Option<String> + '_ {
+    move |current, summary| {
+        model_text(cfg, "You improve written instructions for an office assistant. Keep them short and keep every rule they already have.", &format!("Current instructions:\n{current}\n\nWhat went wrong: {summary}\n\nWrite the improved instructions only."))
+    }
+}
+
 /// The built-in wording of each prompt the duties use, by the name the improvement loop knows it by.
 pub const DEFAULTS: [(&str, &str); 2] = [(INVOICE_TARGET, INVOICE_PROMPT), (QUOTE_TARGET, QUOTE_PROMPT)];
 
@@ -352,10 +359,7 @@ pub fn improve_cycle(ctx: &Ctx, now: u64) {
     improve::sweep_abandoned(root, &dirs, now);
     if !improve::paused(root) {
         if improve::auto_propose_on(root) && root.model_configured() {
-            let rewrite = |current: &str, summary: &str| {
-                model_text(root, "You improve written instructions for an office assistant. Keep them short and keep every rule they already have.", &format!("Current instructions:\n{current}\n\nWhat went wrong: {summary}\n\nWrite the improved instructions only."))
-            };
-            improve::propose_from_signals(root, now, &DEFAULTS, &rewrite);
+            improve::propose_from_signals(root, now, &DEFAULTS, &rewrite_with_model(root));
         }
         let run = model_runner(root);
         let admins: Vec<PathBuf> = crate::it_duties::admin_dirs(&crate::it_duties::Ctx { root: ctx.root, auth: ctx.auth, people: ctx.people }).into_iter().map(|a| a.1).collect();
