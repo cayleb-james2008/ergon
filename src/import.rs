@@ -8,7 +8,8 @@ use crate::auth::Role;
 use crate::company_db::{add_company_memory, company_dir, delete_company_memory, load_company_memory};
 use crate::records::now_millis;
 use crate::tools::{atomic_write_bytes_with_mode, sandbox_path};
-use crate::{tables, Config};
+use crate::secret_store::{delete_secret, set_secret};
+use crate::{import_db, import_mail, import_web, tables, Config};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,14 +18,14 @@ const MAX_ROWS: usize = 1_000_000;
 const MAX_BYTES: u64 = 2 << 30;
 const MAX_CELL_CHARS: usize = 2_000;
 
-type Row = Result<Vec<String>, String>;
+pub(crate) type Row = Result<Vec<String>, String>;
 /// A column list plus rows read one at a time, so a big source never sits in memory.
 pub struct Table {
     pub columns: Vec<String>,
     pub rows: Box<dyn Iterator<Item = Row>>,
 }
 
-fn dir(root: &Path) -> PathBuf {
+pub(crate) fn dir(root: &Path) -> PathBuf {
     company_dir(root).join("imports")
 }
 
@@ -75,7 +76,7 @@ impl<R: Read> Iterator for Csv<R> {
     }
 }
 
-fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
+pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("could not open file: {e}"))?;
     let mut rows = Csv { bytes: BufReader::new(f).bytes().peekable(), delim };
     let columns = rows.next().ok_or("the file is empty")??
@@ -302,18 +303,56 @@ pub fn forget_source(root: &Path, source: &str) -> Result<bool, String> {
     Ok(had)
 }
 
-fn fetch(root: &Path, def: &Value) -> Result<Table, String> {
-    let root_cfg = Config { data_dir: root.to_path_buf(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"),
-        model_base_url: String::new(), model_id: String::new(), api_key: None };
+/// Proves a source can be reached (opens the file, or connects and lists the tables).
+fn check(root: &Path, def: &Value) -> Result<(), String> {
     match def["kind"].as_str().unwrap_or("") {
-        "file" => open_file(&root_cfg, def["file"].as_str().unwrap_or(""), None),
-        k => Err(format!("unknown source kind '{k}'")),
+        "file" => open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None).map(drop),
+        "outlook" => import_mail::check(root, def),
+        "rest" | "googlesheet" => import_web::check(root, def),
+        _ => import_db::tables(root, def).map(drop),
+    }
+}
+
+fn root_config(root: &Path) -> Config {
+    Config { data_dir: root.to_path_buf(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"),
+        model_base_url: String::new(), model_id: String::new(), api_key: None }
+}
+
+/// A database table's dataset name: the source, a dash, the table.
+fn table_source(source: &str, table: &str) -> String {
+    let t: String = table.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    format!("{source}-{t}").chars().take(40).collect()
+}
+
+/// Fetches a saved source and stores it. A database without a query brings in every table, one dataset each.
+fn pull(root: &Path, role: Role, author: &str, source: &str, def: &Value) -> Result<String, String> {
+    let origin = format!("saved source {source}");
+    let query = def["query"].as_str().map(str::trim).filter(|q| !q.is_empty());
+    match (def["kind"].as_str().unwrap_or(""), query) {
+        ("rest", _) => finish(root, role, author, source, &origin, import_web::rest(root, def)?),
+        ("googlesheet", _) => finish(root, role, author, source, &origin, import_web::googlesheet(root, def)?),
+        ("outlook", _) => finish(root, role, author, source, &origin, import_mail::outlook(root, def)?),
+        ("file", _) => finish(root, role, author, source, &origin, open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None)?),
+        (_, Some(_)) => finish(root, role, author, source, &origin, import_db::fetch(root, def, None)?),
+        _ => {
+            let (mut done, mut failed) = (Vec::new(), Vec::new());
+            for t in import_db::tables(root, def)? {
+                let name = table_source(source, &t);
+                match import_db::fetch(root, def, Some(&t)).and_then(|tb| finish(root, role, author, &name, &origin, tb)) {
+                    Ok(r) => done.push(json!({ "source": name, "rows": serde_json::from_str::<Value>(&r).map_or(0, |v| v["rows"].as_u64().unwrap_or(0)) })),
+                    Err(e) => failed.push(format!("{t}: {e}")),
+                }
+            }
+            if !failed.is_empty() { return Err(format!("{} of {} tables failed. {}", failed.len(), failed.len() + done.len(), failed.join("; "))); }
+            let rows: u64 = done.iter().map(|d| d["rows"].as_u64().unwrap_or(0)).sum();
+            Ok(json!({ "ok": true, "source": source, "rows": rows, "datasets": done }).to_string())
+        }
     }
 }
 
 fn run_saved(root: &Path, role: Role, author: &str, source: &str) -> Result<String, String> {
     let def = load_sources(root).get(source).cloned().ok_or_else(|| format!("no saved source named '{source}'"))?;
-    let res = fetch(root, &def).and_then(|t| finish(root, role, author, source, &format!("saved source {source}"), t));
+    let res = pull(root, role, author, source, &def);
     let mut all = load_sources(root);
     if let Some(d) = all.get_mut(source).and_then(Value::as_object_mut) {
         match &res {
@@ -353,14 +392,33 @@ pub fn list(root: &Path) -> Vec<Value> {
     out
 }
 
-/// Admin: save a source (`name`, `kind`, `file`, `every_hours`) and fetch it once now.
+/// Admin: save a source (`name`, `kind`, `file` or `connection` text, optional `query`, `every_hours`) and fetch it once now.
+/// The connection text goes to the encrypted vault and is never shown again.
 pub fn save_and_run(root: &Path, admin: &str, body: &Value) -> Result<Value, String> {
     let name = clean_source(body["name"].as_str().unwrap_or(""))?;
-    let mut def = json!({ "kind": body["kind"].as_str().unwrap_or("file"), "every_hours": body["every_hours"].as_u64().unwrap_or(0).min(24 * 90) });
-    for k in ["file"] {
+    let kind = body["kind"].as_str().unwrap_or("file");
+    if !["file", "outlook", "googlesheet", "rest", "sqlite", "access", "postgres", "mysql", "sqlserver"].contains(&kind) { return Err(format!("unknown source kind '{kind}'")); }
+    let mut def = json!({ "kind": kind, "every_hours": body["every_hours"].as_u64().unwrap_or(0).min(24 * 90) });
+    if let Some(n) = body["since_days"].as_u64() { def["since_days"] = json!(n); }
+    if kind == "outlook" || kind == "googlesheet" { def["person"] = json!(admin); } // only the signed-in person's own mailbox, never someone else's
+    for k in ["file", "query", "folder", "sheet", "range", "app", "url", "rows_path", "next_path", "next_token_path", "next_token_param"] {
         if let Some(v) = body[k].as_str() { def[k] = json!(v); }
     }
-    fetch(root, &def).map(drop)?; // a source that cannot even be opened is not saved
+    if let Some(conn) = body["connection"].as_str().filter(|c| !c.trim().is_empty()) {
+        let (tmp, key) = (format!("import:{name}:try"), format!("import:{name}"));
+        set_secret(root, &tmp, conn.trim())?;
+        def["secret"] = json!(tmp);
+        let ok = check(root, &def);
+        let _ = delete_secret(root, &tmp);
+        ok?;
+        set_secret(root, &key, conn.trim())?;
+        def["secret"] = json!(key);
+    } else if let Some(old) = load_sources(root).get(&name).and_then(|d| d["secret"].as_str()) {
+        def["secret"] = json!(old); // editing a source without retyping its connection keeps the saved one
+        check(root, &def)?;
+    } else {
+        check(root, &def)?; // a source that cannot be reached is not saved
+    }
     save_source(root, &name, def)?;
     run_now(root, admin, &name)
 }
@@ -371,7 +429,10 @@ pub fn run_now(root: &Path, admin: &str, name: &str) -> Result<Value, String> {
 }
 
 pub fn forget(root: &Path, name: &str) -> Result<bool, String> {
-    forget_source(root, &clean_source(name)?)
+    let name = clean_source(name)?;
+    let had = forget_source(root, &name)?;
+    let _ = delete_secret(root, &format!("import:{name}"));
+    Ok(had)
 }
 
 // ---------- reading it back ----------
