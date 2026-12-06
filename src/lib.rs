@@ -3493,6 +3493,7 @@ fn run_loop(
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
     let mut claim_checked = false;
+    let mut last_tool = String::new();
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
     loop {
@@ -3540,6 +3541,7 @@ fn run_loop(
             thread_id,
             step_index: local_steps,
         });
+        llm::think_next_step(local_steps == 1 || matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
         let (reply, call_usage) =
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
@@ -3639,6 +3641,7 @@ fn run_loop(
             // wrapper twice in a long task should be nudged again, not have the task fail.
             Some(t) if !t.trim().is_empty() => {
                 json_retries = 0;
+                last_tool = t.to_string();
                 t.to_string()
             }
             _ if json_retries < 2 => {
