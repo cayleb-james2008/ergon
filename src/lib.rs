@@ -1045,11 +1045,7 @@ impl PeopleState {
             "people": self.people.iter().map(|p| p.to_json()).collect::<Vec<_>>(),
             "active": self.active,
         });
-        let path = root.data_dir.join("people.json");
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, v.to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        let _ = tools::atomic_write_bytes(&root.data_dir.join("people.json"), v.to_string().as_bytes());
     }
 
     pub fn active_person(&self) -> Person {

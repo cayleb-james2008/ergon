@@ -51,7 +51,12 @@ pub(crate) fn atomic_write_bytes_with_mode(
         .and_then(|s| s.to_str())
         .unwrap_or("file");
     let tmp = full.with_file_name(format!(".{file_name}.ergon-{seq}.tmp"));
-    let write_res = std::fs::write(&tmp, bytes).and_then(|_| {
+    let write_res = std::fs::File::create(&tmp).and_then(|mut f| {
+        use std::io::Write as _;
+        f.write_all(bytes)?;
+        // Durable before it replaces the old copy: a power cut leaves
+        // the old file or the new one, never an empty one.
+        f.sync_all()?;
         #[cfg(unix)]
         if let Some(m) = mode {
             use std::os::unix::fs::PermissionsExt;

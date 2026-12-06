@@ -562,11 +562,7 @@ impl Library {
         let v = json!({
             "items": self.items.iter().map(|i| i.to_json()).collect::<Vec<_>>(),
         });
-        let path = Self::path(root_data_dir);
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, v.to_string()).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
-        }
+        let _ = crate::tools::atomic_write_bytes(&Self::path(root_data_dir), v.to_string().as_bytes());
     }
 
     pub fn get(&self, id: &str) -> Option<LibraryItem> {
@@ -940,11 +936,7 @@ pub fn save_suite(person_data_dir: &Path, suite: &Suite) {
         "installed": suite.installed,
         "removed_ids": suite.removed_ids,
     });
-    let path = suite_path(person_data_dir);
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, v.to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
-    }
+    let _ = crate::tools::atomic_write_bytes(&suite_path(person_data_dir), v.to_string().as_bytes());
 }
 
 /// The starter suite for a new person, drawn from the library and

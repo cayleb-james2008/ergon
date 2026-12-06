@@ -33,13 +33,8 @@ pub(crate) fn read(path: &Path, default: Value) -> Value {
 }
 
 pub(crate) fn write(path: &Path, v: &Value) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?)
-        .and_then(|_| std::fs::rename(&tmp, path))
-        .map_err(|e| e.to_string())
+    let bytes = serde_json::to_vec_pretty(v).map_err(|e| e.to_string())?;
+    crate::tools::atomic_write_bytes(path, &bytes).map_err(|e| e.to_string())
 }
 
 pub(crate) fn s<'a>(v: &'a Value, k: &str) -> &'a str {
