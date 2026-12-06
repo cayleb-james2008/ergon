@@ -72,6 +72,18 @@ def setup_orders(ws):
     shutil.copy(os.path.join(HERE, "..", "evidence", "teach", "entering-orders.webm"), os.path.join(ws, "entering-orders.webm"))
 
 
+def setup_deliveries(ws):
+    with open(os.path.join(ws, "deliveries-dec-13.csv"), "w") as f:
+        f.write("Order,Customer,Promised,Delivered\n"
+                "D-501,Willow Arts,2026-12-08,2026-12-08\n"
+                "D-502,Elm Park School,2026-12-09,2026-12-11\n"
+                "D-503,Aspen Clinic,2026-12-12,\n"
+                "D-504,Spruce Hall,2026-12-15,\n"
+                "D-505,Ivy Dental,2026-12-10,2026-12-10\n")
+    # Made by another Ergon agent running its late-deliveries skill on screen (evidence/teach/agent-made/record.cjs).
+    shutil.copy(os.path.join(HERE, "..", "evidence", "teach", "agent-made", "late-deliveries.webm"), os.path.join(ws, "late-deliveries.webm"))
+
+
 def money(x):
     return f"{x:,.2f}"
 
@@ -118,6 +130,20 @@ TASKS = [
         "expect": ["SO-2291", "SO-2293", "SO-2295", "FC-20", "ST-60", "RC-8", "12/14/2026", "01/08/2027"],
         "reject": ["SO-2292", "SO-2294"],
         "correct": "Please put the columns in the same order as the Order Desk form: Customer, Product code, Quantity, Deliver by, Our ref.",
+    },
+    {
+        "name": "late-deliveries-from-agent-video",
+        "role": "Sam, dispatch",
+        "setup": setup_deliveries,
+        "files": ["deliveries-dec-13.csv"],
+        "attach": ["late-deliveries.webm"],
+        "ask": "This recording shows another desk's assistant doing my late-deliveries check. Watch it and learn it, so you can do it for me from now on.",
+        "facts": "This week's log is deliveries-dec-13.csv and today is 2026-12-13; each week has a new log with the same columns. "
+                 "A delivery is late when it arrived after the Promised date, or when it has not arrived and the Promised date is before today. "
+                 "List each late one with order, customer and what happened, and the count, in Late deliveries.md. Nothing gets sent. A reusable tool is fine.",
+        "expect": ["D-502", "D-503"],
+        "reject": ["D-501", "D-504", "D-505"],
+        "correct": "From now on, put the ones that still have not arrived first, under their own heading.",
     },
 ]
 
