@@ -153,6 +153,28 @@
         "connector_tab": "outbound"
       }
     },
+    {
+      "id": "google-admin",
+      "suite": "google",
+      "suite_label": "Google Workspace",
+      "name": "Google Admin",
+      "tagline": "Users, groups & sign-in status",
+      "description": "List and review company accounts and groups; account changes wait for an administrator's yes.",
+      "mode": "cloud",
+      "transport": "oauth2_rest",
+      "local_ready": false,
+      "default_enabled": false,
+      "version": "1.0.0",
+      "actions": [
+        { "name": "run_tool", "label": "Read users & groups", "description": "List Google Workspace users, groups and their status.", "access": "read", "requires_approval": false },
+        { "name": "write_action", "label": "Change an account", "description": "Create, suspend or change a user or group (parks approval).", "access": "write", "requires_approval": true }
+      ],
+      "connect_preset": {
+        "api_base_url": "https://admin.googleapis.com/admin/directory/v1",
+        "match_hosts": ["admin.googleapis.com", "admin.google.com"],
+        "connector_tab": "outbound"
+      }
+    },
 
     {
       "id": "outlook-mail",
@@ -706,6 +728,94 @@
         { "name": "write_action", "label": "Update order / SKU", "description": "Modify Shopify order or catalog entry (parks approval).", "access": "write", "requires_approval": true }
       ],
       "connect_preset": { "api_base_url": "https://admin.shopify.com", "match_hosts": ["myshopify.com", "shopify.com"], "connector_tab": "outbound" }
+    },
+    {
+      "id": "clio",
+      "suite": "business",
+      "suite_label": "Business Apps",
+      "name": "Clio",
+      "tagline": "Matters, contacts & time entries",
+      "description": "Read matters, contacts, tasks and time for a law office; changes wait for a yes. The open-source Clio MCP server (MIT) can also be linked.",
+      "mode": "cloud",
+      "transport": "oauth2_rest",
+      "local_ready": false,
+      "default_enabled": false,
+      "version": "1.0.0",
+      "actions": [
+        { "name": "run_tool", "label": "Read matters & time", "description": "Query Clio matters, contacts, tasks and time entries.", "access": "read", "requires_approval": false },
+        { "name": "write_action", "label": "Update a matter", "description": "Create or change a matter, task, note or time entry (parks approval).", "access": "write", "requires_approval": true }
+      ],
+      "connect_preset": {
+        "api_base_url": "https://app.clio.com/api/v4",
+        "match_hosts": ["app.clio.com", "clio.com"],
+        "connector_tab": "outbound"
+      }
+    },
+    {
+      "id": "shipstation",
+      "suite": "business",
+      "suite_label": "Business Apps",
+      "name": "ShipStation",
+      "tagline": "Orders, shipments & labels",
+      "description": "Read open orders and shipments; buying labels or changing orders waits for a yes.",
+      "mode": "cloud",
+      "transport": "oauth2_rest",
+      "local_ready": false,
+      "default_enabled": false,
+      "version": "1.0.0",
+      "actions": [
+        { "name": "run_tool", "label": "Read orders & shipments", "description": "Query ShipStation orders, shipments and tracking.", "access": "read", "requires_approval": false },
+        { "name": "write_action", "label": "Create label / update order", "description": "Buy a label or change an order (parks approval).", "access": "write", "requires_approval": true }
+      ],
+      "connect_preset": {
+        "api_base_url": "https://api.shipstation.com/v2",
+        "match_hosts": ["shipstation.com"],
+        "connector_tab": "outbound"
+      }
+    },
+    {
+      "id": "7shifts",
+      "suite": "business",
+      "suite_label": "Business Apps",
+      "name": "7shifts",
+      "tagline": "Schedules, shifts & time punches",
+      "description": "Read restaurant schedules, shifts and time punches; publishing or changing a schedule waits for a yes.",
+      "mode": "cloud",
+      "transport": "oauth2_rest",
+      "local_ready": false,
+      "default_enabled": false,
+      "version": "1.0.0",
+      "actions": [
+        { "name": "run_tool", "label": "Read schedules & punches", "description": "Query 7shifts shifts, schedules, staff and time punches.", "access": "read", "requires_approval": false },
+        { "name": "write_action", "label": "Change a shift", "description": "Create, move or publish shifts (parks approval).", "access": "write", "requires_approval": true }
+      ],
+      "connect_preset": {
+        "api_base_url": "https://api.7shifts.com/v2",
+        "match_hosts": ["7shifts.com"],
+        "connector_tab": "outbound"
+      }
+    },
+    {
+      "id": "powerschool",
+      "suite": "business",
+      "suite_label": "Business Apps",
+      "name": "PowerSchool",
+      "tagline": "Students, sections & attendance",
+      "description": "Read student, section and attendance records from the school's own PowerSchool server; changes wait for a yes.",
+      "mode": "cloud",
+      "transport": "oauth2_rest",
+      "local_ready": false,
+      "default_enabled": false,
+      "version": "1.0.0",
+      "actions": [
+        { "name": "run_tool", "label": "Read students & attendance", "description": "Query PowerSchool students, sections and attendance.", "access": "read", "requires_approval": false },
+        { "name": "write_action", "label": "Update a record", "description": "Change a student or attendance record (parks approval).", "access": "write", "requires_approval": true }
+      ],
+      "connect_preset": {
+        "api_base_url": "https://powerschool.com",
+        "match_hosts": ["powerschool.com"],
+        "connector_tab": "outbound"
+      }
     },
     {
       "id": "postgres-sqlite",

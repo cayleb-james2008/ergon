@@ -648,3 +648,32 @@ fn a_model_that_forgets_the_tool_wrapper_now_and_then_still_finishes() {
     std::fs::write(o.workspace.join("notes.txt"), NOTES).unwrap();
     o.say("Read my notes"); // a 500 here means the slip after a good step ended the task
 }
+
+#[test]
+fn a_summary_that_claims_an_unmade_file_gets_one_chance_to_make_it() {
+    let claim = json!({"done": true, "summary": "Saved the totals to totals.csv."});
+    let write = json!({"tool": "write_file", "args": {"path": "totals.csv", "content": "total\n42\n"}});
+    let read = json!({"tool": "read_file", "args": {"path": "sales.csv"}});
+    let o = office("claims-early", "Reports API", vec![read, claim, write]);
+    std::fs::write(o.workspace.join("sales.csv"), "amount\n40\n2\n").unwrap();
+    let reply = o.say("Add up my sales into totals.csv");
+    assert!(o.workspace.join("totals.csv").exists(), "the claim was turned into the file: {reply}");
+    assert!(!reply.contains("not in the workspace"), "{reply}");
+}
+
+#[test]
+fn asked_for_routines_are_scheduled_and_stopped_and_unknown_apps_say_stop() {
+    use ergon_rs::{execute_tool_full, library, ToolCtx};
+    let root = test_root("schedule");
+    let cfg = Config { data_dir: root.clone(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
+    let ctx = ToolCtx { library: Arc::new(Mutex::new(library::Library::load(&root))), root_data_dir: root.clone(), person_id: "me".into() };
+    let task = "Send me the overdue invoice list";
+    let out = execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": task, "when": "weekly mon 08:30"})).unwrap();
+    assert!(out.starts_with("Scheduled"), "{out}");
+    execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": task, "when": "daily 09:00"})).unwrap();
+    assert_eq!(ergon_rs::routines::list_routines(&root).len(), 1, "asking again changes the time, it does not add a second");
+    execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": task, "when": "off"})).unwrap();
+    assert!(ergon_rs::routines::list_routines(&root).is_empty());
+    let err = execute_tool_full(&cfg, &ctx, "run_plugin_action", &json!({"plugin_id": "dentrix", "action": "list_patients"})).unwrap_err();
+    assert!(err.contains("stop trying"), "{err}");
+}

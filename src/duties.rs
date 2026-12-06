@@ -197,7 +197,7 @@ fn draft(ctx: &Ctx, est: &(Config, Value), kind: &str, o: &Overdue) -> Result<St
 // The brief, meeting prep, and the run loop
 // ---------------------------------------------------------------------------
 
-fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue], quotes: &[Overdue]) -> Vec<String> {
+fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue], quotes: &[Overdue], set_aside: usize) -> Vec<String> {
     let dir = ctx.root.person_config(p).data_dir;
     let waiting: Vec<Value> = records::load_decisions(&dir).into_iter().filter(|d| d["status"] == "pending" && !matches!(s(d, "kind"), "daily_brief" | "meeting_prep")).collect();
     let finished = records::load_work(&dir).iter().filter(|e| e["finished"].as_bool() != Some(false) && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) <= DAY_MS).count();
@@ -205,6 +205,13 @@ fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue
     if !waiting.is_empty() {
         lines.push(format!("{} thing(s) are waiting for your yes or no", waiting.len()));
         lines.extend(waiting.iter().take(3).map(|d| format!("  {}", s(d, "summary"))));
+        let old = waiting.iter().filter(|d| now.saturating_sub(d["ts"].as_u64().unwrap_or(now)) >= 7 * DAY_MS).count();
+        if old > 0 {
+            lines.push(format!("  {old} of them have waited over a week. After two weeks with no answer they are set aside and nothing is done"));
+        }
+    }
+    if set_aside > 0 {
+        lines.push(format!("{set_aside} request(s) nobody answered for two weeks were set aside. Nothing was done"));
     }
     if finished > 0 {
         lines.push(format!("{finished} task(s) were finished for you since yesterday"));
@@ -328,16 +335,25 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
     let admin_ids: Vec<String> = ctx.auth.list_users().into_iter().filter(|u| u.role.is_admin() && !u.disabled).map(|u| u.person_id).collect();
     for p in &everyone {
         let dir = ctx.root.person_config(p).data_dir;
+        // Counted until the next brief says so.
+        let n = records::set_aside_unanswered(&dir, now) as u64;
+        if n > 0 {
+            update_state(ctx.root, |st| st["set_aside"][&p.id] = json!(st["set_aside"][&p.id].as_u64().unwrap_or(0) + n));
+        }
         if state(ctx.root)["brief"][&p.id] == json!(today) {
             continue;
         }
-        let lines = brief_lines(ctx, p, now, admin_ids.contains(&p.id), &invoices, &quotes);
+        let set_aside = state(ctx.root)["set_aside"][&p.id].as_u64().unwrap_or(0) as usize;
+        let lines = brief_lines(ctx, p, now, admin_ids.contains(&p.id), &invoices, &quotes, set_aside);
         if lines.is_empty() {
             continue;
         }
         let title = format!("Your morning, {}", p.name.split_whitespace().next().unwrap_or(&p.name));
         card(&dir, "daily_brief", &title, &format!("Brief for {today}"), &lines, &format!("brief:{today}"));
-        update_state(ctx.root, |st| st["brief"][&p.id] = json!(today));
+        update_state(ctx.root, |st| {
+            st["brief"][&p.id] = json!(today);
+            st["set_aside"][&p.id] = json!(0);
+        });
         notify(&p.id, &title, &lines.join(". "));
         ran.push("brief");
     }

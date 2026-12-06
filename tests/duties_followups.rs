@@ -256,3 +256,26 @@ fn placeholders_are_spotted_and_ordinary_text_is_not() {
         assert!(!improve::has_placeholder(ok), "{ok}");
     }
 }
+
+#[test]
+fn ignored_cards_are_nudged_then_set_aside_and_security_ones_wait() {
+    let w = world("ignored");
+    let card = |kind: &str, days_old: u64| {
+        let id = records::add_decision(&w.admin_dir, kind, &format!("{kind} {days_old}"), None, "");
+        let mut all = records::load_decisions(&w.admin_dir);
+        all.iter_mut().find(|d| d["id"] == id).unwrap()["ts"] = json!(records::now_millis() - days_old * DAY);
+        std::fs::write(records::decisions_path(&w.admin_dir), json!({"decisions": all}).to_string()).unwrap();
+        id
+    };
+    let week = card("tool_offer", 8);
+    let old = card("tool_offer", 15);
+    let alarm = card("security_notice", 30);
+    run(&w, records::now_millis(), &mut Vec::new());
+
+    let all = records::load_decisions(&w.admin_dir);
+    let status = |id: &str| all.iter().find(|d| d["id"] == id).unwrap()["status"].as_str().unwrap().to_string();
+    assert_eq!((status(&week), status(&old), status(&alarm)), ("pending".into(), "expired".into(), "pending".into()));
+    assert!(all.iter().find(|d| d["id"] == old).unwrap()["outcome"].as_str().unwrap().contains("Nothing was done"));
+    let brief = all.iter().find(|d| d["kind"] == "daily_brief").unwrap()["steps"].to_string();
+    assert!(brief.contains("waited over a week") && brief.contains("1 request(s) nobody answered"), "{brief}");
+}
