@@ -48,6 +48,7 @@ struct CliOpts {
     backup_keep: Option<usize>,
     diagnostics_mode: bool,
     healthcheck_mode: bool,
+    recovery_code_mode: bool,
     test_crash: bool,
     service_mode: bool,
     service_action: Option<String>,
@@ -80,6 +81,7 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
             && !opts.restore_mode
             && !opts.diagnostics_mode
             && !opts.healthcheck_mode
+            && !opts.recovery_code_mode
             && !opts.service_mode
             && !opts.user_mode
             && !opts.tls_init_mode
@@ -104,6 +106,7 @@ fn parse_cli_args(args: &[String]) -> CliOpts {
             "restore" if no_subcmd => opts.restore_mode = true,
             "diagnostics" if no_subcmd => opts.diagnostics_mode = true,
             "healthcheck" if no_subcmd => opts.healthcheck_mode = true,
+            "recovery-code" if no_subcmd => opts.recovery_code_mode = true,
             "service" if no_subcmd => opts.service_mode = true,
             "user" if no_subcmd => opts.user_mode = true,
             "pair-desktop" if no_subcmd => opts.pair_desktop_mode = true,
@@ -1149,6 +1152,7 @@ fn print_help() {
          ergon restore <ARCHIVE.ZIP> [--data DIR] [--force] [--json]\n  \
          ergon diagnostics [--data DIR] [--out BUNDLE.zip] [--json]\n  \
          ergon healthcheck [--port PORT] [--json]\n  \
+         ergon recovery-code [--data DIR]\n  \
          ergon pair-desktop --server URL --token TOKEN [--name NAME] [--json]\n  \
          ergon export-handoff [--out PATH] [--title TITLE] [--workspace DIR] [--force] [--json]\n\n\
          FLAGS:\n  --app, --open       Open chromeless desktop app window (Chromium/Edge --app)\n  \
@@ -1181,6 +1185,43 @@ fn resolve_cli_data_dir(opts: &CliOpts) -> std::path::PathBuf {
         .map(std::path::PathBuf::from)
         .or_else(|| std::env::var("ERGON_DATA_DIR").ok().map(std::path::PathBuf::from))
         .unwrap_or_else(|| std::path::PathBuf::from("data"))
+}
+
+/// Prints the key that unlocks saved secrets as a recovery code the owner can write down.
+#[cold]
+fn run_recovery_code_cli(opts: &CliOpts) -> i32 {
+    use ergon_rs::secret_store::KeySource;
+    let data_dir = resolve_cli_data_dir(opts);
+    let codes = match ergon_rs::secret_store::recovery_codes(&data_dir) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("ergon recovery-code: {e}");
+            return 1;
+        }
+    };
+    if codes.is_empty() {
+        println!("No passwords or keys are stored yet, so there is no recovery code to save.");
+        return 0;
+    }
+    println!("RECOVERY CODE - write this down or store it in a password manager.");
+    println!("Without it, a backup cannot unlock saved passwords.\n");
+    for (dir, source, code) in &codes {
+        if *source != KeySource::Env {
+            println!("{}:", dir.display());
+        }
+        println!("  {code}");
+        if *source == KeySource::OsKeychain {
+            println!("  (kept in this computer's keychain, which backups do not include)");
+        }
+    }
+    if codes[0].1 == KeySource::Env {
+        println!("\nTo unlock a restored backup, set ERGON_SECRET_KEY to this code.");
+    } else if codes.len() == 1 {
+        println!("\nTo unlock a restored backup, set ERGON_SECRET_KEY to this code, or save it as the file .vault.key in the folder shown above it.");
+    } else {
+        println!("\nTo unlock a restored backup, save each code as the file .vault.key in the folder shown above it.");
+    }
+    0
 }
 
 #[cold]
@@ -1588,6 +1629,9 @@ pub fn run(default_mode: &str) {
     }
     if opts.diagnostics_mode {
         std::process::exit(run_diagnostics_cli(&opts));
+    }
+    if opts.recovery_code_mode {
+        std::process::exit(run_recovery_code_cli(&opts));
     }
     if opts.pair_desktop_mode {
         std::process::exit(run_pair_desktop_cli(&opts));

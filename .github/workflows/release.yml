@@ -3,7 +3,8 @@ name: release
 # Every push to main that carries a NEW version in Cargo.toml (and its CHANGELOG.md
 # entry) runs the locked test suite, builds release binaries and platform installers
 # (Windows installer and .msi/.zip, Linux binaries), signs Windows artifacts when secrets
-# are provisioned, and publishes a GitHub Release `vX.Y.Z` with SHA256SUMS.
+# are provisioned, and publishes a GitHub Release `vX.Y.Z` with SHA256SUMS, signed keylessly
+# with Sigstore (SHA256SUMS.sigstore.json); the container image is signed the same way.
 # Pushing a tag `vX.Y.Z` by hand does the same. A push that does not change the
 # version does nothing.
 on:
@@ -168,6 +169,8 @@ jobs:
     if: ${{ needs.plan.outputs.publish == 'true' }}
     permissions:
       contents: write
+      # keyless Sigstore signing: GitHub's OIDC token is the identity, no key is held anywhere
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -185,6 +188,17 @@ jobs:
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           awk -v v="$VERSION" '$0 ~ "^## \\[?"v"\\]?( |$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
           test -s notes.md || echo "Release $VERSION." > notes.md
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign SHA256SUMS
+        run: |
+          # Rekor v1 (rekor.sigstore.dev): its bundle carries the signed inclusion promise the updater checks offline.
+          cosign signing-config create --out "$RUNNER_TEMP/signing-config.json" \
+            --fulcio="url=https://fulcio.sigstore.dev,api-version=1,start-time=2022-04-13T20:06:15Z,operator=sigstore.dev" \
+            --rekor="url=https://rekor.sigstore.dev,api-version=1,start-time=2021-01-12T11:53:27Z,operator=sigstore.dev" --rekor-config=ANY \
+            --oidc-provider="url=https://oauth2.sigstore.dev/auth,api-version=1,start-time=2022-04-13T20:06:15Z,operator=sigstore.dev"
+          cosign sign-blob --yes --signing-config "$RUNNER_TEMP/signing-config.json" --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -202,6 +216,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -223,6 +238,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: push
         with:
           context: .
           file: Dockerfile.release
@@ -231,3 +247,10 @@ jobs:
           tags: |
             ${{ steps.img.outputs.name }}:latest
             ${{ steps.img.outputs.name }}:v${{ needs.plan.outputs.version }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+      - name: Sign the image
+        env:
+          IMAGE: ${{ steps.img.outputs.name }}@${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "$IMAGE"

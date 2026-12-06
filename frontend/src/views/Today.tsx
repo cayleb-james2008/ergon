@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowUp, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { ArrowUp, Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
-import { Illo } from "@/components/illos/Illo";
+import { Empty, SectionTitle, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText, type SwarmSummary } from "@/lib/v050";
@@ -81,10 +82,10 @@ function DraftEditor({ id, text, onSaved }: { id: string; text: string; onSaved:
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+function Section({ icon, title, count, children }: { icon: LucideIcon; title: string; count?: number; children: ReactNode }) {
   return (
-    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
-      <h2 className="text-sm font-medium text-ink-2">{title}</h2>
+    <section aria-label={title} className="flex min-w-0 flex-col gap-2.5">
+      <SectionTitle icon={icon} title={title} count={count} />
       {children}
     </section>
   );
@@ -148,7 +149,7 @@ export function Today({
   return (
     <section id="today-view" aria-label="Today" className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-canvas">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-8">
-        <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-6">
+        <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-6">
           <header>
             <h1 className="text-title font-medium text-ink">
               {greeting}
@@ -165,9 +166,19 @@ export function Today({
             </p>
           </header>
 
-          <div className="grid min-w-0 items-start gap-6 lg:grid-cols-2">
-            <Section title="Needs your yes">
-              {brief && needs === 0 && <Illo name="inbox">You're all caught up</Illo>}
+          {brief && (
+            <WorkFlow
+              stages={[
+                { label: "Working on now", value: working.length, context: working.length ? `${agentName} is on it` : "Nothing running", tone: "info" },
+                { label: "Needs your yes", value: needs, context: needs ? "Waiting on you" : "Nothing waiting", tone: "warning" },
+                { label: "Done for you", value: data.finished.length, context: "In the last two days", tone: "success" },
+              ]}
+            />
+          )}
+
+          <div className="flex min-w-0 flex-col gap-8">
+            <Section icon={Inbox} title="Needs your yes" count={needs}>
+              {brief && needs === 0 && <Empty icon={CheckCheck} title="You're all caught up" description={`When ${agentName} needs a yes from you, it waits here.`} />}
               {data.pending_decisions.map((d) => {
                 const look = decisionLook(d, agentName);
                 const path = `/api/decisions/${encodeURIComponent(d.id)}`;
@@ -210,9 +221,9 @@ export function Today({
               })}
             </Section>
 
-            <div className="flex min-w-0 flex-col gap-6">
+            <div className="flex min-w-0 flex-col gap-8">
               {working.length > 0 && (
-                <Section title="Working on now">
+                <Section icon={Bot} title="Working on now" count={working.length}>
                   {working.slice(0, 3).map((t) => (
                     <div key={t.id} className={`${row} flex items-center gap-3`}>
                       <LoaderCircle className="size-4 shrink-0 animate-spin text-icon motion-reduce:animate-none" aria-hidden="true" />
@@ -223,29 +234,36 @@ export function Today({
                 </Section>
               )}
 
-              <Section title="Done for you">
-                {brief && data.finished.length === 0 && <Illo name="done">Finished work shows up here</Illo>}
-                {data.finished.slice(0, 5).map((d) => {
-                  const file = files.find((f) => d.files?.includes(f.path));
-                  return (
-                    <article key={`${d.ts}-${d.task}`} className={row}>
-                      <h3 className="line-clamp-1 text-ui font-medium text-ink">{scrubUserText(d.task)}</h3>
-                      <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{scrubUserText(d.summary)}</p>
-                      {d.quality_bar?.status === "accepted_good_enough" && (
-                        <p className="mt-1 text-xs text-ink-2">Meets the standard you accepted</p>
-                      )}
-                      {file && (
-                        <div className="-mx-2 mt-1">
-                          <FilePreviewTrigger file={file} />
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
+              <Section icon={FileCheck2} title="Done for you">
+                {brief && data.finished.length === 0 && <Empty icon={FileCheck2} title="Nothing finished yet" description={`Work ${agentName} finishes for you shows up here, with its files.`} />}
+                {data.finished.length > 0 && (
+                  <div className="flex min-w-0 flex-col divide-y divide-hairline rounded-xl border border-hairline bg-surface">
+                    {data.finished.slice(0, 5).map((d) => {
+                      const file = files.find((f) => d.files?.includes(f.path));
+                      return (
+                        <article key={`${d.ts}-${d.task}`} className="flex min-w-0 gap-3 px-4 py-3.5">
+                          <CircleCheck className="mt-0.5 size-[18px] shrink-0 text-pill-active-fg" strokeWidth={1.75} aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <h3 className="line-clamp-1 text-ui font-medium text-ink">{scrubUserText(d.task)}</h3>
+                            <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{scrubUserText(d.summary)}</p>
+                            {d.quality_bar?.status === "accepted_good_enough" && (
+                              <p className="mt-1 text-xs text-ink-2">Meets the standard you accepted</p>
+                            )}
+                            {file && (
+                              <div className="-mx-2 mt-1">
+                                <FilePreviewTrigger file={file} />
+                              </div>
+                            )}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
               </Section>
 
               {data.learned_recently.length > 0 && (
-                <Section title={`What ${agentName} learned about you`}>
+                <Section icon={Brain} title={`What ${agentName} learned about you`}>
                   <ul className={`${row} flex flex-col gap-1 text-sm text-ink`}>
                     {data.learned_recently.slice(0, 3).map((line) => (
                       <li key={line}>{scrubUserText(line)}</li>
@@ -259,7 +277,7 @@ export function Today({
       </div>
 
       <form onSubmit={submit} className="shrink-0 px-4 pb-3 pt-1 sm:px-8 sm:pb-5">
-        <div className="mx-auto flex w-full max-w-[960px] items-center gap-2">
+        <div className="mx-auto flex w-full max-w-[760px] items-center gap-2">
           <Input
             id="today-ask"
             value={ask}

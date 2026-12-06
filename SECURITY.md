@@ -60,3 +60,25 @@ To report a security issue privately, open a confidential GitHub Security Adviso
 - **HSTS** is sent whenever the request reached the proxy over HTTPS, not only when Ergon terminates TLS itself.
 - **Authorised vulnerability scans:** `ERGON_SCAN_MODE=1` turns off the decoy files, the page breadcrumb and address bans for the duration of the scan. See `docs/ENTERPRISE-SECURITY-REVIEW.md`, which separates verified facts from assumptions and lists what to pre-approve.
 - **Compose:** `docker-compose.coolify.yml` publishes no host port (`expose:` only), drops all capabilities and sets `no-new-privileges`.
+
+---
+
+## 6. Signed releases
+
+Releases are signed keylessly with Sigstore: the release workflow proves who it is with GitHub's own OIDC token, so no signing key exists for anyone to hold or leak. Each release carries `SHA256SUMS.sigstore.json`, a signature over `SHA256SUMS` recorded in the public Rekor log, and the container image `ghcr.io/cayleb-james2008/ergon` is signed by digest the same way.
+
+The built-in updater checks this before it trusts any hash: it refuses a release whose `SHA256SUMS` is not signed by `.github/workflows/release.yml` in this repository through `https://token.actions.githubusercontent.com` (checked offline against Sigstore's trusted root, built in). `ERGON_UPDATE_ALLOW_UNSIGNED=1` skips the check only when `ERGON_UPDATE_API` points somewhere other than GitHub (tests, private mirrors).
+
+To check a release by hand with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+
+```sh
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/cayleb-james2008/ergon/.github/workflows/release.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+
+cosign verify ghcr.io/cayleb-james2008/ergon:vX.Y.Z \
+  --certificate-identity-regexp '^https://github.com/cayleb-james2008/ergon/.github/workflows/release.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```

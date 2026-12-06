@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Copy, KeyRound, UserPlus } from "lucide-react";
+import { Copy, History, KeyRound, UserPlus, Users } from "lucide-react";
+import { Dot, PersonAvatar, SectionTitle, TONES, initialsOf } from "@/parts";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -211,123 +212,132 @@ export function PeoplePanel() {
   const others = (u: AuthUserRecord) => users.filter((x) => x.id !== u.id && !x.disabled);
 
   return (
-    <div className="flex min-w-0 flex-col gap-5" data-testid="people-page">
-      <section aria-labelledby="people-heading" className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card" data-testid="people-panel">
-        <div>
-          <h2 id="people-heading" className="text-ui font-medium text-ink">People</h2>
-          <p className="text-xs text-ink-3">
-            Everyone who can sign in to Ergon. Setting someone up or seeing them out follows a checklist you see first. AI keys are stored encrypted and never shown again.
-          </p>
-        </div>
-
-        {loading ? (
-          <p className="text-sm text-ink-2">Loading people…</p>
-        ) : (
-          <ul className="flex flex-col divide-y divide-hairline rounded-lg bg-board px-3 text-sm">
-            {users.map((u) => (
-              <li key={u.id} className="flex flex-col gap-2 py-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate font-medium text-ink">
-                      {u.display_name}
-                      {u.disabled && <span className="ml-2 text-xs font-normal text-ink-3">(turned off)</span>}
+    <div className="mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-8" data-testid="people-page">
+      <header>
+        <h1 id="people-heading" className="text-title font-medium text-ink">People</h1>
+        <p className="mt-1 text-sm text-ink-2">
+          Everyone who can sign in to Ergon. Setting someone up or seeing them out shows you a checklist first. AI keys are stored encrypted and never shown again.
+        </p>
+      </header>
+      <section aria-labelledby="people-heading" className="flex min-w-0 flex-col gap-8" data-testid="people-panel">
+        {(loading || users.length > 0) && <div className="flex min-w-0 flex-col gap-2.5">
+          <SectionTitle icon={Users} title="Your team" count={users.length} />
+          {loading ? (
+            <p className="text-sm text-ink-2">Loading people…</p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-hairline rounded-xl border border-hairline bg-surface">
+              {users.map((u, i) => (
+                <li key={u.id} className="flex flex-col gap-2 px-4 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <PersonAvatar p={{ initials: initialsOf(u.display_name), name: u.display_name, tone: u.disabled ? "grey" : TONES[i % TONES.length] }} size={32} />
+                      <div className="min-w-0">
+                        <div className="truncate text-ui font-medium text-ink">
+                          {u.display_name}
+                          {u.disabled && <span className="ml-2 text-sm font-normal text-ink-2">(turned off)</span>}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-1.5 text-sm break-words text-ink-2 [overflow-wrap:anywhere]">
+                          <Dot className={u.disabled ? "bg-track" : u.last_login_ms ? "bg-dot-green" : "bg-dot-amber"} />
+                          {roleLabel(u.role)}, {u.last_login_ms ? `last signed in ${when(u.last_login_ms)}` : "has not signed in yet"}. {keyText(u)}
+                        </div>
+                      </div>
                     </div>
-                    <div className="text-xs break-words text-ink-2 [overflow-wrap:anywhere]">
-                      {roleLabel(u.role)} · {u.username} · {u.last_login_ms ? `last signed in ${when(u.last_login_ms)}` : "has not signed in yet"} · {keyText(u)}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {!u.disabled && (
-                      <Button variant="outline" size="xs" onClick={() => { setKeyFor(keyFor === u.id ? null : u.id); setKeyDraft(""); }}>
-                        AI key
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {!u.disabled && (
+                        <Button variant="outline" size="xs" onClick={() => { setKeyFor(keyFor === u.id ? null : u.id); setKeyDraft(""); }}>
+                          AI key
+                        </Button>
+                      )}
+                      <Button variant="outline" size="xs" onClick={() => void resetPassword(u)} aria-label={`Set a new password for ${u.display_name}`}>
+                        <KeyRound className="size-3" strokeWidth={1.5} aria-hidden="true" />
+                        New password
                       </Button>
-                    )}
-                    <Button variant="outline" size="xs" onClick={() => void resetPassword(u)} aria-label={`Set a new password for ${u.display_name}`}>
-                      <KeyRound className="size-3" strokeWidth={1.5} aria-hidden="true" />
-                      New password
-                    </Button>
-                    {u.role !== "admin" &&
-                      (u.disabled ? (
-                        leaverOpen(u) ? (
-                          <Button variant="outline" size="xs" onClick={() => void bringBack(u)}>Bring back</Button>
+                      {u.role !== "admin" &&
+                        (u.disabled ? (
+                          leaverOpen(u) ? (
+                            <Button variant="outline" size="xs" onClick={() => void bringBack(u)}>Bring back</Button>
+                          ) : (
+                            <Button variant="outline" size="xs" onClick={() => void toggleDisabled(u)} aria-label={`Turn on the account for ${u.display_name}`}>Turn on</Button>
+                          )
                         ) : (
-                          <Button variant="outline" size="xs" onClick={() => void toggleDisabled(u)} aria-label={`Turn on the account for ${u.display_name}`}>Turn on</Button>
-                        )
-                      ) : (
-                        <>
-                          <Button variant="outline" size="xs" onClick={() => void toggleDisabled(u)} aria-label={`Turn off the account for ${u.display_name}`}>Turn off</Button>
-                          <Button variant="outline" size="xs" onClick={() => { setLeaving(leaving === u.id ? null : u.id); setSuccessor(""); }}>
-                            Leaving
-                          </Button>
-                        </>
-                      ))}
-                  </div>
-                </div>
-                {keyFor === u.id && (
-                  <form onSubmit={(e) => void saveKey(e, u)} className="flex flex-wrap items-center gap-2">
-                    <Input
-                      type="password"
-                      value={keyDraft}
-                      onChange={(e) => setKeyDraft(e.target.value)}
-                      autoComplete="off"
-                      spellCheck={false}
-                      placeholder={keys[u.id]?.has_key ? "Paste a new key to replace it" : "Paste their AI key"}
-                      aria-label={`AI key for ${u.display_name}`}
-                      className="min-w-0 flex-1"
-                    />
-                    <Button type="submit" size="xs" loading={busy} disabled={!keyDraft.trim()}>Save and test</Button>
-                    {keys[u.id]?.has_key && (
-                      <>
-                        <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void keyAct(checkEmployeeModelKey(u.id), "Checked.")}>Test</Button>
-                        <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void keyAct(revokeEmployeeModelKey(u.id), "Key removed.")}>Remove</Button>
-                      </>
-                    )}
-                  </form>
-                )}
-                {leaving === u.id && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
-                    <label className="flex items-center gap-2">
-                      Who takes over {u.display_name.split(" ")[0]}&rsquo;s files and mail?
-                      <select value={successor} onChange={(e) => setSuccessor(e.target.value)} className="h-8 rounded-md border border-hairline bg-surface px-2 text-xs text-ink">
-                        <option value="">Choose someone</option>
-                        {others(u).map((o) => (
-                          <option key={o.id} value={o.id}>{o.display_name}</option>
+                          <>
+                            <Button variant="outline" size="xs" onClick={() => void toggleDisabled(u)} aria-label={`Turn off the account for ${u.display_name}`}>Turn off</Button>
+                            <Button variant="outline" size="xs" onClick={() => { setLeaving(leaving === u.id ? null : u.id); setSuccessor(""); }}>
+                              Leaving
+                            </Button>
+                          </>
                         ))}
-                      </select>
-                    </label>
-                    <Button size="xs" disabled={!successor} loading={busy} onClick={() => void startLeaving(u)}>Review</Button>
+                    </div>
                   </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+                  {keyFor === u.id && (
+                    <form onSubmit={(e) => void saveKey(e, u)} className="flex flex-wrap items-center gap-2">
+                      <Input
+                        type="password"
+                        value={keyDraft}
+                        onChange={(e) => setKeyDraft(e.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={keys[u.id]?.has_key ? "Paste a new key to replace it" : "Paste their AI key"}
+                        aria-label={`AI key for ${u.display_name}`}
+                        className="min-w-0 flex-1"
+                      />
+                      <Button type="submit" size="xs" loading={busy} disabled={!keyDraft.trim()}>Save and test</Button>
+                      {keys[u.id]?.has_key && (
+                        <>
+                          <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void keyAct(checkEmployeeModelKey(u.id), "Checked.")}>Test</Button>
+                          <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => void keyAct(revokeEmployeeModelKey(u.id), "Key removed.")}>Remove</Button>
+                        </>
+                      )}
+                    </form>
+                  )}
+                  {leaving === u.id && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
+                      <label className="flex items-center gap-2">
+                        Who takes over {u.display_name.split(" ")[0]}&rsquo;s files and mail?
+                        <select value={successor} onChange={(e) => setSuccessor(e.target.value)} className="h-8 rounded-md border border-hairline bg-surface px-2 text-xs text-ink">
+                          <option value="">Choose someone</option>
+                          {others(u).map((o) => (
+                            <option key={o.id} value={o.id}>{o.display_name}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <Button size="xs" disabled={!successor} loading={busy} onClick={() => void startLeaving(u)}>Review</Button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>}
 
-        <form onSubmit={(e) => void review(e)} className="flex flex-col gap-2 rounded-lg bg-board p-3">
-          <label htmlFor="people-lines" className="text-xs font-medium text-ink">
-            Set people up (one per line: full name, then a comma and their work email)
-          </label>
-          <Textarea
-            id="people-lines"
-            value={lines}
-            onChange={(e) => setLines(e.target.value)}
-            rows={3}
-            placeholder={"Janis Stewart, janis@yourcompany.com\nJoe Alvarez, joe@yourcompany.com"}
-            spellCheck={false}
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="flex items-center gap-2 text-xs text-ink-2">
-              Role
-              <select value={role} onChange={(e) => setRole(e.target.value as AuthRole)} className="h-8 rounded-md border border-hairline bg-surface px-2 text-xs text-ink">
-                {roles.map((r) => (
-                  <option key={r} value={r}>{roleLabel(r)}</option>
-                ))}
-              </select>
+        <form onSubmit={(e) => void review(e)} className="flex min-w-0 flex-col gap-2.5">
+          <SectionTitle icon={UserPlus} title="Add people" />
+          <div className="flex flex-col gap-2 rounded-xl border border-hairline bg-surface p-4">
+            <label htmlFor="people-lines" className="text-sm text-ink-2">
+              One person per line: full name, then a comma and their work email.
             </label>
-            <Button type="submit" size="sm" loading={busy} disabled={count === 0}>
-              <UserPlus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-              Review {count > 1 ? `${count} people` : ""}
-            </Button>
+            <Textarea
+              id="people-lines"
+              value={lines}
+              onChange={(e) => setLines(e.target.value)}
+              rows={3}
+              placeholder={"Janis Stewart, janis@yourcompany.com\nJoe Alvarez, joe@yourcompany.com"}
+              spellCheck={false}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-sm text-ink-2">
+                Role
+                <select value={role} onChange={(e) => setRole(e.target.value as AuthRole)} className="h-9 rounded-md border border-hairline bg-surface px-2 text-sm text-ink">
+                  {roles.map((r) => (
+                    <option key={r} value={r}>{roleLabel(r)}</option>
+                  ))}
+                </select>
+              </label>
+              <Button type="submit" size="sm" loading={busy} disabled={count === 0}>
+                <UserPlus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                Review {count > 1 ? `${count} people` : ""}
+              </Button>
+            </div>
           </div>
         </form>
 
@@ -395,12 +405,15 @@ export function PeoplePanel() {
         </div>
 
         {changes.length > 0 && (
-          <details className="text-xs text-ink-2">
-            <summary className="inline-flex min-h-8 cursor-pointer items-center font-medium text-ink-2">Recent changes</summary>
+          <details className="text-sm text-ink-2">
+            <summary className="inline-flex min-h-8 cursor-pointer items-center gap-2 font-medium text-ink">
+              <History className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+              Recent changes
+            </summary>
             <ul className="mt-2 flex flex-col gap-1">
               {changes.slice(0, 15).map((c, i) => (
                 <li key={i}>
-                  {when(c.ts)} · {c.summary || c.name} · {c.state === "done" ? "done" : c.state === "denied" ? "you said no" : c.state}
+                  {when(c.ts)}: {c.summary || c.name}, {c.state === "done" ? "done" : c.state === "denied" ? "you said no" : c.state}
                 </li>
               ))}
             </ul>

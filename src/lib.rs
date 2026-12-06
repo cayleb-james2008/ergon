@@ -73,6 +73,7 @@ pub mod playbooks;
 pub mod service;
 pub mod server;
 pub mod session_manager;
+pub mod sigstore;
 pub mod signal_triggers;
 pub mod support_tickets;
 pub mod swarm;

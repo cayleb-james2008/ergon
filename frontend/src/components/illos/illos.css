@@ -1,5 +1,8 @@
 .illo > svg { display: block; width: 100%; height: auto; }
-/* The SVGs follow the system theme; Ergon's theme is the one chosen in Settings, so pin their colours to ours. */
-.illo { --illos-ground: var(--surface); --illos-ink: var(--ink); --illos-dark: 0; }
-:root[data-theme="dark"] .illo { --illos-dark: 1; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme]) .illo { --illos-dark: 1; } }
+/* The SVGs follow the system theme; Ergon's theme is the one chosen in Settings, so pin their colours to ours (Interface theme names). */
+.illo {
+  --illos-ground: var(--surface); --illos-ink: var(--ink); --illos-accent: var(--blue);
+  --illos-if-surface: var(--board); --illos-if-raised: var(--surface); --illos-if-line: var(--hairline);
+  --illos-if-muted: var(--ink-3); --illos-if-bar: var(--track);
+  --illos-if-cursor: var(--surface); --illos-if-cursor-edge: var(--ink);
+}

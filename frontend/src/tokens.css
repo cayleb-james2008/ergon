@@ -32,9 +32,9 @@
 
   /* Text roles */
   --ink: #13151a;        /* primary text. MEASURED (never #000) */
-  --ink-2: #616a81;      /* secondary text. MEASURED #697289, darkened for 4.5 to 1 on --track */
+  --ink-2: #4f5668;      /* secondary text. MEASURED #697289, darkened 2026-12-06 so secondary lines read without effort (7:1 on white) */
   --ink-3: #636875;      /* placeholder, section label. DERIVED, CHANGED FROM THE KIT'S MEASURED GREY (owner to confirm, reconcile.md item 13): the kit's #858c9d measured 3.37:1 on white and 3.14 on --board, under the 4.5 the small-text gate asks for (gates.md section 3). Darkened in proportion to #6c717f, the lightest step that reaches 4.5 on --board: 4.54 there, 4.88 on white. Use for placeholder and labels only. v0.51.0: darkened to #636875, which also clears 4.5 on --canvas (4.97); the v0.50 step measured 4.31 there in the UI gate */
-  --icon: #828a9d;       /* icon stroke. MEASURED */
+  --icon: #6b7285;       /* icon stroke. MEASURED #828a9d, darkened 2026-12-06 so icons carry meaning instead of fading out */
   --disabled: #c3c7ce;   /* disabled. MEASURED */
 
   /* Accent: the only solid colour on a screen */
@@ -127,9 +127,9 @@
   --track: #20242c;       /* DERIVED (SPEC dark column) */
   --raised: #2d323c;      /* DERIVED: the active pill must be LIGHTER than the track in dark, as white is on light */
   --ink: #eceef2;         /* DERIVED (SPEC dark column) */
-  --ink-2: #9aa1b2;       /* DERIVED (SPEC dark column) */
+  --ink-2: #b1b7c4;       /* DERIVED (SPEC dark column), lightened 2026-12-06 for easier reading */
   --ink-3: #80889a;       /* DERIVED: one step lighter than the icon grey #7c8496 so the placeholder keeps 4.5:1 on the search field, which is --surface under a 32% lighter fill (#1d2027), not on #181b21 alone */
-  --icon: #7c8496;        /* DERIVED (SPEC dark column) */
+  --icon: #959cad;        /* DERIVED (SPEC dark column), lightened 2026-12-06 */
   --disabled: #4a505c;    /* DERIVED */
   --blue: #4a86ff;        /* DERIVED (SPEC dark column) */
   --blue-fg: #0b1220;     /* DERIVED: dark text on the lighter dark-mode blue */
@@ -190,9 +190,9 @@
     --track: #20242c;
     --raised: #2d323c;
     --ink: #eceef2;
-    --ink-2: #9aa1b2;
+    --ink-2: #b1b7c4;
     --ink-3: #80889a;
-    --icon: #7c8496;
+    --icon: #959cad;
     --disabled: #4a505c;
     --blue: #4a86ff;
     --blue-fg: #0b1220;
@@ -402,11 +402,11 @@
   --shadow-primary: var(--elev-primary);
 
   /* type */
-  --text-xs: 12px;          --text-xs--line-height: 16px;   /* tags, descriptions, kbd, labels. OWNER minimum (SPEC 11px raised) */
-  --text-sm: 14px;          --text-sm--line-height: 20px;   /* body, rows, tabs. OWNER minimum for body */
-  --text-ui: 15px;          --text-ui--line-height: 22px;   /* row labels, card titles. ESTIMATED (14-16) */
+  --text-xs: 13px;          --text-xs--line-height: 18px;   /* tags, descriptions, kbd, labels. OWNER minimum (SPEC 11px raised) */
+  --text-sm: 15px;          --text-sm--line-height: 22px;   /* body, rows, tabs. OWNER minimum for body */
+  --text-ui: 16px;          --text-ui--line-height: 24px;   /* row labels, card titles. ESTIMATED (14-16) */
   --text-base: 16px;        --text-base--line-height: 24px; /* ESTIMATED */
-  --text-title: 20px;       --text-title--line-height: 28px; /* page / dialog titles. ESTIMATED */
+  --text-title: 26px;       --text-title--line-height: 32px; /* page / dialog titles. ESTIMATED */
   --text-stat: 28px;        --text-stat--line-height: 34px;  /* stat numbers. DERIVED (kit shows 36-52px only on marketing) */
   --tracking-label: 0.04em;                                  /* uppercase labels (+0.04 to 0.06em). ESTIMATED */
 }

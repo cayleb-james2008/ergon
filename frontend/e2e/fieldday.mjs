@@ -161,8 +161,12 @@ try {
   await step("the owner, still on the phone, solves Sam's request with a note", async () => {
     await mnav(p, "Help requests");
     await p.getByText("Damaged chair at Harbor Dental").first().click();
-    await p.getByLabel("Note for the person who asked").fill("Replacement chair ordered, arrives Monday.");
+    const note = p.getByLabel("Note for the person who asked");
+    await note.fill("Replacement chair ordered, arrives Monday.");
+    await p.waitForTimeout(300);
+    const kept = await note.inputValue();
     await p.getByRole("button", { name: "Mark solved" }).click();
+    if (!kept) throw new Error("the typed note vanished before Mark solved");
     await p.getByText(/^Solved: Replacement chair ordered/).waitFor({ timeout: 15000 });
     await shot(p, "11-owner-phone-help-solved");
     const t = await p.locator("main").innerText();

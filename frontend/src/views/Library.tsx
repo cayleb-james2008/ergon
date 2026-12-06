@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { Bot, Check, FileText, Globe, Sparkles, Wrench, type LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Bot, Check, FileText, Globe, Package, Share2, Sparkles, Users, Wrench, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Illo } from "@/components/illos/Illo";
+import { Empty, SectionTitle } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
@@ -22,12 +22,14 @@ type Item = {
 };
 
 const KIND_LABEL: Record<string, string> = { skill: "Skill", subagent: "Helper", app: "One-tap task", tool: "Tool" };
-const ORIGIN_LABEL = { baseline: "Baseline", improved: "Improved by agents", learned: "Learned by agents" } as const;
+const ORIGIN_LABEL = { baseline: null, improved: "Improved by agents", learned: "Learned by agents" } as const;
 
 const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench, subagent: Bot };
 
-/** `files` undefined: only the shared tools, for the manager page that has its own heading. */
-export function Library({ files }: { files?: WorkspaceFile[] }) {
+/** `files` undefined: only the shared tools (the manager page). `children` sits under the heading. */
+export function Library({ files, title = "Library", intro = "Tools your company shares. One tap to use any of them.", children }: {
+  files?: WorkspaceFile[]; title?: string; intro?: string; children?: ReactNode;
+}) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState(false);
@@ -64,17 +66,15 @@ export function Library({ files }: { files?: WorkspaceFile[] }) {
         const has = item.builtin || installed.has(item.id);
         return (
           <li key={item.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-hairline bg-surface p-4">
-            <div className="flex items-center gap-2">
-              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-board">
-                <Icon className="size-4.5 text-ink" strokeWidth={1.5} aria-hidden="true" />
-              </span>
+            <div className="flex items-center gap-2.5">
+              <Icon className="size-5 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
               <h3 className="min-w-0 break-words text-ui font-medium text-ink">{scrubUserText(item.name)}</h3>
             </div>
             <p className="line-clamp-3 flex-1 text-sm text-ink-2">{scrubUserText(item.description)}</p>
-            <p className="text-xs text-ink-2">
-              {[KIND_LABEL[item.kind], item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(" · ")}
+            <p className="text-sm text-ink-2">
+              {[KIND_LABEL[item.kind], item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(", ")}
             </p>
-            {item.test_report?.all_passed && <p className="text-xs text-ink-2">Passed its tests</p>}
+            {item.test_report?.all_passed && <p className="text-sm text-ink-2">Passed its tests</p>}
             {has ? (
               item.url ? (
                 <Button variant="outline" onClick={() => setOpen(item)}>Open</Button>
@@ -95,44 +95,42 @@ export function Library({ files }: { files?: WorkspaceFile[] }) {
 
   return (
     <section id="library-view" aria-label="Library" className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto bg-canvas px-4 py-5 sm:px-8 sm:py-8">
-      <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-6">
-        {files && <header>
-          <h1 className="text-title font-medium text-ink">Library</h1>
+      <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-8">
+        <header>
+          <h1 className="text-title font-medium text-ink">{title}</h1>
           <p className="mt-1 text-sm text-ink-2" role="status">
-            {failed ? "Can't reach the library right now." : "Tools your company shares. One tap to use any of them."}
+            {failed ? "Can't reach the library right now." : intro}
           </p>
-        </header>}
+        </header>
+        {children}
 
         {open?.url && (
           <section aria-label={open.name} className="flex min-w-0 flex-col gap-2" data-testid="company-app">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-medium text-ink-2">{scrubUserText(open.name)}</h2>
+              <h2 className="text-base font-medium text-ink">{scrubUserText(open.name)}</h2>
               <Button size="sm" variant="outline" onClick={() => setOpen(null)}>Close</Button>
             </div>
             <iframe title={open.name} src={open.url} sandbox="allow-scripts allow-forms allow-same-origin allow-popups" className="h-[70vh] w-full rounded-xl border border-hairline bg-surface" />
           </section>
         )}
 
-        <section aria-label="Shared by your company" className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium text-ink-2">Shared by your company</h2>
-          {items && shared.length === 0 ? <Illo name="team">Shared tools show up here</Illo> : grid(shared)}
+        <section aria-label="Shared by your company" className="flex flex-col gap-2.5">
+          <SectionTitle icon={Users} title="Shared by your company" />
+          {items && shared.length === 0 ? <Empty icon={Share2} title="Nothing shared yet" description="Tools your company shares with everyone show up here." /> : grid(shared)}
         </section>
 
         {builtin.length > 0 && (
-          <section aria-label="Built in" className="flex flex-col gap-2">
-            <h2 className="text-sm font-medium text-ink-2">Built in</h2>
+          <section aria-label="Built in" className="flex flex-col gap-2.5">
+            <SectionTitle icon={Package} title="Built in" />
             {grid(builtin)}
           </section>
         )}
 
         {files && (
-        <section aria-label="Your files" className="flex flex-col gap-2">
-          <h2 className="flex items-center gap-1.5 text-sm font-medium text-ink-2">
-            <FileText className="size-4" strokeWidth={1.5} aria-hidden="true" />
-            Your files
-          </h2>
+        <section aria-label="Your files" className="flex flex-col gap-2.5">
+          <SectionTitle icon={FileText} title="Your files" />
           {files!.length === 0 ? (
-            <p className="text-sm text-ink-2">Files your agent makes show up here.</p>
+            <Empty icon={FileText} title="No files yet" description="Files your agent makes for you show up here." />
           ) : (
             <ul className="rounded-xl border border-hairline bg-surface p-2">
               {files!.map((f) => (

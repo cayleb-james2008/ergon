@@ -180,8 +180,9 @@ impl Drop for KeyBytes {
     }
 }
 
+/// 64 hex characters, also in the recovery-code form (`ABCD1234-...`, dashes or spaces between groups).
 fn decode_hex_32(hex_str: &str) -> Option<[u8; 32]> {
-    let trimmed = hex_str.trim();
+    let trimmed: String = hex_str.chars().filter(|c| *c != '-' && !c.is_whitespace()).collect();
     if trimmed.len() != 64 {
         return None;
     }
@@ -976,6 +977,52 @@ pub fn verify_vault_integrity(data_dir: &Path) -> Result<usize, String> {
     })
 }
 
+/// A master key as the owner writes it down: 64 hex characters in 8 groups of 8.
+/// Pasting it back as `ERGON_SECRET_KEY` (or into `.vault.key`) gives the same key.
+fn recovery_code(key: &KeyBytes) -> String {
+    let hex = tripwire::hex(&key.0).to_ascii_uppercase();
+    hex.as_bytes().chunks(8).map(|c| std::str::from_utf8(c).unwrap_or_default()).collect::<Vec<_>>().join("-")
+}
+
+/// Every master key that unlocks saved secrets here, as recovery codes: one when
+/// `ERGON_SECRET_KEY` is set, otherwise one per folder (root and `people/*`) holding a vault.
+/// Never creates a key.
+pub fn recovery_codes(data_dir: &Path) -> Result<Vec<(PathBuf, KeySource, String)>, String> {
+    let mut dirs = vec![data_dir.to_path_buf()];
+    if let Ok(rd) = std::fs::read_dir(data_dir.join("people")) {
+        let mut people: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        people.sort();
+        dirs.extend(people);
+    }
+    let env_set = lookup_override(data_dir).and_then(|o| o.key).or_else(|| std::env::var("ERGON_SECRET_KEY").ok()).is_some_and(|k| !k.trim().is_empty());
+    let mut out = vec![];
+    for dir in dirs {
+        let root = dir == data_dir;
+        if !vault_path(&dir).exists() && !(root && env_set) {
+            continue;
+        }
+        if let Some((key, source)) = with_vault_lock(|| resolve_master_key(&dir, false))? {
+            out.push((dir, source, recovery_code(&key)));
+            if root && source == KeySource::Env {
+                break;
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A short, one-way tag of the current recovery codes, so a saved confirmation can tell
+/// when the key changed. `None` when there is no key yet.
+pub fn recovery_fingerprint(data_dir: &Path) -> Result<Option<String>, String> {
+    let codes = recovery_codes(data_dir)?;
+    if codes.is_empty() {
+        return Ok(None);
+    }
+    let joined: Vec<&str> = codes.iter().map(|c| c.2.as_str()).collect();
+    let digest = tripwire::sha256(format!("ergon-recovery-check:v1:{}", joined.join("\n")).as_bytes());
+    Ok(Some(tripwire::hex(&digest[..8])))
+}
+
 /// Non-secret storage metadata safe for API responses (`GET /api/connectors`).
 pub fn active_backend_info(data_dir: &Path) -> Value {
     let path = vault_path(data_dir);
@@ -1004,4 +1051,56 @@ pub fn active_backend_info(data_dir: &Path) -> Value {
         "key_source": key_source,
         "vault_exists": exists,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ergon-recovery-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn recovery_code_round_trips_and_unlocks_the_same_vault() {
+        let hex = "00112233445566778899aabbccddeeff0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+        let dir = tmp("env");
+        let code = {
+            let _ov = ScopedVaultOverride::new(&dir, VaultOverride { key: Some(hex.into()), ..Default::default() });
+            set_secret(&dir, "mail", "hunter2").unwrap();
+            let codes = recovery_codes(&dir).unwrap();
+            assert_eq!(codes.len(), 1);
+            assert_eq!(codes[0].1, KeySource::Env);
+            codes[0].2.clone()
+        };
+        assert_eq!(code, "00112233-44556677-8899AABB-CCDDEEFF-0F1E2D3C-4B5A6978-8796A5B4-C3D2E1F0");
+        assert_eq!(decode_hex_32(&code), decode_hex_32(hex));
+        assert_eq!(decode_hex_32(&code.to_lowercase().replace('-', " ")), decode_hex_32(hex));
+        // The grouped form, pasted back as the key, opens the vault the plain key wrote.
+        let _ov = ScopedVaultOverride::new(&dir, VaultOverride { key: Some(code), ..Default::default() });
+        assert_eq!(get_secret(&dir, "mail").unwrap().as_deref(), Some("hunter2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn key_file_vault_prints_its_key_and_the_code_unlocks_it() {
+        let dir = tmp("file");
+        assert!(recovery_codes(&dir).unwrap().is_empty());
+        assert_eq!(recovery_fingerprint(&dir).unwrap(), None);
+        set_secret(&dir, "mail", "hunter2").unwrap();
+        let codes = recovery_codes(&dir).unwrap();
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0].1, KeySource::KeyFile);
+        let file_key = std::fs::read_to_string(vault_key_path(&dir)).unwrap();
+        assert_eq!(codes[0].2.replace('-', "").to_lowercase(), file_key.trim());
+        let before = recovery_fingerprint(&dir).unwrap().unwrap();
+        assert_eq!(before.len(), 16);
+        let _ov = ScopedVaultOverride::new(&dir, VaultOverride { key: Some(codes[0].2.clone()), ..Default::default() });
+        assert_eq!(get_secret(&dir, "mail").unwrap().as_deref(), Some("hunter2"));
+        assert_eq!(recovery_fingerprint(&dir).unwrap().unwrap(), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

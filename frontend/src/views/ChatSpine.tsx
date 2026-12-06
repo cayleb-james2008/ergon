@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarClock, Check, ExternalLink, Globe, Paperclip, Play, Plus, Send, Share2, Square, Target, Users, X } from "lucide-react";
+import { CalendarClock, Check, Clock, ExternalLink, Globe, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
@@ -84,10 +84,10 @@ const SCHEDULE_CADENCES: Array<{ id: "daily" | "weekdays" | "weekly"; label: str
 
 type OutcomeGroupId = "save_time" | "interactive_page" | "try_new";
 
-const OUTCOME_GROUPS: Array<{ id: OutcomeGroupId; label: string }> = [
-  { id: "save_time", label: "Save time" },
-  { id: "interactive_page", label: "Turn into an interactive page" },
-  { id: "try_new", label: "Try something new" },
+const OUTCOME_GROUPS: Array<{ id: OutcomeGroupId; label: string; icon: LucideIcon }> = [
+  { id: "save_time", label: "Save time", icon: Clock },
+  { id: "interactive_page", label: "Turn into an interactive page", icon: PanelsTopLeft },
+  { id: "try_new", label: "Try something new", icon: Sparkles },
 ];
 
 function classifyOutcomeGroup(item: PlaybookRecommendation): OutcomeGroupId {
@@ -293,13 +293,16 @@ export function ChatSpine({
           {messages.length === 0 && !busy ? (
             <div className="flex w-full min-w-0 flex-col items-start gap-2 pb-2 sm:gap-4 sm:pt-4">
               <h1 className="text-title font-medium text-ink">What can {agentName} do for you?</h1>
-              <p className="max-w-lg text-sm text-ink-2">
+              <p className="max-w-lg text-ui text-ink-2">
                 {identity.greeting || "Ask in plain words."}
               </p>
-              <div className="flex w-full min-w-0 flex-col gap-4">
+              <div className="mt-2 flex w-full min-w-0 flex-col gap-6">
                 {groupedSuggestions.map((group) => (
-                  <div key={group.id} className="flex w-full min-w-0 flex-col gap-2">
-                    <span className="text-xs font-medium text-ink-3">{group.label}</span>
+                  <div key={group.id} className="flex w-full min-w-0 flex-col gap-2.5">
+                    <h3 className="flex items-center gap-2 text-ui font-medium text-ink">
+                      <group.icon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+                      {group.label}
+                    </h3>
                     <div className="grid w-full min-w-0 gap-2 sm:grid-cols-3">
                       {group.items.map((item) => {
                         const isTeam = item.kind === "breakthrough";
@@ -332,7 +335,7 @@ export function ChatSpine({
                           >
                             <div className="flex w-full min-w-0 flex-col gap-1">
                               <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                                <span className="truncate text-sm font-medium text-ink">
+                                <span className="truncate text-ui font-medium text-ink">
                                   {scrubUserText(item.title)}
                                 </span>
                                 <Play
@@ -341,16 +344,16 @@ export function ChatSpine({
                                   aria-hidden="true"
                                 />
                               </div>
-                              <span className="line-clamp-2 text-xs font-normal text-ink-2">
+                              <span className="line-clamp-2 text-sm font-normal text-ink-2">
                                 {scrubUserText(item.why_for_you)}
                               </span>
                             </div>
                             <div className="flex w-full flex-wrap items-center gap-1.5">
                               {isTeamTested && <Tag k="mint">Team-tested</Tag>}
                               {isTeam && (
-                                <span className="inline-flex items-center gap-1 text-xs font-normal text-ink-3">
+                                <span className="inline-flex items-center gap-1 text-xs font-normal text-ink-2">
                                   <Users className="size-3" strokeWidth={1.5} aria-hidden="true" />
-                                  <span className="font-mono tabular-nums">{item.adoption_count}</span>
+                                  <span className="tabular-nums">{item.adoption_count}</span>
                                   <span>used</span>
                                 </span>
                               )}
@@ -686,8 +689,8 @@ export function ChatSpine({
                                   onClick={() => void triggerSchedule(c.id, c.label)}
                                   className="h-auto sm:h-auto flex-col items-start gap-0.5 px-3 py-1.5 text-left"
                                 >
-                                  <span className="text-xs font-medium text-ink">{c.label}</span>
-                                  <span className="font-mono text-xs font-normal text-ink-2">
+                                  <span className="text-sm font-medium text-ink">{c.label}</span>
+                                  <span className="text-xs font-normal text-ink-2 tabular-nums">
                                     {c.hint}
                                   </span>
                                 </Button>
@@ -859,7 +862,7 @@ export function ChatSpine({
                   <Target className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
                   <span className="hidden sm:inline">Track work</span>
                   {goals.filter((g) => g.status === "active").length > 0 && (
-                    <span className="rounded-chip bg-track px-1.5 font-mono text-xs text-ink tabular-nums">
+                    <span className="rounded-chip bg-track px-1.5 text-xs text-ink tabular-nums">
                       {goals.filter((g) => g.status === "active").length}
                     </span>
                   )}

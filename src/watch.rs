@@ -260,6 +260,35 @@ fn uptime_check(secs: u64) -> Value {
     check("uptime", "Uptime", "ok", &big, "Time since Ergon last started. It restarts for updates.")
 }
 
+fn recovery_marker(data_dir: &Path) -> PathBuf {
+    data_dir.join("recovery_saved.json")
+}
+
+const RECOVERY_WHERE: &str = "On the server run: sudo /opt/ergon/recovery-code.sh (on other installs: ergon recovery-code).";
+
+/// Amber until an admin says the recovery code is written down, and again whenever the key changes.
+fn recovery_check(data_dir: &Path, now: u64) -> Value {
+    let title = "Recovery code saved";
+    let fp = match crate::secret_store::recovery_fingerprint(data_dir) {
+        Ok(Some(fp)) => fp,
+        Ok(None) => return check("recovery", title, "ok", "Nothing to save", "No passwords or keys are stored yet, so there is no recovery code to keep."),
+        Err(e) => return check("recovery", title, "warn", "Cannot read", format!("Ergon could not read the key that unlocks saved passwords: {e}")),
+    };
+    let saved: Value = std::fs::read(recovery_marker(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    if saved["key"] == fp.as_str() {
+        let by = saved["by"].as_str().unwrap_or("an admin");
+        return check("recovery", title, "ok", "Saved", format!("{by} confirmed the recovery code was saved {} ago.", ago(now.saturating_sub(saved["ms"].as_u64().unwrap_or(now)))));
+    }
+    let (big, why) = if saved.is_null() { ("Not saved", "") } else { ("Key changed", "The key changed since the code was last saved. ") };
+    check("recovery", title, "warn", big, format!("{why}The recovery code unlocks saved passwords and keys when a backup is restored; without it a backup cannot unlock them. {RECOVERY_WHERE} Keep it in a password manager."))
+}
+
+/// An admin says the current recovery code is written down. Keeps only a short one-way tag of the key.
+pub fn confirm_recovery_saved(data_dir: &Path, by: &str, now: u64) -> Result<(), String> {
+    let fp = crate::secret_store::recovery_fingerprint(data_dir)?.ok_or("There is no recovery code yet: nothing is stored.")?;
+    std::fs::write(recovery_marker(data_dir), json!({"ms": now, "by": by, "key": fp}).to_string()).map_err(|e| format!("save confirmation: {e}"))
+}
+
 fn not_covered() -> [Value; 2] {
     [
         check("host_patching", "Host patching", "na", "Not covered", "Ergon cannot see or patch the operating system under it. That belongs to whoever runs the machine."),
@@ -276,7 +305,7 @@ const IT_DESK: [(&str, &str, &str); 8] = [
     ("Device and software inventory", "partly", "Enrolled PCs are listed with their status. Installed software and patch levels are not collected."),
     ("Email and phishing safety", "not_covered", "Turn on mail routing and Ergon checks new mail in connected mailboxes for fakes."),
     ("Help requests", "partly", "Support tickets are triaged and a solver can fix some on connected PCs. There is no service-level tracking."),
-    ("Key and secret health", "partly", "Employee AI keys are tested and flagged when broken. Other stored passwords and keys are not tracked for expiry."),
+    ("Key and secret health", "partly", "Employee AI keys are tested and flagged when broken. Admins are reminded until the recovery code that unlocks saved passwords in a backup is written down. Other stored passwords and keys are not tracked for expiry."),
 ];
 
 /// Every check, plus the worst colour across the ones Ergon can see.
@@ -291,6 +320,7 @@ pub fn collect(i: &Inputs, now: u64) -> Value {
         cert_check(i.cert.as_deref(), now),
         keys_check(&i.keys, now),
         uptime_check(i.uptime_secs),
+        recovery_check(&i.data_dir, now),
     ];
     checks.extend(not_covered());
     let worst = ["bad", "warn"].into_iter().find(|w| checks.iter().any(|c| c["status"] == *w)).unwrap_or("ok");
@@ -421,6 +451,27 @@ mod tests {
         got.clear();
         alert_changes(&d, &r, |id, _, _| got.push(id.to_string()));
         assert!(got.is_empty());
+    }
+
+    #[test]
+    fn recovery_code_is_amber_until_confirmed_and_again_when_the_key_changes() {
+        let d = tmp("recovery");
+        let t = now();
+        assert_eq!(status(&collect(&inputs(&d), t), "recovery"), "ok", "no key yet, nothing to save");
+        assert!(confirm_recovery_saved(&d, "admin", t).is_err());
+        let ov = |k: &str| crate::secret_store::ScopedVaultOverride::new(&d, crate::secret_store::VaultOverride { key: Some(k.into()), ..Default::default() });
+        let first = ov(&"ab".repeat(32));
+        assert_eq!(status(&collect(&inputs(&d), t), "recovery"), "warn");
+        confirm_recovery_saved(&d, "admin", t).unwrap();
+        let r = collect(&inputs(&d), t);
+        assert_eq!(status(&r, "recovery"), "ok", "{r}");
+        let marker = std::fs::read_to_string(d.join("recovery_saved.json")).unwrap();
+        assert!(!marker.to_lowercase().contains(&"ab".repeat(8)), "key leaked: {marker}");
+        drop(first);
+        let _second = ov(&"cd".repeat(32));
+        let r = collect(&inputs(&d), t);
+        assert_eq!(status(&r, "recovery"), "warn", "{r}");
+        assert!(!r.to_string().to_lowercase().contains(&"cd".repeat(8)));
     }
 
     #[test]

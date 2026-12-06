@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import { MetricCard } from "@/components/arc/metric-card/metric-card";
 import "@/components/arc/tokens.css";
 import { Illo } from "@/components/illos/Illo";
+import { Inbox, Mail, Package, Receipt } from "lucide-react";
+import { Empty, SectionTitle } from "@/parts";
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/kibo-ui/pill";
 import { call } from "@/lib/api";
@@ -86,10 +88,18 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
   const auto = est?.config?.default_mode === "auto";
   const showSetup = isAdmin && setupOpen;
 
-  if (loaded && people.length === 0) return <Illo name="team">Nothing here yet. Add people under People first, then set up estimating and who handles what here.</Illo>;
+  if (loaded && people.length === 0)
+    return (
+      <section aria-label="Office desk" className="mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-8" data-testid="desk-view">
+        <h1 className="text-title font-medium text-ink">Office desk</h1>
+        <div className="rounded-xl border border-dashed border-hairline p-6">
+          <Illo name="team">Add people under People first, then set up estimating and who handles what here.</Illo>
+        </div>
+      </section>
+    );
 
   return (
-    <section aria-label="Office desk" className="arc-scope flex min-w-0 flex-col gap-4" data-testid="desk-view">
+    <section aria-label="Office desk" className="arc-scope mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-8" data-testid="desk-view">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h1 className="text-title font-medium text-ink">Office desk</h1>
         {isAdmin && (
@@ -115,22 +125,22 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
       </div>}
 
       {est && <section aria-label="Estimates" className="flex flex-col gap-2">
-        <h2 className="text-ui font-medium text-ink">Estimates</h2>
+        <SectionTitle icon={Receipt} title="Estimates" count={waiting} />
         {cases.length === 0 ? (
-          <Illo name="done">No change requests yet.</Illo>
+          <Empty icon={Receipt} title="No change requests yet" description="When a customer asks for a change, the estimate and its reply wait here." />
         ) : (
-          <ul className="flex flex-col divide-y divide-hairline rounded-lg border border-hairline bg-surface px-3 [&>li]:py-3">
+          <ul className="flex flex-col divide-y divide-hairline rounded-xl border border-hairline bg-surface px-4 [&>li]:py-3.5">
             {cases.map((c) => {
               const pending = c.status === "reply_held" ? c.reply?.decision_id : c.status === "amended" ? c.amendment?.signoff_decision_id : null;
               return (
                 <li key={c.id} className="flex min-w-0 flex-col gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium text-ink">{c.subject}</span>
+                    <span className="text-ui font-medium text-ink">{c.subject}</span>
                     <Pill>{STATUS[c.status] ?? c.status.replace("_", " ")}</Pill>
                   </div>
                   {c.estimate && (
-                    <p className="font-mono text-xs tabular-nums text-ink-2">
-                      Change {money(c.estimate.total_change_cents)} · contract now {money(c.estimate.new_total_cents)}
+                    <p className="text-sm tabular-nums text-ink-2">
+                      Change {money(c.estimate.total_change_cents)}, contract now {money(c.estimate.new_total_cents)}
                     </p>
                   )}
                   {c.reply?.body && <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-md bg-board p-2 text-sm text-ink">{c.reply.body}</pre>}
@@ -149,17 +159,17 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
 
       {orders.length > 0 && (
         <section aria-label="Orders" className="flex flex-col gap-2">
-          <h2 className="text-ui font-medium text-ink">Orders</h2>
-          <ul className="flex flex-col divide-y divide-hairline rounded-lg border border-hairline bg-surface px-3 [&>li]:py-3">
+          <SectionTitle icon={Package} title="Orders" />
+          <ul className="flex flex-col divide-y divide-hairline rounded-xl border border-hairline bg-surface px-4 [&>li]:py-3.5">
             {orders.map((o) => (
               <li key={o.id} className="flex min-w-0 flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium text-ink">{o.customer}</span>
+                  <span className="text-ui font-medium text-ink">{o.customer}</span>
                   <Pill>{ORDER_STATUS[o.status] ?? o.status}</Pill>
-                  <span className="font-mono text-xs tabular-nums text-ink-2">{money(o.total_cents)}</span>
+                  <span className="text-sm tabular-nums text-ink-2">{money(o.total_cents)}</span>
                 </div>
                 <p className="text-sm text-ink-2">
-                  {Object.values(o.parts).map((p) => `${p.label}: ${nameOf(p.owner)} (${p.status === "done" ? "done" : p.status === "blocked" ? "problem" : "waiting"})`).join(" · ")}
+                  {Object.values(o.parts).map((p) => `${p.label}: ${nameOf(p.owner)} (${p.status === "done" ? "done" : p.status === "blocked" ? "problem" : "waiting"})`).join(", ")}
                 </p>
               </li>
             ))}
@@ -169,7 +179,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
 
       <section aria-label="Company mail" className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-ui font-medium text-ink">{isAdmin ? "Company mail" : "Your mail"}</h2>
+          <SectionTitle icon={Mail} title={isAdmin ? "Company mail" : "Your mail"} />
           {isAdmin && <select aria-label="Viewing as" value={who} onChange={(e) => setWho(e.target.value)} className="focus-ring rounded-md border border-hairline bg-surface px-2 py-1 text-sm text-ink">
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>}
@@ -180,18 +190,18 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
           )}
         </div>
         {mail.length === 0 ? (
-          <Illo name="inbox">{isAdmin ? `Nothing for ${nameOf(who)} yet.` : "Nothing for you yet. Mail that is yours shows up here, even when it lands in someone else's inbox."}</Illo>
+          <Empty icon={Inbox} title={isAdmin ? `Nothing for ${nameOf(who)} yet` : "Nothing for you yet"} description={isAdmin ? "Mail routed to them shows up here." : "Mail that is yours shows up here, even when it lands in someone else's inbox."} />
         ) : (
-          <ul className="flex flex-col divide-y divide-hairline rounded-lg border border-hairline bg-surface px-3 [&>li]:py-3">
+          <ul className="flex flex-col divide-y divide-hairline rounded-xl border border-hairline bg-surface px-4 [&>li]:py-3.5">
             {mail.map((m) => (
               <li key={m.id} className="flex min-w-0 flex-col gap-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium text-ink">{m.subject}</span>
+                  <span className="text-ui font-medium text-ink">{m.subject}</span>
                   <Pill>{m.access === "owner" && !isAdmin ? "Yours to handle" : (ACCESS[m.access] ?? m.access)}</Pill>
                   {m.action === "routed" && <Pill>{!isAdmin && m.owner === who ? "Passed on to you" : `Passed on to ${nameOf(m.owner)}`}</Pill>}
                   {m.unsure && <Pill>Agent unsure</Pill>}
                 </div>
-                {m.from && <p className="text-xs text-ink-2">From {m.from} to {m.to}</p>}
+                {m.from && <p className="text-sm text-ink-2">From {m.from} to {m.to}</p>}
                 <p className="text-sm text-ink-2">{m.reason}</p>
                 {m.body && <p className="whitespace-pre-wrap text-sm text-ink">{m.body}</p>}
               </li>
