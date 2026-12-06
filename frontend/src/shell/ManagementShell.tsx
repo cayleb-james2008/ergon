@@ -4,7 +4,7 @@ import {
   Copy,
   Download,
   Inbox,
-  Laptop,
+  Users,
   LayoutDashboard,
   Library,
   Lock,
@@ -43,17 +43,17 @@ export type ManagementSection =
   | "delegations"
   | "tickets"
   | "fleet"
+  | "people"
   | "growth"
   | "library"
   | "readiness"
   | "desk"
-  | "keys"
   | "governance";
 
 /** The pages behind "Advanced": each keeps its own screen, reached from a tab strip. */
 export const ADVANCED_TABS: Array<{ id: ManagementSection; label: string }> = [
   { id: "delegations", label: "Agent runs" },
-  { id: "keys", label: "Model keys" },
+  { id: "fleet", label: "Computers" },
   { id: "readiness", label: "Readiness" },
   { id: "governance", label: "Security and audit" },
   { id: "growth", label: "Growth loops" },
@@ -61,7 +61,7 @@ export const ADVANCED_TABS: Array<{ id: ManagementSection; label: string }> = [
 
 const NAV_ITEMS: Array<{ id: ManagementSection; label: string; Icon: typeof LayoutDashboard }> = [
   { id: "command", label: "Company", Icon: LayoutDashboard },
-  { id: "fleet", label: "People", Icon: Laptop },
+  { id: "people", label: "People", Icon: Users },
   { id: "library", label: "Library", Icon: Library },
   { id: "desk", label: "Office desk", Icon: Mail },
   { id: "tickets", label: "Help requests", Icon: Inbox },
@@ -422,7 +422,7 @@ export function ManagementShell({
           collapsed={collapsed}
         />
 
-        {serverMode !== "manager" && onExitManagement && (
+        {onExitManagement && (
           <Button
             variant="ghost"
             size="sm"
@@ -433,7 +433,7 @@ export function ManagementShell({
             )}
           >
             <MessageSquare className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
-            {!collapsed && <span>Employee Workspace</span>}
+            {!collapsed && <span>My desk</span>}
           </Button>
         )}
       </div>
@@ -478,14 +478,12 @@ export function ManagementShell({
           </div>
 
           <div className="flex min-w-0 items-center gap-2">
-            <span className="hidden sm:inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-board px-2.5 py-1 text-xs font-medium text-ink-2">
-              <Dot className={streamStatus === "connected" ? "bg-dot-green" : "bg-dot-amber"} />
-              <span>{streamStatus === "connected" ? "Hub live" : streamStatus}</span>
-            </span>
-
-            <div className="hidden sm:block">
-              <EnrollEmployeeSheet hubFingerprint={security?.hub_fingerprint} />
-            </div>
+            {streamStatus !== "connected" && (
+              <span className="hidden sm:inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-board px-2.5 py-1 text-xs font-medium text-ink-2">
+                <Dot className="bg-dot-amber" />
+                <span>{streamStatus === "offline" ? "Offline" : "Reconnecting…"}</span>
+              </span>
+            )}
 
             <Button
               variant="outline"

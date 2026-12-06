@@ -139,31 +139,34 @@ try {
   });
 
   let sheet = [];
-  await step("Settings → People: the administrator adds three people and gets a one-time sign-in sheet", async () => {
-    await openSettings(p);
-    await p.getByTestId("people-panel").scrollIntoViewIfNeeded();
-    await p.fill("#people-lines", "Janis Stewart\nSasha Petrova, sasha\nJoe Alvarez");
-    await p.getByRole("button", { name: /Create 3 accounts/ }).click();
-    await p.getByTestId("people-created").waitFor({ timeout: 15000 });
+  await step("People: the administrator sets three people up, approves the checklist and gets a one-time sign-in sheet", async () => {
+    await p.getByRole("button", { name: "People", exact: true }).first().click();
+    await p.getByTestId("people-panel").waitFor({ timeout: 8000 });
+    await p.fill("#people-lines", "Janis Stewart, janis@example.com\nSasha Petrova, sasha@example.com\nJoe Alvarez, joe@example.com");
+    await p.getByRole("button", { name: /Review 3 people/ }).click();
+    await p.getByTestId("people-pending").waitFor({ timeout: 15000 });
+    await p.getByRole("button", { name: "Yes, do it" }).click();
+    await p.getByTestId("people-created").waitFor({ timeout: 30000 });
     sheet = await p.getByTestId("people-created").locator("tbody tr").evaluateAll((rows) =>
       rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.innerText.trim()))
     );
     const usernames = sheet.map((r) => r[1]).join(",");
     const strong = sheet.every((r) => r[2].length === 14);
+    const where = (await p.getByTestId("people-created").innerText()).includes(new URL(BASE).origin);
     const listed = await p.getByTestId("people-panel").locator("li").count();
-    return { pass: sheet.length === 3 && usernames === "janis,sasha,joe" && strong && listed >= 4, detail: `${usernames} listed=${listed}` };
+    return { pass: sheet.length === 3 && usernames === "janis@example.com,sasha@example.com,joe@example.com" && strong && where && listed >= 4, detail: `${usernames} where=${where} listed=${listed}` };
   });
-  await step("Settings → Backups: Back up now produces a downloadable copy; daily backups switch on", async () => {
+  await step("Settings → Backups: daily backups are already on, and Back up now produces a downloadable copy", async () => {
+    await openSettings(p);
     await p.getByTestId("backups-panel").scrollIntoViewIfNeeded();
     await p.getByRole("button", { name: "Back up now" }).click();
     await p.getByTestId("backups-panel").locator("a[download]").first().waitFor({ timeout: 20000 });
-    await p.getByRole("button", { name: "Turn daily backups on" }).click();
     await p.getByRole("button", { name: "Turn daily backups off" }).waitFor({ timeout: 8000 });
     const href = await p.getByTestId("backups-panel").locator("a[download]").first().getAttribute("href");
     return { pass: /\/api\/backups\/download\?name=/.test(href || ""), detail: href };
   });
-  await step("Settings with the three admin panels has no layout, contrast or target-size problems", async () => {
-    await p.getByTestId("people-panel").scrollIntoViewIfNeeded();
+  await step("Settings with the admin panels has no layout, contrast or target-size problems", async () => {
+    await p.getByTestId("backups-panel").scrollIntoViewIfNeeded();
     const m = await p.evaluate(MEASURE);
     await p.screenshot({ path: `${SHOTS}/admin-settings.png` });
     const pass = m.docOverflow <= 0 && m.smallTargets === 0 && m.lowContrast === 0 && m.unnamed.length === 0 && m.textClipped === 0;
@@ -172,13 +175,14 @@ try {
   await step("an enrollment code is created for the selected employee", async () => {
     await p.goto(BASE + "manage");
     await p.waitForSelector("#manage-app-view", { timeout: 15000 });
-    await p.getByRole("button", { name: "People", exact: true }).first().click();
-    await p.getByRole("button", { name: /Add employee workstation/ }).first().click();
+    await p.getByRole("button", { name: "Advanced", exact: true }).first().click();
+    await p.getByRole("button", { name: "Computers", exact: true }).first().click();
+    await p.getByRole("button", { name: /Add a computer/ }).first().click();
     const select = p.getByLabel("Employee account");
     await select.locator('option').filter({ hasText: "Janis Stewart" }).waitFor({ state: "attached" });
-    await select.selectOption({ label: "Janis Stewart (janis)" });
+    await select.selectOption({ label: "Janis Stewart (janis@example.com)" });
     const users = await p.evaluate(async () => (await (await fetch('/api/auth/users')).json()).users);
-    const expected = users.find((u) => u.username === "janis").person_id;
+    const expected = users.find((u) => u.username === "janis@example.com").person_id;
     const posted = p.waitForRequest((r) => r.url().endsWith('/api/management/installer/token') && r.method() === 'POST');
     await p.getByRole("button", { name: "Create pairing code" }).click();
     const request = await posted;
@@ -188,7 +192,7 @@ try {
   });
   await actx.close();
 
-  const emp = sheet[0] || ["", "janis", ""];
+  const emp = sheet[0] || ["", "janis@example.com", ""];
   const { ctx: ectx, p: ep } = await open();
   await step("a new employee signs in with the generated password and sees only their own workspace", async () => {
     await signIn(ep, emp[1], emp[2]);

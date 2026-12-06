@@ -45,9 +45,9 @@ export function DeliverableCard({
     setPublishing(false);
     if (res.ok) {
       setPublished(res.data);
-      toast.success("Published interactive page.");
+      toast.success("Shared as a page.");
     } else {
-      toast.error(res.error || "Could not publish interactive page.");
+      toast.error(res.error || "Could not share it as a page.");
     }
   };
 
@@ -190,7 +190,7 @@ export function DeliverableCard({
           onClick={() => void handlePublishInteractive()}
         >
           <Globe className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-          Publish as interactive page
+          Share as a page
         </Button>
         <Button
           variant="ghost"

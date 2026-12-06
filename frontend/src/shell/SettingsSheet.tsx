@@ -39,7 +39,6 @@ import { ConnectionsPanel } from "@/views/ConnectionsPanel";
 import { ModelKeyPanel } from "@/shell/ModelKeyPanel";
 import { PasswordPanel } from "@/shell/PasswordPanel";
 import { TwoStepPanel } from "@/shell/TwoStepPanel";
-import { PeoplePanel } from "@/shell/PeoplePanel";
 import {
   convertDelegationItem,
   createDecisionPrecedent,
@@ -343,7 +342,7 @@ export function SettingsSheet({
           <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
               <Shield className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-              {isManagerConsole ? "Hub & admin session" : "Account & device"}
+              {isManagerConsole ? "Your account" : "Account & device"}
             </span>
             <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-sm">
               <div className="flex items-center justify-between gap-2">
@@ -354,7 +353,7 @@ export function SettingsSheet({
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Role</span>
-                <PhasePill phase={isManagerConsole ? "Admin Hub" : auth?.user?.role || "Employee"} tone="info" />
+                <PhasePill phase={isManagerConsole ? "Administrator" : auth?.user?.role || "Employee"} tone="info" />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Model</span>
@@ -448,7 +447,6 @@ export function SettingsSheet({
           {auth?.user && <ModelKeyPanel />}
           {auth?.user && <PasswordPanel />}
           {auth?.user && <TwoStepPanel />}
-          {auth?.user?.role === "admin" && <PeoplePanel />}
           {auth?.user?.role === "admin" && <BackupsPanel />}
 
           {!isManagerConsole && (

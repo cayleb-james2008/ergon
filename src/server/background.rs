@@ -1090,6 +1090,8 @@ pub(super) fn start_backup_scheduler_thread(state: &Arc<AppState>) {
                         report.zip_bytes,
                         &report.sha256[..12.min(report.sha256.len())]
                     );
+                    // Prove the new backup restores now, not at the next watch tick; it skips itself if one ran today.
+                    crate::watch::run_restore_test(&st.cfg.data_dir, crate::watch::now());
                 }
                 Err(err) => {
                     eprintln!("ergon: scheduled backup failed: {err}");

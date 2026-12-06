@@ -3497,7 +3497,7 @@ fn run_loop(
                 .or_else(|| reply["intent"].as_str());
             let done_text = raw_done_thought
                 .map(|t| build_friendly_thought_text("done", &json!({}), Some(t)))
-                .unwrap_or_else(|| "Finalizing response".to_string());
+                .unwrap_or_else(|| "Answered".to_string());
             let done_step = crate::contracts::ThoughtStep {
                 id: format!("th-{session_tag}-{local_steps}-done"),
                 agent: label.unwrap_or("ergon").to_string(),

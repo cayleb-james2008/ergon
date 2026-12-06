@@ -265,6 +265,7 @@ export function useErgonState() {
     });
   }, []);
 
+  const landedRef = useRef(false);
   const loadBootstrap = useCallback(async () => {
     const authRes = await fetchAuthMe();
     if (authRes.ok) {
@@ -297,10 +298,12 @@ export function useErgonState() {
       }
       const managerAllowed = authRes.ok && (!authRes.data.auth_required || Boolean(authRes.data.user?.is_admin));
       if (compiled && managerAllowed && (window.location.pathname.startsWith("/manage") || b.mode === "manager")) {
-        setFace((cur) => (cur === "today" && b.mode === "manager" ? "manage" : cur));
+        // Only on the first load: later reloads must not pull an admin off their own desk.
+        if (!landedRef.current) setFace((cur) => (cur === "today" && b.mode === "manager" ? "manage" : cur));
       } else if (!compiled || (!managerAllowed && !window.location.pathname.startsWith("/manage"))) {
         setFace((cur) => (cur === "manage" ? "today" : cur));
       }
+      landedRef.current = true;
       if (b.main_thread) {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
@@ -879,8 +882,8 @@ export function useErgonState() {
         return null;
       }
       setTickets((prev) => [r.data.ticket, ...prev]);
-      toast.success("Support ticket filed. IT can inspect it from Management.");
-      announce("Support ticket filed");
+      toast.success("Sent to your administrator. You can follow it under Need help.");
+      announce("Help request sent");
       return r.data.ticket;
     },
     []

@@ -79,7 +79,8 @@ pub(super) fn try_route_desk(
         ("GET", "/api/desk/orders") => respond_json(stream, 200, &desk::orders::list(root)),
         ("GET", "/api/desk/estimates") => match desk::estimator_cfg(root) {
             Ok(est) => respond_json(stream, 200, &estimating::list(root, &est)),
-            Err(e) => respond_err(stream, 404, &e),
+            // No estimator yet is the normal state of a new company, not an error.
+            Err(_) => respond_json(stream, 200, &json!({"cases": [], "contracts": {}, "config": null})),
         },
         ("POST", "/api/desk/demo/seed") if is_admin => {
             if let Err(e) = mail::seed_demo(root) {

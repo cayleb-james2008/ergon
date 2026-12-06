@@ -110,10 +110,11 @@ pub struct BackupConfig {
     pub offsite: BackupOffsiteConfig,
 }
 
+/// Daily backups are on unless an admin turns them off: a fresh company box backs itself up within a minute.
 impl Default for BackupConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             interval_hours: DEFAULT_INTERVAL_HOURS,
             retention_count: DEFAULT_RETENTION_COUNT,
             local_dir: String::new(),
@@ -2659,6 +2660,19 @@ pub fn restore_backup(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn daily_backups_default_on_and_an_admin_off_sticks() {
+        let dir = std::env::temp_dir().join(format!("ergon-backup-default-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fresh = load_backup_config(&dir);
+        assert!(fresh.enabled);
+        assert!(is_scheduled_backup_due(&fresh, &BackupRuntimeState::default(), 1));
+        std::fs::write(dir.join(BACKUP_CONFIG_FILE), r#"{"enabled": false}"#).unwrap();
+        assert!(!load_backup_config(&dir).enabled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn sigv4_produces_valid_aws4_authorization_header() {
