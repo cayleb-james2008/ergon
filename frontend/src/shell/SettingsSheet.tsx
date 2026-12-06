@@ -68,6 +68,7 @@ import { getVoiceStatus, uninstallVoiceModels, type VoiceStatusPayload } from "@
 import type { ThemeSetting, UiMode } from "@/state/useErgonState";
 import * as preset from "@/motion";
 import { cn } from "@/lib/utils";
+import { roleLabel } from "@/lib/words";
 
 const CONTEXT_SECTIONS = [
   { id: "taste", label: "Work preferences" },
@@ -114,6 +115,7 @@ export function SettingsSheet({
   serverMode,
   onSignedOut,
   collapsed,
+  closeMenu,
 }: {
   theme: ThemeSetting;
   setTheme: (t: ThemeSetting) => void;
@@ -125,6 +127,7 @@ export function SettingsSheet({
   serverMode: "employee" | "manager";
   onSignedOut: () => Promise<void>;
   collapsed?: boolean;
+  closeMenu?: () => void;
 }) {
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatusPayload | null>(null);
   const [contextDigest, setContextDigest] = useState<ContextDigestSummary | null>(null);
@@ -240,6 +243,7 @@ export function SettingsSheet({
   return (
     <FocusSheet
       thing="settings"
+      closeMenu={closeMenu}
       triggerLabel="Settings"
       onOpen={loadSettingsPanels}
       trigger={
@@ -353,7 +357,7 @@ export function SettingsSheet({
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Role</span>
-                <PhasePill phase={isManagerConsole ? "Administrator" : auth?.user?.role || "Employee"} tone="info" />
+                <PhasePill phase={isManagerConsole ? "Administrator" : roleLabel(auth?.user?.role || "member")} tone="info" />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Model</span>

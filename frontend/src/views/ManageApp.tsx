@@ -945,7 +945,9 @@ export function ManageApp({
                 className="flex flex-wrap items-center gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  void resolveManagementTicket(selectedTicket.id, solveNote.trim() || undefined).then((r) => {
+                  // Read the note from the form itself, so a re-render mid-typing can never send a stale empty note.
+                  const note = String(new FormData(e.currentTarget).get("note") ?? "").trim();
+                  void resolveManagementTicket(selectedTicket.id, note || undefined).then((r) => {
                     if (!r.ok) return void toast.error(r.error || "Could not mark it solved.");
                     setSolveNote("");
                     toast.success(`Marked solved. ${selectedTicket.person_name?.split(" ")[0] || "They"} will see it in Need help.`);
@@ -954,6 +956,7 @@ export function ManageApp({
                 }}
               >
                 <Input
+                  name="note"
                   value={solveNote}
                   onChange={(e) => setSolveNote(e.target.value)}
                   placeholder="Note for them (optional), e.g. Reset your Outlook password, it works now"

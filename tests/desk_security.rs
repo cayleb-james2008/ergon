@@ -91,6 +91,16 @@ fn estimates_and_test_mail_are_role_gated_and_demo_logins_fit_their_jobs() {
     assert_eq!(call(addr, "POST", "/api/desk/estimating/mode", &auto, Some(&dana)).0, 403);
     assert_eq!(call(addr, "POST", "/api/desk/estimating/mode", &auto, Some(&admin)).0, 200);
 
+    // Setting up the desk (prices, who handles what, the sending mailbox) is admin work;
+    // adding a customer's job is also open to the estimator.
+    for path in ["/api/desk/setup", "/api/desk/handles"] {
+        assert_eq!(call(addr, "POST", path, &json!({"estimator": "joe-marino", "id": "joe-marino"}), Some(&dana)).0, 403, "{path}");
+    }
+    assert_eq!(call(addr, "GET", "/api/desk/setup", &Value::Null, Some(&joe)).0, 403);
+    let job = json!({"customer": "Elm Street Clinic", "contact_email": "office@elm.example", "items": "10 chairs"});
+    assert_eq!(call(addr, "POST", "/api/desk/contracts", &job, Some(&joe)).0, 403);
+    assert_eq!(call(addr, "POST", "/api/desk/contracts", &job, Some(&dana)).0, 201);
+
     // Mail views stay personal.
     assert_eq!(call(addr, "GET", "/api/desk/mail?as=dana-whitfield", &Value::Null, Some(&joe)).0, 403);
     assert_eq!(call(addr, "GET", "/api/desk/mail?as=joe-marino", &Value::Null, Some(&joe)).0, 200);

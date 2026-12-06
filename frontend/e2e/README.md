@@ -5,6 +5,7 @@
 - `gate.mjs`: 49 checks of the shipped screens (chat, Live View, the Settings, Inspector, Identity, Help and Voice sheets, the command menu and the Management console).
 - `accounts.mjs`: 11 checks of real per-person sign-in, on its own server with accounts turned on.
 - `workday.mjs`: 13 checks of a first week at a made-up furniture dealer, on its own fresh company box with a scripted model (`fixtures/workday-model.mjs`): the owner creates the admin, sets the team up and hands out an AI key; an account exec asks for a quote and approves it on the phone in dark mode, asks IT for help and sees the answer; the owner solves it and sees an installer out. Screenshots go to `e2e/.out/workday`.
+- `fieldday.mjs`: 10 checks of a second day with a different mix, sharing `company.mjs` with `workday.mjs`: the owner does everything from a phone (creates the box, sets up four installers and an office estimator, sets up the office desk from scratch with a price list, who handles installs and a customer job, solves a help request); a change email is priced and a site question is passed on to the installer who handles installs; installers log work, read their own mail and use Need help and Settings from the phone menu without it lingering. Screenshots go to `e2e/.out/fieldday`.
 
 The seed's timestamps are moved up to the moment of the run, so the brief's 48-hour window always holds them. The check fails unless every check passes and each script ran its full count. It stops everything it started, also when interrupted.
 

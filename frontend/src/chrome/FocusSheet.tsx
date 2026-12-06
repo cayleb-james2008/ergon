@@ -81,6 +81,7 @@ export function FocusSheet({
   body,
   footer,
   onOpen,
+  closeMenu,
   describedBy,
   blocked,
   radius = 10,
@@ -94,6 +95,8 @@ export function FocusSheet({
   body: (s: Slots) => ReactNode;
   footer?: (s: Slots) => ReactNode;
   onOpen?: () => void;
+  /** Opened from the phone menu: open full height over it, and close the menu too when done. */
+  closeMenu?: () => void;
   describedBy?: string;
   blocked?: boolean;
   radius?: number;
@@ -112,9 +115,9 @@ export function FocusSheet({
         setActiveSnapPoint={setSnap}
         onOpenChange={(o) => {
           if (o) {
-            setSnap(SNAPS[0]);
+            setSnap(closeMenu ? 1 : SNAPS[0]);
             onOpen?.();
-          }
+          } else closeMenu?.();
         }}
       >
         <Drawer.Trigger asChild onClick={(e) => blocked && e.preventDefault()}>

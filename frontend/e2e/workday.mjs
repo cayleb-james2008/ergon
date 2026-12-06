@@ -2,92 +2,12 @@
 // through the shipped UI against the shipped binary and a scripted model (fixtures/workday-model.mjs).
 // The owner sets the box up, sets the team up, hands out an AI key; an account exec asks for a quote, approves
 // it on the phone, asks IT for help; the owner solves it and sees an installer out. Screenshots: .out/workday.
-import { chromium } from "playwright-core";
-import { spawn } from "node:child_process";
-import fs from "node:fs";
-import net from "node:net";
-import path from "node:path";
-import { CHROME, E2E, OUT, ROOT, ZERO_GPU_ARGS, report } from "./fixture.mjs";
+import { report } from "./fixture.mjs";
+import { company, JARGON } from "./company.mjs";
 import { MEASURE } from "./measure.mjs";
 
-const BIN = path.join(process.env.CARGO_TARGET_DIR || path.join(ROOT, "target"), "debug/ergon");
-const RUN = path.join(OUT, "run-workday");
-const SHOTS = path.join(OUT, "workday");
-fs.rmSync(RUN, { recursive: true, force: true });
-fs.mkdirSync(path.join(RUN, "home"), { recursive: true });
-fs.mkdirSync(SHOTS, { recursive: true });
-
-const freePort = () =>
-  new Promise((res, rej) => {
-    const s = net.createServer().once("error", rej).listen(0, "127.0.0.1", () => {
-      const { port } = s.address();
-      s.close(() => res(port));
-    });
-  });
-const [port, modelPort] = [await freePort(), await freePort()];
-const BASE = `http://127.0.0.1:${port}/`;
-const env = { PATH: "/usr/bin:/bin", HOME: path.join(RUN, "home"), TMPDIR: RUN, TZ: "UTC", LANG: "C.UTF-8" };
-const spawnLogged = (name, cmd, args, extra = {}) =>
-  spawn(cmd, args, { cwd: ROOT, detached: true, stdio: ["ignore", fs.openSync(path.join(RUN, `${name}.log`), "w"), fs.openSync(path.join(RUN, `${name}.log`), "a")], env: { ...env, ...extra } });
-const model = spawnLogged("model", process.execPath, [path.join(E2E, "fixtures/workday-model.mjs"), String(modelPort)]);
-// A company box: reachable on its public address, no admin from the environment, so the owner creates it on the first page.
-const server = spawnLogged("app", BIN, ["--no-open", "--host", "127.0.0.1", "--port", String(port)], {
-  ERGON_DATA_DIR: path.join(RUN, "data"),
-  ERGON_PUBLIC_URL: BASE.slice(0, -1),
-  ERGON_DISABLE_HOST_APP_SCAN: "1",
-  ERGON_UPDATE_MODE: "off",
-  ERGON_BACKUP_TICK_MS: "500",
-  ERGON_MODEL_BASE_URL: `http://127.0.0.1:${modelPort}`,
-  ERGON_MODEL_ID: "hy4-flash",
-});
-const stop = () => {
-  for (const c of [server, model]) try { process.kill(-c.pid, "SIGTERM"); } catch {}
-};
-for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => (stop(), process.exit(130)));
-
-const checks = [];
-const errs = [];
-const ok = (name, pass, detail = "") => {
-  checks.push({ name, pass: !!pass, detail });
-  console.log((pass ? "PASS " : "FAIL ") + name + (detail ? "  " + detail : ""));
-};
-const step = async (name, fn) => {
-  try {
-    const r = await fn();
-    if (r === true || r === undefined) ok(name, true);
-    else ok(name, !!r.pass, r.detail || "");
-  } catch (e) {
-    ok(name, false, "threw: " + String(e && e.message ? e.message : e).split("\n")[0]);
-    for (const [i, pg] of [...live].entries()) await pg.screenshot({ path: `${SHOTS}/FAILED-${checks.length}-${i}.png` }).catch(() => {});
-  }
-};
-const live = new Set(); // open pages, screenshotted when a step fails
-// Words a furniture company should never have to read on the manager's screens.
-const JARGON = /Hub live|Enroll PC|nodes? paired|fleet|mint a|Ticket Solver|triage queue|Agent-filed|Admin Hub|swarm/i;
-
-let browser;
+const { BASE, stop, errs, checks, step, open, shot, signIn } = await company("workday");
 try {
-  for (let i = 0; i < 60 && !(await fetch(BASE + "api/health").then((r) => r.ok, () => false)); i++) await new Promise((r) => setTimeout(r, 300));
-  browser = await chromium.launch({ headless: true, executablePath: CHROME, args: ZERO_GPU_ARGS });
-  const open = async ({ phone = false, dark = false } = {}) => {
-    const ctx = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, isMobile: phone, hasTouch: phone, colorScheme: dark ? "dark" : "light" });
-    await ctx.addInitScript((t) => { try { localStorage.setItem("ergon-theme", t); } catch {} }, dark ? "dark" : "light");
-    const p = await ctx.newPage();
-    live.add(p);
-    p.on("close", () => live.delete(p));
-    p.on("pageerror", (e) => errs.push("pageerror " + e.message));
-    // A 401 from /api/* before sign-in is the sign-in gate working.
-    p.on("response", (r) => { if (r.status() >= 400 && !(r.status() === 401 && r.url().includes("/api/"))) errs.push(`HTTP ${r.status()} ${r.url()}`); });
-    return { ctx, p };
-  };
-  const shot = (p, name) => p.screenshot({ path: `${SHOTS}/${name}.png` });
-  const signIn = async (p, user, pass) => {
-    await p.goto(BASE);
-    await p.waitForSelector("#auth-user", { timeout: 15000 });
-    await p.fill("#auth-user", user);
-    await p.fill("#auth-pass", pass);
-    await p.getByRole("button", { name: "Sign in", exact: true }).click();
-  };
   const nav = (p, name) => p.locator('nav[aria-label="Management operations"] button').filter({ hasText: name }).first().click();
   const words = (p) => p.locator("main").innerText();
 
@@ -281,7 +201,6 @@ try {
   await octx.close();
   await step("no page errors and no unexpected 4xx/5xx during the whole day", async () => ({ pass: errs.length === 0, detail: errs.slice(0, 4).join(" | ") }));
 } finally {
-  if (browser) await browser.close();
-  stop();
+  await stop();
 }
 report("workday", checks);

@@ -521,3 +521,15 @@ export function extractCitations(text: string): TextCitation[] {
   }
   return out;
 }
+
+/** What a sign-in role is called on screen. */
+const ROLE_LABEL: Record<string, string> = {
+  admin: "Administrator",
+  member: "Employee",
+  pm: "Project manager",
+  ae: "Account executive",
+  office: "Office",
+  installer: "Installer",
+};
+
+export const roleLabel = (r: string) => ROLE_LABEL[r] ?? r;
