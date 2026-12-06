@@ -10,7 +10,7 @@ in for real addresses without touching anything outside:
 
 Nothing in here reaches a real mailbox: the real Microsoft names resolve to this process, and lab.py blocks mail ports.
 """
-import base64, datetime, hashlib, http.server, ipaddress, json, os, queue, random, re, secrets, socket, ssl, struct
+import base64, datetime, hashlib, http.client, http.server, ipaddress, json, os, queue, random, re, secrets, shutil, socket, ssl, struct
 import subprocess, sys, threading, time, urllib.parse, urllib.request
 
 from cryptography import x509
@@ -25,8 +25,9 @@ CA = os.environ["LAB_CA"]
 ZONE, BASE, BOX_IP = CONF["zone"], CONF["base"], "203.0.113.10"
 ACME_IP, LOGIN_IP, GRAPH_IP, MODEL_IP, CONTROL_IP = "172.65.32.248", "20.190.151.7", "20.190.151.9", "104.18.40.9", "10.0.2.2"
 STANDINS = {"acme-v02.api.letsencrypt.org": ACME_IP, "login.microsoftonline.com": LOGIN_IP, "graph.microsoft.com": GRAPH_IP}
-if not CONF.get("real_model"):
-    STANDINS["opencode.ai"] = MODEL_IP
+STANDINS["opencode.ai"] = MODEL_IP
+MODEL_KEY = os.environ.pop("LAB_MODEL_KEY", "")  # set: asks go to the real provider with this key, which no lab computer ever sees
+OFFICE_IP = "198.51.100.20"
 LOCK = threading.RLock()
 LOG = open(os.path.join(STATE, "world.log"), "a", buffering=1)
 
@@ -61,7 +62,7 @@ def answer(query):
     name, end = qname(query)
     qt = struct.unpack(">H", query[end:end + 2])[0]
     ours = name == ZONE or name.endswith("." + ZONE) or name in STANDINS
-    if name.endswith(NO_UPDATES):
+    if name.endswith(NO_UPDATES) or any(name == m or name.endswith("." + m) for m in CONF.get("made_up", [])):  # a made-up customer may share a name with a real site
         return query[:2] + struct.pack(">HHHHH", 0x8583, 1, 0, 0, 0) + query[12:end + 4]
     if not ours:
         return None
@@ -304,10 +305,10 @@ addr = lambda e, n="": {"emailAddress": {"address": e, "name": n or PEOPLE.get(e
 
 
 def deliver(m):
-    """m: from, from_name, to (list), subject, body, reply_to, attachments. Internal copies land in inboxes."""
-    msg = {"id": "AAMk" + secrets.token_urlsafe(24), "receivedDateTime": iso(), "sentDateTime": iso(), "subject": m.get("subject", ""),
+    """m: from, from_name, to (list), subject, body, reply_to, attachments, at, read. Internal copies land in inboxes."""
+    msg = {"id": "AAMk" + secrets.token_urlsafe(24), "receivedDateTime": iso(m.get("at")), "sentDateTime": iso(m.get("at")), "subject": m.get("subject", ""),
            "from": addr(m["from"], m.get("from_name", "")), "sender": addr(m["from"], m.get("from_name", "")), "toRecipients": [addr(t) for t in m["to"]],
-           "replyTo": [addr(r) for r in m.get("reply_to", [])], "hasAttachments": bool(m.get("attachments")), "isDraft": False, "isRead": False,
+           "replyTo": [addr(r) for r in m.get("reply_to", [])], "hasAttachments": bool(m.get("attachments")), "isDraft": False, "isRead": m.get("read", False),
            "bodyPreview": re.sub(r"<[^>]+>|\s+", " ", m.get("body", ""))[:255], "body": {"contentType": "text", "content": m.get("body", "")}}
     with LOCK:
         for t in m["to"]:
@@ -316,6 +317,28 @@ def deliver(m):
             else:
                 OUTSIDE.append(msg)
     return msg["id"]
+
+
+def sent_copy(me, to, subject, text, at=None):
+    BOX[me.lower()]["sentitems"].append({"id": "AAMk" + secrets.token_urlsafe(24), "subject": subject, "toRecipients": [addr(t) for t in to], "from": addr(me), "isRead": True,
+                                         "body": {"contentType": "text", "content": text}, "receivedDateTime": iso(at), "sentDateTime": iso(at), "bodyPreview": text[:255]})
+
+
+def send(me, to, subject, text):
+    deliver({"from": me, "to": to, "subject": subject, "body": text})
+    sent_copy(me, to, subject, text)
+
+
+def first_day():
+    """The mail and calendar the company already had."""
+    for m in CONF.get("mail", []):
+        deliver(m)
+    for m in CONF.get("sent", []):
+        sent_copy(CONF["me"], m["to"], m["subject"], m["body"], m["at"])
+    when = lambda t: {"dateTime": iso(t)[:19] + ".0000000", "timeZone": "UTC"}
+    for e in CONF.get("events", []):
+        BOX[e["who"].lower()]["events"].append({"id": "AAMk" + secrets.token_urlsafe(24), "subject": e["subject"], "start": when(e["start"]), "end": when(e["end"]), "location": {"displayName": e["location"]},
+                                                "attendees": [{"type": "required", **addr(a)} for a in e["with"]], "organizer": addr(e["who"]), "bodyPreview": ""})
 
 
 def graph_err(code, text):
@@ -391,9 +414,7 @@ class Graph(Handler):
             if not can("Mail.Send"):
                 return denied()
             b = json.loads(raw)["message"]
-            to = [r["emailAddress"]["address"] for r in b["toRecipients"]]
-            deliver({"from": me["email"], "from_name": me["name"], "to": to, "subject": b["subject"], "body": b["body"]["content"]})
-            mine["sentitems"].append({"id": "AAMk" + secrets.token_urlsafe(24), "subject": b["subject"], "toRecipients": b["toRecipients"], "from": addr(me["email"]), "body": b["body"], "receivedDateTime": iso(), "bodyPreview": b["body"]["content"][:255]})
+            send(me["email"], [r["emailAddress"]["address"] for r in b["toRecipients"]], b["subject"], b["body"]["content"])
             return self.out(202)
         if path == "/me/events" and self.command == "POST":
             if not can("Calendars.ReadWrite"):
@@ -445,7 +466,7 @@ def load():
     try:
         d = json.load(open(os.path.join(STATE, "m365.json")))
     except OSError:
-        return
+        return first_day()
     TOKENS.update(d["tokens"]), REFRESH.update(d["refresh"]), BOX.update(d["box"]), OUTSIDE.extend(d["outside"])
 
 
@@ -459,6 +480,8 @@ class Model(Handler):
             return self.out(200, {"object": "list", "data": [{"id": "hy4-flash"}, {"id": "kimi-k2"}]})
         if not self.path.endswith("/chat/completions"):
             return self.out(404, {})
+        if MODEL_KEY:
+            return self.real(raw)
         req = json.loads(raw)
         time.sleep(FAULT.get("model_delay", random.uniform(0.4, 1.6)))
         text = model.reply(req["messages"])
@@ -471,27 +494,85 @@ class Model(Handler):
         self.out(200, {"id": "lab", "object": "chat.completion", "model": req.get("model"), "usage": usage, "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": text}}]})
 
 
+    def real(self, raw):
+        """The same request to the real provider; the answer streams back as it comes."""
+        q = b"\x12\x34\x01\0\0\x01\0\0\0\0\0\0" + enc("opencode.ai") + b"\0\x01\0\x01"
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(5)
+            s.sendto(q, (os.environ["LAB_DNS"], 53))
+            ip = socket.inet_ntoa(s.recv(4096)[-4:])
+        c = http.client.HTTPSConnection("opencode.ai", timeout=300)
+        c.sock = ssl.create_default_context().wrap_socket(socket.create_connection((ip, 443), 10), server_hostname="opencode.ai")
+        t = time.time()
+        c.request("POST", self.path, raw, {"Content-Type": "application/json", "Authorization": "Bearer " + MODEL_KEY, "User-Agent": self.headers.get("User-Agent", "ergon")})
+        r = c.getresponse()
+        self.send_response(r.status)
+        for h in ("Content-Type", "Retry-After"):
+            if r.getheader(h):
+                self.send_header(h, r.getheader(h))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        said = b""
+        while chunk := r.read1(65536):
+            said += chunk
+            self.wfile.write(chunk)
+            self.wfile.flush()
+        self.close_connection = True
+        with open(os.path.join(STATE, "model.jsonl"), "a") as f:  # what the agent was told and what it answered, to learn from
+            f.write(json.dumps({"at": iso(), "secs": round(time.time() - t, 1), "status": r.status, "ask": json.loads(raw), "reply": said.decode("utf-8", "replace")}) + "\n")
+
+
+# ---------------------------------------------------------------- the company's own web mail, already signed in on the office PCs
+class Office(Handler):
+    def handle_one(self):
+        raw, me = self.body(), CONF.get("pcs", {}).get(self.client_address[0], CONF.get("me"))
+        if self.path.startswith("/files/"):
+            return Control.handle_files(self)
+        if self.path == "/api/box":
+            with LOCK:
+                return self.out(200, {"me": PEOPLE[me], "company": CONF["name"], **BOX[me]})
+        if self.path == "/api/send":
+            b = json.loads(raw)
+            to = [a.strip() for a in re.split("[,;]", b["to"]) if a.strip()]
+            if not to or not all(re.fullmatch(r"[^@\s]+@[^@\s]+", a) for a in to):
+                return self.out(400, {"error": "Check the address."})
+            with LOCK:
+                send(me, to, b["subject"], b["body"])
+                save()
+            return self.out(200, {})
+        if self.path == "/api/read":
+            with LOCK:
+                for m in BOX[me]["inbox"]:
+                    if m["id"] == json.loads(raw)["id"]:
+                        m["isRead"] = True
+                save()
+            return self.out(200, {})
+        self.out(200, open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mail.html"), "rb").read(), "text/html; charset=utf-8")
+
+
 # ---------------------------------------------------------------- control (driver and Windows PCs)
 JOBS, DONE = {}, {}  # host -> queue of (id, script, deadline); id -> output
 AWAKE = {}
 
 
 class Control(Handler):
+    def handle_files(self):
+        p = os.path.join(STATE, "share" if self.path.startswith("/apps/") else "files", os.path.basename(self.path))
+        if not os.path.isfile(p):
+            return self.out(404)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(os.path.getsize(p)))
+        self.end_headers()
+        with open(p, "rb") as f:
+            shutil.copyfileobj(f, self.wfile, 1 << 20)
+
     def handle_one(self):
         u = urllib.parse.urlsplit(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         raw = self.body()
         if u.path.startswith("/apps/"):  # files for the PCs; go.ps1 is what the Windows image's own poller asks for
-            p = os.path.join(STATE, "share", os.path.basename(u.path))
-            if not os.path.isfile(p):
-                return self.out(404)
-            self.send_response(200)
-            self.send_header("Content-Length", str(os.path.getsize(p)))
-            self.end_headers()
-            with open(p, "rb") as f:
-                while chunk := f.read(1 << 20):
-                    self.wfile.write(chunk)
-            return
+            return self.handle_files()
         if u.path == "/report":
             log("report", q.get("d"))
             return self.out(200, "OK", "text/plain")
@@ -550,8 +631,9 @@ if __name__ == "__main__":
     serve(ACME_IP, 443, Acme, "acme-v02.api.letsencrypt.org")
     serve(LOGIN_IP, 443, Login, "login.microsoftonline.com")
     serve(GRAPH_IP, 443, Graph, "graph.microsoft.com")
-    if "opencode.ai" in STANDINS:
-        serve(MODEL_IP, 443, Model, "opencode.ai")
+    serve(MODEL_IP, 443, Model, "opencode.ai")
+    if "name" in CONF:
+        serve(OFFICE_IP, 443, Office, f"mail.{ZONE}")
     serve(CONTROL_IP, 8899, Control)
     log("world up")
     open(os.path.join(STATE, "world.ready"), "w").close()

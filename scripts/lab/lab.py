@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """A whole company on one computer: the real box install, real Windows 11 PCs and phones, on a private internet.
 
-  lab.py build NAME [--pcs 2] [--ref main] [--installer FILE]   from empty disks, the way a customer does it
+  lab.py build NAME [--pcs 2] [--ref main] [--company DIR]   from empty disks, the way a customer does it
   lab.py save NAME                      keep the running lab (disks and memory) as NAME's golden copy
   lab.py start NAME [--as RUN]          bring the golden copy up in seconds; several runs fit side by side
   lab.py stop RUN | status [RUN]
   lab.py box RUN 'COMMAND'              run as root on the box (the hosting provider's console)
   lab.py pc RUN N 'POWERSHELL'          run on PC N
   lab.py shot RUN VM FILE.png           what is on that computer's screen
+  lab.py open RUN VM                    sit down at that computer (needs vncviewer)
   lab.py in RUN COMMAND...              run a program inside the lab's network
 
 Files live in $ERGON_LAB_DIR (default ~/Work/scratch/company-lab): img/ holds the Ubuntu cloud image and a Windows 11
@@ -87,7 +88,7 @@ def _net(d):
         ip("link", "add", br, "type", "bridge")
         ip("addr", "add", gw + "/24", "dev", br)
         ip("link", "set", br, "up")
-    for a in ("1.1.1.1", "9.9.9.9", "172.65.32.248", "20.190.151.7", "20.190.151.9", "104.18.40.9", "10.0.2.2"):
+    for a in ("1.1.1.1", "9.9.9.9", "198.51.100.20", "172.65.32.248", "20.190.151.7", "20.190.151.9", "104.18.40.9", "10.0.2.2"):
         ip("addr", "add", a + "/32", "dev", "lo")
     # Office and phones reach the world through NAT, like real ones; nothing can open a connection to them.
     # Mail ports never leave the lab.
@@ -113,9 +114,9 @@ table ip lab {{
 # ---------------------------------------------------------------- computers
 def vm_start(d, vm, ram, cpus, load=None):
     disk = f"{d}/{vm}.qcow2"
-    a = ["qemu-system-x86_64", "-name", f"lab-{os.path.basename(d)}-{vm}", "-accel", "kvm", "-cpu", "host,migratable=on", "-m", str(ram), "-smp", str(cpus), "-display", "none",
+    a = ["qemu-system-x86_64", "-name", f"lab-{os.path.basename(d)}-{vm}", "-accel", "kvm", "-cpu", "host,migratable=on", "-m", str(ram), "-smp", str(cpus), "-display", "none", "-vnc", f"unix:{d}/{vm}.vnc",
          "-netdev", f"tap,id=n0,ifname=t-{vm},script=no,downscript=no", "-qmp", f"unix:{d}/{vm}.qmp,server,nowait", "-monitor", f"unix:{d}/{vm}.mon,server,nowait",
-         "-serial", f"file:{d}/{vm}.serial", "-pidfile", f"{d}/{vm}.pid", "-vga", "std"]
+         "-serial", f"file:{d}/{vm}.serial", "-pidfile", f"{d}/{vm}.pid", "-device", "VGA,edid=on,xres=1600,yres=900,vgamem_mb=32"]
     if vm == "box":
         a += ["-machine", "q35", "-drive", f"file={disk},if=virtio,format=qcow2,cache=unsafe,discard=unmap", "-device", f"virtio-net-pci,netdev=n0,mac={MAC(vm)}",
               "-smbios", f"type=1,serial=ds=nocloud;s={CONTROL}/apps/", "-device", "virtio-serial", "-chardev", f"socket,id=ga,path={d}/{vm}.ga,server=on,wait=off",
@@ -306,6 +307,7 @@ def main():
     b.add_argument("--ref", default="main")
     b.add_argument("--installer", help="a local install-box.sh instead of the published one")
     b.add_argument("--setup", help="Ergon-Setup.exe for the PCs")
+    b.add_argument("--company", help="a folder made by company.py: PC 1 becomes that employee's computer as it was before Ergon")
     for c in ("save", "stop"):
         sub.add_parser(c).add_argument("name")
     s = sub.add_parser("start")
@@ -318,6 +320,9 @@ def main():
         for e in extra:
             p.add_argument(e)
         p.add_argument("--timeout", type=int, default=120)
+    o = sub.add_parser("open")
+    o.add_argument("name")
+    o.add_argument("vm")
     i = sub.add_parser("in")
     i.add_argument("name")
     i.add_argument("command", nargs=argparse.REMAINDER)
@@ -342,6 +347,8 @@ def main():
         print(pc(d, int(a.n), a.script, a.timeout), end="")
     elif a.cmd == "shot":
         shot(d, a.vm, a.file)
+    elif a.cmd == "open":
+        sys.exit(subprocess.run(["vncviewer", "-SecurityTypes", "None", "-RemoteResize=0", f"{d}/{a.vm}.vnc"]).returncode)
     elif a.cmd == "in":
         sys.exit(subprocess.run(inside(d) + a.command).returncode)
     elif a.cmd == "status":

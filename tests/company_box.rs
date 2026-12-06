@@ -203,6 +203,21 @@ fn the_box_network_follows_people_and_box_changes_wait_for_a_yes() {
     assert!(hs_calls.lock().unwrap().iter().any(|c| c.1 == "/api/v1/auth/register" && c.3 == json!({"user": net_user, "authId": "AbCdEf123456"})));
     assert_eq!(net.lock().unwrap().nodes.len(), 2);
 
+    // A driver with only a phone cannot reach Ergon yet, so an administrator adds it from the People page.
+    let (_, page, _) = http(port, "GET", "/api/management/it/changes", None, &admin_cookie);
+    assert_eq!(page["network"], "https://hs.box.test");
+    let (_, users, _) = http(port, "GET", "/api/auth/users", None, &admin_cookie);
+    let sam_user = users["users"].as_array().unwrap().iter().find(|u| u["person_id"] == people[1].id.as_str()).unwrap()["id"].clone();
+    let phone = json!({"user_id": sam_user, "code": "https://hs.box.test/register/SamFirstPhone"});
+    let (_, _, sam_cookie) = http(port, "POST", "/api/auth/login", Some(&json!({"username": "sam", "password": "Passw0rd-long-1"})), "");
+    assert_eq!(http(port, "POST", "/api/management/people/phone", Some(&phone), &sam_cookie).0, 403, "only an administrator adds someone's phone");
+    assert_eq!(net.lock().unwrap().nodes.len(), 2);
+    let (st, v, _) = http(port, "POST", "/api/management/people/phone", Some(&phone), &admin_cookie);
+    assert_eq!(st, 200, "{v}");
+    assert!(v["outcome"].as_str().unwrap().contains("Sam Successor"), "{v}");
+    assert_eq!(net.lock().unwrap().nodes.len(), 3);
+    assert_eq!(http(port, "POST", "/api/management/people/phone", Some(&json!({"user_id": "nobody", "code": "AbCdEf123456"})), &admin_cookie).0, 400);
+
     // Jo leaves: the checklist names the network, and a yes takes both devices off it.
     tool(&admin, "request_it_change", json!({"kind": "leaver", "user": "jo.lee@demo.example", "successor": "sam@demo.example"})).unwrap();
     let (_, all, _) = http(port, "GET", "/api/decisions", None, &admin_cookie);
@@ -210,7 +225,7 @@ fn the_box_network_follows_people_and_box_changes_wait_for_a_yes() {
     assert!(card["steps"].as_array().unwrap().iter().any(|s| s["text"].as_str().unwrap().contains("off the company network")), "{card}");
     let (_, done, _) = http(port, "POST", &format!("/api/decisions/{}/approve", card["id"].as_str().unwrap()), None, &admin_cookie);
     assert!(done.to_string().contains("Took 2 of Jo Lee's devices off the company network"), "{done}");
-    assert!(net.lock().unwrap().nodes.is_empty() && net.lock().unwrap().users.is_empty());
+    assert_eq!({ let n = net.lock().unwrap(); (n.nodes.len(), n.users.len()) }, (1, 1), "only Sam's phone stays");
 
     // Admins' devices land in the admins group (every port on the box); everyone else's do not.
     net.lock().unwrap().policy = r#"{"groups": {"group:admins": ["admin@"]}, "acls": []}"#.into();

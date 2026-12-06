@@ -64,7 +64,7 @@ export function AuthGate({
         <p className="mt-1 text-sm text-ink-2">
           {isSetup
             ? "Create your sign-in. This first account is the administrator: it adds everyone else."
-            : "Enter your workspace credentials to continue."}
+            : "Use the username and password you were given."}
         </p>
 
         <form ref={formRef} onSubmit={(e) => void handleSubmit(e)} noValidate className="mt-5 flex flex-col gap-3.5">

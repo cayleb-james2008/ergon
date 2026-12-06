@@ -50,7 +50,7 @@ if (-not (Get-Process Ergon-Setup -ErrorAction SilentlyContinue)) { Start-Proces
   await p.locator("#pairCode").fill(code);
   const t = Date.now();
   await p.locator("#installBtn").click();
-  await p.waitForFunction(() => !document.getElementById("launchBtn").classList.contains("hidden") || document.getElementById("banner").classList.contains("err"), null, { timeout: 240000 });
+  await p.waitForFunction(() => !document.getElementById("launchBtn").classList.contains("hidden") || document.getElementById("banner").classList.contains("err"), null, { timeout: 600000 });
   await p.screenshot({ path: path.join(SHOTS, `pc${n}-setup-done.png`) });
   const said = await p.locator(".shell").innerText();
   if (!(await p.locator("#launchBtn").isVisible())) throw new Error(`setup on PC ${n}: ${said}`);

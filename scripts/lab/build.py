@@ -16,7 +16,7 @@ def build(a):
         stop(a.name)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(f"{d}/share")
-    shutil.copy2(f"{LAB}/company.json", d)
+    shutil.copy2(f"{a.company or LAB}/company.json", d)
     world_up(d)
     build_box(d, a, t0)
     for n in range(1, a.pcs + 1):
@@ -24,11 +24,15 @@ def build(a):
     for n in range(1, a.pcs + 1):
         ready_pc(d, n)
         say(t0, f"PC {n} is up")
-    if a.pcs:
+    if a.company and a.pcs:
+        shutil.copy2(f"{a.company}/pc.zip", f"{d}/share")
+        furnish_pc(d, 1)
+        say(t0, "PC 1 is an employee's computer without Ergon")
+    elif a.pcs:
         # The owner's own PC joins with the code the installer printed, through the real setup window.
         setup = a.setup or die("--setup Ergon-Setup.exe is needed to join the PCs")
         shutil.copy2(setup, f"{d}/share/Ergon-Setup.exe")
-        sh(*inside(d), "node", f"{HERE}/join.mjs", env={**os.environ, "LAB_RUN": d}, timeout=600)
+        sh(*inside(d), "node", f"{HERE}/join.mjs", env={**os.environ, "LAB_RUN": d}, timeout=900)
         say(t0, "the owner's PC has joined")
 
 
@@ -46,7 +50,7 @@ def ready_pc(d, n):
     said = pc(d, n, f"""$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
 Invoke-WebRequest -UseBasicParsing {CONTROL}/apps/ca.pem -OutFile C:\\ErgonPoll\\ca.pem
 tzutil /s '{json.load(open(f"{d}/company.json")).get("time_zone", "Eastern Standard Time")}'
-$t = [DateTimeOffset]::FromUnixTimeSeconds({int(time.time())}).LocalDateTime; Set-Date $t | Out-Null
+powershell.exe -NoProfile -Command "Set-Date ([DateTimeOffset]::FromUnixTimeSeconds({int(time.time())}).LocalDateTime) | Out-Null"  # a new process sees the new zone
 certutil -addstore -f Root C:\\ErgonPoll\\ca.pem
 [Environment]::SetEnvironmentVariable('ERGON_HUB_CA_CERT', 'C:\\ErgonPoll\\ca.pem', 'Machine')
 $k = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'
@@ -63,6 +67,44 @@ shutdown /r /t 2""")
     if "all set" not in said:
         die(f"preparing PC {n}:\n{said}")
     wait(300, f"PC {n} to restart", lambda: up() == f"OFFICE-PC{n}")
+
+
+def furnish_pc(d, n):
+    """The employee's own computer: the programs the company uses, the shared drive, their files, mail in the browser."""
+    c = json.load(open(f"{d}/company.json"))
+    me = next(p for p in c["people"] if p["email"] == c["me"])
+    for app in c["apps"]:
+        said = pc(d, n, f"winget install --id {app} -e --silent --scope machine --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null; $LASTEXITCODE", 1200)
+        if said.strip() not in ("0", "-1978335189"):  # the second one: already installed
+            die(f"installing {app} on PC {n}: {said}")
+    mail = f"https://mail.{c['zone']}"
+    favs = json.dumps([{"toplevel_name": c["name"]}, {"name": "Mail and calendar", "url": mail}]).replace("'", "''")
+    said = pc(d, n, f"""$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
+Invoke-WebRequest -UseBasicParsing {CONTROL}/apps/pc.zip -OutFile C:\ErgonPoll\pc.zip
+Expand-Archive C:\ErgonPoll\pc.zip C:\ErgonPoll\pc -Force
+New-Item C:\Shared -ItemType Directory -Force | Out-Null
+Copy-Item C:\ErgonPoll\pc\S\* C:\Shared -Recurse -Force
+Copy-Item C:\ErgonPoll\pc\me\* $env:USERPROFILE -Recurse -Force
+Remove-Item C:\ErgonPoll\pc, C:\ErgonPoll\pc.zip -Recurse
+(Get-Item C:\ErgonPoll).Attributes = 'Hidden'
+# The shared drive, for every program on this PC
+New-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\DOS Devices' -Name 'S:' -Value '\??\C:\Shared' -Force | Out-Null
+$k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DriveIcons\S\DefaultLabel'; New-Item $k -Force | Out-Null; Set-Item $k 'Shared'
+$e = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; New-Item $e -Force | Out-Null
+foreach ($v in @('HideFirstRunExperience', 1), @('FavoritesBarEnabled', 1), @('RestoreOnStartup', 4), @('ShowRecommendationsEnabled', 0)) {{ New-ItemProperty $e -Name $v[0] -Value $v[1] -PropertyType DWord -Force | Out-Null }}
+New-ItemProperty $e -Name ManagedFavorites -Value '{favs}' -Force | Out-Null
+New-Item "$e\RestoreOnStartupURLs" -Force | Out-Null; New-ItemProperty "$e\RestoreOnStartupURLs" -Name 1 -Value '{mail}' -Force | Out-Null
+$w = New-Object -ComObject WScript.Shell; $desk = [Environment]::GetFolderPath('Desktop')
+$s = $w.CreateShortcut("$desk\Shared drive.lnk"); $s.TargetPath = 'C:\Shared'; $s.Save()
+$s = $w.CreateShortcut("$desk\Mail.url"); $s.TargetPath = '{mail}'; $s.Save()
+Set-LocalUser -Name $env:USERNAME -FullName '{me["name"]}'
+powercfg /change monitor-timeout-ac 0; powercfg /change standby-timeout-ac 0
+'all set'
+shutdown /r /t 2""", 300)
+    if "all set" not in said:
+        die(f"furnishing PC {n}:\n{said}")
+    time.sleep(15)
+    wait(300, f"PC {n} to restart", lambda: "True" in pc(d, n, "Test-Path 'S:\Job list.xlsx'", 30))
 
 
 def build_box(d, a, t0):
