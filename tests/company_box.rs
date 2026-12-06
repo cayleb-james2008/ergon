@@ -84,6 +84,7 @@ fn stand_in(answer: impl Fn(&str, &str, &Value) -> Value + Send + 'static) -> (S
 struct Net {
     users: Vec<(String, String)>,
     nodes: Vec<(String, String)>,
+    policy: String,
     next: u32,
 }
 
@@ -124,7 +125,12 @@ fn headscale(net: Arc<Mutex<Net>>) -> (String, Calls) {
                 n.users.retain(|x| x.0 != p["/api/v1/user/".len()..]);
                 json!({})
             }
-            _ => json!({"policy": "{}"}),
+            ("GET", "/api/v1/policy") => json!({"policy": n.policy}),
+            ("PUT", "/api/v1/policy") => {
+                n.policy = body["policy"].as_str().unwrap().to_string();
+                json!({"policy": n.policy})
+            }
+            _ => json!({}),
         }
     })
 }
@@ -205,6 +211,15 @@ fn the_box_network_follows_people_and_box_changes_wait_for_a_yes() {
     let (_, done, _) = http(port, "POST", &format!("/api/decisions/{}/approve", card["id"].as_str().unwrap()), None, &admin_cookie);
     assert!(done.to_string().contains("Took 2 of Jo Lee's devices off the company network"), "{done}");
     assert!(net.lock().unwrap().nodes.is_empty() && net.lock().unwrap().users.is_empty());
+
+    // Admins' devices land in the admins group (every port on the box); everyone else's do not.
+    net.lock().unwrap().policy = r#"{"groups": {"group:admins": ["admin@"]}, "acls": []}"#.into();
+    tool(&admin, "add_my_phone", json!({"code": "https://hs.box.test/register/AdminPhone99"})).unwrap();
+    let admin_net = net.lock().unwrap().users.last().unwrap().1.clone();
+    let groups = |n: &Net| serde_json::from_str::<Value>(&n.policy).unwrap()["groups"]["group:admins"].clone();
+    assert_eq!(groups(&net.lock().unwrap()), json!(["admin@", format!("{admin_net}@")]));
+    tool(&people[1], "add_my_phone", json!({"code": "https://hs.box.test/register/SamPhone1111"})).unwrap();
+    assert_eq!(groups(&net.lock().unwrap()).as_array().unwrap().len(), 2, "a member is never an admin on the network");
 
     // The box: only an administrator's agent; reading is free; a change waits for a yes.
     let sam = people[1].clone();
