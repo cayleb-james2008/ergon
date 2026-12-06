@@ -15,7 +15,9 @@
 
     Feed: a loopback http address (the updater refuses other plain http). In a QEMU guest the host is 10.0.2.2, so
     this script forwards the loopback port to it with netsh portproxy. The feed serves /repos/o/r/releases/latest with
-    an asset named ergon-x86_64-pc-windows-msvc.exe whose browser_download_url is under $Feed and which has a "digest".
+    an asset named ergon-x86_64-pc-windows-msvc.exe whose browser_download_url is under $Feed, and a SHA256SUMS
+    asset listing its hash (GitHub's "digest" alone is not enough). The feed is unsigned, so the service runs with
+    ERGON_UPDATE_ALLOW_UNSIGNED=1, which the updater honours only for an API other than GitHub's.
 
     Pass: for a bad build, final exe hash equals the old build, update.json says undone, service Running, health 200.
     For a good build, update.json trial is null and the new exe stays.
@@ -53,7 +55,7 @@ $out = & powershell -NoProfile -ExecutionPolicy Bypass -File "$w\install-windows
 Rep ("installer exit=$LASTEXITCODE " + ($out -replace '\s+', ' ').Substring(0, [Math]::Min(300, $out.Length)))
 Rep "installed version: $(& $exe --version)"
 # point the running service's updater at the proof release server (service-scoped environment)
-Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$svc" -Name Environment -Type MultiString -Value @("ERGON_UPDATE_API=$Feed", 'ERGON_UPDATE_REPO=o/r', 'ERGON_UPDATE_MODE=notify')
+Set-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\$svc" -Name Environment -Type MultiString -Value @("ERGON_UPDATE_API=$Feed", 'ERGON_UPDATE_REPO=o/r', 'ERGON_UPDATE_MODE=notify', 'ERGON_UPDATE_ALLOW_UNSIGNED=1')
 Restart-Service $svc; Rep "ready before update: $(Wait-Ready 90)"
 $u = [uri]$Feed
 netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=$($u.Port) connectaddress=10.0.2.2 connectport=8899 | Out-Null

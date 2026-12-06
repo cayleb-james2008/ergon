@@ -4,7 +4,7 @@
 //! for the newest published (not draft, not pre-release) version; if it is
 //! newer than the running one and has an asset for this platform
 //! (`<bin>-<target>[.exe]`), tell the user. Applying an update downloads that
-//! asset, checks its SHA-256 against the release's `SHA256SUMS`, runs the new
+//! asset, checks its SHA-256 against the release's signed `SHA256SUMS`, runs the new
 //! file with `--version` to prove it is the expected build, and only then
 //! replaces the running executable (atomically on Unix; by renaming the old
 //! file aside on Windows). The new version runs after a restart.
@@ -26,6 +26,12 @@
 //!   `<PREFIX>_UPDATE_REPO`  `owner/name` of the GitHub repository
 //!   `<PREFIX>_UPDATE_API`   API base, default `https://api.github.com`
 //!   `<PREFIX>_UPDATE_DEV`   `1` allows replacing a cargo-built binary (tests)
+//!   `<PREFIX>_UPDATE_ALLOW_UNSIGNED`  `1` skips the signature check, but only when
+//!                           `<PREFIX>_UPDATE_API` is not the real GitHub API (tests, private mirrors)
+//!
+//! Signature: `SHA256SUMS` must come with `SHA256SUMS.sigstore.json`, a Sigstore bundle
+//! made by the repository's own release workflow on GitHub Actions (keyless, see
+//! `sigstore.rs`). An update without one, or whose bundle does not verify, is refused.
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::{DigitallySignedStruct, SignatureScheme};
@@ -38,6 +44,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_API: &str = "https://api.github.com";
+/// The OIDC issuer of GitHub Actions, which signs releases (see `install`).
+const RELEASE_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
 /// The public release: the employee edition only.
 pub const PUBLIC_REPO: &str = "cayleb-james2008/ergon";
@@ -122,6 +130,8 @@ pub struct Config {
     /// Whether this process may replace its own executable at all (false when
     /// it is shared by several people behind a gate).
     pub may_apply: bool,
+    /// Install releases without a Sigstore signature; honoured only for a non-default API.
+    pub allow_unsigned: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -133,6 +143,7 @@ pub struct Release {
     pub asset_url: String,
     pub asset_size: Option<u64>,
     pub sums_url: Option<String>,
+    pub sums_bundle_url: Option<String>,
     pub digest: Option<String>,
 }
 
@@ -250,6 +261,7 @@ pub fn parse_release(v: &Value, bin: &str) -> Result<Release, String> {
         .ok_or("asset has no download url")?
         .to_string();
     let sums_url = find("SHA256SUMS").and_then(|a| a["browser_download_url"].as_str()).map(|s| s.to_string());
+    let sums_bundle_url = find("SHA256SUMS.sigstore.json").and_then(|a| a["browser_download_url"].as_str()).map(|s| s.to_string());
     let digest = asset["digest"]
         .as_str()
         .and_then(|d| d.strip_prefix("sha256:"))
@@ -270,6 +282,7 @@ pub fn parse_release(v: &Value, bin: &str) -> Result<Release, String> {
         asset_url,
         asset_size: asset["size"].as_u64(),
         sums_url,
+        sums_bundle_url,
         digest,
     })
 }
@@ -384,6 +397,7 @@ impl Updater {
             exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from(bin)),
             allow_dev: var("DEV").as_deref() == Some("1"),
             may_apply,
+            allow_unsigned: var("ALLOW_UNSIGNED").as_deref() == Some("1"),
         };
         let mut up = Updater::new(cfg);
         up.mode_path = mode_path;
@@ -627,20 +641,24 @@ fn install(cfg: &Config, rel: &Release) -> Result<(), String> {
             return Err(format!("the release file is {n} bytes, over the {MAX_ASSET_BYTES} byte limit"));
         }
     }
-    let expected = match (&rel.digest, &rel.sums_url) {
-        (_, Some(u)) => {
-            let sums = String::from_utf8_lossy(&http_get(u, MAX_JSON_BYTES, github_only)?).to_string();
-            let h = hash_from_sums(&sums, &rel.asset_name).ok_or_else(|| format!("SHA256SUMS has no entry for {}", rel.asset_name))?;
-            if let Some(d) = &rel.digest {
-                if *d != h {
-                    return Err("the release's two checksums disagree".to_string());
-                }
-            }
-            h
-        }
-        (Some(d), None) => d.clone(),
-        (None, None) => return Err("the release has no checksum, so it will not be installed".to_string()),
+    let u = rel.sums_url.as_ref().ok_or("the release has no checksum, so it will not be installed")?;
+    let bundle_url = match (&rel.sums_bundle_url, cfg.allow_unsigned && !github_only) {
+        (_, true) => None,
+        (Some(b), false) => Some(b),
+        (None, false) => return Err("the release is not signed (no SHA256SUMS.sigstore.json), so it will not be installed".to_string()),
     };
+    let sums = http_get(u, MAX_JSON_BYTES, github_only)?;
+    if let Some(b) = bundle_url {
+        let bundle = String::from_utf8_lossy(&http_get(b, MAX_JSON_BYTES, github_only)?).to_string();
+        let identity = format!("https://github.com/{}/.github/workflows/release.yml@refs/", cfg.repo);
+        crate::sigstore::verify_blob(&sums, &bundle, &identity, RELEASE_ISSUER)
+            .map_err(|e| format!("the release's signature does not check out ({e}), so it will not be installed"))?;
+    }
+    let sums = String::from_utf8_lossy(&sums);
+    let expected = hash_from_sums(&sums, &rel.asset_name).ok_or_else(|| format!("SHA256SUMS has no entry for {}", rel.asset_name))?;
+    if rel.digest.as_ref().is_some_and(|d| *d != expected) {
+        return Err("the release's two checksums disagree".to_string());
+    }
     let bytes = http_get(&rel.asset_url, MAX_ASSET_BYTES, github_only)?;
     if let Some(n) = rel.asset_size {
         if bytes.len() as u64 != n {
@@ -1161,9 +1179,11 @@ mod tests {
         let name = asset_name("ergon");
         let ok = json!({"tag_name": "v0.3.0", "body": "notes", "html_url": "u", "assets": [
             {"name": name, "browser_download_url": "https://x/a", "size": 3, "digest": "sha256:ABCDEF"},
-            {"name": "SHA256SUMS", "browser_download_url": "https://x/s"}]});
+            {"name": "SHA256SUMS", "browser_download_url": "https://x/s"},
+            {"name": "SHA256SUMS.sigstore.json", "browser_download_url": "https://x/b"}]});
         let r = parse_release(&ok, "ergon").unwrap();
         assert_eq!((r.version.as_str(), r.asset_size, r.digest.as_deref()), ("0.3.0", Some(3), Some("abcdef")));
+        assert_eq!(r.sums_bundle_url.as_deref(), Some("https://x/b"));
         assert!(r.sums_url.is_some());
         assert!(parse_release(&json!({"tag_name": "v0.3.0", "prerelease": true, "assets": []}), "ergon").is_err());
         assert!(parse_release(&json!({"tag_name": "v0.3.0", "assets": [{"name": "other"}]}), "ergon").unwrap_err().contains("no build for this platform"));
@@ -1191,6 +1211,10 @@ mod tests {
     }
 
     fn mock(version: &str, asset: Vec<u8>, sums_hash: Option<String>, declared_size: Option<usize>) -> Mock {
+        mock_signed(version, asset, sums_hash, declared_size, None)
+    }
+
+    fn mock_signed(version: &str, asset: Vec<u8>, sums_hash: Option<String>, declared_size: Option<usize>, bundle: Option<String>) -> Mock {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let name = asset_name("ergon");
@@ -1212,11 +1236,16 @@ mod tests {
                     if sums.is_some() {
                         assets.push(json!({"name": "SHA256SUMS", "browser_download_url": format!("http://127.0.0.1:{port}/dl/sums")}));
                     }
+                    if bundle.is_some() {
+                        assets.push(json!({"name": "SHA256SUMS.sigstore.json", "browser_download_url": format!("http://127.0.0.1:{port}/dl/bundle")}));
+                    }
                     ("application/json", json!({"tag_name": format!("v{version}"), "body": "What is new", "html_url": "http://x/r", "assets": assets}).to_string().into_bytes())
                 } else if path == "/dl/asset" {
                     ("application/octet-stream", asset.clone())
                 } else if path == "/dl/sums" {
                     ("text/plain", sums.clone().unwrap_or_default().into_bytes())
+                } else if path == "/dl/bundle" {
+                    ("application/json", bundle.clone().unwrap_or_default().into_bytes())
                 } else {
                     let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                     continue;
@@ -1260,6 +1289,7 @@ mod tests {
             exe: exe.to_path_buf(),
             allow_dev: false,
             may_apply,
+            allow_unsigned: true,
         })
     }
 
@@ -1354,12 +1384,51 @@ mod tests {
         assert!(u.apply().unwrap_err().contains("newest"));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_unsigned_or_badly_signed_release_is_refused() {
+        let dir = tmp("unsigned");
+        let exe = fake_exe(&dir, "0.2.0");
+        let before = std::fs::read(&exe).unwrap();
+        let new = b"#!/bin/sh\necho 'ergon 0.3.0'\n".to_vec();
+        let signing_required = |m: &Mock| Updater::new(Config { allow_unsigned: false, ..updater(m, &exe, Mode::Notify, true).cfg.clone() });
+        let unsigned = mock("0.3.0", new.clone(), Some(sha256_hex(&new)), None);
+        let u = signing_required(&unsigned);
+        u.check_now();
+        assert!(u.apply().unwrap_err().contains("not signed"));
+        // a real bundle, but for another file by another signer
+        let other = include_str!("../tests/fixtures/sigstore/cosign_checksums.txt.sigstore.json").to_string();
+        let bad = mock_signed("0.3.0", new.clone(), Some(sha256_hex(&new)), None, Some(other));
+        let u = signing_required(&bad);
+        u.check_now();
+        assert!(u.apply().unwrap_err().contains("signature does not check out"));
+        assert_eq!(std::fs::read(&exe).unwrap(), before);
+
+        // the real GitHub API never skips the signature, nor takes GitHub's digest alone
+        let cfg = Config { api: DEFAULT_API.to_string(), allow_unsigned: true, ..signing_required(&unsigned).cfg.clone() };
+        let rel = Release {
+            version: "0.3.0".into(),
+            url: String::new(),
+            notes: String::new(),
+            asset_name: asset_name("ergon"),
+            asset_url: "https://github.com/o/r/releases/download/v0.3.0/a".into(),
+            asset_size: None,
+            sums_url: Some("https://github.com/o/r/releases/download/v0.3.0/SHA256SUMS".into()),
+            sums_bundle_url: None,
+            digest: Some(sha256_hex(&new)),
+        };
+        assert!(install(&cfg, &rel).unwrap_err().contains("not signed"));
+        let digest_only = Release { sums_url: None, ..rel };
+        assert!(install(&cfg, &digest_only).unwrap_err().contains("no checksum"));
+        assert_eq!(std::fs::read(&exe).unwrap(), before);
+    }
+
     #[test]
     fn off_mode_never_calls_out_and_shared_or_dev_installs_never_apply() {
         let dir = tmp("modes");
         let exe = fake_exe(&dir, "0.2.0");
         // No server at all: any network call would error, and off mode records nothing.
-        let off = Updater::new(Config { bin: "ergon", current: "0.2.0", repo: "o/r".into(), api: "http://127.0.0.1:1".into(), mode: Mode::Off, exe: exe.clone(), allow_dev: false, may_apply: true });
+        let off = Updater::new(Config { bin: "ergon", current: "0.2.0", repo: "o/r".into(), api: "http://127.0.0.1:1".into(), mode: Mode::Off, exe: exe.clone(), allow_dev: false, may_apply: true, allow_unsigned: true });
         let snap = off.check_now();
         assert_eq!((snap["checked_at"].clone(), snap["error"].clone()), (Value::Null, Value::Null));
         assert!(off.apply().unwrap_err().contains("turned off"));
@@ -1375,7 +1444,7 @@ mod tests {
     fn an_unreachable_or_insecure_api_reports_an_error_and_changes_nothing() {
         let dir = tmp("neterr");
         let exe = fake_exe(&dir, "0.2.0");
-        let down = Updater::new(Config { bin: "ergon", current: "0.2.0", repo: "o/r".into(), api: "http://127.0.0.1:1".into(), mode: Mode::Notify, exe: exe.clone(), allow_dev: false, may_apply: true });
+        let down = Updater::new(Config { bin: "ergon", current: "0.2.0", repo: "o/r".into(), api: "http://127.0.0.1:1".into(), mode: Mode::Notify, exe: exe.clone(), allow_dev: false, may_apply: true, allow_unsigned: true });
         let snap = down.check_now();
         assert!(snap["error"].as_str().unwrap().contains("could not reach"), "{snap}");
         assert_eq!(snap["available"], json!(false));
@@ -1426,6 +1495,7 @@ mod tests {
             exe: exe.clone(),
             allow_dev: false,
             may_apply: true,
+            allow_unsigned: true,
         };
         let rel = Release {
             version: "0.3.0".into(),
@@ -1435,6 +1505,7 @@ mod tests {
             asset_url: "http://127.0.0.1:1/dl/a".into(),
             asset_size: None,
             sums_url: Some("http://127.0.0.1:1/dl/SHA256SUMS".into()),
+            sums_bundle_url: Some("http://127.0.0.1:1/dl/SHA256SUMS.sigstore.json".into()),
             digest: None,
         };
         let e = install(&cfg, &rel).unwrap_err();
@@ -1499,7 +1570,7 @@ mod tests {
         if cfg!(feature = "management") {
             assert_eq!(default_repo(), MANAGEMENT_REPO);
             let exe = std::env::temp_dir().join("ergon-update-cross-edition-test");
-            let up = Updater::new(Config { bin: "ergon", current: "0.1.0", repo: PUBLIC_REPO.into(), api: DEFAULT_API.into(), mode: Mode::Notify, exe, allow_dev: true, may_apply: true });
+            let up = Updater::new(Config { bin: "ergon", current: "0.1.0", repo: PUBLIC_REPO.into(), api: DEFAULT_API.into(), mode: Mode::Notify, exe, allow_dev: true, may_apply: true, allow_unsigned: false });
             let e = up.apply_authorized().unwrap_err();
             assert!(e.contains("management edition"), "{e}");
             let snap = up.check_now();
