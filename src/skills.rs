@@ -458,6 +458,7 @@ fn format_rune_diagnostics(
     err: impl std::fmt::Display,
     diagnostics: &rune::Diagnostics,
     sources: &rune::Sources,
+    script: &str,
 ) -> String {
     let mut details = Vec::new();
     for d in diagnostics.diagnostics() {
@@ -478,11 +479,14 @@ fn format_rune_diagnostics(
             }
             _ => continue,
         };
-        let loc = span_opt
-            .and_then(|sp| sources.get(id).map(|s| s.pos_to_utf8_linecol(sp.start.into_usize())))
-            .map(|(line, col)| format!("line {} col {}: ", line + 1, col + 1))
+        let at = span_opt.and_then(|sp| sources.get(id).map(|s| (s, s.pos_to_utf8_linecol(sp.start.into_usize()))));
+        let loc = at.map(|(_, (line, col))| format!("line {} col {}: ", line + 1, col + 1)).unwrap_or_default();
+        // The offending line itself, so a fix does not need a second read of the script.
+        let code = at
+            .and_then(|(_, (line, _))| script.lines().nth(line))
+            .map(|l| format!(" in `{}`", l.trim()))
             .unwrap_or_default();
-        details.push(format!("{prefix}{loc}{msg}"));
+        details.push(format!("{prefix}{loc}{msg}{code}"));
     }
     if details.is_empty() {
         format!("rune skill failed to build: {err}")
@@ -505,7 +509,7 @@ pub fn check_script(cfg: &Config, script: &str) -> Result<(), String> {
         .with_context(&context)
         .with_diagnostics(&mut diagnostics)
         .build()
-        .map_err(|e| format_rune_diagnostics(e, &diagnostics, &sources))?;
+        .map_err(|e| format_rune_diagnostics(e, &diagnostics, &sources, script))?;
     Ok(())
 }
 
@@ -531,7 +535,7 @@ where
         .with_context(&context)
         .with_diagnostics(&mut diagnostics)
         .build()
-        .map_err(|e| format_rune_diagnostics(e, &diagnostics, &sources))?;
+        .map_err(|e| format_rune_diagnostics(e, &diagnostics, &sources, script))?;
     let mut vm = rune::Vm::new(runtime, Arc::new(unit));
     // Every skill runs under an instruction budget AND a memory
     // limit: a looping or allocating script — including one an agent
@@ -544,7 +548,16 @@ where
         rune::alloc::limit::with(RUNE_MEMORY_LIMIT_BYTES, move || vm.call(["main"], args)),
     )
     .call()
-    .map_err(|e| format!("rune skill call failed: {e}"))?;
+    .map_err(|e| {
+        let e = e.to_string();
+        // Rune names a missing method only by hash, which tells a model nothing.
+        let hint = if e.contains("Missing instance function") {
+            " (that method does not exist in Rune: strings have trim, split, contains, starts_with, ends_with, replace, to_lowercase, to_uppercase, len, parse::<f64>() and parse::<i64>(); split gives an iterator, so add .collect::<Vec>() before indexing)"
+        } else {
+            ""
+        };
+        format!("rune skill call failed: {e}{hint}")
+    })?;
     rune::from_value::<String>(value).map_err(|e| format!("rune skill returned non-string: {e}"))
 }
 

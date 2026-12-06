@@ -191,3 +191,22 @@ fn learn_example_tool_runs_as_shown() {
     assert!(std::fs::read_to_string(cfg.workspace_dir.join("weekly-sales.md")).unwrap().contains("Ben,20"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn string_methods_named_in_the_missing_method_hint_exist() {
+    let (root, cfg) = config("rune-hint");
+    let src = r#"pub fn main() {
+        let s = " A,b ".trim();
+        let parts = s.split(",").collect::<Vec>();
+        let n = "2.5".parse::<f64>().unwrap() + 1.0;
+        let i = "3".parse::<i64>().unwrap();
+        `${parts[1]} ${s.contains("A")} ${s.starts_with("A")} ${s.ends_with("b")} ${s.replace(",", ";")} ${s.to_lowercase()} ${s.to_uppercase()} ${s.len()} ${n} ${i}`
+    }"#;
+    let out = skills::run_library_skill(&cfg, src, &[]).unwrap();
+    assert_eq!(out, "b true true true A;b a,b A,B 3 3.5 3");
+    let err = skills::run_library_skill(&cfg, r#"pub fn main() { "x".trim_start_matches("x") }"#, &[]).unwrap_err();
+    assert!(err.contains("that method does not exist"), "{err}");
+    let err = skills::run_library_skill(&cfg, "pub fn main() {\n    let x = 1 2\n}", &[]).unwrap_err();
+    assert!(err.contains("line 2") && err.contains("in `let x = 1 2`"), "{err}");
+    let _ = std::fs::remove_dir_all(root);
+}

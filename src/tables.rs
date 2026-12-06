@@ -693,7 +693,7 @@ fn run_table_pipeline(
                 .to_ascii_lowercase();
             let op = match op_str.as_str() {
                 "eq" | "=" | "==" => FilterOp::Eq,
-                "neq" | "!=" | "<>" => FilterOp::Neq,
+                "neq" | "ne" | "!=" | "<>" => FilterOp::Neq,
                 "contains" => FilterOp::Contains,
                 "gt" | ">" => FilterOp::Gt,
                 "gte" | ">=" => FilterOp::Gte,

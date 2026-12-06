@@ -1897,6 +1897,10 @@ pub fn execute_tool_full(
             let try_args = string_list(&args["try_args"]);
             // A try-out on copies of the person's real files, so they see the result before any yes.
             let tried = if try_on.is_empty() && try_args.is_empty() {
+                // On a company box the person's yes is only worth something once they have seen what it makes.
+                if !params.is_empty() && crate::auth::is_shared_server(&ctx.root_data_dir) {
+                    return Err("try it before asking: call build_tool again with \"try_on\": [the person's files it reads] and \"try_args\": [the values to pass], so they see the result before saying yes (try_args alone for a tool that reads no files)".to_string());
+                }
                 None
             } else {
                 let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on)?;

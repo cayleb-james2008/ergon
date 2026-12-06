@@ -229,10 +229,11 @@ fn redact_auth_schemes(input: &str) -> String {
     while i < bytes.len() {
         let prev_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
         if prev_ok {
-            let rem = &input[i..];
-            let scheme_len = if rem.len() >= 7 && rem[..7].eq_ignore_ascii_case("bearer ") {
+            // Bytes, not str: a slice ending inside a character such as "…" would panic.
+            let rem = &bytes[i..];
+            let scheme_len = if rem.len() >= 7 && rem[..7].eq_ignore_ascii_case(b"bearer ") {
                 Some(("Bearer ", 7usize))
-            } else if rem.len() >= 6 && rem[..6].eq_ignore_ascii_case("basic ") {
+            } else if rem.len() >= 6 && rem[..6].eq_ignore_ascii_case(b"basic ") {
                 Some(("Basic ", 6usize))
             } else {
                 None
@@ -1743,6 +1744,12 @@ pub fn help_config_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auth_redaction_survives_text_with_wide_characters() {
+        assert_eq!(redact_auth_schemes("a…b Bearer abc…"), "a…b Bearer [REDACTED]");
+        assert_eq!(redact_auth_schemes("…"), "…");
+    }
 
     #[test]
     fn redacts_vault_values_extra_env_secrets_and_token_prefixes() {
