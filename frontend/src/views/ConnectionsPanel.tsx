@@ -7,6 +7,9 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import {
   approveCatalogUpdates,
   disconnectPluginOAuth,
+  getDeskInbox,
+  setDeskInbox,
+  type DeskInbox,
   listCatalogUpdates,
   rollBackCatalogUpdates,
   type CatalogUpdate,
@@ -128,6 +131,40 @@ function SetupForm({ c, redirect, onDone }: { c: Connection; redirect: string | 
   );
 }
 
+/** Admin switch on the Microsoft 365 card: new mail in each person's connected inbox goes through the office desk. Read-only; nothing is sent. */
+function EmailRouting({ connected }: { connected: boolean }) {
+  const [inbox, setInbox] = useState<DeskInbox | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void getDeskInbox().then((r) => r.ok && setInbox(r.data));
+  }, []);
+  if (!inbox) return null;
+  const flip = async () => {
+    setBusy(true);
+    const res = await setDeskInbox(!inbox.enabled);
+    setBusy(false);
+    if (res.ok) {
+      setInbox(res.data);
+      toast.success(res.data.enabled ? "Email routing is on." : "Email routing is off.");
+    } else toast.error(res.error || "Could not change email routing.");
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md bg-board p-3 text-sm" data-testid="email-routing">
+      <div className="min-w-0 flex-1">
+        <p className="font-medium text-ink">Email routing</p>
+        <p className="text-xs text-ink-3">
+          Check each person's connected Outlook inbox and send new mail to whoever owns it in the office desk. It only reads, and replies still wait for approval.
+          {!connected && " It starts working for each person once they sign in."}
+          {inbox.enabled && inbox.checked_ms ? ` Last checked ${new Date(inbox.checked_ms).toLocaleTimeString()}.` : ""}
+        </p>
+      </div>
+      <Button size="xs" variant={inbox.enabled ? "default" : "outline"} loading={busy} aria-pressed={inbox.enabled} onClick={() => void flip()}>
+        {inbox.enabled ? "On" : "Off"}
+      </Button>
+    </div>
+  );
+}
+
 function ConnectionCard({ c, data, reload }: { c: Connection; data: ConnectionsPayload; reload: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -243,6 +280,8 @@ function ConnectionCard({ c, data, reload }: { c: Connection; data: ConnectionsP
           <span className="text-xs text-ink-3">The engine works; setting it up from this screen is not built yet.</span>
         )}
       </div>
+
+      {c.id === "m365" && data.can_manage && <EmailRouting connected={c.connected} />}
 
       {open && oauth && <SetupForm c={c} redirect={data.redirect_uri} onDone={() => void reload()} />}
     </li>
