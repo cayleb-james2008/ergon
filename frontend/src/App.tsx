@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar } from "@/shell/Sidebar";
@@ -15,9 +15,11 @@ import { ChatSpine } from "@/views/ChatSpine";
 import { Today } from "@/views/Today";
 import { Library } from "@/views/Library";
 import { PhoneNav } from "@/shell/PhoneNav";
-import { LiveAgentView } from "@/views/LiveAgentView";
-import { ManageApp } from "@/views/ManageApp";
 import { withViewTransition } from "@/lib/viewTransition";
+
+// Loaded on first use so a phone opening Today downloads less.
+const LiveAgentView = lazy(() => import("@/views/LiveAgentView").then((m) => ({ default: m.LiveAgentView })));
+const ManageApp = lazy(() => import("@/views/ManageApp").then((m) => ({ default: m.ManageApp })));
 import {
   useErgonState,
   useThemeSetting,
@@ -171,6 +173,7 @@ export function App() {
           onOpenCommandMenu={() => setCommandOpen(true)}
           onExitManagement={() => navigateFace("today")}
         >
+          <Suspense fallback={null}>
           <ManageApp
             signedInName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || undefined}
             section={mgmtSection}
@@ -198,6 +201,7 @@ export function App() {
             onApprovePromotion={ergon.handleApprovePromotion}
             onRejectPromotion={ergon.handleRejectPromotion}
           />
+          </Suspense>
         </ManagementShell>
       ) : (
         <div className="flex h-dvh w-full max-w-full overflow-hidden bg-canvas text-ink">
@@ -242,6 +246,7 @@ export function App() {
             />
 
             <main className="flex min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
+              <Suspense fallback={null}>
               {showSplit ? (
                 <div className="grid min-h-0 min-w-0 flex-1 xl:grid-cols-2">
                   <div className="flex min-h-0 min-w-0 flex-col border-r border-hairline">
@@ -342,6 +347,7 @@ export function App() {
                   }}
                 />
               )}
+              </Suspense>
             </main>
             <PhoneNav face={ergon.face} onNavigate={navigateFace} />
           </div>

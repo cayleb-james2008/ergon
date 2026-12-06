@@ -84,6 +84,40 @@ function singleFile(): Plugin {
   };
 }
 
+type ModuleInfoOf = (id: string) => { isEntry: boolean; importers: readonly string[] } | null;
+const SHARED_DIRS = ["/node_modules/", "/src/components/", "/src/cards/", "/src/lib/", "/src/utils/", "/src/hooks/", "/src/chrome/", "/src/state/"];
+const SHARED_FILES = ["/src/parts.tsx", "/src/motion.ts", "/src/shell/ErgonLogo.tsx"];
+
+function memoWalk(test: (id: string, info: ModuleInfoOf, walk: (i: string) => boolean) => boolean) {
+  const memo = new Map<string, boolean>();
+  return function walk(id: string, info: ModuleInfoOf, path = new Set<string>()): boolean {
+    const known = memo.get(id);
+    if (known !== undefined) return known;
+    if (path.has(id)) return false;
+    path.add(id);
+    const result = test(id, info, (i) => walk(i, info, path));
+    path.delete(id);
+    if (path.size === 0 || result) memo.set(id, result);
+    return result;
+  };
+}
+
+/** Reached from the entry through static imports only. */
+const staticallyLoaded = memoWalk((id, info, walk) => {
+  const m = info(id);
+  return !!m && (m.isEntry || m.importers.some(walk));
+});
+
+/** The shared chunk may not import the inlined entry, so anything that it or
+ *  a lazy chunk imports goes into it too. */
+const inSharedChunk = memoWalk((id, info, walk) => {
+  const m = info(id);
+  if (!m || m.isEntry) return false;
+  const n = id.replaceAll("\\", "/");
+  if (SHARED_DIRS.some((d) => n.includes(d)) || SHARED_FILES.some((f) => n.endsWith(f))) return true;
+  return m.importers.some((i) => !staticallyLoaded(i, info) || walk(i));
+});
+
 export default defineConfig({
   plugins: [ergonBoot(), react(), tailwindcss(), singleFile()],
   resolve: {
@@ -105,23 +139,10 @@ export default defineConfig({
             entryFileNames: "index-[hash].js",
             chunkFileNames: "chunks/[name]-[hash].js",
             assetFileNames: "chunks/[name]-[hash][extname]",
-            manualChunks(id) {
-              const normalized = id.replaceAll("\\", "/");
-              if (
-                normalized.includes("/node_modules/") ||
-                normalized.includes("/src/components/") ||
-                normalized.includes("/src/cards/") ||
-                normalized.includes("/src/lib/") ||
-                normalized.includes("/src/utils/") ||
-                normalized.includes("/src/hooks/") ||
-                normalized.includes("/src/chrome/") ||
-                normalized.includes("/src/state/") ||
-                normalized.endsWith("/src/parts.tsx") ||
-                normalized.endsWith("/src/motion.ts") ||
-                normalized.endsWith("/src/shell/ErgonLogo.tsx")
-              ) {
-                return "shared";
-              }
+            manualChunks(id, { getModuleInfo }) {
+              // Code only lazy views use stays in their own chunks.
+              if (!staticallyLoaded(id, getModuleInfo)) return undefined;
+              if (inSharedChunk(id, getModuleInfo)) return "shared";
             },
           },
         },
