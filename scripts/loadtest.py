@@ -21,7 +21,8 @@ DUTIES = ["invoice", "install", "estimate", "freight", "proposal", "warehouse", 
           "quote", "delivery window", "payment", "punch list", "shipment", "contract", "site visit"]
 
 # ---------------------------------------------------------------- mock model
-MODEL = {"latency": (0.3, 1.5), "calls": 0, "tool_calls": 0, "other": 0, "lock": threading.Lock()}
+MODEL = {"latency": (0.3, 1.5), "calls": 0, "tool_calls": 0, "other": 0, "in_chars": 0, "system_chars": 0,
+         "last_request": None, "lock": threading.Lock()}
 TAG = re.compile(r"LT#(\d+) (write|delete|ask) (\S+)")
 
 
@@ -64,8 +65,12 @@ class ModelHandler(BaseHTTPRequestHandler):
         req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if not self.path.rstrip("/").endswith("chat/completions"):
             return self._send(404, "application/json", b'{"error":"not found"}')
+        msgs = req.get("messages", [])
         with MODEL["lock"]:
             MODEL["calls"] += 1
+            MODEL["in_chars"] += sum(len(str(m.get("content", ""))) for m in msgs)
+            MODEL["system_chars"] += sum(len(str(m.get("content", ""))) for m in msgs if m.get("role") == "system")
+            MODEL["last_request"] = req
         lo, hi = MODEL["latency"]
         if hi > 0:
             time.sleep(random.uniform(lo, hi))
@@ -745,6 +750,8 @@ def main():
             for f in result["grew_most"]:
                 print(f"  {f['before']:>12} -> {f['after']:>12}  {f['file']}")
         print(f"model calls: {MODEL['calls']} (tool steps {MODEL['tool_calls']}, non-task {MODEL['other']})")
+        calls = max(MODEL["calls"], 1)
+        print(f"model input per call: {MODEL['in_chars'] // calls} chars, of which system prompt {MODEL['system_chars'] // calls}")
         if args.out:
             with open(args.out, "w") as f:
                 json.dump(result, f, indent=1)
