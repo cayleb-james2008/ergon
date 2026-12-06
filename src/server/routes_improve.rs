@@ -48,6 +48,10 @@ pub(super) fn try_route_improve(
             let r = improve::add_case(root, text(&body, "target"), text(&body, "id"), text(&body, "input"), body["checks"].clone(), text(&body, "split"), body["gold"].as_str());
             done(stream, r.map(|_| json!({"ok": true})))
         }
+        ("POST", "/auto") => {
+            improve::set_auto_propose(root, body["on"].as_bool().unwrap_or(false), who);
+            respond_json(stream, 200, &json!({"auto_propose": improve::auto_propose_on(root)}))
+        }
         ("POST", "/pause") => {
             improve::set_paused(root, body["on"].as_bool().unwrap_or(true), who);
             respond_json(stream, 200, &json!({"paused": improve::paused(root)}))

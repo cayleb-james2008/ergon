@@ -1142,6 +1142,9 @@ pub(super) fn try_route_runs_and_chat(
             // the task the person typed (the no-key path used to drop
             // it, so the message vanished on reload).
             let by_person = from_a_person(req);
+            if by_person {
+                crate::improve::note_request(&state.cfg, &person.id, &message);
+            }
             let (thread_id, history, asked) = {
                 let mut store = runtime.store.lock().unwrap();
                 let requested = parsed["thread_id"].as_str().unwrap_or("");

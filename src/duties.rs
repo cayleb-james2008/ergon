@@ -339,3 +339,35 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
     update_state(ctx.root, |st| st["last_run_ms"] = json!(now_millis()));
     ran
 }
+
+/// The built-in wording of each prompt the duties use, by the name the improvement loop knows it by.
+pub const DEFAULTS: [(&str, &str); 2] = [(INVOICE_TARGET, INVOICE_PROMPT), (QUOTE_TARGET, QUOTE_PROMPT)];
+
+/// The improvement loop's housekeeping, run with the other duties: count cards left unanswered, turn
+/// hotspots into proposals when an administrator has switched that on, test what is waiting, put what
+/// passes on the administrators' Today lists, check rollouts and let old proposals expire.
+pub fn improve_cycle(ctx: &Ctx, now: u64) {
+    let root = ctx.root;
+    let dirs: Vec<(String, PathBuf)> = people(ctx).iter().map(|p| (p.id.clone(), root.person_config(p).data_dir)).collect();
+    improve::sweep_abandoned(root, &dirs, now);
+    if !improve::paused(root) {
+        if improve::auto_propose_on(root) && root.model_configured() {
+            let rewrite = |current: &str, summary: &str| {
+                model_text(root, "You improve written instructions for an office assistant. Keep them short and keep every rule they already have.", &format!("Current instructions:\n{current}\n\nWhat went wrong: {summary}\n\nWrite the improved instructions only."))
+            };
+            improve::propose_from_signals(root, now, &DEFAULTS, &rewrite);
+        }
+        let run = model_runner(root);
+        let admins: Vec<PathBuf> = crate::it_duties::admin_dirs(&crate::it_duties::Ctx { root: ctx.root, auth: ctx.auth, people: ctx.people }).into_iter().map(|a| a.1).collect();
+        for p in improve::list(root).iter().filter(|p| p["status"] == "proposed") {
+            let id = p["id"].as_str().unwrap_or("");
+            if improve::test(root, id, &run).is_ok_and(|t| t["status"] == "ready") {
+                improve::post_cards(root, id, &admins);
+            }
+        }
+    }
+    improve::expire_old(root, now);
+    for p in improve::list(root).iter().filter(|p| p["status"] == "canary") {
+        let _ = improve::advance(root, p["id"].as_str().unwrap_or(""));
+    }
+}

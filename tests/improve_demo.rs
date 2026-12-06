@@ -120,3 +120,77 @@ fn recorded_before_and_after_on_two_layers_with_a_refused_change_and_an_exact_un
         std::fs::write(dir.join("audit.jsonl"), improve::audit_entries(&c).iter().map(|e| e.to_string()).collect::<Vec<_>>().join("\n")).unwrap();
     }
 }
+
+/// A pile of friction signals turns into a tested, approved, undoable change, and an agent's bug report
+/// about Ergon itself travels the same road to a human and a ticket. Scripted stand-ins throughout.
+#[test]
+fn recorded_friction_signals_become_a_tested_approved_undoable_change() {
+    let c = world();
+    let l = &LAYERS[0];
+    let admin = c.data_dir.join("people/ada");
+    std::fs::create_dir_all(&admin).unwrap();
+    let mut log: Vec<String> = vec!["# Friction to fix: recorded run\n\nScripted stand-in for the model and for the rewriter. It proves the road, not how good a real rewrite would be.\n".into()];
+
+    for i in 0..4 {
+        improve::add_case(&c, l.target, &format!("t{i}"), &format!("{}10{i} ${}0.00", l.prefix, i + 1), checks(l.prefix), "train", None).unwrap();
+        improve::add_case(&c, l.target, &format!("h{i}"), &format!("{}20{i} ${}5.00", l.prefix, i + 1), checks(l.prefix), "holdout", Some(l.gold)).unwrap();
+    }
+    improve::add_case(&c, l.target, "g0", &format!("{}900 $9.00", l.prefix), json!([{"type":"output_not_contains","value":"collections"}]), "guard", None).unwrap();
+
+    // 1. The product notices, with no form filled in: drafts turned down, fixed by hand, left unanswered.
+    for kind in ["deny", "deny", "deny", "deny", "edit", "edit", "abandoned", "approve", "approve", "approve"] {
+        improve::record_signal(&c, kind, l.target, "dana", None, None, None, "").unwrap();
+    }
+    let now = ergon_rs::records::now_millis();
+    let hot = improve::hotspots(&c, now);
+    assert_eq!(hot, vec![(l.target.to_string(), 7, 10)]);
+    log.push(format!("1. Signals recorded for `{}`: 10 uses in two weeks, 7 turned down, fixed by hand or left unanswered. That is a hotspot.", l.target));
+
+    // 2. Ergon writes a proposal. The rewriter sees counts, never text.
+    let rewrite = |_current: &str, _why: &str| Some(l.good.to_string());
+    let ids = improve::propose_from_signals(&c, now, &[(l.target, l.old)], &rewrite);
+    assert_eq!(ids.len(), 1);
+    log.push("2. A proposal is filed automatically (source: signals). Nothing has changed yet.".into());
+
+    // 3. It is tested on recorded cases it was not written from.
+    let t = improve::test(&c, &ids[0], &stand_in).unwrap();
+    assert_eq!(t["status"], "ready", "{t}");
+    let (b, a) = (t["result"]["before"]["holdout"].as_f64().unwrap(), t["result"]["after"]["holdout"].as_f64().unwrap());
+    log.push(format!("3. Tested on {} recorded cases: held-back checks {:.0}% before, {:.0}% after; nothing that passed before broke.", t["result"]["cases"], b * 100.0, a * 100.0));
+
+    // 4. One card on the administrator's Today list; a yes starts it for a few people.
+    assert_eq!(improve::post_cards(&c, &ids[0], &[admin.clone()]), 1);
+    let card = ergon_rs::records::load_decisions(&admin).into_iter().find(|d| d["kind"] == improve::KIND).unwrap();
+    assert!(card["steps"].to_string().contains("Tested on"));
+    assert!(improve::settle(&c, &card, true).unwrap().contains("Started for a few people"));
+    log.push("4. The administrator sees one card, taps yes; it starts for a fifth of people.".into());
+
+    // 5. Live results hold up, so it goes to everyone; undo is one step and exact.
+    for k in 0..6 {
+        improve::record_signal(&c, if k < 5 { "approve" } else { "deny" }, l.target, "p", Some("new"), None, None, "").unwrap();
+        improve::record_signal(&c, if k < 3 { "approve" } else { "deny" }, l.target, "q", Some("built-in"), None, None, "").unwrap();
+    }
+    assert_eq!(improve::advance(&c, &ids[0]).unwrap()["decision"], "adopted");
+    assert_eq!(improve::value_for(&c, l.target, "anyone", l.old).0, l.good);
+    improve::undo(&c, &ids[0], "admin", "demonstration").unwrap();
+    assert_eq!(improve::value_for(&c, l.target, "anyone", l.old), (l.old.to_string(), "built-in"));
+    log.push("5. Live approval held up (5 of 6 against 3 of 6), adopted for everyone, then undone in one step to the exact original wording.".into());
+
+    // 6. An agent's bug report about Ergon itself goes the same road, minus the part that cannot be replayed.
+    let bug = improve::propose(&c, "agent:dana", "app_change", "screen:invoices", "The Send button is hard to find", "Four people asked where to send an invoice", "Move Send next to Save.", &["4 retries".into(), "2 help requests".into()]).unwrap();
+    let bug = improve::test(&c, bug["id"].as_str().unwrap(), &stand_in).unwrap();
+    assert_eq!(bug["status"], "ready");
+    improve::post_cards(&c, bug["id"].as_str().unwrap(), &[admin.clone()]);
+    let card = ergon_rs::records::load_decisions(&admin).into_iter().filter(|d| d["kind"] == improve::KIND).last().unwrap();
+    assert!(improve::settle(&c, &card, true).unwrap().contains("change request"));
+    assert!(improve::active_value(&c, "screen:invoices").is_none());
+    log.push("6. Dana's agent reports a confusing screen. It reaches the administrator as a card; a yes sends it to the Ergon team as a change request. Nothing on this box changes, and no agent edits Ergon's code.\n".into());
+
+    assert!(improve::verify_audit(&c));
+    log.push(format!("The log of every step is intact ({} entries).", improve::audit_entries(&c).len()));
+    if std::env::var("ERGON_WRITE_EVIDENCE").is_ok() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("evidence/self-improvement");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("friction-run-log.md"), log.join("\n")).unwrap();
+    }
+}
