@@ -296,18 +296,22 @@ fn config(root: &Config) -> Result<Value, String> {
 }
 
 /// Runs one of the operator's own commands. The output's tail is kept for the card.
-fn run(cmd: &str, cwd: &Path, env: &[(&str, String)], log_path: &Path) -> Result<(), String> {
+fn run(cmd: &str, cwd: &Path, env: &[(&str, String)], log_path: &Path, runs_patched_code: bool) -> Result<(), String> {
     let out = std::fs::File::create(log_path).map_err(|e| e.to_string())?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let shell = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
     let mut c = Command::new(shell.0);
     c.arg(shell.1).arg(cmd).current_dir(cwd).stdin(Stdio::null()).stdout(out).stderr(err);
-    // The code being built was written for a ticket, maybe by a model: it gets none of this
-    // server's settings, keys or passwords.
-    c.env_clear().env("GIT_TERMINAL_PROMPT", "0");
-    for k in ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "CARGO_HOME", "RUSTUP_HOME", "SystemRoot", "USERPROFILE", "TEMP", "TMP", "ComSpec", "PATHEXT"] {
-        if let Some(v) = std::env::var_os(k) {
-            c.env(k, v);
+    // Building and testing runs code written for a ticket, maybe by a model: it gets none of
+    // this server's settings, keys or passwords. Releasing runs only the operator's own
+    // commands, which need their sign-ins.
+    c.env("GIT_TERMINAL_PROMPT", "0");
+    if runs_patched_code {
+        c.env_clear().env("GIT_TERMINAL_PROMPT", "0");
+        for k in ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "CARGO_HOME", "RUSTUP_HOME", "SystemRoot", "USERPROFILE", "TEMP", "TMP", "ComSpec", "PATHEXT"] {
+            if let Some(v) = std::env::var_os(k) {
+                c.env(k, v);
+            }
         }
     }
     for (k, v) in env {
@@ -421,9 +425,9 @@ fn build_release(root: &Config, c: &Value, work: &Path, commit: &str, version: &
     let logs = dir(root).join("logs");
     std::fs::create_dir_all(&logs).map_err(|e| e.to_string())?;
     if test {
-        run(s(c, "test"), work, &env, &logs.join(format!("{version}-test.log"))).map_err(|e| format!("the tests failed ({e})"))?;
+        run(s(c, "test"), work, &env, &logs.join(format!("{version}-test.log")), true).map_err(|e| format!("the tests failed ({e})"))?;
     }
-    run(s(c, "build"), work, &env, &logs.join(format!("{version}-build.log"))).map_err(|e| format!("the build failed ({e})"))?;
+    run(s(c, "build"), work, &env, &logs.join(format!("{version}-build.log")), true).map_err(|e| format!("the build failed ({e})"))?;
     let mut sums = String::new();
     let mut hashes = serde_json::Map::new();
     let mut names: Vec<PathBuf> = std::fs::read_dir(&out).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.is_file()).collect();
@@ -544,7 +548,7 @@ fn ring_up(root: &Config, c: &Value, ring: &Value, commit: &str, version: &str) 
     let logs = dir(root).join("logs");
     for step in ["deploy", "health"] {
         if !s(ring, step).is_empty() {
-            run(s(ring, step), &work, &env, &logs.join(format!("{version}-{name}-{step}.log"))).map_err(|e| format!("{name}: {step} failed ({e})"))?;
+            run(s(ring, step), &work, &env, &logs.join(format!("{version}-{name}-{step}.log")), false).map_err(|e| format!("{name}: {step} failed ({e})"))?;
         } else if step == "health" {
             return Err(format!("{name}: no health check is set up, so it cannot be trusted"));
         }
