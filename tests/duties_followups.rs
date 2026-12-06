@@ -277,5 +277,5 @@ fn ignored_cards_are_nudged_then_set_aside_and_security_ones_wait() {
     assert_eq!((status(&week), status(&old), status(&alarm)), ("pending".into(), "expired".into(), "pending".into()));
     assert!(all.iter().find(|d| d["id"] == old).unwrap()["outcome"].as_str().unwrap().contains("Nothing was done"));
     let brief = all.iter().find(|d| d["kind"] == "daily_brief").unwrap()["steps"].to_string();
-    assert!(brief.contains("waited over a week") && brief.contains("1 request(s) nobody answered"), "{brief}");
+    assert!(brief.contains("waited over a week") && brief.contains("nothing was done: 1"), "{brief}");
 }

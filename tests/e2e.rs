@@ -2974,7 +2974,7 @@ fn delegation_draws_from_one_shared_step_budget() {
         json!({"tool": "delegate", "args": {"subagent": "researcher", "task": "Second sub-task"}})
             .to_string(),
     );
-    for _ in 0..40 {
+    for _ in 0..60 {
         replies.push(json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string());
     }
     replies.push(json!({"done": true, "summary": "Second sub-task done."}).to_string());
@@ -2988,13 +2988,15 @@ fn delegation_draws_from_one_shared_step_budget() {
     let port = start_app(cfg);
     let (status, body) = chat(port, "Delegate a lot of reading");
     assert_eq!(status, 500, "the run stops at the budget: {body}");
-    assert!(body.contains("worked on this for 24 steps"), "{body}");
+    assert!(body.contains("worked on this for 48 steps"), "{body}");
     let requests = stub.raw_requests.lock().unwrap();
     assert_eq!(
         requests.len(),
-        24,
+        48,
         "exactly the shared STEP_CAP of model calls happened, no multiplication"
     );
+    assert!(requests[40].contains("8 steps left"), "the agent hears the limit coming");
+    assert!(requests[46].contains("2 steps left"));
 }
 
 /// A quote needs the mail, the price list, the rules and the template at once: what was read stays in view.
