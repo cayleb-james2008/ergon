@@ -523,6 +523,35 @@ pub fn add_decision_with(
     id
 }
 
+/// Cards nobody answers are set aside instead of piling up: notes (brief, meeting prep) after two days,
+/// requests after two weeks, and nothing they ask for is done. Security, money and review cards wait
+/// for a real answer. Returns how many were set aside.
+pub fn set_aside_unanswered(person_data_dir: &Path, now: u64) -> usize {
+    const DAY: u64 = 86_400_000;
+    const STAY: [&str; 9] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "needs_review"];
+    with_records_lock(person_data_dir, || {
+        let mut items = load_decisions(person_data_dir);
+        let (mut n, mut changed) = (0, false);
+        for d in items.iter_mut().filter(|d| d["status"] == "pending") {
+            let kind = d["kind"].as_str().unwrap_or("");
+            let note = matches!(kind, "daily_brief" | "meeting_prep");
+            let age = now.saturating_sub(d["ts"].as_u64().unwrap_or(now));
+            if STAY.contains(&kind) || age < if note { 2 * DAY } else { 14 * DAY } {
+                continue;
+            }
+            d["status"] = json!("expired");
+            d["resolved_ts"] = json!(now);
+            d["outcome"] = json!(if note { "Old note, cleared." } else { "Nobody answered for two weeks, so this was set aside. Nothing was done." });
+            n += usize::from(!note);
+            changed = true;
+        }
+        if changed {
+            save_array(&decisions_path(person_data_dir), "decisions", &items);
+        }
+        n
+    })
+}
+
 /// Replace a settled decision's outcome text — for approvals whose
 /// action runs after the settle (it needs app state the records lock
 /// must not be held across, like the company library).

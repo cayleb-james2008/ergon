@@ -997,6 +997,8 @@ fn done_claim_without_writes_is_flagged_in_the_ledger() {
     let root = test_root("gate");
     let stub = start_stub_model(vec![
         "{\"done\": true, \"summary\": \"The report is ready in your workspace as Report.md — all compiled and delivered.\"}".to_string(),
+        // Asked once to make it or take it back, it repeats the claim.
+        "{\"done\": true, \"summary\": \"The report is ready in your workspace as Report.md — all compiled and delivered.\"}".to_string(),
     ]);
     let cfg = test_config(&root, Some("k"), format!("http://127.0.0.1:{}/v1", stub.port));
     let port = start_app(cfg);
@@ -1717,6 +1719,7 @@ fn done_gate_handles_spaced_filenames_and_full_ledger() {
         // 5: one run, three claims — written, pre-existing, invented.
         json!({"tool": "write_file", "args": {"path": "A.md", "content": "real"}}).to_string(),
         json!({"done": true, "summary": "Wrote A.md, B.md and Ghost.md."}).to_string(),
+        json!({"done": true, "summary": "Wrote A.md, B.md and Ghost.md."}).to_string(), // asked once, it insists
     ]);
     let cfg = test_config(&root, Some("k"), format!("http://127.0.0.1:{}/v1", stub.port));
     std::fs::write(cfg.workspace_dir.join("B.md"), "pre-existing").unwrap();

@@ -346,7 +346,8 @@ def graph_err(code, text):
 
 
 SCOPES = {"offline_access": "Stay connected", "User.Read": "See who you are", "Mail.Read": "Read your mail", "Mail.ReadWrite": "Read and organize your mail", "Mail.Send": "Send mail as you",
-          "Calendars.Read": "Read your calendar", "Calendars.ReadWrite": "Read and change your calendar", "Files.Read": "Read your files", "Files.ReadWrite": "Read and change your files"}
+          "Calendars.Read": "Read your calendar", "Calendars.ReadWrite": "Read and change your calendar", "Files.Read": "Read your files", "Files.ReadWrite": "Read and change your files",
+          "ChannelMessage.Read.All": "Read your Teams channels", "ChannelMessage.Send": "Post in Teams channels as you", "Team.ReadBasic.All": "See which teams you are in"}
 
 
 class Login(Handler):

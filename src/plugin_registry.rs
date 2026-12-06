@@ -1,7 +1,7 @@
 //! Auto-updating Plugin Catalog & Live Official MCP Registry Adapter.
 //!
 //! Combines:
-//! 1. The embedded baseline catalog (`catalog/plugins.json`, 32 workplace apps)
+//! 1. The embedded baseline catalog (`catalog/plugins.json`, 37 workplace apps)
 //!    so Ergon starts offline immediately with zero network dependency.
 //! 2. Remote curated catalog updates (`ergon_manifest` feeds, `0600` cached in
 //!    `<root_data_dir>/plugin_registry_cache.json`).
