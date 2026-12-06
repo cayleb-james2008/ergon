@@ -14,7 +14,7 @@ Everything is in `/opt/ergon`:
 |---|---|
 | Settings and the admin password | `ergon.conf` (only root can read it) |
 | Company data | Docker volume `ergon_ergon_data` (survives updates and restarts) |
-| Backups | `backups/`, made nightly at 03:15 with Ergon's own backup tool; the newest 14 are kept. Copy them off the server too. They do not contain the vault key (`.vault.key` in the data folder, or `ERGON_SECRET_KEY`), so keep a copy of that somewhere else: without it, restored connector passwords and sign-ins cannot be read |
+| Backups | `backups/`, made nightly at 03:15 with Ergon's own backup tool; the newest 14 are kept. Copy them off the server too. They do not contain the vault key (`ERGON_SECRET_KEY` in `ergon.conf`), so keep a copy of `ergon.conf` somewhere else: without it, restored connector passwords and sign-ins cannot be read. Only root can read the backups folder; a log of each nightly run is in `backups/backup.log` |
 | Update | `sudo /opt/ergon/update.sh`: backs up, pulls the newest Ergon, and puts the old one back if the new one does not answer |
 
 Options: `--tls-internal` (Caddy's own private certificate, for tests or a server with no public name), `--image` (another Ergon image), `--dir`, `--http-port`, `--https-port`.

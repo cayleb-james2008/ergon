@@ -22,7 +22,7 @@ For a company install you almost always want the first row. The public image can
 5. **Storages:** add a persistent volume mounted at `/data`. Without it everything is lost on redeploy.
 6. **Environment variables** (the full list is in the table below). Minimum:
    - `ERGON_PUBLIC_URL=https://ergon.example.com`
-   - `ERGON_TRUST_PROXY=1` (already the image default)
+   - `ERGON_TRUST_PROXY=1` (set in `docker-compose.coolify.yml`; the image itself no longer believes forwarded addresses)
    - `ERGON_ADMIN_USER=<admin username>` and `ERGON_ADMIN_PASSWORD=<long random password>`: the administrator exists from the first second, so nobody else can claim it.
    - `ERGON_MGMT_ALLOW_IPS=<public address(es) of the admin's office or desktop box>`: who may open `/manage` (see "Admin console access").
    - Model: `ERGON_MODEL_BASE_URL`, `ERGON_MODEL_ID`, and either `ERGON_MODEL_API_KEY` (one company key) or leave the key empty and assign each employee their own key in the management app (**AI Keys**).

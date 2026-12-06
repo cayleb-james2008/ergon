@@ -26,7 +26,6 @@ ENV ERGON_HOST=0.0.0.0 \
     ERGON_PORT=8787 \
     ERGON_DATA_DIR=/data \
     ERGON_NO_OPEN=1 \
-    ERGON_TRUST_PROXY=1 \
     ERGON_DISABLE_HOST_APP_SCAN=1 \
     ERGON_MODEL_BASE_URL=https://opencode.ai/inference/go/openai/v1 \
     ERGON_MODEL_ID=hy4-flash
