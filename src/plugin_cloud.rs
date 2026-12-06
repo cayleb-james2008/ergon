@@ -1328,6 +1328,18 @@ pub fn execute_native_cloud_action(
             )?;
             format!("Microsoft Graph synced {} Outlook message(s) into workspace/{rel}.", items.len())
         }
+        ("outlook-mail", "search_mail") => {
+            let q = args["query"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("search_mail needs args.query")?;
+            let top = args["limit"].as_u64().unwrap_or(10).clamp(1, 25);
+            let url = ms_endpoint(&app, &format!("/me/messages?$search=%22{}%22&$top={top}&$select=subject,from,receivedDateTime", url_encode_component(&q.replace('"', ""))));
+            let v = http_get_json(&cfg.data_dir, &url, &token, "Outlook search")?;
+            let items = v["value"].as_array().cloned().unwrap_or_default();
+            let lines: Vec<String> = items
+                .iter()
+                .map(|m| format!("{} ({})", m["subject"].as_str().unwrap_or("(no subject)"), m["from"]["emailAddress"]["address"].as_str().unwrap_or("")))
+                .collect();
+            format!("Outlook found {} message(s){}.", items.len(), if lines.is_empty() { String::new() } else { format!(": {}", lines.join("; ")) })
+        }
         ("outlook-mail", "send_mail") => {
             let to = args["to"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("send_mail needs args.to")?;
             let subject = args["subject"].as_str().unwrap_or("Message from Ergon");
@@ -1389,6 +1401,14 @@ pub fn execute_native_cloud_action(
                 items.len(),
                 if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) }
             )
+        }
+        ("onedrive-sharepoint", "find_files") => {
+            let q = args["query"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("find_files needs args.query")?;
+            let url = ms_endpoint(&app, &format!("/me/drive/root/search(q='{}')?$top=10&$select=id,name,size", url_encode_component(&q.replace('\'', ""))));
+            let v = http_get_json(&cfg.data_dir, &url, &token, "OneDrive search")?;
+            let items = v["value"].as_array().cloned().unwrap_or_default();
+            let names: Vec<String> = items.iter().take(6).map(|i| i["name"].as_str().unwrap_or("item").to_string()).collect();
+            format!("OneDrive found {} file(s){}.", items.len(), if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) })
         }
         ("onedrive-sharepoint", "publish_file") => {
             let (fname, bytes) = read_workspace_upload_bytes(cfg, args, "deliverable.txt")?;
