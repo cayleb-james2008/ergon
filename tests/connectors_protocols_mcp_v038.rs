@@ -277,19 +277,38 @@ fn smtp_loopback_mime_binary_attachment_and_strict_client_approval() {
         assert_eq!(mode, 0o600);
     }
 
+    // Mail the agent sends is always held for approval, even on a connector
+    // without require_approval; approving it sends it.
+    let approve_pending = || {
+        let dec = records::load_decisions(&td.cfg.data_dir)
+            .into_iter()
+            .find(|d| d["kind"] == "connector_delivery" && d["status"] == "pending")
+            .expect("held delivery");
+        let (_, app_json, _) = http_req(
+            addr,
+            "POST",
+            &format!("/api/decisions/{}/approve", dec["id"].as_str().unwrap()),
+            "",
+        );
+        app_json["outcome"].as_str().unwrap_or("").to_string()
+    };
+
     // 0. Sending is off by default: nothing reaches the mail server.
     std::env::remove_var("ERGON_MAIL_SEND");
     let off = execute_tool(
         &td.cfg,
         "invoke_connector",
         &json!({ "connector_id": conn_id, "subject": "Held", "body": "Held." }),
-    );
-    assert!(format!("{off:?}").contains("nothing was sent"), "{off:?}");
+    )
+    .unwrap();
+    assert!(off.contains("parked for your person's approval"), "{off}");
+    let off = approve_pending();
+    assert!(off.contains("nothing was sent"), "{off}");
     assert!(captured.lock().unwrap().is_empty());
     std::env::set_var("ERGON_MAIL_SEND", "on");
 
-    // 1. Direct SMTP delivery with binary attachment + dot-stuffing check.
-    let res = execute_tool(
+    // 1. SMTP delivery with binary attachment + dot-stuffing check.
+    let held = execute_tool(
         &td.cfg,
         "invoke_connector",
         &json!({
@@ -300,7 +319,9 @@ fn smtp_loopback_mime_binary_attachment_and_strict_client_approval() {
         }),
     )
     .unwrap();
-    assert!(res.contains("delivered via connector"), "{res}");
+    assert!(held.contains("parked for your person's approval"), "{held}");
+    let res = approve_pending();
+    assert!(res.contains("Approved and delivered"), "{res}");
 
     {
         let msgs = captured.lock().unwrap();

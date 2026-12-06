@@ -1207,7 +1207,12 @@ pub(super) fn try_route_system(
             }
             let code = query_param(&req.query, "code").unwrap_or_default();
             let state_param = query_param(&req.query, "state").unwrap_or_default();
-            let session_pid = principal.map(|p| p.active_person_id.as_str());
+            // Without sign-in enforced there is no session; the request's person stands in.
+            let session_pid = match principal {
+                Some(p) => Some(p.active_person_id.as_str()),
+                None if !auth_enforced => Some(person.id.as_str()),
+                None => None,
+            };
             match crate::plugin_cloud::complete_oauth_callback(
                 &root_cfg.data_dir,
                 &code,

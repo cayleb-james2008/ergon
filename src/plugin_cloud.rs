@@ -746,21 +746,23 @@ pub fn complete_oauth_callback(
     }
 
     let now = records::now_millis();
+    // The callback must come from the same person who started the flow:
+    // otherwise someone else's sign-in would land in the starter's vault.
     let pending = {
         let mut guard = pending_map().lock().unwrap_or_else(|p| p.into_inner());
         guard.retain(|_, f| now.saturating_sub(f.created_ms) < PENDING_TTL_MS);
-        guard.remove(state_param)
-    }
-    .ok_or_else(|| (400, "invalid or expired OAuth state parameter".to_string()))?;
-
-    if let Some(sid) = session_person_id {
-        if !sid.is_empty() && sid != pending.person_id {
+        let flow = guard
+            .get(state_param)
+            .ok_or_else(|| (400, "invalid or expired OAuth state parameter".to_string()))?;
+        if session_person_id.map(str::trim).filter(|s| !s.is_empty()) != Some(flow.person_id.as_str()) {
             return Err((
                 403,
                 "OAuth callback session does not match the signed-in user".to_string(),
             ));
         }
+        guard.remove(state_param)
     }
+    .ok_or_else(|| (400, "invalid or expired OAuth state parameter".to_string()))?;
 
     let policy = crate::load_workspace_policy(&pending.person_data_dir);
     if policy.block_outbound_fetch || policy.profile == "air_gapped" {
