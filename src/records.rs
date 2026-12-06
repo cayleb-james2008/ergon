@@ -21,10 +21,12 @@ use std::sync::Mutex;
 /// silently lose each other's records (and mint colliding ids from
 /// the same loaded length). The lock is never held across a model
 /// call or a Rune run; it guards file sequences only.
-static RECORDS_LOCK: Mutex<()> = Mutex::new(());
-
-fn with_records_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = RECORDS_LOCK.lock().unwrap();
+///
+/// The lock is per person: one person's saves never wait on another's.
+/// Invoices and time entries span people, so they share one key (`""`).
+fn with_records_lock<T>(key: &Path, f: impl FnOnce() -> T) -> T {
+    let lock = crate::tools::path_lock(key);
+    let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
     f()
 }
 
@@ -322,7 +324,7 @@ fn append_entry(
     engagement_id: Option<&str>,
     usage: Option<&RunUsage>,
 ) {
-    with_records_lock(|| {
+    with_records_lock(&cfg.data_dir, || {
         let path = work_path(&cfg.data_dir);
         let mut items = load_array(&path, "entries");
         let mut entry = json!({
@@ -450,7 +452,7 @@ pub fn add_decision_with(
     thread_id: &str,
     extra: Value,
 ) -> String {
-    let id = with_records_lock(|| {
+    let id = with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let ts = now_millis();
         let id = format!("d{ts}-{}", next_seq());
@@ -499,7 +501,7 @@ pub fn add_decision_with(
 /// action runs after the settle (it needs app state the records lock
 /// must not be held across, like the company library).
 pub fn set_decision_outcome(person_data_dir: &Path, id: &str, outcome: &str) -> Option<Value> {
-    with_records_lock(|| {
+    with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let idx = items.iter().position(|d| d["id"].as_str() == Some(id))?;
         items[idx]["outcome"] = json!(outcome);
@@ -511,7 +513,7 @@ pub fn set_decision_outcome(person_data_dir: &Path, id: &str, outcome: &str) -> 
 
 /// Rewrites the body of a held message before it is sent. Returns the old body.
 pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> Result<String, String> {
-    with_records_lock(|| {
+    with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let d = items.iter_mut().find(|d| d["id"].as_str() == Some(id)).ok_or("decision not found")?;
         let old = d["payload"]["body"].as_str().ok_or("this one has no message text to change")?.to_string();
@@ -549,7 +551,7 @@ pub fn resolve_decision(
     // must not both execute. Network-bound connector deliveries
     // transition state atomically under the lock and execute right
     // after releasing it.
-    let (decision, outcome, kind) = with_records_lock(|| {
+    let (decision, outcome, kind) = with_records_lock(&cfg.data_dir, || {
         let path = decisions_path(&cfg.data_dir);
         let mut items = load_decisions(&cfg.data_dir);
         let idx = items
@@ -685,7 +687,7 @@ fn pattern_key(task: &str) -> String {
 /// an app's own template in the log is the app being used, not a new
 /// repeated request (counting it offered an app of an app run).
 pub fn refresh_offers(cfg: &Config, suite: &Suite, library: &Library) -> Vec<Value> {
-    with_records_lock(|| {
+    with_records_lock(&cfg.data_dir, || {
         let work_all = load_work(&cfg.data_dir);
         // The scan is over recent work only — the log grows forever,
         // and a pattern from a year ago is not a live habit.
@@ -789,7 +791,7 @@ pub fn refresh_offers(cfg: &Config, suite: &Suite, library: &Library) -> Vec<Val
 }
 
 pub fn set_offer_status(person_data_dir: &Path, id: &str, status: &str) -> Result<Value, String> {
-    with_records_lock(|| {
+    with_records_lock(person_data_dir, || {
         let mut offers = load_offers(person_data_dir);
         let idx = offers
             .iter()
@@ -2611,7 +2613,7 @@ pub fn usage_ledger_path(person_data_dir: &Path) -> PathBuf {
 }
 
 pub fn append_usage_ledger(person_data_dir: &Path, entry: &UsageLedgerEntry) {
-    with_records_lock(|| {
+    with_records_lock(person_data_dir, || {
         let path = usage_ledger_path(person_data_dir);
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -2673,7 +2675,7 @@ fn load_usage_ledger_unlocked(person_data_dir: &Path) -> Vec<UsageLedgerEntry> {
 }
 
 pub fn load_usage_ledger(person_data_dir: &Path) -> Vec<UsageLedgerEntry> {
-    with_records_lock(|| load_usage_ledger_unlocked(person_data_dir))
+    with_records_lock(person_data_dir, || load_usage_ledger_unlocked(person_data_dir))
 }
 
 pub fn engagement_spent_usd(
@@ -2731,7 +2733,7 @@ pub fn consume_approved_budget_gate(
     person_data_dir: &Path,
     engagement_id: &str,
 ) -> Option<String> {
-    with_records_lock(|| {
+    with_records_lock(person_data_dir, || {
         let path = decisions_path(person_data_dir);
         let mut items = load_decisions(person_data_dir);
         let idx = items.iter().position(|d| {
@@ -3253,7 +3255,7 @@ fn save_time_entries_unlocked(
 }
 
 pub fn load_time_entries(person_data_dir: &Path) -> Vec<TimeExpenseEntry> {
-    with_records_lock(|| load_time_entries_unlocked(person_data_dir))
+    with_records_lock(Path::new(""), || load_time_entries_unlocked(person_data_dir))
 }
 
 pub fn create_time_entry(
@@ -3350,7 +3352,7 @@ pub fn create_time_entry(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| date_string_local(ts_ms));
 
-    with_records_lock(|| {
+    with_records_lock(Path::new(""), || {
         let mut entries = load_time_entries_unlocked(person_data_dir);
         let id = format!("te-{ts_ms}-{}", next_seq());
         let entry = TimeExpenseEntry {
@@ -3382,7 +3384,7 @@ pub fn delete_time_entry(
     if target.is_empty() {
         return Err((400, "time entry id is required".to_string()));
     }
-    with_records_lock(|| {
+    with_records_lock(Path::new(""), || {
         let mut entries = load_time_entries_unlocked(person_data_dir);
         let Some(pos) = entries.iter().position(|e| e.id == target) else {
             return Err((404, "time entry not found".to_string()));
@@ -3695,7 +3697,7 @@ fn save_invoices_unlocked(person_data_dir: &Path, invoices: &[InvoiceRecord]) ->
 }
 
 pub fn load_invoices(person_data_dir: &Path) -> Vec<InvoiceRecord> {
-    with_records_lock(|| load_invoices_unlocked(person_data_dir))
+    with_records_lock(Path::new(""), || load_invoices_unlocked(person_data_dir))
 }
 
 fn md_safe_inline(raw: &str) -> String {
@@ -3897,7 +3899,7 @@ pub fn generate_invoice(
         _ => vec!["pdf".to_string(), "xlsx".to_string(), "json".to_string()],
     };
 
-    with_records_lock(|| {
+    with_records_lock(Path::new(""), || {
         let mut invoices = load_invoices_unlocked(root_data_dir_or_person(&cfg.data_dir));
         let max_inv_num = invoices
             .iter()
@@ -4154,7 +4156,7 @@ pub fn update_invoice_status(
         }
     }
 
-    with_records_lock(|| {
+    with_records_lock(Path::new(""), || {
         let mut invoices = load_invoices_unlocked(person_data_dir);
         let Some(inv) = invoices.iter_mut().find(|i| i.id == target_id) else {
             return Err((404, "invoice not found".to_string()));

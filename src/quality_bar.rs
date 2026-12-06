@@ -1,7 +1,7 @@
 //! Per-task quality bar and "better than last time, until good enough" loop.
 //!
 //! Stores per-person quality bars under `<person_data_dir>/quality_bars.json`
-//! with `0600` POSIX permissions, serialized through `QUALITY_LOCK`.
+//! with `0600` POSIX permissions, serialized per person through `with_quality_lock`.
 
 use crate::records::now_millis;
 use crate::slugify;
@@ -10,9 +10,7 @@ use crate::tripwire::sha256_hex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static QUALITY_LOCK: Mutex<()> = Mutex::new(());
 
 const FAMILY_STOPWORDS: [&str; 20] = [
     "the", "a", "an", "my", "please", "into", "and", "of", "to", "for", "me", "in", "on", "with",
@@ -27,8 +25,10 @@ const CRITERIA_STOPWORDS: [&str; 19] = [
 pub const STATUS_IMPROVING: &str = "improving";
 pub const STATUS_ACCEPTED: &str = "accepted_good_enough";
 
-fn with_quality_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = QUALITY_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+/// Per person, so one person's runs never wait on another's quality file.
+fn with_quality_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    let lock = crate::tools::path_lock(&quality_bars_path(person_data_dir));
+    let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
     f()
 }
 
@@ -320,7 +320,7 @@ fn save_stored_unlocked(person_data_dir: &Path, bars: &[StoredBar]) -> Result<()
 }
 
 pub fn load_quality_bars(person_data_dir: &Path) -> Vec<QualityBar> {
-    with_quality_lock(|| {
+    with_quality_lock(person_data_dir, || {
         load_stored_unlocked(person_data_dir)
             .into_iter()
             .map(|s| s.bar)
@@ -329,7 +329,7 @@ pub fn load_quality_bars(person_data_dir: &Path) -> Vec<QualityBar> {
 }
 
 pub fn get_quality_bar(person_data_dir: &Path, task_family: &str) -> Option<QualityBar> {
-    with_quality_lock(|| {
+    with_quality_lock(person_data_dir, || {
         load_stored_unlocked(person_data_dir)
             .into_iter()
             .map(|s| s.bar)
@@ -848,7 +848,7 @@ pub fn record_task_run(
         0.0
     };
 
-    with_quality_lock(|| {
+    with_quality_lock(person_data_dir, || {
         let mut bars = load_stored_unlocked(person_data_dir);
         let idx = match bars
             .iter()
@@ -985,7 +985,7 @@ pub fn apply_feedback(
         ));
     }
 
-    with_quality_lock(|| {
+    with_quality_lock(person_data_dir, || {
         let mut bars = load_stored_unlocked(person_data_dir);
         let idx = bars
             .iter()
