@@ -1,6 +1,6 @@
 //! Default App Plugin Library + Auto-Updating Catalog & Hybrid Cloud/Local Runtime.
 //!
-//! Ergon loads its curated baseline catalog (`catalog/plugins.json`, 32 workplace
+//! Ergon loads its curated baseline catalog (`catalog/plugins.json`, 37 workplace
 //! apps across Google Workspace, Microsoft 365 & Outlook, Business Apps, and On-Device Local)
 //! and merges in live curated catalog updates and Official MCP Registry community apps
 //! from `crate::plugin_registry`.
@@ -774,13 +774,14 @@ pub fn execute_plugin_action(
     args: &Value,
     thread_id: &str,
 ) -> Result<(String, &'static str), String> {
-    let spec = find_plugin_for_person(&cfg.data_dir, plugin_id)
-        .ok_or_else(|| format!("unknown plugin: {plugin_id}"))?;
-    let act_spec = spec
-        .actions
-        .iter()
-        .find(|a| a.name == action)
-        .ok_or_else(|| format!("plugin '{}' has no action '{}'", spec.name, action))?;
+    // Both misses say what to do next, so a model does not keep guessing at apps Ergon cannot reach.
+    let spec = find_plugin_for_person(&cfg.data_dir, plugin_id).ok_or_else(|| {
+        format!("unknown plugin: {plugin_id}. Ergon has no connection to that app, so stop trying it: work from files your person exports from it (CSV or Excel), or call learn_task to build a way to do this.")
+    })?;
+    let act_spec = spec.actions.iter().find(|a| a.name == action).ok_or_else(|| {
+        let names: Vec<&str> = spec.actions.iter().map(|a| a.name.as_str()).collect();
+        format!("plugin '{}' has no action '{}'. Its actions are: {}. If none of them fits, it cannot do this: work from files instead.", spec.name, action, names.join(", "))
+    })?;
 
     if act_spec.access == "write" {
         if let Some(why) = crate::connections::write_blocked(&records::infer_root_data_dir(&cfg.data_dir), &spec.id) {
@@ -946,7 +947,7 @@ pub fn execute_plugin_action(
             return Ok((detail, "cloud"));
         }
         return Err(format!(
-            "{} is not connected yet. Open Plugins -> Connect / Sign in with OAuth2 to configure credentials.",
+            "{} is not connected yet. Open Plugins -> Connect / Sign in with OAuth2 to configure credentials. Do not retry it in this task: tell your person it needs connecting and do the rest from their files.",
             spec.name
         ));
     }

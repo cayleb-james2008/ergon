@@ -1,6 +1,6 @@
 //! Integration tests for Ergon's Auto-Updating Default App Plugin Library:
-//! - 32 starter workplace plugins across Google Workspace (6), Microsoft 365 & Outlook (6),
-//!   Business Apps (18), and On-Device Local (2)
+//! - 37 starter workplace plugins across Google Workspace (7), Microsoft 365 & Outlook (6),
+//!   Business Apps (22), and On-Device Local (2)
 //! - Registry status block included in `GET /api/plugins`
 //! - Atomic 0600 `plugins.json` persistence for enable + preferred_mode (`auto` | `local` | `cloud`)
 //! - On-device local & hybrid execution (`list_workspace`, `office-excel.build_sheet`)
@@ -107,8 +107,8 @@ fn plugins_catalog_routes_and_0600_persistence() {
     let (st, body, raw) = http_req(addr, "GET", "/api/plugins", "");
     assert_eq!(st, 200, "{raw}");
     let items = body["plugins"].as_array().expect("plugins array");
-    assert_eq!(items.len(), 32, "expected 32 default plugins: {items:?}");
-    assert_eq!(body["summary"]["total"], json!(32));
+    assert_eq!(items.len(), 37, "expected 37 default plugins: {items:?}");
+    assert_eq!(body["summary"]["total"], json!(37));
     assert_eq!(body["summary"]["enabled_count"], json!(5));
     assert!(body["registry"]["auto_update"].is_string(), "missing registry block: {body}");
 
@@ -118,9 +118,9 @@ fn plugins_catalog_routes_and_0600_persistence() {
             .filter(|p| p["suite"].as_str() == Some(suite))
             .count()
     };
-    assert_eq!(count_suite("google"), 6);
+    assert_eq!(count_suite("google"), 7);
     assert_eq!(count_suite("microsoft"), 6);
-    assert_eq!(count_suite("business"), 18);
+    assert_eq!(count_suite("business"), 22);
     assert_eq!(count_suite("local"), 2);
 
     for id in [

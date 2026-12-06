@@ -316,6 +316,31 @@ const DOMAIN_RULES: &[DomainRule] = &[
         patterns: &["myshopify.com", "admin.shopify.com"],
     },
     DomainRule {
+        plugin_id: "google-admin",
+        label: "Google Admin",
+        patterns: &["admin.google.com"],
+    },
+    DomainRule {
+        plugin_id: "clio",
+        label: "Clio",
+        patterns: &["app.clio.com"],
+    },
+    DomainRule {
+        plugin_id: "shipstation",
+        label: "ShipStation",
+        patterns: &["shipstation.com"],
+    },
+    DomainRule {
+        plugin_id: "7shifts",
+        label: "7shifts",
+        patterns: &["7shifts.com"],
+    },
+    DomainRule {
+        plugin_id: "powerschool",
+        label: "PowerSchool",
+        patterns: &["powerschool.com"],
+    },
+    DomainRule {
         plugin_id: "postgres-sqlite",
         label: "Postgres & SQLite",
         patterns: &[
@@ -520,6 +545,31 @@ const PHRASE_RULES: &[PhraseRule] = &[
         plugin_id: "shopify",
         label: "Shopify",
         phrases: &["shopify"],
+    },
+    PhraseRule {
+        plugin_id: "google-admin",
+        label: "Google Admin",
+        phrases: &["google admin", "google workspace admin"],
+    },
+    PhraseRule {
+        plugin_id: "clio",
+        label: "Clio",
+        phrases: &["clio"],
+    },
+    PhraseRule {
+        plugin_id: "shipstation",
+        label: "ShipStation",
+        phrases: &["shipstation"],
+    },
+    PhraseRule {
+        plugin_id: "7shifts",
+        label: "7shifts",
+        phrases: &["7shifts"],
+    },
+    PhraseRule {
+        plugin_id: "powerschool",
+        label: "PowerSchool",
+        phrases: &["powerschool"],
     },
     PhraseRule {
         plugin_id: "postgres-sqlite",

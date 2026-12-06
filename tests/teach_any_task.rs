@@ -116,6 +116,7 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
         json!({"done": true, "summary": "I saw: 1. Open orders.csv 2. Add up the amount column 3. Write the total. Is that right, and do refunds count?"}),
         build(false, "Week total: 47.50"),
         json!({"done": true, "summary": "Built it and tried it on your orders.csv; it is waiting for your yes."}),
+        json!({"done": true, "summary": "Your yes is in: the weekly order total is ready to use."}), // the yes carries the task on
         json!({"tool": "improve_library_item", "args": {"item_id": "ITEM", "source": tool_source(true), "tests": tests_for("Week total: 42.50"), "note": "Refunds are left out of the total"}}),
         json!({"done": true, "summary": "Fixed: refunds are left out now."}),
     ];
@@ -158,6 +159,11 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     let library: Value = serde_json::from_str(&library).unwrap();
     let tool = library["items"].as_array().unwrap().iter().find(|i| i["name"] == "Weekly order total").expect("in the library").clone();
     *item.lock().unwrap() = tool["id"].as_str().unwrap().to_string();
+    let carried_on = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        http(app, "GET", "/api/threads/main", None).1.contains("ready to use")
+    });
+    assert!(carried_on, "after the yes the agent finishes the task");
 
     // 4. A correction changes the tool itself, checked by a new test and the old ones.
     say(app, "Next time leave refunds out of the total");
