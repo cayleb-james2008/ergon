@@ -76,35 +76,35 @@ export function CommandMenu({
           <CommandGroup heading="Ergon Control">
             <CommandItem onSelect={() => run(() => onSelectManagementSection?.("command"))}>
               <LayoutDashboard className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>Command Center</span>
+              <span>Company</span>
             </CommandItem>
             <CommandItem onSelect={() => run(() => onSelectManagementSection?.("delegations"))}>
               <GitBranch className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>Agent Delegations</span>
+              <span>Agent runs</span>
             </CommandItem>
             <CommandItem onSelect={() => run(() => onSelectManagementSection?.("tickets"))}>
               <Inbox className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>IT Triage</span>
+              <span>Help requests</span>
             </CommandItem>
-            <CommandItem onSelect={() => run(() => onSelectManagementSection?.("fleet"))}>
+            <CommandItem onSelect={() => run(() => onSelectManagementSection?.("people"))}>
               <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>Fleet &amp; Nodes</span>
+              <span>People</span>
             </CommandItem>
             <CommandItem onSelect={() => run(() => onSelectManagementSection?.("growth"))}>
               <TrendingUp className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>Growth &amp; Pulse</span>
+              <span>Growth loops</span>
             </CommandItem>
             <CommandItem onSelect={() => run(() => onSelectManagementSection?.("readiness"))}>
               <Gauge className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>Readiness &amp; Evals</span>
+              <span>Readiness</span>
             </CommandItem>
             <CommandItem onSelect={() => run(() => onSelectManagementSection?.("governance"))}>
               <ShieldCheck className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>Governance &amp; Audit</span>
+              <span>Security and audit</span>
             </CommandItem>
             <CommandItem onSelect={() => run(() => openThing("installer"))}>
               <Laptop className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-              <span>Enroll Employee Workstation</span>
+              <span>Add a computer</span>
             </CommandItem>
             <CommandItem onSelect={() => run(() => openThing("settings"))}>
               <Settings className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
