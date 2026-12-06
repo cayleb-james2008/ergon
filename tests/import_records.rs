@@ -282,6 +282,57 @@ fn old_system_data_lands_in_the_shared_database_for_the_right_roles_only() {
 }
 
 #[test]
+fn a_key_column_updates_changed_rows_adds_new_ones_and_removes_nothing() {
+    let env = TestEnv::new("import-key");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, _pm, _inst) = setup_multi_user(addr);
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let ctx = ToolCtx { library: lib, root_data_dir: env.cfg.data_dir.clone(), person_id: person_id_for(addr, &admin_cookie) };
+    let cfg = find_person_cfg(&env.cfg, &ctx.person_id);
+    let run = |args: Value| execute_tool_full(&cfg, &ctx, "import_records", &args).map(|s| serde_json::from_str::<Value>(&s).unwrap());
+    let total = |q: &str| http_req(addr, "GET", &format!("/api/company/db?table=imported&query={q}"), None, Some(&admin_cookie)).json()["total"].clone();
+
+    run(json!({ "source": "jobs", "key": "id", "columns": ["id", "status"], "rows": [["1", "open"], ["2", "open"]] })).unwrap();
+    // Next export: job 1 changed, job 3 is new, job 2 is missing from it.
+    let out = run(json!({ "source": "jobs", "key": "id", "columns": ["id", "status"], "rows": [["1", "done"], ["3", "open"]] })).unwrap();
+    assert_eq!(out["rows"], 3, "{out}");
+    assert_eq!(total("done"), 1);
+    assert_eq!(total("open"), 2, "job 1's old line is gone, jobs 2 and 3 remain");
+    assert!(run(json!({ "source": "jobs", "key": "nope", "columns": ["id"], "rows": [["1"]] })).is_err(), "unknown key column is refused");
+}
+
+#[test]
+fn documents_come_in_as_text_a_row_per_pdf_page_or_run_of_paragraphs() {
+    let env = TestEnv::new("import-docs");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, _pm, _inst) = setup_multi_user(addr);
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let ctx = ToolCtx { library: lib, root_data_dir: env.cfg.data_dir.clone(), person_id: person_id_for(addr, &admin_cookie) };
+    let cfg = find_person_cfg(&env.cfg, &ctx.person_id);
+    let run = |args: Value| execute_tool_full(&cfg, &ctx, "import_records", &args).map(|s| serde_json::from_str::<Value>(&s).unwrap());
+    let found = |q: &str| http_req(addr, "GET", &format!("/api/company/db?table=imported&query={q}"), None, Some(&admin_cookie)).json()["total"].clone();
+
+    std::fs::write(cfg.workspace_dir.join("policy.md"), "# Returns\n\nBleachers ship in 6 weeks.\n\nCall Pat for rush orders.").unwrap();
+    assert_eq!(run(json!({ "source": "policy", "file": "policy.md" })).unwrap()["rows"], 1);
+    assert_eq!(found("rush%20orders"), 1);
+
+    // A one-page PDF with a text layer, written by hand.
+    let objs = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 100]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+        "<</Length 56>>\nstream\nBT /F1 12 Tf 10 50 Td (Warranty lasts seven years) Tj ET\nendstream", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut offs = vec![];
+    for (i, o) in objs.iter().enumerate() { offs.push(pdf.len()); pdf.push_str(&format!("{} 0 obj\n{o}\nendobj\n", i + 1)); }
+    let xref = pdf.len();
+    pdf.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1));
+    for o in offs { pdf.push_str(&format!("{o:010} 00000 n \n")); }
+    pdf.push_str(&format!("trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF", objs.len() + 1));
+    std::fs::write(cfg.workspace_dir.join("warranty.pdf"), pdf).unwrap();
+    assert_eq!(run(json!({ "source": "warranty", "file": "warranty.pdf" })).unwrap()["rows"], 1);
+    assert_eq!(found("lasts"), 1, "{}", http_req(addr, "GET", "/api/company/db?table=imported&query=warranty.pdf", None, Some(&admin_cookie)).body);
+}
+
+#[test]
 fn big_sources_more_file_types_and_scheduled_refresh() {
     let env = TestEnv::new("import-big");
     let addr = spawn_server(env.cfg.clone());
