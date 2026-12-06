@@ -2200,8 +2200,9 @@ fn system_prompt_for_session(
             "- Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n",
         )
     };
+    let economy = token_economy::load_state(&cfg.data_dir);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
-        format!(
+        let full = format!(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
@@ -2299,7 +2300,8 @@ fn system_prompt_for_session(
             identity_block = identity_block,
             program_tools = program_tools,
             software_charter = software_charter
-        )
+        );
+        token_economy::fold_builtin_tools(full, &economy, task)
     };
     let mut mem_s = memory;
     let mut comp_s = company_memory_block;
