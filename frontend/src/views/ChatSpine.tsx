@@ -282,13 +282,6 @@ export function ChatSpine({
         ref={scrollRef}
         className="relative min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pt-5 pb-8 sm:px-6 sm:pt-6"
       >
-        {messages.length > 3 && (
-          <ScrollProgress
-            containerRef={scrollRef}
-            className="sticky top-0 z-20 h-0.5 bg-blue"
-          />
-        )}
-
         <div className="mx-auto flex w-full min-w-0 max-w-[760px] flex-col gap-5">
           {messages.length === 0 && !busy ? (
             <div className="flex w-full min-w-0 flex-col items-start gap-2 pb-2 sm:gap-4 sm:pt-4">
@@ -721,6 +714,7 @@ export function ChatSpine({
           )}
         </div>
       </div>
+      {messages.length > 3 && <ScrollProgress containerRef={scrollRef} className="absolute inset-x-0 top-0 z-20 h-0.5 bg-blue" />}
 
       {/* Calm Track-Until-Done Goal Card Panel */}
       {goalPanelOpen && (
