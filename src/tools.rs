@@ -2531,6 +2531,11 @@ pub fn execute_tool_full(
                     return skills::run_library_skill(cfg, &source, &values);
                 }
             }
+            // A coworker's tool from the company library: say how to get it rather than "unknown tool".
+            let shared = ctx.library.lock().unwrap().get(name).is_some_and(|i| matches!(i.kind.as_str(), "skill" | "tool") && !i.builtin);
+            if shared && !suite.installed.iter().any(|i| i == name) {
+                return Err(format!("'{name}' is in the company library but not in your suite yet: call install_item {{\"item_id\": \"{name}\"}}, then call it again."));
+            }
             execute_tool_with_scope(cfg, &ctx.root_data_dir, &ctx.person_id, name, args)
         }
     }

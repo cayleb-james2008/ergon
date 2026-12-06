@@ -175,10 +175,38 @@ fn settle_decision_for_card_action(
         }
     }
     state.search_cache.invalidate(&person.id);
+    continue_with_new_tool(state, person, runtime, &decision, &outcome);
     Ok((decision, outcome))
 }
 
 /// Build the shared execution environment for async pipeline workers.
+/// After the person says yes to a tool their agent built mid-task, the task carries on with it,
+/// instead of the person having to ask again.
+pub(super) fn continue_with_new_tool(state: &AppState, person: &Person, runtime: &Arc<PersonRuntime>, decision: &Value, outcome: &str) {
+    let tid = decision["thread_id"].as_str().unwrap_or("").to_string();
+    let cfg = effective_cfg(state, runtime);
+    if decision["kind"] != "tool_offer" || tid.is_empty() || !outcome.starts_with("Approved and installed") || !cfg.model_configured() {
+        return;
+    }
+    let message = format!("Yes, use the new tool \"{}\" and finish what I asked.", decision["tool_name"].as_str().unwrap_or(""));
+    let history = {
+        let mut store = runtime.store.lock().unwrap();
+        let h = store.history_json(&tid);
+        store.push(&tid, "user", &message);
+        h
+    };
+    let (live_runs, events, search_cache) = (state.live_runs.clone(), state.events.clone(), state.search_cache.clone());
+    let (person, runtime) = (person.clone(), runtime.clone());
+    let ctx = ToolCtx { library: state.library.clone(), root_data_dir: state.cfg.data_dir.clone(), person_id: person.id.clone() };
+    std::thread::spawn(move || {
+        let res = run_agent_with_options(&cfg, &ctx, &runtime.store, &tid, &message, &history, Some((&live_runs, &events, &person.id)), AgentLoopOptions::default());
+        search_cache.invalidate(&person.id);
+        if let Err(e) = res {
+            runtime.store.lock().unwrap().push(&tid, "error", &e);
+        }
+    });
+}
+
 pub(super) fn pipeline_exec_env(
     state: &AppState,
     _person: &Person,

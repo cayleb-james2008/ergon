@@ -5252,6 +5252,11 @@ fn run_agent_inner(
         );
     }
     let unwritten_named = drop_files_this_run_read(unwritten_named, &ledger.read);
+    // A run that ends waiting on the person ("say yes and I'll run it on clients.csv") claims nothing yet.
+    let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
+        d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started
+    });
+    let unwritten_named = if waiting_on_person { Vec::new() } else { unwritten_named };
     if !unwritten_named.is_empty() {
         let wrote = if ledger.written.is_empty() {
             "no files".to_string()

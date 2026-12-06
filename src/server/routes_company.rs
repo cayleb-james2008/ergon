@@ -299,6 +299,7 @@ pub(super) fn try_route_company_work(
                         }
                     }
                     state.search_cache.invalidate(&person.id);
+                    super::routes_runs::continue_with_new_tool(state, person, runtime, &decision, &outcome);
                     let approved = action == "approve";
                     let dec_artifact_id = decision["artifact_id"]
                         .as_str()
