@@ -39,6 +39,9 @@ pub mod harness_steward;
 pub mod hindsight_memory;
 pub mod duties;
 pub mod import;
+mod import_db;
+mod import_mail;
+mod import_web;
 pub mod improve;
 pub mod interactive_briefs;
 pub mod it_desk;
@@ -1711,15 +1714,16 @@ impl Store {
             t.messages
                 .iter()
                 .rev()
-                .filter(|m| m.role == "user" || m.role == "assistant")
+                .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
                 .take(13)
                 .any(|m| m.outside)
         })
     }
 
     /// The conversation so far, as model messages: the last 12
-    /// user/assistant turns (step and error lines are the ledger, not
-    /// conversation), each truncated. Without this the agent saw only
+    /// user/assistant turns (step lines are the ledger, not conversation),
+    /// each truncated. A request that failed shows how it ended: left
+    /// unanswered, the agent took it up again whatever was asked next. Without this the agent saw only
     /// the current task — a thread was a log, not a conversation, and
     /// "now change it" had nothing to refer to.
     pub fn history_json(&self, thread_id: &str) -> Vec<Value> {
@@ -1729,7 +1733,7 @@ impl Store {
         let turns: Vec<&ChatMessage> = t
             .messages
             .iter()
-            .filter(|m| m.role == "user" || m.role == "assistant")
+            .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
             .collect();
         turns
             .iter()
@@ -1737,7 +1741,11 @@ impl Store {
             .map(|m| {
                 json!({
                     "role": if m.role == "user" { "user" } else { "assistant" },
-                    "content": truncate(&m.content, 1500),
+                    "content": if m.role == "error" {
+                        format!("{}\n(That request ended here. Go back to it only if asked.)", truncate(&m.content, 1500))
+                    } else {
+                        truncate(&m.content, 1500)
+                    },
                 })
             })
             .collect()
@@ -2205,6 +2213,19 @@ fn system_prompt_for_session(
             "- Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n",
         )
     };
+    // The person's answers to the learning questions come in a later turn, and only chat text carries over.
+    let asked_in_thread = || {
+        let tid = thread_id.map(str::trim).filter(|s| !s.is_empty())?;
+        let history = Store::load(&cfg.data_dir.join("threads.json")).history_json(tid);
+        Some(history.iter().rev().take(6).any(|m| {
+            m["role"] == "user" && m["content"].as_str().is_some_and(is_new_recurring_work)
+        }))
+    };
+    let learn_first = if task.is_some_and(is_new_recurring_work) || asked_in_thread() == Some(true) {
+        " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that."
+    } else {
+        ""
+    };
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
@@ -2222,7 +2243,7 @@ fn system_prompt_for_session(
     let economy = token_economy::load_state(&cfg.data_dir);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n{today_line}{computer_line}\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what was accomplished>\"}}\n\n\
@@ -2353,6 +2374,19 @@ fn system_prompt_for_session(
         prompt = truncate(&prompt, MAX_SYSTEM_PROMPT_BYTES);
     }
     prompt
+}
+
+/// A request to take over a task from now on, where learning how the person does it comes first.
+fn is_new_recurring_work(task: &str) -> bool {
+    let t = task.to_lowercase();
+    [
+        "every monday", "every tuesday", "every wednesday", "every thursday", "every friday",
+        "every week", "every day", "every morning", "every month", "each morning", "each day",
+        "each week", "take that over", "take this over", "take it over", "from now on",
+        "learn how i do", "watch this recording",
+    ]
+    .iter()
+    .any(|p| t.contains(p))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3495,6 +3529,7 @@ fn run_loop(
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
     let mut claim_checked = false;
+    let mut last_tool = String::new();
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
     loop {
@@ -3542,6 +3577,7 @@ fn run_loop(
             thread_id,
             step_index: local_steps,
         });
+        llm::think_next_step(local_steps == 1 || matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
         let (reply, call_usage) =
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
@@ -3641,6 +3677,7 @@ fn run_loop(
             // wrapper twice in a long task should be nudged again, not have the task fail.
             Some(t) if !t.trim().is_empty() => {
                 json_retries = 0;
+                last_tool = t.to_string();
                 t.to_string()
             }
             _ if json_retries < 2 => {
@@ -3648,7 +3685,7 @@ fn run_loop(
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
                 messages.push(json!({
                     "role": "user",
-                    "content": "Protocol reminder: wrap tool calls with a \"tool\" key and an \"args\" object, like {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}, or finish with {\"done\": true, \"summary\": \"...\"}."
+                    "content": "Protocol reminder: that reply had no \"tool\" name. Send exactly {\"tool\": \"<tool name>\", \"args\": {...}} with the arguments inside \"args\" (for example {\"tool\": \"record_workflow\", \"args\": {\"title\": \"...\", \"steps\": [...]}}), or finish with {\"done\": true, \"summary\": \"...\"}."
                 }));
                 continue;
             }
@@ -3888,6 +3925,8 @@ fn run_loop(
             None => format!("Tool: {tool}"),
         };
         steps.push(step_line.clone());
+        // A step went through: protocol slips are counted per step, not per run, so a long run is not ended by its third slip.
+        json_retries = 0;
         let rendered_step = format!("{step_line}\n{}", truncate(&result_text, 500));
         push_live_step(live, rendered_step.clone());
         let newly_parked_decision = ok
@@ -5528,6 +5567,13 @@ mod v010_hardening_tests {
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn recurring_handover_asks_to_learn_first() {
+        assert!(is_new_recurring_work("Every Monday I make the sales report. Take that over?"));
+        assert!(is_new_recurring_work("from now on do my vendor follow-ups"));
+        assert!(!is_new_recurring_work("summarize sales.xlsx"));
+    }
 
     #[test]
     fn atomic_write_bytes_writes_and_replaces_cleanly() {

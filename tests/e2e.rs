@@ -2999,6 +2999,24 @@ fn delegation_draws_from_one_shared_step_budget() {
     assert!(requests[46].contains("2 steps left"));
 }
 
+/// Asked about an invoice, the agent once went back to a quote that had failed before: it only saw the unanswered request.
+#[test]
+fn a_new_question_after_a_failed_one_shows_how_the_old_one_ended() {
+    let root = test_root("failed-then-new");
+    let mut replies = vec![json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string(); ergon_rs::STEP_CAP];
+    replies.push(json!({"done": true, "summary": "They are right."}).to_string());
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    assert_eq!(chat(port, "Make the Juniper quote").0, 500);
+    let threads: Value = serde_json::from_str(&http(port, "GET", "/api/threads", None).1).unwrap();
+    let tid = threads["threads"][0]["id"].clone();
+    let (status, body) = http(port, "POST", "/api/chat", Some(&json!({"thread_id": tid, "message": "Who is right about the invoice?"}).to_string()));
+    assert_eq!(status, 200, "{body}");
+    let requests = stub.raw_requests.lock().unwrap();
+    let last = requests.last().unwrap();
+    assert!(last.contains("Make the Juniper quote") && last.contains("That request ended here"), "{last}");
+}
+
 /// A quote needs the mail, the price list, the rules and the template at once: what was read stays in view.
 /// Only a very long task folds old results, and a folded file can be read again in full.
 #[test]

@@ -637,6 +637,7 @@ pub fn park_tool_offer(
         "params": params,
         "test_report": report.to_json(),
     });
+    crate::records::replace_pending_tool_offers(&person_cfg.data_dir, &clean_name);
     let decision_id = add_decision_with(
         &person_cfg.data_dir,
         "tool_offer",
@@ -985,7 +986,10 @@ mod tests {
             .installed
             .contains(&"word-counter".to_string()));
 
-        let decisions = load_decisions(&person_cfg.data_dir);
+        // A second try of the same tool replaces the first card instead of adding one.
+        let pkg = stage_tool_for_approval(&root_data, &person_cfg, "alice", "t1", "Word Counter", "Counts words in a file",
+            vec!["path".into()], word_counter_source(), vec![tc_pass.clone()]).unwrap();
+        let decisions: Vec<Value> = load_decisions(&person_cfg.data_dir).into_iter().filter(|d| d["status"] == "pending").collect();
         assert_eq!(decisions.len(), 1);
         let d = &decisions[0];
         assert_eq!(d["kind"], "tool_offer");

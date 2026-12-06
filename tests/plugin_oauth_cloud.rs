@@ -181,6 +181,11 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                                 ] }
                             }),
                         ),
+                        ("GET", p) if p.starts_with("/v4/spreadsheets/sh-1?fields=") => (200, json!({ "sheets": [{ "properties": { "title": "Old Jobs" } }] })),
+                        ("GET", p) if p.starts_with("/v4/spreadsheets/sh-1/values/") => (
+                            200,
+                            json!({ "values": [["Job", "Customer", "Total"], ["J1", "Hartford Schools", "1200.50"], ["J2", "Acme"]] }),
+                        ),
                         ("POST", "/gmail/v1/users/me/messages/send") => (200, json!({ "id": "gm-sent-9" })),
                         ("GET", p) if p.starts_with("/calendar/v3/calendars/primary/events") => (
                             200,
@@ -197,6 +202,17 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                         ("POST", "/v4/spreadsheets") => (200, json!({ "spreadsheetId": "sh-88" })),
                         ("PUT", p) if p.starts_with("/v4/spreadsheets/") => (200, json!({ "updatedCells": 2 })),
                         // Microsoft Graph endpoints
+                        // Mail history, two pages; the first links to the second and holds a draft.
+                        ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages?$top=100") && p.contains("skiptoken=p2") => (
+                            200,
+                            json!({ "value": [{ "subject": "Old PO 17", "from": { "emailAddress": { "address": "vendor@contoso.test" } }, "toRecipients": [], "receivedDateTime": "2025-01-02T10:00:00Z", "bodyPreview": "PO 17 shipped", "isDraft": false }] }),
+                        ),
+                        ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages?$top=100") => (
+                            200,
+                            json!({ "@odata.nextLink": format!("http://127.0.0.1:{}{}&skiptoken=p2", addr.port(), p), "value": [
+                                { "subject": "Bleacher quote for Dist 4", "from": { "emailAddress": { "address": "pat@school.test" } }, "toRecipients": [{ "emailAddress": { "address": "alice@contoso.test" } }, { "emailAddress": { "address": "bids@contoso.test" } }], "receivedDateTime": "2026-12-01T09:00:00Z", "bodyPreview": "Please quote 12 rows", "isDraft": false },
+                                { "subject": "Unsent draft", "from": { "emailAddress": { "address": "alice@contoso.test" } }, "toRecipients": [], "receivedDateTime": "2026-12-02T09:00:00Z", "bodyPreview": "never sent", "isDraft": true }] }),
+                        ),
                         ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages") => (
                             200,
                             json!({ "value": [{
@@ -838,4 +854,120 @@ fn read_only_microsoft_still_searches_and_never_reaches_the_send_endpoints() {
 
     let (_, conns, _) = http_req(addr, "GET", "/api/connections", "");
     assert!(!conns.to_string().contains("tok-initial-1"), "tokens must never be listed");
+}
+
+#[test]
+fn outlook_mail_history_comes_in_read_only_and_only_from_the_signed_in_persons_own_mailbox() {
+    let _env = MAIL_ENV.lock().unwrap_or_else(|p| p.into_inner());
+    let td = CloudTestDir::new("microsoft-history");
+    let _policy = tripwire::ScopedLocalPolicy::new(&td.cfg.data_dir, Some(true), Some(true));
+    let mock = spawn_mock_cloud("microsoft");
+    let addr = spawn_server(td.cfg.clone());
+    let base = format!("http://127.0.0.1:{}", mock.addr.port());
+    let (st, _, raw) = http_req(addr, "PUT", "/api/plugins/oauth/apps", &json!({ "provider": "microsoft", "client_id": "ms-app-id-1", "tenant": "contoso.onmicrosoft.com",
+        "auth_url": format!("{base}/oauth/auth"), "token_url": format!("{base}/oauth/token"), "userinfo_url": format!("{base}/userinfo"), "api_base_url": base }).to_string());
+    assert_eq!(st, 200, "{raw}");
+
+    // Not connected yet: nothing is saved and the reason is plain.
+    let (st, _, raw) = http_req(addr, "POST", "/api/import/sources", &json!({ "name": "mail", "kind": "outlook" }).to_string());
+    assert_eq!(st, 400, "{raw}");
+    assert!(raw.contains("not connected"), "{raw}");
+
+    let (_, s_json, _) = http_req(addr, "POST", "/api/plugins/oauth/start", &json!({ "provider": "microsoft" }).to_string());
+    let state = extract_query_param(s_json["authorization_url"].as_str().unwrap(), "state");
+    assert_eq!(http_req(addr, "GET", &format!("/api/plugins/oauth/callback?code=ms-code-1&state={state}&json=1"), "").0, 200);
+
+    // Asking for someone else's mailbox is ignored: the saved source is the caller's own.
+    let (st, done, raw) = http_req(addr, "POST", "/api/import/sources", &json!({ "name": "mail", "kind": "outlook", "person": "someone-else", "every_hours": 24 }).to_string());
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(done["rows"], 2, "both pages, draft skipped: {done} {:?}", mock.hits.lock().unwrap().iter().map(|h| h.path.clone()).collect::<Vec<_>>());
+    let (_, listed, _) = http_req(addr, "GET", "/api/import/sources", "");
+    assert_ne!(listed["sources"][0]["saved"]["person"], json!("someone-else"));
+    let (_, hit, _) = http_req(addr, "GET", "/api/company/db?table=imported&query=bleacher", "");
+    assert_eq!(hit["rows"][0]["to"], "alice@contoso.test; bids@contoso.test");
+    assert_eq!(hit["rows"][0]["body"], "Please quote 12 rows");
+    assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=po%2017", "").1["total"], 1, "second page followed");
+    assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=unsent", "").1["total"], 0);
+
+    // Only reading: nothing but GETs left for the mailbox.
+    let writes: Vec<String> = mock.hits.lock().unwrap().iter().filter(|h| h.path.starts_with("/me") && h.method != "GET").map(|h| format!("{} {}", h.method, h.path)).collect();
+    assert!(writes.is_empty(), "{writes:?}");
+}
+
+/// A tiny web API for the business-app source: serves what `route` returns for each path and keeps every request.
+fn spawn_web_api(route: impl Fn(&str, u16) -> Value + Send + 'static) -> (u16, Arc<Mutex<Vec<(String, String)>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_bg = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut c) = conn else { break };
+            let Some((_, path, auth, _)) = read_http_message(&mut c) else { continue };
+            seen_bg.lock().unwrap().push((path.clone(), auth));
+            let body = route(&path, port).to_string();
+            let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    (port, seen)
+}
+
+#[test]
+fn business_app_sources_follow_pages_keep_the_token_home_and_google_sheets_read_through_the_signed_in_account() {
+    let _env = MAIL_ENV.lock().unwrap_or_else(|p| p.into_inner());
+    let td = CloudTestDir::new("web-sources");
+    let _policy = tripwire::ScopedLocalPolicy::new(&td.cfg.data_dir, Some(true), Some(true));
+    let (other_port, other_seen) = spawn_web_api(|_, _| json!({ "results": [] }));
+    let (port, seen) = spawn_web_api(move |path, port| match path.split('?').next().unwrap() {
+        "/contacts" if path.contains("after=2") => json!({ "results": [{ "id": "3", "properties": { "email": "lee@town.org", "firstname": null } }] }),
+        "/contacts" => json!({ "results": [{ "id": "1", "properties": { "email": "pat@school.edu", "firstname": "Pat" }, "tags": ["a", "b"] }, { "id": "2", "properties": { "email": "sam@x.test", "firstname": "Sam" } }],
+            "paging": { "next": { "link": format!("http://127.0.0.1:{port}/contacts?limit=2&after=2") } } }),
+        "/evil" => json!({ "results": [{ "id": "9" }], "paging": { "next": { "link": format!("http://127.0.0.1:{other_port}/steal") } } }),
+        "/table" if path.contains("offset=itr%2Frec2") => json!({ "records": [{ "id": "rec3", "fields": { "Name": "Third" } }] }),
+        "/table" => json!({ "records": [{ "id": "rec1", "fields": { "Name": "First" } }, { "id": "rec2", "fields": { "Name": "Second" } }], "offset": "itr/rec2" }),
+        _ => json!({}),
+    });
+    let addr = spawn_server(td.cfg.clone());
+    let base = format!("http://127.0.0.1:{port}");
+    let save = |body: Value| http_req(addr, "POST", "/api/import/sources", &body.to_string());
+    let found = |q: &str| http_req(addr, "GET", &format!("/api/company/db?table=imported&query={q}"), "").1["total"].as_u64().unwrap();
+
+    // Link-style pages, nested fields flattened, a null cell empty, the token sent on every request.
+    let r = save(json!({ "name": "crm", "kind": "rest", "app": "other", "url": format!("{base}/contacts?limit=2"), "rows_path": "results", "next_path": "paging.next.link", "connection": "tok-123" }));
+    assert_eq!(r.0, 200, "{}", r.2);
+    assert_eq!(r.1["rows"], 3);
+    assert_eq!(found("lee%40town.org"), 1);
+    let hit = http_req(addr, "GET", "/api/company/db?table=imported&query=pat%40school", "").1;
+    assert_eq!(hit["rows"][0]["properties.firstname"], "Pat");
+    assert_eq!(hit["rows"][0]["tags"], "[\"a\",\"b\"]");
+    assert!(seen.lock().unwrap().iter().all(|(_, a)| a == "Bearer tok-123"), "{:?}", seen.lock().unwrap());
+    // Token-style pages (Airtable's offset), with a value that needs encoding.
+    let r = save(json!({ "name": "tbl", "kind": "rest", "app": "other", "url": format!("{base}/table"), "rows_path": "records", "next_token_path": "offset", "next_token_param": "offset", "connection": "tok-123" }));
+    assert_eq!((r.0, r.1["rows"].clone()), (200, json!(3)), "{}", r.2);
+    assert_eq!(found("third"), 1);
+    // A next-page link to another host is not followed, so the token never leaves.
+    let r = save(json!({ "name": "evil", "kind": "rest", "app": "other", "url": format!("{base}/evil"), "rows_path": "results", "next_path": "paging.next.link", "connection": "tok-123" }));
+    assert_eq!(r.1["rows"], 1, "{}", r.2);
+    assert!(other_seen.lock().unwrap().is_empty(), "token went to another host");
+    // Bad address, nothing found, and plain http to the internet are refused and nothing is saved.
+    assert_eq!(save(json!({ "name": "bad", "kind": "rest", "app": "other", "url": "http://example.com/x", "connection": "t" })).0, 400);
+    assert_eq!(save(json!({ "name": "none", "kind": "rest", "app": "other", "url": format!("{base}/nothing"), "rows_path": "results", "connection": "t" })).0, 400);
+    assert_eq!(save(json!({ "name": "who", "kind": "rest", "app": "nonesuch", "connection": "t" })).0, 400);
+    assert!(http_req(addr, "GET", "/api/import/sources", "").1["sources"].as_array().unwrap().iter().all(|s| s["source"] != "bad" && s["source"] != "none"));
+
+    // Google Sheets through the signed-in person's own Google account.
+    let mock = spawn_mock_cloud("google");
+    let gbase = format!("http://127.0.0.1:{}", mock.addr.port());
+    assert_eq!(http_req(addr, "PUT", "/api/plugins/oauth/apps", &json!({ "provider": "google", "client_id": "g-app", "auth_url": format!("{gbase}/oauth/auth"), "token_url": format!("{gbase}/oauth/token"), "userinfo_url": format!("{gbase}/userinfo"), "api_base_url": gbase }).to_string()).0, 200);
+    let sheet = json!({ "name": "jobs-sheet", "kind": "googlesheet", "sheet": "https://docs.google.com/spreadsheets/d/sh-1/edit#gid=0" });
+    let r = save(sheet.clone());
+    assert_eq!(r.0, 400, "not connected yet: {}", r.2);
+    assert!(r.2.contains("not connected"), "{}", r.2);
+    let (_, s_json, _) = http_req(addr, "POST", "/api/plugins/oauth/start", &json!({ "provider": "google" }).to_string());
+    let state = extract_query_param(s_json["authorization_url"].as_str().unwrap(), "state");
+    assert_eq!(http_req(addr, "GET", &format!("/api/plugins/oauth/callback?code=g-code&state={state}&json=1"), "").0, 200);
+    let r = save(sheet);
+    assert_eq!((r.0, r.1["rows"].clone()), (200, json!(2)), "{}", r.2);
+    assert_eq!(found("hartford"), 1);
+    assert!(mock.hits.lock().unwrap().iter().filter(|h| h.path.starts_with("/v4/")).all(|h| h.method == "GET"), "only reads reach Google");
 }

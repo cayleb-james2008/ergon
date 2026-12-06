@@ -1,0 +1,17 @@
+// The skill the recording agent runs: late deliveries from a delivery log, nothing sent.
+pub fn main(deliveries_file, today) {
+    let rows = host_parse_csv(host_workspace_read(deliveries_file));
+    let lines = [];
+    for r in rows {
+        if r[0] == "Order" || r.len() < 4 { continue; }
+        if r[3] == "" && r[2] < today {
+            lines.push(`- ${r[0]} ${r[1]}: not delivered yet, promised ${r[2]}`);
+        } else if r[3] != "" && r[3] > r[2] {
+            lines.push(`- ${r[0]} ${r[1]}: delivered ${r[3]}, promised ${r[2]}`);
+        }
+    }
+    let report = `# Late deliveries (${today})\n\n${lines.len()} late\n\n`;
+    for l in lines { report += `${l}\n`; }
+    host_workspace_write("Late deliveries.md", report.clone());
+    `Wrote Late deliveries.md\n${report}`
+}

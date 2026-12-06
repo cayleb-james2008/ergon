@@ -55,3 +55,25 @@ Not covered: installed software and patch levels on PCs, the operating system un
 `import_records` (agent tool, admin/pm/ae/office) puts a company's earlier data into the shared company database: a workspace file (`.csv`, `.tsv`, `.jsonl`, `.xlsx`, `.json`, `.mbox`, `.eml`, `.vcf`) or rows an agent read from anything else (another app, a database through an MCP server, a page, a video via `learn_task`). One dataset per source, stored a line per row and read a line at a time, so a source can hold up to 1,000,000 rows (2 GB); CSV and JSON-lines files stream, Excel and JSON files load whole (25 MB). Importing again replaces the source, and a failed import keeps the old copy. Agents find it with `query_company_db` tables `imports` (what is there) and `imported` (search the rows), and a line in shared company memory tells every agent it exists.
 
 Administrators can save a source and have Ergon refresh it every N hours (`/api/import/sources`, or `every_hours` on a file import); a failed refresh keeps the old data and puts a note on the administrator's Today list. **Built**, proven over the real server and tools by `tests/import_records.rs`.
+
+### Databases (administrator, `/api/import/sources`)
+
+An administrator can connect a database the company used before. The connection text goes into the encrypted vault and is never shown again; the connection is tried before anything is saved. Without a query, every table comes in as its own dataset (`<source>-<table>`); with a query, only that one SELECT (anything else is refused). Ergon only reads: Postgres and MySQL sessions are set read-only, SQLite opens read-only. Use a read-only account on the old server anyway.
+
+| Source | Status |
+|---|---|
+| SQLite file | **Built**, proven (`tests/import_databases.rs`) |
+| PostgreSQL | **Built**, proven against a real PostgreSQL 16 (TLS checked against public roots; `sslmode=disable` for plain on-site servers) |
+| MySQL / MariaDB | **Built**, proven against a real MariaDB 10.11 |
+| SQL Server | **Built**, proven against a real SQL Server 2022 (Docker). No encryption: works with servers that allow unencrypted connections (typical for older on-site ones; one that forces encryption is refused). Dates in a custom query should be cast to text |
+| Access (.mdb/.accdb) | Built, **not yet proven**. Needs `mdbtools` on the Ergon box; on a Windows PC export the tables to CSV |
+
+`scripts/test-import-databases.sh` starts a throwaway PostgreSQL and MariaDB (and SQL Server when Docker is available) and runs the proofs.
+
+### Mail history (Outlook / Microsoft 365)
+
+An administrator can bring in their own Outlook mailbox (inbox, sent items, archive or all; optionally only the last N days) with read-only Microsoft Graph, one row per message (from, to, date, subject, first 255 characters of the text; drafts skipped). It always reads the signed-in person's own mailbox, so a company-wide copy of someone else's mail is never made without that person doing it themselves. **Built**, proven against the stand-in Microsoft service (`tests/plugin_oauth_cloud.rs`: two pages followed, drafts skipped, only GET requests reach the mailbox). **Not proven** on a real Microsoft 365 tenant.
+
+### Business apps and web APIs
+
+`rest` sources read any web address that answers with a JSON list, with a bearer token kept in the vault, following next-page links or page tokens (a link to another host is never followed, so the token cannot leave). Ready-made entries: HubSpot contacts, companies and deals. Airtable and other bearer-token APIs work through the API (`url`, `rows_path`, `next_path` or `next_token_path` + `next_token_param`). `googlesheet` reads a Google Sheet through the signed-in person's own Google account (read only). **Built**, proven against stand-in services (`tests/plugin_oauth_cloud.rs`); **not proven** against real HubSpot, Airtable or Google. **Not built:** QuickBooks (needs an Intuit developer app and its own sign-in; export reports to CSV meanwhile), and APIs that sign in with something other than a bearer token.
