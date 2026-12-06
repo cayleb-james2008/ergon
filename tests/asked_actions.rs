@@ -672,8 +672,13 @@ fn asked_for_routines_are_scheduled_and_stopped_and_unknown_apps_say_stop() {
     assert!(out.starts_with("Scheduled"), "{out}");
     execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": task, "when": "daily 09:00"})).unwrap();
     assert_eq!(ergon_rs::routines::list_routines(&root).len(), 1, "asking again changes the time, it does not add a second");
+    let reworded = execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": "Send me the overdue invoice list, biggest first", "when": "weekly fri 08:30"})).unwrap();
+    assert!(reworded.starts_with("Changed"), "{reworded}");
+    execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": "Water the office plants", "when": "weekly mon 09:00"})).unwrap();
+    assert_eq!(ergon_rs::routines::list_routines(&root).len(), 2, "a different task is its own schedule");
+    let task = "Send me the overdue invoice list, biggest first";
     execute_tool_full(&cfg, &ctx, "schedule_task", &json!({"task": task, "when": "off"})).unwrap();
-    assert!(ergon_rs::routines::list_routines(&root).is_empty());
+    assert_eq!(ergon_rs::routines::list_routines(&root).len(), 1, "only the plants are left");
     let err = execute_tool_full(&cfg, &ctx, "run_plugin_action", &json!({"plugin_id": "dentrix", "action": "list_patients"})).unwrap_err();
     assert!(err.contains("stop trying"), "{err}");
 }
