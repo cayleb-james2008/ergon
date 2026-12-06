@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# One command to put Ergon on a fresh Linux server with automatic HTTPS.
+#
+#   curl -fsSL https://raw.githubusercontent.com/cayleb-james2008/ergon/main/deploy/install-server.sh | sudo bash -s -- ergon.example.com
+#
+# Before running: point the domain's DNS "A" record at this server and keep ports 80 and 443 open.
+# Installs Docker if it is missing, then runs Ergon and Caddy (which gets and renews the certificate)
+# with a persistent data volume, a nightly backup and an update command. Safe to run again: it keeps
+# the saved settings and password. Everything lives in /opt/ergon (change with --dir).
+#
+#   --tls-internal   Caddy's own private certificate instead of Let's Encrypt (tests, or no public DNS)
+#   --image IMAGE    another Ergon image (default ghcr.io/cayleb-james2008/ergon:latest)
+#   --dir DIR        install folder (default /opt/ergon)
+#   --http-port N / --https-port N   host ports (default 80 / 443)
+set -euo pipefail
+
+DOMAIN="" DIR=/opt/ergon IMAGE=ghcr.io/cayleb-james2008/ergon:latest TLS="" HTTP_PORT=80 HTTPS_PORT=443
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --tls-internal) TLS="tls internal"; shift ;;
+    --image|--dir|--http-port|--https-port)
+      [ $# -ge 2 ] || { echo "error: $1 needs a value" >&2; exit 2; }
+      case "$1" in --image) IMAGE="$2" ;; --dir) DIR="$2" ;; --http-port) HTTP_PORT="$2" ;; *) HTTPS_PORT="$2" ;; esac
+      shift 2 ;;
+    -*) echo "unknown option: $1" >&2; exit 2 ;;
+    *) DOMAIN="$1"; shift ;;
+  esac
+done
+[[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || { echo "usage: install-server.sh <domain> [--tls-internal] [--image IMAGE] [--dir DIR]" >&2; exit 2; }
+[ "$(id -u)" = 0 ] || { echo "error: run as root (sudo)" >&2; exit 1; }
+[ "$(uname -s)" = Linux ] || { echo "error: Linux only" >&2; exit 1; }
+
+if ! docker compose version >/dev/null 2>&1; then
+  echo "Installing Docker..."
+  curl -fsSL https://get.docker.com | sh
+fi
+
+mkdir -p "$DIR/backups"
+cd "$DIR"
+
+# Settings and the generated admin password. Written once; a re-run keeps them.
+if [ ! -f ergon.conf ]; then
+  umask 077
+  cat > ergon.conf <<CONF
+ERGON_IMAGE=$IMAGE
+ERGON_DOMAIN=$DOMAIN
+ERGON_TLS="$TLS"
+HTTP_PORT=$HTTP_PORT
+HTTPS_PORT=$HTTPS_PORT
+HTTPS_SUFFIX=$([ "$HTTPS_PORT" = 443 ] || echo ":$HTTPS_PORT")
+ERGON_ADMIN_USER=admin
+ERGON_ADMIN_PASSWORD=$(head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24)
+CONF
+  umask 022
+  NEW=1
+fi
+set -a; . ./ergon.conf; set +a
+
+cat > compose.yml <<'YML'
+name: ergon
+services:
+  ergon:
+    image: ${ERGON_IMAGE}
+    restart: unless-stopped
+    expose: ["8787"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      ERGON_HOST: 0.0.0.0
+      ERGON_PORT: "8787"
+      ERGON_DATA_DIR: /data
+      ERGON_NO_OPEN: "1"
+      ERGON_TRUST_PROXY: "1"
+      ERGON_DISABLE_HOST_APP_SCAN: "1"
+      ERGON_UPDATE_MODE: "off"
+      ERGON_PUBLIC_URL: https://${ERGON_DOMAIN}${HTTPS_SUFFIX}
+      ERGON_ALLOWED_HOSTS: ${ERGON_DOMAIN}
+      ERGON_ADMIN_USER: ${ERGON_ADMIN_USER}
+      ERGON_ADMIN_PASSWORD: ${ERGON_ADMIN_PASSWORD}
+    volumes: ["ergon_data:/data"]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["${HTTP_PORT}:80", "${HTTPS_PORT}:443"]
+    environment:
+      ERGON_DOMAIN: ${ERGON_DOMAIN}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"]
+    depends_on: [ergon]
+volumes:
+  ergon_data:
+  caddy_data:
+  caddy_config:
+YML
+
+printf '{$ERGON_DOMAIN} {\n\t%s\n\treverse_proxy ergon:8787\n}\n' "$ERGON_TLS" > Caddyfile
+
+cat > backup.sh <<'SH'
+#!/usr/bin/env bash
+# Makes a backup with Ergon's own tool, copies it here, and keeps the newest 14 copies on this server.
+set -euo pipefail
+cd "$(dirname "$0")"
+out=$(docker compose --env-file ergon.conf exec -T ergon ergon backup --json)
+f=$(printf '%s' "$out" | sed -n 's/.*"path": *"\([^"]*\)".*/\1/p' | head -1)
+[ -n "$f" ] || { echo "backup failed: $out" >&2; exit 1; }
+docker compose --env-file ergon.conf cp "ergon:$f" "backups/$(date +%Y%m%d-%H%M%S)-$(basename "$f")"
+ls -1t backups/* | tail -n +15 | xargs -r rm -f
+echo "backup saved in $PWD/backups"
+SH
+
+cat > update.sh <<'SH'
+#!/usr/bin/env bash
+# Backs up, pulls the newest Ergon, restarts it, and puts the old one back if the new one does not answer.
+set -euo pipefail
+cd "$(dirname "$0")"
+dc() { docker compose --env-file ergon.conf "$@"; }
+./backup.sh
+old=$(dc images -q ergon | head -1)
+dc pull ergon
+dc up -d
+for _ in $(seq 1 30); do
+  if dc exec -T ergon ergon healthcheck >/dev/null 2>&1; then echo "Ergon is up to date and answering."; exit 0; fi
+  sleep 2
+done
+echo "The new version did not answer; going back to the previous one." >&2
+docker tag "$old" ergon-previous
+ERGON_IMAGE=ergon-previous dc up -d
+exit 1
+SH
+chmod +x backup.sh update.sh
+printf '15 3 * * * root %s/backup.sh >/dev/null 2>&1\n' "$DIR" > /etc/cron.d/ergon-backup || echo "note: could not schedule the nightly backup" >&2
+
+docker compose --env-file ergon.conf up -d
+
+echo "Waiting for Ergon..."
+for _ in $(seq 1 60); do
+  if curl -ksf --resolve "$ERGON_DOMAIN:$HTTPS_PORT:127.0.0.1" "https://$ERGON_DOMAIN:$HTTPS_PORT/api/health" >/dev/null; then ok=1; break; fi
+  sleep 2
+done
+[ "${ok:-}" = 1 ] || { echo "Ergon did not answer yet. Check: cd $DIR && docker compose logs" >&2; exit 1; }
+
+echo
+echo "Ergon is running: https://$ERGON_DOMAIN$HTTPS_SUFFIX"
+if [ "${NEW:-}" = 1 ]; then echo "Sign in as admin. Password (also saved in $DIR/ergon.conf): $ERGON_ADMIN_PASSWORD"; fi
+echo "Update: sudo $DIR/update.sh     Backup now: sudo $DIR/backup.sh (runs nightly at 03:15)"

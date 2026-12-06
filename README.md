@@ -102,6 +102,7 @@ cargo build --release --locked --features management --bin ergon-manager
 
 ### 3. Self-Host Container & Live Browser Demo
 
+- **One command on a fresh Linux server:** `curl -fsSL https://raw.githubusercontent.com/cayleb-james2008/ergon/main/deploy/install-server.sh | sudo bash -s -- ergon.example.com` (Docker, automatic HTTPS, backups, updates). See [`docs/VPS-INSTALL.md`](docs/VPS-INSTALL.md).
 - **Coolify / Docker:** Deploy [`docker-compose.coolify.yml`](docker-compose.coolify.yml) (`ghcr.io/cayleb-james2008/ergon:latest`) for automatic HTTPS, `/phone` approvals, persistent `/data`, and `ERGON_TRUST_PROXY=1`. See [`docs/COOLIFY.md`](docs/COOLIFY.md).
 - **Sending mail:** off by default. Gmail, Outlook, SMTP and calendar invitations send nothing until the server is started with `ERGON_MAIL_SEND=on`, and each send still waits for approval.
 - **Offline Browser Demo:** Explore the interactive IndexedDB UI on the [GitHub Pages Live Demo](https://cayleb-james2008.github.io/ergon/).
