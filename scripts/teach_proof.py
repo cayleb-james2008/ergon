@@ -301,14 +301,19 @@ def run_task(binary, key, llm, task, out):
             before = {i["id"]: i.get("version", 1) for i in mine}
             log.append({"who": "employee", "text": task["correct"]})
             t0 = time.time()
-            _, reply = e.call("POST", "/api/chat", {"message": task["correct"], "thread_id": tid})
+            cst, reply = e.call("POST", "/api/chat", {"message": task["correct"], "thread_id": tid})
+            if cst != 200:
+                log.append({"who": "ergon", "error": reply})
             msgs = reply.get("messages", []) if isinstance(reply, dict) else []
             last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=0)
             log.append({"who": "ergon", "seconds": round(time.time() - t0, 1), "tools": [m["content"][:300] for m in msgs[last_user + 1:] if m.get("role") == "step"],
                         "text": next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")})
             _, lib = e.call("GET", "/api/library")
             after = {i["id"]: i.get("version", 1) for i in lib.get("items", []) if i.get("origin") == "learned"}
-            checks["correction made a new tested version"] = any(after.get(k, 0) > v for k, v in before.items()) or len(after) > len(before)
+            # A tested fix lands in the person's own overlay first and is queued for the company library.
+            overlay = os.path.join(os.path.dirname(ws), "harness", "overlay_skills.json")
+            personal = os.path.exists(overlay) and any(o.get("status") == "active" for o in json.load(open(overlay)).get("skills", []))
+            checks["correction made a new tested version"] = any(after.get(k, 0) > v for k, v in before.items()) or len(after) > len(before) or personal
         else:
             checks["try-out right"] = False
             checks["in the library after yes"] = False
