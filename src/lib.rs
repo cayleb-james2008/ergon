@@ -102,6 +102,7 @@ pub mod tools;
 pub mod tripwire;
 pub mod two_step;
 pub mod video;
+pub mod ocr;
 pub use tools::{
     check_mentions, execute_tool, execute_tool_full, export_workspace_file,
     export_workspace_file_with_options, extract_written,
@@ -2244,7 +2245,7 @@ fn system_prompt_for_session(
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what was accomplished>\"}}\n\n\
          TOOLS:\n\
          - list_dir {{\"path\": \".\"}} — list files in the workspace (paths are relative to the workspace root).\n\
-         - read_file {{\"path\": \"notes.txt\"}} — read a workspace file. It also reads PDF, Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; \"book.xlsx#Sheet2\" for another). Long files arrive in windows: pass \"offset\" as the result says to read on.\n\
+         - read_file {{\"path\": \"notes.txt\"}} — read a workspace file. It also reads PDF (scans and page photos too, if the document-reading add-on is installed), Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; \"book.xlsx#Sheet2\" for another). Long files arrive in windows: pass \"offset\" as the result says to read on.\n\
          - write_file {{\"path\": \"out.txt\", \"content\": \"...\"}} — write a workspace file.\n\
          - patch_file {{\"path\": \"brief.md\", \"find\": \"...\", \"replace\": \"...\"}} — surgically replace a unique substring in an existing workspace text file (pass \"replace_all\": true to replace all occurrences; snapshots prior version to history).\n\
          - query_table {{\"path\": \"expenses.xlsx#Q4\", \"where\": [{{\"col\": \"vendor\", \"op\": \"eq\", \"value\": \"Acme\"}}], \"group_by\": [\"vendor\"], \"aggregates\": [{{\"col\": \"amount\", \"fn\": \"sum\", \"as\": \"total\"}}], \"sort\": {{\"col\": \"total\", \"dir\": \"desc\"}}, \"limit\": 50, \"save_as\": \"totals.csv\"}} — run fast deterministic exact-decimal filtering, grouping, and aggregation over workspace .csv, .tsv, .xlsx#Sheet, or .json tables.\n\
@@ -2273,7 +2274,7 @@ fn system_prompt_for_session(
          - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
          - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
-         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it, or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
+         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, a scanned PDF or photo of a table with \"sheet\": \"table\", or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it, or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
          - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\

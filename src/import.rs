@@ -159,10 +159,16 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
         "eml" => { let raw = std::fs::read_to_string(full()?).map_err(|e| e.to_string())?; Ok(mail_table(Box::new(std::iter::once(Ok(mail_row(&raw)))))) }
         "vcf" => open_vcf(&full()?),
         "txt" | "md" => document(rel, std::fs::read_to_string(full()?).map_err(|e| e.to_string())?.split("\n\n").map(str::to_string).collect()),
-        "pdf" => {
-            let bytes = std::fs::read(full()?).map_err(|e| e.to_string())?;
-            document(rel, crate::docs::pdf_extract_pages_raw(&bytes)?)
+        // "sheet": "table" (or "table2") imports a table read off a scan, with its first row as the columns.
+        "pdf" | "png" | "jpg" | "jpeg" if sheet.is_some_and(|s| s.starts_with("table")) => {
+            let n = sheet.and_then(|s| s[5..].parse::<usize>().ok()).unwrap_or(1);
+            let mut found = crate::ocr::document_tables(&full()?)?;
+            if n == 0 || n > found.len() { return Err(format!("{rel} has {} table(s)", found.len())); }
+            let mut rows = found.swap_remove(n - 1);
+            let columns = rows.remove(0);
+            rows_from_json(&json!(columns), &json!(rows))
         }
+        "pdf" | "png" | "jpg" | "jpeg" => document(rel, crate::ocr::document_pages(&full()?)?),
         "xlsx" | "xlsm" | "json" => {
             let t = tables::load_table(cfg, rel, sheet)?;
             Ok(Table { columns: t.columns, rows: Box::new(t.rows.into_iter().map(Ok)) })
@@ -172,14 +178,14 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
 }
 
 /// A document as rows of file, part and text: one row per PDF page, or per run of paragraphs (about 4,000 characters) in plain text.
-// shortcut: a PDF page with no text layer (a scan) becomes a row with a note, until the OCR step lands.
+// A scanned page nothing could read (no add-on installed) becomes a row with a note.
 fn document(rel: &str, parts: Vec<String>) -> Result<Table, String> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut run = String::new();
     for part in parts {
         let part = part.trim();
-        if part.is_empty() { if !rel.ends_with(".pdf") { continue; } else { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), "[no text on this page: a scan that needs reading by OCR]".into()]); continue; } }
-        if rel.ends_with(".pdf") { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), part.into()]); continue; }
+        if part.is_empty() { if rel.ends_with(".txt") || rel.ends_with(".md") { continue; } else { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), "[no text on this page: a scan that needs reading by OCR]".into()]); continue; } }
+        if !(rel.ends_with(".txt") || rel.ends_with(".md")) { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), part.into()]); continue; }
         if !run.is_empty() && run.len() + part.len() > 4000 { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), std::mem::take(&mut run)]); }
         if !run.is_empty() { run.push_str("\n\n"); }
         run.push_str(part);
