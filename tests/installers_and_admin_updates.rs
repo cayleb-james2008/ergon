@@ -171,6 +171,7 @@ fn start_server_with_mock_updater(
             exe: exe.to_path_buf(),
             allow_dev: true,
             may_apply: gate_token.is_none(),
+            allow_unsigned: true,
         })
         .with_mode_path(mode_path),
     );

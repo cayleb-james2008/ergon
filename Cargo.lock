@@ -340,6 +340,7 @@ dependencies = [
  "rune",
  "rustls",
  "rustls-pki-types",
+ "rustls-webpki",
  "serde_json",
  "sha2",
  "ureq",
