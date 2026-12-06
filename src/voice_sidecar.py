@@ -165,7 +165,7 @@ def _ensure_vad():
     with _ENGINE_LOCK:
         if _ENGINES["vad"] is None:
             import onnx_asr
-            _ENGINES["vad"] = onnx_asr.load_vad("silero")
+            _ENGINES["vad"] = onnx_asr.load_vad("silero", path=os.path.join(MODELS_DIR, "silero-vad"))
         return _ENGINES["vad"]
 
 
@@ -173,9 +173,13 @@ def _ensure_stt():
     with _ENGINE_LOCK:
         if _ENGINES["stt"] is None:
             import onnx_asr
-            vad = onnx_asr.load_vad("silero") if _ENGINES["vad"] is None else _ENGINES["vad"]
+            vad = onnx_asr.load_vad("silero", path=os.path.join(MODELS_DIR, "silero-vad")) if _ENGINES["vad"] is None else _ENGINES["vad"]
             _ENGINES["vad"] = vad
-            base = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", quantization="int8")
+            base = onnx_asr.load_model(
+                "nemo-conformer-tdt",
+                path=os.path.join(MODELS_DIR, "parakeet-tdt-0.6b-v3-int8"),
+                quantization="int8",
+            )
             _ENGINES["stt"] = base.with_vad(vad)
         return _ENGINES["stt"]
 

@@ -2,7 +2,7 @@
 //! - Hardware-aware profile recommendation (`standard`: Kokoro-82M v1.0 + Parakeet TDT v3 INT8 + Silero VAD v5 + Pipecat Smart Turn v3.2;
 //!   optional `studio`: + Qwen3-TTS 0.6B CustomVoice on CUDA GPUs >= 6 GB VRAM).
 //! - Zero-prerequisite managed bootstrap via standalone `uv` + Python 3.12 venv under `<DATA_DIR>/voice/`.
-//! - Strict HTTPS host allowlist for asset downloads, atomic download progress, clean cancellation & removal.
+//! - Every download pinned to an exact URL + SHA-256 (checked before use), redirects re-checked against a host allowlist.
 //! - Ephemeral `127.0.0.1` loopback Python sidecar authenticated with `X-Voice-Token`.
 
 use crate::records::now_millis;
@@ -22,12 +22,113 @@ const VOICE_SIDECAR_PY: &str = include_str!("voice_sidecar.py");
 pub const PROFILE_STANDARD: &str = "standard";
 pub const PROFILE_STUDIO: &str = "studio";
 
-const KOKORO_MODEL_URL: &str =
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx";
-const KOKORO_VOICES_URL: &str =
-    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin";
-const SMART_TURN_URL: &str =
-    "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/main/smart-turn-v3.2-cpu.onnx";
+const VOICE_REQUIREMENTS_LOCK: &str = include_str!("voice-requirements.lock");
+const VOICE_STUDIO_REQUIREMENTS_LOCK: &str = include_str!("voice-studio-requirements.lock");
+
+/// Exact uv release we install, and the managed CPython build it creates the venv with.
+const UV_VERSION: &str = "0.13.13";
+const VOICE_PYTHON_VERSION: &str = "3.12.16";
+
+/// A downloaded file pinned to one exact URL, SHA-256 and size. `path` is relative to the download dir.
+#[derive(Clone, Copy, Debug)]
+struct PinnedFile {
+    url: &'static str,
+    sha256: &'static str,
+    size: u64,
+    path: &'static str,
+    label: &'static str,
+}
+
+const UV_FILES: &[(&str, &str, PinnedFile)] = &[
+    ("windows", "x86_64", PinnedFile {
+        url: "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-pc-windows-msvc.zip",
+        sha256: "b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a",
+        size: 15_732_878,
+        path: "uv.zip",
+        label: "Downloading standalone uv",
+    }),
+    ("linux", "x86_64", PinnedFile {
+        url: "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz",
+        sha256: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
+        size: 17_316_400,
+        path: "uv.tar.gz",
+        label: "Downloading standalone uv",
+    }),
+    ("linux", "aarch64", PinnedFile {
+        url: "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-unknown-linux-gnu.tar.gz",
+        sha256: "0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e",
+        size: 16_264_870,
+        path: "uv.tar.gz",
+        label: "Downloading standalone uv",
+    }),
+];
+
+/// Every model file the sidecar loads, downloaded into `<voice>/models/` before it starts.
+const MODEL_FILES: &[PinnedFile] = &[
+    PinnedFile {
+        url: "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+        sha256: "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
+        size: 325_532_387,
+        path: "kokoro-v1.0.onnx",
+        label: "Downloading Kokoro-82M neural TTS model (~326 MB)",
+    },
+    PinnedFile {
+        url: "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+        sha256: "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+        size: 28_214_398,
+        path: "voices-v1.0.bin",
+        label: "Downloading Kokoro speaker voice pack (~28 MB)",
+    },
+    PinnedFile {
+        url: "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx",
+        sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
+        size: 8_679_182,
+        path: "smart-turn-v3.2-cpu.onnx",
+        label: "Downloading Pipecat Smart Turn v3.2 turn detector (~8 MB)",
+    },
+    PinnedFile {
+        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/config.json",
+        sha256: "666903c76b9798caf2c210afd4f6cd60b08a8dbf9800ec8d7a3bc0d2148ac466",
+        size: 97,
+        path: "parakeet-tdt-0.6b-v3-int8/config.json",
+        label: "Downloading Parakeet TDT v3 speech model",
+    },
+    PinnedFile {
+        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/decoder_joint-model.int8.onnx",
+        sha256: "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
+        size: 18_202_004,
+        path: "parakeet-tdt-0.6b-v3-int8/decoder_joint-model.int8.onnx",
+        label: "Downloading Parakeet TDT v3 decoder (~18 MB)",
+    },
+    PinnedFile {
+        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/encoder-model.int8.onnx",
+        sha256: "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
+        size: 652_183_999,
+        path: "parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx",
+        label: "Downloading Parakeet TDT v3 encoder (~652 MB)",
+    },
+    PinnedFile {
+        url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/vocab.txt",
+        sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+        size: 93_939,
+        path: "parakeet-tdt-0.6b-v3-int8/vocab.txt",
+        label: "Downloading Parakeet TDT v3 vocabulary",
+    },
+    PinnedFile {
+        url: "https://huggingface.co/istupakov/silero-vad-onnx/resolve/b3e3ee3cce4c11ceb63b1a0b229d916069c1ddf6/config.json",
+        sha256: "1094039d370c82889582ba739a3d1caac5754c8b3a17a66a534200c9f72086e2",
+        size: 30,
+        path: "silero-vad/config.json",
+        label: "Downloading Silero VAD v5",
+    },
+    PinnedFile {
+        url: "https://huggingface.co/istupakov/silero-vad-onnx/resolve/b3e3ee3cce4c11ceb63b1a0b229d916069c1ddf6/silero_vad.onnx",
+        sha256: "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+        size: 2_327_524,
+        path: "silero-vad/silero_vad.onnx",
+        label: "Downloading Silero VAD v5 (~2 MB)",
+    },
+];
 
 const ALLOWED_MODEL_HOSTS: &[&str] = &[
     "github.com",
@@ -52,7 +153,6 @@ fn is_allowed_model_host(host: &str) -> bool {
     ALLOWED_MODEL_HOSTS.contains(&host)
         || host.ends_with(".hf.co")
         || host.ends_with(".huggingface.co")
-        || host.ends_with(".githubusercontent.com")
 }
 
 #[derive(Clone, Debug)]
@@ -394,8 +494,9 @@ impl VoiceManager {
                 &uv_bin,
                 &[
                     "venv",
+                    "--managed-python",
                     "--python",
-                    "3.12",
+                    VOICE_PYTHON_VERSION,
                     venv_dir.to_str().unwrap_or(".venv"),
                 ],
                 &self.voice_dir,
@@ -403,73 +504,50 @@ impl VoiceManager {
         }
         self.check_cancelled()?;
 
+        // Python packages come only from the embedded lock files: exact versions, every wheel hash-checked.
         let venv_py = venv_python_path(&venv_dir);
         self.set_progress(
             "installing",
             "Installing ONNX voice inference packages",
             "Parakeet TDT v3, Silero VAD, Kokoro-82M, Smart Turn runtime",
-            28,
+            20,
         );
         let py_str = venv_py.to_str().ok_or("invalid venv python path")?;
-        let mut pip_args = vec![
-            "pip",
-            "install",
-            "--python",
-            py_str,
-            "onnx-asr[cpu,hub]",
-            "kokoro-onnx",
-            "soundfile",
-            "numpy",
-        ];
-        if cfg!(windows) {
-            pip_args.push("msvc-runtime");
-        }
+        let mut locks = vec![("voice-requirements.lock", VOICE_REQUIREMENTS_LOCK)];
         if profile == PROFILE_STUDIO && self.hardware.cuda_available {
-            pip_args.push("qwen-tts");
+            locks.push(("voice-studio-requirements.lock", VOICE_STUDIO_REQUIREMENTS_LOCK));
         }
-        run_hidden_cmd(&uv_bin, &pip_args, &self.voice_dir)?;
-        self.check_cancelled()?;
-
-        // Download pinned frontier ONNX files with strict HTTPS host allowlist + byte progress.
-        let models_dir = self.voice_dir.join("models");
-        let downloads = [
-            (
-                KOKORO_MODEL_URL,
-                models_dir.join("kokoro-v1.0.onnx"),
-                "Downloading Kokoro-82M neural TTS model (~326 MB)",
-                40u8,
-                68u8,
-            ),
-            (
-                KOKORO_VOICES_URL,
-                models_dir.join("voices-v1.0.bin"),
-                "Downloading Kokoro speaker voice pack (~28 MB)",
-                68u8,
-                74u8,
-            ),
-            (
-                SMART_TURN_URL,
-                models_dir.join("smart-turn-v3.2-cpu.onnx"),
-                "Downloading Pipecat Smart Turn v3.2 turn detector (~8 MB)",
-                74u8,
-                78u8,
-            ),
-        ];
-
-        for (url, dest, stage_label, pct_start, pct_end) in downloads {
+        for (name, contents) in locks {
+            let lock_path = self.voice_dir.join(name);
+            atomic_write_bytes(&lock_path, contents.as_bytes()).map_err(|e| e.to_string())?;
+            let lock_str = lock_path.to_str().ok_or("invalid lock file path")?;
+            run_hidden_cmd(
+                &uv_bin,
+                &["pip", "install", "--python", py_str, "--require-hashes", "-r", lock_str],
+                &self.voice_dir,
+            )?;
             self.check_cancelled()?;
-            if !dest.exists() || std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0) < 1024 {
-                self.download_allowlisted_file(url, &dest, stage_label, pct_start, pct_end)?;
-            }
+        }
+
+        // Download every pinned model file (SHA-256 checked) so the sidecar never fetches anything itself.
+        let models_dir = self.voice_dir.join("models");
+        let total: u64 = MODEL_FILES.iter().map(|f| f.size).sum();
+        let mut done = 0u64;
+        for file in MODEL_FILES {
+            self.check_cancelled()?;
+            let pct_start = 30 + (done * 60 / total) as u8;
+            done += file.size;
+            let pct_end = 30 + (done * 60 / total) as u8;
+            self.download_verified(file, &models_dir.join(file.path), pct_start, pct_end)?;
         }
         self.check_cancelled()?;
 
         // Pre-warm Parakeet TDT v3 INT8 + Silero VAD + Kokoro-82M inside the sidecar so first call is instant.
         self.set_progress(
             "starting",
-            "Downloading & warming up Parakeet TDT v3 speech model",
+            "Warming up local speech models",
             "Preparing live low-latency call session",
-            82,
+            92,
         );
         self.spawn_sidecar(profile)?;
         let (status, _hdr, body) = self.call_sidecar("POST", "/warmup", Some(("application/json", b"{}")))?;
@@ -502,17 +580,12 @@ impl VoiceManager {
     }
 
     fn ensure_uv_binary(&self) -> Result<PathBuf, String> {
-        let local_uv = self
-            .voice_dir
-            .join("bin")
-            .join(if cfg!(windows) { "uv.exe" } else { "uv" });
-        if local_uv.exists() {
+        let bin_dir = self.voice_dir.join("bin");
+        let local_uv = bin_dir.join(if cfg!(windows) { "uv.exe" } else { "uv" });
+        if uv_is_pinned_version(&local_uv) {
             return Ok(local_uv);
         }
-        // Check PATH first (`uv --version`).
-        if let Some(found) = find_in_path(if cfg!(windows) { "uv.exe" } else { "uv" }) {
-            return Ok(found);
-        }
+        let _ = std::fs::remove_file(&local_uv);
 
         self.set_progress(
             "installing",
@@ -521,53 +594,72 @@ impl VoiceManager {
             8,
         );
 
-        let url = uv_download_url()?;
+        // The archive is SHA-256 checked before it is renamed into place, so only verified bytes are extracted.
+        let file = uv_pinned_file()?;
+        let archive = bin_dir.join(file.path);
+        self.download_verified(&file, &archive, 8, 15)?;
         if cfg!(windows) {
-            let zip_path = self.voice_dir.join("bin").join("uv.zip");
-            self.download_allowlisted_file(url, &zip_path, "Downloading standalone uv", 8, 15)?;
-            extract_uv_exe_from_zip(&zip_path, &local_uv)?;
-            let _ = std::fs::remove_file(&zip_path);
+            extract_uv_exe_from_zip(&archive, &local_uv)?;
         } else {
-            let tgz_path = self.voice_dir.join("bin").join("uv.tar.gz");
-            self.download_allowlisted_file(url, &tgz_path, "Downloading standalone uv", 8, 15)?;
-            extract_uv_from_targz(&tgz_path, &self.voice_dir.join("bin"), &local_uv)?;
-            let _ = std::fs::remove_file(&tgz_path);
+            extract_uv_from_targz(&archive, &bin_dir, &local_uv)?;
         }
+        let _ = std::fs::remove_file(&archive);
         Ok(local_uv)
     }
 
-    fn download_allowlisted_file(
-        &self,
-        url: &str,
-        dest: &Path,
-        stage_label: &str,
-        pct_start: u8,
-        pct_end: u8,
-    ) -> Result<(), String> {
-        validate_model_download_url(url)?;
+    /// Downloads `file.url` to `dest`, keeping it only if its size and SHA-256 match the pin.
+    /// An existing `dest` is re-hashed first and reused only if it still matches.
+    fn download_verified(&self, file: &PinnedFile, dest: &Path, pct_start: u8, pct_end: u8) -> Result<(), String> {
+        if file_matches_pin(dest, file) {
+            return Ok(());
+        }
+        if let Some(parent) = dest.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("create {}: {e}", parent.display()))?;
+        }
+        let mut tmp_name = dest.file_name().unwrap_or_default().to_os_string();
+        tmp_name.push(".part");
+        let tmp = dest.with_file_name(tmp_name);
+        let result = self.stream_to_file(file, &tmp, pct_start, pct_end);
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        std::fs::rename(&tmp, dest).map_err(|e| format!("finalize {}: {e}", dest.display()))
+    }
+
+    fn stream_to_file(&self, file: &PinnedFile, tmp: &Path, pct_start: u8, pct_end: u8) -> Result<(), String> {
+        use sha2::{Digest, Sha256};
 
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(20))
             .timeout(Duration::from_secs(1800))
-            .redirects(6)
+            .redirects(0)
             .build();
-        let resp = agent
-            .get(url)
-            .set("User-Agent", "Ergon/0.50")
-            .call()
-            .map_err(|e| format!("download failed ({url}): {e}"))?;
+        // Follow redirects by hand so every hop is checked against the host allowlist.
+        let mut url = file.url.to_string();
+        let mut resp = None;
+        for _ in 0..6 {
+            validate_model_download_url(&url)?;
+            let r = agent
+                .get(&url)
+                .set("User-Agent", "Ergon/0.50")
+                .call()
+                .map_err(|e| format!("download failed ({url}): {e}"))?;
+            if !(300..400).contains(&r.status()) {
+                resp = Some(r);
+                break;
+            }
+            let location = r
+                .header("Location")
+                .ok_or_else(|| format!("redirect without Location from {url}"))?;
+            url = resolve_redirect(&url, location)?;
+        }
+        let resp = resp.ok_or_else(|| format!("too many redirects downloading {}", file.url))?;
 
-        // Also validate the final resolved host after any CDN redirects.
-        validate_model_download_url(resp.get_url())?;
-
-        let content_len = resp
-            .header("Content-Length")
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-        let tmp = dest.with_extension("part");
-        let mut out = std::fs::File::create(&tmp)
+        let mut out = std::fs::File::create(tmp)
             .map_err(|e| format!("create download temp {}: {e}", tmp.display()))?;
         let mut reader = resp.into_reader();
+        let mut hasher = Sha256::new();
         let mut buf = [0u8; 32 * 1024];
         let mut written = 0u64;
         let mut last_tick = Instant::now();
@@ -580,32 +672,36 @@ impl VoiceManager {
             if n == 0 {
                 break;
             }
+            written += n as u64;
+            if written > file.size {
+                return Err(format!("{} is larger than the expected {} bytes; discarded", file.path, file.size));
+            }
+            hasher.update(&buf[..n]);
             out.write_all(&buf[..n])
                 .map_err(|e| format!("write download temp: {e}"))?;
-            written += n as u64;
             if last_tick.elapsed() >= Duration::from_millis(200) {
                 last_tick = Instant::now();
+                let frac = (written as f64 / file.size as f64).clamp(0.0, 1.0);
                 let mut p = self.progress.lock().unwrap();
-                p.stage = stage_label.to_string();
+                p.stage = file.label.to_string();
                 p.bytes_downloaded = written;
-                if content_len > 0 {
-                    p.total_bytes = content_len;
-                    let frac = (written as f64 / content_len as f64).clamp(0.0, 1.0);
-                    p.percent = (pct_start as f64 + frac * (pct_end - pct_start) as f64) as u8;
-                    p.detail = format!(
-                        "{:.1} / {:.1} MB",
-                        written as f64 / 1_048_576.0,
-                        content_len as f64 / 1_048_576.0
-                    );
-                }
+                p.total_bytes = file.size;
+                p.percent = (pct_start as f64 + frac * (pct_end - pct_start) as f64) as u8;
+                p.detail = format!(
+                    "{:.1} / {:.1} MB",
+                    written as f64 / 1_048_576.0,
+                    file.size as f64 / 1_048_576.0
+                );
             }
         }
         out.flush().map_err(|e| format!("flush download: {e}"))?;
-        drop(out);
-        if dest.exists() {
-            let _ = std::fs::remove_file(dest);
+        let got = hex_lower(&hasher.finalize());
+        if written != file.size || got != file.sha256 {
+            return Err(format!(
+                "checksum mismatch for {}: expected sha256 {} ({} bytes), got {} ({} bytes); file discarded",
+                file.path, file.sha256, file.size, got, written
+            ));
         }
-        std::fs::rename(&tmp, dest).map_err(|e| format!("finalize model file: {e}"))?;
         Ok(())
     }
 
@@ -629,6 +725,10 @@ impl VoiceManager {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // Every standard model is pre-downloaded and hash-checked; only Studio's Qwen3-TTS still loads from the hub.
+        if profile != PROFILE_STUDIO {
+            cmd.env("HF_HUB_OFFLINE", "1");
+        }
         apply_no_window(&mut cmd);
 
         let mut child = cmd
@@ -779,6 +879,10 @@ pub fn normalize_profile(raw: &str) -> String {
 
 pub fn validate_model_download_url(raw: &str) -> Result<(), String> {
     let trimmed = raw.trim();
+    #[cfg(test)]
+    if trimmed.starts_with("http://127.0.0.1:") {
+        return Ok(());
+    }
     let rest = trimmed
         .strip_prefix("https://")
         .ok_or_else(|| format!("voice download URL must use https://: {trimmed}"))?;
@@ -792,6 +896,37 @@ pub fn validate_model_download_url(raw: &str) -> Result<(), String> {
         return Err(format!("disallowed voice model host: {host}"));
     }
     Ok(())
+}
+
+fn resolve_redirect(from: &str, location: &str) -> Result<String, String> {
+    if location.contains("://") {
+        return Ok(location.to_string());
+    }
+    if !location.starts_with('/') || location.starts_with("//") {
+        return Err(format!("unsupported redirect location: {location}"));
+    }
+    let scheme_end = from.find("://").map(|i| i + 3).unwrap_or(0);
+    let origin_end = from[scheme_end..].find('/').map(|i| scheme_end + i).unwrap_or(from.len());
+    Ok(format!("{}{location}", &from[..origin_end]))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn file_matches_pin(path: &Path, file: &PinnedFile) -> bool {
+    use sha2::{Digest, Sha256};
+    if std::fs::metadata(path).map(|m| m.len()).ok() != Some(file.size) {
+        return false;
+    }
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut hasher = Sha256::new();
+    if std::io::copy(&mut f, &mut hasher).is_err() {
+        return false;
+    }
+    hex_lower(&hasher.finalize()) == file.sha256
 }
 
 pub fn detect_hardware() -> HardwareProfile {
@@ -894,8 +1029,7 @@ fn is_bundle_complete(voice_dir: &Path, manifest: &Value) -> bool {
     let models = voice_dir.join("models");
     manifest["version"].as_u64().is_some()
         && venv_python_path(&voice_dir.join(".venv")).exists()
-        && models.join("kokoro-v1.0.onnx").exists()
-        && models.join("voices-v1.0.bin").exists()
+        && MODEL_FILES.iter().all(|f| models.join(f.path).exists())
 }
 
 fn venv_python_path(venv_dir: &Path) -> PathBuf {
@@ -963,30 +1097,25 @@ fn detect_nvidia_gpu() -> (Option<String>, Option<u64>) {
     (None, None)
 }
 
-fn find_in_path(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
+fn uv_pinned_file() -> Result<PinnedFile, String> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    UV_FILES
+        .iter()
+        .find(|(o, a, _)| *o == os && *a == arch)
+        .map(|(_, _, f)| *f)
+        .ok_or_else(|| format!("unsupported platform for auto-uv install: {os}/{arch}"))
 }
 
-fn uv_download_url() -> Result<&'static str, String> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => {
-            Ok("https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip")
-        }
-        ("linux", "x86_64") => {
-            Ok("https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-unknown-linux-gnu.tar.gz")
-        }
-        ("linux", "aarch64") => {
-            Ok("https://github.com/astral-sh/uv/releases/latest/download/uv-aarch64-unknown-linux-gnu.tar.gz")
-        }
-        (os, arch) => Err(format!("unsupported platform for auto-uv install: {os}/{arch}")),
-    }
+fn uv_is_pinned_version(uv: &Path) -> bool {
+    let mut cmd = Command::new(uv);
+    cmd.arg("--version").stdin(Stdio::null());
+    apply_no_window(&mut cmd);
+    cmd.output()
+        .map(|o| {
+            o.status.success()
+                && String::from_utf8_lossy(&o.stdout).split_whitespace().nth(1) == Some(UV_VERSION)
+        })
+        .unwrap_or(false)
 }
 
 fn extract_uv_from_targz(archive: &Path, bin_dir: &Path, dest_uv: &Path) -> Result<(), String> {
@@ -1222,4 +1351,139 @@ fn http_loopback_request(
         }
     }
     Ok((status, headers, raw[split_pos + 4..].to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::atomic::AtomicUsize;
+
+    const GOOD: &[u8] = b"pinned voice model bytes";
+
+    fn sha256_hex(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        hex_lower(&Sha256::digest(bytes))
+    }
+
+    /// Loopback stub: `/good` serves GOOD, `/bad` serves other bytes of the same length,
+    /// `/hop` redirects to `/good`, `/evil` redirects off the allowlist.
+    fn stub_server() -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let mut s = stream;
+                let mut line = String::new();
+                let _ = BufReader::new(&s).read_line(&mut line);
+                let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+                let bad = vec![b'x'; GOOD.len()];
+                let (head, body): (String, &[u8]) = match path.as_str() {
+                    "/good" => ("200 OK".into(), GOOD),
+                    "/bad" => ("200 OK".into(), &bad),
+                    "/hop" => ("302 Found\r\nLocation: /good".into(), b""),
+                    _ => ("302 Found\r\nLocation: https://evil.example/model.onnx".into(), b""),
+                };
+                let _ = write!(
+                    s,
+                    "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = s.write_all(body);
+            }
+        });
+        (base, hits)
+    }
+
+    fn pin(base: &str, path: &str) -> PinnedFile {
+        PinnedFile {
+            url: Box::leak(format!("{base}{path}").into_boxed_str()),
+            sha256: Box::leak(sha256_hex(GOOD).into_boxed_str()),
+            size: GOOD.len() as u64,
+            path: "model.onnx",
+            label: "test",
+        }
+    }
+
+    fn manager(name: &str) -> (Arc<VoiceManager>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("ergon-voice-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        (VoiceManager::new(&dir), dir.join("models").join("model.onnx"))
+    }
+
+    #[test]
+    fn voice_verified_download_writes_matching_bytes_via_redirect() {
+        let (base, _) = stub_server();
+        let (vm, dest) = manager("good");
+        vm.download_verified(&pin(&base, "/hop"), &dest, 0, 10).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), GOOD);
+    }
+
+    #[test]
+    fn voice_verified_download_rejects_wrong_bytes_and_leaves_no_file() {
+        let (base, _) = stub_server();
+        let (vm, dest) = manager("bad");
+        let err = vm.download_verified(&pin(&base, "/bad"), &dest, 0, 10).unwrap_err();
+        assert!(err.contains("checksum mismatch"), "{err}");
+        assert!(!dest.exists());
+        assert!(!dest.with_file_name("model.onnx.part").exists());
+    }
+
+    #[test]
+    fn voice_verified_download_refuses_redirect_off_allowlist() {
+        let (base, _) = stub_server();
+        let (vm, dest) = manager("evil");
+        let err = vm.download_verified(&pin(&base, "/evil"), &dest, 0, 10).unwrap_err();
+        assert!(err.contains("disallowed voice model host: evil.example"), "{err}");
+        assert!(!dest.exists());
+    }
+
+    #[test]
+    fn voice_verified_download_replaces_tampered_file_and_reuses_good_one() {
+        let (base, hits) = stub_server();
+        let (vm, dest) = manager("existing");
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::write(&dest, vec![b'x'; GOOD.len()]).unwrap();
+        vm.download_verified(&pin(&base, "/good"), &dest, 0, 10).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), GOOD);
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        vm.download_verified(&pin(&base, "/good"), &dest, 0, 10).unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a matching file is not downloaded again");
+    }
+
+    #[test]
+    fn voice_every_download_is_pinned_with_a_sha256() {
+        let all = UV_FILES.iter().map(|(_, _, f)| f).chain(MODEL_FILES.iter());
+        for f in all {
+            assert!(validate_model_download_url(f.url).is_ok(), "{}", f.url);
+            assert!(f.url.starts_with("https://"), "{}", f.url);
+            assert!(!f.url.contains("latest") && !f.url.contains("/resolve/main/"), "{}", f.url);
+            if f.url.starts_with("https://huggingface.co/") {
+                let rev = f.url.split("/resolve/").nth(1).unwrap().split('/').next().unwrap();
+                assert!(rev.len() == 40 && rev.chars().all(|c| c.is_ascii_hexdigit()), "{}", f.url);
+            }
+            assert!(
+                f.sha256.len() == 64 && f.sha256.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')),
+                "{}",
+                f.url
+            );
+            assert!(f.size > 0, "{}", f.url);
+        }
+        assert!(UV_FILES.iter().all(|(_, _, f)| f.url.contains(&format!("/download/{UV_VERSION}/"))));
+        for lock in [VOICE_REQUIREMENTS_LOCK, VOICE_STUDIO_REQUIREMENTS_LOCK] {
+            for line in lock.lines().filter(|l| !l.starts_with(' ') && !l.starts_with('#') && !l.is_empty()) {
+                assert!(line.contains("==") && line.ends_with('\\'), "unpinned or unhashed: {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn voice_validate_url_refuses_raw_githubusercontent() {
+        assert!(validate_model_download_url("https://raw.githubusercontent.com/a/b/main/x.onnx").is_err());
+        assert!(validate_model_download_url("https://release-assets.githubusercontent.com/x").is_ok());
+    }
 }
