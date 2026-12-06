@@ -312,6 +312,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         // Authenticated self password change & per-person plugins catalog
         ("POST", "/api/auth/password") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/plugins") => RouteAccess::AuthenticatedSelf,
+        ("GET", "/api/connections") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/plugins/recommendations") => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/plugins/recommendations/dismiss" | "/api/plugins/recommendations/scan") => {
             RouteAccess::AuthenticatedSelf

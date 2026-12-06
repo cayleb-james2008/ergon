@@ -205,6 +205,17 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                                 "bodyPreview": "Please review Q4 totals"
                             }] }),
                         ),
+                        ("GET", p) if p.starts_with("/me/messages?") => (
+                            200,
+                            json!({ "value": [{
+                                "subject": "Quote 4411",
+                                "from": { "emailAddress": { "address": "buyer@contoso.test" } }
+                            }] }),
+                        ),
+                        ("GET", p) if p.starts_with("/me/drive/root/search") => (
+                            200,
+                            json!({ "value": [{ "id": "od-2", "name": "Quote 4411.pdf" }] }),
+                        ),
                         ("POST", "/me/sendMail") => (202, json!({})),
                         ("GET", p) if p.starts_with("/me/events") => (
                             200,
@@ -765,4 +776,87 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     );
     assert_eq!(st_api_blk, 400, "{api_blk_json}");
     assert!(api_blk_json["error"].as_str().unwrap().contains("Air-Gapped"));
+}
+
+#[test]
+fn read_only_connection_asks_for_read_permission_and_refuses_writes() {
+    let td = CloudTestDir::new("readonly");
+    let _policy = tripwire::ScopedLocalPolicy::new(&td.cfg.data_dir, Some(true), Some(true));
+    let mock = spawn_mock_cloud("microsoft");
+    let addr = spawn_server(td.cfg.clone());
+    let base = format!("http://127.0.0.1:{}", mock.addr.port());
+
+    let (st, _, raw) = http_req(
+        addr,
+        "PUT",
+        "/api/plugins/oauth/apps",
+        &json!({
+            "provider": "microsoft", "client_id": "ms-app-id-1", "access": "read",
+            "auth_url": format!("{base}/oauth/auth"), "token_url": format!("{base}/oauth/token"),
+            "userinfo_url": format!("{base}/userinfo"), "api_base_url": base
+        })
+        .to_string(),
+    );
+    assert_eq!(st, 200, "{raw}");
+    let (st_bad, _, _) = http_req(
+        addr,
+        "PUT",
+        "/api/plugins/oauth/apps",
+        &json!({ "provider": "microsoft", "client_id": "x", "access": "root" }).to_string(),
+    );
+    assert_eq!(st_bad, 400);
+
+    let (_, start, _) = http_req(addr, "POST", "/api/plugins/oauth/start", &json!({ "provider": "microsoft" }).to_string());
+    let auth_url = start["authorization_url"].as_str().unwrap();
+    let scopes = extract_query_param(auth_url, "scope").replace("%20", " ").replace('+', " ");
+    assert!(scopes.contains("Mail.Read") && scopes.contains("Calendars.Read"), "{scopes}");
+    for write in ["Mail.Send", "Mail.ReadWrite", "Calendars.ReadWrite", "Files.ReadWrite", "ChannelMessage.Send"] {
+        assert!(!scopes.contains(write), "read-only sign-in must not ask for {write}: {scopes}");
+    }
+    let state = extract_query_param(auth_url, "state");
+    let (st_cb, _, raw_cb) = http_req(addr, "GET", &format!("/api/plugins/oauth/callback?code=c1&state={state}&json=1"), "");
+    assert_eq!(st_cb, 200, "{raw_cb}");
+
+    // New Microsoft 365 reads work through the same connection.
+    let run = |plugin: &str, action: &str, args: Value| {
+        http_req(addr, "POST", "/api/plugins/action", &json!({ "plugin_id": plugin, "action": action, "args": args }).to_string())
+    };
+    let (st_m, m, raw_m) = run("outlook-mail", "search_mail", json!({ "query": "quote 4411" }));
+    assert_eq!(st_m, 200, "{raw_m}");
+    assert!(m["output"].as_str().unwrap().contains("Quote 4411"), "{m}");
+    let (st_f, f, raw_f) = run("onedrive-sharepoint", "find_files", json!({ "query": "quote" }));
+    assert_eq!(st_f, 200, "{raw_f}");
+    assert!(f["output"].as_str().unwrap().contains("Quote 4411.pdf"), "{f}");
+
+    // Every write is refused up front: no approval card, nothing reaches the service.
+    for (plugin, action, args) in [
+        ("outlook-mail", "send_mail", json!({ "to": "a@contoso.test", "subject": "s", "body": "b" })),
+        ("microsoft-teams", "post_update", json!({ "team_id": "t", "channel_id": "c", "content": "hi" })),
+    ] {
+        let (st_w, w, _) = run(plugin, action, args);
+        assert_eq!(st_w, 400, "{w}");
+        assert!(w["error"].as_str().unwrap().contains("read-only"), "{w}");
+    }
+    let (_, decs, _) = http_req(addr, "GET", "/api/decisions", "");
+    assert!(decs["decisions"].as_array().unwrap().is_empty(), "{decs}");
+    assert!(!mock.hits.lock().unwrap().iter().any(|h| h.method == "POST" && (h.path == "/me/sendMail" || h.path.starts_with("/teams/"))));
+
+    // The Connections list tells the truth about what is proven and what can be connected.
+    let (st_c, conns, _) = http_req(addr, "GET", "/api/connections", "");
+    assert_eq!(st_c, 200);
+    let app = |id: &str| conns["apps"].as_array().unwrap().iter().find(|a| a["id"] == id).cloned().unwrap();
+    let m365 = app("microsoft-365");
+    assert_eq!(m365["status"], "built");
+    assert_eq!(m365["sign_in"]["access"], "read");
+    assert_eq!(m365["sign_in"]["connected"], true);
+    assert!(m365["tools"].as_array().unwrap().iter().any(|t| t["name"] == "search_mail"));
+    assert_eq!(app("slack")["status"], "defined");
+    assert_eq!(app("slack")["can_connect"], false);
+    assert_eq!(app("quickbooks")["status_label"], "Not yet proven");
+    assert!(!conns.to_string().contains("tok-initial-1"), "tokens must never be listed");
+
+    // Switching to read and change makes the next sign-in ask for the full permission set.
+    http_req(addr, "PUT", "/api/plugins/oauth/apps", &json!({ "provider": "microsoft", "client_id": "ms-app-id-1", "access": "write" }).to_string());
+    let (_, start2, _) = http_req(addr, "POST", "/api/plugins/oauth/start", &json!({ "provider": "microsoft" }).to_string());
+    assert!(start2["authorization_url"].as_str().unwrap().contains("Mail.Send"));
 }

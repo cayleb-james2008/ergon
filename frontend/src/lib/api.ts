@@ -3606,6 +3606,7 @@ export type PluginOAuthSuite = {
   has_client_secret: boolean;
   tenant?: string | null;
   scopes: string;
+  access: "read" | "write";
   redirect_uri: string;
   connected: boolean;
   account_email?: string | null;
@@ -3848,11 +3849,44 @@ export async function savePluginOAuthApp(payload: {
   client_secret?: string;
   clear_client_secret?: boolean;
   tenant?: string;
+  access?: "read" | "write";
 }): Promise<Res<{ suites: PluginOAuthSuite[] }>> {
   return call<{ suites: PluginOAuthSuite[] }>("/api/plugins/oauth/apps", {
     method: "PUT",
     body: payload,
   });
+}
+
+export type ConnectionTool = {
+  name: string;
+  label: string;
+  description: string;
+  access: "read" | "write";
+  requires_approval: boolean;
+  risk: "low" | "high";
+};
+
+export type ConnectionApp = {
+  id: string;
+  name: string;
+  blurb: string;
+  auth: string;
+  status: "proven" | "built" | "defined";
+  status_label: string;
+  proof: string;
+  risk: "low" | "high";
+  risk_note: string;
+  admin_steps: string[];
+  provider: "google" | "microsoft" | null;
+  can_connect: boolean;
+  sign_in: PluginOAuthSuite | null;
+  tools: ConnectionTool[];
+};
+
+export async function listConnections(): Promise<Res<{ apps: ConnectionApp[] }>> {
+  const r = await call<{ apps?: ConnectionApp[] }>("/api/connections");
+  if (!r.ok) return r;
+  return { ok: true, data: { apps: Array.isArray(r.data.apps) ? r.data.apps : [] } };
 }
 
 export async function startPluginOAuth(

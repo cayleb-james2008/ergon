@@ -36,6 +36,9 @@ const GOOGLE_DEFAULT_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const GOOGLE_DEFAULT_USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 const GOOGLE_DEFAULT_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/documents https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/presentations";
 
+const GOOGLE_READ_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/documents.readonly https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/presentations.readonly";
+const MS_READ_SCOPES: &str = "openid email profile offline_access User.Read Mail.Read Calendars.Read Files.Read ChannelMessage.Read.All Team.ReadBasic.All";
+
 const MS_DEFAULT_TENANT: &str = "common";
 const MS_DEFAULT_USERINFO_URL: &str = "https://graph.microsoft.com/v1.0/me";
 const MS_DEFAULT_API_BASE: &str = "https://graph.microsoft.com/v1.0";
@@ -92,6 +95,9 @@ pub struct OAuthAppConfig {
     pub userinfo_url: Option<String>,
     pub api_base_url: Option<String>,
     pub scopes: Option<String>,
+    /// "read" asks the provider for read-only permission and blocks every write tool.
+    /// Anything else keeps the full read and write permission set.
+    pub access: String,
     pub updated_ms: u64,
     pub from_env: bool,
 }
@@ -210,8 +216,10 @@ fn resolved_scopes(app: &OAuthAppConfig) -> String {
     if let Some(s) = app.scopes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         return s.to_string();
     }
-    match app.provider.as_str() {
-        "google" => GOOGLE_DEFAULT_SCOPES.to_string(),
+    match (app.provider.as_str(), app.access == "read") {
+        ("google", true) => GOOGLE_READ_SCOPES.to_string(),
+        ("google", false) => GOOGLE_DEFAULT_SCOPES.to_string(),
+        (_, true) => MS_READ_SCOPES.to_string(),
         // Without send permission Microsoft itself refuses to send.
         _ if !crate::connectors::mail_send_enabled() => MS_DEFAULT_SCOPES.replace(" Mail.Send", ""),
         _ => MS_DEFAULT_SCOPES.to_string(),
@@ -249,6 +257,7 @@ fn load_apps_unlocked(root_data_dir: &Path) -> BTreeMap<String, OAuthAppConfig> 
                         userinfo_url: v["userinfo_url"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
                         api_base_url: v["api_base_url"].as_str().map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| !s.is_empty()),
                         scopes: v["scopes"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+                        access: if v["access"].as_str() == Some("read") { "read" } else { "write" }.to_string(),
                         updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
                         from_env: false,
                     };
@@ -275,6 +284,7 @@ fn save_apps_unlocked(root_data_dir: &Path, map: &BTreeMap<String, OAuthAppConfi
                 "userinfo_url": app.userinfo_url,
                 "api_base_url": app.api_base_url,
                 "scopes": app.scopes,
+                "access": app.access,
                 "updated_ms": app.updated_ms,
             }),
         );
@@ -556,6 +566,7 @@ pub fn list_oauth_suites_json(
             "has_client_secret": has_secret,
             "tenant": if provider == "microsoft" { json!(default_tenant(Some(&app.tenant))) } else { Value::Null },
             "scopes": resolved_scopes(&app),
+            "access": if app.access == "read" { "read" } else { "write" },
             "redirect_uri": redirect_uri,
             "connected": token_present,
             "account_email": conn.and_then(|c| c.account_email.clone()),
@@ -583,6 +594,12 @@ pub fn save_oauth_app_config(root_data_dir: &Path, body: &Value) -> Result<(), (
             validate_endpoint_url(root_data_dir, u, "connector_config").map_err(|e| (400, e))?;
         }
     }
+
+    let access = match body["access"].as_str() {
+        None => None,
+        Some(a @ ("read" | "write")) => Some(a.to_string()),
+        Some(_) => return Err((400, "access must be 'read' or 'write'".to_string())),
+    };
 
     let secret_key = app_secret_key(prov);
     let clear_secret = body["clear_client_secret"].as_bool() == Some(true);
@@ -638,6 +655,7 @@ pub fn save_oauth_app_config(root_data_dir: &Path, body: &Value) -> Result<(), (
             api_base_url: opt_str("api_base_url", existing.api_base_url)
                 .map(|s| s.trim_end_matches('/').to_string()),
             scopes: opt_str("scopes", existing.scopes),
+            access: access.unwrap_or(existing.access),
             updated_ms: records::now_millis(),
             from_env: false,
         };
@@ -1043,6 +1061,22 @@ fn parse_csv_rows(raw: &str) -> Vec<Vec<Value>> {
         .collect()
 }
 
+/// A write tool on a connection the admin set to read-only is refused outright,
+/// before it can park an approval that could never run.
+pub fn read_only_block(cfg: &Config, plugin_id: &str, access: &str) -> Result<(), String> {
+    let Some(provider) = provider_for_plugin(plugin_id) else {
+        return Ok(());
+    };
+    let root = records::infer_root_data_dir(&cfg.data_dir);
+    if access == "write" && resolve_app_config(&root, provider).access == "read" {
+        return Err(format!(
+            "{} is set to read-only, so this action was not run. An admin can allow changes under Connections.",
+            suite_label(provider)
+        ));
+    }
+    Ok(())
+}
+
 /// Execute a Google Workspace or Microsoft Graph REST action if the employee has
 /// connected that cloud suite via native browser OAuth2.
 /// Returns `Ok(None)` when no native OAuth connection exists (so caller falls back
@@ -1060,6 +1094,11 @@ pub fn execute_native_cloud_action(
     let mails = action == "send_mail" || args["attendees"].as_array().is_some_and(|a| !a.is_empty());
     if mails && !crate::connectors::mail_send_enabled() {
         return Err(crate::connectors::MAIL_SEND_OFF.to_string());
+    }
+    if let Some(a) = crate::plugins::find_plugin_for_person(&cfg.data_dir, plugin_id)
+        .and_then(|p| p.actions.into_iter().find(|a| a.name == action))
+    {
+        read_only_block(cfg, plugin_id, &a.access)?;
     }
     let root_data_dir = records::infer_root_data_dir(&cfg.data_dir);
     let policy = crate::load_workspace_policy(&cfg.data_dir);
@@ -1318,6 +1357,18 @@ pub fn execute_native_cloud_action(
             )?;
             format!("Microsoft Graph synced {} Outlook message(s) into workspace/{rel}.", items.len())
         }
+        ("outlook-mail", "search_mail") => {
+            let q = args["query"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("search_mail needs args.query")?;
+            let top = args["limit"].as_u64().unwrap_or(10).clamp(1, 25);
+            let url = ms_endpoint(&app, &format!("/me/messages?$search=%22{}%22&$top={top}&$select=subject,from,receivedDateTime", url_encode_component(&q.replace('"', ""))));
+            let v = http_get_json(&cfg.data_dir, &url, &token, "Outlook search")?;
+            let items = v["value"].as_array().cloned().unwrap_or_default();
+            let lines: Vec<String> = items
+                .iter()
+                .map(|m| format!("{} ({})", m["subject"].as_str().unwrap_or("(no subject)"), m["from"]["emailAddress"]["address"].as_str().unwrap_or("")))
+                .collect();
+            format!("Outlook found {} message(s){}.", items.len(), if lines.is_empty() { String::new() } else { format!(": {}", lines.join("; ")) })
+        }
         ("outlook-mail", "send_mail") => {
             let to = args["to"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("send_mail needs args.to")?;
             let subject = args["subject"].as_str().unwrap_or("Message from Ergon");
@@ -1379,6 +1430,14 @@ pub fn execute_native_cloud_action(
                 items.len(),
                 if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) }
             )
+        }
+        ("onedrive-sharepoint", "find_files") => {
+            let q = args["query"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("find_files needs args.query")?;
+            let url = ms_endpoint(&app, &format!("/me/drive/root/search(q='{}')?$top=10&$select=id,name,size", url_encode_component(&q.replace('\'', ""))));
+            let v = http_get_json(&cfg.data_dir, &url, &token, "OneDrive search")?;
+            let items = v["value"].as_array().cloned().unwrap_or_default();
+            let names: Vec<String> = items.iter().take(6).map(|i| i["name"].as_str().unwrap_or("item").to_string()).collect();
+            format!("OneDrive found {} file(s){}.", items.len(), if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) })
         }
         ("onedrive-sharepoint", "publish_file") => {
             let (fname, bytes) = read_workspace_upload_bytes(cfg, args, "deliverable.txt")?;

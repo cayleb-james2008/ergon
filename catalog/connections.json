@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "apps": [
+    {
+      "id": "microsoft-365",
+      "name": "Microsoft 365",
+      "blurb": "Outlook mail and calendar, OneDrive and SharePoint files.",
+      "provider": "microsoft",
+      "auth": "Microsoft sign-in (OAuth 2.0, per employee)",
+      "status": "built",
+      "proof": "Tested end to end against a stand-in Microsoft service. Not yet tried against a real company account.",
+      "risk": "high",
+      "risk_note": "Can send email and change calendars and files, so every send or change waits for approval.",
+      "plugin_ids": ["outlook-mail", "outlook-calendar", "onedrive-sharepoint"],
+      "admin_steps": [
+        "In the Microsoft Entra admin center, open App registrations and choose New registration. Pick single tenant and add the redirect address shown here as a Web redirect.",
+        "Copy the Application (client) ID and the Directory (tenant) ID.",
+        "Under Certificates & secrets, create a client secret and copy its value right away.",
+        "Under API permissions, add the Microsoft Graph delegated permissions listed here. If your company requires it, an IT administrator then grants admin consent.",
+        "Paste the ID, tenant and secret here, choose read only or read and change, and save. Each employee then signs in once."
+      ]
+    },
+    {
+      "id": "microsoft-teams",
+      "name": "Microsoft Teams",
+      "blurb": "Read channel messages and post updates.",
+      "provider": "microsoft",
+      "auth": "Same Microsoft sign-in as Microsoft 365",
+      "status": "built",
+      "proof": "Tested against a stand-in Microsoft service. Not yet tried against a real Teams account.",
+      "risk": "high",
+      "risk_note": "A post is visible to a whole channel, so every post waits for approval.",
+      "plugin_ids": ["microsoft-teams"],
+      "admin_steps": [
+        "Set up Microsoft 365 first. Teams uses the same app registration and sign-in.",
+        "Make sure the channel permissions listed there were granted. Teams permissions often need an IT administrator's consent."
+      ]
+    },
+    {
+      "id": "google-workspace",
+      "name": "Google Workspace",
+      "blurb": "Gmail, Google Calendar and Google Drive.",
+      "provider": "google",
+      "auth": "Google sign-in (OAuth 2.0, per employee)",
+      "status": "built",
+      "proof": "Tested end to end against a stand-in Google service. Not yet tried against a real Google account.",
+      "risk": "high",
+      "risk_note": "Can send email and change calendars and files, so every send or change waits for approval.",
+      "plugin_ids": ["google-gmail", "google-calendar", "google-drive"],
+      "admin_steps": [
+        "In the Google Cloud console, create a project and turn on the Gmail, Calendar and Drive APIs.",
+        "Set up the OAuth consent screen. Choose Internal if your company uses Google Workspace, so Google does not need to review the app.",
+        "Under Credentials, create an OAuth client ID of type Web application and add the redirect address shown here.",
+        "Paste the client ID and secret here, choose read only or read and change, and save. Each employee then signs in once."
+      ]
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "blurb": "Read channels and post messages.",
+      "provider": null,
+      "auth": "Slack app token (OAuth 2.0)",
+      "status": "defined",
+      "proof": "Defined only. Nothing runs against Slack yet.",
+      "risk": "high",
+      "risk_note": "A post is visible to a whole channel, so every post will wait for approval.",
+      "plugin_ids": ["slack"],
+      "admin_steps": [
+        "Create a Slack app for your workspace at api.slack.com/apps.",
+        "Give it the bot permissions to read channels and post messages, then install it to the workspace. A workspace owner may need to approve the install.",
+        "Copy the bot token. Ergon will take it here once this connection is built."
+      ]
+    },
+    {
+      "id": "quickbooks",
+      "name": "QuickBooks Online",
+      "blurb": "Read customers, invoices and payments, and prepare entries.",
+      "provider": null,
+      "auth": "Intuit sign-in (OAuth 2.0, per company)",
+      "status": "defined",
+      "proof": "Defined only. Nothing runs against QuickBooks yet.",
+      "risk": "high",
+      "risk_note": "Books money, so every invoice, payment or entry will wait for approval.",
+      "plugin_ids": [],
+      "tools": [
+        { "name": "list_invoices", "label": "List invoices", "description": "Look up open and paid invoices.", "access": "read", "requires_approval": false },
+        { "name": "list_customers", "label": "List customers", "description": "Look up customers and balances.", "access": "read", "requires_approval": false },
+        { "name": "create_invoice", "label": "Create invoice", "description": "Draft an invoice in QuickBooks.", "access": "write", "requires_approval": true },
+        { "name": "record_payment", "label": "Record payment", "description": "Record a payment against an invoice.", "access": "write", "requires_approval": true }
+      ],
+      "admin_steps": [
+        "Create a free Intuit Developer account and an app with the accounting permission.",
+        "Intuit asks for a short review before an app can use real company data.",
+        "The company's QuickBooks administrator then approves access. Ergon will take the keys here once this connection is built."
+      ]
+    },
+    {
+      "id": "imap-smtp",
+      "name": "Any email account (IMAP / SMTP)",
+      "blurb": "Read and send mail from any provider that offers a mail password.",
+      "provider": null,
+      "auth": "Mail server, username and app password",
+      "status": "built",
+      "proof": "The mail engine is proven live against a real test mail server (Ethereal). A setup form on this screen is not built yet, so setup goes through the connector tools for now. Microsoft 365 and Gmail should use their own sign-in above, because they often block plain passwords.",
+      "risk": "high",
+      "risk_note": "Can send email as the account, so every send waits for approval.",
+      "plugin_ids": [],
+      "tools": [
+        { "name": "read_inbox", "label": "Read inbox", "description": "Fetch new messages into the workspace.", "access": "read", "requires_approval": false },
+        { "name": "send_mail", "label": "Send email", "description": "Send a message from the account.", "access": "write", "requires_approval": true }
+      ],
+      "admin_steps": [
+        "Ask your mail provider for the server names, ports and an app password for the account.",
+        "Ergon stores the password encrypted and never shows it again. Until the setup form exists, an administrator adds it through the connector tools."
+      ]
+    },
+    {
+      "id": "webhook",
+      "name": "Webhook and web request",
+      "blurb": "Receive signed messages from other tools, or call any web address.",
+      "provider": null,
+      "auth": "Shared secret or bearer token",
+      "status": "built",
+      "proof": "The engine is tested with signed requests, replay protection and approvals. A setup form on this screen is not built yet, so setup goes through the connector tools for now.",
+      "risk": "high",
+      "risk_note": "Sends data to an outside address, so every call waits for approval.",
+      "plugin_ids": [],
+      "tools": [
+        { "name": "receive_webhook", "label": "Receive a signed message", "description": "Accept messages from another tool and start work.", "access": "read", "requires_approval": false },
+        { "name": "call_url", "label": "Call a web address", "description": "Send data to a web address you set up.", "access": "write", "requires_approval": true }
+      ],
+      "admin_steps": [
+        "To receive: an incoming webhook gets an address and a secret that you paste into the other tool.",
+        "To send: an outgoing connector needs the address and any token the other service gives you. Until the setup form exists, an administrator adds these through the connector tools."
+      ]
+    }
+  ]
+}

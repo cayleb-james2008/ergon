@@ -489,6 +489,18 @@ await startManager();
       return { pass: missing.length === 0 && champion === 1 && benchmark === 1, detail: `missing=${missing.join(",")} champion=${champion} benchmark=${benchmark}` };
     });
 
+    await step("Connections lists each app with its honest status, a read-only default and approval on every write", async () => {
+      await p.getByRole("button", { name: "Connections", exact: true }).first().click();
+      await p.getByTestId("connection-microsoft-365").waitFor({ timeout: 8000 }).catch(() => {});
+      const card = (id) => p.getByTestId(`connection-${id}`);
+      const m365 = await card("microsoft-365").innerText().catch(() => "");
+      const slack = await card("slack").innerText().catch(() => "");
+      const readOnly = await card("microsoft-365").getByRole("radio", { name: /Read only/ }).isChecked().catch(() => false);
+      const signInOff = await card("microsoft-365").getByRole("button", { name: "Sign in as me" }).isDisabled().catch(() => false);
+      const pass = /Built/.test(m365) && /Needs your yes/.test(m365) && /Not yet proven/.test(slack) && /Cannot be connected yet/.test(slack) && readOnly && signInOff;
+      return { pass, detail: `m365Built=${/Built/.test(m365)} slack=${/Not yet proven/.test(slack)} readOnlyDefault=${readOnly} signInOffUntilSaved=${signInOff}` };
+    });
+
     await step("Governance & Audit renders the pinned hub key and the isolation boundary", async () => {
       await p.getByRole("button", { name: "Governance & Audit", exact: true }).first().click();
       await p.getByText("Pinned Hub Ed25519").first().waitFor({ timeout: 8000 }).catch(() => {});

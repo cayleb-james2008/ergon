@@ -10,6 +10,11 @@ itself from the newest release (see README, "Versions and updates").
 - Sending mail is now off unless the server is started with `ERGON_MAIL_SEND=on`. While it is off, Gmail, Outlook, SMTP and calendar invitations send nothing, even after approval, and new Microsoft sign-ins do not ask for permission to send.
 - A mail send always waits for approval, even when you asked for it in your own words.
 
+### Added
+- **Connections** page in the management app: one list of the apps Ergon can connect to (Microsoft 365, Teams, Google Workspace, Slack, QuickBooks Online, any IMAP/SMTP mail, webhooks), each marked Proven, Built or Not yet proven, with what the agent can do there, which actions wait for approval, and the steps the company's administrator takes once.
+- An administrator chooses **Read only** or **Read and change** for Microsoft 365 and Google Workspace. Read only asks the provider for read permission alone and refuses every send, post and save before an approval card is raised.
+- Microsoft 365: search mail and find OneDrive files.
+
 ## 0.51.1 - 2026-12-05
 
 ### Security

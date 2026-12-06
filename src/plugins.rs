@@ -824,6 +824,8 @@ pub fn execute_plugin_action(
         }
     };
 
+    plugin_cloud::read_only_block(cfg, &spec.id, &act_spec.access)?;
+
     // A write the person asked for in their own words needs no second yes;
     // anything else waits on /phone and Today.
     // Mail always waits for a yes, however it was asked.

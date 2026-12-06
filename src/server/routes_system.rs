@@ -962,6 +962,9 @@ pub(super) fn try_route_system(
         ("GET", "/api/economy/stats") => {
             respond_json(stream, 200, &crate::token_economy::economy_stats_json(&runtime.cfg.data_dir))
         }
+        ("GET", "/api/connections") => {
+            respond_json(stream, 200, &crate::connections::connections_json(&runtime.cfg.data_dir, &req_origin))
+        }
         ("GET", "/api/plugins/recommendations") => {
             respond_json(stream, 200, &crate::plugins::recommendations_json(&runtime.cfg.data_dir, false))
         }

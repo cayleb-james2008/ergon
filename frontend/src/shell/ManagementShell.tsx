@@ -14,6 +14,7 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
+  Plug,
   Plus,
   Search,
   ShieldCheck,
@@ -48,6 +49,7 @@ export type ManagementSection =
   | "growth"
   | "readiness"
   | "keys"
+  | "connections"
   | "governance";
 
 const NAV_ITEMS: Array<{
@@ -97,6 +99,12 @@ const NAV_ITEMS: Array<{
     label: "AI Keys",
     desc: "Assign, test and replace each employee's model key",
     Icon: KeyRound,
+  },
+  {
+    id: "connections",
+    label: "Connections",
+    desc: "Connect company apps like Outlook, Teams and Slack",
+    Icon: Plug,
   },
   {
     id: "governance",

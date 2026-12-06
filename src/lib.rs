@@ -44,6 +44,7 @@ pub mod logging;
 pub mod mcp;
 pub mod model_router;
 pub mod pipelines;
+pub mod connections;
 pub mod plugin_cloud;
 pub mod plugin_detect;
 pub mod plugin_registry;
