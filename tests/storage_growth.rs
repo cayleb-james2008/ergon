@@ -78,3 +78,23 @@ fn chat_threads_keep_recent_messages_and_archive_the_rest() {
     assert_eq!(archived.lines().count() + main.messages.len(), 450);
     assert!(archived.lines().next().unwrap().contains("\"m0\""));
 }
+
+#[test]
+fn search_index_after_a_task_reuses_unchanged_notes_in_memory() {
+    let cfg = cfg("search");
+    for i in 0..50 {
+        std::fs::write(cfg.workspace_dir.join(format!("note{i}.md")), format!("note {i} marker_{i}")).unwrap();
+    }
+    let cache = ergon_rs::search::SearchCache::new();
+    let get = || cache.get("p", &cfg.data_dir, &cfg.workspace_dir, &cfg.memory_path);
+    assert_eq!(get().files.len(), 50);
+    // The persisted vault is only a warm start: breaking it must not matter
+    // while the previous index is still in memory.
+    std::fs::write(cfg.data_dir.join("vault_index.json"), "{}").unwrap();
+    std::fs::write(cfg.workspace_dir.join("new.md"), "fresh marker_new").unwrap();
+    cache.invalidate("p");
+    let idx = get();
+    assert_eq!(idx.files.len(), 51);
+    assert_eq!(idx.search_vault_chunks("marker_7", "", "exact", 5).len(), 1);
+    assert_eq!(idx.search_vault_chunks("marker_new", "", "exact", 5).len(), 1);
+}
