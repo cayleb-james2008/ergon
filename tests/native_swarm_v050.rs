@@ -1033,6 +1033,7 @@ fn http_routes_over_tcp_and_zero_rpg_ranks_in_session_manager() {
         trust_proxy: false,
         non_loopback_bind: false,
         network_exposed: false,
+        request_deadline: std::time::Duration::from_secs(30),
         people: Arc::new(std::sync::RwLock::new(ergon_rs::PeopleState::default())),
         runtimes: Arc::new(std::sync::RwLock::new(std::collections::HashMap::new())),
         live_runs: Arc::new(Mutex::new(std::collections::HashMap::new())),
