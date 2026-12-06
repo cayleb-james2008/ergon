@@ -547,6 +547,8 @@ pub(super) fn serve_inner(
     custom_updater: Option<Arc<update::Updater>>,
     background_updates: bool,
 ) -> std::io::Result<()> {
+    // Extra allowed Host names mean other machines (or a same-host proxy) address this server.
+    let extra_hosts_set = !allowed_hosts.is_empty();
     let public_parsed = resolve_public_url_from_env();
     let public_url = public_parsed.as_ref().map(|(origin, _)| origin.clone());
     if let Some((_, ref pub_host)) = public_parsed {
@@ -599,7 +601,7 @@ pub(super) fn serve_inner(
     }
     if auth_store.has_users() {
         auth::AuthStore::clear_setup_code(&cfg.data_dir);
-    } else if non_loopback_bind || trust_proxy || public_url_set {
+    } else if non_loopback_bind || trust_proxy || public_url_set || extra_hosts_set {
         // Fresh install that other machines can reach: the first-run Admin setup is
         // gated by a one-time code (see AuthStore::setup_code).
         if let Some(code) = auth::AuthStore::setup_code(&cfg.data_dir) {
@@ -646,7 +648,7 @@ pub(super) fn serve_inner(
         public_url,
         trust_proxy,
         non_loopback_bind,
-        network_exposed: non_loopback_bind || trust_proxy || public_url_set,
+        network_exposed: non_loopback_bind || trust_proxy || public_url_set || extra_hosts_set,
         people,
         runtimes: Arc::new(RwLock::new(HashMap::new())),
         live_runs: Arc::new(Mutex::new(HashMap::new())),
@@ -934,11 +936,27 @@ pub(super) fn serve_inner(
 }
 
 
+thread_local! {
+    /// Whether the current connection's real TCP peer is this machine (never a forwarded address).
+    pub(super) static PEER_LOOPBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The request came straight from this machine: loopback TCP peer, no proxy forwarding
+/// headers and a loopback Host. Client headers alone can never make this true.
+pub(super) fn direct_local_request(req: &Request) -> bool {
+    PEER_LOOPBACK.get()
+        && req.forwarded_for.is_none()
+        && req.forwarded_host.is_none()
+        && req.forwarded_proto.is_none()
+        && host_allowed(req.host.as_deref().unwrap_or(""), &[])
+}
+
 pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<AppState>) -> std::io::Result<()> {
     let _ = stream.set_nodelay(true);
     // A banned scanner is dropped before one byte of its request is read
     // (never this computer: loopback is never banned).
     let peer = stream.peer_addr().ok().map(|a| a.ip());
+    PEER_LOOPBACK.set(peer.is_some_and(|ip| normalize_boundary_ip(ip).is_loopback()));
     if peer.map(|ip| state.tripwire.is_banned(ip)).unwrap_or(false) {
         let _ = stream.shutdown(std::net::Shutdown::Both);
         return Ok(());
@@ -1277,6 +1295,13 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         // Resolve the person strictly from the authenticated principal when auth
         // is enforced (non-admins are pinned to their own home workspace).
         let person = if let Some(ref p) = principal {
+            // Never fall back to someone else's workspace when the caller's own is gone.
+            if auth_enforced
+                && !state.people.read().unwrap().people.iter().any(|x| x.id == p.active_person_id)
+            {
+                KEEP_ALIVE_CONN.set(false);
+                return respond_err(reader.get_mut(), 403, "forbidden: your workspace no longer exists");
+            }
             person_by_id(state, &p.active_person_id)
         } else if !auth_enforced {
             effective_person(state, &req.session)

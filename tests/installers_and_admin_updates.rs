@@ -523,14 +523,15 @@ fn dedicated_admin_token_and_local_loopback_admin_rules_are_enforced() {
     assert_eq!(applied["applied"], json!("98.0.0"));
     assert_eq!(std::fs::read(&exe).unwrap(), new_bin);
 
-    // Ungated server: loopback is local admin, LAN host is still 403.
+    // Ungated server: loopback is local admin, LAN host is still 403. (Listing the LAN
+    // name in ERGON_ALLOWED_HOSTS would turn accounts on, so it is not listed here.)
     let root2 = test_root("loopback_admin");
     let exe2 = fake_executable(&root2, env!("CARGO_PKG_VERSION"));
     let port2 = start_server_with_mock_updater(
         &root2,
         None,
         None,
-        vec!["lan-desk.local".to_string()],
+        vec![],
         mock_port,
         &exe2,
     );

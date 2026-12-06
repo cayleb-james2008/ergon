@@ -3563,12 +3563,13 @@ fn lan_host_needs_allowed_hosts_and_gate_skips_the_rule() {
     let cfg = test_config(&test_root("eh1_allowed"), None, "http://127.0.0.1:9/v1".to_string());
     let hosts = ergon_rs::allowed_hosts_from(" LAN-Desk.local:8787 , 192.168.1.20 ,");
     let port = start_app_hosts(cfg, None, hosts);
-    assert_eq!(raw_http(port, &lan(port), "").0, 200, "an allowed LAN Host is accepted");
-    assert_eq!(raw_http(port, &local(port), "").0, 200, "loopback still accepted");
+    // Other machines can now reach it, so accounts are on: accepted Hosts get "sign in" (401).
+    assert_eq!(raw_http(port, &lan(port), "").0, 401, "an allowed LAN Host is accepted");
+    assert_eq!(raw_http(port, &local(port), "").0, 401, "loopback still accepted");
     let other = format!("GET /api/status HTTP/1.1\r\nHost: 192.168.1.99:{port}\r\n");
     assert_eq!(raw_http(port, &other, "").0, 403, "an unlisted LAN Host is still refused");
     let named = format!("GET /api/status HTTP/1.1\r\nHost: lan-desk.LOCAL:{port}\r\n");
-    assert_eq!(raw_http(port, &named, "").0, 200, "names match case-insensitively, ports ignored");
+    assert_eq!(raw_http(port, &named, "").0, 401, "names match case-insensitively, ports ignored");
 
     let cfg = test_config(&test_root("eh1_gate"), None, "http://127.0.0.1:9/v1".to_string());
     let port = start_app_hosts(cfg, Some("G"), Vec::new());
@@ -3598,7 +3599,8 @@ fn version_endpoints_report_the_running_build_and_updating_is_local_only() {
     // A shared (gated) install and a LAN host name may look, never apply or restart.
     let root2 = test_root("versions_gated");
     let cfg2 = test_config(&root2, None, "http://127.0.0.1:9/v1".to_string());
-    let gated = start_app_hosts(cfg2, Some("G"), vec!["lan-desk.local".to_string()]);
+    // (No extra Host names: those turn accounts on, where the gate token is admin break-glass.)
+    let gated = start_app_hosts(cfg2, Some("G"), Vec::new());
     for path in ["/api/update/apply", "/api/update/restart"] {
         let head = format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{gated}\r\nX-Ergon-Gate: G\r\nContent-Type: application/json\r\n");
         assert_eq!(raw_http(gated, &head, "{}").0, 403, "{path} through the gate");
@@ -3607,7 +3609,8 @@ fn version_endpoints_report_the_running_build_and_updating_is_local_only() {
     let cfg3 = test_config(&root3, None, "http://127.0.0.1:9/v1".to_string());
     let lan = start_app_hosts(cfg3, None, vec!["lan-desk.local".to_string()]);
     let head = format!("POST /api/update/apply HTTP/1.1\r\nHost: lan-desk.local:{lan}\r\nContent-Type: application/json\r\n");
-    assert_eq!(raw_http(lan, &head, "{}").0, 403, "apply through a LAN host name");
+    // A LAN host name turns accounts on: nobody unsigned may apply.
+    assert_eq!(raw_http(lan, &head, "{}").0, 401, "apply through a LAN host name");
     // Nothing waiting: restart from this machine is a plain refusal, not a restart.
     let (status, body) = http(port, "POST", "/api/update/restart", Some("{}"));
     assert_eq!(status, 409, "{body}");
@@ -3670,12 +3673,12 @@ fn keyless_loopback_model_works_and_config_api_persists() {
     assert_eq!(cv2["model_id"], json!("custom-local-model"));
     assert_eq!(cv2["has_api_key"], json!(true));
 
-    // Shared LAN host must be refused 403 on /api/config.
+    // Shared LAN host must be refused on /api/config: listing it turns accounts on (401).
     let root2 = test_root("cfg_lan");
     let cfg2 = test_config(&root2, None, "http://127.0.0.1:9/v1".to_string());
     let lan = start_app_hosts(cfg2, None, vec!["lan-desk.local".to_string()]);
     let head = format!("GET /api/config HTTP/1.1\r\nHost: lan-desk.local:{lan}\r\n");
-    assert_eq!(raw_http(lan, &head, "").0, 403);
+    assert_eq!(raw_http(lan, &head, "").0, 401);
 }
 
 #[test]

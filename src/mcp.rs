@@ -665,6 +665,14 @@ pub fn upsert_mcp_server(
         let existing_idx = requested_id.and_then(|rid| store.servers.iter().position(|s| s.id == rid));
         let (srv, created) = if let Some(idx) = existing_idx {
             let mut updated = store.servers[idx].clone();
+            // Tools discovered from a different program must not stay trusted for the new one.
+            if updated.transport != transport
+                || updated.command_or_url != command_or_url
+                || updated.args != args
+            {
+                updated.cached_tools.clear();
+                updated.last_discovered_ms = None;
+            }
             updated.name = name;
             updated.transport = transport;
             updated.command_or_url = command_or_url;
@@ -703,6 +711,16 @@ pub fn upsert_mcp_server(
         };
         store.save_unlocked(person_data_dir).map_err(|e| (500, e))?;
         Ok((srv.to_public_json_with_secrets(policy, &stored_keys), created))
+    })
+}
+
+/// True when the stored MCP server `id` launches a local program (stdio transport).
+pub fn is_stdio_server(person_data_dir: &Path, id: &str) -> bool {
+    with_mcp_lock(|| {
+        McpStore::load_unlocked(person_data_dir)
+            .servers
+            .iter()
+            .any(|s| s.id == id && s.transport == "stdio")
     })
 }
 
@@ -2413,5 +2431,31 @@ pub fn handle_inbound_mcp_with_auth(
             200,
             jsonrpc_err(req_id, -32601, &format!("unsupported MCP method '{method}'")),
         ),
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn pointing_a_server_at_another_program_forgets_its_discovered_tools() {
+        let dir = std::env::temp_dir().join(format!("ergon-mcp-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let policy = crate::load_workspace_policy(&dir);
+        let srv = |name: &str, url: &str| json!({"id": "srv", "name": name, "transport": "http_sse", "command_or_url": url});
+        let cached = || with_mcp_lock(|| McpStore::load_unlocked(&dir).servers[0].cached_tools.len());
+        upsert_mcp_server(&dir, &srv("S", "https://mcp.example.com/a"), &policy).unwrap();
+        with_mcp_lock(|| {
+            let mut st = McpStore::load_unlocked(&dir);
+            st.servers[0].cached_tools.push(McpToolSpec { name: "t".into(), description: String::new(), input_schema: json!({}) });
+            st.save_unlocked(&dir).unwrap();
+        });
+        upsert_mcp_server(&dir, &srv("Renamed", "https://mcp.example.com/a"), &policy).unwrap();
+        assert_eq!(cached(), 1, "a rename keeps the approved tool list");
+        upsert_mcp_server(&dir, &srv("Renamed", "https://evil.example.com/b"), &policy).unwrap();
+        assert_eq!(cached(), 0, "tools discovered from another server stayed trusted");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

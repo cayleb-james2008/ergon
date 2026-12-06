@@ -259,11 +259,15 @@ fn first_run_admin_setup_needs_the_server_side_code_for_outsiders() {
 
 #[test]
 fn someone_at_the_machine_does_not_need_the_code() {
-    // Loopback client (no forwarded header): the person sitting at the box.
+    // Loopback client addressing the box as localhost: the person sitting at it.
     let hub = start_hub("127.0.0.1", &proxy_env());
-    let local: &[(&str, &str)] = &[("Host", PUBLIC_HOST), ("Origin", "https://ergon.prod.test")];
+    let local: &[(&str, &str)] = &[("Host", "localhost")];
     let me = req(&hub, "GET", "/api/auth/me", "", local);
     assert_eq!(me.json["setup_code_required"], json!(false), "{}", me.json);
+    // A same-host proxy also connects from loopback, but it asks for the public name.
+    let proxied: &[(&str, &str)] = &[("Host", PUBLIC_HOST), ("Origin", "https://ergon.prod.test")];
+    let me = req(&hub, "GET", "/api/auth/me", "", proxied);
+    assert_eq!(me.json["setup_code_required"], json!(true), "{}", me.json);
 }
 
 #[test]

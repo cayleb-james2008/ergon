@@ -592,7 +592,12 @@ pub fn install_registry_plugin(
     root_data_dir: &Path,
     person_data_dir: &Path,
     body: &Value,
+    is_admin: bool,
 ) -> Result<Value, (u16, String)> {
+    // A client-written spec can name any command to run: only an admin may supply one.
+    if !is_admin && !body["spec"].is_null() {
+        return Err((403, "only an admin can install a plugin from a custom spec; pick one from the catalog".to_string()));
+    }
     let plugin_id = body["plugin_id"].as_str().unwrap_or("").trim().to_string();
     let spec = if !plugin_id.is_empty() {
         find_plugin_for_person(person_data_dir, &plugin_id).or_else(|| {
@@ -608,6 +613,10 @@ pub fn install_registry_plugin(
         None
     }
     .ok_or_else(|| (400, "valid plugin_id or spec is required".to_string()))?;
+    // A stdio plugin runs a program on the server, so installing one is an admin decision.
+    if !is_admin && spec.install_spec.as_ref().is_some_and(|i| i.transport == "stdio") {
+        return Err((403, format!("only an admin can install {}: it runs a program on the server", spec.name)));
+    }
 
     let credentials = if body["credentials"].is_object() {
         &body["credentials"]

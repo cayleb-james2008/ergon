@@ -194,7 +194,9 @@ fn proxy_https_public_url_cookies_and_oauth_origin() {
         &json!({
             "username": "admin",
             "password": "StrongPassword!123",
-            "display_name": "Admin"
+            "display_name": "Admin",
+            // Through the proxy this is not "someone at the machine": the first-run code is needed.
+            "setup_code": ergon_rs::auth::AuthStore::setup_code(&td.cfg.data_dir).unwrap()
         })
         .to_string(),
         &[("Host", "ergon.coolify.test"), ("X-Forwarded-Proto", "https")],
@@ -504,7 +506,9 @@ fn coolify_admin_rbac_for_backups_diagnostics_and_security() {
         &json!({
             "username": "admin",
             "password": "StrongAdminPassword!123",
-            "display_name": "Admin"
+            "display_name": "Admin",
+            // Through the proxy this is not "someone at the machine": the first-run code is needed.
+            "setup_code": ergon_rs::auth::AuthStore::setup_code(&td.cfg.data_dir).unwrap()
         })
         .to_string(),
         &[host_hdr, ("X-Forwarded-Proto", "https")],
