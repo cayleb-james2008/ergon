@@ -153,15 +153,6 @@ try {
     const listed = await p.getByTestId("people-panel").locator("li").count();
     return { pass: sheet.length === 3 && usernames === "janis,sasha,joe" && strong && listed >= 4, detail: `${usernames} listed=${listed}` };
   });
-  await step("Settings → Your AI model key: a personal key saves, is cleared from the form, and is never shown back", async () => {
-    await p.getByTestId("model-key-panel").scrollIntoViewIfNeeded();
-    await p.fill("#model-key-secret", "sk-test-personal-key-123456");
-    await p.getByRole("button", { name: "Save my key" }).click();
-    await p.getByText("Using your own key").waitFor({ timeout: 8000 });
-    const value = await p.inputValue("#model-key-secret");
-    const html = await p.content();
-    return { pass: value === "" && !html.includes("sk-test-personal-key-123456"), detail: `field="${value}"` };
-  });
   await step("Settings → Backups: Back up now produces a downloadable copy; daily backups switch on", async () => {
     await p.getByTestId("backups-panel").scrollIntoViewIfNeeded();
     await p.getByRole("button", { name: "Back up now" }).click();

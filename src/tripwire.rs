@@ -3431,7 +3431,7 @@ impl Perimeter {
                 200,
                 "text/plain; charset=utf-8",
                 format!(
-                    "# Ergon service environment\nERGON_HOST=0.0.0.0\nERGON_PORT=8787\nERGON_DATA_DIR=/srv/ergon/data\nERGON_MODEL_BASE_URL=https://models.ergon.internal/v1\nERGON_MODEL_ID=deepseek-v4.1-flash\nERGON_MODEL_API_KEY={}\nERGON_GATE_TOKEN={}\n",
+                    "# Ergon service environment\nERGON_HOST=0.0.0.0\nERGON_PORT=8787\nERGON_DATA_DIR=/srv/ergon/data\nERGON_MODEL_BASE_URL=https://models.ergon.internal/v1\nERGON_MODEL_ID=hy4-flash\nERGON_MODEL_API_KEY={}\nERGON_GATE_TOKEN={}\n",
                     tok(),
                     tok()
                 ),
@@ -3448,7 +3448,7 @@ impl Perimeter {
             "json_config" => (
                 200,
                 "application/json",
-                json!({"model_base_url": "https://models.ergon.internal/v1", "model_id": "deepseek-v4.1-flash", "api_key": tok(), "gate_token": tok()}).to_string(),
+                json!({"model_base_url": "https://models.ergon.internal/v1", "model_id": "hy4-flash", "api_key": tok(), "gate_token": tok()}).to_string(),
             ),
             "aws" => {
                 let t = tok();
