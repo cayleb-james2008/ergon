@@ -1484,7 +1484,7 @@ pub(super) fn respond_safety_stop(
 
 pub(super) fn page_csp_for_state(state: &AppState, page: &'static str) -> String {
     let origins = state.library.lock().unwrap().allowed_app_origins();
-    tripwire::csp_for_html_with_origins(page, &origins)
+    tripwire::csp_for_html_with_origins(page, &origins, !state.network_exposed)
 }
 
 pub(super) fn accepts_gzip(header: Option<&str>) -> bool {

@@ -3619,10 +3619,12 @@ impl Perimeter {
 /// scripts by SHA-256 hash (an injected script cannot run), no framing,
 /// no plugins, network only to this origin and local Ergon/gateways.
 pub fn csp_for_html(html: &str) -> String {
-    csp_for_html_with_origins(html, &[])
+    csp_for_html_with_origins(html, &[], true)
 }
 
-pub fn csp_for_html_with_origins(html: &str, allowed_frame_origins: &[String]) -> String {
+/// `local_apps`: the page may reach apps on this computer (127.0.0.1 / localhost).
+/// Off on a hosted Ergon, where "this computer" is the visitor's and none of its business.
+pub fn csp_for_html_with_origins(html: &str, allowed_frame_origins: &[String], local_apps: bool) -> String {
     let mut hashes: Vec<String> = Vec::new();
     let mut from = 0;
     while let Some(pos) = html[from..].find("<script") {
@@ -3640,11 +3642,11 @@ pub fn csp_for_html_with_origins(html: &str, allowed_frame_origins: &[String]) -
         }
         from = open_end + close_rel + "</script>".len();
     }
-    let mut frame_sources = vec![
-        "'self'".to_string(),
-        "http://127.0.0.1:*".to_string(),
-        "http://localhost:*".to_string(),
-    ];
+    let mut frame_sources = vec!["'self'".to_string()];
+    if local_apps {
+        frame_sources.push("http://127.0.0.1:*".to_string());
+        frame_sources.push("http://localhost:*".to_string());
+    }
     for origin in allowed_frame_origins {
         let trimmed = origin.trim();
         if (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
@@ -3656,8 +3658,9 @@ pub fn csp_for_html_with_origins(html: &str, allowed_frame_origins: &[String]) -
         }
     }
     format!(
-        "default-src 'self'; script-src 'self' {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; frame-src {}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        "default-src 'self'; script-src 'self' {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'{}; frame-src {}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         hashes.join(" "),
+        if local_apps { " http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*" } else { "" },
         frame_sources.join(" ")
     )
 }
