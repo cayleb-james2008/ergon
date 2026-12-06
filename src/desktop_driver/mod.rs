@@ -493,7 +493,7 @@ pub fn run_fs_find(args: &Value) -> Result<Value, String> {
             }
         }
     }
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
     let mut lines = vec![format!(
         "{} found in {}{}",
         found.len(),
