@@ -1,0 +1,8 @@
+<!doctype html><html><head><title>Order Desk - New order</title><style>
+body{font:15px Arial;margin:0;background:#f6f7f9}.bar{background:#243b6b;color:#fff;padding:10px 14px;font-weight:bold}
+form{background:#fff;margin:16px;padding:16px;border:1px solid #ddd;width:460px}label{display:block;margin-top:10px}
+input{width:100%;padding:6px;font-size:15px}button{margin-top:14px;padding:8px 16px;background:#243b6b;color:#fff;border:0}
+#saved{margin:16px;color:#14743a;font-weight:bold}</style></head><body><div class="bar">Order Desk &mdash; New order</div>
+<form onsubmit="event.preventDefault();document.getElementById('saved').textContent='Saved order '+ref.value+' for '+cust.value;this.reset()">
+<label>Customer<input id="cust"></label><label>Product code<input id="code"></label><label>Quantity<input id="qty"></label>
+<label>Deliver by<input id="due"></label><label>Customer PO / our ref<input id="ref"></label><button>Save order</button></form><div id="saved"></div></body></html>

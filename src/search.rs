@@ -10,9 +10,9 @@
 //! and zero-DOM streaming JSON serialization.
 
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -971,6 +971,7 @@ pub struct PersonIndex {
     uses_remote_embeddings: bool,
     pub memory: Vec<MemoryLine>,
     engagement_to_client: HashMap<String, String>,
+    emb_sig: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -1409,6 +1410,18 @@ struct CachedFileEntry {
     preview: String,
     indexed_bytes: u64,
     chunks: Vec<VaultChunk>,
+}
+
+fn vault_save_due(data_dir: &Path) -> bool {
+    const EVERY_MS: u64 = 5 * 60 * 1000;
+    static LAST: Mutex<BTreeMap<PathBuf, u64>> = Mutex::new(BTreeMap::new());
+    let now = records::now_millis();
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    let due = last.get(data_dir).is_none_or(|t| now.saturating_sub(*t) >= EVERY_MS);
+    if due {
+        last.insert(data_dir.to_path_buf(), now);
+    }
+    due
 }
 
 fn load_persisted_vault(
@@ -1928,12 +1941,36 @@ fn make_excerpt(text: &str, q_lower: &str, tokens: &[String]) -> String {
 }
 
 impl PersonIndex {
+    /// This index's files as reusable cache entries for the next build.
+    fn cached_entries(&self) -> HashMap<String, CachedFileEntry> {
+        self.files
+            .iter()
+            .map(|f| {
+                let entry = CachedFileEntry {
+                    path: f.path.clone(),
+                    name: f.name.clone(),
+                    size: f.size,
+                    mtime_ms: f.mtime_ms,
+                    mtime_ns: f.mtime_ns,
+                    sha256: f.sha256.clone(),
+                    ext: f.ext.clone(),
+                    doc_kind: f.doc_kind.clone(),
+                    preview: f.preview.clone(),
+                    indexed_bytes: f.indexed_bytes,
+                    chunks: self.chunks[f.chunk_range.clone()].to_vec(),
+                };
+                (f.path.clone(), entry)
+            })
+            .collect()
+    }
+
     fn build(
         data_dir: &Path,
         workspace_dir: &Path,
         memory_path: &Path,
         fp: Fingerprint,
         force_reindex: bool,
+        prev: Option<&PersonIndex>,
     ) -> Self {
         let mut chain = receipts::load_chain(data_dir);
         chain.shrink_to_fit();
@@ -1979,10 +2016,13 @@ impl PersonIndex {
             .map(EmbeddingConfig::signature)
             .unwrap_or_else(|| "det-256".to_string());
 
-        let (mut cached, cache_needs_rebuild) = if force_reindex {
-            (HashMap::new(), true)
-        } else {
-            load_persisted_vault(data_dir, &wanted_emb_sig)
+        // The previous in-memory index is the cheapest cache: parsing the
+        // persisted vault (embeddings as JSON numbers) cost more than the
+        // rest of a rebuild once a person had hundreds of notes.
+        let (mut cached, cache_needs_rebuild) = match prev {
+            _ if force_reindex => (HashMap::new(), true),
+            Some(p) if p.emb_sig == wanted_emb_sig => (p.cached_entries(), false),
+            _ => load_persisted_vault(data_dir, &wanted_emb_sig),
         };
         let initial_cached_len = cached.len();
         let mut discovered = Vec::new();
@@ -2111,13 +2151,13 @@ impl PersonIndex {
             "det-256".to_string()
         };
         let vault_path = data_dir.join(VAULT_INDEX_FILE);
-        if force_reindex
-            || cache_needs_rebuild
+        let changed = cache_needs_rebuild
             || any_recomputed
             || removed_any
-            || initial_cached_len == 0 && !files.is_empty()
-            || !vault_path.exists()
-        {
+            || initial_cached_len == 0 && !files.is_empty();
+        // The file is only a warm start for the next process: write it when it
+        // is missing or broken, otherwise at most every few minutes.
+        if force_reindex || cache_needs_rebuild || !vault_path.exists() || changed && vault_save_due(data_dir) {
             save_persisted_vault(data_dir, &actual_emb_sig, &files, &chunks);
         }
 
@@ -2216,6 +2256,7 @@ impl PersonIndex {
             uses_remote_embeddings,
             memory,
             engagement_to_client,
+            emb_sig: actual_emb_sig,
         }
     }
 
@@ -3215,6 +3256,9 @@ type PersonIndexSlot = Arc<RwLock<Option<Arc<PersonIndex>>>>;
 #[derive(Clone, Default)]
 pub struct SearchCache {
     per_person: Arc<Mutex<HashMap<String, PersonIndexSlot>>>,
+    /// Indexes dropped by `invalidate`, kept so the next build reuses their
+    /// unchanged files instead of re-reading the persisted vault.
+    stale: Arc<Mutex<HashMap<String, Arc<PersonIndex>>>>,
 }
 
 impl SearchCache {
@@ -3237,12 +3281,15 @@ impl SearchCache {
     pub fn invalidate(&self, person_id: &str) {
         let slot = self.slot(person_id);
         let mut w = slot.write().unwrap();
-        *w = None;
+        if let Some(old) = w.take() {
+            self.stale.lock().unwrap_or_else(|p| p.into_inner()).insert(person_id.to_string(), old);
+        }
     }
 
     pub fn invalidate_all(&self) {
         let mut map = self.per_person.lock().unwrap_or_else(|p| p.into_inner());
         map.clear();
+        self.stale.lock().unwrap_or_else(|p| p.into_inner()).clear();
     }
 
     /// Return an already-cached `Arc<PersonIndex>` if its fingerprint is still fresh,
@@ -3285,14 +3332,17 @@ impl SearchCache {
                 return idx.clone();
             }
         }
-        *w = None;
+        let stale = self.stale.lock().unwrap_or_else(|p| p.into_inner()).remove(person_id);
+        let prev = w.take().or(stale);
         let built = Arc::new(PersonIndex::build(
             data_dir,
             workspace_dir,
             memory_path,
             fp,
             false,
+            prev.as_deref(),
         ));
+        drop(prev);
         *w = Some(built.clone());
         drop(w);
         trim_allocator_memory();
@@ -3318,6 +3368,7 @@ impl SearchCache {
             memory_path,
             fp,
             true,
+            None,
         ));
         *w = Some(built.clone());
         drop(w);

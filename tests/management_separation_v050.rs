@@ -267,7 +267,6 @@ fn mutual_ed25519_hub_pinning_accepts_legit_hub_and_rejects_rogue_hub() {
     .unwrap_err();
     assert!(err.contains("rogue hub rejected"), "unexpected err: {err}");
 
-    std::env::remove_var("ERGON_MODE");
 }
 
 #[test]
@@ -321,5 +320,4 @@ fn management_delegate_security_and_swarms_list() {
         .as_array()
         .is_some_and(|entries| entries.iter().any(|e| e["action"] == "management.delegate")));
 
-    std::env::remove_var("ERGON_MODE");
 }

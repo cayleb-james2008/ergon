@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { BarChart3 } from "lucide-react";
 import {
   Table,
@@ -7,10 +8,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { SparkAreaChart } from "@/components/SparkChart/SparkChart";
 import { BarList } from "@/components/BarList/BarList";
 import { Tag } from "@/parts";
 import { scrubUserText, type DataOutputCardData } from "@/lib/v050";
+
+// The chart library is large and few cards draw a chart: load it on first use.
+const SparkAreaChart = lazy(() =>
+  import("@/components/SparkChart/SparkChart").then((m) => ({ default: m.SparkAreaChart })),
+);
 
 export function DataOutputCard({ card }: { card: DataOutputCardData }) {
   const hasSeries = Array.isArray(card.series) && card.series.length > 0;
@@ -52,14 +57,16 @@ export function DataOutputCard({ card }: { card: DataOutputCardData }) {
         <div className="mt-3 grid gap-4 border-t border-hairline pt-3 sm:grid-cols-2">
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium text-ink-2">Trend</span>
-            <SparkAreaChart
-              data={card.series}
-              index={indexKey}
-              categories={[numericKey]}
-              colors={["blue"]}
-              fill="none"
-              className="h-20 w-full"
-            />
+            <Suspense fallback={<div className="h-20 w-full" />}>
+              <SparkAreaChart
+                data={card.series}
+                index={indexKey}
+                categories={[numericKey]}
+                colors={["blue"]}
+                fill="none"
+                className="h-20 w-full"
+              />
+            </Suspense>
           </div>
           <div className="flex flex-col gap-2">
             <span className="text-xs font-medium text-ink-2">Breakdown</span>

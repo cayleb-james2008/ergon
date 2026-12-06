@@ -97,6 +97,7 @@ pub mod tool_builder;
 pub mod tools;
 pub mod tripwire;
 pub mod two_step;
+pub mod video;
 pub use tools::{
     check_mentions, execute_tool, execute_tool_full, export_workspace_file,
     export_workspace_file_with_options, extract_written,
@@ -2246,6 +2247,7 @@ fn system_prompt_for_session(
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
          - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
          - build_tool {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [...]}} — verify and test a new reusable tool in the isolated sandbox, then use it. The result says whether it turned on at once (call it by the id given) or waits for your person on an approval card.\n\
+         - learn_task {{\"task\": \"what your person wants done\", \"video\": \"optional recording in their files\"}} — call this when no tool fits a task your person will want again, or when they show you a video of doing it: it watches the video and tells you how to learn, build and keep the task.\n\
          - delegate {{\"subagent\": \"researcher\", \"task\": \"...\"}} — hand a focused sub-task to a specialist subagent from the suite; it works with the same tools and returns its result to you.\n\
          - delete_file {{\"path\": \"old.txt\"}} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked.\n\
          - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
@@ -2596,6 +2598,10 @@ fn credit_writes(
             if let Some(name) = args["path"].as_str().and_then(|p| p.rsplit(['/', '\\']).next()) {
                 ledger.consumed.push(name.to_string());
             }
+        }
+        // A tool's try-out saves what it made under tries/.
+        "build_tool" => {
+            ledger.written.extend(extract_written(result_text, &cfg.workspace_dir).into_iter().filter(|f| f.starts_with("tries/")));
         }
         // A memory update is real work product too: the summary may
         // honestly name memory.md (it lives in the data dir, not the
@@ -2948,6 +2954,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "list_plugins" => "Checking connected workplace apps".to_string(),
         "invoke_connector" => "Preparing outbound connector delivery".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
+        "learn_task" => "Learning how you do this".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")

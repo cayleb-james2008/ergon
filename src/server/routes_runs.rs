@@ -1146,6 +1146,9 @@ pub(super) fn try_route_runs_and_chat(
             if message.is_empty() {
                 return Some(respond_err(stream, 400, "message is required"));
             }
+            // Files attached in the composer are already in the workspace; name them so the agent knows.
+            let attached: Vec<&str> = parsed["attachments"].as_array().map(|a| a.iter().filter_map(Value::as_str).take(20).collect()).unwrap_or_default();
+            let message = if attached.is_empty() { message } else { format!("{message}\n\n(Attached files: {})", attached.join(", ")) };
             let cfg = effective_cfg(state, runtime);
             // The user's words are recorded FIRST, before any failure
             // path: a refused or failed run must never silently lose
