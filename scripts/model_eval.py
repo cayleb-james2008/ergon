@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Real-model check of everyday tasks: did the agent get them right, and how
+many prompt tokens did it spend? Compares Ergon builds on the same tasks.
+
+    python3 scripts/model_eval.py --key-file ~/Desktop/opencode-go-key.txt \\
+        --out eval.json old=/path/ergon-main new=/path/ergon-branch [--reps 2]
+
+The key is read from the file and handed to the server in its environment only;
+it is never printed or written to the output. Each build gets a fresh company,
+five warm-up tasks (so per-person learning is active), then the tasks below.
+"""
+import argparse, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+
+PASSWORD = "Model-Eval-Passphrase-2026!"
+SETUP = "model-eval-setup"
+
+SEED = {
+    "jan.csv": "vendor,amount\nAcme,200.00\nBolt Supply,75.50\nAcme,150.00\nCedar Freight,410.25\n",
+    "feb.csv": "vendor,amount\nBolt Supply,124.50\nAcme,99.99\nCedar Freight,89.75\n",
+    "meeting-notes.md": "# Ops sync, Dec 4\nDana: we go with Northwind for the lobby chairs.\nSam will call Northwind by Dec 9 to confirm delivery.\n"
+                        "Lena owns the invoice follow-up for order 1042, due Dec 11.\nOpen question: who covers installs on the 15th?\n",
+    "msa.md": "# Master Services Agreement\n## Termination\nEither party may end this agreement with 30 days written notice.\n"
+              "## Payment\nInvoices are due in 30 days.\n## Confidentiality\nBoth parties keep shared information private.\n",
+}
+
+# (name, task, check(workspace_dir, reply) -> bool)
+TASKS = [
+    ("vendor totals", "Total the amounts per vendor across jan.csv and feb.csv and save the result as vendor-totals.csv.",
+     lambda w, r: _has(w, "vendor-totals.csv", ["449.99", "200", "500"]) and "acme" in _read(w, "vendor-totals.csv").lower()),
+    ("meeting summary", "Summarize meeting-notes.md into decisions and action items with owners and due dates. Save it as meeting-summary.md.",
+     lambda w, r: _has(w, "meeting-summary.md", ["Sam", "Lena", "Northwind"])),
+    ("contract check", "Check msa.md: does it have termination, liability and payment clauses? Save what is missing as contract-check.md.",
+     lambda w, r: _has(w, "contract-check.md", ["iabilit"])),
+    ("thank-you note", "Write a short thank-you note to Acme for order 1042 and save it as thanks-acme.md.",
+     lambda w, r: _has(w, "thanks-acme.md", ["1042"])),
+    ("budget sheet", "Make a spreadsheet budget.csv with columns Item and Cost: coffee 4.50, paper 12.00, and a total row.",
+     lambda w, r: _has(w, "budget.csv", ["16.5"])),
+    ("biggest invoice", "Which vendor had the biggest single invoice in jan.csv? Just tell me the vendor and amount.",
+     lambda w, r: "cedar" in r.lower() and "410.25" in r),
+]
+
+
+def _read(w, name):
+    try:
+        return open(os.path.join(w, name), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+
+
+def _has(w, name, needles):
+    text = _read(w, name)
+    return bool(text) and all(n in text for n in needles)
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class Api:
+    def __init__(self, port):
+        self.base, self.cookie = f"http://127.0.0.1:{port}", None
+
+    def req(self, method, path, body=None, timeout=900):
+        data = json.dumps(body).encode() if body is not None else None
+        r = urllib.request.Request(self.base + path, data=data, method=method)
+        r.add_header("Content-Type", "application/json")
+        r.add_header("Origin", self.base)
+        if self.cookie:
+            r.add_header("Cookie", self.cookie)
+        try:
+            resp = urllib.request.urlopen(r, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            resp = e
+        if sc := resp.headers.get("Set-Cookie"):
+            self.cookie = sc.split(";")[0]
+        raw = resp.read()
+        return resp.status, (json.loads(raw) if raw else {})
+
+
+def run_build(label, binary, key, args):
+    data = tempfile.mkdtemp(prefix=f"ergon-eval-{label}-")
+    port = free_port()
+    env = dict(os.environ, ERGON_MODEL_API_KEY=key, ERGON_MODEL_BASE_URL=args.base_url, ERGON_MODEL_ID=args.model,
+               ERGON_SETUP_CODE=SETUP, ERGON_LOG_STDERR="0")
+    log = open(os.path.join(data, "server.log"), "ab")
+    proc = subprocess.Popen([binary, "--no-open", "--host", "127.0.0.1", "--port", str(port), "--data", data],
+                            env=env, stdout=log, stderr=log, start_new_session=True)
+    try:
+        admin = Api(port)
+        for _ in range(100):
+            try:
+                if admin.req("GET", "/api/health", timeout=2)[0] == 200:
+                    break
+            except OSError:
+                time.sleep(0.2)
+        admin.req("POST", "/api/auth/setup", {"username": "admin", "password": PASSWORD, "display_name": "Ada",
+                                              "email": "admin@eval.example", "setup_code": SETUP})
+        admin.req("POST", "/api/auth/users", {"username": "emp", "password": PASSWORD, "role": "office",
+                                              "display_name": "Erin", "email": "erin@eval.example"})
+        emp = Api(port)
+        st, _ = emp.req("POST", "/api/auth/login", {"username": "emp", "password": PASSWORD})
+        assert st == 200, "employee sign-in failed"
+        for name, content in SEED.items():
+            emp.req("POST", "/api/files/upload", {"path": name, "content": content})
+        pdir = os.path.join(data, "people", "erin")
+        work = os.path.join(pdir, "workspace")
+        for i in range(5):
+            emp.req("POST", "/api/chat", {"thread_id": "main", "message": f"Write a one-line note warmup-{i}.md that says hello."})
+        results = []
+        for rep in range(args.reps):
+            for name, task, check in TASKS:
+                ledger = os.path.join(pdir, "usage_ledger.jsonl")
+                before = len(open(ledger).read().splitlines()) if os.path.exists(ledger) else 0
+                t0 = time.time()
+                st, js = emp.req("POST", "/api/chat", {"thread_id": "main", "message": task})
+                secs = time.time() - t0
+                msgs = js.get("messages", []) if isinstance(js, dict) else []
+                reply = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")
+                lines = open(ledger).read().splitlines()[before:] if os.path.exists(ledger) else []
+                usage = [json.loads(l)["usage"] for l in lines if l.strip()]
+                ok = st == 200 and check(work, reply)
+                steps = [m["content"][:160] for m in msgs[-14:] if m.get("role") == "step"]
+                results.append({"task": name, "rep": rep, "ok": ok, "status": st, "secs": round(secs, 1),
+                                "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
+                                "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps})
+                print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
+                      f"{results[-1]['prompt_tokens']:>7} prompt tokens, {results[-1]['calls']} calls", flush=True)
+                for f in ("vendor-totals.csv", "meeting-summary.md", "contract-check.md", "thanks-acme.md", "budget.csv"):
+                    p = os.path.join(work, f)
+                    if os.path.exists(p):
+                        os.remove(p)
+        return results
+    finally:
+        proc.terminate()
+        proc.wait(10)
+        if not args.keep:
+            shutil.rmtree(data, ignore_errors=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("builds", nargs="+", help="label=/path/to/ergon")
+    ap.add_argument("--key-file", required=True)
+    ap.add_argument("--base-url", default="https://opencode.ai/inference/go/openai/v1")
+    ap.add_argument("--model", default="hy4-flash")
+    ap.add_argument("--reps", type=int, default=2)
+    ap.add_argument("--out")
+    ap.add_argument("--keep", action="store_true")
+    args = ap.parse_args()
+    key = open(os.path.expanduser(args.key_file)).read().strip()
+    report = {}
+    for b in args.builds:
+        label, binary = b.split("=", 1)
+        report[label] = run_build(label, binary, key, args)
+    print()
+    for label, rs in report.items():
+        n = len(rs)
+        print(f"{label}: {sum(r['ok'] for r in rs)}/{n} passed, "
+              f"{sum(r['prompt_tokens'] for r in rs) // max(n, 1)} prompt tokens per task, "
+              f"{sum(r['secs'] for r in rs) / max(n, 1):.1f} s per task")
+    if args.out:
+        json.dump(report, open(args.out, "w"), indent=1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

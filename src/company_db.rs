@@ -802,6 +802,11 @@ pub fn query_company_db(
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "memory", "total": total, "limit": limit, "rows": rows }))
         }
+        "imports" | "imported" => {
+            let rows = crate::import::query_rows(root_data_dir, role, &table_norm)?;
+            let (total, rows) = filter_and_cap(rows, q, limit);
+            Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
+        }
         "summary" => {
             let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
             let memory_count = list_company_memory_for(root_data_dir, role, &allowed_clients).len();
@@ -833,13 +838,14 @@ pub fn query_company_db(
                     "tools": tools_count,
                     "outcomes": outcomes_count,
                     "memory": memory_count,
+                    "imported_rows": if role.can_manage_clients() { json!(crate::import::count(root_data_dir)) } else { Value::Null },
                 }
             }))
         }
         _ => Err((
             400,
             format!(
-                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, or summary"
+                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, imports, imported, or summary"
             ),
         )),
     }

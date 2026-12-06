@@ -1809,6 +1809,10 @@ pub fn execute_tool_full(
             })
             .to_string())
         }
+        "import_records" => {
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            crate::import::import_records(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
+        }
         "query_company_db" => {
             let table = args["table"].as_str().unwrap_or("summary");
             let query = args["query"].as_str();
@@ -2070,6 +2074,11 @@ pub fn execute_tool_full(
         "record_workflow" => {
             let v = crate::cli_anything::record_workflow_entry(&cfg.data_dir, args)?;
             Ok(v.to_string())
+        }
+        "tool_help" => {
+            let name = args["name"].as_str().unwrap_or("").trim();
+            crate::token_economy::builtin_tool_help(name)
+                .ok_or_else(|| format!("no built-in tool named '{name}' to describe"))
         }
         "recall_lessons" => {
             let query = args["query"].as_str().unwrap_or("");

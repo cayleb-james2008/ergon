@@ -38,6 +38,7 @@ pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_memory;
 pub mod duties;
+pub mod import;
 pub mod improve;
 pub mod interactive_briefs;
 pub mod it_desk;
@@ -2215,8 +2216,9 @@ fn system_prompt_for_session(
         .find(|n| remote_tunnel::is_node_connected(&n.id))
         .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
         .unwrap_or_default();
+    let economy = token_economy::load_state(&cfg.data_dir);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
-        format!(
+        let full = format!(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n{today_line}{computer_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
@@ -2232,7 +2234,7 @@ fn system_prompt_for_session(
          - invoke_connector {{\"connector_id\": \"...\", \"payload\": {{...}}, \"file\": \"optional-workspace-file.pdf\"}} — deliver JSON or a workspace file to a configured outbound connector (secrets are injected only by the host; may park for approval depending on workspace policy).\n\
          - export_file {{\"path\": \"Weekly Report.md\", \"format\": \"pdf\"}} — turn a finished Markdown/text file into a Word document (.docx) or native PDF (.pdf, optional \"brand_header\"), or a CSV/TSV (or multi-sheet \"sheets\": [{{\"name\": \"...\", \"path\": \"...\", \"totals_row\": true}}]) into an Excel workbook (.xlsx) with live SUM formulas, ready to share.\n\
          - write_document {{\"title\": \"Summary\", \"sections\": [\"section text\", ...]}} — produce a finished markdown document in the workspace (a built-in workflow formats and writes it).\n\
-         - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]]}} (or deterministic quote/BOM build from a workspace CSV: {{\"title\": \"Quote\", \"from_csv\": \"pricing.csv\", \"dedup_key\": \"SKU\", \"append_total\": true}}) — produce a finished CSV spreadsheet in the workspace.\n\
+         - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]], \"append_total\": true}} (or deterministic quote/BOM build from a workspace CSV: {{\"title\": \"Quote\", \"from_csv\": \"pricing.csv\", \"dedup_key\": \"SKU\", \"append_total\": true}}) — produce a finished CSV spreadsheet in the workspace.\n\
          - research {{\"topic\": \"Local Prices\", \"urls\": [\"https://...\", \"https://...\"]}} — fetch several pages and compile them into one research notes document in the workspace (built-in workflow).\n\
          - search_files {{\"query\": \"quarterly\", \"path\": \".\"}} — search the workspace's text files for a phrase; returns matching lines with file and line number.\n\
          - search_vault {{\"query\": \"renewal notice period\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic search across 100% of every page, slide, section, and Excel sheet in the workspace, returning ranked chunks cited with [path:Lstart-Lend], #Sheet, and Page N.\n\
@@ -2251,7 +2253,8 @@ fn system_prompt_for_session(
          - publish_skill {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"entry\"], \"source\": \"<workflow script>\"}} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are workflow scripts whose main takes the declared params as strings in order and returns a string (or \"file:<name>\" after writing a file through host_workspace_write). A script that does not compile is refused.\n\
          - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
-         - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
+         - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
+         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it (admin, pm, ae, office).\n\
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
          - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
@@ -2314,7 +2317,8 @@ fn system_prompt_for_session(
             identity_block = identity_block,
             program_tools = program_tools,
             software_charter = software_charter
-        )
+        );
+        token_economy::fold_builtin_tools(full, &economy, task)
     };
     let mut mem_s = memory;
     let mut comp_s = company_memory_block;
@@ -2964,6 +2968,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "invoke_connector" => "Preparing outbound connector delivery".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
+        "import_records" => "Importing older company data".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")
@@ -3743,6 +3748,7 @@ fn run_loop(
                     | "request_checkpoint"
                     | "browse_library"
                     | "write_company_memory"
+                    | "import_records"
                     | "build_tool"
                     | "test_tool"
                     | "improve_library_item"

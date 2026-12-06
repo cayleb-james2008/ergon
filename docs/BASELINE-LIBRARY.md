@@ -49,3 +49,7 @@ Not covered: installed software and patch levels on PCs, the operating system un
 
 - **Used:** the Official MCP Registry (read as data, nothing vendored) and the Model Context Protocol itself.
 - **Not embedded:** Nango (Elastic License 2.0, and it would hold company tokens in a second place), n8n (Sustainable Use License, internal use only), Superglue (Functional Source License), Composio and Arcade (their servers that hold credentials are closed). Activepieces' core is MIT, but its embedding and white-label parts are a paid edition and its runtime is far larger than what is needed, so it is reference only.
+
+## Bringing in older company data
+
+`import_records` (agent tool, admin/pm/ae/office) puts a company's earlier data into the shared company database: a `.csv`, `.tsv`, `.xlsx` or `.json` export from the workspace, or rows an agent read from anything else (another app, a database through an MCP server, mail, a page, a video via `learn_task`). One dataset per source; importing it again replaces it. Agents find it with `query_company_db` tables `imports` (what is there) and `imported` (search the rows), and a line in shared company memory tells every agent it exists. **Built**, proven over the real server and tools by `tests/import_records.rs`. Limits: 50,000 rows per source, no incremental sync, no direct database drivers (the agent reads through a connector and passes rows).
