@@ -318,15 +318,17 @@ if [ -z "${ERGON_APP:-}" ]; then
       ports_exposes:"8787",domains:$d,health_check_enabled:false,instant_deploy:false}')
   save ERGON_APP "$(api POST /applications/public -d "$body" | jq -r .uuid)"; . "$CONF"
   api POST "/applications/$ERGON_APP/storages" -d '{"type":"persistent","name":"ergon-data","mount_path":"/data"}' >/dev/null
+  [ -z "$CA" ] || { jq -n --rawfile c "$CA" '{type:"file",mount_path:"/etc/ergon-ca.pem",content:$c}' | api POST "/applications/$ERGON_APP/storages" -d @- >/dev/null; save ERGON_CA 1; . "$CONF"; }
 fi
 envs=$(jq -n \
   --arg url "https://$ERGON_HOST" --arg host "$ERGON_HOST" --arg pw "$ERGON_ADMIN_PASSWORD" --arg sk "$ERGON_SECRET_KEY" \
-  --arg ct "$COOLIFY_TOKEN" --arg hsu "http://$HS:8080" --arg hsk "$HS_API_KEY" --arg hspub "https://$HS_HOST" \
+  --arg ct "$COOLIFY_TOKEN" --arg hsu "http://$HS:8080" --arg hsk "$HS_API_KEY" --arg hspub "https://$HS_HOST" --arg ca "${ERGON_CA:+/etc/ergon-ca.pem}" \
   '[["ERGON_PUBLIC_URL",$url],["ERGON_ALLOWED_HOSTS",$host],["ERGON_TRUST_PROXY","1"],["ERGON_UPDATE_MODE","off"],["ERGON_NO_OPEN","1"],
     ["ERGON_ADMIN_USER","admin"],["ERGON_ADMIN_PASSWORD",$pw],["ERGON_SECRET_KEY",$sk],
     ["ERGON_MGMT_ALLOW_IPS","100.64.0.0/10,fd7a:115c:a1e0::/48"],
     ["ERGON_COOLIFY_URL","http://coolify:8080"],["ERGON_COOLIFY_TOKEN",$ct],
     ["ERGON_HEADSCALE_URL",$hsu],["ERGON_HEADSCALE_KEY",$hsk],["ERGON_HEADSCALE_PUBLIC_URL",$hspub]]
+   + (if $ca == "" then [] else [["ERGON_CA_CERT",$ca]] end)
    | {data: map({key:.[0],value:.[1],is_buildtime:false,is_preview:false})}')
 api PATCH "/applications/$ERGON_APP/envs/bulk" -d "$envs" >/dev/null
 BUILD_START=$(date +%s)
@@ -334,7 +336,6 @@ api POST "/deploy?uuid=$ERGON_APP&force=false" >/dev/null
 ergon_up() { [ "$(api GET "/applications/$ERGON_APP" | jq -r .status)" = "running:healthy" ]; }
 wait_for 3600 "the Ergon build to finish and start" ergon_up
 BUILD_SECS=$(( $(date +%s) - BUILD_START ))
-ERGON_CT=$(docker ps --format '{{.Names}}' | grep "^$ERGON_APP" | head -1)
 
 # ---- 5. Firewall (last, once the private network is proven to work) ----------------------------
 step "Firewall"
@@ -396,14 +397,22 @@ systemctl restart ergon-box-firewall.service
 
 # ---- 7. Summary --------------------------------------------------------------------------------
 code=$(printf '%s' "$ERGON_SECRET_KEY" | tr a-f A-F | sed 's/.\{8\}/&-/g; s/-$//')
+cat > "$DIR/new-code.sh" <<'SH'
+#!/usr/bin/env bash
+# Prints a new pairing code for the administrator's computer: the way back in when no computer is on the private network.
+set -euo pipefail
+. /opt/ergon-box/box.conf
+# From the box itself, inside Ergon's own network, which Ergon treats as local (the public address would refuse it).
+pid=$(docker inspect -f '{{.State.Pid}}' "$(docker ps --format '{{.Names}}' | grep "^$ERGON_APP" | head -1)")
+call() { nsenter -t "$pid" -n curl -fsS -H "Host: ergon.$BASE" -H 'Content-Type: application/json' "$@"; }
+read -rsp "${ASK:-Ergon admin password: }" pw; [ -n "${ASK+x}" ] || echo >&2
+tok=$(jq -n --arg p "$pw" '{username:"admin",password:$p}' | call -d @- http://127.0.0.1:8787/api/auth/login | jq -r '.token // empty')
+[ -n "$tok" ] || { echo "Ergon did not accept that password." >&2; exit 1; }
+call -H "Authorization: Bearer $tok" -d '{"label":"admin-pc"}' http://127.0.0.1:8787/api/management/installer/token | jq -er .pairing_code
+SH
+chmod 700 "$DIR/new-code.sh"
 PAIR=""
-if [ -n "$NEW" ]; then
-  # From the box itself, inside Ergon's own network, which Ergon treats as local (the public address would refuse it).
-  pid=$(docker inspect -f '{{.State.Pid}}' "$ERGON_CT")
-  call() { nsenter -t "$pid" -n curl -fsS -H "Host: $ERGON_HOST" -H 'Content-Type: application/json' "$@"; }
-  tok=$(call -d "$(jq -n --arg p "$ERGON_ADMIN_PASSWORD" '{username:"admin",password:$p}')" http://127.0.0.1:8787/api/auth/login | jq -r .token || true)
-  [ -z "$tok" ] || PAIR=$(call -H "Authorization: Bearer $tok" -d '{"label":"admin-pc"}' http://127.0.0.1:8787/api/management/installer/token | jq -r '.pairing_code // empty' || true)
-fi
+[ -z "$NEW" ] || PAIR=$(printf '%s\n' "$ERGON_ADMIN_PASSWORD" | ASK="" "$DIR/new-code.sh" || true)
 MINS=$(( ($(date +%s) - START) / 60 ))
 cat <<MSG
 
@@ -432,10 +441,12 @@ if [ -n "$PAIR" ]; then
   on that computer, paste this into its single field, and it joins the network:
 
       $PAIR
+
+  If you need another one later: sudo $DIR/new-code.sh
 MSG
 elif [ -n "$NEW" ]; then
   echo
-  echo "  (Could not make a pairing code just now. Make one in Ergon: Fleet & Nodes, Add employee workstation.)"
+  echo "  (Could not make a pairing code just now. Try: sudo $DIR/new-code.sh)"
 fi
 echo "======================================================================"
 }

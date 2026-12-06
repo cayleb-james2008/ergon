@@ -35,7 +35,7 @@ Options for tests: `--ref TAG` (the Ergon version to build; default the newest r
 | New apps just work | Every minute `sync-dns.sh` reads the domains of all Coolify apps under your base domain and gives each one a private-network address. An app an agent creates tomorrow opens over the private network within about a minute, and nowhere else. |
 | Access rules | Headscale user `admin` may reach everything; everyone else may reach only the box's web ports (80, 443). Change them with Ergon or Headscale's policy. |
 
-ssh now works **only over the private network**: `ssh <user>@<the box's 100.64.x.x address>` from a joined computer. If you ever lose the network, use your hosting provider's web console.
+ssh now works **only over the private network**: `ssh <user>@<the box's 100.64.x.x address>` from a joined computer. If you ever lose the network, use your hosting provider's web console; `sudo /opt/ergon-box/new-code.sh` there asks for Ergon's admin password and prints a new pairing code for your computer.
 
 Settings and secrets are in `/opt/ergon-box/box.conf` (root only).
 

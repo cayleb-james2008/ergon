@@ -520,23 +520,30 @@ fn join_company_network(p: &crate::pairing::Pairing, log: &InstallLog) -> Result
             return Err(format!("the downloaded Tailscale installer is not signed by Tailscale ({sig})"));
         }
         let server = format!("TS_LOGINSERVER={}", p.net_server);
-        let res = run_hidden("msiexec.exe", &["/i", &msi.to_string_lossy(), "/quiet", "/norestart", "TS_UNATTENDEDMODE=always", &server]);
+        let res = run_hidden("msiexec.exe", &["/i", &msi.to_string_lossy(), "/quiet", "/norestart", "TS_UNATTENDEDMODE=always", "TS_NOLAUNCH=1", "TS_ONBOARDING_FLOW=hide", &server]);
         let _ = std::fs::remove_file(&msi);
         res?;
     }
     log.line(&format!("network: joining {}", p.net_server));
     let ts = ts.to_string_lossy();
-    let args = ["up", "--login-server", &p.net_server, "--auth-key", &p.net_key, "--unattended", "--reset"];
+    // Without a timeout Tailscale waits forever when it cannot reach the network's address.
+    let args = ["up", "--login-server", &p.net_server, "--auth-key", &p.net_key, "--unattended", "--reset", "--timeout", "45s"];
     // The Tailscale service can take a few seconds to start after a fresh install.
-    let mut joined = run_hidden(&ts, &args);
-    for _ in 0..5 {
-        if joined.is_ok() {
-            break;
+    let start = std::time::Instant::now();
+    while let Err(e) = run_hidden(&ts, &args) {
+        if e.contains("authkey") {
+            log.line(&format!("network: {}", e.replace(p.net_key.as_str(), "<key>")));
+            return Err("This code was already used or is too old. Ask for a new one: each code works once and lasts a day.".to_string());
+        }
+        if start.elapsed() > Duration::from_secs(90) {
+            log.line(&format!("network: {}", e.replace(p.net_key.as_str(), "<key>")));
+            return Err(format!(
+                "{} did not let this PC in. Check that the PC is online and its clock is right, then try again.",
+                p.net_server.trim_start_matches("https://")
+            ));
         }
         std::thread::sleep(Duration::from_secs(3));
-        joined = run_hidden(&ts, &args);
     }
-    joined?;
     for _ in 0..30 {
         if hub_answers(&p.hub_url) {
             log.line("network: joined, the hub answers");
@@ -651,7 +658,7 @@ where
     let svc_name = service_name();
 
     // 1. Work out what was pasted before touching the machine.
-    on_progress(3, "Checking the pairing details...");
+    on_progress(3, "Checking your code...");
     let mut pairing = crate::pairing::Pairing::default();
     if !is_host {
         pairing = crate::pairing::resolve(&[
@@ -676,16 +683,16 @@ where
             if !pairing.net_key.is_empty() {
                 on_progress(5, "Joining the company network...");
                 join_company_network(&pairing, log)
-                    .map_err(|e| format!("Cannot join the company network: {}", e.replace(&pairing.net_key, "***")))?;
+                    .map_err(|e| e.replace(&pairing.net_key, "***"))?;
             }
             if !pairing.token.is_empty() {
-                on_progress(6, "Contacting your Management Hub...");
+                on_progress(6, "Contacting your company...");
                 preflight_hub(&pairing.hub_url, log).map_err(|e| format!("Cannot pair: {e}"))?;
             }
         }
     }
 
-    on_progress(10, "Stopping any existing Ergon background services...");
+    on_progress(10, "Getting ready...");
     let _ = hidden_cmd("sc.exe").args(["stop", svc_name]).output();
     if !is_host {
         // ErgonNodeAgent belongs to the employee edition; a hub install on the same PC leaves it running.
@@ -710,7 +717,7 @@ where
     let bind_host = if lan { "0.0.0.0" } else { "127.0.0.1" };
     log.line(&format!("bind={bind_host} port={port} lan_access={lan}"));
 
-    on_progress(25, "Installing Ergon runtime and native desktop app...");
+    on_progress(25, "Copying Ergon to this PC...");
     std::fs::create_dir_all(install_dir)
         .map_err(|e| format!("cannot create {}: {e}", install_dir.display()))?;
     std::fs::create_dir_all(data_dir)
@@ -724,7 +731,7 @@ where
     extract_deflated_payload(DESKTOP_PAYLOAD_DEFLATE, &desktop_exe)?;
     let _ = copy_clean_uninstaller(&uninstaller_exe);
 
-    on_progress(45, "Writing configuration...");
+    on_progress(45, "Saving settings...");
     let mut env_lines = vec![
         format!("ERGON_DATA_DIR={}", data_dir.display()),
         format!("ERGON_HOST={bind_host}"),
@@ -749,7 +756,7 @@ where
     let pc_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "WORKSTATION".to_string());
     let mut enrolled_node = false;
     if !is_host && !pairing.hub_url.is_empty() && !pairing.token.is_empty() {
-        on_progress(50, "Pairing this PC with your Management Hub...");
+        on_progress(50, "Connecting this PC to your company...");
         // Scheduled tasks do not inherit the setup process's environment. Persist
         // an explicitly supplied public CA for subsequent agent connections.
         if let Some(source) = std::env::var_os("ERGON_HUB_CA_CERT").filter(|p| !p.is_empty()) {
@@ -800,7 +807,7 @@ where
         }
     }
 
-    on_progress(60, "Installing Ergon Windows service with auto-recovery...");
+    on_progress(60, "Setting Ergon to start with Windows...");
     let port_str = port.to_string();
     let mut svc_args = vec![
         "service",
@@ -822,11 +829,11 @@ where
         format!("could not install the Ergon background service: {e}")
     })?;
 
-    on_progress(72, "Configuring local network firewall rules...");
+    on_progress(72, "Checking network settings...");
     configure_firewall(&cli_exe, port, lan, log);
 
     if enrolled_node {
-        on_progress(80, "Registering the workstation agent...");
+        on_progress(80, "Finishing the connection...");
         register_node_agent_task(
             &desktop_exe,
             &pairing.hub_url,
@@ -839,11 +846,11 @@ where
     // The hub edition never touches ErgonNodeAgent: on a PC that also runs the employee
     // edition, that task belongs to the employee install.
 
-    on_progress(88, "Creating desktop and Start Menu shortcuts...");
+    on_progress(88, "Adding Ergon to the desktop and Start menu...");
     create_shortcuts(&desktop_exe, install_dir, data_dir, is_host, port)?;
     register_add_remove_programs(install_dir, &desktop_exe, &uninstaller_exe, port);
 
-    on_progress(95, "Verifying local Ergon service health...");
+    on_progress(95, "Making sure everything works...");
     let (health_ok, phone_urls) = fetch_status_urls(port);
     log.line(&format!("local health_ok={health_ok}"));
     let hub_fingerprint = if is_host {
@@ -859,7 +866,7 @@ where
     } else {
         format!("http://127.0.0.1:{port}/")
     };
-    on_progress(100, "Installation complete.");
+    on_progress(100, "Done.");
 
     Ok(InstallResult {
         install_dir: install_dir.to_path_buf(),

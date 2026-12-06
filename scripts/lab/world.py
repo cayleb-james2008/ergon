@@ -41,6 +41,7 @@ for name, typ, value in CONF["records"]:
     RECORDS.setdefault((name.lower().rstrip("."), typ), []).append(value)
 for n, ip in STANDINS.items():
     RECORDS[(n, "A")] = [ip]
+NO_UPDATES = ("windowsupdate.com", "delivery.mp.microsoft.com", "update.microsoft.com")  # gigabytes per fresh PC, and different every run
 QTYPES = {1: "A", 5: "CNAME", 15: "MX", 16: "TXT", 28: "AAAA"}
 
 
@@ -60,6 +61,8 @@ def answer(query):
     name, end = qname(query)
     qt = struct.unpack(">H", query[end:end + 2])[0]
     ours = name == ZONE or name.endswith("." + ZONE) or name in STANDINS
+    if name.endswith(NO_UPDATES):
+        return query[:2] + struct.pack(">HHHHH", 0x8583, 1, 0, 0, 0) + query[12:end + 4]
     if not ours:
         return None
     rrs, at = [], name
@@ -469,7 +472,7 @@ class Model(Handler):
 
 
 # ---------------------------------------------------------------- control (driver and Windows PCs)
-JOBS, DONE = {}, {}  # host -> queue of (id, script); id -> output
+JOBS, DONE = {}, {}  # host -> queue of (id, script, deadline); id -> output
 AWAKE = {}
 
 
@@ -496,7 +499,9 @@ class Control(Handler):
         if u.path == "/next":  # a PC asks for work; waits up to 20 s
             AWAKE[who] = time.time()
             try:
-                i, script = JOBS.setdefault(who, queue.Queue()).get(timeout=20)
+                i, script, until = JOBS.setdefault(who, queue.Queue()).get(timeout=20)
+                if time.time() > until:  # whoever asked has given up
+                    return self.out(204)
                 return self.out(200, script, "text/plain; charset=utf-8", X_Job=i)
             except queue.Empty:
                 return self.out(204)
@@ -505,8 +510,8 @@ class Control(Handler):
             return self.out(200)
         if u.path == "/run":  # the driver: run PowerShell on the PC at ?ip= and wait
             i = secrets.token_hex(4)
-            JOBS.setdefault(q["ip"], queue.Queue()).put((i, raw.decode()))
             end = time.time() + float(q.get("timeout", 120))
+            JOBS.setdefault(q["ip"], queue.Queue()).put((i, raw.decode(), end))
             while time.time() < end and i not in DONE:
                 time.sleep(0.1)
             return self.out(200 if i in DONE else 504, DONE.pop(i, "no answer from the PC"), "text/plain; charset=utf-8")

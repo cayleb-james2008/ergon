@@ -465,6 +465,45 @@ fn http_get_json(data_dir: &Path, url: &str, bearer: &str, ctx: &str) -> Result<
     read_ureq_result(res, ctx)
 }
 
+/// A Microsoft Graph read: mail bodies as plain text, times in `zone` (UTC without one). When Microsoft
+/// says it is busy, waits as long as it asks (at most 10 seconds) and tries once more.
+fn graph_read(data_dir: &Path, url: &str, bearer: &str, zone: Option<&str>, ctx: &str) -> Result<Value, String> {
+    validate_endpoint_url(data_dir, url, "connector")?;
+    let mut prefer = "outlook.body-content-type=\"text\"".to_string();
+    if let Some(z) = zone.filter(|z| z.chars().all(|c| c.is_ascii_alphanumeric() || " ()+-_/.:".contains(c))) {
+        prefer.push_str(&format!(", outlook.timezone=\"{z}\""));
+    }
+    let send = || {
+        build_http_agent(data_dir)
+            .get(url)
+            .set("Authorization", &format!("Bearer {bearer}"))
+            .set("Accept", "application/json")
+            .set("Prefer", &prefer)
+            .set("User-Agent", concat!("ergon/", env!("CARGO_PKG_VERSION")))
+            .call()
+    };
+    let mut res = send();
+    if let Err(ureq::Error::Status(429 | 503, r)) = &res {
+        let secs = r.header("Retry-After").and_then(|v| v.trim().parse().ok()).unwrap_or(2u64);
+        std::thread::sleep(Duration::from_secs(secs.min(10)));
+        res = send();
+    }
+    read_ureq_result(res, ctx)
+}
+
+/// One mail for the agent: when, who, subject and the start of the text.
+fn mail_line(m: &Value) -> String {
+    let text = m["body"]["content"].as_str().or_else(|| m["bodyPreview"].as_str()).unwrap_or("");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!(
+        "- {} **{}** ({}): {}",
+        m["receivedDateTime"].as_str().unwrap_or(""),
+        m["subject"].as_str().unwrap_or("(no subject)"),
+        m["from"]["emailAddress"]["address"].as_str().unwrap_or(""),
+        crate::truncate(&text, 1500)
+    )
+}
+
 fn http_json_write(
     data_dir: &Path,
     method: &str,
@@ -1311,35 +1350,21 @@ pub fn execute_native_cloud_action(
         // ---- Microsoft 365 & Outlook (Microsoft Graph) ----
         ("outlook-mail", "read_inbox") => {
             let top = args["limit"].as_u64().unwrap_or(5).clamp(1, 20);
-            let url = ms_endpoint(&app, &format!("/me/mailFolders/inbox/messages?$top={top}&$select=subject,from,receivedDateTime,bodyPreview"));
-            let v = http_get_json(&cfg.data_dir, &url, &token, "Outlook inbox")?;
-            let items = v["value"].as_array().cloned().unwrap_or_default();
-            let mut lines = vec!["# Outlook Inbox Intake".to_string()];
-            for m in &items {
-                let subj = m["subject"].as_str().unwrap_or("(no subject)");
-                let sender = m["from"]["emailAddress"]["address"].as_str().unwrap_or("");
-                let prev = m["bodyPreview"].as_str().unwrap_or("");
-                lines.push(format!("- **{subj}** ({sender}): {prev}"));
-            }
+            let url = ms_endpoint(&app, &format!("/me/mailFolders/inbox/messages?$top={top}&$orderby=receivedDateTime%20desc&$select=subject,from,receivedDateTime,body"));
+            let v = graph_read(&cfg.data_dir, &url, &token, None, "Outlook inbox")?;
+            let lines: Vec<String> = v["value"].as_array().into_iter().flatten().map(mail_line).collect();
             let rel = format!("intake/outlook-inbox-{}.md", records::now_millis());
-            let _ = execute_tool(
-                cfg,
-                "write_file",
-                &json!({ "path": rel, "content": lines.join("\n") }),
-            )?;
-            format!("Microsoft Graph synced {} Outlook message(s) into workspace/{rel}.", items.len())
+            let text = lines.join("\n");
+            let _ = execute_tool(cfg, "write_file", &json!({ "path": rel, "content": format!("# Outlook Inbox Intake\n{text}") }))?;
+            format!("The {} newest Outlook message(s), also saved in workspace/{rel}:\n{text}", lines.len())
         }
         ("outlook-mail", "search_mail") => {
             let q = args["query"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("search_mail needs args.query")?;
             let top = args["limit"].as_u64().unwrap_or(10).clamp(1, 25);
-            let url = ms_endpoint(&app, &format!("/me/messages?$search=%22{}%22&$top={top}&$select=subject,from,receivedDateTime", url_encode_component(&q.replace('"', ""))));
-            let v = http_get_json(&cfg.data_dir, &url, &token, "Outlook search")?;
-            let items = v["value"].as_array().cloned().unwrap_or_default();
-            let lines: Vec<String> = items
-                .iter()
-                .map(|m| format!("{} ({})", m["subject"].as_str().unwrap_or("(no subject)"), m["from"]["emailAddress"]["address"].as_str().unwrap_or("")))
-                .collect();
-            format!("Outlook found {} message(s){}.", items.len(), if lines.is_empty() { String::new() } else { format!(": {}", lines.join("; ")) })
+            let url = ms_endpoint(&app, &format!("/me/messages?$search=%22{}%22&$top={top}&$select=subject,from,receivedDateTime,body", url_encode_component(&q.replace('"', ""))));
+            let v = graph_read(&cfg.data_dir, &url, &token, None, "Outlook search")?;
+            let lines: Vec<String> = v["value"].as_array().into_iter().flatten().map(mail_line).collect();
+            format!("Outlook found {} message(s):\n{}", lines.len(), lines.join("\n"))
         }
         ("outlook-mail", "send_mail") => {
             let to = args["to"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("send_mail needs args.to")?;
@@ -1358,20 +1383,28 @@ pub fn execute_native_cloud_action(
             format!("Outlook Mail sent to {to}.")
         }
         ("outlook-calendar", "list_events") => {
-            let top = args["limit"].as_u64().unwrap_or(10).clamp(1, 25);
-            let url = ms_endpoint(&app, &format!("/me/events?$top={top}&$select=subject,start,end"));
-            let v = http_get_json(&cfg.data_dir, &url, &token, "Outlook calendar list")?;
-            let items = v["value"].as_array().cloned().unwrap_or_default();
-            let titles: Vec<String> = items
-                .iter()
-                .take(5)
-                .map(|e| e["subject"].as_str().unwrap_or("Event").to_string())
-                .collect();
-            format!(
-                "Outlook Calendar returned {} event(s){}.",
-                items.len(),
-                if titles.is_empty() { String::new() } else { format!(": {}", titles.join(", ")) }
-            )
+            let top = args["limit"].as_u64().unwrap_or(25).clamp(1, 50);
+            let days = args["days"].as_u64().unwrap_or(7).clamp(1, 62);
+            let now = records::now_millis();
+            let url = ms_endpoint(&app, &format!(
+                "/me/calendarView?startDateTime={}&endDateTime={}&$orderby=start/dateTime&$top={top}&$select=subject,start,end,location,originalStartTimeZone",
+                crate::duties::iso(now), crate::duties::iso(now + days * 86_400_000)
+            ));
+            let mut v = graph_read(&cfg.data_dir, &url, &token, None, "Outlook calendar")?;
+            // Graph answers in UTC unless told the zone; the person's own is the one most of their meetings were made in.
+            let mut zones = std::collections::BTreeMap::<String, usize>::new();
+            for z in v["value"].as_array().into_iter().flatten().filter_map(|e| e["originalStartTimeZone"].as_str()).filter(|z| !z.is_empty() && *z != "UTC") {
+                *zones.entry(z.to_string()).or_default() += 1;
+            }
+            if let Some((zone, _)) = zones.iter().max_by_key(|(_, n)| **n) {
+                v = graph_read(&cfg.data_dir, &url, &token, Some(zone), "Outlook calendar")?;
+            }
+            let at = |t: &Value| t["dateTime"].as_str().unwrap_or("").chars().take(16).collect::<String>().replace('T', " ");
+            let lines: Vec<String> = v["value"].as_array().into_iter().flatten().map(|e| {
+                let place = e["location"]["displayName"].as_str().filter(|p| !p.is_empty()).map(|p| format!(" at {p}")).unwrap_or_default();
+                format!("- {} to {} ({}): {}{place}", at(&e["start"]), at(&e["end"]), e["start"]["timeZone"].as_str().unwrap_or("UTC"), e["subject"].as_str().unwrap_or("Event"))
+            }).collect();
+            format!("{} event(s) in the next {days} day(s), soonest first:\n{}", lines.len(), lines.join("\n"))
         }
         ("outlook-calendar", "schedule_meeting") => {
             let subject = args["subject"].as_str().or_else(|| args["title"].as_str()).unwrap_or("Meeting");
@@ -1493,14 +1526,6 @@ pub fn graph_get(cfg: &Config, path: &str) -> Result<Option<(Value, String)>, St
         return Ok(None);
     };
     let url = ms_endpoint(&resolve_app_config(&root, "microsoft"), path);
-    validate_endpoint_url(&cfg.data_dir, &url, "connector")?;
-    let res = build_http_agent(&cfg.data_dir)
-        .get(&url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .set("Accept", "application/json")
-        .set("Prefer", "outlook.body-content-type=\"text\"")
-        .set("User-Agent", concat!("ergon/", env!("CARGO_PKG_VERSION")))
-        .call();
-    let v = read_ureq_result(res, "Outlook inbox")?;
+    let v = graph_read(&cfg.data_dir, &url, &token, None, "Microsoft 365")?;
     Ok(Some((v, rec.account_email.unwrap_or_default())))
 }

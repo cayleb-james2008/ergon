@@ -1,7 +1,7 @@
 """Builds a company from empty disks with the same steps a customer follows (docs/BOX-INSTALL.md), so the install itself is tested too."""
-import json, os, shutil, subprocess, time
+import json, os, shutil, time
 
-from lab import HERE, LAB, box, control, die, ga, inside, pc, reflink, run_dir, sh, stop, vm_start, vms, wait, world_up, alive
+from lab import CONTROL, HERE, LAB, box, die, ga, inside, pc, reflink, run_dir, sh, stop, vm_start, vms, wait, world_up, alive
 
 PUBLISHED = "https://raw.githubusercontent.com/cayleb-james2008/ergon/{}/deploy/box/install-box.sh"
 
@@ -19,6 +19,50 @@ def build(a):
     shutil.copy2(f"{LAB}/company.json", d)
     world_up(d)
     build_box(d, a, t0)
+    for n in range(1, a.pcs + 1):
+        build_pc(d, n)
+    for n in range(1, a.pcs + 1):
+        ready_pc(d, n)
+        say(t0, f"PC {n} is up")
+    if a.pcs:
+        # The owner's own PC joins with the code the installer printed, through the real setup window.
+        setup = a.setup or die("--setup Ergon-Setup.exe is needed to join the PCs")
+        shutil.copy2(setup, f"{d}/share/Ergon-Setup.exe")
+        sh(*inside(d), "node", f"{HERE}/join.mjs", env={**os.environ, "LAB_RUN": d}, timeout=600)
+        say(t0, "the owner's PC has joined")
+
+
+def build_pc(d, n):
+    for f in ("pc-agent.ps1", "pc-go.ps1"):
+        shutil.copy2(f"{HERE}/{f}", f"{d}/share/{f.replace('pc-go', 'go')}")
+    reflink(f"{LAB}/img/win11.qcow2", f"{d}/pc{n}.qcow2")
+    vm_start(d, f"pc{n}", 5120, 4)
+
+
+def ready_pc(d, n):
+    """A fresh employee PC: its own name, and trust for the lab's stand-in certificate authority (real ones are public)."""
+    up = lambda: pc(d, n, "hostname", 30).strip()
+    wait(600, f"PC {n}", up)
+    said = pc(d, n, f"""$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
+Invoke-WebRequest -UseBasicParsing {CONTROL}/apps/ca.pem -OutFile C:\\ErgonPoll\\ca.pem
+tzutil /s '{json.load(open(f"{d}/company.json")).get("time_zone", "Eastern Standard Time")}'
+$t = [DateTimeOffset]::FromUnixTimeSeconds({int(time.time())}).LocalDateTime; Set-Date $t | Out-Null
+certutil -addstore -f Root C:\\ErgonPoll\\ca.pem
+[Environment]::SetEnvironmentVariable('ERGON_HUB_CA_CERT', 'C:\\ErgonPoll\\ca.pem', 'Machine')
+$k = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2\\AdditionalBrowserArguments'
+New-Item $k -Force | Out-Null
+foreach ($w in @('Ergon-Setup.exe', 9222), @('ergon-desktop.exe', 9223)) {{
+  New-ItemProperty $k -Name $w[0] -Value "--remote-debugging-port=$($w[1])" -Force | Out-Null
+  netsh interface portproxy add v4tov4 listenport=$($w[1] + 111) listenaddress=0.0.0.0 connectport=$($w[1]) connectaddress=127.0.0.1
+}}
+New-NetFirewallRule -DisplayName 'Lab screen driver' -Direction Inbound -Protocol TCP -LocalPort 9333-9334 -Action Allow | Out-Null
+Rename-Computer -NewName OFFICE-PC{n} -Force
+if (-not (Get-ChildItem Cert:\\LocalMachine\\Root | ? Subject -match 'Ergon lab root')) {{ throw 'no lab certificate' }}
+'all set'
+shutdown /r /t 2""")
+    if "all set" not in said:
+        die(f"preparing PC {n}:\n{said}")
+    wait(300, f"PC {n} to restart", lambda: up() == f"OFFICE-PC{n}")
 
 
 def build_box(d, a, t0):
@@ -51,7 +95,8 @@ def build_box(d, a, t0):
         if "inactive" in (st := box(d, "systemctl is-active install || true")) or "failed" in st:
             break
     out = box(d, "cat /root/install.log")
-    open(f"{d}/install.log", "w").write(out)
+    with open(os.open(f"{d}/install.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:  # holds the first passwords
+        f.write(out)
     if "The company box is ready" not in out:
         die("the box install failed:\n" + out[-2500:])
     say(t0, "box installed")

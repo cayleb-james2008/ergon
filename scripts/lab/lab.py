@@ -37,7 +37,7 @@ def sh(*a, **k):
 
 
 def reflink(a, b):
-    sh("cp", "--reflink=always", "--sparse=always", a, b)
+    sh("cp", "--reflink=always", a, b)
 
 
 def alive(pidfile, what):
@@ -105,7 +105,8 @@ table ip lab {{
 }}""".encode())
     for vm in ["box"] + [f"pc{n}" for n in range(1, 10)]:
         ip("tuntap", "add", f"t-{vm}", "mode", "tap")
-        ip("link", "set", f"t-{vm}", "master", "br-wan" if vm == "box" else "br-office", "up")
+        ip("link", "set", f"t-{vm}", "master", "br-wan" if vm == "box" else "br-office", "txqueuelen", "20000", "up")
+        sh("tc", "qdisc", "replace", "dev", f"t-{vm}", "root", "pfifo", "limit", "20000")  # pasta floods instead of slowing down when packets are lost
     os.execv(sys.executable, [sys.executable, f"{HERE}/world.py"])
 
 
@@ -163,7 +164,7 @@ def wait(secs, what, ok, logfile=None):
         try:
             if r := ok():
                 return r
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, RuntimeError):
             pass
         time.sleep(0.5)
     tail = "\n" + "".join(open(logfile, errors="replace").readlines()[-15:]) if logfile and os.path.exists(logfile) else ""
