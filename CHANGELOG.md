@@ -4,6 +4,18 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## 0.51.3 - 2026-12-06
+
+### Security
+- Releases and the server image are signed by Ergon's own GitHub release workflow (Sigstore, no keys to keep). Ergon refuses a self-update whose `SHA256SUMS` is not signed by it, and the server installer and `update.sh` refuse an unsigned image and run the exact checked image. Releases before 0.51.3 are unsigned, so they are refused too.
+- A full adversarial review of sign-in, roles, every API route, secrets, mail, connectors, files, network and the server install, with an attack test for each fix (`tests/security_authz.rs`, `tests/security_net.rs`, `tests/security_data.rs`). Among the fixes: employees can no longer make the server run a program through a custom plugin; update settings, webhook subscriptions and shared-library rewrites are admin-only; mail an agent writes always waits for approval and always goes from the real address; an estimate reply must come from that customer; backups no longer contain the key that unlocks saved passwords and are readable only by the server's admin account; a web page or email can no longer get the office address banned; slow requests are cut off; deleted people's access keys stop working; single sign-on needs a verified email.
+- Recovery code: a new server install shows the key that unlocks saved passwords as a recovery code and asks to confirm it was saved; Box Health stays amber until an admin confirms. `ergon recovery-code` or `sudo /opt/ergon/recovery-code.sh` shows it again.
+- The voice add-on downloads only exact versions, each checked against a SHA-256 before use (uv, models, Python packages).
+
+### Changed
+- Advanced, Chat, Library, People and Office desk screens are plainer and easier to read.
+- Steadier under load: backups stream to disk instead of memory, one shared live stream per browser, the work log and approvals inbox keep recent items and archive older ones, saves are flushed to disk, and live updates pick up again after a restart or update (`scripts/loadtest.py`).
+
 ## 0.51.2 - 2026-12-06
 
 - The management console now has six places: Company, People, Library, Office desk, Help requests and Advanced (agent runs, model keys, readiness, security and audit, growth loops). Company shows what needs a decision, with the approval buttons right there.
