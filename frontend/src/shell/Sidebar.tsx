@@ -1,5 +1,5 @@
 import { PLACES } from "@/shell/PhoneNav";
-import { FolderOpen, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -212,7 +212,7 @@ export function MobileSidebarButton({ onOpen }: { onOpen: () => void }) {
       onClick={onOpen}
       className="sm:hidden"
     >
-      <FolderOpen className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
+      <Menu className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
     </Button>
   );
 }

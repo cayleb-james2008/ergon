@@ -101,9 +101,9 @@ export function ApprovalCard({
         {hold ? (
           <HoldButton label={yes} disabled={busy} onConfirm={() => run(onYes)} />
         ) : (
-          <Button size="xl" className="h-11 flex-1 sm:h-11" disabled={busy} onClick={() => run(onYes)}>{yes}</Button>
+          <Button size="xl" className="h-11 flex-1 text-sm sm:h-11 sm:text-sm" disabled={busy} onClick={() => run(onYes)}>{yes}</Button>
         )}
-        <Button size="xl" variant="outline" className="h-11 flex-1 sm:h-11" disabled={busy} onClick={() => run(onNo)}>{no}</Button>
+        <Button size="xl" variant="outline" className="h-11 flex-1 text-sm sm:h-11 sm:text-sm" disabled={busy} onClick={() => run(onNo)}>{no}</Button>
       </div>
     </section>
   );

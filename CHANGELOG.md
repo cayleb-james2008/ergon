@@ -6,6 +6,8 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- Employees now have three places: Today (approve or decline right there, see what got done and what the agent learned), Chat and Library. The approval card is adapted from Kokonut UI (MIT).
+
 ### Changed
 - Sending mail is now off unless the server is started with `ERGON_MAIL_SEND=on`. While it is off, Gmail, Outlook, SMTP and calendar invitations send nothing, even after approval, and new Microsoft sign-ins do not ask for permission to send.
 - A mail send always waits for approval, even when you asked for it in your own words.
