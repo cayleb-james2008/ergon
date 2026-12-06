@@ -56,6 +56,7 @@ import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { MetricCard } from "@/components/arc/metric-card/metric-card";
 import "@/components/arc/tokens.css";
 import { ModelKeysPanel } from "@/views/ModelKeysPanel";
+import { BoxWatchPanel } from "@/views/BoxWatchPanel";
 import { ADVANCED_TABS, EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
 import { Count, Dot, PhasePill, Tag } from "@/parts";
 import {
@@ -530,6 +531,11 @@ export function ManageApp({
           </section>
         </div>
       </div>
+
+      <section aria-label="Health of the box" className="flex min-w-0 flex-col gap-2">
+        <h2 className="text-sm font-medium text-ink-2">Health of the box</h2>
+        <BoxWatchPanel />
+      </section>
 
       <section aria-label="Ask your agent team" className="flex min-w-0 flex-col gap-2">
         <h2 className="text-sm font-medium text-ink-2">Ask your agent team</h2>

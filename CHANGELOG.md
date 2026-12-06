@@ -19,6 +19,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Added
 - The office desk is back: customer change emails get a priced reply held for the estimator's approval, the signed-off contract amendment, and company mail routed to whoever owns it with per-person visibility and an admin audit. Sending replies automatically is off by default and only an admin can switch it on.
+- **Box Health** page in the management app: green, amber or red for backup freshness, a daily restore test of the newest backup, disk and memory room, update available/applied/rolled back, failed sign-ins and throttle events, certificate expiry, employee AI key tests and uptime. Anything amber or red also lands in each administrator's notifications. Host patching and stored-secret expiry are shown as not covered. Nothing is emailed or sent out.
 
 ### Added
 - **Connections** and **Library** pages in the management app. Connections shows the baseline apps (Microsoft 365, Teams, Google Workspace, Slack, QuickBooks Online, email, web hook), each marked Built or Not yet proven, with a one-time company setup, sign-in, and a read-only or read-and-write choice. Read-only is enforced when an action runs and narrows the permissions asked for at Microsoft and Google sign-in.

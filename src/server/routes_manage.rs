@@ -51,6 +51,52 @@ fn key_target(state: &AppState, body: &Value) -> Option<(auth::AuthUser, Arc<Per
     Some((user, runtime_for(state, &person)))
 }
 
+fn watch_inputs(state: &AppState) -> watch::Inputs {
+    let (failed_hour, throttled_day) = state.auth.sign_in_trouble();
+    let keys = state
+        .auth
+        .list_users()
+        .iter()
+        .filter_map(|u| key_target(state, &json!({"user_id": u.id})))
+        .filter(|(_, rt)| load_person_model_override(&rt.cfg.data_dir).is_some_and(|o| o.api_key.is_some()))
+        .map(|(u, rt)| (u.display_name.clone(), key_row(&u, &rt)["check"].clone()))
+        .collect();
+    watch::Inputs {
+        data_dir: state.cfg.data_dir.clone(),
+        update: state.updater.snapshot(),
+        failed_hour,
+        throttled_day,
+        cert: state.tls.as_ref().map(|t| t.cert_path.clone()),
+        keys,
+        uptime_secs: state.started_at.elapsed().as_secs(),
+    }
+}
+
+/// Every few minutes: look at the box, test the newest backup, and tell the admins what turned amber or red.
+pub(super) fn start_watch_thread(state: &Arc<AppState>) {
+    let weak = Arc::downgrade(state);
+    let tick = std::env::var("ERGON_WATCH_TICK_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(300u64).max(1);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(tick));
+        let Some(st) = weak.upgrade() else { break };
+        if shutdown_requested() {
+            break;
+        }
+        let now = watch::now();
+        watch::run_restore_test(&st.cfg.data_dir, now);
+        let report = watch::collect(&watch_inputs(&st), now);
+        let admins: Vec<_> = st.auth.list_users().into_iter().filter(|u| u.role.is_admin() && !u.disabled).collect();
+        watch::alert_changes(&st.cfg.data_dir, &report, |id, title, body| {
+            for u in &admins {
+                let person = st.people.read().unwrap().people.iter().find(|p| p.id == u.person_id).cloned();
+                if let Some(p) = person {
+                    watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), &p.id, id, title, body);
+                }
+            }
+        });
+    });
+}
+
 fn key_check_path(rt: &PersonRuntime) -> PathBuf {
     rt.cfg.data_dir.join("model_key_check.json")
 }
@@ -564,6 +610,12 @@ pub fn try_route_manage(
                 },
                 Err(msg) => respond_err(stream, 401, &msg),
             }
+        }
+        ("GET", "/api/management/watch") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            respond_json(stream, 200, &watch::collect(&watch_inputs(state), watch::now()))
         }
         // Employee model keys: assigned here and nowhere else.
         ("GET", "/api/management/model-keys") => {

@@ -1061,6 +1061,8 @@ pub struct AuthStore {
     inner: RwLock<AuthInner>,
     pending_oidc: Mutex<HashMap<String, OidcPendingFlow>>,
     failed_logins: Mutex<HashMap<String, Vec<u64>>>,
+    /// When each failed (false) or throttled (true) sign-in happened, for the box watch.
+    trouble: Mutex<Vec<(u64, bool)>>,
     /// Address and account pairs that have signed in successfully since start.
     signed_in_from: Mutex<HashSet<String>>,
     auth_required_env: bool,
@@ -1147,6 +1149,7 @@ impl AuthStore {
             }),
             pending_oidc: Mutex::new(HashMap::new()),
             failed_logins: Mutex::new(HashMap::new()),
+            trouble: Mutex::new(Vec::new()),
             signed_in_from: Mutex::new(HashSet::new()),
             auth_required_env: env_truthy("ERGON_AUTH_REQUIRED"),
             session_ttl_ms: session_ttl_ms_from_env(),
@@ -1772,6 +1775,7 @@ impl AuthStore {
             list.iter().filter(|&&ts| now.saturating_sub(ts) < window_ms).count()
         });
         if recent >= limit {
+            self.note_trouble(true);
             return Err((
                 429,
                 "too many failed sign-in attempts; wait a few minutes and try again".to_string(),
@@ -1780,7 +1784,25 @@ impl AuthStore {
         Ok(())
     }
 
+    fn note_trouble(&self, throttled: bool) {
+        let now = now_millis();
+        let mut t = self.trouble.lock().unwrap();
+        t.retain(|(ts, _)| now.saturating_sub(*ts) < 86_400_000);
+        if t.len() < MAX_LOGIN_RECORDS {
+            t.push((now, throttled));
+        }
+    }
+
+    /// Failed sign-ins in the last hour, and sign-ins the throttle refused in the last day.
+    pub fn sign_in_trouble(&self) -> (usize, usize) {
+        let now = now_millis();
+        let t = self.trouble.lock().unwrap();
+        let failed = t.iter().filter(|(ts, th)| !th && now.saturating_sub(*ts) < 3_600_000).count();
+        (failed, t.iter().filter(|(ts, th)| *th && now.saturating_sub(*ts) < 86_400_000).count())
+    }
+
     fn note_login_failure(&self, keys: [&str; 2]) {
+        self.note_trouble(false);
         let now = now_millis();
         let fresh = |ts: &u64| now.saturating_sub(*ts) < ACCOUNT_FAIL_WINDOW_MS;
         let mut guard = self.failed_logins.lock().unwrap();

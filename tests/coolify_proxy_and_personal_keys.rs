@@ -431,6 +431,20 @@ fn per_employee_encrypted_model_key_isolation_and_rbac() {
     assert_eq!(row["check"]["ok"], json!(false));
     assert!(!raw.contains(bad_key), "key leaked in admin view: {raw}");
 
+    // Box watch: admins only; it sees the broken key and the failed sign-ins.
+    let (st, _, _, _) = http_req_with_headers(addr, "GET", "/api/management/watch", "", &[("Authorization", &alice_auth)]);
+    assert_eq!(st, 403);
+    for _ in 0..2 {
+        http_req_with_headers(addr, "POST", "/api/auth/login", r#"{"username":"alice","password":"wrong-password"}"#, &[]);
+    }
+    let (st, _, report, raw) = http_req_with_headers(addr, "GET", "/api/management/watch", "", &[("Authorization", &admin_auth)]);
+    assert_eq!(st, 200, "{raw}");
+    let get = |id: &str| report["checks"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+    assert_eq!(get("keys")["status"], json!("bad"), "{raw}");
+    assert_eq!(get("signins")["big"], json!("2"), "{raw}");
+    assert_eq!(get("host_patching")["status"], json!("na"));
+    assert_eq!(report["status"], json!("bad"));
+
     // Revoke removes the key and the working-status record.
     let (st, _, row, _) = http_req_with_headers(
         addr,

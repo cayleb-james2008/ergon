@@ -97,6 +97,7 @@ pub use tools::{
 pub mod ui;
 pub mod ui_cards;
 pub mod update;
+pub mod watch;
 pub mod voice_engine;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
