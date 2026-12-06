@@ -450,8 +450,11 @@ fn run_headless_server(cfg: &ServiceConfig) -> Result<(), String> {
     }
 
     let app_cfg = crate::Config::from_env();
-    let listener = TcpListener::bind((cfg.host.trim(), cfg.port))
-        .map_err(|e| format!("cannot bind {}:{}: {e}", cfg.host.trim(), cfg.port))?;
+    let listener = TcpListener::bind((cfg.host.trim(), cfg.port)).map_err(|e| {
+        // Taken, or the network not up yet: not a newly installed version's fault.
+        crate::update::trial_stopped_on_purpose();
+        format!("cannot bind {}:{}: {e}", cfg.host.trim(), cfg.port)
+    })?;
     println!(
         "ergon service ({}) listening on http://{}:{}",
         cfg.service_name,
@@ -922,6 +925,8 @@ mod win_scm {
     ) -> u32 {
         match control {
             SERVICE_CONTROL_STOP | SERVICE_CONTROL_SHUTDOWN => {
+                // This process ends without a drain: do not count it against a new version.
+                crate::update::trial_stopped_on_purpose();
                 if let Some(ctx) = SCM_CTX.get() {
                     let handle = *ctx.status_handle.lock().unwrap();
                     report_status(handle, SERVICE_STOP_PENDING, 0, NO_ERROR, 5_000);

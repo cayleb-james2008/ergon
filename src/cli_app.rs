@@ -1485,6 +1485,15 @@ fn tune_allocator_for_low_rss() {
     }
 }
 
+/// Before serving: if the last start of a newly installed version never got as
+/// far as answering, the previous program takes over here.
+fn guard_new_version() {
+    if let Ok(exe) = std::env::current_exe() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        ergon_rs::update::guard_start(&exe, env!("CARGO_PKG_VERSION"), &args);
+    }
+}
+
 pub fn run(default_mode: &str) {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     tune_allocator_for_low_rss();
@@ -1566,6 +1575,9 @@ pub fn run(default_mode: &str) {
         std::process::exit(run_export_handoff_cli(&opts));
     }
     if opts.service_mode {
+        if opts.service_action.as_deref() == Some("run") {
+            guard_new_version();
+        }
         std::process::exit(run_service_cli(&opts));
     }
     if opts.user_mode {
@@ -1586,6 +1598,8 @@ pub fn run(default_mode: &str) {
     if opts.node_agent_mode {
         std::process::exit(run_node_agent_cli(&opts));
     }
+    // From here on this process serves, so a new version is on trial.
+    guard_new_version();
     if opts.test_crash {
         if !env_truthy("ERGON_ALLOW_TEST_CRASH") {
             eprintln!("ergon: --test-crash is disabled unless ERGON_ALLOW_TEST_CRASH=1 is set");
@@ -1633,6 +1647,9 @@ pub fn run(default_mode: &str) {
     let listener = match TcpListener::bind((host.as_str(), port)) {
         Ok(l) => l,
         Err(e) => {
+            // A port or address that cannot be opened (taken, or the network not
+            // up yet) says nothing about a newly installed version.
+            ergon_rs::update::trial_stopped_on_purpose();
             if matches!(
                 e.kind(),
                 std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied

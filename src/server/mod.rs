@@ -758,6 +758,18 @@ pub(super) fn serve_inner(
 
     listener.set_nonblocking(true)?;
 
+    // A newly installed version is kept once it answers (see `update`).
+    if let Ok(addr) = listener.local_addr() {
+        let auth_enforced = state.auth.is_enforced(state.tls.is_some(), state.network_exposed);
+        update::confirm_when_answering(
+            addr,
+            state.tls.as_ref().map(|t| t.fingerprint_sha256.clone()),
+            // With sign-in off, a gated hub asks every request for this header.
+            // With sign-in on it would record an admin break-glass instead.
+            state.gate_token.clone().filter(|_| !auth_enforced),
+        );
+    }
+
     while !shutdown_requested() {
         match listener.accept() {
             Ok((mut stream, _)) => {
@@ -864,6 +876,9 @@ pub(super) fn serve_inner(
             }
         }
     }
+
+    // Noted before the drain, which can outlast the service manager's patience.
+    update::trial_stopped_on_purpose();
 
     // Stop accepting new connections immediately and wake idle SSE / pool threads.
     drop(listener);
