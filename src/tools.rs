@@ -51,7 +51,12 @@ pub(crate) fn atomic_write_bytes_with_mode(
         .and_then(|s| s.to_str())
         .unwrap_or("file");
     let tmp = full.with_file_name(format!(".{file_name}.ergon-{seq}.tmp"));
-    let write_res = std::fs::write(&tmp, bytes).and_then(|_| {
+    let write_res = std::fs::File::create(&tmp).and_then(|mut f| {
+        use std::io::Write as _;
+        f.write_all(bytes)?;
+        // Durable before it replaces the old copy: a power cut leaves
+        // the old file or the new one, never an empty one.
+        f.sync_all()?;
         #[cfg(unix)]
         if let Some(m) = mode {
             use std::os::unix::fs::PermissionsExt;
@@ -2376,6 +2381,15 @@ pub fn execute_tool_full(
             ))
         }
         "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), ""),
+        "manage_box" => {
+            let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
+            crate::box_api::request(cfg, admin, args, args["_thread"].as_str().unwrap_or(""))
+        }
+        "add_my_phone" => {
+            let auth = crate::auth::AuthStore::load(&ctx.root_data_dir);
+            let user = auth.list_users().into_iter().find(|u| u.person_id == ctx.person_id).ok_or("sign-in accounts are not turned on, so there is no network account to add a phone to")?;
+            crate::tailnet::add_device(&user, args["code"].as_str().unwrap_or(""))
+        }
         "suggest_improvement" => {
             // An agent that notices a bug or a rough edge in Ergon itself files a change request. A person reviews it; nothing changes by itself.
             let root_cfg = Config { data_dir: ctx.root_data_dir.clone(), workspace_dir: ctx.root_data_dir.join("workspace"), memory_path: ctx.root_data_dir.join("memory.md"), model_base_url: cfg.model_base_url.clone(), model_id: cfg.model_id.clone(), api_key: cfg.api_key.clone() };

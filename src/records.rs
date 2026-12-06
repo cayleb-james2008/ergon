@@ -199,7 +199,7 @@ pub fn date_string_local(ms: u64) -> String {
     date_string(shifted.max(0) as u64)
 }
 
-fn load_array(path: &Path, key: &str) -> Vec<Value> {
+pub(crate) fn load_array(path: &Path, key: &str) -> Vec<Value> {
     if let Ok(text) = std::fs::read_to_string(path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             if let Some(items) = v[key].as_array() {
@@ -211,14 +211,8 @@ fn load_array(path: &Path, key: &str) -> Vec<Value> {
 }
 
 fn save_array(path: &Path, key: &str, items: &[Value]) {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     let v = json!({ key: items });
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, v.to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
+    let _ = crate::tools::atomic_write_bytes(path, v.to_string().as_bytes());
 }
 
 // ---------------------------------------------------------------------------
@@ -227,6 +221,30 @@ fn save_array(path: &Path, key: &str, items: &[Value]) {
 
 pub fn work_path(person_data_dir: &Path) -> std::path::PathBuf {
     person_data_dir.join("work.json")
+}
+
+/// Live files keep the newest entries; older ones move out in batches so
+/// every append stays a small rewrite however long the company runs.
+const WORK_KEEP: usize = 2_000;
+const DECISIONS_KEEP: usize = 1_000;
+const ARCHIVE_BATCH: usize = 500;
+
+/// Closed work-log segments, oldest first. They are listed in `work.json`
+/// itself, so a segment only counts once the trimmed log naming it is on
+/// disk: a crash in between leaves an unlisted segment, rewritten later.
+pub fn work_archive_paths(person_data_dir: &Path) -> Vec<PathBuf> {
+    let doc = std::fs::read_to_string(work_path(person_data_dir))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or(Value::Null);
+    doc["archive"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.as_str())
+        .filter(|n| !n.contains("..") && !n.starts_with('/'))
+        .map(|n| person_data_dir.join(n))
+        .collect()
 }
 
 pub fn append_work(
@@ -323,7 +341,21 @@ fn append_entry(
             entry["usage"] = u.to_json();
         }
         items.push(entry);
-        save_array(&path, "entries", &items);
+        let mut archive: Vec<Value> = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["archive"].as_array().cloned())
+            .unwrap_or_default();
+        if items.len() >= WORK_KEEP + ARCHIVE_BATCH {
+            let name = format!("work-archive/{:05}.json", archive.len());
+            let old = json!({ "entries": &items[..ARCHIVE_BATCH] }).to_string();
+            if crate::tools::atomic_write_bytes(&cfg.data_dir.join(&name), old.as_bytes()).is_ok() {
+                items.drain(..ARCHIVE_BATCH);
+                archive.push(json!(name));
+            }
+        }
+        let doc = json!({ "entries": items, "archive": archive });
+        let _ = crate::tools::atomic_write_bytes(&path, doc.to_string().as_bytes());
     });
 }
 
@@ -340,6 +372,42 @@ pub fn load_work(person_data_dir: &Path) -> Vec<Value> {
 
 pub fn decisions_path(person_data_dir: &Path) -> std::path::PathBuf {
     person_data_dir.join("decisions.json")
+}
+
+/// Move the oldest settled decisions to `decisions-archive.jsonl`.
+/// Pending ones, and approved budget gates not yet used, always stay.
+/// A crash after the append only duplicates archive lines.
+fn archive_settled_decisions(person_data_dir: &Path, items: &mut Vec<Value>) {
+    let keep = |d: &Value| {
+        d["status"] == "pending"
+            || (d["kind"] == "budget_gate"
+                && d["status"] == "approved"
+                && d["budget_gate_consumed"].as_bool() != Some(true))
+    };
+    let before = items.clone();
+    let mut lines = String::new();
+    let mut moved = 0;
+    items.retain(|d| {
+        if moved >= ARCHIVE_BATCH || keep(d) {
+            return true;
+        }
+        moved += 1;
+        lines.push_str(&d.to_string());
+        lines.push('\n');
+        false
+    });
+    let appended = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(person_data_dir.join("decisions-archive.jsonl"))
+        .and_then(|mut f| {
+            f.write_all(lines.as_bytes())?;
+            f.sync_all()
+        });
+    if appended.is_err() {
+        // Keep everything live rather than lose settled records.
+        *items = before;
+    }
 }
 
 pub fn load_decisions(person_data_dir: &Path) -> Vec<Value> {
@@ -406,6 +474,9 @@ pub fn add_decision_with(
             item[k] = v;
         }
         items.push(item);
+        if items.len() >= DECISIONS_KEEP + ARCHIVE_BATCH {
+            archive_settled_decisions(person_data_dir, &mut items);
+        }
         save_array(&decisions_path(person_data_dir), "decisions", &items);
         id
     });

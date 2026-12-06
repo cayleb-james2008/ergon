@@ -250,6 +250,7 @@ pub fn stream_sse_from<S: SseSocket>(
         return Ok(());
     }
 
+    let mut last_write = std::time::Instant::now();
     loop {
         if crate::server::shutdown_requested() {
             return Ok(());
@@ -257,13 +258,6 @@ pub fn stream_sse_from<S: SseSocket>(
         let batch = bus.wait_since(cursor, Duration::from_secs(5));
         if crate::server::shutdown_requested() {
             return Ok(());
-        }
-        if batch.is_empty() {
-            // Heartbeat detects dead peers promptly so idle threads exit cleanly.
-            if stream.write_all(b": heartbeat\n\n").is_err() || stream.flush().is_err() {
-                return Ok(());
-            }
-            continue;
         }
         let mut out = String::new();
         for ev in batch {
@@ -281,8 +275,17 @@ pub fn stream_sse_from<S: SseSocket>(
                 ev.seq, ev.event, ev.data
             ));
         }
-        if !out.is_empty() && (stream.write_all(out.as_bytes()).is_err() || stream.flush().is_err()) {
+        // A stream quiet for this person still gets a heartbeat while others
+        // are busy: proxies cut idle streams, and dead peers are noticed.
+        if out.is_empty() {
+            if last_write.elapsed() < Duration::from_secs(5) {
+                continue;
+            }
+            out.push_str(": heartbeat\n\n");
+        }
+        if stream.write_all(out.as_bytes()).is_err() || stream.flush().is_err() {
             return Ok(());
         }
+        last_write = std::time::Instant::now();
     }
 }

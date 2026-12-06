@@ -488,6 +488,65 @@ fn preflight_hub(hub: &str, log: &InstallLog) -> Result<(), String> {
     crate::pairing::judge_health_body(status, &ctype, &body).map_err(|e| format!("{hub}: {e}"))
 }
 
+const TAILSCALE_MSI: &str = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi";
+
+/// Whether `{hub}/api/health` answers 200, through Windows' own HTTPS and certificate store.
+fn hub_answers(hub: &str) -> bool {
+    let ps = format!("try {{ (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Uri '{hub}/api/health').StatusCode }} catch {{ 0 }}");
+    run_hidden("powershell.exe", &["-NoProfile", "-Command", &ps]).is_ok_and(|o| o.trim() == "200")
+}
+
+/// The hub answers only on the company network (Headscale, joined with the Tailscale app).
+/// Installs the app if it is missing and joins with the pairing code's one-time key. A PC that
+/// already reaches the hub is left as it is.
+fn join_company_network(p: &crate::pairing::Pairing, log: &InstallLog) -> Result<(), String> {
+    if hub_answers(&p.hub_url) {
+        log.line("network: the hub already answers, so this PC is on the company network");
+        return Ok(());
+    }
+    let ts = Path::new(r"C:\Program Files\Tailscale\tailscale.exe");
+    if !ts.exists() {
+        let msi = std::env::temp_dir().join("ergon-tailscale-setup.msi");
+        log.line(&format!("network: downloading {TAILSCALE_MSI}"));
+        // Only an installer signed by Tailscale Inc. is run.
+        let ps = format!(
+            "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri '{TAILSCALE_MSI}' -OutFile '{0}'; $s = Get-AuthenticodeSignature -LiteralPath '{0}'; \"$($s.Status)|$($s.SignerCertificate.Subject)\"",
+            msi.display()
+        );
+        let sig = run_hidden("powershell.exe", &["-NoProfile", "-Command", &ps])?;
+        log.line(&format!("network: installer signature {sig}"));
+        if !(sig.starts_with("Valid|") && sig.contains("O=Tailscale Inc.")) {
+            let _ = std::fs::remove_file(&msi);
+            return Err(format!("the downloaded Tailscale installer is not signed by Tailscale ({sig})"));
+        }
+        let server = format!("TS_LOGINSERVER={}", p.net_server);
+        let res = run_hidden("msiexec.exe", &["/i", &msi.to_string_lossy(), "/quiet", "/norestart", "TS_UNATTENDEDMODE=always", &server]);
+        let _ = std::fs::remove_file(&msi);
+        res?;
+    }
+    log.line(&format!("network: joining {}", p.net_server));
+    let ts = ts.to_string_lossy();
+    let args = ["up", "--login-server", &p.net_server, "--auth-key", &p.net_key, "--unattended", "--reset"];
+    // The Tailscale service can take a few seconds to start after a fresh install.
+    let mut joined = run_hidden(&ts, &args);
+    for _ in 0..5 {
+        if joined.is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(3));
+        joined = run_hidden(&ts, &args);
+    }
+    joined?;
+    for _ in 0..30 {
+        if hub_answers(&p.hub_url) {
+            log.line("network: joined, the hub answers");
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    Err(format!("this PC joined the company network, but the hub at {} does not answer yet", p.hub_url))
+}
+
 fn enroll_with_hub(
     cli_exe: &Path,
     hub: &str,
@@ -614,6 +673,11 @@ where
                 !pairing.token.is_empty(),
                 !pairing.hub_pubkey_hex.is_empty()
             ));
+            if !pairing.net_key.is_empty() {
+                on_progress(5, "Joining the company network...");
+                join_company_network(&pairing, log)
+                    .map_err(|e| format!("Cannot join the company network: {}", e.replace(&pairing.net_key, "***")))?;
+            }
             if !pairing.token.is_empty() {
                 on_progress(6, "Contacting your Management Hub...");
                 preflight_hub(&pairing.hub_url, log).map_err(|e| format!("Cannot pair: {e}"))?;

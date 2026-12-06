@@ -356,17 +356,7 @@ fn tripwire_dir(root: &Path) -> PathBuf {
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
-    std::fs::rename(&tmp, path)
+    crate::tools::atomic_write_bytes_with_mode(path, bytes, Some(0o600))
 }
 
 // ---------------------------------------------------------------------------
@@ -474,26 +464,33 @@ pub fn token_hint(nonce: &str) -> String {
 static ISSUED_LOCK: Mutex<()> = Mutex::new(());
 
 fn issued_path(root: &Path) -> PathBuf {
-    tripwire_dir(root).join("issued.json")
+    tripwire_dir(root).join("issued.jsonl")
 }
 
+/// Issued tokens, oldest first: the append-only log, after any left in the
+/// older whole-file `issued.json`.
 fn load_issued(root: &Path) -> Vec<Value> {
-    std::fs::read_to_string(issued_path(root))
+    let legacy = std::fs::read_to_string(tripwire_dir(root).join("issued.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v["tokens"].as_array().cloned())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let log = std::fs::read_to_string(issued_path(root)).unwrap_or_default();
+    legacy
+        .into_iter()
+        .chain(log.lines().filter_map(|l| serde_json::from_str(l).ok()))
+        .collect()
 }
 
 /// Mint a fresh honeytoken and record where it was placed, so a later
 /// sighting says exactly which placement leaked (Canarytokens style).
+/// Every agent run mints one, so recording it is an append, not a rewrite
+/// of the whole list; the log is cut back to the newest `MAX_ISSUED` now and then.
 pub fn issue_token(root: &Path, placement: &str, kind: &str, peer: Option<IpAddr>, person: Option<&str>, run: Option<&str>) -> String {
     let ring = keyring(root);
     let nonce = new_nonce();
     let token = ring.mint(&nonce);
-    let _g = lock(&ISSUED_LOCK);
-    let mut items = load_issued(root);
-    items.push(json!({
+    let line = json!({
         "nonce": nonce,
         "placement": placement,
         "kind": kind,
@@ -501,12 +498,32 @@ pub fn issue_token(root: &Path, placement: &str, kind: &str, peer: Option<IpAddr
         "person_id": person,
         "run_id": run,
         "ts": now_ms(),
-    }));
-    if items.len() > MAX_ISSUED {
-        let drop = items.len() - MAX_ISSUED;
-        items.drain(..drop);
+    })
+    .to_string();
+    use std::io::Write as _;
+    let path = issued_path(root);
+    let _g = lock(&ISSUED_LOCK);
+    let _ = std::fs::create_dir_all(tripwire_dir(root));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    let len = opts
+        .open(&path)
+        .and_then(|mut f| {
+            f.write_all(format!("{line}\n").as_bytes())?;
+            f.metadata()
+        })
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if len > (MAX_ISSUED as u64) * 400 {
+        let items = load_issued(root);
+        let keep = &items[items.len().saturating_sub(MAX_ISSUED)..];
+        let body: String = keep.iter().map(|v| format!("{v}\n")).collect();
+        if write_private(&path, body.as_bytes()).is_ok() {
+            let _ = std::fs::remove_file(tripwire_dir(root).join("issued.json"));
+        }
     }
-    let _ = write_private(&issued_path(root), json!({"tokens": items}).to_string().as_bytes());
     token
 }
 
@@ -2396,7 +2413,7 @@ const OWN_RESULT_TOOLS: &[&str] = &[
     "file_support_ticket", "flag_decision", "suggest_improvement", "publish_website", "improve_library_item", "install_item", "list_dir",
     "list_plugins", "make_spreadsheet", "memory_recall", "memory_reflect", "memory_retain",
     "move_file", "patch_file", "post_session_board", "publish_skill", "recall_lessons",
-    "record_lesson", "record_workflow", "request_checkpoint", "request_it_change", "test_tool", "update_identity",
+    "record_lesson", "record_workflow", "request_checkpoint", "request_it_change", "add_my_phone", "test_tool", "update_identity",
     "update_memory", "write_company_memory", "write_document", "write_file",
 ];
 /// Programs whose output is what other files or servers say.
@@ -3755,6 +3772,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn issued_tokens_append_stay_bounded_and_old_ones_still_resolve() {
+        let root = tmp("issued");
+        std::fs::create_dir_all(tripwire_dir(&root)).unwrap();
+        let legacy = json!({"tokens": [{"nonce": "legacy1", "placement": "old page"}]});
+        std::fs::write(tripwire_dir(&root).join("issued.json"), legacy.to_string()).unwrap();
+        assert_eq!(lookup_issued(&root, "legacy1").unwrap()["placement"], "old page");
+        for i in 0..5_000 {
+            issue_token(&root, &format!("run {i}"), "run", None, Some("p"), None);
+        }
+        let all = load_issued(&root);
+        assert!(all.len() <= MAX_ISSUED * 3, "kept {}", all.len());
+        assert_eq!(all.last().unwrap()["placement"], "run 4999");
+        let newest = all.last().unwrap()["nonce"].as_str().unwrap().to_string();
+        assert_eq!(lookup_issued(&root, &newest).unwrap()["placement"], "run 4999");
     }
 
     #[test]

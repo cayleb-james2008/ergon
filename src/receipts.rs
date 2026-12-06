@@ -167,7 +167,11 @@ fn compute_entry_hash(
 /// Load raw receipt entries from `work.json` plus optional `receipts.json`
 /// (supports `{"receipts": [...]}`, `{"entries": [...]}`, or a bare JSON array).
 pub fn load_raw_entries(person_data_dir: &Path) -> Vec<Value> {
-    let mut entries = records::load_work(person_data_dir);
+    let mut entries: Vec<Value> = records::work_archive_paths(person_data_dir)
+        .iter()
+        .flat_map(|p| records::load_array(p, "entries"))
+        .collect();
+    entries.extend(records::load_work(person_data_dir));
     let extra_path = person_data_dir.join("receipts.json");
     if let Ok(text) = std::fs::read_to_string(&extra_path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
@@ -458,26 +462,27 @@ pub fn load_chain(person_data_dir: &Path) -> Vec<ChainedReceipt> {
     let mut chain = Vec::new();
     let mut prev_hash = GENESIS_HASH.to_string();
 
-    let work_path = records::work_path(person_data_dir);
-    let mut work_ok = true;
-    if work_path.exists() {
-        let mut idx = chain.len();
-        let start_len = idx;
+    // Archived work-log segments first, then the live log: one chain.
+    let work_files = records::work_archive_paths(person_data_dir)
+        .into_iter()
+        .chain([records::work_path(person_data_dir)]);
+    for path in work_files.filter(|p| p.exists()) {
+        let start_len = chain.len();
         let start_prev = prev_hash.clone();
-        work_ok = stream_json_array_objects(&work_path, &["entries"], &mut |v| {
+        let mut idx = start_len;
+        let ok = stream_json_array_objects(&path, &["entries"], &mut |v| {
             chain.push(chain_step(&mut prev_hash, idx, &v));
             idx += 1;
         });
-        if !work_ok {
+        if !ok {
             chain.truncate(start_len);
             prev_hash = start_prev;
-            for v in records::load_work(person_data_dir) {
+            for v in records::load_array(&path, "entries") {
                 let i = chain.len();
                 chain.push(chain_step(&mut prev_hash, i, &v));
             }
         }
     }
-    let _ = work_ok;
 
     let extra_path = person_data_dir.join("receipts.json");
     if extra_path.exists() {

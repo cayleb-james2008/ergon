@@ -1,5 +1,5 @@
 // Unified v0.50 Ergon client state:
-// - Single SSE EventSource (/api/runs/stream) + /api/session/bootstrap
+// - Single SSE EventSource (/api/runs/stream, shared by all tabs) + /api/session/bootstrap
 // - Graceful fallback to /api/status + /api/threads/main + /api/files when talking to pre-v0.50 servers
 // - Persistent 1-agent thread, live streaming ThoughtSteps, 7 A2UI cards, Swarms, Files, Tickets, Nodes, Harness, Management
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -68,6 +68,7 @@ import {
   type UiCardActionPayload,
 } from "@/lib/v050";
 import { visibleStreamText } from "../lib/streamText";
+import { openSharedStream } from "../lib/sharedStream";
 import { announce } from "@/lib/announce";
 
 // Helper re-export removed; use switchSwarmWorkerModel directly.
@@ -225,7 +226,6 @@ export function useErgonState() {
   const [solverSwarm, setSolverSwarm] = useState<SwarmDetailPayload | null>(null);
 
   const [streamStatus, setStreamStatus] = useState<"connected" | "reconnecting" | "offline">("offline");
-  const eventSourceRef = useRef<EventSource | null>(null);
   const lastBoardSeqRef = useRef<number>(0);
 
   const upsertCardInMessages = useCallback((card: UiCard, messageId?: string) => {
@@ -399,7 +399,7 @@ export function useErgonState() {
     if (typeof EventSource === "undefined") return;
 
     let cancelled = false;
-    let es: EventSource | null = null;
+    let close = () => {};
 
     const onOpen = () => setStreamStatus("connected");
     const onError = () => setStreamStatus("reconnecting");
@@ -637,36 +637,37 @@ export function useErgonState() {
       }
       if (cancelled) return;
 
-      es = new EventSource("/api/runs/stream");
-      eventSourceRef.current = es;
-      es.onopen = onOpen;
-      es.onerror = onError;
-      es.addEventListener("run_started", handleRunStarted);
-      es.addEventListener("thought_delta", handleThoughtDelta);
-      es.addEventListener("token_delta", handleTokenDelta);
-      es.addEventListener("agent_tool_activity", handleAgentToolActivity);
-      es.addEventListener("file_written", handleFileWritten);
-      es.addEventListener("ui_card_upsert", handleUiCard);
-      es.addEventListener("ui_card_resolve", handleUiCard);
-      es.addEventListener("swarm_board_msg", handleSwarmBoardMsg);
-      es.addEventListener("swarm_member_state", handleSwarmMemberState);
-      es.addEventListener("swarm_plan_updated", handleSwarmPlanUpdated);
-      es.addEventListener("swarm_capture", handleSwarmCapture);
-      es.addEventListener("ticket_updated", handleTicketUpdated);
-      es.addEventListener("node_status", handleNodeStatus);
-      es.addEventListener("harness_updated", handleHarnessUpdated);
-      es.addEventListener("identity_updated", handleIdentityUpdated);
-      es.addEventListener("run_finished", handleRunFinished);
+      close = openSharedStream("/api/runs/stream", auth?.user?.id ?? "local", {
+        onOpen,
+        onError,
+        events: {
+          run_started: handleRunStarted,
+          thought_delta: handleThoughtDelta,
+          token_delta: handleTokenDelta,
+          agent_tool_activity: handleAgentToolActivity,
+          file_written: handleFileWritten,
+          ui_card_upsert: handleUiCard,
+          ui_card_resolve: handleUiCard,
+          swarm_board_msg: handleSwarmBoardMsg,
+          swarm_member_state: handleSwarmMemberState,
+          swarm_plan_updated: handleSwarmPlanUpdated,
+          swarm_capture: handleSwarmCapture,
+          ticket_updated: handleTicketUpdated,
+          node_status: handleNodeStatus,
+          harness_updated: handleHarnessUpdated,
+          identity_updated: handleIdentityUpdated,
+          run_finished: handleRunFinished,
+        },
+      });
     };
 
     void connect();
 
     return () => {
       cancelled = true;
-      es?.close();
-      eventSourceRef.current = null;
+      close();
     };
-  }, [auth?.auth_required, auth?.authenticated, loadBootstrap, loadHarness, upsertCardInMessages]);
+  }, [auth?.auth_required, auth?.authenticated, auth?.user?.id, loadBootstrap, loadHarness, upsertCardInMessages]);
 
   // Delta poll fallback while viewing Live View on an active swarm
   useEffect(() => {

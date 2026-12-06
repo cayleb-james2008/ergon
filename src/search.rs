@@ -1723,6 +1723,21 @@ fn collect_files(
         } else {
             MAX_PLAIN_TEXT_BYTES
         };
+        // Unchanged size and nanosecond mtime: reuse the cached entry without
+        // reading the file. Re-reading and hashing every note on each run made
+        // a run's cost grow with the whole workspace.
+        if !force_reindex {
+            if let Some(hit) = cached.remove(&rel) {
+                if hit.mtime_ns == mtime_ns && hit.size == size && !hit.sha256.is_empty() {
+                    out.push(DiscoveredFile {
+                        entry: hit,
+                        recomputed: false,
+                    });
+                    continue;
+                }
+                cached.insert(rel.clone(), hit);
+            }
+        }
         let mut prefetched_bytes: Option<Vec<u8>> = None;
         let sha256 = if size <= max_read {
             match std::fs::read(&path) {

@@ -1468,20 +1468,28 @@ fn run_verify_cli(opts: &CliOpts) -> i32 {
         eprintln!("ergon verify requires a path to a backup archive (.zip), audit bundle (.json), client pack (.md), or playbook pack (.json).");
         return 2;
     };
-    let raw = match std::fs::read(target) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("ergon verify: cannot read {target}: {e}");
-            return 2;
-        }
-    };
+    // Sniff only the first bytes: a backup can be many GB and is verified streamed.
+    let mut magic = [0u8; 4];
+    let sniff = std::fs::File::open(target)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut magic));
+    if let Err(e) = sniff {
+        eprintln!("ergon verify: cannot read {target}: {e}");
+        return 2;
+    }
     let is_zip = target.to_ascii_lowercase().ends_with(".zip")
-        || raw.starts_with(b"PK\x03\x04")
-        || raw.starts_with(b"PK\x05\x06");
+        || magic == *b"PK\x03\x04"
+        || magic == *b"PK\x05\x06";
     let res = if is_zip {
         let data_check = opts.data_dir.as_deref().map(std::path::Path::new);
         ergon_rs::backup::verify_backup_file(std::path::Path::new(target), data_check)
     } else {
+        let raw = match std::fs::read(target) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("ergon verify: cannot read {target}: {e}");
+                return 2;
+            }
+        };
         let content = match String::from_utf8(raw) {
             Ok(c) => c,
             Err(e) => {

@@ -331,6 +331,9 @@ fn plan_leaver(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         text: format!("Turn off {name}'s sign-in and end every session they have open. Can be turned back on until {until}"),
         later: false,
     }];
+    if crate::tailnet::configured() {
+        steps.push(Step { id: "network", text: format!("Take {name}'s computers and phones off the company network. If you bring them back, their devices are set up again"), later: false });
+    }
     let keys = crate::auth::list_api_keys(&ctx.root.data_dir).into_iter().filter(|k| k.person_id == user.person_id).count();
     let ai_key = crate::load_person_model_override(&dir.data_dir).is_some_and(|o| o.api_key.is_some());
     let mut gone = Vec::new();
@@ -542,6 +545,9 @@ fn apply_leaver(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<Strin
     // Turning the account off comes first: if it fails, nothing else has been touched.
     ctx.auth.update_user(&user.id, &json!({"disabled": true}), ctx.people, ctx.root).map_err(|(_, e)| e)?;
     done.push(("disable", Ok(format!("Turned off {name}'s sign-in and ended their open sessions"))));
+    if has("network") {
+        done.push(("network", crate::tailnet::remove_person(&user).map(|n| format!("Took {n} of {name}'s devices off the company network"))));
+    }
     let mut snapshot = json!({"successor_id": succ.id, "successor_name": sname});
     if has("keys") {
         done.push((

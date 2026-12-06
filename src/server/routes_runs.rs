@@ -665,7 +665,10 @@ pub(super) fn try_route_runs_and_chat(
             };
             // Capture cursor BEFORE snapshotting run state and BEFORE writing any
             // bytes to the socket so no event published concurrently is ever skipped.
-            let cursor = requested_since.unwrap_or_else(|| state.events.head_seq());
+            // An id from before a restart is ahead of the new counter; waiting
+            // for it would silence the stream, so start from now instead.
+            let head = state.events.head_seq();
+            let cursor = requested_since.filter(|s| *s <= head).unwrap_or(head);
             let initial = runs_status_json(state, person, runtime);
             sse::stream_sse_from(
                 stream,

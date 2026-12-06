@@ -39,6 +39,9 @@ pub struct Pairing {
     pub hub_url: String,
     pub token: String,
     pub hub_pubkey_hex: String,
+    /// The company network (Headscale) the hub sits on, and a one-time key to join it.
+    pub net_server: String,
+    pub net_key: String,
 }
 
 /// Builds the one-string pairing code (used by tests; the hub has its own encoder).
@@ -217,6 +220,16 @@ fn parse_code(code: &str, out: &mut Pairing) -> Result<(), String> {
     )?;
     out.token = token.to_string();
     out.hub_pubkey_hex = key;
+    if let Some(net) = v.get("net") {
+        let server = net["server"].as_str().unwrap_or("").trim();
+        let key = net["key"].as_str().unwrap_or("").trim();
+        let ok_key = !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !server.starts_with("https://") || Url::parse(server).is_err() || !ok_key {
+            return Err("the pairing code has a damaged company network part".to_string());
+        }
+        out.net_server = server.trim_end_matches('/').to_string();
+        out.net_key = key.to_string();
+    }
     Ok(())
 }
 
@@ -272,6 +285,9 @@ pub fn resolve(inputs: &[&str]) -> Result<Pairing, String> {
         }
         if merged.hub_pubkey_hex.is_empty() {
             merged.hub_pubkey_hex = p.hub_pubkey_hex;
+        }
+        if merged.net_key.is_empty() {
+            (merged.net_server, merged.net_key) = (p.net_server, p.net_key);
         }
     }
     Ok(merged)
@@ -335,6 +351,20 @@ mod tests {
             hub_url: "http://10.0.0.5:8473".into(),
             token: "ergd_abc123XYZ-_".into(),
             hub_pubkey_hex: KEY.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn code_carries_the_company_network_key() {
+        let p = sample();
+        let body = json!({"v": 1, "hub": "https://ergon.box.test", "token": p.token, "key": KEY, "net": {"server": "https://hs.box.test/", "key": "hskey-auth-Ab_9"}});
+        let got = resolve(&[&format!("{CODE_PREFIX}{}", URL_SAFE_NO_PAD.encode(body.to_string()))]).unwrap();
+        assert_eq!((got.net_server.as_str(), got.net_key.as_str()), ("https://hs.box.test", "hskey-auth-Ab_9"));
+        for net in [json!({"server": "http://hs.box.test", "key": "k"}), json!({"server": "https://hs.box.test", "key": "a b"})] {
+            let bad = json!({"v": 1, "hub": "https://ergon.box.test", "token": p.token, "key": KEY, "net": net});
+            let e = resolve(&[&format!("{CODE_PREFIX}{}", URL_SAFE_NO_PAD.encode(bad.to_string()))]).unwrap_err();
+            assert!(e.contains("company network"), "{e}");
         }
     }
 

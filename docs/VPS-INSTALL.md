@@ -26,4 +26,6 @@ This installs the public employee edition (`ghcr.io/cayleb-james2008/ergon`). Th
 
 On a clean Debian 12 virtual machine with no Docker, running the exact command above from GitHub with `--tls-internal`: Docker was installed, Ergon and Caddy came up on ports 80 and 443 (HTTP redirects to HTTPS), the admin signed in over HTTPS, a backup was made and copied to `backups/`, `update.sh` kept Ergon answering, and after a full reboot Ergon came back by itself with the same admin and data. Earlier, with podman and a deliberately bad image, a failed update put the old version back with data intact.
 
+Dec 6, after the security changes, on a fresh Debian 12 VM: the unsigned 0.51.2 image was refused with nothing left running; the recovery code was shown and confirmed (and three wrong answers carried on with a reminder); `ergon.conf` is 600 and `backups/` 700; backups are 600 and hold no `.vault.key`; a deliberately broken update went back to the kept version; a reboot brought everything back. The signed 0.51.3 image passes the same `cosign verify` that `verify-image.sh` runs, and the 0.51.3 `SHA256SUMS` signature passes both `cosign verify-blob` and Ergon's own updater check.
+
 Not tested: a real domain with a Let's Encrypt certificate (needs a public name), and the nightly 03:15 backup actually firing (the schedule entry is in place; the same script was run by hand).

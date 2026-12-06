@@ -14,6 +14,7 @@ use crate::{records, sandbox_path_resolving};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -28,7 +29,12 @@ pub const DEFAULT_S3_PREFIX: &str = "ergon-backups";
 
 const MAX_BACKUP_ENTRIES: usize = 100_000;
 const MAX_BACKUP_ENTRY_BYTES: usize = 128 * 1024 * 1024;
-const MAX_BACKUP_TOTAL_BYTES: usize = 512 * 1024 * 1024;
+/// Restore-side zip-bomb guard on total inflated bytes. Backups themselves are
+/// streamed and have no size cap beyond free disk (ZIP64 past 4 GiB).
+const MAX_BACKUP_TOTAL_BYTES: u64 = 256 * 1024 * 1024 * 1024;
+/// A `.part` temp older than this belongs to a crashed run, not a live one
+/// (a live run keeps writing or verifying it).
+const STALE_TEMP_MS: u64 = 60 * 60 * 1000;
 
 static BACKUP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -604,17 +610,26 @@ pub fn resolve_confined_backup_path(backup_dir: &Path, name: &str) -> Result<Pat
 
 // ---------------------------------------------------------------------------
 // Hardened Backup ZIP Writer & Reader (DEFLATE + CRC-32 + Symlink Rejection)
+//
+// Both sides stream: the writer appends each entry to a `Write` sink and keeps
+// only the central directory in memory; the reader seeks around a `Read + Seek`
+// source and holds one member at a time. ZIP64 is used only when an offset,
+// size or entry count no longer fits the classic 32/16-bit fields, so small
+// archives stay byte-compatible with the pre-streaming format.
 // ---------------------------------------------------------------------------
+
+const ZIP64_LIMIT: u64 = 0xFFFF_FFFF;
 
 struct BackupZipEntry {
     name: String,
     method: u16,
     crc32: u32,
-    comp_size: usize,
-    uncomp_size: usize,
-    local_offset: usize,
+    comp_size: u64,
+    uncomp_size: u64,
+    local_offset: u64,
     version_made_by: u16,
     external_attrs: u32,
+    dos_datetime: u32,
 }
 
 impl BackupZipEntry {
@@ -640,152 +655,274 @@ fn le16(b: &[u8], at: usize) -> Option<u16> {
 }
 
 fn le32(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes([
-        *b.get(at)?,
-        *b.get(at + 1)?,
-        *b.get(at + 2)?,
-        *b.get(at + 3)?,
-    ]))
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-pub fn write_backup_zip(files: &[(String, Vec<u8>)], created_at_ms: u64) -> Result<Vec<u8>, String> {
-    if files.len() > u16::MAX as usize {
-        return Err("too many files for standard ZIP backup archive".to_string());
-    }
-    let (dos_time, dos_date) = dos_datetime_from_ms(created_at_ms);
-    let mut out: Vec<u8> = Vec::new();
-    let mut central: Vec<u8> = Vec::new();
-    let unix_regular_attrs: u32 = 0o100644u32 << 16;
-    let version_made_by: u16 = (3u16 << 8) | 20u16; // Unix + ZIP 2.0
+fn le64(b: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
+}
 
-    for (name, data) in files {
-        if out.len() > u32::MAX as usize - 1024 {
-            return Err("backup archive exceeds 4 GiB standard ZIP limit".to_string());
+/// Streaming ZIP writer: entries go straight to `out`; only the central
+/// directory (~100 bytes per entry) is buffered until `finish`.
+struct BackupZipWriter<W: Write> {
+    out: W,
+    pos: u64,
+    central: Vec<u8>,
+    count: u64,
+    dos_time: u16,
+    dos_date: u16,
+    /// Offsets/sizes/counts at or above this switch to ZIP64 records.
+    /// Always `ZIP64_LIMIT` outside unit tests.
+    zip64_from: u64,
+}
+
+impl<W: Write> BackupZipWriter<W> {
+    fn new(out: W, created_at_ms: u64) -> Self {
+        let (dos_time, dos_date) = dos_datetime_from_ms(created_at_ms);
+        Self {
+            out,
+            pos: 0,
+            central: Vec::new(),
+            count: 0,
+            dos_time,
+            dos_date,
+            zip64_from: ZIP64_LIMIT,
         }
-        if data.len() > u32::MAX as usize {
-            return Err(format!("file '{name}' exceeds 4 GiB ZIP entry limit"));
+    }
+
+    fn put(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.out
+            .write_all(bytes)
+            .map_err(|e| format!("write backup archive: {e}"))?;
+        self.pos += bytes.len() as u64;
+        Ok(())
+    }
+
+    fn add(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
+        if self.count >= MAX_BACKUP_ENTRIES as u64 {
+            return Err(format!(
+                "instance has more than {MAX_BACKUP_ENTRIES} files; backup archive entry limit reached"
+            ));
+        }
+        if data.len() > MAX_BACKUP_ENTRY_BYTES {
+            return Err(format!("file '{name}' exceeds backup single-file limit"));
+        }
+        let nb = name.as_bytes();
+        if nb.len() > u16::MAX as usize {
+            return Err(format!("entry name too long: '{name}'"));
         }
         let crc = crc32(data);
         let deflated = miniz_oxide::deflate::compress_to_vec(data, 6);
         let (method, body): (u16, &[u8]) = if deflated.len() < data.len() {
             (8, &deflated)
         } else {
-            (0, data.as_slice())
+            (0, data)
         };
-        let offset = out.len() as u32;
-        let nb = name.as_bytes();
-        if nb.len() > u16::MAX as usize {
-            return Err(format!("entry name too long: '{name}'"));
+        // Entries are capped well below 4 GiB, so only the offset can need ZIP64.
+        let offset = self.pos;
+        let zip64 = offset >= self.zip64_from;
+        let version_needed: u16 = if zip64 { 45 } else { 20 };
+        let (dos_time, dos_date) = (self.dos_time, self.dos_date);
+
+        let mut lh = Vec::with_capacity(30 + nb.len());
+        lh.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        lh.extend_from_slice(&20u16.to_le_bytes());
+        lh.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8
+        lh.extend_from_slice(&method.to_le_bytes());
+        lh.extend_from_slice(&dos_time.to_le_bytes());
+        lh.extend_from_slice(&dos_date.to_le_bytes());
+        lh.extend_from_slice(&crc.to_le_bytes());
+        lh.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        lh.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        lh.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        lh.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        lh.extend_from_slice(nb);
+        self.put(&lh)?;
+        self.put(body)?;
+
+        let c = &mut self.central;
+        c.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        c.extend_from_slice(&((3u16 << 8) | version_needed).to_le_bytes()); // Unix host
+        c.extend_from_slice(&version_needed.to_le_bytes());
+        c.extend_from_slice(&0x0800u16.to_le_bytes());
+        c.extend_from_slice(&method.to_le_bytes());
+        c.extend_from_slice(&dos_time.to_le_bytes());
+        c.extend_from_slice(&dos_date.to_le_bytes());
+        c.extend_from_slice(&crc.to_le_bytes());
+        c.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        c.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        c.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+        c.extend_from_slice(&(if zip64 { 12u16 } else { 0 }).to_le_bytes()); // extra len
+        c.extend_from_slice(&[0u8; 6]); // comment len, disk, internal attrs
+        c.extend_from_slice(&(0o100644u32 << 16).to_le_bytes());
+        let off32 = if zip64 { u32::MAX } else { offset as u32 };
+        c.extend_from_slice(&off32.to_le_bytes());
+        c.extend_from_slice(nb);
+        if zip64 {
+            c.extend_from_slice(&1u16.to_le_bytes()); // ZIP64 extended information
+            c.extend_from_slice(&8u16.to_le_bytes());
+            c.extend_from_slice(&offset.to_le_bytes());
         }
-
-        // Local file header
-        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8
-        out.extend_from_slice(&method.to_le_bytes());
-        out.extend_from_slice(&dos_time.to_le_bytes());
-        out.extend_from_slice(&dos_date.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
-        out.extend_from_slice(nb);
-        out.extend_from_slice(body);
-
-        // Central directory header
-        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        central.extend_from_slice(&version_made_by.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&0x0800u16.to_le_bytes());
-        central.extend_from_slice(&method.to_le_bytes());
-        central.extend_from_slice(&dos_time.to_le_bytes());
-        central.extend_from_slice(&dos_date.to_le_bytes());
-        central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&(body.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(nb.len() as u16).to_le_bytes());
-        central.extend_from_slice(&[0u8; 8]); // extra, comment, disk, internal attrs
-        central.extend_from_slice(&unix_regular_attrs.to_le_bytes());
-        central.extend_from_slice(&offset.to_le_bytes());
-        central.extend_from_slice(nb);
+        self.count += 1;
+        Ok(())
     }
 
-    let cd_off = out.len() as u32;
-    let cd_len = central.len() as u32;
-    out.extend_from_slice(&central);
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&[0u8; 4]); // disk numbers
-    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
-    out.extend_from_slice(&cd_len.to_le_bytes());
-    out.extend_from_slice(&cd_off.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    Ok(out)
+    fn finish(mut self) -> Result<W, String> {
+        let cd_off = self.pos;
+        let cd_len = self.central.len() as u64;
+        let central = std::mem::take(&mut self.central);
+        self.put(&central)?;
+        let zip64 = self.count >= self.zip64_from.min(0xFFFF)
+            || cd_off >= self.zip64_from
+            || cd_len >= self.zip64_from;
+        let mut tail = Vec::with_capacity(98);
+        if zip64 {
+            let rec_off = self.pos;
+            tail.extend_from_slice(&0x0606_4b50u32.to_le_bytes());
+            tail.extend_from_slice(&44u64.to_le_bytes()); // remaining record size
+            tail.extend_from_slice(&((3u16 << 8) | 45).to_le_bytes());
+            tail.extend_from_slice(&45u16.to_le_bytes());
+            tail.extend_from_slice(&[0u8; 8]); // disk numbers
+            tail.extend_from_slice(&self.count.to_le_bytes());
+            tail.extend_from_slice(&self.count.to_le_bytes());
+            tail.extend_from_slice(&cd_len.to_le_bytes());
+            tail.extend_from_slice(&cd_off.to_le_bytes());
+            tail.extend_from_slice(&0x0706_4b50u32.to_le_bytes()); // locator
+            tail.extend_from_slice(&0u32.to_le_bytes());
+            tail.extend_from_slice(&rec_off.to_le_bytes());
+            tail.extend_from_slice(&1u32.to_le_bytes());
+        }
+        let n16 = if zip64 { u16::MAX } else { self.count as u16 };
+        let clamp = |v: u64| if zip64 { u32::MAX } else { v as u32 };
+        tail.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        tail.extend_from_slice(&[0u8; 4]); // disk numbers
+        tail.extend_from_slice(&n16.to_le_bytes());
+        tail.extend_from_slice(&n16.to_le_bytes());
+        tail.extend_from_slice(&clamp(cd_len).to_le_bytes());
+        tail.extend_from_slice(&clamp(cd_off).to_le_bytes());
+        tail.extend_from_slice(&0u16.to_le_bytes());
+        self.put(&tail)?;
+        Ok(self.out)
+    }
 }
 
-struct BackupZipReader<'a> {
-    data: &'a [u8],
+struct BackupZipReader<R: Read + Seek> {
+    src: std::cell::RefCell<R>,
     entries: Vec<BackupZipEntry>,
-    inflated: std::cell::Cell<usize>,
+    inflated: std::cell::Cell<u64>,
 }
 
-impl<'a> BackupZipReader<'a> {
-    fn open(data: &'a [u8]) -> Result<Self, String> {
-        if data.len() < 22 {
+fn read_at<R: Read + Seek>(r: &mut R, at: u64, len: usize) -> Result<Vec<u8>, String> {
+    r.seek(SeekFrom::Start(at)).map_err(|e| format!("seek backup archive: {e}"))?;
+    let mut buf = Vec::new();
+    r.take(len as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("read backup archive: {e}"))?;
+    if buf.len() != len {
+        return Err("truncated ZIP archive".to_string());
+    }
+    Ok(buf)
+}
+
+impl<R: Read + Seek> BackupZipReader<R> {
+    fn open(mut src: R) -> Result<Self, String> {
+        let len = src
+            .seek(SeekFrom::End(0))
+            .map_err(|e| format!("seek backup archive: {e}"))?;
+        if len < 22 {
             return Err("not a valid ZIP archive (file too short)".to_string());
         }
-        let lo = data.len().saturating_sub(22 + 65_535);
-        let mut eocd = None;
-        let mut i = data.len() - 22;
-        loop {
-            if le32(data, i) == Some(0x0605_4b50) {
-                eocd = Some(i);
-                break;
+        let tail_len = len.min(22 + 65_535);
+        let tail_start = len - tail_len;
+        let tail = read_at(&mut src, tail_start, tail_len as usize)?;
+        let eocd = (0..=tail.len() - 22)
+            .rev()
+            .find(|&i| le32(&tail, i) == Some(0x0605_4b50))
+            .ok_or_else(|| "not a valid ZIP archive (missing central directory)".to_string())?;
+        let mut count = le16(&tail, eocd + 10).ok_or("corrupt ZIP end-of-central-directory")? as u64;
+        let mut cd_size = le32(&tail, eocd + 12).ok_or("corrupt ZIP central directory size")? as u64;
+        let mut cd_off = le32(&tail, eocd + 16).ok_or("corrupt ZIP central directory offset")? as u64;
+        let mut cd_limit = tail_start + eocd as u64;
+        if count == 0xFFFF || cd_size == ZIP64_LIMIT || cd_off == ZIP64_LIMIT {
+            let loc_at = cd_limit
+                .checked_sub(20)
+                .ok_or("corrupt ZIP64 end-of-central-directory locator")?;
+            let loc = read_at(&mut src, loc_at, 20)?;
+            if le32(&loc, 0) != Some(0x0706_4b50) {
+                return Err("corrupt ZIP64 end-of-central-directory locator".to_string());
             }
-            if i == lo {
-                break;
+            let rec_at = le64(&loc, 8).ok_or("corrupt ZIP64 locator")?;
+            if rec_at.checked_add(56).is_none_or(|end| end > loc_at) {
+                return Err("corrupt ZIP64 end-of-central-directory offset".to_string());
             }
-            i -= 1;
+            let rec = read_at(&mut src, rec_at, 56)?;
+            if le32(&rec, 0) != Some(0x0606_4b50) {
+                return Err("corrupt ZIP64 end-of-central-directory record".to_string());
+            }
+            count = le64(&rec, 32).ok_or("corrupt ZIP64 record")?;
+            cd_size = le64(&rec, 40).ok_or("corrupt ZIP64 record")?;
+            cd_off = le64(&rec, 48).ok_or("corrupt ZIP64 record")?;
+            cd_limit = rec_at;
         }
-        let eocd = eocd.ok_or_else(|| "not a valid ZIP archive (missing central directory)".to_string())?;
-        let count = le16(data, eocd + 10).ok_or("corrupt ZIP end-of-central-directory")? as usize;
-        let cd_size = le32(data, eocd + 12).ok_or("corrupt ZIP central directory size")? as usize;
-        let cd_off = le32(data, eocd + 16).ok_or("corrupt ZIP central directory offset")? as usize;
-        if cd_off == 0xFFFF_FFFF {
-            return Err("ZIP64 backup archives are not supported".to_string());
-        }
-        if count > MAX_BACKUP_ENTRIES {
+        if count > MAX_BACKUP_ENTRIES as u64 {
             return Err(format!("ZIP archive exceeds maximum entry count ({MAX_BACKUP_ENTRIES})"));
         }
         let cd_end = cd_off
             .checked_add(cd_size)
             .ok_or("corrupt ZIP central directory bounds")?;
-        if cd_end > eocd {
+        if cd_end > cd_limit {
             return Err("corrupt ZIP central directory extends past EOCD".to_string());
         }
+        let cd = read_at(&mut src, cd_off, cd_size as usize)?;
 
+        let count = count as usize;
         let mut entries = Vec::with_capacity(count);
         let mut seen = HashSet::with_capacity(count);
-        let mut p = cd_off;
+        let mut p = 0usize;
         for _ in 0..count {
-            if le32(data, p) != Some(0x0201_4b50) {
+            if le32(&cd, p) != Some(0x0201_4b50) {
                 return Err("corrupt ZIP central directory header".to_string());
             }
-            let version_made_by = le16(data, p + 4).ok_or("corrupt ZIP entry")?;
-            let method = le16(data, p + 10).ok_or("corrupt ZIP entry")?;
-            let crc = le32(data, p + 16).ok_or("corrupt ZIP entry")?;
-            let comp_size = le32(data, p + 20).ok_or("corrupt ZIP entry")? as usize;
-            let uncomp_size = le32(data, p + 24).ok_or("corrupt ZIP entry")? as usize;
-            let n = le16(data, p + 28).ok_or("corrupt ZIP entry")? as usize;
-            let e = le16(data, p + 30).ok_or("corrupt ZIP entry")? as usize;
-            let c = le16(data, p + 32).ok_or("corrupt ZIP entry")? as usize;
-            let external_attrs = le32(data, p + 38).ok_or("corrupt ZIP entry")?;
-            let local_offset = le32(data, p + 42).ok_or("corrupt ZIP entry")? as usize;
-            let name_bytes = data.get(p + 46..p + 46 + n).ok_or("truncated ZIP entry name")?;
+            let version_made_by = le16(&cd, p + 4).ok_or("corrupt ZIP entry")?;
+            let method = le16(&cd, p + 10).ok_or("corrupt ZIP entry")?;
+            let crc = le32(&cd, p + 16).ok_or("corrupt ZIP entry")?;
+            let mut comp_size = le32(&cd, p + 20).ok_or("corrupt ZIP entry")? as u64;
+            let mut uncomp_size = le32(&cd, p + 24).ok_or("corrupt ZIP entry")? as u64;
+            let n = le16(&cd, p + 28).ok_or("corrupt ZIP entry")? as usize;
+            let e = le16(&cd, p + 30).ok_or("corrupt ZIP entry")? as usize;
+            let c = le16(&cd, p + 32).ok_or("corrupt ZIP entry")? as usize;
+            let external_attrs = le32(&cd, p + 38).ok_or("corrupt ZIP entry")?;
+            let dos_datetime = le32(&cd, p + 12).ok_or("corrupt ZIP entry")?;
+            let mut local_offset = le32(&cd, p + 42).ok_or("corrupt ZIP entry")? as u64;
+            let name_bytes = cd.get(p + 46..p + 46 + n).ok_or("truncated ZIP entry name")?;
             let name = std::str::from_utf8(name_bytes)
                 .map_err(|_| "ZIP archive contains non-UTF-8 entry name".to_string())?
                 .to_string();
+            if uncomp_size == ZIP64_LIMIT || comp_size == ZIP64_LIMIT || local_offset == ZIP64_LIMIT {
+                // ZIP64 extended information: only the saturated fields, in this order.
+                let extra = cd.get(p + 46 + n..p + 46 + n + e).ok_or("truncated ZIP extra field")?;
+                let mut x = 0usize;
+                let mut found = false;
+                while x + 4 <= extra.len() {
+                    let tag = le16(extra, x).ok_or("corrupt ZIP extra field")?;
+                    let sz = le16(extra, x + 2).ok_or("corrupt ZIP extra field")? as usize;
+                    if tag == 1 {
+                        let mut q = x + 4;
+                        for field in [&mut uncomp_size, &mut comp_size, &mut local_offset] {
+                            if *field == ZIP64_LIMIT {
+                                *field = le64(extra, q).ok_or("corrupt ZIP64 extra field")?;
+                                q += 8;
+                            }
+                        }
+                        found = true;
+                        break;
+                    }
+                    x += 4 + sz;
+                }
+                if !found {
+                    return Err(format!("ZIP entry '{name}' is missing its ZIP64 extra field"));
+                }
+            }
             if !seen.insert(name.clone()) {
                 return Err(format!("ZIP archive contains duplicate entry '{name}'"));
             }
@@ -798,60 +935,76 @@ impl<'a> BackupZipReader<'a> {
                 local_offset,
                 version_made_by,
                 external_attrs,
+                dos_datetime,
             });
             p = p
                 .checked_add(46 + n + e + c)
                 .ok_or("corrupt ZIP directory pointer")?;
         }
         Ok(Self {
-            data,
+            src: std::cell::RefCell::new(src),
             entries,
             inflated: std::cell::Cell::new(0),
         })
     }
 
     fn read_entry(&self, entry: &BackupZipEntry) -> Result<Vec<u8>, String> {
-        if entry.uncomp_size > MAX_BACKUP_ENTRY_BYTES {
+        if entry.uncomp_size > MAX_BACKUP_ENTRY_BYTES as u64 {
             return Err(format!("archive member '{}' exceeds size limit", entry.name));
         }
+        // Stored members are never larger than the cap; deflate adds ~5 bytes per 64 KiB.
+        if entry.comp_size > (MAX_BACKUP_ENTRY_BYTES + MAX_BACKUP_ENTRY_BYTES / 1024) as u64 {
+            return Err(format!("archive member '{}' exceeds size limit", entry.name));
+        }
+        let mut src = self.src.borrow_mut();
         let lh = entry.local_offset;
-        if le32(self.data, lh) != Some(0x0403_4b50) {
+        let head = read_at(&mut *src, lh, 30)
+            .map_err(|_| format!("corrupt local header for '{}'", entry.name))?;
+        if le32(&head, 0) != Some(0x0403_4b50) {
             return Err(format!("corrupt local header for '{}'", entry.name));
         }
-        let lh_name_len = le16(self.data, lh + 26).ok_or("corrupt local header")? as usize;
-        let lh_extra_len = le16(self.data, lh + 28).ok_or("corrupt local header")? as usize;
-        let lh_name_bytes = self
-            .data
-            .get(lh + 30..lh + 30 + lh_name_len)
-            .ok_or_else(|| format!("truncated local name for '{}'", entry.name))?;
+        // The local header must agree with the central directory (unless sizes
+        // are deferred to a data descriptor, which our writer never does).
+        let flags = le16(&head, 6).unwrap_or(0);
+        let lsize = |at| le32(&head, at).map(u64::from);
+        let size_ok = |v: Option<u64>, want: u64| v == Some(want) || v == Some(ZIP64_LIMIT);
+        if flags & 8 == 0
+            && (le16(&head, 8) != Some(entry.method)
+                || le32(&head, 10) != Some(entry.dos_datetime)
+                || le32(&head, 14) != Some(entry.crc32)
+                || !size_ok(lsize(18), entry.comp_size)
+                || !size_ok(lsize(22), entry.uncomp_size))
+        {
+            return Err(format!("local header mismatch for '{}'", entry.name));
+        }
+        let lh_name_len = le16(&head, 26).ok_or("corrupt local header")? as usize;
+        let lh_extra_len = le16(&head, 28).ok_or("corrupt local header")? as u64;
+        let lh_name_bytes = read_at(&mut *src, lh + 30, lh_name_len)
+            .map_err(|_| format!("truncated local name for '{}'", entry.name))?;
         if lh_name_bytes != entry.name.as_bytes() {
             return Err(format!(
                 "local header filename mismatch for '{}'",
                 entry.name
             ));
         }
-        let start = lh + 30 + lh_name_len + lh_extra_len;
-        let end = start
-            .checked_add(entry.comp_size)
-            .ok_or_else(|| format!("truncated payload for '{}'", entry.name))?;
-        let raw = self
-            .data
-            .get(start..end)
-            .ok_or_else(|| format!("truncated payload for '{}'", entry.name))?;
+        let start = lh + 30 + lh_name_len as u64 + lh_extra_len;
+        let raw = read_at(&mut *src, start, entry.comp_size as usize)
+            .map_err(|_| format!("truncated payload for '{}'", entry.name))?;
+        drop(src);
 
         let budget = MAX_BACKUP_TOTAL_BYTES.saturating_sub(self.inflated.get());
         if budget == 0 {
             return Err("backup archive exceeds total expansion cap".to_string());
         }
-        let limit = MAX_BACKUP_ENTRY_BYTES.min(budget);
+        let limit = (MAX_BACKUP_ENTRY_BYTES as u64).min(budget) as usize;
         let out = match entry.method {
             0 => {
                 if raw.len() > limit {
                     return Err(format!("archive member '{}' exceeds expansion cap", entry.name));
                 }
-                raw.to_vec()
+                raw
             }
-            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, limit)
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&raw, limit)
                 .map_err(|_| format!("archive member '{}' is corrupted or exceeds size limit", entry.name))?,
             m => {
                 return Err(format!(
@@ -860,7 +1013,7 @@ impl<'a> BackupZipReader<'a> {
                 ));
             }
         };
-        if out.len() != entry.uncomp_size {
+        if out.len() as u64 != entry.uncomp_size {
             return Err(format!(
                 "archive member '{}' size mismatch (declared {}, actual {})",
                 entry.name,
@@ -875,7 +1028,7 @@ impl<'a> BackupZipReader<'a> {
                 entry.name
             ));
         }
-        self.inflated.set(self.inflated.get() + out.len());
+        self.inflated.set(self.inflated.get() + out.len() as u64);
         Ok(out)
     }
 }
@@ -1064,7 +1217,7 @@ fn should_exclude_path(path: &Path, excluded_roots: &[PathBuf]) -> bool {
 fn collect_snapshot_files(
     data_dir: &Path,
     excluded_roots: &[PathBuf],
-) -> Result<Vec<(String, Vec<u8>)>, String> {
+) -> Result<Vec<(String, PathBuf)>, String> {
     fn walk(
         root: &Path,
         dir: &Path,
@@ -1115,38 +1268,135 @@ fn collect_snapshot_files(
         walk(data_dir, data_dir, excluded_roots, 0, &mut discovered)?;
     }
     discovered.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(discovered)
+}
 
-    let mut files = Vec::with_capacity(discovered.len());
-    let mut total_bytes = 0usize;
-    for (rel, full_path) in discovered {
-        let bytes = match std::fs::read(&full_path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("read '{}': {e}", full_path.display())),
-        };
-        if bytes.len() > MAX_BACKUP_ENTRY_BYTES {
-            return Err(format!("file '{rel}' exceeds backup single-file limit"));
+const TEMP_PREFIX: &str = ".ergon-tmp-";
+
+/// In-progress archives are `.ergon-tmp-<pid>-<seq>-<final name>.part` beside
+/// the final file: never listed, never pruned, renamed into place only once complete.
+fn temp_path_for(dest: &Path) -> PathBuf {
+    let seq = BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = dest.file_name().and_then(|s| s.to_str()).unwrap_or("backup.zip");
+    dest.with_file_name(format!("{TEMP_PREFIX}{}-{seq}-{name}.part", std::process::id()))
+}
+
+/// Remove temp archives left behind by a crashed (kill -9, power loss) run:
+/// ours (`.part`) and the pre-streaming `atomic_write_bytes` ones (`.tmp`).
+fn cleanup_stale_backup_temps(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let now = std::time::SystemTime::now();
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = (name.starts_with(TEMP_PREFIX) && name.ends_with(".part"))
+            || ((name.starts_with(".ergon-backup-") || name.starts_with(".pre-restore-"))
+                && name.ends_with(".tmp"));
+        if !ours {
+            continue;
         }
-        total_bytes = total_bytes.saturating_add(bytes.len());
-        if total_bytes > MAX_BACKUP_TOTAL_BYTES {
-            return Err("instance data exceeds backup size limit".to_string());
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age.as_millis() as u64 >= STALE_TEMP_MS);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
         }
-        files.push((rel, bytes));
     }
-    Ok(files)
+}
+
+/// Deletes the temp file on drop unless disarmed (any error path).
+struct TempGuard(Option<PathBuf>);
+impl Drop for TempGuard {
+    fn drop(&mut self) {
+        if let Some(ref p) = self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// fsync `tmp`'s data is the caller's job; this renames it over `dest` and
+/// fsyncs the directory so the rename itself survives a crash.
+fn commit_temp(guard: &mut TempGuard, dest: &Path) -> Result<(), String> {
+    let tmp = guard.0.as_ref().ok_or("temp file already committed")?;
+    std::fs::rename(tmp, dest).map_err(|e| format!("rename into '{}': {e}", dest.display()))?;
+    guard.0 = None;
+    #[cfg(unix)]
+    if let Some(dir) = dest.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    Ok(())
+}
+
+fn sha256_reader<R: Read>(mut r: R) -> std::io::Result<String> {
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = r.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(hex_lower(&h.finalize()))
+}
+
+/// A backup's SHA-256: its `.sha256` sidecar when present, else hashed (streamed).
+pub fn backup_sha256(zip_path: &Path) -> std::io::Result<String> {
+    match read_sidecar_sha256(zip_path) {
+        Some(h) => Ok(h),
+        None => sha256_file(zip_path),
+    }
+}
+
+/// SHA-256 of a file, streamed (never loads the file).
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
+    sha256_reader(std::fs::File::open(path)?)
+}
+
+/// Stream-copy `src` to `dest` via a fsynced temp + rename.
+/// Archives hold every person's data: only the owner may read them.
+fn create_owner_only(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    opts.open(path)
+}
+
+fn copy_file_atomic(src: &Path, dest: &Path) -> Result<(), String> {
+    let mut guard = TempGuard(Some(temp_path_for(dest)));
+    let tmp = guard.0.clone().unwrap_or_default();
+    let mut from = std::fs::File::open(src).map_err(|e| format!("open '{}': {e}", src.display()))?;
+    let mut to = create_owner_only(&tmp).map_err(|e| format!("create '{}': {e}", tmp.display()))?;
+    std::io::copy(&mut from, &mut to)
+        .and_then(|_| to.sync_all())
+        .map_err(|e| format!("copy to '{}': {e}", tmp.display()))?;
+    drop(to);
+    commit_temp(&mut guard, dest)
 }
 
 #[derive(Clone, Debug)]
 pub struct BuiltBackupArchive {
-    pub zip_bytes: Vec<u8>,
+    pub zip_len: u64,
     pub sha256: String,
     pub manifest: BackupManifest,
 }
 
-/// Build a verified in-memory ZIP backup snapshot of `data_dir`.
+/// Snapshot `data_dir` into a verified ZIP at `dest`.
+///
+/// Streams one file at a time into a temp file beside `dest` (memory stays at
+/// one member plus the central directory, whatever the instance size), fsyncs,
+/// re-verifies the temp file from disk, and only then renames it to `dest`.
+/// A crash at any point leaves at most a `.part` temp, never a file that
+/// looks like a finished backup; stale temps are swept on the next run.
 pub fn build_backup_archive(
     data_dir: &Path,
     extra_excludes: &[PathBuf],
+    dest: &Path,
 ) -> Result<BuiltBackupArchive, String> {
     let now_ms = records::now_millis();
     let created_at_utc = format_utc_iso(now_ms);
@@ -1155,24 +1405,43 @@ pub fn build_backup_archive(
     for p in extra_excludes {
         excluded.push(canonical_or_normalized(p));
     }
+    let discovered = collect_snapshot_files(data_dir, &excluded)?;
 
-    let collected = collect_snapshot_files(data_dir, &excluded)?;
-    let mut manifest_files = Vec::with_capacity(collected.len());
-    let mut zip_entries: Vec<(String, Vec<u8>)> = Vec::with_capacity(collected.len() + 1);
+    let dest_dir = dest
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    cleanup_stale_backup_temps(dest_dir);
+    let mut guard = TempGuard(Some(temp_path_for(dest)));
+    let tmp = guard.0.clone().unwrap_or_default();
+    let file = create_owner_only(&tmp)
+        .map_err(|e| format!("create backup temp file '{}': {e}", tmp.display()))?;
+    let mut zip = BackupZipWriter::new(std::io::BufWriter::with_capacity(1 << 20, file), now_ms);
+
+    let mut manifest_files = Vec::with_capacity(discovered.len());
     let mut total_bytes: u64 = 0;
-
-    for (rel, bytes) in collected {
+    for (rel, full_path) in discovered {
+        match std::fs::metadata(&full_path) {
+            Ok(m) if m.len() > MAX_BACKUP_ENTRY_BYTES as u64 => {
+                return Err(format!("file '{rel}' exceeds backup single-file limit"));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            _ => {}
+        }
+        let bytes = match std::fs::read(&full_path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("read '{}': {e}", full_path.display())),
+        };
         let archive_path = format!("data/{rel}");
-        let sz = bytes.len() as u64;
-        let digest = sha256_hex(&bytes);
-        total_bytes = total_bytes.saturating_add(sz);
+        zip.add(&archive_path, &bytes)?;
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
         manifest_files.push(BackupManifestFile {
             path: rel,
-            archive_path: archive_path.clone(),
-            size_bytes: sz,
-            sha256: digest,
+            archive_path,
+            size_bytes: bytes.len() as u64,
+            sha256: sha256_hex(&bytes),
         });
-        zip_entries.push((archive_path, bytes));
     }
 
     let mut manifest = BackupManifest {
@@ -1186,17 +1455,33 @@ pub fn build_backup_archive(
         manifest_sha256: String::new(),
     };
     manifest.manifest_sha256 = manifest.compute_digest();
-
     let manifest_bytes = serde_json::to_vec_pretty(&manifest.to_json())
         .map_err(|e| format!("serialize backup manifest: {e}"))?;
-    zip_entries.insert(0, (BACKUP_MANIFEST_NAME.to_string(), manifest_bytes));
+    // The manifest goes last: it needs every member's digest, and readers find it by name.
+    zip.add(BACKUP_MANIFEST_NAME, &manifest_bytes)?;
 
-    let zip_bytes = write_backup_zip(&zip_entries, now_ms)?;
-    let sha256 = sha256_hex(&zip_bytes);
+    let file = zip
+        .finish()?
+        .into_inner()
+        .map_err(|e| format!("flush backup archive: {e}"))?;
+    file.sync_all()
+        .map_err(|e| format!("fsync backup archive: {e}"))?;
+    let zip_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    drop(file);
+
+    // Self-verify what actually landed on disk before it gets its real name.
+    let check = verify_backup_archive_path(&tmp);
+    if !check.valid {
+        return Err(format!(
+            "backup self-verification failed: {}",
+            check.errors.join("; ")
+        ));
+    }
+    commit_temp(&mut guard, dest)?;
 
     Ok(BuiltBackupArchive {
-        zip_bytes,
-        sha256,
+        zip_len,
+        sha256: check.archive_sha256,
         manifest,
     })
 }
@@ -1284,10 +1569,45 @@ impl BackupVerification {
 /// - Verifies CRC-32, byte size, and SHA-256 of EVERY member file
 /// - Rejects any unmanifested extra entries in the archive
 pub fn verify_backup_archive_bytes(bytes: &[u8]) -> BackupVerification {
-    let archive_sha256 = sha256_hex(bytes);
-    let mut errors = Vec::new();
+    verify_backup_archive(std::io::Cursor::new(bytes))
+}
 
-    let reader = match BackupZipReader::open(bytes) {
+/// [`verify_backup_archive_bytes`] for an archive on disk, streamed: memory
+/// stays at one member at a time however large the archive is.
+pub fn verify_backup_archive_path(path: &Path) -> BackupVerification {
+    match std::fs::File::open(path) {
+        Ok(f) => verify_backup_archive(std::io::BufReader::new(f)),
+        Err(e) => BackupVerification {
+            valid: false,
+            archive_sha256: String::new(),
+            manifest_sha256: String::new(),
+            expected_manifest_sha256: String::new(),
+            ergon_version: String::new(),
+            created_at_utc: String::new(),
+            file_count: 0,
+            verified_files: 0,
+            total_bytes: 0,
+            errors: vec![format!("cannot read {}: {e}", path.display())],
+            manifest: None,
+        },
+    }
+}
+
+/// Same checks as [`verify_backup_archive_bytes`] over any seekable source.
+pub fn verify_backup_archive<R: Read + Seek>(mut src: R) -> BackupVerification {
+    let mut errors = Vec::new();
+    let archive_sha256 = match src
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| sha256_reader(&mut src))
+    {
+        Ok(h) => h,
+        Err(e) => {
+            errors.push(format!("read backup archive: {e}"));
+            String::new()
+        }
+    };
+
+    let reader = match BackupZipReader::open(src) {
         Ok(r) => r,
         Err(e) => {
             errors.push(e);
@@ -1577,8 +1897,8 @@ pub fn verify_backup_file(
     check_data_dir: Option<&Path>,
 ) -> EvidenceVerification {
     let label = archive_path.to_string_lossy().into_owned();
-    let bytes = match std::fs::read(archive_path) {
-        Ok(b) => b,
+    let file = match std::fs::File::open(archive_path) {
+        Ok(f) => f,
         Err(e) => {
             return EvidenceVerification {
                 valid: false,
@@ -1606,7 +1926,7 @@ pub fn verify_backup_file(
             };
         }
     };
-    let bv = verify_backup_archive_bytes(&bytes);
+    let bv = verify_backup_archive(std::io::BufReader::new(file));
     let mut ev = bv.to_evidence_verification(Some(&label));
     if let (Some(dir), Some(manifest)) = (check_data_dir, bv.manifest.as_ref()) {
         match verify_data_dir_against_manifest(dir, manifest) {
@@ -1679,10 +1999,10 @@ fn read_sidecar_sha256(zip_path: &Path) -> Option<String> {
 }
 
 fn peek_manifest_meta(zip_path: &Path) -> (Option<String>, Option<usize>) {
-    let Ok(bytes) = std::fs::read(zip_path) else {
+    let Ok(file) = std::fs::File::open(zip_path) else {
         return (None, None);
     };
-    let Ok(reader) = BackupZipReader::open(&bytes) else {
+    let Ok(reader) = BackupZipReader::open(std::io::BufReader::new(file)) else {
         return (None, None);
     };
     let Some(entry) = reader.entries.iter().find(|e| e.name == BACKUP_MANIFEST_NAME) else {
@@ -1728,9 +2048,7 @@ pub fn list_backups(backup_dir: &Path) -> Vec<BackupListEntry> {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let sha256 = read_sidecar_sha256(&path).or_else(|| {
-            std::fs::read(&path).ok().map(|b| sha256_hex(&b))
-        });
+        let sha256 = backup_sha256(&path).ok();
         let (created_at_utc, file_count) = peek_manifest_meta(&path);
         items.push(BackupListEntry {
             name,
@@ -1877,7 +2195,7 @@ pub fn build_sigv4_s3_put(
     region: &str,
     object_key: &str,
     path_style: bool,
-    body: &[u8],
+    payload_sha256: &str,
     creds: &S3Credentials,
     now_ms: u64,
 ) -> Result<SignedS3PutRequest, String> {
@@ -1890,7 +2208,7 @@ pub fn build_sigv4_s3_put(
     let ss = secs_in_day % 60;
     let date_stamp = format!("{y:04}{m:02}{d:02}");
     let amz_date = format!("{date_stamp}T{hh:02}{mm:02}{ss:02}Z");
-    let payload_sha256 = sha256_hex(body);
+    let payload_sha256 = payload_sha256.to_ascii_lowercase();
 
     let mut headers: BTreeMap<&str, String> = BTreeMap::new();
     headers.insert("host", host.clone());
@@ -1945,11 +2263,16 @@ pub fn build_sigv4_s3_put(
     })
 }
 
+/// PUT `body` (`len` bytes, SHA-256 `payload_sha256`) as one object. The body
+/// is streamed with a fixed Content-Length, so a multi-GB archive is never
+/// held in memory. (S3 caps a single PUT at 5 GB.)
 fn s3_put_object(
     offsite: &BackupOffsiteConfig,
     object_key: &str,
     content_type: &str,
-    body: &[u8],
+    body: impl Read,
+    len: u64,
+    payload_sha256: &str,
     creds: &S3Credentials,
 ) -> Result<String, String> {
     let bucket = offsite
@@ -1964,19 +2287,23 @@ fn s3_put_object(
         &offsite.s3_region,
         object_key,
         offsite.s3_path_style,
-        body,
+        payload_sha256,
         creds,
         records::now_millis(),
     )?;
 
+    // Per-socket-op timeouts, not a whole-request one: a large archive can
+    // legitimately take longer than any fixed total to upload.
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(120))
+        .timeout_read(std::time::Duration::from_secs(120))
+        .timeout_write(std::time::Duration::from_secs(120))
         .build();
     let mut req = agent
         .put(&signed.url)
         .set("Host", &signed.host)
         .set("Content-Type", content_type)
+        .set("Content-Length", &len.to_string())
         .set("x-amz-date", &signed.amz_date)
         .set("x-amz-content-sha256", &signed.payload_sha256)
         .set("Authorization", &signed.authorization);
@@ -1984,7 +2311,7 @@ fn s3_put_object(
         req = req.set("x-amz-security-token", tok);
     }
 
-    match req.send_bytes(body) {
+    match req.send(body) {
         Ok(resp) => {
             let status = resp.status();
             if (200..300).contains(&status) {
@@ -2170,16 +2497,7 @@ pub fn run_backup_with_config(
         excludes.push(out.to_path_buf());
     }
 
-    let built = build_backup_archive(data_dir, &excludes)?;
-    // Immediately self-verify the generated archive in memory before writing.
-    let self_check = verify_backup_archive_bytes(&built.zip_bytes);
-    if !self_check.valid {
-        return Err(format!(
-            "backup self-verification failed: {}",
-            self_check.errors.join("; ")
-        ));
-    }
-
+    let stamp_ms = records::now_millis();
     let (target_dir, filename, archive_path, apply_retention) = match explicit_out {
         Some(p) if p.to_string_lossy().to_ascii_lowercase().ends_with(".zip") => {
             let parent = p
@@ -2199,21 +2517,19 @@ pub fn run_backup_with_config(
         Some(dir) => {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("create output directory '{}': {e}", dir.display()))?;
-            let (fname, full) =
-                pick_unique_backup_path(dir, built.manifest.created_at_ms, "ergon-backup");
+            let (fname, full) = pick_unique_backup_path(dir, stamp_ms, "ergon-backup");
             (dir.to_path_buf(), fname, full, true)
         }
         None => {
             std::fs::create_dir_all(&local_dir)
                 .map_err(|e| format!("create backup directory '{}': {e}", local_dir.display()))?;
-            let (fname, full) =
-                pick_unique_backup_path(&local_dir, built.manifest.created_at_ms, "ergon-backup");
+            let (fname, full) = pick_unique_backup_path(&local_dir, stamp_ms, "ergon-backup");
             (local_dir.clone(), fname, full, true)
         }
     };
 
-    atomic_write_bytes_with_mode(&archive_path, &built.zip_bytes, Some(0o600))
-        .map_err(|e| format!("write backup archive '{}': {e}", archive_path.display()))?;
+    // Streams to a temp beside `archive_path`, verifies it, then renames it in.
+    let built = build_backup_archive(data_dir, &excludes, &archive_path)?;
     let sha256_path = PathBuf::from(format!("{}.sha256", archive_path.display()));
     let sha256_body = format!("{}  {filename}\n", built.sha256);
     atomic_write_bytes(&sha256_path, sha256_body.as_bytes())
@@ -2240,15 +2556,16 @@ pub fn run_backup_with_config(
                     format!("create offsite directory '{}': {e}", dest_root.display())
                 })?;
                 let dest_zip = dest_root.join(&filename);
-                atomic_write_bytes_with_mode(&dest_zip, &built.zip_bytes, Some(0o600))
+                cleanup_stale_backup_temps(&dest_root);
+                copy_file_atomic(&archive_path, &dest_zip)
                     .map_err(|e| format!("write offsite backup: {e}"))?;
                 let dest_sha = PathBuf::from(format!("{}.sha256", dest_zip.display()));
                 atomic_write_bytes(&dest_sha, sha256_body.as_bytes())
                     .map_err(|e| format!("write offsite sha256: {e}"))?;
                 // Verify copied bytes on disk match SHA-256.
-                let copied = std::fs::read(&dest_zip)
+                let copied = sha256_file(&dest_zip)
                     .map_err(|e| format!("re-read offsite backup: {e}"))?;
-                if sha256_hex(&copied) != built.sha256 {
+                if copied != built.sha256 {
                     return Err("offsite backup copy SHA-256 verification failed".to_string());
                 }
                 let pruned = prune_backups_in_dir(&dest_root, cfg.retention_count);
@@ -2296,19 +2613,27 @@ pub fn run_backup_with_config(
                 format!("{prefix}/{filename}")
             };
             let sha_key = format!("{zip_key}.sha256");
-            let upload_res = s3_put_object(
-                &cfg.offsite,
-                &zip_key,
-                "application/zip",
-                &built.zip_bytes,
-                &creds,
-            )
+            let upload_res = std::fs::File::open(&archive_path)
+                .map_err(|e| format!("open backup archive for upload: {e}"))
+                .and_then(|f| {
+                    s3_put_object(
+                        &cfg.offsite,
+                        &zip_key,
+                        "application/zip",
+                        std::io::BufReader::new(f),
+                        built.zip_len,
+                        &built.sha256,
+                        &creds,
+                    )
+                })
             .and_then(|zip_url| {
                 let _ = s3_put_object(
                     &cfg.offsite,
                     &sha_key,
                     "text/plain; charset=utf-8",
                     sha256_body.as_bytes(),
+                    sha256_body.len() as u64,
+                    &sha256_hex(sha256_body.as_bytes()),
                     &creds,
                 )?;
                 Ok(zip_url)
@@ -2341,7 +2666,7 @@ pub fn run_backup_with_config(
         last_backup_name: Some(filename.clone()),
         last_backup_sha256: Some(built.sha256.clone()),
         last_file_count: Some(built.manifest.file_count),
-        last_zip_bytes: Some(built.zip_bytes.len() as u64),
+        last_zip_bytes: Some(built.zip_len),
         last_offsite_status: offsite_report.as_ref().map(|r| r.detail.clone()),
         last_error: None,
     };
@@ -2355,7 +2680,7 @@ pub fn run_backup_with_config(
         manifest_sha256: built.manifest.manifest_sha256,
         file_count: built.manifest.file_count,
         total_bytes: built.manifest.total_bytes,
-        zip_bytes: built.zip_bytes.len() as u64,
+        zip_bytes: built.zip_len,
         created_at_utc: built.manifest.created_at_utc,
         created_at_ms: built.manifest.created_at_ms,
         pruned_local,
@@ -2464,10 +2789,14 @@ pub fn restore_backup(
     target_data_dir: &Path,
     force: bool,
 ) -> Result<RestoreSummary, String> {
-    // 1. Read & verify archive completely BEFORE touching target_data_dir.
-    let bytes = std::fs::read(archive_path)
-        .map_err(|e| format!("cannot read backup archive '{}': {e}", archive_path.display()))?;
-    let verification = verify_backup_archive_bytes(&bytes);
+    // 1. Verify the whole archive BEFORE touching target_data_dir. Streamed:
+    // members are read one at a time from disk, never the whole archive.
+    let open_archive = || {
+        std::fs::File::open(archive_path)
+            .map(std::io::BufReader::new)
+            .map_err(|e| format!("cannot read backup archive '{}': {e}", archive_path.display()))
+    };
+    let verification = verify_backup_archive(open_archive()?);
     if !verification.valid {
         return Err(format!(
             "backup archive failed verification (target untouched): {}",
@@ -2477,7 +2806,7 @@ pub fn restore_backup(
     let manifest = verification
         .manifest
         .ok_or("verified archive missing parsed manifest")?;
-    let reader = BackupZipReader::open(&bytes)?;
+    let reader = BackupZipReader::open(open_archive()?)?;
     let entry_map: BTreeMap<&str, usize> = reader
         .entries
         .iter()
@@ -2562,10 +2891,9 @@ pub fn restore_backup(
         let backups_dir = target_abs.join("backups");
         std::fs::create_dir_all(&backups_dir)
             .map_err(|e| format!("create pre-restore backups dir: {e}"))?;
-        let pre = build_backup_archive(&target_abs, std::slice::from_ref(&backups_dir))?;
         let (pre_name, pre_path) =
-            pick_unique_backup_path(&backups_dir, pre.manifest.created_at_ms, "pre-restore");
-        atomic_write_bytes_with_mode(&pre_path, &pre.zip_bytes, Some(0o600))
+            pick_unique_backup_path(&backups_dir, records::now_millis(), "pre-restore");
+        let pre = build_backup_archive(&target_abs, std::slice::from_ref(&backups_dir), &pre_path)
             .map_err(|e| format!("write pre-restore safety snapshot: {e}"))?;
         let pre_sha_path = PathBuf::from(format!("{}.sha256", pre_path.display()));
         let _ = atomic_write_bytes(
@@ -2690,7 +3018,7 @@ mod tests {
             "us-east-1",
             "ergon-backups/test.zip",
             true,
-            body,
+            &sha256_hex(body),
             &creds,
             1_700_000_000_000,
         )
@@ -2720,5 +3048,71 @@ mod tests {
         assert!(validate_safe_rel_path("..\\escape.txt").is_err());
         assert!(validate_safe_rel_path("C:escape.txt").is_err());
         assert!(validate_safe_rel_path("a\0b.txt").is_err());
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "ergon-backup-unit-{tag}-{}-{}",
+            std::process::id(),
+            BACKUP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn zip64_records_round_trip_through_reader() {
+        // Force ZIP64 for every offset and the end record; real archives switch at 4 GiB.
+        let mut w = BackupZipWriter::new(std::io::Cursor::new(Vec::new()), 1_700_000_000_000);
+        w.zip64_from = 0;
+        w.add("data/a.txt", b"alpha alpha alpha alpha").unwrap();
+        w.add("data/b.bin", &[7u8; 3]).unwrap();
+        let bytes = w.finish().unwrap().into_inner();
+        assert!(bytes.windows(4).any(|x| x == 0x0606_4b50u32.to_le_bytes()));
+        assert!(bytes.windows(4).any(|x| x == 0x0706_4b50u32.to_le_bytes()));
+        let r = BackupZipReader::open(std::io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(r.entries.len(), 2);
+        assert_eq!(r.entries[1].local_offset, r.entries[0].comp_size + 30 + 10);
+        assert_eq!(r.read_entry(&r.entries[0]).unwrap(), b"alpha alpha alpha alpha");
+        assert_eq!(r.read_entry(&r.entries[1]).unwrap(), vec![7u8; 3]);
+    }
+
+    #[test]
+    fn failed_build_leaves_no_archive_and_crash_temps_are_swept() {
+        let root = scratch("crash");
+        let data = root.join("data");
+        let out = root.join("out");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(data.join("ok.txt"), "fine").unwrap();
+        // Sparse file over the single-file cap: the build fails partway through.
+        let big = std::fs::File::create(data.join("zz-big.bin")).unwrap();
+        big.set_len(MAX_BACKUP_ENTRY_BYTES as u64 + 1).unwrap();
+        drop(big);
+        let dest = out.join("ergon-backup-20260101-000000-000Z.zip");
+        assert!(build_backup_archive(&data, &[], &dest).is_err());
+        assert!(!dest.exists());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "temp file left behind");
+
+        // What a kill -9 leaves: a stale temp from a dead run, plus one from a live run.
+        let stale = out.join(format!("{TEMP_PREFIX}1-1-ergon-backup-x.zip.part"));
+        let old_style = out.join(".ergon-backup-x.zip.ergon-3.tmp");
+        let live = out.join(format!("{TEMP_PREFIX}2-2-ergon-backup-y.zip.part"));
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        for p in [&stale, &old_style] {
+            std::fs::File::create(p).unwrap().set_modified(long_ago).unwrap();
+        }
+        std::fs::write(&live, b"PK\x03\x04 in progress").unwrap();
+        assert!(list_backups(&out).is_empty());
+        assert!(prune_backups_in_dir(&out, 1).is_empty());
+
+        std::fs::remove_file(data.join("zz-big.bin")).unwrap();
+        build_backup_archive(&data, &[], &dest).unwrap();
+        assert!(!stale.exists() && !old_style.exists());
+        assert!(live.exists(), "a fresh temp may belong to a running backup");
+        assert_eq!(list_backups(&out).len(), 1);
+        assert!(verify_backup_archive_path(&dest).valid);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
