@@ -327,10 +327,15 @@ fn employee_port_for(requested: Option<u16>, hub_listen: u16) -> u16 {
 }
 
 /// Everything the installer needs in one pasteable line:
-/// `ergonpair1.` + base64url(JSON {v, hub, token, key}).
-fn pairing_code(hub_url: &str, token: &str, hub_pubkey_hex: &str) -> String {
+/// `ergonpair1.` + base64url(JSON {v, hub, token, key}), plus `net` {server, key} when the hub is
+/// only reachable over the company network: setup joins it with that one-time key first.
+fn pairing_code(hub_url: &str, token: &str, hub_pubkey_hex: &str, net: Option<(&str, &str)>) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let body = json!({"v": 1, "hub": hub_url.trim(), "token": token.trim(), "key": hub_pubkey_hex.trim()}).to_string();
+    let mut body = json!({"v": 1, "hub": hub_url.trim(), "token": token.trim(), "key": hub_pubkey_hex.trim()});
+    if let Some((server, key)) = net {
+        body["net"] = json!({"server": server, "key": key});
+    }
+    let body = body.to_string();
     let bytes = body.as_bytes();
     let mut out = String::with_capacity("ergonpair1.".len() + bytes.len() * 4 / 3 + 3);
     out.push_str("ergonpair1.");
@@ -1755,6 +1760,20 @@ pub fn try_route_manage(
                 state.listen_port,
             );
             let hub_id = crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir).ok();
+            // On a box whose hub answers only on the company network, the code also carries a
+            // one-time network key for this employee, so the PC can reach the hub at all.
+            let net = match crate::tailnet::login_server() {
+                None => None,
+                Some(server) => {
+                    let Some(user) = state.auth.list_users().into_iter().find(|u| u.person_id == owner) else {
+                        return Some(respond_err(stream, 400, "select an employee account"));
+                    };
+                    match crate::tailnet::join_key(&user) {
+                        Ok(key) => Some((server, key)),
+                        Err(e) => return Some(respond_err(stream, 502, &e)),
+                    }
+                }
+            };
             match desktop_control::mint_pair_token(
                 &root_cfg.data_dir,
                 owner,
@@ -1804,6 +1823,7 @@ pub fn try_route_manage(
                                 &hub_url,
                                 &token,
                                 hub_id.as_ref().map(|h| h.ed25519_pubkey_hex.as_str()).unwrap_or(""),
+                                net.as_ref().map(|(s, k)| (s.as_str(), k.as_str())),
                             ),
                             "windows_binary_ready": win_ready,
                             "windows_setup_exe_ready": setup_exe_ready,
@@ -2013,7 +2033,7 @@ mod pairing_tests {
     fn pairing_code_carries_hub_token_and_key_in_one_line() {
         let key = "ab".repeat(32);
         for hub in ["http://10.0.0.5:8473", "http://hub.example.test:8473", "https://h.test"] {
-            let code = pairing_code(hub, "ergd_Tok-en_123", &key);
+            let code = pairing_code(hub, "ergd_Tok-en_123", &key, None);
             let body = code.strip_prefix("ergonpair1.").expect("prefix");
             assert!(!body.contains(['=', '+', '/', ' ', '\n']), "{code}");
             let v: Value = serde_json::from_slice(&b64url_decode(body)).expect("json");
@@ -2021,7 +2041,11 @@ mod pairing_tests {
             assert_eq!(v["hub"], hub);
             assert_eq!(v["token"], "ergd_Tok-en_123");
             assert_eq!(v["key"], key.as_str());
+            assert!(v.get("net").is_none());
         }
+        let code = pairing_code("https://ergon.box.test", "ergd_x", &key, Some(("https://hs.box.test", "hskey-auth-1")));
+        let v: Value = serde_json::from_slice(&b64url_decode(code.strip_prefix("ergonpair1.").unwrap())).unwrap();
+        assert_eq!(v["net"], json!({"server": "https://hs.box.test", "key": "hskey-auth-1"}));
     }
 
     #[test]
