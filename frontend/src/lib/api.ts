@@ -5309,6 +5309,11 @@ export async function getBoxWatch(): Promise<Res<BoxWatch>> {
   return call("/api/management/watch");
 }
 
+/** An admin says the recovery code is written down; answers with the refreshed box health. */
+export async function confirmRecoverySaved(): Promise<Res<BoxWatch>> {
+  return call("/api/management/watch/recovery-saved", { method: "POST", body: {} });
+}
+
 export type DeskInbox = { enabled: boolean; checked_ms: number | null };
 
 export function getDeskInbox() {

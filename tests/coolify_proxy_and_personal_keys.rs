@@ -447,6 +447,18 @@ fn per_employee_encrypted_model_key_isolation_and_rbac() {
     assert_eq!(get("host_patching")["status"], json!("na"));
     assert_eq!(report["status"], json!("bad"));
 
+    // Recovery code: amber until an admin confirms it is saved; only admins can confirm; the key never shows.
+    assert_eq!(get("recovery")["status"], json!("warn"), "{raw}");
+    let (st, _, _, _) = http_req_with_headers(addr, "POST", "/api/management/watch/recovery-saved", "{}", &[("Authorization", &alice_auth)]);
+    assert_eq!(st, 403);
+    let (st, _, report, raw) = http_req_with_headers(addr, "POST", "/api/management/watch/recovery-saved", "{}", &[("Authorization", &admin_auth)]);
+    assert_eq!(st, 200, "{raw}");
+    let rec = report["checks"].as_array().unwrap().iter().find(|c| c["id"] == "recovery").unwrap().clone();
+    assert_eq!(rec["status"], json!("ok"), "{raw}");
+    for (_, _, code) in ergon_rs::secret_store::recovery_codes(&td.cfg.data_dir).unwrap() {
+        assert!(!raw.contains(&code) && !raw.to_lowercase().contains(&code.replace('-', "").to_lowercase()), "key leaked: {raw}");
+    }
+
     // Revoke removes the key and the working-status record.
     let (st, _, row, _) = http_req_with_headers(
         addr,

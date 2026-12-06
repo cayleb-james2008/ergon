@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Illo } from "@/components/illos/Illo";
-import { getBoxWatch, type BoxWatch, type WatchStatus } from "@/lib/api";
+import { confirmRecoverySaved, getBoxWatch, type BoxWatch, type WatchStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const DOT: Record<WatchStatus, string> = { ok: "bg-dot-green", warn: "bg-dot-amber", bad: "bg-dot-red", na: "bg-track" };
@@ -34,6 +34,14 @@ export function BoxWatchPanel() {
     return () => window.clearInterval(t);
   }, [load]);
 
+  const saveRecovery = async () => {
+    setBusy(true);
+    const res = await confirmRecoverySaved();
+    setBusy(false);
+    if (res.ok) setWatch(res.data);
+    else toast.error(res.error || "Could not save that.");
+  };
+
   if (!watch) return <p className="text-sm text-ink-3">Loading…</p>;
   const seen = watch.checks.filter((c) => c.status !== "na");
   const blind = watch.checks.filter((c) => c.status === "na");
@@ -63,6 +71,11 @@ export function BoxWatchPanel() {
             </div>
             <div className="font-mono text-2xl font-medium text-ink">{c.big}</div>
             <p className="text-xs text-ink-3">{c.detail}</p>
+            {c.id === "recovery" && c.status === "warn" && c.big !== "Cannot read" && (
+              <Button size="sm" variant="outline" className="mt-2 self-start" loading={busy} onClick={() => void saveRecovery()}>
+                I've saved the recovery code
+              </Button>
+            )}
           </li>
         ))}
       </ul>

@@ -632,6 +632,17 @@ pub fn try_route_manage(
             }
             respond_json(stream, 200, &watch::collect(&watch_inputs(state), watch::now()))
         }
+        // An admin says the recovery code is written down. The code itself never goes over HTTP.
+        ("POST", "/api/management/watch/recovery-saved") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let by = principal.map(|p| p.display_name.clone()).unwrap_or_else(|| person.name.clone());
+            match watch::confirm_recovery_saved(&state.cfg.data_dir, &by, watch::now()) {
+                Ok(()) => respond_json(stream, 200, &watch::collect(&watch_inputs(state), watch::now())),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
         // Who joined and left, what was done, and what each new person still owes.
         ("GET", "/api/management/it/changes") => {
             if !is_manage_admin(state, req, person, principal, auth_enforced) {
