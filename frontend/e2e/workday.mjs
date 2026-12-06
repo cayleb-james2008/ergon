@@ -251,6 +251,33 @@ try {
     const tidy = m.docOverflow <= 0 && m.smallTargets === 0 && m.lowContrast === 0 && m.unnamed.length === 0 && m.textClipped === 0;
     return { pass: /Marcus Bell/.test(t) && !/computers/i.test(t) && tidy, detail: `overflow ${m.docOverflow} small ${m.smallTargets} ${m.smallSample.join("|")} low ${m.lowContrast} ${m.lowSample.join("|")} clipped ${m.textClipped}` };
   });
+  await step("the owner shares the estimating app and Marcus opens it inside his Library page, where it works", async () => {
+    // A real web app on its own address, the way the office desk or the warehouse board run.
+    const http = await import("node:http");
+    const app = http.createServer((req, res) => {
+      if (req.url !== "/") return res.writeHead(204).end();
+      res.writeHead(200, { "Content-Type": "text/html" }).end('<!doctype html><title>Estimator</title><h1>Furniture estimator</h1><button id="go" onclick="document.getElementById(\'out\').textContent=\'Quote ready: $1,240.00\'">Get a quote</button><p id="out"></p>');
+    });
+    const appPort = await new Promise((r) => app.listen(0, "127.0.0.1", () => r(app.address().port)));
+    try {
+      const pub = await octx.request.post(BASE + "api/library/apps", { data: { name: "Furniture estimator", description: "Prices a quote from a request.", url: `http://127.0.0.1:${appPort}/`, auto_install: true } });
+      const { ctx, p: mm } = await open();
+      await signIn(mm, marcus[1], marcus[2]);
+      await mm.waitForSelector("#today-view h1", { timeout: 15000 });
+      await mm.getByRole("button", { name: /menu|navigation/i }).first().click().catch(() => {});
+      await mm.getByRole("button", { name: "Library", exact: true }).first().click();
+      await mm.getByRole("button", { name: "Open", exact: true }).first().click();
+      const frame = mm.frameLocator('iframe[title="Furniture estimator"]');
+      await frame.getByRole("heading", { name: "Furniture estimator" }).waitFor({ timeout: 10000 });
+      await frame.getByRole("button", { name: "Get a quote" }).click();
+      await frame.getByText("Quote ready: $1,240.00").waitFor({ timeout: 5000 });
+      await shot(mm, "11-app-in-library");
+      await ctx.close();
+      return { pass: pub.ok(), detail: `publish ${pub.status()}` };
+    } finally {
+      app.close();
+    }
+  });
   await octx.close();
   await step("no page errors and no unexpected 4xx/5xx during the whole day", async () => ({ pass: errs.length === 0, detail: errs.slice(0, 4).join(" | ") }));
 } finally {

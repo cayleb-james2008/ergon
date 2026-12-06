@@ -2375,6 +2375,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             ))
         }
+        "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), ""),
         "suggest_improvement" => {
             // An agent that notices a bug or a rough edge in Ergon itself files a change request. A person reviews it; nothing changes by itself.
             let root_cfg = Config { data_dir: ctx.root_data_dir.clone(), workspace_dir: ctx.root_data_dir.join("workspace"), memory_path: ctx.root_data_dir.join("memory.md"), model_base_url: cfg.model_base_url.clone(), model_id: cfg.model_id.clone(), api_key: cfg.api_key.clone() };
