@@ -9,7 +9,10 @@ use ergon_rs::Config;
 use serde_json::{json, Value};
 
 fn world() -> Config {
-    let root = std::env::temp_dir().join(format!("ergon-improve-demo-{}", std::process::id()));
+    // Each test gets its own folder: the two tests run in parallel and used to delete each other's data.
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let root = std::env::temp_dir().join(format!("ergon-improve-demo-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let cfg = Config { data_dir: root.join("data"), workspace_dir: root.join("w"), memory_path: root.join("data/memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
     cfg.ensure_dirs().unwrap();
