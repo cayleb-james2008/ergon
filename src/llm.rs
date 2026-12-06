@@ -721,6 +721,15 @@ pub fn friendly_model_error(raw: &str) -> Option<String> {
     Some(out)
 }
 
+thread_local! {
+    static THINK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Whether this thread's next model call is worth thinking through (used by `ERGON_REASONING_EFFORT=auto`).
+pub fn think_next_step(on: bool) {
+    THINK.with(|t| t.set(on));
+}
+
 pub fn call_model_with_usage_streaming(
     cfg: &Config,
     session: &str,
@@ -782,9 +791,15 @@ fn call_model_with_usage_streaming_raw(
         if cfg.model_base_url.contains(":11434") {
             p["response_format"] = json!({"type": "json_object"});
         }
-        // How long a thinking model thinks before each step ("none" answers far faster).
+        // How long a thinking model thinks before each step ("none" answers far faster). "auto" thinks only
+        // where the agent loop asks for it: planning the task and making sense of what it just read.
         if let Some(effort) = std::env::var("ERGON_REASONING_EFFORT").ok().filter(|e| !e.trim().is_empty()) {
-            p["reasoning_effort"] = json!(effort.trim());
+            let effort = match effort.trim() {
+                "auto" if THINK.with(|t| t.get()) => "high",
+                "auto" => "none",
+                e => e,
+            };
+            p["reasoning_effort"] = json!(effort);
         }
         p
     };

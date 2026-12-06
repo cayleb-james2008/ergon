@@ -2136,16 +2136,19 @@ fn system_prompt_for_session(
             if let Some(t) = store.threads.iter().find(|t| t.id == tid) {
                 if t.kind == "main" {
                     session_manager::render_main_coordination_prompt(&cfg.data_dir)
-                } else {
+                } else if t.rank.is_some() || !t.scope.is_empty() {
                     session_manager::render_sub_chat_prompt(
                         tid,
                         t.parent_session_id.as_deref().unwrap_or("main"),
                         &t.scope,
                         t.rank.as_deref(),
                     )
+                } else {
+                    // A person's own chat is not a worker: nothing to report to `main`.
+                    String::new()
                 }
             } else {
-                session_manager::render_sub_chat_prompt(tid, "main", "", None)
+                String::new()
             }
         }
         None => String::new(),
@@ -3496,6 +3499,7 @@ fn run_loop(
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
     let mut claim_checked = false;
+    let mut last_tool = String::new();
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
     loop {
@@ -3543,6 +3547,7 @@ fn run_loop(
             thread_id,
             step_index: local_steps,
         });
+        llm::think_next_step(local_steps == 1 || matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
         let (reply, call_usage) =
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
@@ -3642,6 +3647,7 @@ fn run_loop(
             // wrapper twice in a long task should be nudged again, not have the task fail.
             Some(t) if !t.trim().is_empty() => {
                 json_retries = 0;
+                last_tool = t.to_string();
                 t.to_string()
             }
             _ if json_retries < 2 => {
