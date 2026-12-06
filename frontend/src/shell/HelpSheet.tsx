@@ -50,6 +50,8 @@ export function HelpSheet({
     });
     setSubmitting(false);
     if (created) {
+      // reset() also clears the browser's "user touched this" state, so the emptied field shows no error.
+      formRef.current?.reset();
       setSummary("");
       setDetails("");
     }
@@ -142,7 +144,7 @@ export function HelpSheet({
           {tickets.length > 0 && (
             <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
               <span className="text-xs font-medium text-ink-3">
-                Recent tickets
+                Your requests
               </span>
               <ul className="flex flex-col gap-2">
                 {tickets.slice(0, 6).map((t) => (
@@ -154,8 +156,8 @@ export function HelpSheet({
                       <p className="truncate text-sm font-medium text-ink">
                         {t.title || t.summary || t.id}
                       </p>
-                      {t.resolution && (
-                        <p className="truncate text-xs text-ink-2">{t.resolution}</p>
+                      {(t.resolution_note || t.resolution) && (
+                        <p className="text-xs text-ink-2">{t.resolution_note || t.resolution}</p>
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
@@ -164,7 +166,7 @@ export function HelpSheet({
                           variant={t.status === "resolved" ? "success" : "info"}
                           pulse={t.status === "in_progress" || t.status === "being_fixed"}
                         />
-                        <span>{t.status.replace("_", " ")}</span>
+                        <span>{t.status === "resolved" ? "Solved" : t.status === "open" ? "Sent" : t.status.replace("_", " ")}</span>
                       </Pill>
                     </div>
                   </li>
