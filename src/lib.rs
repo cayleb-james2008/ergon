@@ -3587,7 +3587,12 @@ fn run_loop(
             });
         }
         let tool = match reply["tool"].as_str() {
-            Some(t) if !t.trim().is_empty() => t.to_string(),
+            // A good reply earns the next slip its own reminders: a weaker model that forgets the
+            // wrapper twice in a long task should be nudged again, not have the task fail.
+            Some(t) if !t.trim().is_empty() => {
+                json_retries = 0;
+                t.to_string()
+            }
             _ if json_retries < 2 => {
                 json_retries += 1;
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
@@ -5259,6 +5264,11 @@ fn run_agent_inner(
         );
     }
     let unwritten_named = drop_files_this_run_read(unwritten_named, &ledger.read);
+    // A run that ends waiting on the person ("say yes and I'll run it on clients.csv") claims nothing yet.
+    let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
+        d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started
+    });
+    let unwritten_named = if waiting_on_person { Vec::new() } else { unwritten_named };
     if !unwritten_named.is_empty() {
         let wrote = if ledger.written.is_empty() {
             "no files".to_string()
