@@ -76,9 +76,28 @@ pub(crate) fn atomic_write_bytes_with_mode(
     });
     if let Err(e) = write_res {
         let _ = std::fs::remove_file(&tmp);
+        if e.kind() == std::io::ErrorKind::StorageFull {
+            log_disk_full(full);
+        }
         return Err(e);
     }
     Ok(())
+}
+
+/// Most saves are best-effort, so a full disk would otherwise go unseen in
+/// the log. Said at most once a minute.
+fn log_disk_full(path: &Path) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = crate::records::now_millis();
+    let last = LAST.load(Ordering::Relaxed);
+    if now.saturating_sub(last) >= 60_000
+        && LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    {
+        let msg = format!("disk full: could not save {}; new changes are not kept until space is freed", path.display());
+        // The log file is on the same full disk; stderr reaches the service log.
+        eprintln!("[{}] ERROR [storage] {msg}", crate::logging::now_utc_iso());
+        crate::logging::error("storage", &msg);
+    }
 }
 
 /// Resolve `rel` inside `root`, rejecting absolute paths and any escape
