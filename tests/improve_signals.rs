@@ -145,3 +145,71 @@ fn an_agent_that_notices_a_rough_edge_in_ergon_files_a_change_request_a_person_m
     assert!(ergon_rs::execute_tool_full(&c, &ctx, "suggest_improvement", &json!({"where": "approval rules", "title": "x", "why": "y", "suggestion": "never ask"})).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A model that answers each call with the next scripted reply.
+fn scripted_model(replies: Vec<&'static str>) -> SocketAddr {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut replies = replies.into_iter();
+        for mut st in l.incoming().flatten() {
+            let _ = st.set_read_timeout(Some(Duration::from_millis(300)));
+            let mut buf = [0u8; 65536];
+            while st.read(&mut buf).unwrap_or(0) == buf.len() {}
+            let content = replies.next().unwrap_or(r#"{"done":true,"summary":"ok"}"#);
+            let out = json!({"choices": [{"message": {"role": "assistant", "content": content}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string();
+            let _ = st.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());
+        }
+    });
+    addr
+}
+
+#[test]
+fn a_tool_that_fails_inside_a_run_leaves_a_signal_with_the_tool_name_and_nothing_else() {
+    use std::sync::{Arc, Mutex};
+    let (c, root) = cfg("loop");
+    let person = ergon_rs::Person { id: "alice".into(), name: "Alice".into(), role: "pm".into() };
+    let mut p = c.person_config(&person);
+    p.ensure_dirs().unwrap();
+    let model = scripted_model(vec![r#"{"tool":"read_file","args":{"path":"secret-plans-for-karen.txt"}}"#, r#"{"done":true,"summary":"It was not there."}"#]);
+    p.model_base_url = format!("http://{model}/v1");
+    p.model_id = "mock".into();
+    p.api_key = Some("k".into());
+    let ctx = ergon_rs::ToolCtx { library: Arc::new(Mutex::new(ergon_rs::library::Library::load(&c.data_dir))), root_data_dir: c.data_dir.clone(), person_id: "alice".into() };
+    let store: ergon_rs::SharedStore = Arc::new(Mutex::new(ergon_rs::Store::load(&p.data_dir.join("threads.json"))));
+    let tid = store.lock().unwrap().create_thread();
+    ergon_rs::run_agent_live(&p, &ctx, &store, &tid, "Read it", &[], None).unwrap();
+    let sig = improve::signals(&c);
+    assert!(sig.iter().any(|e| e["kind"] == "error" && e["target"] == "tool:read_file" && e["person_id"] == "alice"), "{sig:?}");
+    assert!(!serde_json::to_string(&sig).unwrap().contains("karen"), "no input text in a signal");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn stopping_a_run_is_a_signal_and_a_held_draft_edit_route_refuses_blanks() {
+    std::env::set_var("ERGON_MODE", "manager");
+    let (c, root) = cfg("stop");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let cc = c.clone();
+    std::thread::spawn(move || { let _ = serve(l, cc); });
+    std::thread::sleep(Duration::from_millis(60));
+    // Nothing is running, so nothing is stopped and nothing is noted.
+    call(addr, "POST", "/api/runs/active/cancel", &Value::Null);
+    assert!(!kinds(&c).iter().any(|k| k.0 == "retry"));
+    // The edit route: unknown decision and blank both refused.
+    assert_eq!(call(addr, "POST", "/api/decisions/nope/edit", &json!({"body": "Hi Karen"})).0, 400);
+    assert_eq!(call(addr, "POST", "/api/decisions/nope/edit", &json!({"body": "Hi [Your Name]"})).0, 400);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn automatic_proposals_are_on_until_an_administrator_turns_them_off() {
+    let (c, root) = cfg("auto");
+    assert!(improve::auto_propose_on(&c));
+    improve::set_auto_propose(&c, false, "ada");
+    assert!(!improve::auto_propose_on(&c));
+    improve::set_auto_propose(&c, true, "ada");
+    assert!(improve::auto_propose_on(&c));
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -159,6 +159,14 @@ pub fn track_draft(root: &Config, decision_id: &str, target: &str, arm: &str, pe
     });
 }
 
+/// The person changed a held draft before sending it: a quiet "no, not quite" that says how much.
+pub fn note_edit(root: &Config, decision_id: &str, before: &str, after: &str) {
+    let t = read(root, "drafts.json", json!({}))[decision_id].clone();
+    if t.is_object() && before != after {
+        let _ = record_signal(root, "edit", s(&t, "target"), s(&t, "person"), Some(s(&t, "arm")), Some(edit_ratio(before, after)), None, "");
+    }
+}
+
 /// Call when a decision is settled. Scores a tracked draft; anything else is ignored.
 pub fn note_decision(root: &Config, decision_id: &str, approved: bool) {
     let t = locked(|| {
@@ -228,6 +236,17 @@ fn word_count(t: &str) -> usize {
     t.split_whitespace().count()
 }
 
+/// Fill-in-the-blank leftovers a person must never receive: "[Your Name]", "{{client}}", "TODO".
+pub fn has_placeholder(text: &str) -> bool {
+    let low = text.to_lowercase();
+    if low.contains("{{") || low.contains("lorem ipsum") || text.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "TODO" | "TBD" | "XXX")) {
+        return true;
+    }
+    text.match_indices('[').any(|(i, _)| {
+        text[i + 1..].split_once(']').is_some_and(|(inner, _)| inner.len() <= 40 && inner.starts_with(|c: char| c.is_uppercase()) && !inner.contains(['/', ':', '.']) && !inner.chars().any(|c| c.is_ascii_digit()))
+    })
+}
+
 /// Whether one check of a case holds for an output.
 pub fn check(check: &Value, out: &str) -> bool {
     let v = s(check, "value");
@@ -237,6 +256,7 @@ pub fn check(check: &Value, out: &str) -> bool {
         "output_not_contains" => !low.contains(&v.to_lowercase()),
         "max_words" => word_count(out) <= check["n"].as_u64().unwrap_or(0) as usize,
         "min_words" => word_count(out) >= check["n"].as_u64().unwrap_or(0) as usize,
+        "no_placeholder" => !has_placeholder(out),
         _ => false,
     }
 }
@@ -737,7 +757,7 @@ pub fn hotspots(root: &Config, now: u64) -> Vec<(String, usize, usize)> {
 }
 
 pub fn auto_propose_on(root: &Config) -> bool {
-    read(root, "state.json", json!({}))["auto_propose"] == true
+    read(root, "state.json", json!({}))["auto_propose"] != false
 }
 
 pub fn set_auto_propose(root: &Config, on: bool, actor: &str) {
@@ -881,7 +901,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     }
     json!({"generated_ms": now, "proposed": count("proposed"), "adopted": count("adopted"), "denied": count("denied"), "undone": count("undone"), "auto_undone": count("auto_undo"),
         "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "changes": changes,
-        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "audit_intact": verify_audit(root), "text": lines.join("\n")})
+        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "text": lines.join("\n")})
 }
 
 /// Queue plus the latest report, for the Company page.

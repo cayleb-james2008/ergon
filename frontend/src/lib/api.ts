@@ -5320,7 +5320,8 @@ export function setDeskInbox(enabled: boolean) {
 }
 
 export type ImproveProposal = { id: string; title: string; kind: string; target: string; status: string; why: string; result?: { before?: { holdout?: number }; after?: { holdout?: number }; reason?: string } };
-export type ImproveOverview = { proposals: ImproveProposal[]; report: { text: string; waiting: number; paused: boolean } };
+export type ImproveOverview = { proposals: ImproveProposal[]; report: { text: string; waiting: number; paused: boolean; auto_propose: boolean } };
+export const setAutoPropose = (on: boolean) => call<{ auto_propose: boolean }>("/api/improve/auto", { method: "POST", body: { on } });
 
 export function getImprove() {
   return call<ImproveOverview>("/api/improve");

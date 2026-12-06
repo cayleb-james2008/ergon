@@ -21,6 +21,8 @@ type Decision = {
   yes?: string;
   no?: string;
   hold?: boolean;
+  /** The words of a held message, so the person can change them before saying yes. */
+  draft?: string;
 };
 type Offer = { id: string; title: string; detail: string };
 type Done = {
@@ -54,6 +56,29 @@ function decisionLook(d: Decision, agent: string) {
   if (d.kind === "tool_offer") return { icon: Wrench, title: "Would this help?", yes: "Yes, use it", no: "No thanks", hold: false };
   if (/mail|send|message/.test(d.kind)) return { icon: Send, title: "Send this?", yes: "Send it", no: "Not now", hold: false };
   return { icon: ShieldQuestion, title: `Can ${agent} go ahead?`, yes: "Yes", no: "No", hold: false };
+}
+
+function DraftEditor({ id, text, onSaved }: { id: string; text: string; onSaved: () => Promise<void> }) {
+  const [value, setValue] = useState(text);
+  const save = async () => {
+    const r = await call(`/api/decisions/${encodeURIComponent(id)}/edit`, { method: "POST", body: { body: value } });
+    if (!r.ok) return void toast.error(r.error || "That did not save. Please try again.");
+    toast.success("Saved. This is what will be sent.");
+    await onSaved();
+  };
+  return (
+    <details className="mt-3 text-sm">
+      <summary className="cursor-pointer text-ink-2">Change the message</summary>
+      <textarea
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        aria-label="Message"
+        rows={8}
+        className="mt-2 w-full rounded-lg border border-hairline bg-canvas p-2 text-sm text-ink"
+      />
+      <Button variant="outline" size="sm" className="mt-2" disabled={!value.trim() || value === text} onClick={() => void save()}>Save my changes</Button>
+    </details>
+  );
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -154,6 +179,7 @@ export function Today({
                     onYes={() => answer(`${path}/approve`)}
                     onNo={() => answer(`${path}/deny`)}
                   >
+                    {d.draft && <DraftEditor key={d.draft} id={d.id} text={d.draft} onSaved={load} />}
                     {d.steps && d.steps.length > 0 && (
                       <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
                         {d.steps.map((step) => (
