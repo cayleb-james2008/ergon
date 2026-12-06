@@ -16,10 +16,13 @@ type Case = {
   amendment?: { signoff_decision_id?: string };
 };
 type Contract = { id: string; customer: string; version: number; status: string; total_cents: number };
+type Order = { id: string; customer: string; status: string; total_cents: number; version: number; parts: Record<string, { label: string; owner: string; status: string }> };
 type Estimates = { cases: Case[]; contracts: Record<string, Contract>; config?: { default_mode?: string; estimator?: string } };
 
 const money = (c: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(c / 100);
 const STATUS: Record<string, string> = { reply_held: "Reply waiting for approval", amended: "Contract waiting for sign-off", needs_review: "Needs a person", verified: "Signed off" };
+
+const ORDER_STATUS: Record<string, string> = { open: "In progress", blocked: "Has a problem", complete: "Complete" };
 
 /** The office desk: company mail routed to whoever owns it, and customer change requests priced for the estimator to approve. */
 export function DeskView({ isAdmin }: { isAdmin: boolean }) {
@@ -28,6 +31,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
   const [audit, setAudit] = useState(false);
   const [mail, setMail] = useState<MailItem[]>([]);
   const [est, setEst] = useState<Estimates | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
   const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
@@ -42,6 +46,8 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
     }
     const e = await call<Estimates>("/api/desk/estimates");
     setEst(e.ok ? e.data : null);
+    const o = await call<{ orders: Order[] }>("/api/desk/orders");
+    setOrders(o.ok ? o.data.orders : []);
     setLoaded(true);
   }, [who, audit]);
 
@@ -121,6 +127,26 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
           </ul>
         )}
       </section>
+
+      {orders.length > 0 && (
+        <section aria-label="Orders" className="flex flex-col gap-2">
+          <h2 className="text-ui font-medium text-ink">Orders</h2>
+          <ul className="flex flex-col divide-y divide-hairline rounded-lg border border-hairline bg-surface px-3 [&>li]:py-3">
+            {orders.map((o) => (
+              <li key={o.id} className="flex min-w-0 flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-ink">{o.customer}</span>
+                  <Pill>{ORDER_STATUS[o.status] ?? o.status}</Pill>
+                  <span className="font-mono text-xs tabular-nums text-ink-2">{money(o.total_cents)}</span>
+                </div>
+                <p className="text-sm text-ink-2">
+                  {Object.values(o.parts).map((p) => `${p.label}: ${nameOf(p.owner)} (${p.status === "done" ? "done" : p.status === "blocked" ? "problem" : "waiting"})`).join(" · ")}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section aria-label="Company mail" className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">

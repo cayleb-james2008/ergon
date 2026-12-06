@@ -7,6 +7,7 @@
 pub mod estimating;
 pub mod inbox;
 pub mod mail;
+pub mod orders;
 
 use crate::Config;
 use serde_json::{json, Value};

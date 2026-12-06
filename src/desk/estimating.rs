@@ -285,6 +285,12 @@ fn update_case(root: &Config, id: &str, f: impl FnOnce(&mut Value)) -> Result<Va
     })
 }
 
+/// A contract and the price book it was priced from, for hand-off to ordering.
+pub(crate) fn contract_with_book(root: &Config, cid: &str) -> Option<(Value, Value)> {
+    let c = read(&contracts_path(root), json!({}))[cid].clone();
+    (!c.is_null()).then(|| (c, read(&book_path(root), json!({}))))
+}
+
 fn config(root: &Config) -> Result<Value, String> {
     let c = read(&config_path(root), Value::Null);
     if c.is_null() {
@@ -480,7 +486,8 @@ pub fn settle_signoff(root: &Config, est_cfg: &Config, decision: &Value, approve
     };
     let _ = update_case(root, id, |c| c["status"] = json!(if approve { "verified" } else { "voided" }));
     if approve {
-        return format!("Verified. Contract {cid} v{v} stands.");
+        let handoff = crate::desk::orders::hand_off(root, cid);
+        return format!("Verified. Contract {cid} v{v} stands. {handoff}");
     }
     let cfg = config(root).unwrap_or(Value::Null);
     let case = load_cases(root).into_iter().find(|c| s(c, "id") == id).unwrap_or(Value::Null);

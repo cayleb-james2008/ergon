@@ -327,3 +327,34 @@ fn auto_send_is_off_by_default_and_needs_an_explicit_confirmed_switch() {
     assert_eq!((st, v["default_mode"].clone()), (200, json!("auto")));
     d.note("Auto-send stays off until an admin confirms it.");
 }
+
+#[test]
+fn signed_off_contract_becomes_an_order_each_owner_finishes() {
+    let mut d = Desk::new("orders");
+    d.mail_in(KAREN, "joe@demo-furnishings.example", "Change request: library order", REQ);
+    d.settle("dana-whitfield", "connector_delivery", true);
+    d.mail_in(KAREN, "dana@demo-furnishings.example", "Re: Change request: library order [EST-0001]", "Approved, please go ahead.");
+    let sent = d.sent().len();
+    let v = d.settle("dana-whitfield", "estimate_signoff", true);
+    assert!(v["outcome"].as_str().unwrap().contains("ORD-C-2026-0412"), "{v}");
+
+    // The warehouse, installation and billing owners each get one card in plain words.
+    let task = |d: &Desk, who: &str| d.decisions(who).into_iter().find(|x| x["kind"] == "order_task" && x["status"] == "pending");
+    let w = task(&d, "marcus-bell").expect("warehouse card");
+    let texts = |t: &Value| t["steps"].as_array().unwrap().iter().map(|s| s["text"].as_str().unwrap().to_string()).collect::<Vec<_>>().join(" | ");
+    assert!(texts(&w).contains("Stackable") || texts(&w).contains("chair"), "{}", texts(&w));
+    assert!(texts(&w).contains("Maple Grove"));
+    assert!(texts(&task(&d, "sasha-petrov").unwrap()).contains("needs installing"));
+    assert!(texts(&task(&d, "lena-ortiz").unwrap()).contains("Invoice Maple Grove"));
+    assert_eq!(d.sent().len(), sent, "an order never emails anyone");
+    assert_eq!(call(d.addr, "GET", "/api/desk/orders", &Value::Null).1["orders"][0]["status"], "open");
+
+    // A problem reaches the estimator; the others finish; the order completes only when all are done.
+    d.settle("sasha-petrov", "order_task", false);
+    assert!(d.decisions("dana-whitfield").iter().any(|x| x["kind"] == "order_note" && x["status"] == "pending"));
+    assert_eq!(call(d.addr, "GET", "/api/desk/orders", &Value::Null).1["orders"][0]["status"], "blocked");
+    d.settle("marcus-bell", "order_task", true);
+    d.settle("lena-ortiz", "order_task", true);
+    assert_ne!(call(d.addr, "GET", "/api/desk/orders", &Value::Null).1["orders"][0]["status"], "complete");
+    d.finish("Estimate to order handoff");
+}

@@ -1278,7 +1278,7 @@ pub(super) fn settle_it_change(
     decision: &Value,
     approve: bool,
 ) -> Option<(Value, String)> {
-    if let Some(outcome) = crate::it_duties::settle(&state.cfg, decision, approve) {
+    if let Some(outcome) = crate::it_duties::settle(&state.cfg, decision, approve).or_else(|| crate::desk::orders::settle(&state.cfg, decision, approve)) {
         let updated = records::set_decision_outcome(&runtime.cfg.data_dir, decision["id"].as_str()?, &outcome).unwrap_or_else(|| decision.clone());
         return Some((updated, outcome));
     }

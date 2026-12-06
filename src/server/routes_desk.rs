@@ -67,13 +67,16 @@ pub(super) fn try_route_desk(
             Err(e) => respond_err(stream, 400, &e),
         },
         // Prices and customer contracts: the estimator, project managers and admins.
-        ("GET", "/api/desk/estimates")
+                ("POST", "/api/desk/orders") if !is_admin => respond_err(stream, 403, "forbidden: only admins can start an order by hand"),
+        ("POST", "/api/desk/orders") => respond_json(stream, 200, &json!({"outcome": desk::orders::hand_off(root, body["contract_id"].as_str().unwrap_or(""))})),
+        ("GET", "/api/desk/estimates" | "/api/desk/orders")
             if auth_enforced
                 && !is_admin
                 && !principal.is_some_and(|p| p.role == auth::Role::Pm || p.home_person_id == desk::estimator_id(root)) =>
         {
             respond_err(stream, 403, "forbidden: estimates are limited to the estimator, project managers and admins")
         }
+        ("GET", "/api/desk/orders") => respond_json(stream, 200, &desk::orders::list(root)),
         ("GET", "/api/desk/estimates") => match desk::estimator_cfg(root) {
             Ok(est) => respond_json(stream, 200, &estimating::list(root, &est)),
             Err(e) => respond_err(stream, 404, &e),
