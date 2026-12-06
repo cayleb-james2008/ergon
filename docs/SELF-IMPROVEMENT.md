@@ -12,7 +12,7 @@ The rules that never bend:
 4. **Safety rules cannot be proposed away.** Approval gates, sign-in, backups and the audit trail are off limits to the loop.
 5. **Private data never leaves.** Learning shared between companies carries patterns only, never documents, names, amounts or addresses.
 
-The scale of it: eight layers learn, from seven kinds of signals, through one proposal path. The table below is honest about which parts are built and proven, which are built but only partly proven, and which are design only. Two things are not yet done: signals are mostly not captured automatically (only approvals and denials of follow-up drafts are), and no run with a real model has been made.
+The scale of it: eight layers learn, from seven kinds of signals, through one proposal path. The table below is honest about which parts are built and proven, which are built but only partly proven, and which are design only. What is still thin: edits to a draft and "Stop" pressed mid-run are not captured, and the one real-model run (see `evidence/self-improvement/real-model/`) is small. Signals are now captured automatically for yes and no on every card, repeated requests, tool errors, slow steps, help requests and cards left a week.
 
 ## Where it stands (read this before anything else)
 
@@ -43,12 +43,12 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 
 | Signal | Source | What it tells us | Status |
 |---|---|---|---|
-| **Approve / deny** | Approve or Deny on a held follow-up draft (recorded with which wording wrote it) | Was the agent right? | **Built for follow-up drafts** (`tests/duties_followups.rs`). Other cards do not yet record a signal |
+| **Approve / deny** | Approve or Deny on a held follow-up draft (recorded with which wording wrote it) | Was the agent right? | **Built for every card** (`tests/improve_signals.rs`); drafts also record which wording wrote them (`tests/duties_followups.rs`) |
 | **Edit** | A person changes a draft before sending, or edits a result | How far off was it? (measured as how much of the text changed) | **Partly built.** The measure and its storage exist (`improve::edit_ratio`, tested); nothing yet sends the text a person edited, so it is not captured automatically |
-| **Retry** | Someone asks again for the same thing | The first answer missed | **Partly built.** Accepted through `POST /api/improve/signal`; not yet captured automatically from the chat |
-| **Error, slow or failed task** | Task and connector logs, self-heal log | Where it breaks or crawls | **Partly built.** Accepted through the signal route; the self-heal log and task logs are not yet read automatically |
-| **Friction and bug reports** | An agent notices something wrong with Ergon itself and says so | Product problems we would not otherwise see | **Built.** `POST /api/improve/proposals` with kind `app_change` (`tests/improve_routes.rs`) |
-| **Support requests** | The support tickets people file | What hurts enough to ask for help | **Partly built.** An accepted change request opens a ticket (`tests/improve_routes.rs`); tickets are not read back as signals |
+| **Retry** | Someone asks again for the same thing | The first answer missed | **Built.** The same request within fifteen minutes counts, kept as a hash only (`tests/improve_signals.rs`) |
+| **Error, slow or failed task** | Task and connector logs, self-heal log | Where it breaks or crawls | **Built.** Tool failures and steps over fifteen seconds are recorded by tool name, never input (in the agent loop; no test of its own yet). Cards left a week count as abandoned |
+| **Friction and bug reports** | An agent notices something wrong with Ergon itself and says so | Product problems we would not otherwise see | **Built.** The agent tool `suggest_improvement` and `POST /api/improve/proposals` (`tests/improve_signals.rs`, `tests/improve_routes.rs`) |
+| **Support requests** | The support tickets people file | What hurts enough to ask for help | **Built.** Each new help request is a signal by category; an accepted change request opens a ticket (`tests/improve_routes.rs`) |
 | **Time saved** | Tasks finished that used to be manual, valued at a rate the company sets | The "is it worth it" number | **Partly built, modeled.** Accepted through the signal route; nothing records it by itself yet. The minutes per task are an assumption each company edits; the report labels the figure "modeled" |
 
 ## How a proposal travels
@@ -91,6 +91,10 @@ The proof lives in `evidence/self-improvement/`, with a run log, the recorded ca
 - **A bad proposal is refused.** One proposal in the run is made to look attractive and to fail a guard case. The replay refuses it.
 - **Undo is exact.** After the undo the score is the same as before, to the digit.
 - **Honest limits.** The scripted model in the main run is a stand-in that follows written instructions. It proves the machinery: record, propose, test, approve, stage, measure, undo, report. It does not prove a real model gets better. A run with a real model is added to the same folder only if one was actually done, and the folder says which is which.
+
+### From signals to proposals
+
+A prompt with five or more negative signals in a fortnight is a hotspot. When an administrator has switched on automatic proposals (off by default, `POST /api/improve/auto`), Ergon asks the model for a rewrite from counts only, files it as a proposal, tests it, and puts it on the administrators' Today list if it passes. `evidence/self-improvement/friction-run-log.md` shows the whole road with scripted stand-ins; `evidence/self-improvement/real-model/` shows one real-model run. Only counts, kinds and the names of things ever leave a company (`improve::shareable_signals`: counts with at least five events behind them, no names, notes or text).
 
 ## The weekly report ("Ergon got better this week")
 
