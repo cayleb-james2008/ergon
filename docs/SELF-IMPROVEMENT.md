@@ -12,7 +12,7 @@ The rules that never bend:
 4. **Safety rules cannot be proposed away.** Approval gates, sign-in, backups and the audit trail are off limits to the loop.
 5. **Private data never leaves.** Learning shared between companies carries patterns only, never documents, names, amounts or addresses.
 
-The scale of it: eight layers learn, from six kinds of signals, through one proposal path. The table below is honest about which parts are built and proven, which are built but only partly proven, and which are design only.
+The scale of it: eight layers learn, from seven kinds of signals, through one proposal path. The table below is honest about which parts are built and proven, which are built but only partly proven, and which are design only. Two things are not yet done: signals are mostly not captured automatically (only approvals and denials of follow-up drafts are), and no run with a real model has been made.
 
 ## Where it stands (read this before anything else)
 
@@ -31,7 +31,7 @@ Each layer has one **thing that changes**, one **signal that scores it**, and on
 | 1 | **Each employee's agent** | Their own standing instructions and quality bar for a kind of task | Their approvals, denials and edits | Per-person version history | **Built, proven** (quality bars and outcome scoring, `evidence/vision-3d`, `evidence/vision-3e`) |
 | 2 | **Shared skills, subagents and tools** | Library items, as new versions | Replay on recorded cases; live outcomes | Version rollback, automatic on live regression | **Built, proven** (`src/self_improve.rs`; `evidence/vision-3d-self-improvement.md`). Now also reachable through the proposal queue |
 | 3 | **Company memory** | Which notes and precedents the agents see | Whether answers cite them and people accept the answer | Notes are edited, not overwritten; history kept | **Built, partly proven** (shared memory and precedents exist; learning which notes help is not built) |
-| 4 | **Prompts** (the wording behind standing duties such as follow-up drafts) | A named prompt, as a versioned override | Replay on recorded cases (checks plus length and tone limits); live approval rate | One-step undo to the exact earlier text | **Built, proven with a scripted model.** Not yet shown with a real model unless `evidence/self-improvement/` says so |
+| 4 | **Prompts** (the wording behind standing duties such as follow-up drafts) | A named prompt, as a versioned override | Replay on recorded cases (checks plus length and tone limits); live approval rate | One-step undo to the exact earlier text | **Built, proven with a scripted model.** The follow-up drafts read the live wording when a model is set up; without one they use a fixed template, so the wording only matters with a model. Not shown with a real model |
 | 5 | **Connectors** (how Ergon talks to Outlook, mail, calendar) | Failure handling and retry settings; new connection recipes | Error and slow-task signals; self-heal log | Settings revert; recipes need an admin | **Built, partly proven** (`src/self_heal.rs` classifies and recovers; settings proposals reuse the queue). Recipe learning is design only |
 | 6 | **The Ergon app and its screens** | The product itself: code, copy, screens | Friction reports, repeated retries, support requests | Not automatic. A change request is reviewed by a person and shipped as a normal release | **Built, partly proven.** Agents file reviewable change requests (see below). Nothing ships from them without a human |
 | 7 | **The deploy and update system** | Update timing, health checks, swap-back | Update outcomes, restore tests | Swap-back to the previous build | **Design only** for learning. The update and swap-back machinery itself is owned and proven by the Windows update work, not this loop |
@@ -43,13 +43,13 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 
 | Signal | Source | What it tells us | Status |
 |---|---|---|---|
-| **Approve / deny** | Every Approve or Deny on a card | Was the agent right? | **Built** |
-| **Edit** | A person changes a draft before sending, or edits a result | How far off was it? (measured as how much of the text changed) | **Built** (edit size recorded) |
-| **Retry** | Someone asks again for the same thing | The first answer missed | **Built** |
-| **Error, slow or failed task** | Task and connector logs, self-heal log | Where it breaks or crawls | **Built** |
-| **Friction and bug reports** | An agent notices something wrong with Ergon itself and says so | Product problems we would not otherwise see | **Built** |
-| **Support requests** | The support tickets people file | What hurts enough to ask for help | **Built** (tickets exist; linking them to proposals is by hand) |
-| **Time saved** | Tasks finished that used to be manual, valued at a rate the company sets | The "is it worth it" number | **Built, modeled.** The minutes per task are an assumption each company edits; the report labels the figure "modeled" |
+| **Approve / deny** | Approve or Deny on a held follow-up draft (recorded with which wording wrote it) | Was the agent right? | **Built for follow-up drafts** (`tests/duties_followups.rs`). Other cards do not yet record a signal |
+| **Edit** | A person changes a draft before sending, or edits a result | How far off was it? (measured as how much of the text changed) | **Partly built.** The measure and its storage exist (`improve::edit_ratio`, tested); nothing yet sends the text a person edited, so it is not captured automatically |
+| **Retry** | Someone asks again for the same thing | The first answer missed | **Partly built.** Accepted through `POST /api/improve/signal`; not yet captured automatically from the chat |
+| **Error, slow or failed task** | Task and connector logs, self-heal log | Where it breaks or crawls | **Partly built.** Accepted through the signal route; the self-heal log and task logs are not yet read automatically |
+| **Friction and bug reports** | An agent notices something wrong with Ergon itself and says so | Product problems we would not otherwise see | **Built.** `POST /api/improve/proposals` with kind `app_change` (`tests/improve_routes.rs`) |
+| **Support requests** | The support tickets people file | What hurts enough to ask for help | **Partly built.** An accepted change request opens a ticket (`tests/improve_routes.rs`); tickets are not read back as signals |
+| **Time saved** | Tasks finished that used to be manual, valued at a rate the company sets | The "is it worth it" number | **Partly built, modeled.** Accepted through the signal route; nothing records it by itself yet. The minutes per task are an assumption each company edits; the report labels the figure "modeled" |
 
 ## How a proposal travels
 
