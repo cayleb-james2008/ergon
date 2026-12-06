@@ -231,7 +231,7 @@ pub fn permission_gate_card(
         "desktop_action" => "Approve work on your computer".to_string(),
         "budget_gate" => "Approve budget threshold".to_string(),
         "request_checkpoint" => "Input needed to continue".to_string(),
-        "flag_decision" => "Decision needed".to_string(),
+        "flag_decision" => "Needs your yes".to_string(),
         other if other.starts_with("mcp.") => format!("Approve {}", other.trim_start_matches("mcp.")),
         _ => "Approval required".to_string(),
     };

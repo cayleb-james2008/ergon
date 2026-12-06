@@ -5,6 +5,8 @@ import { Input } from "@/components/ui/input";
 import { PhasePill, Tag } from "@/parts";
 import { scrubUserText, type PermissionGateCardData, type UiCardActionPayload } from "@/lib/v050";
 
+const STATUS_WORDS: Record<string, string> = { approved: "Approved", denied: "Not now", revised: "Sent back with changes" };
+
 export function PermissionGateCard({
   card,
   onAction,
@@ -17,7 +19,6 @@ export function PermissionGateCard({
   const [submitting, setSubmitting] = useState(false);
 
   const pending = card.status === "pending";
-  const riskTagKey = card.risk_tier === "high" ? "dev" : card.risk_tier === "low" ? "mint" : "plan";
   const phaseTone =
     card.status === "approved"
       ? "active"
@@ -40,9 +41,9 @@ export function PermissionGateCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <ShieldAlert className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-          <Tag k={riskTagKey}>{card.risk_tier} impact</Tag>
+          {card.risk_tier === "high" && <Tag k="dev">Big step</Tag>}
         </div>
-        <PhasePill phase={card.status} tone={phaseTone} />
+        {!pending && <PhasePill phase={STATUS_WORDS[card.status] ?? card.status} tone={phaseTone} />}
       </div>
 
       <h3 className="mt-2.5 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(card.title)}</h3>
@@ -91,7 +92,7 @@ export function PermissionGateCard({
                 onClick={() => void act({ action: "approve" })}
               >
                 <Check className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Approve action
+                Yes, go ahead
               </Button>
               <Button
                 variant="outline"
@@ -100,7 +101,7 @@ export function PermissionGateCard({
                 onClick={() => setRevising(true)}
               >
                 <MessageSquare className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Request change
+                Change something
               </Button>
               <Button
                 variant="ghost"
@@ -109,7 +110,7 @@ export function PermissionGateCard({
                 onClick={() => void act({ action: "deny" })}
               >
                 <X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Hold action
+                Not now
               </Button>
             </div>
           )}
