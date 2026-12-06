@@ -1101,6 +1101,16 @@ fn extract_first_json_object(s: &str) -> Option<Value> {
     None
 }
 
+/// Some models write calls in their own tags now and then: `<tool_call:id>write_file{"path": ...}`. The first one counts.
+fn tagged_tool_call(s: &str) -> Option<Value> {
+    let before_json = &s[..s.find('{')?];
+    let call = &s[before_json.rfind("<tool_call")?..];
+    let call = &call[call.find('>')? + 1..];
+    let name: String = call.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect();
+    let args = extract_first_json_object(call)?;
+    (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
+}
+
 /// Parse one model reply: exactly one JSON object, either a tool call or
 /// done. Tolerates ```json fences or brief wrapper prose around the object.
 pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
@@ -1116,7 +1126,7 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
             return Ok(normalize_model_reply(v));
         }
     }
-    if let Some(v) = extract_first_json_object(unfenced) {
+    if let Some(v) = tagged_tool_call(unfenced).or_else(|| extract_first_json_object(unfenced)) {
         return Ok(normalize_model_reply(v));
     }
     // Last resort: first { .. last } slice.
@@ -1134,7 +1144,20 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::ran_on;
+    use super::{parse_model_reply, ran_on};
+    use serde_json::json;
+
+    #[test]
+    fn a_tool_call_in_the_models_own_tags_is_still_a_tool_call() {
+        for sep in [" ", "", "=", "\":"] {
+            let raw = format!("I have the list.<tool_calls:6124c78e><tool_call:6124c78e>write_file{sep}{{\"path\": \"a.md\", \"content\": \"x {{y}}\"}}</tool_calls:6124c78e><tool_call:6124c78e>list_dir {{}}");
+            assert_eq!(parse_model_reply(&raw).unwrap(), json!({"tool": "write_file", "args": {"path": "a.md", "content": "x {y}"}}), "{raw}");
+        }
+        let named = r#"<tool_call>{"name": "list_dir", "arguments": {"path": "."}}</tool_call>"#;
+        assert_eq!(parse_model_reply(named).unwrap(), json!({"tool": "list_dir", "args": {"path": "."}}));
+        let quoted = r#"Writing it. {"tool": "write_file", "args": {"content": "<tool_call>rm {}"}}"#;
+        assert_eq!(parse_model_reply(quoted).unwrap()["tool"], "write_file");
+    }
 
     #[test]
     fn listening_stops_after_the_one_object() {
