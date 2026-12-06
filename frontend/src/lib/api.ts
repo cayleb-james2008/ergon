@@ -5242,3 +5242,56 @@ export async function revealManagementEval(
     body: winnerLabel ? { winner_label: winnerLabel } : {},
   });
 }
+
+// ---------------------------------------------------------------------------
+// Connections (the baseline apps) and the shared library
+// ---------------------------------------------------------------------------
+
+export type ConnectionTool = { name: string; label: string; write: boolean; needs_approval: boolean };
+
+export type Connection = {
+  id: string;
+  name: string;
+  blurb: string;
+  auth: string;
+  provider: "google" | "microsoft" | null;
+  risk: "low" | "medium" | "high";
+  risk_note: string;
+  proof: "built" | "not_yet_proven";
+  proof_note: string;
+  access: "read_only" | "read_write";
+  tools: ConnectionTool[];
+  status: "connected" | "needs_setup" | "not_available";
+  configured: boolean;
+  connected: boolean;
+  account: string | null;
+  scopes: string | null;
+  tenant: string | null;
+  client_id: string | null;
+  has_client_secret: boolean;
+  setup: string[];
+};
+
+export type ConnectionsPayload = { connections: Connection[]; can_manage: boolean; redirect_uri: string | null };
+
+export function listConnections() {
+  return call<ConnectionsPayload>("/api/connections");
+}
+
+export function setConnectionAccess(id: string, access: Connection["access"]) {
+  return call<{ ok: boolean }>("/api/connections/access", { method: "POST", body: { id, access } });
+}
+
+export type CatalogUpdate = { id: string; name: string; kind: "new" | "changed"; changes: string[]; refused: string | null };
+
+export function listCatalogUpdates() {
+  return call<{ updates: CatalogUpdate[]; can_roll_back: boolean }>("/api/plugins/registry/updates");
+}
+
+export function approveCatalogUpdates() {
+  return call<{ applied: number }>("/api/plugins/registry/updates/approve", { method: "POST", body: {} });
+}
+
+export function rollBackCatalogUpdates() {
+  return call<{ rolled_back: boolean }>("/api/plugins/registry/updates/rollback", { method: "POST", body: {} });
+}

@@ -169,6 +169,7 @@
       "actions": [
         { "name": "read_inbox", "label": "Read inbox", "description": "Poll unread Outlook / Microsoft 365 messages into workspace/intake/.", "access": "read", "requires_approval": false },
         { "name": "draft_reply", "label": "Draft reply", "description": "Compose an Outlook reply draft locally inside the workspace.", "access": "read", "requires_approval": false },
+        { "name": "search_mail", "label": "Search mail", "description": "Find messages in the mailbox by words, sender or subject.", "access": "read", "requires_approval": false },
         { "name": "send_mail", "label": "Send email", "description": "Send mail via Microsoft Graph or smtp.office365.com (parks approval).", "access": "write", "requires_approval": true }
       ],
       "connect_preset": {
@@ -221,6 +222,7 @@
       "default_enabled": false,
       "version": "1.0.0",
       "actions": [
+        { "name": "find_files", "label": "Find files", "description": "Find files in OneDrive by name or content.", "access": "read", "requires_approval": false },
         { "name": "list_files", "label": "List files", "description": "List OneDrive/SharePoint items or local synced workspace files.", "access": "read", "requires_approval": false },
         { "name": "publish_file", "label": "Publish to SharePoint", "description": "Upload a finished deliverable to OneDrive/SharePoint (parks approval).", "access": "write", "requires_approval": true }
       ],

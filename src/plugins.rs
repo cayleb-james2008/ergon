@@ -773,6 +773,12 @@ pub fn execute_plugin_action(
         .find(|a| a.name == action)
         .ok_or_else(|| format!("plugin '{}' has no action '{}'", spec.name, action))?;
 
+    if act_spec.access == "write" {
+        if let Some(why) = crate::connections::write_blocked(&records::infer_root_data_dir(&cfg.data_dir), &spec.id) {
+            return Err(why);
+        }
+    }
+
     let all = list_plugins_json(&cfg.data_dir);
     let current = all["plugins"]
         .as_array()

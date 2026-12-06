@@ -41,6 +41,9 @@ const MS_DEFAULT_USERINFO_URL: &str = "https://graph.microsoft.com/v1.0/me";
 const MS_DEFAULT_API_BASE: &str = "https://graph.microsoft.com/v1.0";
 const MS_DEFAULT_SCOPES: &str = "openid email profile offline_access User.Read Mail.ReadWrite Mail.Send Calendars.ReadWrite Files.ReadWrite ChannelMessage.Read.All ChannelMessage.Send Team.ReadBasic.All";
 
+const GOOGLE_READ_ONLY_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/documents.readonly https://www.googleapis.com/auth/spreadsheets.readonly https://www.googleapis.com/auth/presentations.readonly";
+const MS_READ_ONLY_SCOPES: &str = "openid email profile offline_access User.Read Mail.Read Calendars.Read Files.Read ChannelMessage.Read.All Team.ReadBasic.All";
+
 const GOOGLE_PLUGIN_IDS: &[&str] = &[
     "google-gmail",
     "google-calendar",
@@ -94,6 +97,8 @@ pub struct OAuthAppConfig {
     pub scopes: Option<String>,
     pub updated_ms: u64,
     pub from_env: bool,
+    /// The administrator made every app on this sign-in read-only: ask for read permissions only.
+    pub read_only: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -210,8 +215,10 @@ fn resolved_scopes(app: &OAuthAppConfig) -> String {
     if let Some(s) = app.scopes.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         return s.to_string();
     }
-    match app.provider.as_str() {
-        "google" => GOOGLE_DEFAULT_SCOPES.to_string(),
+    match (app.provider.as_str(), app.read_only) {
+        ("google", true) => GOOGLE_READ_ONLY_SCOPES.to_string(),
+        ("google", false) => GOOGLE_DEFAULT_SCOPES.to_string(),
+        (_, true) => MS_READ_ONLY_SCOPES.to_string(),
         // Without send permission Microsoft itself refuses to send.
         _ if !crate::connectors::mail_send_enabled() => MS_DEFAULT_SCOPES.replace(" Mail.Send", ""),
         _ => MS_DEFAULT_SCOPES.to_string(),
@@ -251,6 +258,7 @@ fn load_apps_unlocked(root_data_dir: &Path) -> BTreeMap<String, OAuthAppConfig> 
                         scopes: v["scopes"].as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
                         updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
                         from_env: false,
+                        read_only: false,
                     };
                     map.insert(prov.to_string(), app);
                 }
@@ -311,6 +319,7 @@ fn resolve_app_config(root_data_dir: &Path, provider: &str) -> OAuthAppConfig {
             }
         }
     }
+    cfg.read_only = crate::connections::provider_read_only(root_data_dir, provider);
     cfg
 }
 
@@ -640,6 +649,7 @@ pub fn save_oauth_app_config(root_data_dir: &Path, body: &Value) -> Result<(), (
             scopes: opt_str("scopes", existing.scopes),
             updated_ms: records::now_millis(),
             from_env: false,
+            read_only: false,
         };
         map.insert(prov.to_string(), next);
         save_apps_unlocked(root_data_dir, &map).map_err(|e| (500, e))
@@ -1318,6 +1328,18 @@ pub fn execute_native_cloud_action(
             )?;
             format!("Microsoft Graph synced {} Outlook message(s) into workspace/{rel}.", items.len())
         }
+        ("outlook-mail", "search_mail") => {
+            let q = args["query"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("search_mail needs args.query")?;
+            let top = args["limit"].as_u64().unwrap_or(10).clamp(1, 25);
+            let url = ms_endpoint(&app, &format!("/me/messages?$search=%22{}%22&$top={top}&$select=subject,from,receivedDateTime", url_encode_component(&q.replace('"', ""))));
+            let v = http_get_json(&cfg.data_dir, &url, &token, "Outlook search")?;
+            let items = v["value"].as_array().cloned().unwrap_or_default();
+            let lines: Vec<String> = items
+                .iter()
+                .map(|m| format!("{} ({})", m["subject"].as_str().unwrap_or("(no subject)"), m["from"]["emailAddress"]["address"].as_str().unwrap_or("")))
+                .collect();
+            format!("Outlook found {} message(s){}.", items.len(), if lines.is_empty() { String::new() } else { format!(": {}", lines.join("; ")) })
+        }
         ("outlook-mail", "send_mail") => {
             let to = args["to"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("send_mail needs args.to")?;
             let subject = args["subject"].as_str().unwrap_or("Message from Ergon");
@@ -1379,6 +1401,14 @@ pub fn execute_native_cloud_action(
                 items.len(),
                 if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) }
             )
+        }
+        ("onedrive-sharepoint", "find_files") => {
+            let q = args["query"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("find_files needs args.query")?;
+            let url = ms_endpoint(&app, &format!("/me/drive/root/search(q='{}')?$top=10&$select=id,name,size", url_encode_component(&q.replace('\'', ""))));
+            let v = http_get_json(&cfg.data_dir, &url, &token, "OneDrive search")?;
+            let items = v["value"].as_array().cloned().unwrap_or_default();
+            let names: Vec<String> = items.iter().take(6).map(|i| i["name"].as_str().unwrap_or("item").to_string()).collect();
+            format!("OneDrive found {} file(s){}.", items.len(), if names.is_empty() { String::new() } else { format!(": {}", names.join(", ")) })
         }
         ("onedrive-sharepoint", "publish_file") => {
             let (fname, bytes) = read_workspace_upload_bytes(cfg, args, "deliverable.txt")?;

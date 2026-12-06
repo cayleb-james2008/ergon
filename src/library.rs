@@ -63,6 +63,8 @@ impl LibraryItem {
             "url": self.url,
             "agent_tools_url": self.agent_tools_url,
             "auto_install": self.auto_install,
+            "origin": self.origin(),
+            "proof": crate::baseline::proof(&self.id),
             // The Rune source is served too: the library is the
             // company's shared knowledge, and a person inspecting an
             // item should see exactly what would run.
@@ -70,6 +72,16 @@ impl LibraryItem {
             "tests": self.tests,
             "test_report": self.test_report,
         })
+    }
+
+    /// "baseline" (shipped, untouched), "improved" (shipped, then bettered by agents) or "learned"
+    /// (made by a person's agent). Seeds belong to "ergon", and an in-place improvement bumps the version.
+    pub fn origin(&self) -> &'static str {
+        match (self.author.as_str(), self.version) {
+            ("ergon", 1) => "baseline",
+            ("ergon", _) => "improved",
+            _ => "learned",
+        }
     }
 
     pub fn from_json(v: &Value) -> Option<LibraryItem> {
@@ -139,7 +151,7 @@ pub fn validate_app_url(raw: &str) -> Result<String, String> {
     Err("app URL must be empty, a relative '/path', or an http(s):// URL".to_string())
 }
 
-fn item(
+pub(crate) fn item(
     id: &str,
     kind: &str,
     name: &str,
@@ -371,6 +383,7 @@ pub fn main(title, url) {
         .to_string();
     out.push(weekly);
 
+    out.extend(crate::baseline::office_items());
     out
 }
 
@@ -431,6 +444,12 @@ impl Library {
                     .unwrap_or_default();
                 if !items.is_empty() {
                     let mut lib = Library { items, recovered: None };
+                    // Installs made before the office baseline existed still get it.
+                    for it in crate::baseline::office_items() {
+                        if !lib.items.iter().any(|i| i.id == it.id) {
+                            lib.items.push(it);
+                        }
+                    }
                     lib.merge_extra_library_file();
                     return lib;
                 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, FileText, Globe, Sparkles, Wrench, type LucideIcon } from "lucide-react";
+import { Bot, Check, FileText, Globe, Sparkles, Wrench, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Illo } from "@/components/illos/Illo";
@@ -16,9 +16,14 @@ type Item = {
   version?: number;
   builtin?: boolean;
   test_report?: { all_passed?: boolean } | null;
+  origin?: "baseline" | "improved" | "learned";
+  proof?: "built" | "not_yet_proven" | null;
 };
 
-const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench };
+const KIND_LABEL: Record<string, string> = { skill: "Skill", subagent: "Helper", app: "One-tap task", tool: "Tool" };
+const ORIGIN_LABEL = { baseline: "Baseline", improved: "Improved by agents", learned: "Learned by agents" } as const;
+
+const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench, subagent: Bot };
 
 /** `files` undefined: only the shared tools, for the manager page that has its own heading. */
 export function Library({ files }: { files?: WorkspaceFile[] }) {
@@ -64,6 +69,9 @@ export function Library({ files }: { files?: WorkspaceFile[] }) {
               <h3 className="min-w-0 break-words text-ui font-medium text-ink">{scrubUserText(item.name)}</h3>
             </div>
             <p className="line-clamp-3 flex-1 text-sm text-ink-2">{scrubUserText(item.description)}</p>
+            <p className="text-xs text-ink-2">
+              {[KIND_LABEL[item.kind], item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(" · ")}
+            </p>
             {item.test_report?.all_passed && <p className="text-xs text-ink-2">Passed its tests</p>}
             {has ? (
               <p className="flex h-9 items-center gap-1.5 text-sm text-ink-2">

@@ -205,6 +205,17 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                                 "bodyPreview": "Please review Q4 totals"
                             }] }),
                         ),
+                        ("GET", p) if p.starts_with("/me/messages?") => (
+                            200,
+                            json!({ "value": [{
+                                "subject": "Quote 4411",
+                                "from": { "emailAddress": { "address": "buyer@contoso.test" } }
+                            }] }),
+                        ),
+                        ("GET", p) if p.starts_with("/me/drive/root/search") => (
+                            200,
+                            json!({ "value": [{ "id": "od-2", "name": "Quote 4411.pdf" }] }),
+                        ),
                         ("POST", "/me/sendMail") => (202, json!({})),
                         ("GET", p) if p.starts_with("/me/events") => (
                             200,
@@ -765,4 +776,64 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     );
     assert_eq!(st_api_blk, 400, "{api_blk_json}");
     assert!(api_blk_json["error"].as_str().unwrap().contains("Air-Gapped"));
+}
+
+#[test]
+fn read_only_microsoft_still_searches_and_never_reaches_the_send_endpoints() {
+    let td = CloudTestDir::new("readonly");
+    let _policy = tripwire::ScopedLocalPolicy::new(&td.cfg.data_dir, Some(true), Some(true));
+    let mock = spawn_mock_cloud("microsoft");
+    let addr = spawn_server(td.cfg.clone());
+    let base = format!("http://127.0.0.1:{}", mock.addr.port());
+    for id in ["m365", "teams"] {
+        let (st, _, _) = http_req(addr, "POST", "/api/connections/access", &json!({"id": id, "access": "read_only"}).to_string());
+        assert_eq!(st, 200);
+    }
+    let (st, _, raw) = http_req(
+        addr,
+        "PUT",
+        "/api/plugins/oauth/apps",
+        &json!({
+            "provider": "microsoft", "client_id": "ms-app-id-1",
+            "auth_url": format!("{base}/oauth/auth"), "token_url": format!("{base}/oauth/token"),
+            "userinfo_url": format!("{base}/userinfo"), "api_base_url": base
+        })
+        .to_string(),
+    );
+    assert_eq!(st, 200, "{raw}");
+    let (_, start, _) = http_req(addr, "POST", "/api/plugins/oauth/start", &json!({ "provider": "microsoft" }).to_string());
+    let auth_url = start["authorization_url"].as_str().unwrap();
+    let scopes = extract_query_param(auth_url, "scope").replace("%20", " ").replace('+', " ");
+    for write in ["Mail.Send", "Mail.ReadWrite", "Calendars.ReadWrite", "Files.ReadWrite", "ChannelMessage.Send"] {
+        assert!(!scopes.contains(write), "read-only sign-in must not ask for {write}: {scopes}");
+    }
+    let state = extract_query_param(auth_url, "state");
+    let (st_cb, _, raw_cb) = http_req(addr, "GET", &format!("/api/plugins/oauth/callback?code=c1&state={state}&json=1"), "");
+    assert_eq!(st_cb, 200, "{raw_cb}");
+
+    let run = |plugin: &str, action: &str, args: Value| {
+        http_req(addr, "POST", "/api/plugins/action", &json!({ "plugin_id": plugin, "action": action, "args": args }).to_string())
+    };
+    let (st_m, m, raw_m) = run("outlook-mail", "search_mail", json!({ "query": "quote 4411" }));
+    assert_eq!(st_m, 200, "{raw_m}");
+    assert!(m["output"].as_str().unwrap().contains("Quote 4411"), "{m}");
+    let (st_f, f, raw_f) = run("onedrive-sharepoint", "find_files", json!({ "query": "quote" }));
+    assert_eq!(st_f, 200, "{raw_f}");
+    assert!(f["output"].as_str().unwrap().contains("Quote 4411.pdf"), "{f}");
+
+    // Writes are refused up front: no approval card, and nothing reaches the service.
+    for (plugin, action, args) in [
+        ("outlook-mail", "send_mail", json!({ "to": "a@contoso.test", "subject": "s", "body": "b" })),
+        ("microsoft-teams", "post_update", json!({ "team_id": "t", "channel_id": "c", "content": "hi" })),
+    ] {
+        let (st_w, w, _) = run(plugin, action, args);
+        assert_ne!(st_w, 200, "{w}");
+        assert!(w["error"].as_str().unwrap().contains("read-only"), "{w}");
+    }
+    let (_, decs, _) = http_req(addr, "GET", "/api/decisions", "");
+    assert!(decs["decisions"].as_array().unwrap().is_empty(), "{decs}");
+    assert!(!mock.hits.lock().unwrap().iter().any(|h| h.method == "POST" && (h.path == "/me/sendMail" || h.path.starts_with("/teams/"))));
+
+    let (_, conns, _) = http_req(addr, "GET", "/api/connections", "");
+    assert!(!conns.to_string().contains("tok-initial-1"), "tokens must never be listed");
 }

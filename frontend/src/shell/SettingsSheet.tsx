@@ -35,6 +35,7 @@ import { FocusSheet, openThing } from "@/chrome/FocusSheet";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill, Tag } from "@/parts";
 import { BackupsPanel } from "@/shell/BackupsPanel";
+import { ConnectionsPanel } from "@/views/ConnectionsPanel";
 import { ModelKeyPanel } from "@/shell/ModelKeyPanel";
 import { PasswordPanel } from "@/shell/PasswordPanel";
 import { PeoplePanel } from "@/shell/PeoplePanel";
@@ -442,6 +443,7 @@ export function SettingsSheet({
             </ExpandableTrigger>
             <ExpandableContent preset="fade" keepMounted inert={!moreOpen} className="-mx-1">
             <div className="flex flex-col gap-5 px-1 pt-2 pb-1">
+          <ConnectionsPanel />
           {auth?.user && <ModelKeyPanel />}
           {auth?.user && <PasswordPanel />}
           {auth?.user?.role === "admin" && <PeoplePanel />}

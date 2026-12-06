@@ -1,0 +1,41 @@
+# Baseline library
+
+What every company starts with, and how it grows.
+
+## Connections (management app, Connections page)
+
+| App | Sign-in | Status | Proven how |
+|---|---|---|---|
+| Microsoft 365 (Outlook mail and calendar, OneDrive/SharePoint) | Microsoft OAuth (PKCE) | Built | Stand-in Microsoft service (`tests/plugin_oauth_cloud.rs`) |
+| Microsoft Teams | Same Microsoft sign-in | Built | Same |
+| Google Workspace (Gmail, Calendar, Drive) | Google OAuth (PKCE) | Built | Stand-in Google service |
+| Email (IMAP/SMTP) | Mailbox password | Built; set-up form not in the screen yet | Stand-in mail servers |
+| Web hook | Shared secret | Built; set-up form not in the screen yet | Stand-in servers |
+| Slack | Slack app token | Not yet proven (listed only) | None |
+| QuickBooks Online | Intuit sign-in | Not yet proven (listed only) | None |
+
+Nothing has been tried on a real company account yet. Each company still approves each service once:
+
+- **Microsoft:** register an app in Microsoft Entra, add the redirect address shown on the page, grant the listed Graph permissions (IT may need to click Grant admin consent, and Teams always does), paste the client ID, tenant and secret, then each employee signs in once.
+- **Google:** create an OAuth client in Google Cloud Console, enable Gmail, Calendar and Drive, paste the client ID and secret, then each employee signs in once.
+
+Every write (send, post, book, upload) waits for approval. An administrator can set an app to read-only: actions that write are refused, and Microsoft and Google ask for read permissions only the next time someone signs in.
+
+## Skills, helpers and tasks (Library page)
+
+Shipped in `src/baseline.rs`: the `invoice-follow-ups` skill, helpers (`inbox-triager`, `reply-drafter`, `estimator`, `scheduler`, `collections-clerk`, `meeting-briefer`) and one-tap tasks (triage inbox, draft a reply, summarize a thread, build an estimate, find a meeting time, chase unpaid invoices, prepare a meeting brief). Helpers only read and write drafts; sending goes through the main agent and approval.
+
+IT desk set (all **Not yet proven**: they lean on a live model, and no agent tool can change accounts yet): helpers `it-onboarder`, `access-reviewer`, `help-desk`, `mail-security-reviewer`; tasks onboard an employee, offboard an employee, review who has access, check backups and updates (from a diagnostics export), triage a help request, review a suspicious email. They write checklists and findings only. Each access change stays a separate request an administrator approves and applies in the management app.
+
+Each item is marked **Built** (an automated test runs it; only the invoice skill so far) or **Not yet proven**, and **Baseline** (as shipped), **Improved** (shipped, then bettered in place by agents) or **Learned** (made by an agent).
+
+## Updates
+
+- Ergon's own baseline items update with Ergon releases (admin-approved app update with automatic swap-back).
+- The app list can also fetch from the curated feed and the Official MCP Registry. Fetched curated changes are staged; an administrator approves them on the Connections page and can undo the last approval. A change that would let an app act without asking, or move its sign-in or traffic, is refused.
+- Registry entries only add searchable apps. Installing one still waits for approval.
+
+## Open source considered
+
+- **Used:** the Official MCP Registry (read as data, nothing vendored) and the Model Context Protocol itself.
+- **Not embedded:** Nango (Elastic License 2.0, and it would hold company tokens in a second place), n8n (Sustainable Use License, internal use only), Superglue (Functional Source License), Composio and Arcade (their servers that hold credentials are closed). Activepieces' core is MIT, but its embedding and white-label parts are a paid edition and its runtime is far larger than what is needed, so it is reference only.
