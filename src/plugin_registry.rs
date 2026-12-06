@@ -989,8 +989,7 @@ pub fn update_registry_config(
 
 fn fetch_capped_json(data_dir: &Path, url: &str) -> Result<(Value, String), String> {
     validate_feed_url(data_dir, url, "connector")?;
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
+    let agent = tripwire::guarded_connector_builder_for(data_dir)
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(15))
         .build();

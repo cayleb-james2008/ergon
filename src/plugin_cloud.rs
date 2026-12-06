@@ -423,9 +423,8 @@ fn validate_endpoint_url(data_dir: &Path, url: &str, channel: &str) -> Result<()
     Ok(())
 }
 
-fn build_http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .redirects(0)
+fn build_http_agent(data_dir: &Path) -> ureq::Agent {
+    tripwire::guarded_connector_builder_for(data_dir)
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(20))
         .timeout_write(Duration::from_secs(10))
@@ -457,7 +456,7 @@ fn read_ureq_result(res: Result<ureq::Response, ureq::Error>, ctx: &str) -> Resu
 
 fn http_get_json(data_dir: &Path, url: &str, bearer: &str, ctx: &str) -> Result<Value, String> {
     validate_endpoint_url(data_dir, url, "connector")?;
-    let res = build_http_agent()
+    let res = build_http_agent(data_dir)
         .get(url)
         .set("Authorization", &format!("Bearer {bearer}"))
         .set("Accept", "application/json")
@@ -477,7 +476,7 @@ fn http_json_write(
     validate_endpoint_url(data_dir, url, "connector")?;
     let body_str = serde_json::to_string(payload).map_err(|e| format!("{ctx}: serialize JSON: {e}"))?;
     tripwire::check_egress_payload(&body_str, "connector")?;
-    let agent = build_http_agent();
+    let agent = build_http_agent(data_dir);
     let req = match method {
         "PUT" => agent.put(url),
         _ => agent.post(url),
@@ -504,7 +503,7 @@ fn http_raw_bytes_write(
     if let Ok(txt) = std::str::from_utf8(bytes) {
         tripwire::check_egress_payload(txt, "connector")?;
     }
-    let agent = build_http_agent();
+    let agent = build_http_agent(data_dir);
     let req = match method {
         "PUT" => agent.put(url),
         _ => agent.post(url),
@@ -790,7 +789,7 @@ pub fn complete_oauth_callback(
         form_pairs.push(("client_secret", sec.as_str()));
     }
 
-    let token_resp = build_http_agent()
+    let token_resp = build_http_agent(&pending.person_data_dir)
         .post(&token_url)
         .set("Accept", "application/json")
         .send_form(&form_pairs);
@@ -940,7 +939,7 @@ fn ensure_valid_access_token(
     if let Some(ref sec) = client_secret {
         form_pairs.push(("client_secret", sec.as_str()));
     }
-    let res = build_http_agent()
+    let res = build_http_agent(person_data_dir)
         .post(&token_url)
         .set("Accept", "application/json")
         .send_form(&form_pairs);
@@ -1493,7 +1492,7 @@ pub fn graph_get(cfg: &Config, path: &str) -> Result<Option<(Value, String)>, St
     };
     let url = ms_endpoint(&resolve_app_config(&root, "microsoft"), path);
     validate_endpoint_url(&cfg.data_dir, &url, "connector")?;
-    let res = build_http_agent()
+    let res = build_http_agent(&cfg.data_dir)
         .get(&url)
         .set("Authorization", &format!("Bearer {token}"))
         .set("Accept", "application/json")

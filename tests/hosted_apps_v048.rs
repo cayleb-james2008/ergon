@@ -239,6 +239,7 @@ fn csp_for_html_permits_hosted_frames_without_clickjacking() {
     let csp = tripwire::csp_for_html_with_origins(
         "<html><body><script>console.log(1)</script></body></html>",
         &["https://apps.example.com".to_string()],
+        true,
     );
     assert!(
         csp.contains("frame-src 'self' http://127.0.0.1:* http://localhost:* https://apps.example.com;"),
