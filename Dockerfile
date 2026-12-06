@@ -13,7 +13,7 @@ RUN cargo build --release --locked --bin ergon && strip /src/target/release/ergo
 
 FROM debian:bookworm-slim
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates git && \
+    apt-get install -y --no-install-recommends ca-certificates git ffmpeg && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd -g 10001 ergon && \
     useradd -u 10001 -g 10001 -m -d /home/ergon -s /usr/sbin/nologin ergon && \

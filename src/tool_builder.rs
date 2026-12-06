@@ -417,6 +417,55 @@ pub fn verify_and_test_tool_for(
     })
 }
 
+/// Run a tested tool once on copies of the person's own files, so they see what
+/// it makes before saying yes. Files it writes or changes are copied to
+/// `tries/<tool>/` in their workspace; their originals are never touched.
+pub fn try_tool(
+    root_data_dir: &Path,
+    person_cfg: &Config,
+    name: &str,
+    source: &str,
+    args: &[String],
+    files: &[String],
+) -> Result<(String, Vec<String>), String> {
+    let sandbox = SandboxDir::new(root_data_dir, &person_cfg.data_dir)?;
+    let mut inputs = BTreeMap::new();
+    for rel in files {
+        let from = sandbox_path(&person_cfg.workspace_dir, rel)?;
+        let bytes = std::fs::read(&from).map_err(|e| format!("try_on {rel}: {e}"))?;
+        let to = sandbox_path(&sandbox.cfg.workspace_dir, rel)?;
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("try_on {rel}: {e}"))?;
+        }
+        std::fs::write(&to, &bytes).map_err(|e| format!("try_on {rel}: {e}"))?;
+        inputs.insert(to, bytes);
+    }
+    let output = run_library_skill(&sandbox.cfg, source, args).map_err(|e| format!("the try-out failed: {e}"))?;
+    let slug: String = slugify(name).chars().take(32).collect();
+    let mut made = Vec::new();
+    let mut stack = vec![sandbox.cfg.workspace_dir.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|e| format!("try-out files: {e}"))?.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let bytes = std::fs::read(&path).map_err(|e| format!("try-out files: {e}"))?;
+            if inputs.get(&path) == Some(&bytes) {
+                continue;
+            }
+            let rel = path.strip_prefix(&sandbox.cfg.workspace_dir).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+            let dest_rel = format!("tries/{slug}/{rel}");
+            let dest = sandbox_path(&person_cfg.workspace_dir, &dest_rel)?;
+            atomic_write_bytes_with_mode(&dest, &bytes, None).map_err(|e| format!("save try-out: {e}"))?;
+            made.push(dest_rel);
+        }
+    }
+    made.sort();
+    Ok((output, made))
+}
+
 pub fn tool_packages_path(root_data_dir: &Path) -> PathBuf {
     root_data_dir.join("tool_packages.json")
 }
@@ -481,7 +530,7 @@ pub fn stage_tool_for_approval(
     tests: Vec<ToolTestCase>,
 ) -> Result<ToolPackage, String> {
     let pkg = stage_tool(root_data_dir, &person_cfg.data_dir, person_id, name, description, params, source, tests)?;
-    park_tool_offer(root_data_dir, person_cfg, thread_id, pkg)
+    park_tool_offer(root_data_dir, person_cfg, thread_id, pkg, None)
 }
 
 /// Verify `source` against `tests` in the sandbox and record the package as
@@ -561,6 +610,7 @@ pub fn park_tool_offer(
     person_cfg: &Config,
     thread_id: &str,
     mut pkg: ToolPackage,
+    tried: Option<(&str, Option<&str>)>,
 ) -> Result<ToolPackage, String> {
     let report = pkg.test_report.clone();
     let (pkg_id, clean_name, clean_desc, params) = (
@@ -570,16 +620,12 @@ pub fn park_tool_offer(
         pkg.params.clone(),
     );
 
+    let checks = if report.passed == 1 { "It passed its check.".to_string() } else { format!("It passed all {} of its checks.", report.passed) };
+    let tried_note = tried.map(|(note, _)| format!(" {note}.")).unwrap_or_default();
     let detail = if clean_desc.is_empty() {
-        format!(
-            "Verified with {}/{} passing sandbox tests ({} ms). Approve to install into your suite and share with the company library.",
-            report.passed, report.total, report.duration_ms
-        )
+        format!("{checks}{tried_note} Say yes to keep it and share it in the company library.")
     } else {
-        format!(
-            "{clean_desc} — Verified with {}/{} passing sandbox tests ({} ms). Approve to install into your suite and share with the company library.",
-            report.passed, report.total, report.duration_ms
-        )
+        format!("{}. {checks}{tried_note} Say yes to keep it and share it in the company library.", clean_desc.trim_end_matches('.'))
     };
     let summary = format!("Would this help? New tool: {clean_name}");
     let extra = json!({
@@ -595,7 +641,7 @@ pub fn park_tool_offer(
         &person_cfg.data_dir,
         "tool_offer",
         &summary,
-        None,
+        tried.and_then(|(_, file)| file),
         thread_id,
         extra,
     );

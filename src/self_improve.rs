@@ -2149,6 +2149,10 @@ pub fn improve_library_item(
         || crate::auth::resolve_person_role(root_data_dir, author).is_admin();
 
     let new_test_values = args["tests"].as_array().cloned().unwrap_or_default();
+    // A correction names the example it corrects; that old test no longer counts.
+    let superseded: Vec<ReplayCase> = existing.tests.iter().filter(|t| !crate::library::merge_tests(std::slice::from_ref(t), &new_test_values).contains(t)).filter_map(|t| tool_test_value_to_replay_case(item_id, &existing.kind, "", t)).collect();
+    let corrected = |c: &ReplayCase| c.artifact_id == item_id && superseded.iter().any(|o| o.args == c.args && o.setup_files == c.setup_files && o.checks == c.checks);
+    let old_tests: Vec<Value> = existing.tests.iter().filter(|t| tool_test_value_to_replay_case(item_id, &existing.kind, "", t).is_none_or(|r| !corrected(&r))).cloned().collect();
 
     if !can_mutate_shared {
         let mut cases: Vec<ReplayCase> = with_evolution_lock(|| load_replay_cases_unlocked(root_data_dir))
@@ -2156,9 +2160,10 @@ pub fn improve_library_item(
             .filter(|c| {
                 c.artifact_id == item_id
                     && (c.artifact_kind.is_empty() || c.artifact_kind == existing.kind)
+                    && !corrected(c)
             })
             .collect();
-        for (idx, tv) in existing.tests.iter().enumerate() {
+        for (idx, tv) in old_tests.iter().enumerate() {
             let cid = format!("libtest-{item_id}-{idx}");
             if !cases.iter().any(|c| c.case_id == cid) {
                 if let Some(rc) = tool_test_value_to_replay_case(item_id, &existing.kind, &cid, tv)
@@ -2222,12 +2227,7 @@ pub fn improve_library_item(
         } else {
             root_data_dir.join("people").join(author)
         };
-        let mut combined_tests = existing.tests.clone();
-        for tv in &new_test_values {
-            if !combined_tests.contains(tv) {
-                combined_tests.push(tv.clone());
-            }
-        }
+        let combined_tests = crate::library::merge_tests(&existing.tests, &new_test_values);
         let next_overlay_ver = existing.version.saturating_add(1);
         let saved_overlay = crate::harness_steward::upsert_overlay_skill(
             &person_data_dir,
@@ -2288,8 +2288,10 @@ pub fn improve_library_item(
     let mut added_case_ids: Vec<String> = Vec::new();
     with_evolution_lock(|| {
         let mut all_cases = load_replay_cases_unlocked(root_data_dir);
-        let mut changed = false;
-        for (idx, tv) in existing.tests.iter().enumerate() {
+        let before = all_cases.len();
+        all_cases.retain(|c| !corrected(c));
+        let mut changed = all_cases.len() != before;
+        for (idx, tv) in old_tests.iter().enumerate() {
             let cid = format!("libtest-{item_id}-{idx}");
             if !all_cases.iter().any(|c| c.case_id == cid) {
                 if let Some(rc) = tool_test_value_to_replay_case(item_id, &existing.kind, &cid, tv) {

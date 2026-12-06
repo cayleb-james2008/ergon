@@ -795,6 +795,9 @@ export function useErgonState() {
       if (r.ok) {
         const path = r.data.path || file.name;
         setAttachments((prev) => (prev.includes(path) ? prev : [...prev, path]));
+        if (/\.(mp4|webm|mov|mkv|m4v)$/i.test(path)) {
+          setDraft((d) => d.trim() ? d : "Watch this recording and learn how I do this, so you can do it for me next time.");
+        }
         uploaded += 1;
       } else {
         toast.error(r.error || `Failed to upload ${file.name}.`);
