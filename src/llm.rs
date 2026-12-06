@@ -31,6 +31,7 @@ pub fn retry_delay(attempt: u32, retry_after: Option<&str>) -> std::time::Durati
 }
 
 const MODEL_ATTEMPTS: u32 = 4;
+const BROKEN_ANSWER: &str = "reading model SSE stream failed";
 const MODEL_RETRY_BUDGET: std::time::Duration = std::time::Duration::from_secs(150);
 const MAX_SSE_STREAM_BYTES: usize = 2 * 1024 * 1024;
 
@@ -726,7 +727,20 @@ pub fn call_model_with_usage_streaming(
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
 ) -> Result<(Value, ModelCallUsage), String> {
-    call_model_with_usage_streaming_raw(cfg, session, messages, stream_target).map_err(|e| {
+    let ask = || call_model_with_usage_streaming_raw(cfg, session, messages, stream_target);
+    let mut answer = ask();
+    // An answer that broke off halfway is asked for again, so one dropped connection does not end a long task.
+    for attempt in 1..3 {
+        match &answer {
+            Err(e) if e.starts_with(BROKEN_ANSWER) && !e.contains("timed out") => {
+                crate::logging::warn("ergon::model", &format!("ergon: {e}; asking again"));
+                std::thread::sleep(retry_delay(attempt, None));
+                answer = ask();
+            }
+            _ => break,
+        }
+    }
+    answer.map_err(|e| {
         match friendly_model_error(&e) {
             Some(friendly) => {
                 crate::logging::warn("ergon::model", &format!("ergon: model call failed: {e}"));
@@ -897,7 +911,7 @@ fn call_model_with_usage_streaming_raw(
             line.clear();
             let n = reader
                 .read_line(&mut line)
-                .map_err(|e| format!("reading model SSE stream failed: {e}"))?;
+                .map_err(|e| format!("{BROKEN_ANSWER}: {e}"))?;
             if n == 0 {
                 break;
             }

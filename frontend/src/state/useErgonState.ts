@@ -725,7 +725,7 @@ export function useErgonState() {
           id: `thought-start-${Date.now()}`,
           agent: "ergon",
           stage: "Planning",
-          text: "Reviewing your request and workspace context...",
+          text: "Reading your request...",
           elapsed_ms: 0,
           done: false,
           ts_ms: Date.now(),

@@ -123,6 +123,22 @@ for (const theme of ["light", "dark"]) {
   }
 }
 
+// While Ergon is being updated the proxy answers with an error page: an open window must find its way back by itself.
+await step("live updates come back by themselves after the server was away for a moment", async () => {
+  const ctx = await b.newContext(); // no error listeners: the 502 is the point
+  try {
+    const p = await ctx.newPage();
+    let refused = 0;
+    await p.route("**/api/runs/stream*", (r) => (refused++ ? r.continue() : r.fulfill({ status: 502, body: "updating" })));
+    const back = p.waitForResponse((r) => r.url().includes("/api/runs/stream") && r.status() === 200, { timeout: 12000 });
+    await p.goto(CHAT());
+    await back;
+    return { pass: refused > 1, detail: `tries ${refused}` };
+  } finally {
+    await ctx.close();
+  }
+});
+
 // 2. Chat spine: boot, composer, a real run through the stub model, and the reply actions.
 await reset();
 {
