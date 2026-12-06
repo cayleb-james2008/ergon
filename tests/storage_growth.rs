@@ -60,3 +60,21 @@ fn decisions_inbox_archives_settled_ones_and_keeps_every_pending_one() {
     assert_eq!(archived.len() + live.len(), 1_601);
     assert!(archived.iter().all(|d| d["status"] != "pending"));
 }
+
+#[test]
+fn chat_threads_keep_recent_messages_and_archive_the_rest() {
+    let cfg = cfg("threads");
+    let path = cfg.data_dir.join("threads.json");
+    let mut store = ergon_rs::Store::load(&path);
+    store.ensure_main_session();
+    for i in 0..450 {
+        store.push("main", if i % 2 == 0 { "user" } else { "assistant" }, &format!("m{i}"));
+    }
+    let live = ergon_rs::Store::load(&path);
+    let main = live.threads.iter().find(|t| t.id == "main").unwrap();
+    assert!(main.messages.len() <= 400, "{} live messages", main.messages.len());
+    assert_eq!(main.messages.last().unwrap().content, "m449");
+    let archived = std::fs::read_to_string(cfg.data_dir.join("threads-archive.jsonl")).unwrap();
+    assert_eq!(archived.lines().count() + main.messages.len(), 450);
+    assert!(archived.lines().next().unwrap().contains("\"m0\""));
+}

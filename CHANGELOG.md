@@ -4,6 +4,17 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## 0.51.4 - 2026-12-06
+
+### Added
+- **One-command company box**: `deploy/box/install-box.sh` sets up Coolify, a private company network and Ergon on one server.
+- **Company network follows people**: a computer's pairing code also joins it to the company's private network as the right person, phones join from chat, admins form the network's admin group, and a leaver's devices come off the network. Admins' agents run Coolify and the network only after a yes. Proven on a Windows 11 VM against the Debian box: join, desk loads, leaver removed.
+- Office-heavy workday test; approval cards in chat are plainer; the estimator can add customer jobs.
+
+### Changed
+- Steadier with many people at once: records and quality bars lock per person, chat threads keep the last 300 messages (older ones archived), and the security token log is appended instead of rewritten on every run.
+- Tools and subagents read the wording an admin adopted through self-improvement.
+
 ## 0.51.3 - 2026-12-06
 
 ### Security

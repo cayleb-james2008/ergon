@@ -29,6 +29,14 @@ fn normalize_absolute(p: &Path) -> PathBuf {
 
 static FILE_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// One lock per file or folder, for load-change-save sequences, so people
+/// never queue behind each other's saves.
+pub(crate) fn path_lock(path: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    static LOCKS: std::sync::Mutex<std::collections::BTreeMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    LOCKS.lock().unwrap_or_else(|p| p.into_inner()).entry(path.to_path_buf()).or_default().clone()
+}
+
 /// Atomically write `bytes` to `full` using a unique temporary file in the same
 /// parent directory, cleaning up on failure so concurrent writes never collide.
 pub(crate) fn atomic_write_bytes(full: &Path, bytes: &[u8]) -> std::io::Result<()> {

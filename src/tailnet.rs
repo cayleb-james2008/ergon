@@ -58,13 +58,38 @@ fn find_user(name: &str) -> Result<Option<Value>, String> {
     Ok(v["users"].as_array().and_then(|u| u.iter().find(|u| u["name"] == name)).cloned())
 }
 
+/// The person's network account, created if needed, and in the admins group exactly when they are an Ergon admin
+/// (admins' devices reach every port on the box; everyone else only its web pages).
+fn ensure_user(user: &AuthUser) -> Result<Value, String> {
+    let name = net_user(user);
+    let account = match find_user(&name)? {
+        Some(u) => u,
+        None => hs("POST", "/api/v1/user", Some(&json!({"name": name, "displayName": user.display_name})))?["user"].clone(),
+    };
+    set_admin(&name, user.role.is_admin())?;
+    Ok(account)
+}
+
+fn set_admin(name: &str, admin: bool) -> Result<(), String> {
+    let raw = hs("GET", "/api/v1/policy", None)?["policy"].as_str().unwrap_or("").to_string();
+    let mut policy: Value = if raw.trim().is_empty() { json!({}) } else {
+        serde_json::from_str(&raw).map_err(|_| "company network: its access rules are not plain JSON, so Ergon cannot keep the admins group up to date".to_string())?
+    };
+    let member = json!(format!("{name}@"));
+    let group = &mut policy["groups"]["group:admins"];
+    let mut members = group.as_array().cloned().unwrap_or_default();
+    if members.contains(&member) == admin {
+        return Ok(());
+    }
+    if admin { members.push(member) } else { members.retain(|m| *m != member) }
+    *group = Value::Array(members);
+    let text = serde_json::to_string_pretty(&policy).map_err(|e| e.to_string())?;
+    hs("PUT", "/api/v1/policy", Some(&json!({"policy": text}))).map(drop)
+}
+
 /// A one-time key that puts one computer on the network as this person's device. Valid for a day.
 pub fn join_key(user: &AuthUser) -> Result<String, String> {
-    let name = net_user(user);
-    let id = match find_user(&name)? {
-        Some(u) => u["id"].clone(),
-        None => hs("POST", "/api/v1/user", Some(&json!({"name": name, "displayName": user.display_name})))?["user"]["id"].clone(),
-    };
+    let id = ensure_user(user)?["id"].clone();
     let expires = rfc3339(crate::records::now_millis() / 1000 + 86_400);
     let v = hs("POST", "/api/v1/preauthkey", Some(&json!({"user": id, "reusable": false, "ephemeral": false, "expiration": expires})))?;
     v["preAuthKey"]["key"].as_str().map(str::to_string).ok_or_else(|| "company network: no key came back".to_string())
@@ -78,9 +103,7 @@ pub fn add_device(user: &AuthUser, code: &str) -> Result<String, String> {
         return Err("that is not the sign-in code the phone shows: copy the whole link from the phone's sign-in page".to_string());
     }
     let name = net_user(user);
-    if find_user(&name)?.is_none() {
-        hs("POST", "/api/v1/user", Some(&json!({"name": name, "displayName": user.display_name})))?;
-    }
+    ensure_user(user)?;
     hs("POST", "/api/v1/auth/register", Some(&json!({"user": name, "authId": id})))?;
     Ok(format!("The device is now on the company network as {}'s", user.display_name))
 }
@@ -95,6 +118,7 @@ pub fn remove_person(user: &AuthUser) -> Result<usize, String> {
         hs("DELETE", &format!("/api/v1/node/{}", n["id"].as_str().unwrap_or_default()), None)?;
         removed += 1;
     }
+    set_admin(&name, false)?;
     hs("DELETE", &format!("/api/v1/user/{}", account["id"].as_str().unwrap_or_default()), None)?;
     Ok(removed)
 }

@@ -1411,6 +1411,47 @@ impl Store {
 
 pub type SharedStore = Arc<Mutex<Store>>;
 
+/// Messages a thread keeps in `threads.json`. Every message rewrites that
+/// file and opening the app sends the main thread, so months of chat would
+/// make both slower; older messages move to `threads-archive.jsonl`.
+const MAX_LIVE_MESSAGES: usize = 300;
+
+fn archive_old_messages(save_path: Option<&Path>, t: &mut Thread) {
+    use std::io::Write as _;
+    let Some(dir) = save_path.and_then(Path::parent) else { return };
+    let excess = t.messages.len() - MAX_LIVE_MESSAGES;
+    // Messages carrying cards stay: a card can still be answered later.
+    let mut lines = String::new();
+    let mut moved = Vec::new();
+    for (i, m) in t.messages.iter().enumerate() {
+        if moved.len() == excess {
+            break;
+        }
+        if m.ui_cards.is_empty() {
+            let mut v = m.to_json();
+            v["thread_id"] = json!(t.id);
+            lines.push_str(&v.to_string());
+            lines.push('\n');
+            moved.push(i);
+        }
+    }
+    let appended = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("threads-archive.jsonl"))
+        .and_then(|mut f| {
+            f.write_all(lines.as_bytes())?;
+            f.sync_all()
+        });
+    if appended.is_ok() {
+        let mut i = 0;
+        t.messages.retain(|_| {
+            i += 1;
+            moved.binary_search(&(i - 1)).is_err()
+        });
+    }
+}
+
 static THREAD_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn new_thread_id() -> String {
@@ -1626,6 +1667,9 @@ impl Store {
                 typed: false,
                 outside: role == "assistant" && tripwire::read_outside(),
             });
+            if t.messages.len() > MAX_LIVE_MESSAGES + 100 {
+                archive_old_messages(self.save_path.as_deref(), t);
+            }
             changed = true;
         }
         if changed {
