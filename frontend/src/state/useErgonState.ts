@@ -67,6 +67,7 @@ import {
   type UiCard,
   type UiCardActionPayload,
 } from "@/lib/v050";
+import { visibleStreamText } from "../lib/streamText";
 import { announce } from "@/lib/announce";
 
 // Helper re-export removed; use switchSwarmWorkerModel directly.
@@ -441,17 +442,31 @@ export function useErgonState() {
       });
     };
 
+    // Raw model text per run, reset on each step; only its readable part is shown.
+    const rawStreams = new Map<string, { step: number; raw: string }>();
+
     const handleTokenDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
       if (!d) return;
-      const delta = scrubUserText(String(d.delta || ""));
-      if (!delta) return;
       const runId = String(d.run_id || "stream");
+      // Server streams carry step_index and are raw protocol text; the browser demo streams plain words.
+      const step = typeof d.step_index === "number" ? d.step_index : null;
+      let delta = String(d.delta || "");
+      let replace = false;
+      if (step !== null) {
+        const prior = rawStreams.get(runId);
+        const raw = (prior?.step === step ? prior.raw : "") + delta;
+        rawStreams.set(runId, { step, raw });
+        delta = visibleStreamText(raw);
+        replace = true;
+      }
+      delta = scrubUserText(delta);
+      if (!delta) return;
       setMessages((prev) => {
         const idx = prev.findIndex((m) => m.id === `run-${runId}`);
         if (idx >= 0) {
           const next = [...prev];
-          next[idx] = { ...next[idx], content: next[idx].content + delta };
+          next[idx] = { ...next[idx], content: replace ? delta : next[idx].content + delta };
           return next;
         }
         return [
