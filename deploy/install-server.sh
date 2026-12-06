@@ -126,8 +126,12 @@ cat > verify-image.sh <<'SH'
 # no keys to keep). Prints the exact image (by digest) to run. Other images are only pulled.
 set -euo pipefail
 ref=$1
-docker pull -q "$ref" >/dev/null
-pinned=$(docker inspect --format '{{index .RepoDigests 0}}' "$ref")
+case "$ref" in
+  ghcr.io/cayleb-james2008/ergon[:@]*) docker pull -q "$ref" >/dev/null ;;
+  *) docker pull -q "$ref" >/dev/null 2>&1 || docker image inspect "$ref" >/dev/null ;; # a locally built image is fine
+esac
+pinned=$(docker inspect --format '{{if .RepoDigests}}{{index .RepoDigests 0}}{{end}}' "$ref")
+[ -n "$pinned" ] || pinned=$ref
 case "$ref" in
   ghcr.io/cayleb-james2008/ergon:*|ghcr.io/cayleb-james2008/ergon@*)
     docker run --rm ghcr.io/sigstore/cosign/cosign:v3.1.6 verify "$pinned" \
