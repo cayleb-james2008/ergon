@@ -1,0 +1,113 @@
+use super::*;
+use crate::desk::{self, estimating, mail, Mail};
+
+fn demo_mode() -> bool {
+    std::env::var("ERGON_DEMO_MODE").is_ok_and(|v| matches!(v.trim(), "1" | "true"))
+}
+
+/// Routes for the office desk: shared mail routing and automatic estimating.
+pub(super) fn try_route_desk(
+    stream: &mut ConnStream,
+    state: &AppState,
+    req: &Request,
+    person: &Person,
+    principal: Option<&auth::AuthPrincipal>,
+    auth_enforced: bool,
+) -> Option<std::io::Result<()>> {
+    if !req.path.starts_with("/api/desk/") {
+        return None;
+    }
+    let root = &state.cfg;
+    let is_admin = !auth_enforced || principal.is_some_and(|p| p.role.is_admin());
+    let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+    Some(match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/desk/directory") => respond_json(stream, 200, &json!({"employees": mail::directory(root)})),
+        ("GET", "/api/desk/mail") => {
+            let asked = query_param(&req.query, "as").unwrap_or_else(|| person.id.clone());
+            let own = principal.map(|p| p.home_person_id.clone()).unwrap_or_else(|| person.id.clone());
+            if auth_enforced && !is_admin && asked != own {
+                return Some(respond_err(stream, 403, "forbidden: you can only read your own mail view"));
+            }
+            let audit = query_param(&req.query, "view").as_deref() == Some("audit");
+            if audit && !is_admin {
+                return Some(respond_err(stream, 403, "forbidden: only admins can audit the whole mail log"));
+            }
+            respond_json(stream, 200, &json!({"person": asked, "mail": mail::view_for(root, &asked, audit)}))
+        }
+        // Injecting a test email is for demos: admins always, anyone else only when the
+        // server runs in demo mode.
+        ("POST", "/api/desk/inbound") if auth_enforced && !is_admin && !demo_mode() => {
+            respond_err(stream, 403, "forbidden: only admins can inject test mail (set ERGON_DEMO_MODE=1 for demos)")
+        }
+        ("POST", "/api/desk/inbound") => match Mail::from_json(&body) {
+            Err(e) => respond_err(stream, 400, &e),
+            Ok(m) => match desk::inbound(root, &m) {
+                Ok(v) => respond_json(stream, 201, &v),
+                Err(e) => respond_err(stream, 400, &e),
+            },
+        },
+        // Replies go out only after approval unless an admin deliberately switches to auto-send.
+        ("POST", "/api/desk/estimating/mode") if !is_admin => respond_err(stream, 403, "forbidden: only admins can change how estimate replies are sent"),
+        ("POST", "/api/desk/estimating/mode") => match estimating::set_mode(root, body["mode"].as_str().unwrap_or(""), body["confirm"] == true) {
+            Ok(v) => respond_json(stream, 200, &v),
+            Err(e) => respond_err(stream, 400, &e),
+        },
+        // Prices and customer contracts: the estimator, project managers and admins.
+        ("GET", "/api/desk/estimates")
+            if auth_enforced
+                && !is_admin
+                && !principal.is_some_and(|p| p.role == auth::Role::Pm || p.home_person_id == desk::estimator_id(root)) =>
+        {
+            respond_err(stream, 403, "forbidden: estimates are limited to the estimator, project managers and admins")
+        }
+        ("GET", "/api/desk/estimates") => match desk::estimator_cfg(root) {
+            Ok(est) => respond_json(stream, 200, &estimating::list(root, &est)),
+            Err(e) => respond_err(stream, 404, &e),
+        },
+        ("POST", "/api/desk/demo/seed") if is_admin => {
+            if let Err(e) = mail::seed_demo(root) {
+                return Some(respond_err(stream, 500, &e));
+            }
+            // With sign-in on, give each demo employee a login whose role fits the job, so the
+            // demo can be driven as that person. The password is the one the presenter supplies.
+            if let Some(pw) = body["demo_password"].as_str().filter(|_| auth_enforced) {
+                for emp in mail::directory(root) {
+                    let id = emp["id"].as_str().unwrap_or("");
+                    let role = match id {
+                        "joe-marino" => "ae",
+                        "dana-whitfield" => "pm",
+                        "lena-ortiz" => "office",
+                        _ => "installer",
+                    };
+                    if state.auth.find_by_username(id).is_some() {
+                        continue;
+                    }
+                    if let Err((_, e)) = state.auth.create_user(id, pw, role, emp["name"].as_str(), emp["email"].as_str(), &state.people, root) {
+                        return Some(respond_err(stream, 400, &e));
+                    }
+                }
+            }
+            for emp in mail::directory(root) {
+                let exists = state.people.read().unwrap().people.iter().any(|p| p.id == emp["id"].as_str().unwrap_or(""));
+                if !exists {
+                    let p = {
+                        let mut people = state.people.write().unwrap();
+                        let p = people.add(emp["name"].as_str().unwrap_or(""), emp["role"].as_str().unwrap_or(""));
+                        people.save(root);
+                        p
+                    };
+                    let _ = runtime_for(state, &p);
+                }
+            }
+            let est = match desk::estimator_cfg_for(root, "dana-whitfield") {
+                Ok(c) => c,
+                Err(e) => return Some(respond_err(stream, 500, &e)),
+            };
+            match estimating::seed_demo(root, &est, &body["smtp"]) {
+                Ok(cfg) => respond_json(stream, 201, &json!({"seeded": true, "estimating": cfg})),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        _ => respond_err(stream, 404, "not found"),
+    })
+}

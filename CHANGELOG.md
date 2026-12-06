@@ -11,6 +11,7 @@ itself from the newest release (see README, "Versions and updates").
 - A mail send always waits for approval, even when you asked for it in your own words.
 
 ### Added
+- The office desk is back: customer change emails get a priced reply held for the estimator's approval, the signed-off contract amendment, and company mail routed to whoever owns it with per-person visibility and an admin audit. Sending replies automatically is off by default and only an admin can switch it on.
 - **Connections** page in the management app: one list of the apps Ergon can connect to (Microsoft 365, Teams, Google Workspace, Slack, QuickBooks Online, any IMAP/SMTP mail, webhooks), each marked Proven, Built or Not yet proven, with what the agent can do there, which actions wait for approval, and the steps the company's administrator takes once.
 - An administrator chooses **Read only** or **Read and change** for Microsoft 365 and Google Workspace. Read only asks the provider for read permission alone and refuses every send, post and save before an approval card is raised.
 - Microsoft 365: search mail and find OneDrive files.

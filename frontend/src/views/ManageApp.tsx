@@ -51,6 +51,7 @@ import {
 } from "@/components/kibo-ui/kanban";
 import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
+import { DeskView } from "@/views/DeskView";
 import { ModelKeysPanel } from "@/views/ModelKeysPanel";
 import { ConnectionsPanel } from "@/views/ConnectionsPanel";
 import { EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
@@ -2601,6 +2602,7 @@ export function ManageApp({
         {section === "fleet" && renderFleet()}
         {section === "growth" && renderGrowthPulse()}
         {section === "readiness" && renderReadinessEvals()}
+        {section === "desk" && <DeskView isAdmin />}
         {section === "keys" && <ModelKeysPanel />}
         {section === "connections" && <ConnectionsPanel />}
         {section === "governance" && renderGovernance()}

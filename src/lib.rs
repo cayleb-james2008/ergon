@@ -22,6 +22,7 @@ pub mod contracts;
 pub mod decision_classifier;
 pub mod decision_log;
 pub mod delegation_audit;
+pub mod desk;
 pub mod desktop_control;
 pub mod desktop_driver;
 pub mod docs;
