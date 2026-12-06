@@ -1575,9 +1575,6 @@ pub fn run(default_mode: &str) {
         std::process::exit(run_export_handoff_cli(&opts));
     }
     if opts.service_mode {
-        if opts.service_action.as_deref() == Some("run") {
-            guard_new_version();
-        }
         std::process::exit(run_service_cli(&opts));
     }
     if opts.user_mode {

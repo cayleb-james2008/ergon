@@ -35,7 +35,7 @@ Run on a schedule by Ergon itself (`src/it_duties.rs`, `src/phish.rs`), not by a
 
 - Weekly access review of Ergon's own accounts and access keys.
 - Mail check on new mail in connected Outlook mailboxes: suspicious messages are held for a yes or no. Rule based, so it can miss a clever fake or hold a real message.
-- Backups, restore test, updates and certificate expiry are watched by the box watch (`src/watch.rs`).
+- Backups, restore test, updates, free disk and memory (Windows and Linux) and certificate expiry are watched by the box watch (`src/watch.rs`). A bad update is put back automatically; the Windows proof is `packaging/windows/vm-rollback-test.ps1`.
 
 Not covered: installed software and patch levels on PCs, the operating system under Ergon, accounts inside Microsoft, Google and other apps, and mail that never reaches a connected Outlook mailbox. Box Health lists these as Partly or Not covered.
 

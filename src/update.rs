@@ -764,6 +764,11 @@ fn relaunch(exe: &Path, args: &[String]) -> Result<(), String> {
 
 #[cfg(windows)]
 fn relaunch(exe: &Path, args: &[String]) -> Result<(), String> {
+    // As the service, fail on purpose: its recovery action starts the program now in place, still as the
+    // service. A copy started here would run outside it, leaving the service stopped.
+    if crate::service::running_as_service() {
+        std::process::exit(1);
+    }
     std::process::Command::new(exe).args(args).spawn().map_err(|e| format!("could not start the new build: {e}"))?;
     std::process::exit(0);
 }
@@ -1514,7 +1519,6 @@ mod tests {
 
     /// An install as an update leaves it: the new program in place, the one it
     /// replaced beside it, and the new version on trial.
-    #[cfg(unix)]
     fn on_trial(name: &str) -> (PathBuf, PathBuf) {
         let dir = tmp(name);
         let exe = fake_exe(&dir, "0.3.0");
@@ -1559,7 +1563,6 @@ mod tests {
         assert_eq!(read_record(&exe).undone, None);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_version_that_stays_silent_is_swapped_back_without_waiting_for_a_restart() {
         let (_dir, exe) = on_trial("silent");
@@ -1569,7 +1572,6 @@ mod tests {
         assert_eq!(read_record(&exe), Record { trial: None, undone: Some("0.3.0".into()) });
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_confirmed_or_stopping_version_is_left_in_place() {
         let (_dir, exe) = on_trial("answered");
@@ -1581,7 +1583,6 @@ mod tests {
         assert_eq!(read_record(&exe), Record::default());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_program_put_there_some_other_way_is_not_on_trial() {
         let (_dir, exe) = on_trial("replaced");

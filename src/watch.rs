@@ -90,7 +90,18 @@ fn disk_free(path: &Path) -> Option<(u64, u64)> {
     let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
     (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| (s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64))
 }
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn disk_free(path: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetDiskFreeSpaceExW(dir: *const u16, caller_free: *mut u64, total: *mut u64, any_free: *mut u64) -> i32;
+    }
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let (mut free, mut total, mut any) = (0u64, 0u64, 0u64);
+    (unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, &mut total, &mut any) } != 0).then_some((free, total))
+}
+#[cfg(not(any(unix, windows)))]
 fn disk_free(_: &Path) -> Option<(u64, u64)> {
     None
 }
@@ -114,7 +125,27 @@ fn num(path: &str, key: &str) -> Option<u64> {
     line.split_whitespace().find_map(|w| w.parse().ok())
 }
 
+/// (available, total) bytes of the machine's physical memory.
+#[cfg(windows)]
+fn memory() -> Option<(u64, u64)> {
+    #[repr(C)]
+    struct MemoryStatus {
+        length: u32,
+        load: u32,
+        total: u64,
+        avail: u64,
+        rest: [u64; 5],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(status: *mut MemoryStatus) -> i32;
+    }
+    let mut m = MemoryStatus { length: std::mem::size_of::<MemoryStatus>() as u32, load: 0, total: 0, avail: 0, rest: [0; 5] };
+    (unsafe { GlobalMemoryStatusEx(&mut m) } != 0).then_some((m.avail, m.total))
+}
+
 /// (available, total) bytes: the container's limit when it has one, else the machine's.
+#[cfg(not(windows))]
 fn memory() -> Option<(u64, u64)> {
     if let (Some(max), Some(cur)) = (num("/sys/fs/cgroup/memory.max", ""), num("/sys/fs/cgroup/memory.current", "")) {
         return Some((max.saturating_sub(cur), max));
@@ -239,7 +270,7 @@ fn not_covered() -> [Value; 2] {
 /// The IT job, area by area, with what Ergon really does today. Edit this when a feature lands or goes.
 const IT_DESK: [(&str, &str, &str); 8] = [
     ("Backups and restore", "covered", "Scheduled backups, a daily restore test of the newest one, and an alert when either goes stale or fails."),
-    ("Updates and patching", "partly", "Ergon updates itself and swaps back a bad update. The operating system underneath is not patched by Ergon."),
+    ("Updates and patching", "partly", "Ergon updates itself and puts the old version back if a new one will not start or does not answer (tested on Windows and Linux). Free disk and memory are watched on Windows and Linux. The operating system underneath is not patched by Ergon."),
     ("Accounts and access", "partly", "Admins add people, reset passwords, turn accounts off, and failed sign-ins are throttled and watched."),
     ("Onboarding and offboarding", "partly", "One approval sets up a new person (account, starter agent set, mail directory) or shuts a leaver down (sessions, keys, saved sign-ins, files and mail handed over, undo window). Ergon cannot remove access inside Microsoft, Google or other outside apps, or enroll a PC for them."),
     ("Device and software inventory", "partly", "Enrolled PCs are listed with their status. Installed software and patch levels are not collected."),
@@ -321,6 +352,20 @@ mod tests {
         assert_eq!(status(&r, "backup"), "bad");
         assert_eq!(r["status"], "bad");
         assert_eq!(status(&r, "host_patching"), "na");
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn disk_and_memory_are_read_on_this_system() {
+        let (free, total) = disk_free(&std::env::temp_dir()).expect("disk readings");
+        assert!(total > 0 && free <= total, "disk {free}/{total}");
+        eprintln!("disk free {free} of {total} bytes");
+        let (avail, total) = memory().expect("memory readings");
+        eprintln!("memory available {avail} of {total} bytes");
+        assert!(total > 0 && avail <= total, "memory {avail}/{total}");
+        let r = collect(&inputs(&tmp("readings")), now());
+        assert_ne!(status(&r, "disk"), "na");
+        assert_ne!(status(&r, "memory"), "na");
     }
 
     #[test]

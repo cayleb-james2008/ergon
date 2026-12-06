@@ -438,6 +438,10 @@ impl ServiceStatusReport {
 /// Runs the Ergon server headlessly with the supplied service configuration.
 fn run_headless_server(cfg: &ServiceConfig) -> Result<(), String> {
     validate_service_config(cfg)?;
+    // Here, not before the service manager is told, so a swap-back can hand over through its recovery.
+    if let Ok(exe) = std::env::current_exe() {
+        crate::update::guard_start(&exe, env!("CARGO_PKG_VERSION"), &std::env::args().skip(1).collect::<Vec<_>>());
+    }
     std::fs::create_dir_all(&cfg.data_dir)
         .map_err(|e| format!("cannot create data dir {}: {e}", cfg.data_dir.display()))?;
     // Configure process environment for the server without opening any browser window.
@@ -985,6 +989,11 @@ mod win_scm {
         std::process::exit(0);
     }
 
+    /// True once the service manager has started this process as the service.
+    pub fn running_as_service() -> bool {
+        SCM_CTX.get().is_some_and(|c| *c.status_handle.lock().unwrap() != 0)
+    }
+
     pub fn dispatch_or_run(cfg: &ServiceConfig) -> Result<(), String> {
         let _ = SCM_CTX.set(ScmContext {
             cfg: cfg.clone(),
@@ -1018,6 +1027,12 @@ mod win_scm {
 #[cfg(windows)]
 pub fn run_service(cfg: &ServiceConfig) -> Result<(), String> {
     win_scm::dispatch_or_run(cfg)
+}
+
+/// Whether the Windows service manager is running this process as the service.
+#[cfg(windows)]
+pub fn running_as_service() -> bool {
+    win_scm::running_as_service()
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]

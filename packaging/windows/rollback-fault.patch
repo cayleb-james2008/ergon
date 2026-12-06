@@ -1,0 +1,25 @@
+--- a/src/service.rs	2026-12-06 07:29:48.294998444 -0500
++++ b/src/service.rs	2026-12-06 07:29:48.294998444 -0500
+@@ -454,6 +454,9 @@
+     }
+ 
+     let app_cfg = crate::Config::from_env();
++    if option_env!("ERGON_PROOF_FAULT") == Some("crash") {
++        std::process::exit(3);
++    }
+     let listener = TcpListener::bind((cfg.host.trim(), cfg.port)).map_err(|e| {
+         // Taken, or the network not up yet: not a newly installed version's fault.
+         crate::update::trial_stopped_on_purpose();
+@@ -465,6 +468,12 @@
+         cfg.host.trim(),
+         cfg.port
+     );
++    if option_env!("ERGON_PROOF_FAULT") == Some("hang") {
++        let _l = listener;
++        loop {
++            std::thread::sleep(std::time::Duration::from_secs(3600));
++        }
++    }
+     crate::serve_with_updates(listener, app_cfg).map_err(|e| format!("server error: {e}"))
+ }
+ 
