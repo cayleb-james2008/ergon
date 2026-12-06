@@ -20,7 +20,8 @@ fn scans_are_read_when_the_add_on_is_there_and_say_so_when_it_is_not() {
 
     std::env::set_var("ERGON_OCR_DIR", root.join("no-add-on"));
     assert!(ocr::ocr_pdf_pages(&pdf).unwrap_err().contains("not installed"));
-    assert!(ocr::view(&pdf, "scanned-invoice.pdf").unwrap().unwrap_err().contains("not installed"));
+    assert!(ocr::view(&pdf, "scanned-invoice.pdf").is_none()); // the usual reader answers
+    assert!(ergon_rs::docs::agent_view(&pdf, "scanned-invoice.pdf", ergon_rs::docs::DocKind::Pdf, None).unwrap_err().contains("add-on"));
     // The import still works: the page is kept as a row saying it could not be read.
     assert!(import(json!({ "source": "scan", "file": "scanned-invoice.pdf" })).unwrap().contains("\"rows\":1"));
     assert!(import(json!({ "source": "lines", "file": "scanned-invoice.pdf", "sheet": "table" })).unwrap_err().contains("not installed"));
@@ -33,6 +34,13 @@ fn scans_are_read_when_the_add_on_is_there_and_say_so_when_it_is_not() {
         assert!(out.contains("\"rows\":4") && out.contains("Unit price"), "{out}");
         let seen = ocr::view(&cfg.workspace_dir.join("scanned-invoice.jpg"), "scanned-invoice.jpg").unwrap().unwrap();
         assert!(seen.contains("TOTAL DUE: 504.08"), "{seen}");
+        // A typed page followed by a scanned one: only the scan is read.
+        let typed = cfg.workspace_dir.join("typed.pdf");
+        std::fs::write(&typed, ergon_rs::docs::markdown_to_pdf("Typed cover letter.", "Cover", None)).unwrap();
+        let mixed = cfg.workspace_dir.join("mixed.pdf");
+        assert!(std::process::Command::new("pdfunite").args([&typed, &pdf, &mixed]).status().unwrap().success());
+        let pages = ocr::document_pages(&mixed).unwrap();
+        assert!(pages.len() == 2 && pages[0].contains("Typed cover") && pages[1].contains("HS-20931"), "{pages:?}");
     }
     let _ = std::fs::remove_dir_all(&root);
 }

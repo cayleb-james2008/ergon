@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 // shortcut: a fixed cap, raise it or queue in the background when long scans show up.
 pub const MAX_PAGES: usize = 50;
 const PAGE_LIMIT: Duration = Duration::from_secs(600);
-type Last = Option<(PathBuf, SystemTime, u64, Vec<String>)>;
+type Last = Option<((PathBuf, SystemTime, u64, Vec<usize>), Vec<String>)>;
 /// A run needs about 8 GB of memory, so only one at a time. Keeps the last result,
 /// so reading on through a long scan does not read it all again.
 static BUSY: Mutex<Last> = Mutex::new(None);
@@ -36,7 +36,7 @@ pub fn is_picture(path: &Path) -> bool {
 
 /// The text of each page of a scanned PDF (or of one picture), in order. Table rows read `a | b | c`.
 pub fn ocr_pdf_pages(path: &Path) -> Result<Vec<String>, String> {
-    Ok(scan(path)?.iter().map(|p| plain(p)).collect())
+    Ok(scan(path, &[])?.iter().map(|p| plain(p)).collect())
 }
 
 /// Each page's text: the PDF's own text where it has one, the add-on's reading
@@ -45,46 +45,57 @@ pub fn document_pages(path: &Path) -> Result<Vec<String>, String> {
     if is_picture(path) {
         return ocr_pdf_pages(path);
     }
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let mut pages = crate::docs::pdf_extract_pages_raw(&bytes)?;
-    if installed() && pages.iter().any(|p| p.trim().is_empty()) {
-        for (page, read) in pages.iter_mut().zip(ocr_pdf_pages(path)?) {
-            if page.trim().is_empty() {
-                *page = read;
-            }
-        }
+    fill(path, typed_pages(path)?)
+}
+
+fn typed_pages(path: &Path) -> Result<Vec<String>, String> {
+    crate::docs::extract_pdf_pages_isolated(std::fs::read(path).map_err(|e| e.to_string())?)
+}
+
+fn fill(path: &Path, mut pages: Vec<String>) -> Result<Vec<String>, String> {
+    let blank: Vec<usize> = (1..=pages.len()).filter(|n| pages[n - 1].trim().is_empty()).collect();
+    if blank.is_empty() || !installed() {
+        return Ok(pages);
+    }
+    match scan(path, &blank) {
+        Ok(read) => blank.iter().zip(read).for_each(|(n, text)| pages[n - 1] = plain(&text)),
+        // A typed document with a few unreadable pages is still worth having.
+        Err(e) if blank.len() == pages.len() => return Err(e),
+        Err(_) => {}
     }
     Ok(pages)
 }
 
-/// What `read_file` shows for a picture of a page or a scanned PDF; `None` leaves it to the usual reader.
+/// What `read_file` shows for a picture of a page or a PDF with scanned pages; `None` leaves it to the usual reader.
 pub fn view(path: &Path, rel: &str) -> Option<Result<String, String>> {
-    if !is_picture(path) {
-        let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-        let pages = std::fs::read(path).ok().filter(|_| pdf).and_then(|b| crate::docs::pdf_extract_pages_raw(&b).ok())?;
-        if !pages.iter().any(|p| p.trim().is_empty()) {
+    let pages = if is_picture(path) {
+        ocr_pdf_pages(path)
+    } else {
+        if !installed() {
             return None;
         }
-        if !installed() {
-            // Partly typed: show what there is rather than refuse.
-            return pages.iter().all(|p| p.trim().is_empty()).then(|| Err(format!("{rel}: {NOT_INSTALLED}")));
+        let typed = typed_pages(path).ok()?;
+        if !typed.iter().any(|p| p.trim().is_empty()) {
+            return None;
         }
-    }
-    Some(document_pages(path).map(|p| format!("(read from {} scanned or typed page(s) of {rel})\n{}", p.len(), p.join("\n\n"))).map_err(|e| format!("{rel}: {e}")))
+        fill(path, typed)
+    };
+    Some(pages.map(|p| format!("({} page(s) of {rel}, scanned ones read by the add-on)\n{}", p.len(), p.join("\n\n"))).map_err(|e| format!("{rel}: {e}")))
 }
 
-/// The reader's raw output per page, tables as HTML.
-fn scan(path: &Path) -> Result<Vec<String>, String> {
+/// The reader's raw output, tables as HTML, for the given page numbers (none: every page).
+fn scan(path: &Path, only: &[usize]) -> Result<Vec<String>, String> {
     if !installed() {
         return Err(NOT_INSTALLED.into());
     }
+    if only.len() > MAX_PAGES {
+        return Err(format!("more than {MAX_PAGES} scanned pages; split the file first"));
+    }
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
-    let stamp = (path.to_path_buf(), meta.modified().map_err(|e| e.to_string())?, meta.len());
+    let stamp = (path.to_path_buf(), meta.modified().map_err(|e| e.to_string())?, meta.len(), only.to_vec());
     let mut last = BUSY.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((p, m, n, pages)) = last.as_ref() {
-        if (p, m, n) == (&stamp.0, &stamp.1, &stamp.2) {
-            return Ok(pages.clone());
-        }
+    if let Some((_, pages)) = last.as_ref().filter(|(s, _)| *s == stamp) {
+        return Ok(pages.clone());
     }
     static RUN: AtomicU32 = AtomicU32::new(0);
     let tmp = std::env::temp_dir().join(format!("ergon-ocr-{}-{}", std::process::id(), RUN.fetch_add(1, Ordering::Relaxed)));
@@ -93,16 +104,16 @@ fn scan(path: &Path) -> Result<Vec<String>, String> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
     make.create(&tmp).map_err(|e| format!("temporary folder: {e}"))?;
-    let out = read_pages(path, &tmp);
+    let out = read_pages(path, &tmp, only);
     let _ = std::fs::remove_dir_all(&tmp);
     let pages = out?;
-    *last = Some((stamp.0, stamp.1, stamp.2, pages.clone()));
+    *last = Some((stamp, pages.clone()));
     Ok(pages)
 }
 
-fn read_pages(path: &Path, tmp: &Path) -> Result<Vec<String>, String> {
+fn read_pages(path: &Path, tmp: &Path, only: &[usize]) -> Result<Vec<String>, String> {
     let is_pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-    let images = if is_pdf { rasterize(path, tmp)? } else { vec![path.to_path_buf()] };
+    let images = if is_pdf { rasterize(path, tmp, only)? } else { vec![path.to_path_buf()] };
     let d = addon_dir();
     images
         .iter()
@@ -119,11 +130,15 @@ fn read_pages(path: &Path, tmp: &Path) -> Result<Vec<String>, String> {
         .collect()
 }
 
-fn rasterize(pdf: &Path, tmp: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut cmd = Command::new("pdftoppm");
-    // -scale-to bounds the picture size whatever page size the file claims.
-    cmd.args(["-png", "-scale-to", "1650", "-l", &(MAX_PAGES + 1).to_string()]).arg(pdf).arg(tmp.join("p"));
-    run(cmd, &tmp.join("raster.txt")).map_err(|e| format!("could not open the PDF (needs poppler-utils): {e}"))?;
+fn rasterize(pdf: &Path, tmp: &Path, only: &[usize]) -> Result<Vec<PathBuf>, String> {
+    // One run for the whole file, or one per wanted page.
+    let ranges: Vec<(usize, usize)> = if only.is_empty() { vec![(1, MAX_PAGES + 1)] } else { only.iter().map(|&n| (n, n)).collect() };
+    for (from, to) in ranges {
+        let mut cmd = Command::new("pdftoppm");
+        // -scale-to bounds the picture size whatever page size the file claims.
+        cmd.args(["-png", "-scale-to", "1650", "-f", &from.to_string(), "-l", &to.to_string()]).arg(pdf).arg(tmp.join("p"));
+        run(cmd, &tmp.join("raster.txt")).map_err(|e| format!("could not open the PDF (needs poppler-utils): {e}"))?;
+    }
     let mut pages: Vec<PathBuf> = std::fs::read_dir(tmp)
         .map_err(|e| e.to_string())?
         .flatten()
@@ -192,7 +207,7 @@ fn plain(page: &str) -> String {
 
 /// The tables of a scanned document, as rows.
 pub fn document_tables(path: &Path) -> Result<Vec<Vec<Vec<String>>>, String> {
-    Ok(tables(&scan(path)?))
+    Ok(tables(&scan(path, &[])?))
 }
 
 /// The tables in the pages, as rows. A table carried over to the next page

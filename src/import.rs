@@ -182,10 +182,12 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
 fn document(rel: &str, parts: Vec<String>) -> Result<Table, String> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut run = String::new();
+    let low = rel.to_ascii_lowercase();
+    let prose = low.ends_with(".txt") || low.ends_with(".md");
     for part in parts {
         let part = part.trim();
-        if part.is_empty() { if rel.ends_with(".txt") || rel.ends_with(".md") { continue; } else { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), "[no text on this page: a scan that needs reading by OCR]".into()]); continue; } }
-        if !(rel.ends_with(".txt") || rel.ends_with(".md")) { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), part.into()]); continue; }
+        if part.is_empty() { if prose { continue; } else { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), "[no text on this page: a scan that needs reading by OCR]".into()]); continue; } }
+        if !prose { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), part.into()]); continue; }
         if !run.is_empty() && run.len() + part.len() > 4000 { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), std::mem::take(&mut run)]); }
         if !run.is_empty() { run.push_str("\n\n"); }
         run.push_str(part);

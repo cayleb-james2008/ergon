@@ -1148,7 +1148,7 @@ fn format_pdf_error(e: &str) -> String {
 }
 
 #[cfg(not(panic = "abort"))]
-fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
+pub(crate) fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
     install_quiet_panic_hook();
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -1169,7 +1169,7 @@ fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
 }
 
 #[cfg(panic = "abort")]
-fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
+pub(crate) fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
     use std::io::Read as _;
     use std::process::{Command, Stdio};
     let exe = std::env::current_exe().map_err(|_| "could not start the PDF reader".to_string())?;
@@ -1241,7 +1241,7 @@ pub fn pdf_to_text(bytes: Vec<u8>) -> Result<(String, usize), String> {
         out.push('\n');
     }
     if out.trim().is_empty() {
-        return Err("this PDF has no text layer (it is probably a scan or photo); Ergon cannot read text from images yet".into());
+        return Err("this PDF has no text layer (it is probably a scan or photo); reading it needs the document-reading add-on, which an administrator can install".into());
     }
     Ok((tidy_lines(&out), n))
 }
