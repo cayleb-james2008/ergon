@@ -612,6 +612,13 @@ pub fn post_cards(root: &Config, id: &str, admin_dirs: &[PathBuf]) -> usize {
     n
 }
 
+/// A yes to a change request about Ergon itself becomes a support ticket for the team. Safe to call twice.
+pub fn open_ticket(root: &Config, person_dir: &std::path::Path, person: &crate::Person, id: &str) {
+    let Some(p) = get(root, id).filter(|p| s(p, "kind") == "app_change" && s(p, "status") == "accepted") else { return };
+    let args = json!({"title": s(&p, "title"), "description": format!("{}\n\nSignals: {}", s(&p, "why"), p["evidence"]), "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
+    let _ = crate::support_tickets::create_ticket(&root.data_dir, person_dir, &person.id, &person.name, &args);
+}
+
 /// Settles the card: a yes approves, a no denies. `None` for any other kind of card.
 pub fn settle(root: &Config, decision: &Value, approve_it: bool) -> Option<String> {
     if s(decision, "kind") != KIND {
@@ -707,9 +714,16 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     let pct = |r: &Option<(usize, f64)>| r.map_or("no data".to_string(), |(n, v)| format!("{:.0}% of {n}", v * 100.0));
     let mut lines = vec![
         format!("Ergon this week: {} change(s) proposed, {} adopted, {} declined, {} undone.", count("proposed"), count("adopted"), count("denied"), count("undone")),
-        format!("People said yes to {} of Ergon's suggestions this week, against {} the week before.", pct(&this), pct(&last)),
-        format!("Time saved: about {:.0} minutes (modeled from the minutes per task your company set, not measured by a clock).", minutes),
     ];
+    if this.is_some() || last.is_some() {
+        lines.push(format!("People said yes to {} of Ergon's suggestions this week, against {} the week before.", pct(&this), pct(&last)));
+    }
+    if minutes > 0.0 {
+        lines.push(format!("Time saved: about {minutes:.0} minutes (modeled from the minutes per task your company set, not measured by a clock)."));
+    }
+    for p in all.iter().filter(|p| s(p, "status") == "accepted" && log.iter().any(|e| s(e, "event") == "accepted" && s(e, "proposal_id") == s(p, "id"))) {
+        lines.push(format!("Sent to the Ergon team: {}.", s(p, "title")));
+    }
     for c in &changes {
         lines.push(format!("Better: {} (held-back score {:.0}% to {:.0}%). You can undo it.", s(c, "title"), c["before"].as_f64().unwrap_or(0.0) * 100.0, c["after"].as_f64().unwrap_or(0.0) * 100.0));
     }

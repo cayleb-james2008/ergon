@@ -1,6 +1,6 @@
 use super::*;
 
-fn is_admin_caller(
+pub(super) fn is_admin_caller(
     state: &AppState,
     req: &Request,
     person: &Person,

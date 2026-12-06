@@ -1283,7 +1283,11 @@ pub(super) fn settle_it_change(
     }
     if let Some(outcome) = crate::it_duties::settle(&state.cfg, decision, approve)
         .or_else(|| crate::desk::orders::settle(&state.cfg, decision, approve))
-        .or_else(|| crate::improve::settle(&state.cfg, decision, approve))
+        .or_else(|| {
+            let out = crate::improve::settle(&state.cfg, decision, approve)?;
+            crate::improve::open_ticket(&state.cfg, &runtime.cfg.data_dir, person, decision["proposal_id"].as_str().unwrap_or(""));
+            Some(out)
+        })
     {
         let updated = records::set_decision_outcome(&runtime.cfg.data_dir, decision["id"].as_str()?, &outcome).unwrap_or_else(|| decision.clone());
         return Some((updated, outcome));
