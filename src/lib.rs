@@ -38,6 +38,7 @@ pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_memory;
 pub mod duties;
+pub mod import;
 pub mod improve;
 pub mod interactive_briefs;
 pub mod it_desk;
@@ -2236,7 +2237,8 @@ fn system_prompt_for_session(
          - publish_skill {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"entry\"], \"source\": \"<workflow script>\"}} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are workflow scripts whose main takes the declared params as strings in order and returns a string (or \"file:<name>\" after writing a file through host_workspace_write). A script that does not compile is refused.\n\
          - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
-         - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
+         - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
+         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it (admin, pm, ae, office).\n\
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
          - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
@@ -2940,6 +2942,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "invoke_connector" => "Preparing outbound connector delivery".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
+        "import_records" => "Importing older company data".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")
@@ -3715,6 +3718,7 @@ fn run_loop(
                     | "request_checkpoint"
                     | "browse_library"
                     | "write_company_memory"
+                    | "import_records"
                     | "build_tool"
                     | "test_tool"
                     | "improve_library_item"
