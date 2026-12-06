@@ -1809,6 +1809,10 @@ pub fn execute_tool_full(
             })
             .to_string())
         }
+        "import_records" => {
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            crate::import::import_records(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
+        }
         "query_company_db" => {
             let table = args["table"].as_str().unwrap_or("summary");
             let query = args["query"].as_str();
