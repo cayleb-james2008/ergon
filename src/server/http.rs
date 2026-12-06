@@ -753,7 +753,7 @@ pub(super) fn gate_authenticated(state: &AppState, req: &Request) -> bool {
     false
 }
 
-/// Update management is admin-only: in multi-user auth mode an authenticated
+/// Update management is admin-only: in multi-user auth mode only an authenticated
 /// `Role::Admin` principal (including audited break-glass) qualifies; otherwise
 /// fall back to the hosting-layer token / loopback rules in `is_update_admin`.
 pub(super) fn update_admin_ok(
@@ -762,8 +762,8 @@ pub(super) fn update_admin_ok(
     principal: Option<&auth::AuthPrincipal>,
     auth_enforced: bool,
 ) -> bool {
-    if auth_enforced && principal.is_some_and(|p| p.role == auth::Role::Admin) {
-        return true;
+    if auth_enforced {
+        return principal.is_some_and(|p| p.role == auth::Role::Admin);
     }
     is_update_admin(state, req)
 }
@@ -773,9 +773,9 @@ pub(super) fn update_admin_ok(
 /// - Explicit non-admin `X-Ergon-Role` always denies (`403`).
 /// - Dedicated `ERGON_ADMIN_TOKEN`, if set, must match.
 /// - Behind `ERGON_GATE_TOKEN`, allows ONLY authenticated admins presenting
-///   `Authorization: Bearer` / `X-Ergon-Token` / `X-Ergon-Admin-Token` matching the gate token,
-///   or a trusted hosting proxy's `X-Ergon-Role: admin` header. Never trusts editable
-///   `person.role` fields or standalone client-supplied `X-Ergon-Admin` headers.
+///   `Authorization: Bearer` / `X-Ergon-Token` / `X-Ergon-Admin-Token` matching the gate token.
+///   Never trusts a client-supplied `X-Ergon-Role: admin`, editable `person.role` fields
+///   or standalone `X-Ergon-Admin` headers.
 /// - Without `ERGON_GATE_TOKEN`, allows loopback local admins and refuses non-loopback LAN hosts.
 pub(super) fn is_update_admin(state: &AppState, req: &Request) -> bool {
     let bearer = bearer_token(req);
@@ -801,15 +801,9 @@ pub(super) fn is_update_admin(state: &AppState, req: &Request) -> bool {
         {
             return false;
         }
-        let token_admin = bearer.is_some_and(|t| ct_eq(t, gate_expected))
+        return bearer.is_some_and(|t| ct_eq(t, gate_expected))
             || x_token.is_some_and(|t| ct_eq(t, gate_expected))
             || x_admin_token.is_some_and(|t| ct_eq(t, gate_expected));
-        let role_admin = req
-            .actor_role
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(is_admin_role_label);
-        return token_admin || role_admin;
     }
 
     if x_admin_token.is_some() {
@@ -1668,7 +1662,32 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
         return Ok(());
     }
 
-    if path == "/api/keys"
+    // A leaked key must never become a way to take over its owner's password.
+    if path == "/api/auth/password" {
+        return Err("forbidden: API keys cannot change account passwords".to_string());
+    }
+
+    // A scoped key reaches the inbound MCP endpoint with its own `mcp` scope.
+    if method == "POST" && path == "/api/mcp/inbound" {
+        return if p.has_scope("mcp") {
+            Ok(())
+        } else {
+            Err("forbidden: API key lacks required scope 'mcp'".to_string())
+        };
+    }
+
+    // Webhook subscriptions are admin-only by role; a key reaches them with the `webhooks` scope.
+    if path == "/api/webhooks/subscriptions" || path.starts_with("/api/webhooks/subscriptions/") {
+        return if p.has_scope("webhooks") {
+            Ok(())
+        } else {
+            Err("forbidden: API key lacks required scope 'webhooks'".to_string())
+        };
+    }
+
+    // Every admin-only route (the central table, plus a few admin reads) needs the `admin` scope.
+    if auth::route_access(method, path) == auth::RouteAccess::RequireAdmin
+        || path == "/api/keys"
         || path.starts_with("/api/keys/")
         || path == "/api/auth/users"
         || path.starts_with("/api/auth/users/")
@@ -1702,22 +1721,6 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
             Ok(())
         } else {
             Err("forbidden: API key lacks required scope 'admin'".to_string())
-        };
-    }
-
-    if method == "POST" && path == "/api/mcp/inbound" {
-        return if p.has_scope("mcp") {
-            Ok(())
-        } else {
-            Err("forbidden: API key lacks required scope 'mcp'".to_string())
-        };
-    }
-
-    if path == "/api/webhooks/subscriptions" || path.starts_with("/api/webhooks/subscriptions/") {
-        return if p.has_scope("webhooks") {
-            Ok(())
-        } else {
-            Err("forbidden: API key lacks required scope 'webhooks'".to_string())
         };
     }
 

@@ -421,8 +421,8 @@ fn gated_admin_can_check_configure_mode_and_install_while_non_admins_get_403_and
     assert_eq!(checked["latest"], json!("99.0.0"));
     assert_eq!(checked["can_apply"], json!(true));
 
-    // Admin via X-Ergon-Gate + X-Ergon-Role: admin can install the update for real (NO blanket 403!).
-    let (st, installed) = req_http(
+    // A client-sent `X-Ergon-Role: admin` is not proof of anything: refused.
+    let (st, _) = req_http(
         port,
         "POST",
         "/api/update/install",
@@ -430,6 +430,20 @@ fn gated_admin_can_check_configure_mode_and_install_while_non_admins_get_403_and
         &[
             ("X-Ergon-Gate", "GateSecret-99"),
             ("X-Ergon-Role", "admin"),
+        ],
+        Some("{}"),
+    );
+    assert_eq!(st, 403, "X-Ergon-Role must not grant update rights");
+
+    // Admin presenting the gate token as an admin token can install the update for real.
+    let (st, installed) = req_http(
+        port,
+        "POST",
+        "/api/update/install",
+        &remote_host,
+        &[
+            ("X-Ergon-Gate", "GateSecret-99"),
+            ("X-Ergon-Admin-Token", "GateSecret-99"),
         ],
         Some("{}"),
     );

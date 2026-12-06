@@ -347,9 +347,23 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         ("GET" | "PUT" | "POST" | "PATCH", "/api/identity")
         | ("POST", "/api/identity/reroll") => RouteAccess::AuthenticatedSelf,
         ("GET" | "PUT" | "POST", "/api/config") => RouteAccess::RequireAdmin,
-        ("POST", "/api/update/check" | "/api/update/apply" | "/api/update/restart") => {
-            RouteAccess::RequireAdmin
-        }
+        (
+            "POST",
+            "/api/update/check"
+                | "/api/update/apply"
+                | "/api/update/restart"
+                | "/api/update/mode"
+                | "/api/update/install",
+        ) => RouteAccess::RequireAdmin,
+        // Desk and improvement-queue administration (handlers re-check the role too).
+        ("GET" | "POST", "/api/desk/inbox" | "/api/desk/inbox/check")
+        | (
+            "POST",
+            "/api/desk/estimating/mode" | "/api/desk/demo/seed" | "/api/desk/orders",
+        ) => RouteAccess::RequireAdmin,
+        // Anyone may file a signal or a proposal; reading the queue and deciding is for admins.
+        ("POST", "/api/improve/signal" | "/api/improve/proposals") => RouteAccess::AuthenticatedSelf,
+        (_, p) if p == "/api/improve" || p.starts_with("/api/improve/") => RouteAccess::RequireAdmin,
         ("GET", "/api/security") | ("POST", "/api/security/policy") => RouteAccess::RequireAdmin,
         (_, p) if p == "/api/backups" || p.starts_with("/api/backups/") => {
             RouteAccess::RequireAdmin
@@ -417,13 +431,13 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             if p == "/api/webhooks/subscriptions"
                 || p.starts_with("/api/webhooks/subscriptions/") =>
         {
-            RouteAccess::RequireClientManage
+            RouteAccess::RequireAdmin
         }
         ("GET", "/api/evolution/scores") => RouteAccess::AuthenticatedSelf,
         ("GET", p) if p.starts_with("/api/evolution/history/") => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/evolution/outcomes") => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/evolution/cases" | "/api/evolution/propose" | "/api/evolution/rollback") => {
-            RouteAccess::RequireClientManage
+            RouteAccess::RequireAdmin
         }
         ("GET", "/api/quality-bars") => RouteAccess::AuthenticatedSelf,
         ("GET" | "POST", p) if p.starts_with("/api/quality-bars/") => {
@@ -446,14 +460,19 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         }
         ("GET" | "POST", p) if p.starts_with("/api/management/") => RouteAccess::RequireAdmin,
         // One voice engine serves everyone, and installing it downloads up to 2 GB.
-        ("POST", "/api/voice/install" | "/api/voice/install/cancel" | "/api/voice/uninstall") => {
+        (
+            "POST",
+            "/api/voice/install"
+                | "/api/voice/install/cancel"
+                | "/api/voice/uninstall"
+                | "/api/voice/settings",
+        ) => {
             RouteAccess::RequireAdmin
         }
         ("GET", "/api/voice/config" | "/api/voice/status")
         | (
             "POST",
             "/api/voice/turn"
-                | "/api/voice/settings"
                 | "/api/voice/turn-check"
                 | "/api/voice/stt"
                 | "/api/voice/tts",
@@ -2813,7 +2832,7 @@ mod tests {
         );
         assert_eq!(
             route_access("POST", "/api/webhooks/subscriptions"),
-            RouteAccess::RequireClientManage
+            RouteAccess::RequireAdmin
         );
         assert_eq!(
             route_access("GET", "/api/evolution/scores"),
@@ -2821,7 +2840,7 @@ mod tests {
         );
         assert_eq!(
             route_access("POST", "/api/evolution/propose"),
-            RouteAccess::RequireClientManage
+            RouteAccess::RequireAdmin
         );
         assert_eq!(
             route_access("POST", "/api/evolution/outcomes"),
