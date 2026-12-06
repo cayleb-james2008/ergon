@@ -331,7 +331,7 @@ fn dispatch_node_action(
     if matches!(worker_role, "diag-scout" | "verifier" | "read_only")
         && (method.starts_with("input.")
             || method == "fs.write"
-            || (method == "exec.run" && params["read_only"].as_bool() != Some(true)))
+            || method == "exec.run")
     {
         return Err(format!(
             "forbidden: read-only worker '{worker_id}' ({worker_role}) cannot invoke '{method}'"
@@ -787,7 +787,7 @@ pub fn solve_ticket_sync(
             o["verify_command"]
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
-                .map(|cmd| ("exec.run", json!({ "command": cmd, "read_only": true })))
+                .map(|cmd| ("exec.run", json!({ "command": cmd })))
                 .or_else(|| {
                     o["verify_file_path"]
                         .as_str()
@@ -798,13 +798,17 @@ pub fn solve_ticket_sync(
 
         if let Some((vm, vp)) = verify_check {
             swarm.emit_tool_activity("verifier", vm, nid, "running");
+            // A command can change the machine whatever it is called, so the
+            // admin's own verify_command runs with the admin's authority, not
+            // as the read-only verifier.
+            let verify_role = if vm == "exec.run" { "admin" } else { "verifier" };
             match dispatch_node_action(
                 root_data_dir,
                 nid,
                 vm,
                 vp,
                 "verifier",
-                "verifier",
+                verify_role,
                 admin_person_id,
                 ticket_id,
                 before_ref.as_deref(),

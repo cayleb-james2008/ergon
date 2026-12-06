@@ -1207,7 +1207,8 @@ fn document_titled_error_still_reports_success() {
         res.is_ok(),
         "a title starting with 'error:' must not be read as a failure: {res:?}"
     );
-    let f = cfg.workspace_dir.join("error: Weekly Report.md");
+    // ':' cannot be in a file name, so it is written as " -".
+    let f = cfg.workspace_dir.join("error - Weekly Report.md");
     assert!(f.exists(), "the document is written");
     assert!(std::fs::read_to_string(&f).unwrap().contains("body text"));
 }

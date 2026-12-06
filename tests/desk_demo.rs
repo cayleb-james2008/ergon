@@ -223,6 +223,9 @@ fn draft_mode_estimate_to_signed_off_contract() {
     // Karen says yes: contract amended, sent with attachment, one sign-off waits for Dana.
     let r = d.mail_in(KAREN, "dana@demo-furnishings.example", "Re: Change request: library order [EST-0001]", "Approved, please go ahead.");
     assert_eq!(r["case"]["status"], "amended");
+    // Draft mode: the amended contract is held for Dana like every other reply.
+    assert_eq!(d.sent().len(), 1, "draft mode must not auto-send the amendment");
+    d.settle("dana-whitfield", "connector_delivery", true);
     assert_eq!(d.sent().len(), 2);
     assert!(d.sent()[1].contains("Amended contract C-2026-0412 v2") && d.sent()[1].contains("filename=\"C-2026-0412-v2.md\""));
     let c = &d.estimates()["contracts"]["C-2026-0412"];

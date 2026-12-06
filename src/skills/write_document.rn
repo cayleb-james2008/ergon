@@ -10,7 +10,8 @@ pub fn main(title, sections) {
         body = `${body}${section}\n\n`;
     }
     let content = `# ${title}\n\n${body}`;
-    let filename = `${title}.md`;
+    // ':' is not allowed in file names (Windows streams), so it becomes " -".
+    let filename = `${title.replace(":", " -")}.md`;
     // The label is interpolated BEFORE the write: passing `filename` to
     // the host function moves it, and reading it afterwards is an error.
     // Success returns are prefixed "file:" so the Rust side can tell a

@@ -84,6 +84,31 @@ pub(crate) fn atomic_write_bytes_with_mode(
 /// inside the root or an ancestor of it (the walk may pass through `/`
 /// while resolving an absolute target); the finished path must be
 /// inside the root. Chains are capped at 16 resolutions.
+/// Extra rules for paths the agent writes, moves or deletes: never inside a
+/// `.git` directory (a written `.git/config` or hook runs code the next time
+/// git touches the workspace), and never a name Windows treats specially
+/// (`a:b` is an alternate data stream; `con`, `nul`, `com1`... are devices).
+pub(crate) fn check_agent_write_path(rel: &str) -> Result<(), String> {
+    const DEVICES: &[&str] = &["con", "prn", "aux", "nul", "conin$", "conout$"];
+    for comp in rel.split(['/', '\\']) {
+        let low = comp.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+        if low == ".git" || low == "git~1" {
+            return Err(format!("cannot write inside a .git folder: {rel}"));
+        }
+        if comp.contains(':') {
+            return Err(format!("file names cannot contain ':': {rel}"));
+        }
+        let stem = low.split('.').next().unwrap_or("").trim_end();
+        let numbered = (stem.starts_with("com") || stem.starts_with("lpt"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit();
+        if DEVICES.contains(&stem) || numbered {
+            return Err(format!("'{comp}' is a reserved device name on Windows: {rel}"));
+        }
+    }
+    Ok(())
+}
+
 pub fn sandbox_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     sandbox_path_resolving(root, rel, true)
 }
@@ -774,6 +799,7 @@ fn execute_tool_with_scope(
         "write_file" => {
             let rel = args["path"].as_str().ok_or("write_file needs args.path")?;
             let content = args["content"].as_str().ok_or("write_file needs args.content")?;
+            check_agent_write_path(rel)?;
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, rel, false)?;
             }
@@ -784,6 +810,7 @@ fn execute_tool_with_scope(
         }
         "patch_file" => {
             let raw_rel = args["path"].as_str().ok_or("patch_file needs args.path")?;
+            check_agent_write_path(raw_rel)?;
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, raw_rel, false)?;
             }
@@ -1066,7 +1093,7 @@ fn execute_tool_with_scope(
                 serde_json::json!({})
             };
             let thread_id = args["_thread"].as_str().unwrap_or("");
-            match crate::connectors::invoke_connector(
+            match crate::connectors::invoke_connector_for_agent(
                 cfg,
                 connector_id,
                 &payload,
@@ -1240,6 +1267,8 @@ fn execute_tool_with_scope(
         "move_file" => {
             let from = args["from"].as_str().ok_or("move_file needs args.from")?;
             let to = args["to"].as_str().ok_or("move_file needs args.to")?;
+            check_agent_write_path(from)?;
+            check_agent_write_path(to)?;
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, from, false)?;
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, to, false)?;
@@ -1278,6 +1307,9 @@ fn execute_tool_with_scope(
                 .as_str()
                 .or_else(|| if has_sheets { args["output"].as_str() } else { None })
                 .ok_or("export_file needs args.path (a .md, .txt, .csv or .tsv workspace file)")?;
+            if let Some(out) = args["output"].as_str() {
+                check_agent_write_path(out)?;
+            }
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, rel, false)?;
                 if let Some(out) = args["output"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1770,7 +1802,7 @@ pub fn execute_tool_full(
                 .ok_or("test_tool needs args.source")?;
             let tests = parse_tool_tests(&args["tests"])?;
             let report =
-                tool_builder::verify_and_test_tool(&ctx.root_data_dir, &params, source, &tests)?;
+                tool_builder::verify_and_test_tool_for(&ctx.root_data_dir, &cfg.data_dir, &params, source, &tests)?;
             Ok(report.to_json().to_string())
         }
         "build_tool" => {
@@ -1787,6 +1819,7 @@ pub fn execute_tool_full(
             let thread_id = args["_thread"].as_str().unwrap_or("");
             let pkg = tool_builder::stage_tool(
                 &ctx.root_data_dir,
+                &cfg.data_dir,
                 &ctx.person_id,
                 name,
                 description,
@@ -1820,6 +1853,7 @@ pub fn execute_tool_full(
             let rel = args["path"]
                 .as_str()
                 .ok_or("delete_file needs args.path")?;
+            check_agent_write_path(rel)?;
             if let Some((_, pfx)) =
                 active_isolation_scope(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id)
             {

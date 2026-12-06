@@ -387,9 +387,14 @@ fn is_yes(text: &str) -> Option<bool> {
 fn case_for_reply(root: &Config, mail: &Mail) -> Option<Value> {
     let cases = load_cases(root);
     let token = mail.subject.split('[').nth(1).and_then(|r| r.split(']').next()).map(str::to_string);
-    cases.into_iter().rev().find(|c| match &token {
-        Some(t) => s(c, "id") == t,
-        None => s(c, "from").eq_ignore_ascii_case(&mail.from) && matches!(s(c, "status"), "reply_sent" | "reply_held"),
+    // Only the customer the case belongs to can answer it: case ids are
+    // sequential, so the subject token alone is easy to forge.
+    cases.into_iter().rev().find(|c| {
+        s(c, "from").trim().eq_ignore_ascii_case(mail.from.trim())
+            && match &token {
+                Some(t) => s(c, "id") == t,
+                None => matches!(s(c, "status"), "reply_sent" | "reply_held"),
+            }
     })
 }
 
@@ -453,7 +458,9 @@ fn amend(root: &Config, est_cfg: &Config, case: &Value) -> Result<Value, String>
     std::fs::create_dir_all(full.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&full, contract_doc(&contract, &book)).map_err(|e| e.to_string())?;
     let body = format!("Hi {},\n\nThank you for approving. Your amended contract {cid} (version {version}) is attached. The new contract total is {}.\n\n{}\n[{id}]\n", first_name(s(&contract, "contact")), money(contract["total_cents"].as_i64().unwrap_or(0)), s(&cfg, "signature"));
-    let (state, _) = send(est_cfg, s(&cfg, "auto_connector"), json!({"to": s(case, "from"), "subject": format!("Amended contract {cid} v{version} [{id}]"), "body": body}), Some(&doc_rel))?;
+    // The amended contract leaves without review only when the desk runs in auto mode.
+    let connector = s(&cfg, if s(case, "mode") == "auto" { "auto_connector" } else { "draft_connector" });
+    let (state, _) = send(est_cfg, connector, json!({"to": s(case, "from"), "subject": format!("Amended contract {cid} v{version} [{id}]"), "body": body}), Some(&doc_rel))?;
     let sign = records::add_decision_with(
         &est_cfg.data_dir,
         "estimate_signoff",

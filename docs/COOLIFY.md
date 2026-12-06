@@ -59,7 +59,7 @@ On a hub built as above, **Fleet & Nodes → Add employee workstation** produces
 
 ## Backups and updates
 
-- **Everything is in `/data`** (accounts, per-person keys encrypted at rest, workspace files, logs). Back up that volume. Ergon also writes zip backups under **Settings → Backups & Recovery**; copy them off the VPS.
+- **Everything is in `/data`** (accounts, per-person keys encrypted at rest, workspace files, logs). Back up that volume. Ergon also writes zip backups under **Settings → Backups & Recovery**; copy them off the VPS. Those zips leave out the vault key (`/data/.vault.key`, or `ERGON_SECRET_KEY` if you set one) on purpose; keep a copy of it separately, or restored secrets cannot be decrypted.
 - **Update:** Coolify **Redeploy** (Option B pulls the latest commit or tag and rebuilds; Option A pulls the newest image). Take a Coolify volume snapshot or a Settings backup first.
 - **Roll back:** in Coolify, redeploy the previous commit or tag (Option B) or pin the previous image tag (Option A). Restore the pre-update backup if a release changed the data format.
 

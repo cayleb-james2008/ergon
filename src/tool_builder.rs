@@ -245,7 +245,7 @@ struct SandboxDir {
 }
 
 impl SandboxDir {
-    fn new(root_data_dir: &Path) -> Result<Self, String> {
+    fn new(root_data_dir: &Path, policy_data_dir: &Path) -> Result<Self, String> {
         let seq = SANDBOX_SEQ.fetch_add(1, Ordering::Relaxed);
         let root = root_data_dir
             .join(".tool_sandbox")
@@ -256,6 +256,13 @@ impl SandboxDir {
         std::fs::create_dir_all(&data_dir).map_err(|e| format!("create sandbox data_dir: {e}"))?;
         std::fs::create_dir_all(&workspace_dir)
             .map_err(|e| format!("create sandbox workspace: {e}"))?;
+        // Tests run under the caller's workspace policy (an Air-Gapped
+        // workspace must not reach the network from a tool test either).
+        let policy = policy_data_dir.join("workspace_policy.json");
+        if policy.is_file() {
+            std::fs::copy(&policy, data_dir.join("workspace_policy.json"))
+                .map_err(|e| format!("copy workspace policy into sandbox: {e}"))?;
+        }
         let memory_path = data_dir.join("memory.md");
         let cfg = Config {
             data_dir,
@@ -283,6 +290,18 @@ pub fn verify_and_test_tool(
     source: &str,
     tests: &[ToolTestCase],
 ) -> Result<ToolTestReport, String> {
+    verify_and_test_tool_for(root_data_dir, root_data_dir, params, source, tests)
+}
+
+/// [`verify_and_test_tool`] under the workspace policy saved in `policy_data_dir`
+/// (the person's data dir the tool is being built for).
+pub fn verify_and_test_tool_for(
+    root_data_dir: &Path,
+    policy_data_dir: &Path,
+    params: &[String],
+    source: &str,
+    tests: &[ToolTestCase],
+) -> Result<ToolTestReport, String> {
     if params.len() > 5 {
         return Err("tools take at most 5 parameters".to_string());
     }
@@ -298,13 +317,13 @@ pub fn verify_and_test_tool(
 
     let started = Instant::now();
     {
-        let compile_sandbox = SandboxDir::new(root_data_dir)?;
+        let compile_sandbox = SandboxDir::new(root_data_dir, policy_data_dir)?;
         check_script(&compile_sandbox.cfg, source)?;
     }
 
     let mut cases = Vec::with_capacity(tests.len());
     for tc in tests {
-        let sandbox = SandboxDir::new(root_data_dir)?;
+        let sandbox = SandboxDir::new(root_data_dir, policy_data_dir)?;
         for (rel_path, content) in &tc.setup_files {
             if rel_path.trim().is_empty() {
                 return Err("setup_files path cannot be empty".to_string());
@@ -461,7 +480,7 @@ pub fn stage_tool_for_approval(
     source: String,
     tests: Vec<ToolTestCase>,
 ) -> Result<ToolPackage, String> {
-    let pkg = stage_tool(root_data_dir, person_id, name, description, params, source, tests)?;
+    let pkg = stage_tool(root_data_dir, &person_cfg.data_dir, person_id, name, description, params, source, tests)?;
     park_tool_offer(root_data_dir, person_cfg, thread_id, pkg)
 }
 
@@ -469,6 +488,7 @@ pub fn stage_tool_for_approval(
 /// `pending_approval`, without asking anyone yet.
 pub fn stage_tool(
     root_data_dir: &Path,
+    policy_data_dir: &Path,
     person_id: &str,
     name: &str,
     description: &str,
@@ -487,7 +507,7 @@ pub fn stage_tool(
         person_id.trim().to_string()
     };
 
-    let report = verify_and_test_tool(root_data_dir, &params, &source, &tests)?;
+    let report = verify_and_test_tool_for(root_data_dir, policy_data_dir, &params, &source, &tests)?;
     if !report.all_passed {
         let failing: Vec<String> = report
             .cases
