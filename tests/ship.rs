@@ -48,6 +48,8 @@ const FIX: &str = "diff --git a/src/button.txt b/src/button.txt\n--- a/src/butto
 /// The operator's setup: build makes a program that prints its version and the button; each
 /// ring records what it got, and is unhealthy while `sick-<ring>` exists.
 fn setup(d: &Path, url: &str) -> Config {
+    // A server setting that a build must never see.
+    std::env::set_var("ERGON_TEST_SECRET", "hidden");
     let root = cfg(d);
     let (r, base) = repo(d);
     let seen = d.join("seen");
@@ -60,7 +62,7 @@ fn setup(d: &Path, url: &str) -> Config {
         asset_name("ergon"),
         asset_name("ergon")
     );
-    let c = json!({"repo": r.to_string_lossy(), "base": base, "test": "grep -q quote src/button.txt", "build": build, "url": url, "release_repo": "o/r", "rings": [ring("box"), ring("canary"), ring("all")]});
+    let c = json!({"repo": r.to_string_lossy(), "base": base, "test": "grep -q quote src/button.txt && test -z \"$ERGON_TEST_SECRET\"", "build": build, "url": url, "release_repo": "o/r", "rings": [ring("box"), ring("canary"), ring("all")]});
     std::fs::write(ship::dir(&root).join("config.json"), c.to_string()).unwrap();
     root
 }

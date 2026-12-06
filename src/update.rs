@@ -640,7 +640,8 @@ impl Updater {
                         }
                     }
                 }
-                std::thread::sleep(CHECK_EVERY);
+                // A managed computer looks often, so a rollout can be watched and an undo arrives fast.
+                std::thread::sleep(if std::env::var("ERGON_UPDATE_RESTART").is_ok_and(|v| v == "1") { Duration::from_secs(300) } else { CHECK_EVERY });
             }
         });
     }

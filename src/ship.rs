@@ -302,6 +302,14 @@ fn run(cmd: &str, cwd: &Path, env: &[(&str, String)], log_path: &Path) -> Result
     let shell = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
     let mut c = Command::new(shell.0);
     c.arg(shell.1).arg(cmd).current_dir(cwd).stdin(Stdio::null()).stdout(out).stderr(err);
+    // The code being built was written for a ticket, maybe by a model: it gets none of this
+    // server's settings, keys or passwords.
+    c.env_clear().env("GIT_TERMINAL_PROMPT", "0");
+    for k in ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "CARGO_HOME", "RUSTUP_HOME", "SystemRoot", "USERPROFILE", "TEMP", "TMP", "ComSpec", "PATHEXT"] {
+        if let Some(v) = std::env::var_os(k) {
+            c.env(k, v);
+        }
+    }
     for (k, v) in env {
         c.env(k, v);
     }
