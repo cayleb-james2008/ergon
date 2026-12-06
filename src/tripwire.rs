@@ -1385,7 +1385,7 @@ fn on_network_block(host: &str, port: u16, sev: Severity, why: &str) {
 /// A ureq agent with the guarded resolver: what `fetch_url`, the research
 /// workflow and every library skill's `host_fetch_url` use.
 pub fn guarded_agent(timeout: std::time::Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    crate::tls::agent()
         .resolver(guard_resolve)
         .timeout(timeout)
         .redirects(5)
@@ -1405,7 +1405,7 @@ fn refuse_redirects(req: ureq::Request, next: ureq::MiddlewareNext) -> Result<ur
 
 /// A ureq agent for outbound connectors, OAuth2 refresh, and HTTP MCP servers.
 pub fn guarded_connector_agent(timeout: std::time::Duration) -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    crate::tls::agent()
         .resolver(guard_resolve_connector_netloc)
         .timeout(timeout)
         .redirects(0)
@@ -1417,7 +1417,7 @@ pub fn guarded_connector_agent(timeout: std::time::Duration) -> ureq::Agent {
 /// OAuth endpoints: guarded resolver honoring `ScopedLocalPolicy`, no redirects.
 pub fn guarded_connector_builder_for(data_dir: &Path) -> ureq::AgentBuilder {
     let local_override = local_connectors_override(data_dir);
-    ureq::AgentBuilder::new()
+    crate::tls::agent()
         .resolver(move |netloc: &str| guard_resolve_inner(netloc, true, local_override))
         .redirects(0)
         .middleware(refuse_redirects)

@@ -769,7 +769,7 @@ fn call_model_with_usage_streaming_raw(
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(|s| s.clamp(10, 900))
         .unwrap_or(300);
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::tls::agent()
         .timeout_connect(std::time::Duration::from_secs(15))
         .timeout_read(std::time::Duration::from_secs(read_timeout_secs))
         .timeout_write(std::time::Duration::from_secs(60))

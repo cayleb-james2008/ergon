@@ -2294,7 +2294,7 @@ fn s3_put_object(
 
     // Per-socket-op timeouts, not a whole-request one: a large archive can
     // legitimately take longer than any fixed total to upload.
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::tls::agent()
         .timeout_connect(std::time::Duration::from_secs(15))
         .timeout_read(std::time::Duration::from_secs(120))
         .timeout_write(std::time::Duration::from_secs(120))

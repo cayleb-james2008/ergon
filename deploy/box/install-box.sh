@@ -11,6 +11,7 @@
 #
 #   --ref REF                      git tag/branch Coolify builds Ergon from (default: newest release)
 #   --cert F --key K [--ca CA]     your own wildcard certificate for *.<base> instead of Let's Encrypt (tests)
+#   --ca CA                        on its own: also trust this authority for the certificate service (tests)
 set -euo pipefail
 { # Read to the end before running anything, so a cut-off download never runs half a script.
 
@@ -186,6 +187,7 @@ if [ -n "$CERT" ]; then
       keyFile: /traefik/certs/key.pem'
   HS_TLS='{ options: http1 }'
 else
+  [ -z "$CA" ] || cp "$CA" "$PROXY/acme-ca.pem"
   TLS_CERTS=""
   HS_TLS='{ certResolver: letsencrypt, options: http1 }'
 fi
@@ -216,14 +218,16 @@ $TLS_CERTS
 YML
 # Plain http only ever redirects to https (where the rule above applies); Let's Encrypt's own checks still get through.
 # Coolify keeps the proxy settings itself; saving them through Coolify keeps this change across restarts.
+ACME_CA=""
+[ ! -f "$PROXY/acme-ca.pem" ] || ACME_CA='      - \x27--certificatesresolvers.letsencrypt.acme.cacertificates=/traefik/acme-ca.pem\x27\n'
 proxy_rules() {
   tinker '
 $s=\App\Models\InstanceSettings::get(); $s->fqdn="https://'"$COOLIFY_HOST"'"; $s->save();
 $server=\App\Models\Server::where("name","localhost")->first();
 $server->setupDynamicProxyConfiguration();
 $c=\App\Actions\Proxy\GetProxyConfiguration::run($server);
-$n=preg_replace("/^.*(tailnet-only|http\.redirections).*\n/m","",$c);
-$n=str_replace("      - \x27--entrypoints.https.address=:443\x27\n","      - \x27--entrypoints.https.address=:443\x27\n      - \x27--entrypoints.https.http.middlewares=tailnet-only@file\x27\n      - \x27--entrypoints.http.http.redirections.entrypoint.to=https\x27\n      - \x27--entrypoints.http.http.redirections.entrypoint.scheme=https\x27\n",$n);
+$n=preg_replace("/^.*(tailnet-only|http\.redirections|acme\.cacertificates).*\n/m","",$c);
+$n=str_replace("      - \x27--entrypoints.https.address=:443\x27\n","      - \x27--entrypoints.https.address=:443\x27\n      - \x27--entrypoints.https.http.middlewares=tailnet-only@file\x27\n      - \x27--entrypoints.http.http.redirections.entrypoint.to=https\x27\n      - \x27--entrypoints.http.http.redirections.entrypoint.scheme=https\x27\n'"$ACME_CA"'",$n);
 if ($n !== $c) { \App\Actions\Proxy\SaveProxyConfiguration::run($server,$n); \App\Actions\Proxy\StartProxy::run($server,false,true,true); }' >/dev/null
   wait_for 60 "the proxy" bash -c '[ "$(docker inspect -f "{{.State.Health.Status}}" coolify-proxy)" = healthy ]'
 }

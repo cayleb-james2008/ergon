@@ -14,7 +14,45 @@ use rustls::ServerConfig;
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+/// Trust for outbound HTTPS: the public authorities plus those in `extra`, a PEM file.
+pub(crate) fn client_config(extra: Option<&Path>) -> Result<Arc<rustls::ClientConfig>, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    if let Some(pem) = extra {
+        let public = roots.len();
+        for cert in CertificateDer::pem_file_iter(pem).map_err(|e| format!("cannot read {}: {e}", pem.display()))? {
+            let cert = cert.map_err(|e| format!("invalid certificate in {}: {e}", pem.display()))?;
+            roots.add(cert).map_err(|e| format!("invalid certificate in {}: {e}", pem.display()))?;
+        }
+        if roots.len() == public {
+            return Err(format!("{} contains no certificates", pem.display()));
+        }
+    }
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("TLS client setup failed: {e}"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(Arc::new(cfg))
+}
+
+/// Builder for calls to the services a company connects (mail, model, sign-in, backup storage). Some companies
+/// run these, or filter their web traffic, with a certificate authority of their own: `ERGON_CA_CERT` names its PEM file.
+pub(crate) fn agent() -> ureq::AgentBuilder {
+    static CONFIG: OnceLock<Option<Arc<rustls::ClientConfig>>> = OnceLock::new();
+    let cfg = CONFIG.get_or_init(|| {
+        let path = std::env::var_os("ERGON_CA_CERT").filter(|p| !p.is_empty())?;
+        client_config(Some(Path::new(&path)))
+            .map_err(|e| crate::logging::error("ergon::tls", &format!("ERGON_CA_CERT is ignored: {e}")))
+            .ok()
+    });
+    match cfg {
+        Some(c) => ureq::AgentBuilder::new().tls_config(c.clone()),
+        None => ureq::AgentBuilder::new(),
+    }
+}
 
 #[derive(Clone)]
 pub struct TlsConfig {
