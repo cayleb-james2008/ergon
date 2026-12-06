@@ -5306,6 +5306,7 @@ export type BoxWatch = {
 
 export async function getBoxWatch(): Promise<Res<BoxWatch>> {
   return call("/api/management/watch");
+}
 
 export type DeskInbox = { enabled: boolean; checked_ms: number | null };
 
