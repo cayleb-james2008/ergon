@@ -756,6 +756,10 @@ fn call_model_with_usage_streaming_raw(
         if cfg.model_base_url.contains(":11434") {
             p["response_format"] = json!({"type": "json_object"});
         }
+        // How long a thinking model thinks before each step ("none" answers far faster).
+        if let Some(effort) = std::env::var("ERGON_REASONING_EFFORT").ok().filter(|e| !e.trim().is_empty()) {
+            p["reasoning_effort"] = json!(effort.trim());
+        }
         p
     };
 
