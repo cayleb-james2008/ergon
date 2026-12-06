@@ -27,6 +27,7 @@ import {
 import { toast } from "sonner";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { BorderTrail } from "@/components/ui/border-trail";
+import { Illo } from "@/components/illos/Illo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SlidingNumber } from "@/components/ui/sliding-number";
@@ -1270,9 +1271,7 @@ export function ManageApp({
           </div>
 
           {promotions.length === 0 ? (
-            <p className="rounded-md bg-board px-3 py-4 text-xs text-ink-2">
-              No proposed harness upgrades waiting for review.
-            </p>
+            <Illo name="done">Nothing to review</Illo>
           ) : (
             <ul className="flex flex-col gap-2">
               {promotions.map((p) => (
@@ -1572,9 +1571,7 @@ export function ManageApp({
                 <Count n={breakthroughs.length} />
               </div>
               {breakthroughs.length === 0 ? (
-                <p className="rounded-md bg-board px-3 py-4 text-xs text-ink-2">
-                  No team playbooks shared yet. Employees can share wins from chat, or promote winning experiments below.
-                </p>
+                <Illo name="team">Shared wins show up here</Illo>
               ) : (
                 <ul className="flex max-h-64 flex-col gap-2 overflow-y-auto">
                   {breakthroughs.slice(0, 8).map((bt) => (

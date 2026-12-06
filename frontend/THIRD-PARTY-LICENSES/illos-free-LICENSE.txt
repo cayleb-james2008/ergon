@@ -1,0 +1,17 @@
+    Legal    License 
+  Terms 
+  Privacy 
+  Refunds 
+  Contact 
+    License
+ Last updated  29 October 2026
+  Illos free license
+ You can use the free illustrations in personal and commercial work, including client projects. No credit is needed. You may modify them freely.
+ Preview videos and images on illos.dev are for evaluating the illustrations; they are not licensed for use.
+ Not allowed: redistributing or selling the assets as assets (packs, illustration or icon sites, or other libraries), or using them to build a competing illustration library.
+ Illos Pro license
+ Everything in the free license applies to Pro illustrations too. The toolkit and the license key are for the license holder only. Do not share them, and do not redistribute them. Assets you generate are yours to use in your products and client work.
+ Not allowed: using the toolkit or its output to build a competing illustration library or asset pack.
+ Use is perpetual, and updates are lifetime: every illustration, theme and toolkit version released after you buy is included, with no renewal.
+ 
+The illustrations in frontend/src/components/illos/ are from https://illos.dev, are used under the free license above, and are not covered by the MIT license of this repository.

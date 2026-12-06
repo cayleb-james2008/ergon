@@ -92,7 +92,8 @@ export const MEASURE = () => {
     range.selectNodeContents(tn);
     const rr = range.getBoundingClientRect();
     const pr = parent.getBoundingClientRect();
-    if (rr.width > 0 && pr.width > 0 && (rr.right > pr.right + 3 || rr.right > innerWidth + 1)) {
+    // A 1px box is the visually-hidden screen reader pattern (Arc calls it srOnly), not clipped text.
+    if (rr.width > 0 && pr.width > 1 && (rr.right > pr.right + 3 || rr.right > innerWidth + 1)) {
       textClipped.push(`${tn.textContent.trim().slice(0, 28)}:${Math.round(rr.right - pr.right)}px`);
     }
   }

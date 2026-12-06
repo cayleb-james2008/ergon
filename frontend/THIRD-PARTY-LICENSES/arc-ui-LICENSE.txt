@@ -1,0 +1,109 @@
+     License
+ What you may do with Arc code. Free components are open source. Pro components are yours to build with, not to resell.
+  Last updated  November 23, 2026 
+   On this page    Two licenses 
+  Free: MIT 
+  Pro license 
+  What you can do 
+  What you can’t do 
+  Seats and teams 
+  Companies, agencies and platforms 
+  Open-source projects 
+  AI tools 
+  How long it lasts 
+  Examples 
+      In short 
+   Free : MIT. Use, change and share it, commercially or not. Keep the copyright notice.
+  Pro : use it in unlimited personal and commercial projects, including client work and products you sell. Don’t redistribute or resell the source as a library, kit or template.
+    Two licenses
+ Every component and block on  uiarc.dev  is marked Free or Pro. Free source is published under the MIT license, on the site, through the  @uiarc  registry and in the public GitHub repository. Pro source is available to Arc Pro customers under the Arc Pro license below. In this license, “Pro source” means the source code, styles, docs and assets of every piece marked Pro, however you receive them: copied from the site, installed through the  @uiarc-pro  registry, or fetched by an AI tool through the MCP server.
+   Free: MIT
+ The full MIT license applies to free components and blocks. It is also in the  LICENSE  file of the public repository.
+ MIT License
+Copyright (c) 2026 Elia Kuratli
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.    Pro license
+ When you buy Arc Pro,  Elia Kuratli  (“Arc”) grants you a worldwide, non-exclusive, non-transferable license to use, copy and modify Pro source to build your own projects and end products, on the terms on this page. The license starts when your payment succeeds and is personal to the buyer. It is part of the  terms of service .
+ An  end product  is a website, app, service or other work that you or your client build with Pro source and that offers value beyond the source itself, such as a SaaS app, a marketing site, an internal tool or a mobile app.
+   What you can do
+  Use Pro source in unlimited projects, personal or commercial.
+ Build end products for clients and hand them over, including the Pro source inside them. Your client may keep using and maintaining that end product, including changes to Pro code already in it. Their developers need their own seat to add new Pro components, and may not reuse the Pro source for new projects without their own license.
+ Sell end products, including paid SaaS apps and products with many users.
+ Change the code as much as you like and combine it with other code.
+ Keep Pro source in private repositories, and in public repositories as part of an end product (see  open-source projects ).
+    What you can’t do
+  Redistribute, resell, sublicense or share Pro source on its own, modified or not, as source files, a package, a registry, a snippet collection or a download.
+ Use Pro source to build a product whose main value is the components themselves, such as a UI kit, component library, design system, template, theme or page builder that you sell or give away.
+ Sell templates, themes, UI kits or starter kits built with Arc, on your own site or on marketplaces. Marketplaces that want to offer Arc-based templates need a  platform license .
+ Offer Pro source through a tool that lets others generate or copy it, such as a public MCP server, code generator or registry.
+ Share your account or Pro tokens, or let people outside your seat allowance use your license.
+ Remove notices that say a file comes from Arc Pro.
+  Building a platform or marketplace where other people generate or ship Arc code? That needs a  platform license . Sharing an Arc-based agency starter kit with clients needs an  agency license .
+   Seats and teams
+ One Arc Pro purchase is one seat: one person who can download, install and work with Pro source. Anyone else on your team who works directly with Pro source needs their own seat. People who only use or review the end product, or who work on parts of the code that don’t touch Pro source, don’t need a seat.
+ A  team plan  covers up to 10 people. The buyer is the team owner and the licensee: each person they add gets their own seat, on their own Arc account with their own Pro tokens, for as long as they are on the team. When someone leaves or is removed, their seat goes back to the team; Pro source already in the team’s projects stays licensed under the same terms as a yearly plan that ended. Teams bigger than 10, or one license for a whole company, are covered by a  company license .
+   Companies, agencies and platforms
+ Three custom licenses go beyond Pro and team plans. Each is a written agreement, usually annual, available on request. Where a signed agreement differs from this page, the agreement applies.
+   Company license : everyone at your company is covered, priced by team size band (for example up to 25, 26 to 50 or 51 to 100 developers) and reviewed once a year, with the same end product rules as a team plan.
+  Agency license : for studios and freelancers building for clients. It adds seats for the agency, lets a client’s own developers keep extending the project you delivered, and lets you use one Arc-based starter kit or design system across client projects and hand it over inside them, but not as a kit on its own.
+  Platform license : for AI app builders, agent platforms, no-code tools and template marketplaces. It lets your end users generate, extend and ship Arc-based apps inside your platform, and lets you offer Arc-based templates and themes there, which this license otherwise does not allow.
+  See  custom licenses  for what each covers, or write to  hello@uiarc.dev .
+   Open-source projects
+ You may use Pro source in an open-source end product, such as an app you publish on GitHub, as long as the Pro source is only a part of it and your project is not a UI kit, library or template. Keep the Arc Pro notice in those files and note that they are not covered by your project’s open-source license. If you are unsure, ask us.
+   AI tools
+ You may give Pro source to your own AI coding tools, through the MCP server, the registry or by pasting it, to build your projects. You may not use Pro source to train or fine-tune a model that is offered to others, or put it into a shared prompt library, dataset or agent that others can use to reproduce it.
+   How long it lasts
+   Lifetime : the license does not expire, and it covers every Pro piece you get while Arc Pro is offered.
+  Team : the same terms as lifetime or yearly, depending on the team plan, for each person while they are on the team.
+  Yearly : while the plan is active you can get all Pro source. When the plan ends, the license continues for Pro source you already added to your projects, forever; you just stop getting new source and releases.
+  Refunds : after a refund the license for that purchase ends, and you should stop using Pro source you haven’t already shipped. See the  refund policy .
+  Breach : if you seriously break this license, it ends, and you must stop using and delete Pro source. End products you already shipped to clients in good faith are not affected.
+    Examples
+    You want to  Allowed? 
+    Use the Pro dock in your SaaS app with 50,000 users  Yes 
+  Build a client’s marketing site with Pro blocks and hand over the repo  Yes 
+  Use Pro components in ten of your own side projects  Yes 
+  Sell a Next.js starter or template that includes Pro blocks  No 
+  Sell an Arc-based template or theme on a marketplace  No 
+  Offer Arc-based templates in your template marketplace  Only with a platform license 
+  Publish Pro components as an npm package or shadcn registry  No 
+  Let three developers on your team install Pro with one personal purchase  No, each needs a seat 
+  Give eight developers Pro with one team plan  Yes, each on their own account 
+  Keep using Pro code already in your app after cancelling yearly  Yes 
+  Give 40 developers in your company Pro  Yes, with a company license priced for 26 to 50 developers 
+  Let users of your AI app builder generate apps with Pro components  Only with a platform license 
+  Let your client’s developers keep adding Pro components after handover  Only with an agency license, or their own seats 
+   Something not covered here? Write to  hello@uiarc.dev  before you start and we will give you a clear answer.
+  Other legal pages
+   Terms 
+  Privacy 
+  Refunds 
+  Imprint 
+  Questions? Write to  hello@uiarc.dev .
+     On this page
+     Two licenses 
+  Free: MIT 
+  Pro license 
+  What you can do 
+  What you can’t do 
+  Seats and teams 
+  Companies, agencies and platforms 
+  Open-source projects 
+  AI tools 
+  How long it lasts 
+  Examples 
+   Back to top        
+ 

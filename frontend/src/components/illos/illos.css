@@ -1,0 +1,5 @@
+.illo > svg { display: block; width: 100%; height: auto; }
+/* The SVGs follow the system theme; Ergon's theme is the one chosen in Settings, so pin their colours to ours. */
+.illo { --illos-ground: var(--surface); --illos-ink: var(--ink); --illos-dark: 0; }
+:root[data-theme="dark"] .illo { --illos-dark: 1; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .illo { --illos-dark: 1; } }

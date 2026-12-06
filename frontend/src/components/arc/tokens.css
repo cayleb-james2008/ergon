@@ -1,0 +1,10 @@
+/* Arc components read these names. They point at Ergon's own tokens, scoped so Arc's foundation never restyles the app. */
+.arc-scope {
+  --text-secondary: var(--ink-2); --text-muted: var(--ink-2); --foreground: var(--ink);
+  --radius-surface: var(--radius-lg); --radius-pill: 999px;
+  --space-2: 4px; --space-3: 12px; --space-4: 4px; --space-6: 16px; --space-8: 8px;
+  --font-body: var(--font-sans); --font-display: var(--font-sans);
+  --leading-body: 1.4; --tracking-body: -0.01em; --tracking-display: -0.03em;
+  --shadow-resting: var(--shadow-card); --danger: var(--dot-amber);
+  --duration-fast: 150ms; --ease-standard: cubic-bezier(.22,1,.36,1);
+}

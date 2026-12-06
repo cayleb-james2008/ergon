@@ -6,6 +6,8 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- The desk home, phone view and company library show pictures and big number cards instead of paragraphs (Arc UI components, Illos illustrations).
+
 ### Security
 - Employee AI keys can only be assigned by an administrator, in the management app (new **AI Keys** page: add, replace, test and remove, showing only the last four characters). Employees can no longer set, change or clear their own key or model address.
 - CI and the release workflow rebuild the screens from `frontend/` and refuse a committed `assets/` folder that differs, so nothing ships that is not in the source. CI also runs the browser checks.
