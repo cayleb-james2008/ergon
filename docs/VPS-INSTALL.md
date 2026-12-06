@@ -16,7 +16,7 @@ Everything is in `/opt/ergon`:
 | Company data | Docker volume `ergon_ergon_data` (survives updates and restarts) |
 | Backups | `backups/`, made nightly at 03:15 with Ergon's own backup tool; the newest 14 are kept. Copy them off the server too. They do not contain the vault key (`ERGON_SECRET_KEY` in `ergon.conf`), so keep a copy of `ergon.conf` somewhere else: without it, restored connector passwords and sign-ins cannot be read. Only root can read the backups folder; a log of each nightly run is in `backups/backup.log` |
 | Recovery code | `sudo /opt/ergon/recovery-code.sh` prints it again. It is `ERGON_SECRET_KEY` in 8 groups of 8, and it unlocks saved passwords and sign-ins when a backup is restored: put it back as `ERGON_SECRET_KEY` in `ergon.conf`, dashes and all. Keep it in a password manager. Box Health on the Company page stays amber until an admin presses "I've saved the recovery code", and turns amber again if the key changes |
-| Update | `sudo /opt/ergon/update.sh`: backs up, pulls the newest Ergon, and puts the old one back if the new one does not answer |
+| Update | `sudo /opt/ergon/update.sh`: pulls the newest Ergon, refuses it unless it is signed by Ergon's own release workflow (Sigstore), backs up, and puts the old one back if the new one does not answer. The first install checks the signature the same way |
 
 Options: `--tls-internal` (Caddy's own private certificate, for tests or a server with no public name), `--image` (another Ergon image), `--dir`, `--http-port`, `--https-port`.
 
