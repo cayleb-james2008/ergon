@@ -887,7 +887,9 @@ pub fn normalize_host(h: &str) -> String {
         .or_else(|| h.strip_prefix("imaps://"))
         .unwrap_or(&h)
         .to_string();
-    let h = h.split(['/', '?', '#']).next().unwrap_or("").to_string();
+    // A backslash ends the host too: URL parsers (and ureq) read
+    // `http://169.254.169.254\@example.com/` as a request to 169.254.169.254.
+    let h = h.split(['/', '?', '#', '\\']).next().unwrap_or("").to_string();
     // Drop userinfo: in http://user@site/ the host is `site`.
     let h = h.rsplit('@').next().unwrap_or("").to_string();
     if let Some(rest) = h.strip_prefix('[') {
@@ -1278,6 +1280,12 @@ fn guard_resolve_inner(
                     Err((Severity::Notice, format!("{host} is on {why} ({}) and that address did not come from you", a.ip()), "AE2-NETWORK"))
                 }
             }
+            // A public address of this very machine (a VPS) is Ergon's own API too.
+            AddrClass::Public if is_self_port(port) && std::net::UdpSocket::bind(SocketAddr::new(a.ip(), 0)).is_ok() => Err((
+                Severity::Critical,
+                format!("{host}:{port} is Ergon's own control API on this machine"),
+                "AE2-NETWORK",
+            )),
             AddrClass::Public => Ok(()),
         };
         match verdict {
@@ -1367,23 +1375,40 @@ pub fn guarded_agent(timeout: std::time::Duration) -> ureq::Agent {
         .build()
 }
 
+/// Connectors carry secrets in custom headers that ureq would resend to a
+/// redirect target, so they never follow one: a 3xx comes back as an error.
+#[allow(clippy::result_large_err)] // ureq's middleware signature
+fn refuse_redirects(req: ureq::Request, next: ureq::MiddlewareNext) -> Result<ureq::Response, ureq::Error> {
+    let resp = next.handle(req)?;
+    match resp.status() {
+        300..=399 => Err(ureq::Error::Status(resp.status(), resp)),
+        _ => Ok(resp),
+    }
+}
+
 /// A ureq agent for outbound connectors, OAuth2 refresh, and HTTP MCP servers.
 pub fn guarded_connector_agent(timeout: std::time::Duration) -> ureq::Agent {
     ureq::AgentBuilder::new()
         .resolver(guard_resolve_connector_netloc)
         .timeout(timeout)
-        .redirects(5)
+        .redirects(0)
+        .middleware(refuse_redirects)
         .build()
+}
+
+/// Data-dir-scoped agent builder for connectors, HTTP MCP servers, plugin feeds and
+/// OAuth endpoints: guarded resolver honoring `ScopedLocalPolicy`, no redirects.
+pub fn guarded_connector_builder_for(data_dir: &Path) -> ureq::AgentBuilder {
+    let local_override = local_connectors_override(data_dir);
+    ureq::AgentBuilder::new()
+        .resolver(move |netloc: &str| guard_resolve_inner(netloc, true, local_override))
+        .redirects(0)
+        .middleware(refuse_redirects)
 }
 
 /// Data-dir-scoped ureq agent for connectors and HTTP MCP servers honoring `ScopedLocalPolicy`.
 pub fn guarded_connector_agent_for(data_dir: &Path, timeout: std::time::Duration) -> ureq::Agent {
-    let local_override = local_connectors_override(data_dir);
-    ureq::AgentBuilder::new()
-        .resolver(move |netloc: &str| guard_resolve_inner(netloc, true, local_override))
-        .timeout(timeout)
-        .redirects(5)
-        .build()
+    guarded_connector_builder_for(data_dir).timeout(timeout).build()
 }
 
 /// Turn a fetch failure into words: the guard's own reason when it refused.
