@@ -64,6 +64,9 @@ async function open(w, h, theme = "light", extra = {}) {
 }
 
 const waitChat = (p) => p.waitForSelector("#composer-input", { timeout: 15000 });
+const waitToday = (p) => p.waitForSelector("#today-view h1", { timeout: 15000 });
+const CHAT = () => BASE + "?face=chat";
+const place = (p, name) => p.getByRole("button", { name, exact: true }).first().click();
 const waitLive = (p) => p.waitForSelector("#live-agent-view", { timeout: 15000 });
 const waitManage = (p) => p.waitForSelector("#manage-app-view", { timeout: 15000 });
 const openSettings = async (p) => {
@@ -105,13 +108,16 @@ async function measure(label, url, waitSel, w, h, theme, prep) {
 await reset();
 for (const theme of ["light", "dark"]) {
   for (const [label, w, h, suffix, sel, prep] of [
-    ["chat-1440", 1440, 900, "", waitChat, null],
-    ["chat-1280", 1280, 800, "", waitChat, null],
-    ["chat-768", 768, 1024, "", waitChat, null],
-    ["chat-390", 390, 844, "", waitChat, null],
-    ["chat-320", 320, 640, "", waitChat, null],
+    ["chat-1440", 1440, 900, "?face=chat", waitChat, null],
+    ["chat-1280", 1280, 800, "?face=chat", waitChat, null],
+    ["chat-768", 768, 1024, "?face=chat", waitChat, null],
+    ["chat-390", 390, 844, "?face=chat", waitChat, null],
+    ["chat-320", 320, 640, "?face=chat", waitChat, null],
     ["live-1440", 1440, 900, "?face=live", waitLive, null],
-    ["settings-1440", 1440, 900, "", waitChat, openSettings],
+    ["settings-1440", 1440, 900, "?face=chat", waitChat, openSettings],
+    ["today-1440", 1440, 900, "", waitToday, null],
+    ["today-390", 390, 844, "", waitToday, null],
+    ["library-1440", 1440, 900, "?face=library", (p) => p.waitForSelector("#library-view h3", { timeout: 15000 }), null],
   ]) {
     await step(`measure ${label} ${theme}`, () => measure(label, BASE + suffix, sel, w, h, theme, prep));
   }
@@ -122,7 +128,7 @@ await reset();
 {
   const { ctx, p } = await open(1440, 900, "light");
   try {
-    await p.goto(BASE);
+    await p.goto(CHAT());
     await waitChat(p);
     await p.waitForTimeout(900);
 
@@ -135,25 +141,23 @@ await reset();
         sendDisabled: [...document.querySelectorAll("#chat-spine-view button")].some((e) => /Send task/.test(e.innerText) && e.disabled),
       }));
       // v0.51 first screen: the greeting is the three-question answer ("Your work today, <name>"), the starters follow.
-      const pass = /^Your work today, .+/.test(r.h1) && r.groups.includes("Save time") && r.starters >= 3 && r.draft === "" && r.sendDisabled;
+      const pass = /^What can .+ do for you\?$/.test(r.h1) && r.groups.includes("Save time") && r.starters >= 3 && r.draft === "" && r.sendDisabled;
       return { pass, detail: `h1="${r.h1}" starters=${r.starters} draft="${r.draft}" sendDisabled=${r.sendDisabled}` };
     });
 
-    await step("sidebar lists tasks and files, and every trigger has an accessible name", async () => {
-      const r = await p.evaluate(() => {
-        const nav = document.querySelector('nav[aria-label="Primary workspace navigation"]');
-        const txt = nav ? nav.innerText : "";
-        const named = (sel) => [...document.querySelectorAll(sel)].every((e) => (e.getAttribute("aria-label") || e.innerText || "").trim().length > 0);
-        return {
-          hasTasks: /Tasks/.test(txt),
-          hasFiles: /Files/.test(txt),
-          files: document.querySelectorAll('[data-thing^="file:"]').length,
-          namedTriggers: named('[data-thing]'),
-          namedButtons: named('nav[aria-label="Primary workspace navigation"] button'),
-        };
-      });
-      const pass = r.hasTasks && r.hasFiles && r.files >= 1 && r.namedTriggers && r.namedButtons;
-      return { pass, detail: JSON.stringify(r) };
+    await step("Today shows what needs a yes, and Library holds the files; every trigger is named", async () => {
+      await place(p, "Today");
+      await waitToday(p);
+      await p.getByRole("button", { name: /Delete it/ }).first().waitFor({ timeout: 8000 });
+      const today = await p.locator("#today-view").innerText();
+      await place(p, "Library");
+      await p.locator('[data-thing^="file:"]').first().waitFor({ timeout: 8000 });
+      const files = await p.locator('[data-thing^="file:"]').count();
+      const named = await p.evaluate(() => [...document.querySelectorAll("button")].filter((e) => e.getBoundingClientRect().width > 0).every((e) => (e.getAttribute("aria-label") || e.innerText || "").trim()));
+      await place(p, "Chat");
+      await waitChat(p);
+      const pass = /Needs your yes/.test(today) && /Delete a file\?/.test(today) && files >= 1 && named;
+      return { pass, detail: `files=${files} named=${named}` };
     });
 
     await step("composer enables Send only with text, sends, and clears", async () => {
@@ -234,6 +238,7 @@ await reset();
     });
 
     await step("file preview sheet opens a workspace CSV with rows and a download link", async () => {
+      await place(p, "Library");
       await p.locator('[data-thing="file:Q1 budget.csv"]').first().click();
       await p.waitForSelector('[role="dialog"]', { timeout: 8000 });
       await p.waitForTimeout(700);
@@ -245,11 +250,15 @@ await reset();
       return { pass, detail: `downloadLinks=${link}` };
     });
 
-    await step("picking a task in the sidebar opens the Live View for that run", async () => {
-      await p.locator('nav[aria-label="Primary workspace navigation"] button').filter({ hasText: "Make a Q1 budget spreadsheet" }).first().click();
+    await step("Live View opens from the command menu and Chat is one tap back", async () => {
+      await place(p, "Chat");
+      await waitChat(p);
+      await p.keyboard.press("Control+k");
+      await p.waitForSelector('[role="dialog"]', { timeout: 8000 });
+      await dialog(p).getByText("Open Live View").first().click();
       await waitLive(p);
       const pass = (await p.locator("#live-agent-view").count()) === 1;
-      await p.getByRole("tab", { name: "Chat" }).click();
+      await place(p, "Chat");
       await waitChat(p);
       return { pass };
     });
@@ -271,7 +280,7 @@ await reset();
 {
   const { ctx, p } = await open(1440, 900, "light");
   try {
-    await p.goto(BASE);
+    await p.goto(CHAT());
     await waitChat(p);
     await p.waitForTimeout(800);
 
@@ -338,7 +347,8 @@ await reset();
     });
 
     await step("Identity sheet renames the companion and the sidebar and composer follow", async () => {
-      await p.getByRole("button", { name: /^Customize / }).first().click();
+      await openSettings(p);
+      await p.getByRole("button", { name: /^Customize/ }).first().click();
       await p.waitForSelector("#companion-name", { timeout: 8000 });
       await p.waitForTimeout(400);
       await p.locator("#companion-name").fill("Wren");
@@ -347,10 +357,10 @@ await reset();
       await p.keyboard.press("Escape");
       await p.waitForTimeout(600);
       const r = await p.evaluate(() => ({
-        sidebar: (document.querySelector('nav[aria-label="Primary workspace navigation"]') || {}).innerText || "",
+        heading: (document.querySelector("#chat-spine-view") || {}).innerText || "",
         composer: (document.querySelector("#composer-input") || {}).getAttribute("aria-label") || "",
       }));
-      const pass = /Wren/.test(r.sidebar) && r.composer === "Message Wren";
+      const pass = /Wren/.test(r.heading) && r.composer === "Message Wren";
       return { pass, detail: JSON.stringify(r) };
     });
 
@@ -385,7 +395,7 @@ await reset();
       await p.waitForTimeout(400);
       await dialog(p).getByText("Open Live View").first().click();
       await waitLive(p);
-      await p.getByRole("tab", { name: "Chat" }).click();
+      await place(p, "Chat");
       await waitChat(p);
       await p.keyboard.press("Control+k");
       await p.waitForSelector('[role="dialog"]', { timeout: 8000 });
@@ -401,7 +411,7 @@ await reset();
     await step("phone navigation drawer opens, names its triggers, and closes at 390", async () => {
       const m = await open(390, 844, "light");
       try {
-        await m.p.goto(BASE);
+        await m.p.goto(CHAT());
         await waitChat(m.p);
         await m.p.waitForTimeout(700);
         await m.p.getByRole("button", { name: "Open navigation menu" }).first().click();
@@ -537,7 +547,7 @@ await step("/manage on an employee install explains itself and calls no manageme
 await step("reduced motion: no endless motion", async () => {
   const { ctx, p } = await open(1440, 900, "light", { reducedMotion: "reduce" });
   try {
-    await p.goto(BASE);
+    await p.goto(CHAT());
     await waitChat(p);
     await p.waitForTimeout(1200);
     const endless = await p.evaluate(() =>

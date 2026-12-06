@@ -12,10 +12,11 @@ import { Button } from "@/components/ui/button";
 import { IdentitySheet } from "@/shell/IdentitySheet";
 import { InspectorSheet } from "@/shell/InspectorSheet";
 import { ChatSpine } from "@/views/ChatSpine";
+import { Today } from "@/views/Today";
+import { Library } from "@/views/Library";
+import { PhoneNav } from "@/shell/PhoneNav";
 import { LiveAgentView } from "@/views/LiveAgentView";
 import { ManageApp } from "@/views/ManageApp";
-import { announce } from "@/lib/announce";
-import { scrubUserText } from "@/lib/v050";
 import { withViewTransition } from "@/lib/viewTransition";
 import {
   useErgonState,
@@ -73,7 +74,11 @@ export function App() {
   const navigateFace = useCallback(
     (next: AppFace) => {
       const targetId =
-        next === "chat"
+        next === "today"
+          ? "today-view"
+          : next === "library"
+            ? "library-view"
+            : next === "chat"
           ? "chat-spine-view"
           : next === "live"
             ? "live-agent-view"
@@ -131,14 +136,6 @@ export function App() {
     );
   }
 
-  const activeTaskLabel = ergon.busy
-    ? ergon.thoughts[ergon.thoughts.length - 1]?.stage || "Working on task"
-    : scrubUserText(
-        ergon.activeSwarm?.swarm.title ||
-          ergon.tasks.find((t) => t.status === "running")?.title ||
-          `${agentName} ready`
-      );
-
   const showSplit =
     uiMode === "advanced" && ergon.splitPane && !isManagementApp;
 
@@ -176,7 +173,7 @@ export function App() {
           onSignedOut={ergon.reloadAuth}
           onOpenCommandMenu={() => setCommandOpen(true)}
           onExitManagement={
-            ergon.serverMode !== "manager" ? () => navigateFace("chat") : undefined
+            ergon.serverMode !== "manager" ? () => navigateFace("today") : undefined
           }
         >
           <ManageApp
@@ -215,10 +212,7 @@ export function App() {
             mobileOpen={mobileSidebarOpen}
             onMobileOpenChange={setMobileSidebarOpen}
             face={ergon.face}
-            busy={ergon.busy}
             identity={ergon.identity}
-            tasks={ergon.tasks}
-            files={ergon.files}
             tickets={ergon.tickets}
             theme={theme}
             setTheme={setTheme}
@@ -228,17 +222,7 @@ export function App() {
             status={ergon.status}
             serverMode={ergon.serverMode}
             onSignedOut={ergon.reloadAuth}
-            onSelectMainThread={() => {
-              navigateFace("chat");
-              announce(`Focused ${agentName} conversation`);
-              window.setTimeout(() => {
-                document.querySelector<HTMLTextAreaElement>('textarea[data-composer-input="1"]')?.focus();
-              }, 0);
-            }}
-            onSelectTask={(swarmId) => {
-              void ergon.loadSwarm(swarmId);
-              navigateFace("live");
-            }}
+            onNavigate={navigateFace}
             onSubmitTicket={ergon.fileSupportTicket}
           />
 
@@ -250,9 +234,6 @@ export function App() {
               showManage={showManage}
               splitPane={ergon.splitPane}
               onToggleSplit={() => ergon.setSplitPane((v) => !v)}
-              busy={ergon.busy}
-              activeTaskLabel={activeTaskLabel}
-              streamStatus={ergon.streamStatus}
               onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
               onOpenCommandMenu={() => setCommandOpen(true)}
               onOpenInspector={() => setInspectorOpen(true)}
@@ -273,8 +254,6 @@ export function App() {
                       threadId={ergon.threadId}
                       identity={ergon.identity}
                       messages={ergon.messages}
-                      tasks={ergon.tasks}
-                      personName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || "You"}
                       draft={ergon.draft}
                       setDraft={ergon.setDraft}
                       attachments={ergon.attachments}
@@ -326,13 +305,29 @@ export function App() {
                   onKillSwarm={ergon.handleKillSwarm}
                   onOpenInspector={() => setInspectorOpen(true)}
                 />
+              ) : ergon.face === "library" ? (
+                <Library files={ergon.files} />
+              ) : ergon.face === "today" ? (
+                <Today
+                  personName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || "You"}
+                  agentName={agentName}
+                  busy={ergon.busy}
+                  tasks={ergon.tasks}
+                  files={ergon.files}
+                  onAsk={(text) => {
+                    navigateFace("chat");
+                    void ergon.sendMessage(text);
+                  }}
+                  onWatch={(swarmId) => {
+                    void ergon.loadSwarm(swarmId);
+                    navigateFace("live");
+                  }}
+                />
               ) : (
                 <ChatSpine
                   threadId={ergon.threadId}
                   identity={ergon.identity}
                   messages={ergon.messages}
-                  tasks={ergon.tasks}
-                  personName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || "You"}
                   draft={ergon.draft}
                   setDraft={ergon.setDraft}
                   attachments={ergon.attachments}
@@ -353,6 +348,7 @@ export function App() {
                 />
               )}
             </main>
+            <PhoneNav face={ergon.face} onNavigate={navigateFace} />
           </div>
         </div>
       )}

@@ -13,15 +13,8 @@ import { ScrollProgress } from "@/components/ui/scroll-progress";
 import { Textarea } from "@/components/ui/textarea";
 import { Pill, PillButton } from "@/components/kibo-ui/pill";
 import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
-import {
-  FirstAnswers,
-  plainDate,
-  type FirstDone,
-  type FirstNeed,
-} from "@/cards/FirstAnswers";
 import { UiCardRenderer } from "@/cards/UiCardRenderer";
 import { McpAppFrame } from "@/cards/McpAppFrame";
-import { ErgonMark } from "@/shell/ErgonLogo";
 import { PhasePill, Tag } from "@/parts";
 import { announce } from "@/lib/announce";
 import {
@@ -42,7 +35,6 @@ import {
   scrubUserText,
   type AgentIdentity,
   type ChatMessageEntry,
-  type SwarmSummary,
   type ThoughtStep,
   type UiCardActionPayload,
 } from "@/lib/v050";
@@ -120,8 +112,6 @@ export function ChatSpine({
   threadId,
   identity,
   messages,
-  tasks,
-  personName,
   draft,
   setDraft,
   attachments,
@@ -138,8 +128,6 @@ export function ChatSpine({
   threadId: string;
   identity: AgentIdentity;
   messages: ChatMessageEntry[];
-  tasks: SwarmSummary[];
-  personName: string;
   draft: string;
   setDraft: (val: string) => void;
   attachments: string[];
@@ -256,36 +244,6 @@ export function ChatSpine({
     }
   }, [busy, thoughts.length]);
 
-  const firstNeeds = useMemo<FirstNeed[]>(() => {
-    const items: FirstNeed[] = goals
-      .filter((g) => g.status === "active" || g.status === "waiting")
-      .slice(0, 2)
-      .map((g) => ({
-        id: g.id,
-        title: "Check in on " + scrubUserText(g.title),
-        detail: "Open your tracker to review this work.",
-        action: "Open tracker",
-        source: "live" as const,
-        onAction: () => setGoalPanelOpen(true),
-      }));
-    return items;
-  }, [goals]);
-
-  const firstDone = useMemo<FirstDone[]>(() => {
-    const real = tasks
-      .filter((t) => t.status === "done")
-      .sort((a, b) => (b.updated_ms ?? 0) - (a.updated_ms ?? 0))
-      .slice(0, 3)
-      .map((t) => ({
-        id: t.id,
-        title: scrubUserText(t.title || t.id),
-        date: plainDate(t.updated_ms ?? t.created_ms ?? t.title),
-        check: "Needs review" as const,
-        source: "live" as const,
-      }));
-    return real;
-  }, [tasks]);
-
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -334,17 +292,7 @@ export function ChatSpine({
         <div className="mx-auto flex w-full min-w-0 max-w-[760px] flex-col gap-5">
           {messages.length === 0 && !busy ? (
             <div className="flex w-full min-w-0 flex-col items-start gap-2 pb-2 sm:gap-4 sm:pt-4">
-              <FirstAnswers
-                needs={firstNeeds}
-                done={firstDone}
-                owner={personName}
-                agentName={agentName}
-                onAsk={() => {
-                  setDraft("");
-                  toast.success("Type what you need — " + agentName + " will handle the steps.");
-                  textareaRef.current?.focus();
-                }}
-              />
+              <h1 className="text-title font-medium text-ink">What can {agentName} do for you?</h1>
               <p className="max-w-lg text-sm text-ink-2">
                 {identity.greeting || "Ask in plain words."}
               </p>

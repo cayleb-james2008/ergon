@@ -127,7 +127,7 @@ try {
   await step("the administrator signs in to the Command Center and is greeted by name", async () => {
     await p.fill("#auth-pass", ADMIN_PASS);
     await p.getByRole("button", { name: "Sign in", exact: true }).click();
-    await p.waitForSelector("#manage-app-view, #composer-input", { timeout: 15000 }).catch(async (e) => {
+    await p.waitForSelector("#manage-app-view, #today-view", { timeout: 15000 }).catch(async (e) => {
       await p.screenshot({ path: `${SHOTS}/admin-after-sign-in-FAILED.png` });
       const body = (await p.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 300);
       throw new Error(`no workspace after sign-in; url=${p.url()} page="${body}"`);
@@ -192,16 +192,16 @@ try {
   const { ctx: ectx, p: ep } = await open();
   await step("a new employee signs in with the generated password and sees only their own workspace", async () => {
     await signIn(ep, emp[1], emp[2]);
-    await ep.waitForSelector("#composer-input", { timeout: 15000 });
+    await ep.waitForSelector("#today-view h1", { timeout: 15000 });
     await ep.waitForTimeout(800);
-    const h1 = await ep.locator("#chat-spine-view h1").first().innerText();
+    const h1 = await ep.locator("#today-view h1").first().innerText();
     await openSettings(ep);
     const people = await ep.getByTestId("people-panel").count();
     const backups = await ep.getByTestId("backups-panel").count();
     const key = await ep.getByTestId("model-key-panel").count();
     await ep.screenshot({ path: `${SHOTS}/employee-settings.png` });
     return {
-      pass: /^Your work today, Janis Stewart/.test(h1) && people === 0 && backups === 0 && key === 1,
+      pass: /^Good (morning|afternoon|evening), Janis Stewart/.test(h1) && people === 0 && backups === 0 && key === 1,
       detail: `h1="${h1}" people=${people} backups=${backups} key=${key}`,
     };
   });

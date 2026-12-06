@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowUp, Lightbulb, LoaderCircle, Send, ShieldQuestion, Trash2, Wrench } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { TextShimmer } from "@/components/ui/text-shimmer";
+import { ApprovalCard } from "@/components/kokonutui/approval-card";
+import { Illo } from "@/components/illos/Illo";
+import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
+import { call, type WorkspaceFile } from "@/lib/api";
+import { scrubUserText, type SwarmSummary } from "@/lib/v050";
+
+type Decision = { id: string; kind: string; summary: string };
+type Offer = { id: string; title: string; detail: string };
+type Done = {
+  task: string;
+  summary: string;
+  files?: string[];
+  ts: number;
+  quality_bar?: { status?: string };
+};
+type Brief = {
+  finished: Done[];
+  pending_decisions: Decision[];
+  pending_offers: Offer[];
+  learned_recently: string[];
+};
+
+const EMPTY: Brief = { finished: [], pending_decisions: [], pending_offers: [], learned_recently: [] };
+
+function decisionLook(d: Decision, agent: string) {
+  if (d.kind === "delete") return { icon: Trash2, title: "Delete a file?", yes: "Delete it", no: "Keep it", hold: true };
+  if (d.kind === "tool_offer") return { icon: Wrench, title: "Would this help?", yes: "Yes, use it", no: "No thanks", hold: false };
+  if (/mail|send|message/.test(d.kind)) return { icon: Send, title: "Send this?", yes: "Send it", no: "Not now", hold: false };
+  return { icon: ShieldQuestion, title: `Can ${agent} go ahead?`, yes: "Yes", no: "No", hold: false };
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="flex min-w-0 flex-col gap-2">
+      <h2 className="text-sm font-medium text-ink-2">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+const row = "min-w-0 rounded-xl border border-hairline bg-surface p-4";
+
+export function Today({
+  personName,
+  agentName,
+  busy,
+  tasks,
+  files,
+  onAsk,
+  onWatch,
+}: {
+  personName: string;
+  agentName: string;
+  busy: boolean;
+  tasks: SwarmSummary[];
+  files: WorkspaceFile[];
+  onAsk: (text: string) => void;
+  onWatch: (swarmId: string) => void;
+}) {
+  const [brief, setBrief] = useState<Brief | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [ask, setAsk] = useState("");
+
+  const load = useCallback(async () => {
+    const r = await call<Partial<Brief>>("/api/brief");
+    setFailed(!r.ok);
+    if (r.ok) setBrief({ ...EMPTY, ...r.data });
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 15_000);
+    return () => window.clearInterval(timer);
+  }, [load, busy]);
+
+  const answer = async (path: string) => {
+    const r = await call(path, { method: "POST" });
+    if (!r.ok) toast.error(r.error || "That did not go through. Please try again.");
+    await load();
+  };
+
+  const data = brief ?? EMPTY;
+  const needs = data.pending_decisions.length + data.pending_offers.length;
+  const working = tasks.filter((t) => t.status === "running");
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const text = ask.trim();
+    if (!text || busy) return;
+    setAsk("");
+    onAsk(text);
+  };
+
+  return (
+    <section id="today-view" aria-label="Today" className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-canvas">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-8">
+        <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-6">
+          <header>
+            <h1 className="text-title font-medium text-ink">
+              {greeting}
+              {personName === "You" ? "" : `, ${personName}`}
+            </h1>
+            <p className="mt-1 text-sm text-ink-2" role="status">
+              {failed
+                ? "Can't reach Ergon right now. Trying again."
+                : !brief
+                  ? "Getting your day…"
+                  : needs
+                    ? `${needs} ${needs === 1 ? "thing needs" : "things need"} you.`
+                    : "Nothing needs you right now."}
+            </p>
+          </header>
+
+          <div className="grid min-w-0 items-start gap-6 lg:grid-cols-2">
+            <Section title="Needs your yes">
+              {brief && needs === 0 && <Illo name="inbox">You're all caught up</Illo>}
+              {data.pending_decisions.map((d) => {
+                const look = decisionLook(d, agentName);
+                const path = `/api/decisions/${encodeURIComponent(d.id)}`;
+                return (
+                  <ApprovalCard
+                    key={d.id}
+                    {...look}
+                    detail={scrubUserText(d.summary)}
+                    onYes={() => answer(`${path}/approve`)}
+                    onNo={() => answer(`${path}/deny`)}
+                  />
+                );
+              })}
+              {data.pending_offers.map((o) => {
+                const path = `/api/offers/${encodeURIComponent(o.id)}`;
+                return (
+                  <ApprovalCard
+                    key={o.id}
+                    icon={Lightbulb}
+                    title="Would this help?"
+                    detail={`${scrubUserText(o.title)}. ${scrubUserText(o.detail)}`}
+                    yes="Yes, use it"
+                    no="No thanks"
+                    onYes={() => answer(`${path}/accept`)}
+                    onNo={() => answer(`${path}/dismiss`)}
+                  />
+                );
+              })}
+            </Section>
+
+            <div className="flex min-w-0 flex-col gap-6">
+              {working.length > 0 && (
+                <Section title="Working on now">
+                  {working.slice(0, 3).map((t) => (
+                    <div key={t.id} className={`${row} flex items-center gap-3`}>
+                      <LoaderCircle className="size-4 shrink-0 animate-spin text-icon motion-reduce:animate-none" aria-hidden="true" />
+                      <TextShimmer className="min-w-0 flex-1 truncate text-sm">{scrubUserText(t.title) || "A task"}</TextShimmer>
+                      <Button variant="outline" size="sm" onClick={() => onWatch(t.id)}>Watch</Button>
+                    </div>
+                  ))}
+                </Section>
+              )}
+
+              <Section title="Done for you">
+                {brief && data.finished.length === 0 && <Illo name="done">Finished work shows up here</Illo>}
+                {data.finished.slice(0, 5).map((d) => {
+                  const file = files.find((f) => d.files?.includes(f.path));
+                  return (
+                    <article key={`${d.ts}-${d.task}`} className={row}>
+                      <h3 className="line-clamp-1 text-ui font-medium text-ink">{scrubUserText(d.task)}</h3>
+                      <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{scrubUserText(d.summary)}</p>
+                      {d.quality_bar?.status === "accepted_good_enough" && (
+                        <p className="mt-1 text-xs text-ink-2">Meets the standard you accepted</p>
+                      )}
+                      {file && (
+                        <div className="-mx-2 mt-1">
+                          <FilePreviewTrigger file={file} />
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </Section>
+
+              {data.learned_recently.length > 0 && (
+                <Section title={`What ${agentName} learned about you`}>
+                  <ul className={`${row} flex flex-col gap-1 text-sm text-ink`}>
+                    {data.learned_recently.slice(0, 3).map((line) => (
+                      <li key={line}>{scrubUserText(line)}</li>
+                    ))}
+                  </ul>
+                </Section>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <form onSubmit={submit} className="shrink-0 px-4 pb-3 pt-1 sm:px-8 sm:pb-5">
+        <div className="mx-auto flex w-full max-w-[960px] items-center gap-2">
+          <Input
+            id="today-ask"
+            value={ask}
+            onChange={(e) => setAsk(e.target.value)}
+            aria-label={`Ask ${agentName}`}
+            placeholder={`Ask ${agentName} for anything…`}
+            className="h-11 flex-1"
+            size="lg"
+          />
+          <Button type="submit" size="icon-xl" aria-label="Send" disabled={!ask.trim() || busy}>
+            <ArrowUp aria-hidden="true" />
+          </Button>
+        </div>
+      </form>
+    </section>
+  );
+}

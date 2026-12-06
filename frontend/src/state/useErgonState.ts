@@ -74,7 +74,7 @@ import { announce } from "@/lib/announce";
 
 export type ThemeSetting = "system" | "light" | "dark";
 export type UiMode = "simple" | "advanced";
-export type AppFace = "chat" | "live" | "manage";
+export type AppFace = "today" | "chat" | "library" | "live" | "manage";
 
 function readStoredTheme(): ThemeSetting {
   try {
@@ -176,11 +176,12 @@ export function initialFaceFromLocation(serverMode?: "employee" | "manager"): Ap
     if (q === "live") return "live";
     if (q === "manage") return "manage";
     if (q === "chat") return "chat";
+    if (q === "library") return "library";
   } catch {
     // ignore
   }
   if (serverMode === "manager") return "manage";
-  return "chat";
+  return "today";
 }
 
 export function useErgonState() {
@@ -296,9 +297,9 @@ export function useErgonState() {
       }
       const managerAllowed = authRes.ok && (!authRes.data.auth_required || Boolean(authRes.data.user?.is_admin));
       if (compiled && managerAllowed && (window.location.pathname.startsWith("/manage") || b.mode === "manager")) {
-        setFace((cur) => (cur === "chat" && b.mode === "manager" ? "manage" : cur));
+        setFace((cur) => (cur === "today" && b.mode === "manager" ? "manage" : cur));
       } else if (!compiled || (!managerAllowed && !window.location.pathname.startsWith("/manage"))) {
-        setFace((cur) => (cur === "manage" ? "chat" : cur));
+        setFace((cur) => (cur === "manage" ? "today" : cur));
       }
       if (b.main_thread) {
         setThreadId(b.main_thread.id || "main");
