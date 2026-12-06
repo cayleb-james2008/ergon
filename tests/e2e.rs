@@ -2997,6 +2997,36 @@ fn delegation_draws_from_one_shared_step_budget() {
     );
 }
 
+/// A quote needs the mail, the price list, the rules and the template at once: what was read stays in view.
+/// Only a very long task folds old results, and a folded file can be read again in full.
+#[test]
+fn the_agent_still_sees_the_first_file_after_reading_many() {
+    let read = |i: usize| json!({"tool": "read_file", "args": {"path": format!("file{i}.txt")}}).to_string();
+    let run = |label: &str, files: usize, filler: usize| {
+        let root = test_root(label);
+        let mut replies: Vec<String> = (0..files).map(read).collect();
+        replies.push(read(0));
+        replies.push(json!({"done": true, "summary": "Read them all."}).to_string());
+        let stub = start_stub_model(replies);
+        let cfg = test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port));
+        for i in 0..files {
+            let lines: String = (0..filler).map(|n| format!("row {n} of file {i}\n")).collect();
+            std::fs::write(cfg.workspace_dir.join(format!("file{i}.txt")), format!("{lines}price in file {i}: {}.50\n", 7000 + i)).unwrap();
+        }
+        let (status, body) = chat(start_app(cfg), "Compare the files");
+        assert_eq!(status, 200, "{body}");
+        let requests = stub.raw_requests.lock().unwrap().clone();
+        requests
+    };
+    let short = run("sees-all", 8, 30);
+    for i in 0..8 {
+        assert!(short[8].contains(&format!("{}.50", 7000 + i)), "file {i} was folded away in a short task");
+    }
+    let long = run("reads-again", 20, 280);
+    assert!(!long[20].contains("7000.50"), "a very long task folds its oldest results");
+    assert!(long[21].contains("7000.50"), "a folded file comes back in full when it is read again");
+}
+
 /// F6: publish_app returned an existing item of ANY kind — accepting
 /// an offer could "create" an app that was really a skill. Kind and
 /// author are checked; a same-author app is updated instead.

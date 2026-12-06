@@ -624,7 +624,7 @@ fn session_read_cache_folding_economy_stats_and_method_pack_invariants() {
         json!({ "role": "user", "content": "recent1" }),
         json!({ "role": "assistant", "content": "recent2" }),
     ];
-    let folded = token_economy::compact_history_tool_outputs(&mut msgs, 3);
+    let folded = token_economy::compact_history_tool_outputs(&mut msgs, 3, 500);
     assert!(folded > 0);
     assert!(msgs[1]["content"].as_str().unwrap().contains("[notes.txt:L1-L2]"));
 

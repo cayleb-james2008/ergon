@@ -122,7 +122,7 @@ pub const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36
 pub const NO_KEY_ERROR: &str =
     "no model key configured: set ERGON_MODEL_API_KEY so the agent can reach its model. Ergon will not fabricate an answer without one.";
 pub const STEP_CAP: usize = 24;
-pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 80_000;
+pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
 
 fn env_context_budget_chars() -> usize {
@@ -3519,18 +3519,15 @@ fn run_loop(
         }
         local_steps += 1;
         *budget += 1;
-        let folded_chars = token_economy::compact_history_tool_outputs(&mut messages, 6);
+        let folded_chars = token_economy::compact_history_tool_outputs(&mut messages, 6, context_budget_chars / 4 * 3);
         if folded_chars > 0 {
+            read_cache.forget();
             run_trace.chars_saved = run_trace.chars_saved.saturating_add(folded_chars);
             run_trace.est_tokens_saved = run_trace.est_tokens_saved.saturating_add(folded_chars / 4);
         }
-        let _ = compact_messages_if_needed(
-            &mut messages,
-            ledger,
-            context_budget_chars,
-            live,
-            thread_id,
-        );
+        if compact_messages_if_needed(&mut messages, ledger, context_budget_chars, live, thread_id) {
+            read_cache.forget();
+        }
         let stream_target = live.map(|lctx| ModelStreamTarget {
             events: lctx.events,
             person_id: lctx.person_id,
