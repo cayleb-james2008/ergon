@@ -89,7 +89,9 @@ fn what_is_ergons_travels_and_what_is_the_companys_stays() {
     ] {
         assert_eq!(ship::scope(kind, said), goes, "{kind} / {said}");
     }
-    let own = vec!["Dana Reyes".to_string(), "Dana".to_string(), "Harbor Glass".to_string()];
+    let own = vec!["Dana Reyes".to_string(), "Dana".to_string(), "Harbor Glass".to_string(), "You".to_string(), "admin".to_string(), "Art".to_string()];
+    // The stand-in names of a new installation, and a name inside another word, are not leaks.
+    assert!(ship::ticket("screen:start", "Your admin page starts slowly", "You wait.", "Start faster.", 1, &own).is_ok());
     let ok = ship::ticket("screen:quotes", "A button is misspelled", "It says \"Sumbit\".", "Spell it Submit.", 4, &own).unwrap();
     let mut keys: Vec<&String> = ok.as_object().unwrap().keys().collect();
     keys.sort();

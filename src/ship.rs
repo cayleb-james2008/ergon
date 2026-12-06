@@ -90,12 +90,14 @@ pub fn scope(kind: &str, claimed: &str) -> &'static str {
 
 /// Anything that could say which company or person a ticket came from.
 fn private(text: &str, own_terms: &[String]) -> bool {
-    let low = text.to_lowercase();
+    // Whole words only, and not the stand-in names every installation starts with.
+    let words = |t: &str| format!(" {} ", t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+    let low = words(text);
     contains_secret_pattern(text)
         || contains_host_path(text)
         || text.split_whitespace().any(|w| w.contains('@') && w.contains('.'))
         || text.split(|c: char| !c.is_ascii_digit()).any(|d| d.len() >= 4)
-        || own_terms.iter().map(|t| t.trim().to_lowercase()).filter(|t| t.len() >= 3).any(|t| low.contains(&t))
+        || own_terms.iter().map(|t| words(t)).filter(|t| t.trim().len() >= 3 && !["you", "admin", "administrator", "owner", "ergon"].contains(&t.trim())).any(|t| low.contains(&t))
 }
 
 /// The only thing about a company that ever travels: what is wrong with Ergon, and how often.

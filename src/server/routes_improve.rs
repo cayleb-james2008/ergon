@@ -136,7 +136,7 @@ pub(super) fn try_route_ship(
             };
             let r = match action {
                 "patch" => ship::set_patch(&root, &id, text(&body, "patch"), &who),
-                "draft" => ship::draft(&root, &id, &crate::duties::model_runner(&runtime.cfg)),
+                "draft" => ship::draft(&root, &id, &crate::duties::model_runner(&effective_cfg(state, runtime))),
                 "build" => background(Box::new(move || match ship::build(&root, &id) {
                     // Approved by a rule: it goes out by itself.
                     Ok(t) if t["status"] == "approved" => {
