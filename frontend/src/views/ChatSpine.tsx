@@ -416,9 +416,9 @@ export function ChatSpine({
                   setPublishingMsgId(null);
                   if (res.ok) {
                     setPublishedByMsg((prev) => ({ ...prev, [msg.id]: res.data }));
-                    toast.success("Published interactive page.");
+                    toast.success("Shared as a page.");
                   } else {
-                    toast.error(res.error || "Could not publish interactive page.");
+                    toast.error(res.error || "Could not share it as a page.");
                   }
                 };
 
@@ -555,7 +555,7 @@ export function ChatSpine({
                           >
                             <Globe className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
                             <span>
-                              {publishedByMsg[msg.id] ? "Republish page" : "Publish as interactive page"}
+                              {publishedByMsg[msg.id] ? "Update shared page" : "Share as a page"}
                             </span>
                           </Button>
                         </div>
@@ -832,7 +832,7 @@ export function ChatSpine({
               id="composer-input"
               data-composer-input="1"
               aria-label={`Message ${agentName}`}
-              placeholder={`Ask ${agentName} to research, draft, analyze, or coordinate a task…`}
+              placeholder={`Ask ${agentName} for anything…`}
               rows={2}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}

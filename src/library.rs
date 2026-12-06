@@ -204,7 +204,7 @@ pub fn seed_items() -> Vec<LibraryItem> {
         "daily-log",
         "skill",
         "Daily log",
-        "Appends one entry line to the person's Daily Log file in the workspace.",
+        "Adds a line to your daily log, a running note of what you did.",
         "ergon",
     );
     daily_log.params = vec!["entry".to_string()];
@@ -233,7 +233,7 @@ pub fn main(entry) {
         "reading-list",
         "skill",
         "Reading list",
-        "Adds one titled link to the person's Reading List file in the workspace.",
+        "Saves a link to your reading list for later.",
         "ergon",
     );
     reading_list.params = vec!["title".to_string(), "url".to_string()];
@@ -305,7 +305,7 @@ pub fn main(title, url) {
         "verifier",
         "subagent",
         "Verifier",
-        "Cold evidence-only checker: verifies files, outputs, and test results before declaring done.",
+        "Double-checks finished work against the facts before it is called done.",
         "ergon",
     );
     verifier.instructions = "You are a cold, evidence-only verification specialist working for the \
@@ -319,7 +319,7 @@ pub fn main(title, url) {
         "toolsmith",
         "subagent",
         "Toolsmith",
-        "Builds, inspects, debugs, and replay-tests shared tools and local CLI adapters.",
+        "Builds and tests the small tools your company's agents share.",
         "ergon",
     );
     toolsmith.instructions = "You are a toolsmith specialist working for the person's main agent. \
@@ -334,7 +334,7 @@ pub fn main(title, url) {
         "communicator",
         "subagent",
         "Communicator",
-        "Drafts clear, plain-English messages, summaries, and routing notes with zero jargon.",
+        "Drafts clear, plain messages and summaries.",
         "ergon",
     );
     communicator.instructions = "You are a communication specialist working for the person's main \
