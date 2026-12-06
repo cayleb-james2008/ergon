@@ -26,6 +26,8 @@ ZONE, BASE, BOX_IP = CONF["zone"], CONF["base"], "203.0.113.10"
 ACME_IP, LOGIN_IP, GRAPH_IP, MODEL_IP, CONTROL_IP = "172.65.32.248", "20.190.151.7", "20.190.151.9", "104.18.40.9", "10.0.2.2"
 STANDINS = {"acme-v02.api.letsencrypt.org": ACME_IP, "login.microsoftonline.com": LOGIN_IP, "graph.microsoft.com": GRAPH_IP}
 STANDINS["opencode.ai"] = MODEL_IP
+RELEASES_IP = "104.18.40.10"  # where the operator's Ergon releases are downloaded from
+STANDINS["releases.ergon.test"] = RELEASES_IP
 MODEL_KEY = os.environ.pop("LAB_MODEL_KEY", "")  # set: asks go to the real provider with this key, which no lab computer ever sees
 OFFICE_IP = "198.51.100.20"
 LOCK = threading.RLock()
@@ -565,6 +567,18 @@ JOBS, DONE = {}, {}  # host -> queue of (id, script, deadline); id -> output
 AWAKE = {}
 
 
+class Releases(Handler):
+    """The operator's release host: plain files from the run's feed/ folder."""
+    def handle_one(self):
+        base = os.path.realpath(os.path.join(STATE, "feed"))
+        p = os.path.realpath(os.path.join(base, urllib.parse.urlsplit(self.path).path.lstrip("/")))
+        log("release", self.client_address[0], self.path, self.headers.get("User-Agent", ""))
+        if not p.startswith(base + os.sep) or not os.path.isfile(p):
+            return self.out(404)
+        with open(p, "rb") as f:
+            self.out(200, f.read(), "application/octet-stream")
+
+
 class Control(Handler):
     def handle_files(self):
         p = os.path.join(STATE, "share" if self.path.startswith("/apps/") else "files", os.path.basename(self.path))
@@ -644,6 +658,7 @@ if __name__ == "__main__":
     serve(MODEL_IP, 443, Model, "opencode.ai")
     if "name" in CONF:
         serve(OFFICE_IP, 443, Office, f"mail.{ZONE}")
+    serve(RELEASES_IP, 443, Releases, "releases.ergon.test")
     serve(CONTROL_IP, 8899, Control)
     log("world up")
     open(os.path.join(STATE, "world.ready"), "w").close()

@@ -314,7 +314,8 @@ pub use crate::tripwire::sha256_hex;
 /// Content is verified by hash afterwards, not by where it came from.
 fn http_get(url: &str, max: u64, github_only: bool) -> Result<Vec<u8>, String> {
     let loopback_http = url.starts_with("http://");
-    let agent = ureq::AgentBuilder::new()
+    // A private release host may use the company's own certificate authority (`ERGON_CA_CERT`).
+    let agent = if github_only { ureq::AgentBuilder::new() } else { crate::tls::agent() }
         .timeout_connect(Duration::from_secs(10))
         .timeout(Duration::from_secs(300))
         .redirects(0)

@@ -89,7 +89,7 @@ def _net(d):
         ip("link", "add", br, "type", "bridge")
         ip("addr", "add", gw + "/24", "dev", br)
         ip("link", "set", br, "up")
-    for a in ("1.1.1.1", "9.9.9.9", "198.51.100.20", "172.65.32.248", "20.190.151.7", "20.190.151.9", "104.18.40.9", "10.0.2.2"):
+    for a in ("1.1.1.1", "9.9.9.9", "198.51.100.20", "172.65.32.248", "20.190.151.7", "20.190.151.9", "104.18.40.9", "104.18.40.10", "10.0.2.2"):
         ip("addr", "add", a + "/32", "dev", "lo")
     # Office and phones reach the world through NAT, like real ones; nothing can open a connection to them.
     # Mail ports and the real Microsoft sign-in and mailboxes stay out of reach, and names are only looked up in its own DNS (Tailscale and Edge would ask Cloudflare over https).
