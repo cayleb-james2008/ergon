@@ -853,12 +853,14 @@ export function useErgonState() {
                 : "Updated card.";
         toast.success(label);
         announce(label);
+        // The server rewrites the "not deleted yet" note once settled; reload to show it.
+        if (payload.action === "approve" || payload.action === "deny") void loadBootstrap();
         return true;
       }
       toast.error(r.error || "Could not submit card action.");
       return false;
     },
-    [upsertCardInMessages]
+    [upsertCardInMessages, loadBootstrap]
   );
 
   const fileSupportTicket = useCallback(

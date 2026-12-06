@@ -4,9 +4,7 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
-## Unreleased
-
-- The desk home, phone view and company library show pictures and big number cards instead of paragraphs (Arc UI components, Illos illustrations).
+## 0.51.1 - 2026-12-05
 
 ### Security
 - Employee AI keys can only be assigned by an administrator, in the management app (new **AI Keys** page: add, replace, test and remove, showing only the last four characters). Employees can no longer set, change or clear their own key or model address.
@@ -32,6 +30,8 @@ itself from the newest release (see README, "Versions and updates").
 - `ERGON_MGMT_ALLOW_IPS` is honoured for visitors behind a remote proxy (and accepts `*`).
 
 ### Changed
+- The desk home, phone view and company library show pictures and big number cards instead of paragraphs (Arc UI components, Illos illustrations).
+- The default AI model is `hy4-flash` on the OpenCode Go plan, at the provider's documented address. DeepSeek is no longer offered.
 - **What you ask for just happens.** In a run you start yourself, sends you asked for go without a second yes. It still asks for money, for erasing, for an address you never gave, and after the agent has read text that tries to give it instructions. Schedules, webhooks and a strict workspace ask as before.
 - Deleting a file that history can put back happens at once, with an **Undo** button (in the public demo too).
 - On a one-person computer, programs the task needs run without asking, and a tool the agent builds turns on when its tests pass. Both still ask for anything that deletes, overwrites, installs or sends, and, once the chat has read content the agent did not write, unless your message names the program or asks for the tool. A program is not sandboxed: it can do whatever your account on that computer can.
@@ -44,6 +44,8 @@ itself from the newest release (see README, "Versions and updates").
 - Simpler home screens: the owner, "won't do" and "blocked" remarks are gone. The employee screen no longer shows company cost or personality chips (naming stays in Settings and the sidebar). The console shows spend and one modeled value line, without the fingerprint card.
 
 ### Fixed
+- While an answer was being written, the chat could show the model's thinking or raw protocol text.
+- After you approved or refused a request, the chat kept saying "not deleted yet" until you reloaded it.
 - Cards in the chat (approve, Undo, set up an app) vanished as soon as the run finished.
 - An approval card you had already answered no longer asks again after you reload the chat.
 - Public demo: asking to delete only removes a file you name (otherwise it asks which one), and asking to summarize a file no longer writes over it.
