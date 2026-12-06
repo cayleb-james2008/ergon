@@ -55,16 +55,6 @@ export function DeskSetup({ people, jobs, onSaved }: { people: Person[]; jobs: J
     onSaved();
   };
 
-  const addJob = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const r = await call("/api/desk/contracts", { method: "POST", body: Object.fromEntries(new FormData(form)) });
-    if (!r.ok) return toast.error(r.error);
-    form.reset();
-    toast.success("Job added. Change requests from that email are priced against it.");
-    onSaved();
-  };
-
   if (!s) return null;
   const estimatorName = people.find((p) => p.id === s.estimator)?.name;
 
@@ -113,14 +103,14 @@ export function DeskSetup({ people, jobs, onSaved }: { people: Person[]; jobs: J
 
       <section className="flex flex-col gap-2">
         <h3 className="text-ui font-medium text-ink">Who handles what</h3>
-        <p className="text-xs text-ink-2">Mail that mentions these words goes to that person, even if it landed in someone else's inbox.</p>
+        <p className="text-xs text-ink-2">Mail that mentions these words goes to that person, even if it landed in someone else's inbox. For example, installs: install, crew, delivery window.</p>
         <ul className="flex flex-col divide-y divide-hairline">
           {people.map((p) => (
             <li key={p.id} className="py-2">
               <form onSubmit={(e) => void saveHandles(e, p.id)} className="grid items-end gap-2 sm:grid-cols-[10rem_1fr_2fr_auto]">
                 <span className="self-center text-sm text-ink">{p.name}</span>
-                <label className={field}>Area<Input name="area" defaultValue={p.area} placeholder="Installs" /></label>
-                <label className={field}>Words that mean it's theirs<Input name="duties" defaultValue={(p.duties ?? []).join(", ")} placeholder="install, crew, delivery window" /></label>
+                <label className={field}>Area<Input name="area" defaultValue={p.area} placeholder="Not set yet" /></label>
+                <label className={field}>Words that mean it's theirs<Input name="duties" defaultValue={(p.duties ?? []).join(", ")} placeholder="Words, split with commas" /></label>
                 <Button type="submit" size="sm" variant="outline">Save</Button>
               </form>
             </li>
@@ -128,23 +118,39 @@ export function DeskSetup({ people, jobs, onSaved }: { people: Person[]; jobs: J
         </ul>
       </section>
 
-      <section className="flex flex-col gap-2">
-        <h3 className="text-ui font-medium text-ink">Customer jobs</h3>
-        <p className="text-xs text-ink-2">A change request is priced against the job of the customer who sent it.</p>
-        {jobs.length > 0 && (
-          <ul className="text-sm text-ink">
-            {jobs.map((j) => <li key={j.id}>{j.customer}{j.project ? ` · ${j.project}` : ""} · <span className="font-mono tabular-nums">{money(j.total_cents)}</span></li>)}
-          </ul>
-        )}
-        <form onSubmit={(e) => void addJob(e)} className="grid gap-2 sm:grid-cols-2">
-          <label className={field}>Customer<Input name="customer" required placeholder="Harbor Dental" /></label>
-          <label className={field}>Project<Input name="project" placeholder="Lobby refresh" /></label>
-          <label className={field}>Contact name<Input name="contact" placeholder="Kim Park" /></label>
-          <label className={field}>Contact email<Input name="contact_email" type="email" required placeholder="kim@harbordental.com" /></label>
-          <label className={`${field} sm:col-span-2`}>What they bought<Input name="items" required placeholder="12 task chairs, 2 bleacher sections" /></label>
-          <Button type="submit" size="sm" variant="outline" className="self-start">Add job</Button>
-        </form>
-      </section>
+      <CustomerJobs jobs={jobs} onSaved={onSaved} />
     </div>
+  );
+}
+
+/** Customer jobs: what each customer bought, so their change requests can be priced. Admins and the estimator add them. */
+export function CustomerJobs({ jobs, onSaved }: { jobs: Job[]; onSaved: () => void }) {
+  const addJob = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const r = await call("/api/desk/contracts", { method: "POST", body: Object.fromEntries(new FormData(form)) });
+    if (!r.ok) return toast.error(r.error);
+    form.reset();
+    toast.success("Job added. Change requests from that email are priced against it.");
+    onSaved();
+  };
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-ui font-medium text-ink">Customer jobs</h3>
+      <p className="text-xs text-ink-2">A change request is priced against the job of the customer who sent it.</p>
+      {jobs.length > 0 && (
+        <ul className="text-sm text-ink">
+          {jobs.map((j) => <li key={j.id}>{j.customer}{j.project ? ` · ${j.project}` : ""} · <span className="font-mono tabular-nums">{money(j.total_cents)}</span></li>)}
+        </ul>
+      )}
+      <form onSubmit={(e) => void addJob(e)} className="grid gap-2 sm:grid-cols-2">
+        <label className={field}>Customer<Input name="customer" required placeholder="Harbor Dental" /></label>
+        <label className={field}>Project<Input name="project" placeholder="Lobby refresh" /></label>
+        <label className={field}>Contact name<Input name="contact" placeholder="Kim Park" /></label>
+        <label className={field}>Contact email<Input name="contact_email" type="email" required placeholder="kim@harbordental.com" /></label>
+        <label className={`${field} sm:col-span-2`}>What they bought<Input name="items" required placeholder="12 task chairs, 2 bleacher sections" /></label>
+        <Button type="submit" size="sm" variant="outline" className="self-start">Add job</Button>
+      </form>
+    </section>
   );
 }

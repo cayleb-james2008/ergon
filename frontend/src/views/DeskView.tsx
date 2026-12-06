@@ -8,7 +8,7 @@ import { Empty, SectionTitle } from "@/parts";
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/kibo-ui/pill";
 import { call } from "@/lib/api";
-import { DeskSetup } from "./DeskSetup";
+import { CustomerJobs, DeskSetup } from "./DeskSetup";
 
 type Employee = { id: string; name: string; role: string; area?: string; duties?: string[] };
 type MailItem = { id: string; from?: string; to?: string; subject: string; body?: string; action: string; owner: string; reason: string; access: string; unsure?: boolean };
@@ -39,6 +39,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [me, setMe] = useState("");
 
   const load = useCallback(async () => {
     const d = await call<{ employees: Employee[]; sees_estimates?: boolean; me?: string }>("/api/desk/directory");
@@ -46,6 +47,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
     setPeople(emps);
     // Employees read their own mail; an admin can look through anyone's.
     const self = d.ok ? emps.find((e) => e.id === d.data.me)?.id : undefined;
+    setMe(self ?? "");
     const me = (isAdmin && who) || self || (isAdmin ? emps[0]?.id : "") || "";
     if (!who && me) setWho(me);
     if (me) {
@@ -83,7 +85,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
   const nameOf = (id: string) => people.find((p) => p.id === id)?.name || id;
   const cases = est?.cases ?? [];
   const contracts = Object.values(est?.contracts ?? {});
-  const waiting = cases.filter((c) => c.status === "reply_held" || c.status === "amended").length;
+  const waiting = cases.filter((c) => c.status === "reply_held" || c.status === "amended" || c.status === "reply_ready").length;
   const routed = mail.filter((m) => m.action === "routed").length;
   const auto = est?.config?.default_mode === "auto";
   const showSetup = isAdmin && setupOpen;
@@ -119,7 +121,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
       {showSetup && <DeskSetup people={people} jobs={contracts} onSaved={() => void load()} />}
 
       {est && <div className="grid min-w-0 gap-2 sm:grid-cols-3 sm:gap-3">
-        <MetricCard label="Waiting on you" value={waiting} context={waiting ? "Estimates to approve" : "Nothing waiting"} />
+        <MetricCard label="Waiting on you" value={waiting} context={waiting ? "Estimates to approve or send" : "Nothing waiting"} />
         <MetricCard label="Mail routed" value={routed} context={`In ${nameOf(who)}'s view`} />
         <MetricCard label="Customer jobs" value={contracts.length} context="Priced from your price list" />
       </div>}
@@ -156,6 +158,10 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
           </ul>
         )}
       </section>}
+
+      {!isAdmin && me && est?.config?.estimator === me && (
+        <div className="rounded-lg border border-hairline bg-surface p-4"><CustomerJobs jobs={contracts} onSaved={() => void load()} /></div>
+      )}
 
       {orders.length > 0 && (
         <section aria-label="Orders" className="flex flex-col gap-2">

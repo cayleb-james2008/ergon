@@ -223,9 +223,12 @@ fn quote_body(cfg: &Value, contract: &Value, est: &Value, case_id: &str) -> Stri
     for l in est["lines"].as_array().into_iter().flatten() {
         b += &format!("  {}: {} -> {} ({:+}): {}\n", s(l, "name"), l["from"], l["to"], l["delta"].as_i64().unwrap_or(0), money(l["amount_cents"].as_i64().unwrap_or(0)));
     }
+    let fee = est["fee_cents"].as_i64().unwrap_or(0);
+    if fee != 0 {
+        b += &format!("  Change-order handling fee: {}\n", money(fee));
+    }
     b += &format!(
-        "  Change-order handling fee: {}\n\nChange total: {}\nContract total today: {}\nContract total if you approve: {}\n\nReply \"approved\" to this email and we will issue the amended contract right away. Lead times stay as quoted unless we tell you otherwise.\n\n{}\n[{case_id}]\n",
-        money(est["fee_cents"].as_i64().unwrap_or(0)),
+        "\nChange total: {}\nContract total today: {}\nContract total if you approve: {}\n\nReply \"approved\" to this email and we will issue the amended contract right away. Lead times stay as quoted unless we tell you otherwise.\n\n{}\n[{case_id}]\n",
         money(est["total_change_cents"].as_i64().unwrap_or(0)),
         money(est["old_total_cents"].as_i64().unwrap_or(0)),
         money(est["new_total_cents"].as_i64().unwrap_or(0)),

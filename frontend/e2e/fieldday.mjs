@@ -21,6 +21,13 @@ try {
 
   // ---- The owner, phone only ----
   const { ctx: octx, p } = await open({ phone: true });
+  // A trace of focus and typing on the owner's page, printed only if the help-request note goes missing.
+  const dbg = [];
+  p.on("console", (m) => { if (m.text().startsWith("[dbg]")) dbg.push(m.text()); });
+  await p.addInitScript(() => {
+    document.addEventListener("focusin", (e) => console.log("[dbg] focus " + (e.target.getAttribute?.("aria-label") || e.target.tagName) + " " + performance.now()), true);
+    document.addEventListener("input", (e) => console.log("[dbg] input " + (e.target.getAttribute?.("aria-label") || e.target.tagName) + "=" + JSON.stringify(e.target.value) + " " + performance.now()), true);
+  });
   await step("the owner creates the company box from a phone", async () => {
     await p.goto(BASE);
     await p.waitForSelector("#auth-display", { timeout: 15000 });
@@ -166,7 +173,7 @@ try {
     await p.waitForTimeout(300);
     const kept = await note.inputValue();
     await p.getByRole("button", { name: "Mark solved" }).click();
-    if (!kept) throw new Error("the typed note vanished before Mark solved");
+    if (!kept) throw new Error("the typed note vanished before Mark solved: " + dbg.slice(-12).join(" | "));
     await p.getByText(/^Solved: Replacement chair ordered/).waitFor({ timeout: 15000 });
     await shot(p, "11-owner-phone-help-solved");
     const t = await p.locator("main").innerText();

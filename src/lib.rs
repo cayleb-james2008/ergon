@@ -2489,6 +2489,8 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         }
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
+        // The agent's own words for what it wants a yes on, not the note it was handed back.
+        ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
         _ => {
             let note = result_text
                 .split_once("): ")
@@ -3794,7 +3796,7 @@ fn run_loop(
         if newly_parked_decision {
             let notif_title = match tool.as_str() {
                 "delete_file" => "Approval needed: delete file".to_string(),
-                "flag_decision" => "Decision needed".to_string(),
+                "flag_decision" => "Needs your yes".to_string(),
                 "build_tool" => format!(
                     "Would this help? New tool: {}",
                     args["name"].as_str().unwrap_or("custom tool")
@@ -3919,7 +3921,7 @@ fn run_loop(
                     None,
                 ),
                 _ => (
-                    "Requires your approval before proceeding.".to_string(),
+                    "Nothing happens until you say yes.".to_string(),
                     "medium",
                     None,
                 ),
