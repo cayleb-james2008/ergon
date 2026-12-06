@@ -80,6 +80,7 @@ fn run_gui_wizard(
 
     let init_payload = json!({
         "edition": if is_management_edition() { "management" } else { "employee" },
+        "version": env!("CARGO_PKG_VERSION"),
         "role": initial.role,
         "hub_url": initial.hub_url,
         "hub_pubkey_hex": initial.hub_pubkey_hex,

@@ -202,7 +202,8 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                             json!({ "value": [{
                                 "subject": "Renewals Review",
                                 "from": { "emailAddress": { "address": "cfo@contoso.test" } },
-                                "bodyPreview": "Please review Q4 totals"
+                                "receivedDateTime": "2026-12-06T14:00:00Z",
+                                "body": { "contentType": "text", "content": "Please review Q4 totals" }
                             }] }),
                         ),
                         ("GET", p) if p.starts_with("/me/messages?") => (
@@ -217,9 +218,9 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                             json!({ "value": [{ "id": "od-2", "name": "Quote 4411.pdf" }] }),
                         ),
                         ("POST", "/me/sendMail") => (202, json!({})),
-                        ("GET", p) if p.starts_with("/me/events") => (
+                        ("GET", p) if p.starts_with("/me/calendarView?startDateTime=") => (
                             200,
-                            json!({ "value": [{ "id": "ms-ev-1", "subject": "Ops Sync" }] }),
+                            json!({ "value": [{ "id": "ms-ev-1", "subject": "Ops Sync", "start": { "dateTime": "2026-12-07T09:30:00.0000000", "timeZone": "UTC" }, "end": { "dateTime": "2026-12-07T10:00:00.0000000", "timeZone": "UTC" } }] }),
                         ),
                         ("POST", "/me/events") => (201, json!({ "id": "ms-ev-2" })),
                         ("GET", p) if p.starts_with("/me/drive/root/children") => (
@@ -664,6 +665,7 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     );
     assert_eq!(st_om, 200, "{raw_om}");
     assert!(res_om["output"].as_str().unwrap().contains("workspace/intake/outlook-inbox-"));
+    assert!(res_om["output"].as_str().unwrap().contains("Please review Q4 totals"), "the agent gets the mail itself: {res_om}");
 
     let (st_oc, res_oc, _) = http_req(
         addr,
@@ -672,7 +674,7 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
         &json!({ "plugin_id": "outlook-calendar", "action": "list_events" }).to_string(),
     );
     assert_eq!(st_oc, 200);
-    assert!(res_oc["output"].as_str().unwrap().contains("Ops Sync"));
+    assert!(res_oc["output"].as_str().unwrap().contains("2026-12-07 09:30 to 2026-12-07 10:00 (UTC): Ops Sync"), "{res_oc}");
 
     let (st_od, res_od, _) = http_req(
         addr,

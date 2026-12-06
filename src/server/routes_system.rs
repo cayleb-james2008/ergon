@@ -1274,6 +1274,7 @@ pub(super) fn try_route_system(
                 session_pid,
             ) {
                 Ok((provider, account_email, return_to)) => {
+                    crate::ui_cards::mark_signed_in(&runtime.cfg.data_dir, &provider);
                     if query_param(&req.query, "json").as_deref() == Some("1") {
                         respond_json(
                             stream,

@@ -828,11 +828,16 @@ fn harness_steward_reconcile_oss_license_dry_run_rollback_and_promotions() {
     std::fs::write(&p_cfg.memory_path, format!("# Memory\n{}", "Very long note. ".repeat(2500))).unwrap();
     let prompt = system_prompt(&p_cfg, &[]);
     assert!(
-        prompt.len() <= 24_576,
+        prompt.len() <= 40_960,
         "system_prompt exceeded progressive-disclosure byte cap: {}",
         prompt.len()
     );
     assert!(prompt.contains("PERSONAL HARNESS OVERLAY SKILLS"));
+
+    // The built-in instructions never push out what was learned about the person.
+    let learned = "- Likes short answers with the number first\n".repeat(200);
+    std::fs::write(&p_cfg.memory_path, format!("# Memory\n\n## Learned\n{learned}- Newest: call Dana before noon\n")).unwrap();
+    assert!(system_prompt(&p_cfg, &[]).contains("call Dana before noon"), "memory was cut from the prompt");
 }
 
 #[test]

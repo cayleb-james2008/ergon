@@ -68,7 +68,7 @@ import { getVoiceStatus, uninstallVoiceModels, type VoiceStatusPayload } from "@
 import type { ThemeSetting, UiMode } from "@/state/useErgonState";
 import * as preset from "@/motion";
 import { cn } from "@/lib/utils";
-import { roleLabel } from "@/lib/words";
+import { isLocal, roleLabel } from "@/lib/words";
 
 const CONTEXT_SECTIONS = [
   { id: "taste", label: "Work preferences" },
@@ -155,6 +155,8 @@ export function SettingsSheet({
   const [decisionRationale, setDecisionRationale] = useState("");
   const [savingDecision, setSavingDecision] = useState(false);
   const isManagerConsole = serverMode === "manager" && Boolean(auth?.user?.is_admin);
+  // On the company's server the address this page came from is the one that works everywhere.
+  const phoneUrls = isLocal() ? (status?.network_urls ?? []).slice(0, 2) : [window.location.origin];
 
   const loadSettingsPanels = () => {
     setMoreOpen(false);
@@ -395,13 +397,13 @@ export function SettingsSheet({
                   </div>
                 </div>
               )}
-              {status?.network_urls && status.network_urls.length > 0 && (
+              {phoneUrls.length > 0 && (
                 <div className="flex flex-col gap-1.5 border-t border-hairline pt-2">
                   <span className="inline-flex items-center gap-1.5 text-xs text-ink-3">
                     <Smartphone className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                    Open on phone / Wi-Fi
+                    Open on your phone
                   </span>
-                  {status.network_urls.slice(0, 2).map((url) => (
+                  {phoneUrls.map((url) => (
                     <div key={url} className="flex items-center justify-between gap-2">
                       <span className="truncate font-mono text-xs text-ink">{url}</span>
                       <Button
@@ -411,7 +413,7 @@ export function SettingsSheet({
                         onClick={() => {
                           if (typeof navigator !== "undefined" && navigator.clipboard) {
                             void navigator.clipboard.writeText(url);
-                            toast.success("Copied phone URL");
+                            toast.success("Copied");
                           }
                         }}
                       >

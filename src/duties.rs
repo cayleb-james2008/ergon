@@ -248,7 +248,7 @@ pub fn contact_facts(root: &Config, people: &[Person], email: &str, now: u64) ->
     out
 }
 
-fn iso(ms: u64) -> String {
+pub(crate) fn iso(ms: u64) -> String {
     let (days, secs) = ((ms / 1000 / 86_400) as i64, ms / 1000 % 86_400);
     let z = days + 719_468;
     let era = z.div_euclid(146_097);

@@ -194,6 +194,32 @@ pub fn local_offset_minutes(ms: u64) -> i64 {
     0
 }
 
+/// Remembers the UTC offset of the screen a person last wrote from: the
+/// company's server is often in another time zone than its people.
+pub fn note_person_offset(person_data_dir: &Path, minutes: i64) {
+    let path = person_data_dir.join("utc-offset");
+    if (-14 * 60..=14 * 60).contains(&minutes) && person_offset(person_data_dir) != Some(minutes) {
+        let _ = crate::tools::atomic_write_bytes(&path, minutes.to_string().as_bytes());
+    }
+}
+
+fn person_offset(person_data_dir: &Path) -> Option<i64> {
+    std::fs::read_to_string(person_data_dir.join("utc-offset")).ok()?.trim().parse().ok()
+}
+
+/// The agent's calendar line: the person's day, without the clock, so the
+/// prompt stays the same (and cached) all day.
+pub fn today_line(person_data_dir: &Path, now_ms: u64) -> String {
+    let offset = person_offset(person_data_dir).unwrap_or_else(|| local_offset_minutes(now_ms));
+    let local = (now_ms as i64 + offset * 60_000).max(0) as u64;
+    // 1 January 1970 was a Thursday.
+    let day = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"]
+        [(local / 86_400_000 % 7) as usize];
+    let sign = if offset < 0 { '-' } else { '+' };
+    let (h, m) = (offset.abs() / 60, offset.abs() % 60);
+    format!("Today is {day}, {} (their clock is UTC{sign}{h:02}:{m:02}).\n", date_string(local))
+}
+
 /// The local calendar date of a timestamp on the host's clock.
 pub fn date_string_local(ms: u64) -> String {
     let offset_ms = local_offset_minutes(ms) * 60_000;
@@ -4485,4 +4511,22 @@ pub fn compute_engagement_context(
         "recent_time_entries": entries,
         "invoices": invoices,
     }))
+}
+
+#[cfg(test)]
+mod today_tests {
+    use super::*;
+
+    #[test]
+    fn the_agents_today_is_the_persons_not_the_servers() {
+        let dir = std::env::temp_dir().join(format!("ergon-today-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ms = 1_796_605_200_000; // 2026-12-07 01:00 UTC
+        note_person_offset(&dir, -300);
+        assert_eq!(today_line(&dir, ms), "Today is Sunday, 2026-12-06 (their clock is UTC-05:00).\n");
+        note_person_offset(&dir, 9_999); // not a time zone: ignored
+        note_person_offset(&dir, 330);
+        assert_eq!(today_line(&dir, ms), "Today is Monday, 2026-12-07 (their clock is UTC+05:30).\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

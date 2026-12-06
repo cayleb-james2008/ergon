@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Copy, History, KeyRound, UserPlus, Users } from "lucide-react";
+import { Copy, History, KeyRound, Laptop, Smartphone, UserPlus, Users } from "lucide-react";
 import { Dot, PersonAvatar, SectionTitle, TONES, initialsOf } from "@/parts";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import {
   checkEmployeeModelKey,
   listAuthUsers,
   listEmployeeModelKeys,
+  mintInstallerBundle,
   revokeEmployeeModelKey,
   updateAuthUser,
   type AuthRole,
@@ -54,6 +55,86 @@ const decide = (id: string, yes: boolean) =>
 
 const when = (ms?: number | null) => (ms ? new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "");
 
+const SETUP_URL = "https://github.com/cayleb-james2008/ergon/releases/latest/download/Ergon-Setup.exe";
+
+/** Puts one person's computer or phone in touch with Ergon. `network` is the company network's address, when there is one. */
+function AddDevice({ user, network }: { user: AuthUserRecord; network: string | null }) {
+  const first = user.display_name.split(" ")[0];
+  const [code, setCode] = useState("");
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const makeCode = async () => {
+    setBusy(true);
+    const res = await mintInstallerBundle(`${user.display_name}'s computer`, undefined, user.person_id);
+    setBusy(false);
+    if (!res.ok) return toast.error(res.error || "Could not make a code.");
+    setCode(res.data.pairing_code ?? "");
+  };
+  const copySteps = () => {
+    void navigator.clipboard?.writeText(`1. Download and open ${SETUP_URL}\n2. Paste this code and press Install:\n${code}`);
+    toast.success(`Copied. Send it to ${first}.`);
+  };
+  const addPhone = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    const res = await call<{ outcome: string }>("/api/management/people/phone", { method: "POST", body: { user_id: user.id, code: link } });
+    setBusy(false);
+    if (!res.ok) return toast.error(res.error || "Could not add that phone.");
+    setLink("");
+    toast.success(`${first}'s phone is on the company network.`);
+  };
+
+  return (
+    <div className="flex flex-col gap-5 rounded-lg bg-board p-4 text-sm text-ink-2" data-testid="add-device">
+      <div className="flex flex-col gap-2">
+        <h3 className="flex items-center gap-2 text-ui font-medium text-ink">
+          <Laptop className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+          Windows computer
+        </h3>
+        {code ? (
+          <>
+            <p>
+              On {first}&rsquo;s computer, open <a href={SETUP_URL} className="text-ink underline">Ergon-Setup.exe</a>, paste this code and press Install. It works once, within a day.
+            </p>
+            <div className="flex min-w-0 items-center gap-2">
+              <Input readOnly value={code} aria-label={`Computer code for ${user.display_name}`} className="min-w-0 flex-1 font-mono" />
+              <Button size="sm" onClick={copySteps}>
+                <Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                Copy steps
+              </Button>
+            </div>
+          </>
+        ) : (
+          <div><Button size="sm" loading={busy} onClick={() => void makeCode()}>Make a code</Button></div>
+        )}
+      </div>
+      <div className="flex flex-col gap-2">
+        <h3 className="flex items-center gap-2 text-ui font-medium text-ink">
+          <Smartphone className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+          Phone
+        </h3>
+        {network ? (
+          <form onSubmit={(e) => void addPhone(e)} className="flex flex-col gap-2">
+            <ol className="list-decimal space-y-1 pl-5">
+              <li>Install the Tailscale app on {first}&rsquo;s phone.</li>
+              <li>In its account settings choose a custom server and enter <span className="font-mono break-all text-ink">{network}</span></li>
+              <li>Press sign in. The phone opens a page with a link or code. Send it to yourself and paste it here.</li>
+            </ol>
+            <div className="flex min-w-0 items-center gap-2">
+              <Input value={link} onChange={(e) => setLink(e.target.value)} autoComplete="off" spellCheck={false} placeholder="Paste what the phone shows" aria-label={`Phone link for ${user.display_name}`} className="min-w-0 flex-1" />
+              <Button type="submit" size="sm" loading={busy} disabled={!link.trim()}>Add phone</Button>
+            </div>
+            <p>Then {first} opens <span className="font-mono break-all text-ink">{window.location.origin}</span> on the phone and signs in.</p>
+          </form>
+        ) : (
+          <p>{first} opens <span className="font-mono break-all text-ink">{window.location.origin}</span> on the phone and signs in.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** The People page: everyone's account, setting people up and seeing them out, and their AI keys (assigned only here, stored encrypted, never shown back). */
 export function PeoplePanel() {
   const [users, setUsers] = useState<AuthUserRecord[]>([]);
@@ -72,12 +153,14 @@ export function PeoplePanel() {
   const [companyKey, setCompanyKey] = useState(false);
   const [keyFor, setKeyFor] = useState<string | null>(null);
   const [keyDraft, setKeyDraft] = useState("");
+  const [deviceFor, setDeviceFor] = useState<string | null>(null);
+  const [network, setNetwork] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     const [res, k, c] = await Promise.all([
       listAuthUsers(),
       listEmployeeModelKeys(),
-      call<{ changes: Change[] }>("/api/management/it/changes"),
+      call<{ changes: Change[]; network?: string | null }>("/api/management/it/changes"),
     ]);
     if (res.ok) {
       setUsers(res.data.users);
@@ -87,7 +170,10 @@ export function PeoplePanel() {
       setKeys(Object.fromEntries(k.data.keys.map((r) => [r.user_id, r])));
       setCompanyKey(k.data.company_key);
     }
-    if (c.ok) setChanges(c.data.changes ?? []);
+    if (c.ok) {
+      setChanges(c.data.changes ?? []);
+      setNetwork(c.data.network ?? null);
+    }
     setLoading(false);
   }, []);
 
@@ -159,9 +245,10 @@ export function PeoplePanel() {
     await reload();
   };
 
+  const where = network ? "once your computer or phone has been added to the company network" : "on a computer or a phone";
   const copySheet = () => {
     const text = [
-      `Sign in at ${window.location.origin} (works on a phone too)`,
+      `Sign in at ${window.location.origin} ${where}`,
       ...created.map((c) => `${c.display_name}\tusername: ${c.username}\tpassword: ${c.password}`),
     ].join("\n");
     void navigator.clipboard?.writeText(text);
@@ -187,7 +274,7 @@ export function PeoplePanel() {
 
   const keyText = (u: AuthUserRecord) => {
     const k = keys[u.id];
-    if (!k?.has_key) return companyKey ? "uses the company AI key" : "no AI key";
+    if (!k?.has_key) return companyKey ? "Uses the company AI key" : "No AI key";
     if (!k.check) return `AI key ${k.key_hint} not tested`;
     return k.check.ok ? `AI key ${k.key_hint} works` : `AI key not working${k.check.error ? `: ${k.check.error}` : ""}`;
   };
@@ -244,6 +331,11 @@ export function PeoplePanel() {
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {!u.disabled && (
+                        <Button variant="outline" size="xs" aria-expanded={deviceFor === u.id} aria-label={`Add a device for ${u.display_name}`} onClick={() => setDeviceFor(deviceFor === u.id ? null : u.id)}>
+                          Add a device
+                        </Button>
+                      )}
+                      {!u.disabled && (
                         <Button variant="outline" size="xs" onClick={() => { setKeyFor(keyFor === u.id ? null : u.id); setKeyDraft(""); }}>
                           AI key
                         </Button>
@@ -269,6 +361,7 @@ export function PeoplePanel() {
                         ))}
                     </div>
                   </div>
+                  {deviceFor === u.id && <AddDevice user={u} network={network} />}
                   {keyFor === u.id && (
                     <form onSubmit={(e) => void saveKey(e, u)} className="flex flex-wrap items-center gap-2">
                       <Input
@@ -380,7 +473,7 @@ export function PeoplePanel() {
                 </div>
               </div>
               <p className="text-xs text-ink-2">
-                Sign in at <span className="font-mono text-ink">{window.location.origin}</span>, on a computer or a phone. Each person can change their password after signing in.
+                Sign in at <span className="font-mono text-ink">{window.location.origin}</span> {where}. Each person can change their password after signing in.
               </p>
               <table className="w-full text-left text-xs">
                 <thead className="text-ink-3">

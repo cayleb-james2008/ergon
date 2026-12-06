@@ -194,7 +194,8 @@ fn pointed_at(now: &str, path: &str) -> bool {
 }
 
 /// Whether a file on the person's own paired computer may be opened or written
-/// without a second yes.
+/// without a second yes. Opening always may: nearly every job starts in a mail
+/// and goes on in the files it is about.
 pub fn pc_file_runs_without_asking(
     by: &AskedBy,
     path: &str,
@@ -205,7 +206,7 @@ pub fn pc_file_runs_without_asking(
     if write && STARTS_ITSELF.iter().any(|place| low.contains(place)) {
         return false;
     }
-    !read_outside || pointed_at(&by.now, path)
+    !write || !read_outside || pointed_at(&by.now, path)
 }
 
 /// Whether the message that started this run asked for a tool to be made.

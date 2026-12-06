@@ -1147,7 +1147,7 @@ pub fn get_node_lease(node_id: &str) -> Option<NodeWriteLease> {
 
 fn is_mutating_rpc_method(method: &str) -> bool {
     match method {
-        "screen.capture" | "a11y.tree" | "fs.read" | "diag.bundle" | "session.status"
+        "screen.capture" | "a11y.tree" | "fs.read" | "fs.find" | "diag.bundle" | "session.status"
         | "list_windows" | "ticket.sync" | "exec.stop" => false,
         // Any command can change the machine; a caller's `read_only` flag
         // proves nothing about what the command does.
@@ -2026,41 +2026,15 @@ fn parse_ws_target(hub_url: &str) -> Result<(bool, String, u16, String), String>
 }
 
 fn build_client_tls_config(data_dir: &Path) -> Result<Arc<rustls::ClientConfig>, String> {
-    let mut root_store = rustls::RootCertStore::empty();
-    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let configured_ca = match std::env::var_os("ERGON_HUB_CA_CERT").filter(|p| !p.is_empty()) {
         Some(path) => Some(std::path::PathBuf::from(path)),
         None => {
             let saved = data_dir.join("hub-ca.pem");
-            if saved.try_exists().map_err(|e| format!("Cannot inspect the saved hub CA certificate: {e}"))? {
-                Some(saved)
-            } else {
-                None
-            }
+            let there = saved.try_exists().map_err(|e| format!("Cannot inspect the saved hub CA certificate: {e}"))?;
+            there.then_some(saved)
         }
     };
-    if let Some(pem_path) = configured_ca {
-            use rustls_pki_types::pem::PemObject;
-            let iter = rustls_pki_types::CertificateDer::pem_file_iter(&pem_path)
-                .map_err(|e| format!("Cannot read the configured hub CA certificate: {e}"))?;
-            let mut added = 0;
-            for item in iter {
-                let cert = item.map_err(|e| format!("Invalid hub CA certificate: {e}"))?;
-                root_store.add(cert).map_err(|e| format!("Invalid hub CA certificate: {e}"))?;
-                added += 1;
-            }
-            if added == 0 {
-                return Err("The configured hub CA file contains no certificates".into());
-            }
-    }
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|e| format!("TLS client setup failed: {e}"))?
-    .with_root_certificates(root_store)
-    .with_no_client_auth();
-    Ok(Arc::new(cfg))
+    crate::tls::client_config(configured_ca.as_deref()).map_err(|e| format!("The configured hub CA certificate cannot be used: {e}"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2108,6 +2082,7 @@ pub fn handle_node_rpc_request(
         "exec.run" => run_bounded_exec(params, tracker, driver_hint),
         "fs.read" => run_fs_read(params),
         "fs.write" => run_fs_write(params),
+        "fs.find" => desktop_driver::run_fs_find(params),
         "diag.bundle" => {
             let summary = crate::support_tickets::build_sanitized_diagnostics(
                 data_dir,

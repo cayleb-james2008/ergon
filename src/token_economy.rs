@@ -613,7 +613,7 @@ const CORE_BUILTIN_TOOLS: &[&str] = &[
     "list_dir", "read_file", "write_file", "patch_file", "move_file", "delete_file", "search_files",
     "search_vault", "fetch_url", "write_document", "make_spreadsheet", "export_file", "update_memory",
     "memory_recall", "memory_retain", "recall_lessons", "record_lesson", "flag_decision",
-    "request_checkpoint", "emit_ui_card", "file_support_ticket", "delegate",
+    "request_checkpoint", "emit_ui_card", "file_support_ticket", "delegate", "desktop_action", "run_plugin_action",
 ];
 static TOOL_HELP: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
@@ -917,21 +917,31 @@ impl SessionReadCache {
 
     pub fn invalidate_if_mutated(&mut self, tool: &str) {
         if Self::is_mutating_workspace_tool(tool) {
-            self.entries.clear();
+            self.forget();
         }
+    }
+
+    /// The results are no longer in the conversation, so the next read has to bring them back in full.
+    pub fn forget(&mut self) {
+        self.entries.clear();
     }
 }
 
 /// Citation-safe rolling old-tool-output folding for model conversation history.
-/// Preserves system prompt (`messages[0]`), recent turns (`keep_recent_messages`),
-/// and any `[file:L##]` citation lines inside folded older tool results.
-pub fn compact_history_tool_outputs(messages: &mut [Value], keep_recent_messages: usize) -> usize {
-    if messages.len() <= 1 + keep_recent_messages {
+/// Folds nothing while the conversation fits `max_chars`, then the oldest results first. Preserves the
+/// system prompt (`messages[0]`), recent turns (`keep_recent_messages`), and any `[file:L##]` citation
+/// lines inside folded older tool results.
+pub fn compact_history_tool_outputs(messages: &mut [Value], keep_recent_messages: usize, max_chars: usize) -> usize {
+    let total: usize = messages.iter().filter_map(|m| m["content"].as_str()).map(|c| c.chars().count()).sum();
+    if messages.len() <= 1 + keep_recent_messages || total <= max_chars {
         return 0;
     }
     let cutoff = messages.len().saturating_sub(keep_recent_messages);
     let mut saved_total = 0usize;
     for msg in messages.iter_mut().take(cutoff).skip(1) {
+        if total - saved_total <= max_chars {
+            break;
+        }
         if msg["role"].as_str() != Some("user") {
             continue;
         }

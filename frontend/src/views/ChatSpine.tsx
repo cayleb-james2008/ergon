@@ -42,32 +42,32 @@ import { cn } from "@/lib/utils";
 
 const FALLBACK_STARTERS: PlaybookRecommendation[] = [
   {
-    id: "starter-summary-word",
-    title: "Summarize notes to Word",
-    why_for_you: "Turns workspace notes into a formatted .docx brief.",
-    prompt: "Tidy my notes into an executive summary and export as Word",
+    id: "starter-inbox",
+    title: "What needs an answer today?",
+    why_for_you: "Goes through your mail and lists what is waiting on you.",
+    prompt: "What's in my inbox that needs an answer today?",
     kind: "starter",
-    category: "documents",
+    category: "mail",
     adoption_count: 0,
     author_name: "",
     score: 1,
   },
   {
-    id: "starter-reconcile-excel",
-    title: "Reconcile CSV to Excel",
-    why_for_you: "Audits line-item totals and exports a verified .xlsx sheet.",
-    prompt: "Reconcile workspace expenses into a clean Excel workbook",
+    id: "starter-meeting",
+    title: "Get ready for my next meeting",
+    why_for_you: "Who it is with, where things stand and what to bring up.",
+    prompt: "Get me ready for my next meeting: who it is with, where things stand and what I should bring up.",
     kind: "starter",
-    category: "spreadsheets",
+    category: "calendar",
     adoption_count: 0,
     author_name: "",
     score: 1,
   },
   {
-    id: "starter-audit-clauses",
-    title: "Audit contract clauses",
-    why_for_you: "Flags risks, missing terms, and action owners with citations.",
-    prompt: "Audit my workspace contracts for risks and missing clauses",
+    id: "starter-notes",
+    title: "Clean up rough notes",
+    why_for_you: "Turns the newest notes on your computer into a tidy Word document.",
+    prompt: "Find my newest notes on my computer and turn them into a tidy Word document.",
     kind: "starter",
     category: "review",
     adoption_count: 0,
@@ -282,13 +282,6 @@ export function ChatSpine({
         ref={scrollRef}
         className="relative min-h-0 w-full min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pt-5 pb-8 sm:px-6 sm:pt-6"
       >
-        {messages.length > 3 && (
-          <ScrollProgress
-            containerRef={scrollRef}
-            className="sticky top-0 z-20 h-0.5 bg-blue"
-          />
-        )}
-
         <div className="mx-auto flex w-full min-w-0 max-w-[760px] flex-col gap-5">
           {messages.length === 0 && !busy ? (
             <div className="flex w-full min-w-0 flex-col items-start gap-2 pb-2 sm:gap-4 sm:pt-4">
@@ -721,6 +714,7 @@ export function ChatSpine({
           )}
         </div>
       </div>
+      {messages.length > 3 && <ScrollProgress containerRef={scrollRef} className="absolute inset-x-0 top-0 z-20 h-0.5 bg-blue" />}
 
       {/* Calm Track-Until-Done Goal Card Panel */}
       {goalPanelOpen && (

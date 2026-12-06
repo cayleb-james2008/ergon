@@ -454,6 +454,44 @@ fn work_on_the_persons_own_computer_just_happens_and_keeps_old_copies() {
 }
 
 #[test]
+fn the_agent_finds_opens_and_puts_back_files_on_the_persons_computer() {
+    let pc = test_root("pc-find");
+    std::fs::create_dir_all(pc.join("Jobs")).unwrap();
+    std::fs::write(pc.join("Jobs").join("Job list.csv"), "job,amount\n26133,14200\n").unwrap();
+    let list = pc.join("Jobs").join("Job list.csv").to_string_lossy().into_owned();
+    let back = pc.join("Jobs").join("Big jobs.csv").to_string_lossy().into_owned();
+    let o = office(
+        "pc-find",
+        "Reports API",
+        vec![
+            json!({"tool": "write_file", "args": {"path": "Big jobs.csv", "content": "job\n26133\n"}}),
+            on_pc(json!({"action": "put_file", "from": "Big jobs.csv", "path": back})),
+            on_pc(json!({"action": "find_files", "query": "job list", "path": pc.to_string_lossy()})),
+            on_pc(json!({"action": "read_file", "path": list})),
+        ],
+    );
+    let cfg = Config {
+        data_dir: o.data.clone(),
+        workspace_dir: o.workspace.clone(),
+        memory_path: o.data.join("memory.md"),
+        model_base_url: String::new(),
+        model_id: String::new(),
+        api_key: None,
+    };
+    assert!(!ergon_rs::system_prompt(&cfg, &[]).contains("is connected. Their own files"));
+    pair_own_computer(&o, "default");
+    assert!(ergon_rs::system_prompt(&cfg, &[]).contains("Their computer \"Desk PC\" is connected."));
+    let answer = o.say("List my big jobs next to the job list");
+    assert_eq!(std::fs::read_to_string(&back).unwrap(), "job\n26133\n");
+    assert!(answer.contains("26133,14200"), "{answer}");
+    assert_eq!(
+        std::fs::read_to_string(o.workspace.join("From my computer").join("Job list.csv")).unwrap(),
+        "job,amount\n26133,14200\n"
+    );
+    assert_eq!(o.waiting("pc_work"), 0);
+}
+
+#[test]
 fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
     let pc = test_root("pc-planted");
     std::fs::create_dir_all(pc.join("inbox")).unwrap();

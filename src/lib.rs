@@ -123,7 +123,7 @@ pub const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36
 pub const NO_KEY_ERROR: &str =
     "no model key configured: set ERGON_MODEL_API_KEY so the agent can reach its model. Ergon will not fabricate an answer without one.";
 pub const STEP_CAP: usize = 24;
-pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 80_000;
+pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
 
 fn env_context_budget_chars() -> usize {
@@ -2192,7 +2192,8 @@ fn system_prompt_for_session(
         suite_block.push_str(&plugins_summary);
         suite_block.push('\n');
     }
-    const MAX_SYSTEM_PROMPT_BYTES: usize = 24_576;
+    // Room for the built-in instructions (about 25 KB) and a full MEMORY_PROMPT_CHARS of what was learned about the person.
+    const MAX_SYSTEM_PROMPT_BYTES: usize = 40_960;
     let (program_tools, software_charter) = if auth::is_shared_server(&root_dir) {
         ("", "")
     } else {
@@ -2201,10 +2202,24 @@ fn system_prompt_for_session(
             "- Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n",
         )
     };
+    // Only for the people who can use them: they would push everyone else's memory out of the prompt.
+    let mut admin_tools = String::new();
+    if auth::manages_company(&root_dir, &person_id) {
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"leaver email\", \"successor\": \"who takes over, by email\", \"window_days\": 30} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), or bring a recent leaver back (restore: user). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
+            admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
+        }
+    }
+    let today_line = records::today_line(&cfg.data_dir, records::now_millis());
+    let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
+        .iter()
+        .find(|n| remote_tunnel::is_node_connected(&n.id))
+        .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
+        .unwrap_or_default();
     let economy = token_economy::load_state(&cfg.data_dir);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n{today_line}{computer_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what was accomplished>\"}}\n\n\
@@ -2253,9 +2268,9 @@ fn system_prompt_for_session(
          - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
          {program_tools}\
          - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
-         - desktop_action {{\"action\": \"run\", \"program\": \"python\", \"args\": [\"report.py\"], \"cwd\": \"optional\"}} / {{\"action\": \"read_file|write_file\", \"path\": \"C:/Users/me/Documents/x.txt\", \"content\": \"for write_file\"}} — run a program or work with a file on that same computer. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting.\n\
-         - request_it_change {{\"kind\": \"joiner|leaver|restore\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"leaver email\", \"successor\": \"who takes over, by email\", \"window_days\": 30}} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), or bring a recent leaver back (restore: user). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n\
-         - manage_box {{\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {{...}}, \"why\": \"plain words\"}} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n\
+         - desktop_action {{\"action\": \"find_files\", \"query\": \"job list\", \"path\": \"optional folder\"}} / {{\"action\": \"read_file\", \"path\": \"S:/Job list.xlsx\"}} / {{\"action\": \"put_file\", \"from\": \"Quote.docx\", \"path\": \"C:/Users/me/Documents/Quote.docx\"}} — find files on that same computer by words in the name (no path looks in their own folders and drives); read one (PDF, Word, Excel and \"#Sheet2\" as in read_file; a copy lands in the workspace for the table tools); put a finished workspace file there.\n\
+         - desktop_action {{\"action\": \"run\", \"program\": \"python\", \"args\": [\"report.py\"], \"cwd\": \"optional\"}} / {{\"action\": \"write_file\", \"path\": \"...\", \"content\": \"...\"}} — run a program or save text there. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting.\n\
+         {admin_tools}\
          - add_my_phone {{\"code\": \"the link or code the phone's Tailscale sign-in page shows\"}} — put your person's own phone (or laptop) on the company network so Ergon opens on it. First they set the Tailscale app's server to the company network address and press sign in.\n\
          - publish_website {{\"deploy_connector\": \"optional connector id that deploys the site\"}} — after you edit files in the website/ folder of your files, ask to put the changes on the live website. Your person sees what changed and decides; nothing goes live before their yes.\n\
          - suggest_improvement {{\"where\": \"screen or area\", \"title\": \"...\", \"why\": \"what went wrong and how often\", \"suggestion\": \"what would help\"}} — when you notice a bug or a rough edge in Ergon itself, file a change request. A person reviews it; nothing changes by itself.\n\
@@ -2535,6 +2550,10 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         ("desktop_action", "read_file") => {
             (format!("Open {} on your computer?", name(path)), Some(path.to_string()))
         }
+        ("desktop_action", "put_file") => {
+            (format!("Save {} on your computer?", name(path)), Some(path.to_string()))
+        }
+        ("desktop_action", "find_files") => ("Look for files on your computer?".to_string(), Some(text("query").to_string())),
         ("desktop_action", "run") => {
             (format!("Run {} on your computer?", name(text("program"))), Some(command()))
         }
@@ -2936,9 +2955,14 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "run_plugin_action" => {
             let pname = args["plugin_id"]
                 .as_str()
-                .map(|s| s.replace('-', " "))
-                .unwrap_or_else(|| "connected app".to_string());
-            format!("Running action in {pname}")
+                .map(|id| {
+                    id.split('-')
+                        .map(|w| w.get(..1).unwrap_or("").to_uppercase() + w.get(1..).unwrap_or(""))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_else(|| "a connected app".to_string());
+            format!("Working in {pname}")
         }
         "list_plugins" => "Checking connected workplace apps".to_string(),
         "invoke_connector" => "Preparing outbound connector delivery".to_string(),
@@ -2963,7 +2987,13 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "emit_ui_card" => "Preparing interactive card".to_string(),
         "harness_steward" => "Updating personal workspace skills".to_string(),
         "discover_software" | "run_cli_adapter" => "Checking local tool".to_string(),
-        "desktop_action" => "Inspecting desktop workspace".to_string(),
+        "desktop_action" => match (args["action"].as_str().unwrap_or(""), path_label) {
+            ("read_file", Some(p)) => format!("Reading {p} on your computer"),
+            ("write_file" | "put_file", Some(p)) => format!("Saving {p} on your computer"),
+            ("find_files", _) => "Looking for files on your computer".to_string(),
+            ("run", _) => "Running a program on your computer".to_string(),
+            _ => "Looking at your computer".to_string(),
+        },
         other => {
             let clean = other.replace(['_', '-'], " ");
             format!("Working with {clean}")
@@ -3046,6 +3076,7 @@ fn should_offer_setup_wizard(tool: &str, ok: bool, result_text: &str) -> bool {
     let low = result_text.to_ascii_lowercase();
     low.contains("oauth")
         || low.contains("sign in")
+        || low.contains("not signed in")
         || low.contains("not connected")
         || low.contains("not registered")
         || low.contains("configure credentials")
@@ -3493,18 +3524,15 @@ fn run_loop(
         }
         local_steps += 1;
         *budget += 1;
-        let folded_chars = token_economy::compact_history_tool_outputs(&mut messages, 6);
+        let folded_chars = token_economy::compact_history_tool_outputs(&mut messages, 6, context_budget_chars / 4 * 3);
         if folded_chars > 0 {
+            read_cache.forget();
             run_trace.chars_saved = run_trace.chars_saved.saturating_add(folded_chars);
             run_trace.est_tokens_saved = run_trace.est_tokens_saved.saturating_add(folded_chars / 4);
         }
-        let _ = compact_messages_if_needed(
-            &mut messages,
-            ledger,
-            context_budget_chars,
-            live,
-            thread_id,
-        );
+        if compact_messages_if_needed(&mut messages, ledger, context_budget_chars, live, thread_id) {
+            read_cache.forget();
+        }
         let stream_target = live.map(|lctx| ModelStreamTarget {
             events: lctx.events,
             person_id: lctx.person_id,
@@ -4212,15 +4240,10 @@ fn run_loop(
             let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
     }
-    Err(if *budget >= total_budget_cap {
-        format!(
-            "agent stopped after {total_budget_cap} steps (the run's total budget, shared with its subagents) without finishing — the task may be blocked or too large for one run."
-        )
-    } else {
-        format!(
-            "agent stopped after {step_cap} steps without finishing — the task may be blocked or too large for one run."
-        )
-    })
+    Err(format!(
+        "I worked on this for {} steps without finishing. What I have so far is saved. Ask me to carry on, or give me one part of it at a time.",
+        if *budget >= total_budget_cap { total_budget_cap } else { step_cap }
+    ))
 }
 
 /// The delegate tool: run one suite subagent on a focused sub-task.

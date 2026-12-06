@@ -16,7 +16,7 @@ import {
   listConnections,
   savePluginOAuthApp,
   setConnectionAccess,
-  startPluginOAuth,
+  signInWith,
   type Connection,
   type ConnectionsPayload,
 } from "@/lib/api";
@@ -182,10 +182,9 @@ function ConnectionCard({ c, data, reload }: { c: Connection; data: ConnectionsP
 
   const signIn = async () => {
     setBusy(true);
-    const res = await startPluginOAuth(c.provider!, "/");
+    const error = await signInWith(c.provider!);
     setBusy(false);
-    if (!res.ok || !res.data.authorization_url) return toast.error(res.ok ? "No sign-in address came back." : res.error || "Could not start sign-in.");
-    window.location.assign(res.data.authorization_url);
+    if (error) toast.error(error);
   };
 
   return (
@@ -195,15 +194,15 @@ function ConnectionCard({ c, data, reload }: { c: Connection; data: ConnectionsP
           <h3 className="text-ui font-medium text-ink">{c.name}</h3>
           <p className="text-sm text-ink-2">{c.blurb}</p>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        {data.can_manage && <div className="flex shrink-0 items-center gap-1.5">
           <Badge variant={built ? "success" : "warning"}>{built ? "Built" : "Not yet proven"}</Badge>
           <Badge variant={RISK[c.risk]}>{c.risk} risk</Badge>
-        </div>
+        </div>}
       </div>
 
-      <p className="text-xs text-ink-3">{c.proof_note}</p>
+      {data.can_manage && <p className="text-xs text-ink-3">{c.proof_note}</p>}
 
-      <ul className="flex flex-wrap gap-1.5" aria-label="What it can do">
+      {data.can_manage && <ul className="flex flex-wrap gap-1.5" aria-label="What it can do">
         {c.tools.map((t) => (
           <li key={t.name}>
             <Badge variant={t.write ? "warning" : "secondary"}>
@@ -212,10 +211,10 @@ function ConnectionCard({ c, data, reload }: { c: Connection; data: ConnectionsP
             </Badge>
           </li>
         ))}
-      </ul>
-      <p className="text-xs text-ink-3">
+      </ul>}
+      {data.can_manage && <p className="text-xs text-ink-3">
         {c.risk_note} How it signs in: {c.auth}.
-      </p>
+      </p>}
 
       {built && data.can_manage && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -353,20 +352,25 @@ export function ConnectionsPanel() {
     void load();
   }, [load]);
 
+  // Only an administrator can set an app up; everyone else sees the ones they can sign in to.
+  const shown = data?.connections.filter((c) => data.can_manage || c.connected || (c.provider && c.configured)) ?? [];
+
   return (
     <section className="flex min-w-0 flex-col gap-3" data-testid="connections-panel">
       <div>
         <h2 className="text-ui font-medium text-ink">Connections</h2>
         <p className="text-xs text-ink-3">
-          Connect the apps your agents work in. Sign in on the service's own page; no passwords or keys are typed into Ergon. Reading is free; anything that sends, posts or changes something waits for a person to approve it. Each service still needs a one-time company setup (for Microsoft and Google, registering the app once), and your IT admin may need to consent.
+          {data && !data.can_manage ? "Sign in once and your agent can work with your mail, calendar and files. Nothing is sent without your yes." : <>Connect the apps your agents work in. Sign in on the service's own page; no passwords or keys are typed into Ergon. Reading is free; anything that sends, posts or changes something waits for a person to approve it. Each service still needs a one-time company setup (for Microsoft and Google, registering the app once), and your IT admin may need to consent.</>}
         </p>
       </div>
-      {data && <CatalogUpdates canManage={data.can_manage} />}
+      {data?.can_manage && <CatalogUpdates canManage />}
       {!data ? (
         <p className="text-sm text-ink-3">Loading…</p>
+      ) : shown.length === 0 ? (
+        <p className="text-sm text-ink-2">No apps to sign in to yet. Your administrator adds them.</p>
       ) : (
         <ul className="flex min-w-0 flex-col gap-3">
-          {data.connections.map((c) => (
+          {shown.map((c) => (
             <ConnectionCard key={c.id} c={c} data={data} reload={load} />
           ))}
         </ul>

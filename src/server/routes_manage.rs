@@ -679,6 +679,20 @@ pub fn try_route_manage(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
+        // A phone-only employee cannot open Ergon until the phone is on the company network, so an admin adds it.
+        ("POST", "/api/management/people/phone") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let Some(user) = state.auth.list_users().into_iter().find(|u| !u.disabled && body["user_id"] == u.id.as_str()) else {
+                return Some(respond_err(stream, 400, "employee account not found or turned off"));
+            };
+            match crate::tailnet::add_device(&user, body["code"].as_str().unwrap_or("")) {
+                Ok(outcome) => respond_json(stream, 200, &json!({"outcome": outcome})),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
         // Employee model keys: assigned here and nowhere else.
         ("GET", "/api/management/model-keys") => {
             if !is_manage_admin(state, req, person, principal, auth_enforced) {

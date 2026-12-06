@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { KeyRound, ExternalLink, CheckCircle2 } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { PhasePill, Tag } from "@/parts";
+import { PhasePill } from "@/parts";
 import { attachUserInvalidAriaSync } from "@/lib/formValidation";
 import { scrubUserText, type SetupWizardCardData, type UiCardActionPayload } from "@/lib/v050";
 
@@ -39,55 +39,24 @@ export function SetupWizardCard({
       className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-hairline bg-surface p-4 shadow-card"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <KeyRound className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-          <Tag k="ops">{card.auth_kind.replace("_", " ")}</Tag>
-        </div>
+        <h3 className="flex items-center gap-2 text-ui font-medium text-ink">
+          <KeyRound className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+          Connect {scrubUserText(card.app_name)}
+        </h3>
         <PhasePill
-          phase={connected ? card.connected_label || "Connected" : card.status}
+          phase={connected ? card.connected_label || "Connected" : dismissed ? "Skipped" : "Not signed in"}
           tone={connected ? "active" : dismissed ? "inactive" : "info"}
         />
       </div>
 
-      <h3 className="mt-2.5 text-ui font-medium text-ink">
-        Connect {scrubUserText(card.app_name)}
-      </h3>
       <p className="mt-1 text-sm text-ink-2">
         {connected
-          ? `${scrubUserText(card.app_name)} is linked and ready for your tasks.`
-          : `Authorize ${scrubUserText(card.app_name)} inline so your agent can finish this step.`}
+          ? `${scrubUserText(card.app_name)} is connected. Ask again and your agent can use it.`
+          : "Sign in once with your work account and your agent can finish this."}
       </p>
 
       {!connected && !dismissed && (
         <form ref={formRef} onSubmit={(e) => void handleSubmit(e)} noValidate className="mt-3 flex flex-col gap-3">
-          {card.oauth_start_url && (
-            <div className="flex flex-wrap items-center gap-2 rounded-md bg-board p-3">
-              <Button
-                variant="default"
-                size="sm"
-                onClick={() => {
-                  window.open(card.oauth_start_url || "#", "_blank", "noopener,noreferrer");
-                }}
-              >
-                <ExternalLink className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Sign in with {scrubUserText(card.app_name)}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={submitting}
-                onClick={async () => {
-                  setSubmitting(true);
-                  await onAction(card.id, { action: "oauth_complete" });
-                  setSubmitting(false);
-                }}
-              >
-                <CheckCircle2 className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Confirm sign-in
-              </Button>
-            </div>
-          )}
-
           {card.fields.map((f) => {
             const fieldId = `${card.id}-${f.name}`;
             const errId = `${fieldId}-error`;
@@ -115,6 +84,11 @@ export function SetupWizardCard({
           })}
 
           <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-3">
+            {card.oauth_start_url && (card.fields.length === 0 || card.status === "connecting") && (
+              <Button size="sm" onClick={() => window.location.assign(card.oauth_start_url!)}>
+                Sign in
+              </Button>
+            )}
             {card.fields.length > 0 && (
               <Button type="submit" size="sm" loading={submitting}>
                 Save {scrubUserText(card.app_name)} credentials
