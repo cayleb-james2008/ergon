@@ -277,6 +277,17 @@ fn smtp_loopback_mime_binary_attachment_and_strict_client_approval() {
         assert_eq!(mode, 0o600);
     }
 
+    // 0. Sending is off by default: nothing reaches the mail server.
+    std::env::remove_var("ERGON_MAIL_SEND");
+    let off = execute_tool(
+        &td.cfg,
+        "invoke_connector",
+        &json!({ "connector_id": conn_id, "subject": "Held", "body": "Held." }),
+    );
+    assert!(format!("{off:?}").contains("nothing was sent"), "{off:?}");
+    assert!(captured.lock().unwrap().is_empty());
+    std::env::set_var("ERGON_MAIL_SEND", "on");
+
     // 1. Direct SMTP delivery with binary attachment + dot-stuffing check.
     let res = execute_tool(
         &td.cfg,

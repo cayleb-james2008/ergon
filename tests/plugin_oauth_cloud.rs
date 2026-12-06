@@ -312,8 +312,13 @@ fn form_param(body: &str, key: &str) -> String {
     String::new()
 }
 
+/// `ERGON_MAIL_SEND` is process-wide, so the tests that flip it take turns.
+static MAIL_ENV: Mutex<()> = Mutex::new(());
+
 #[test]
 fn google_workspace_oauth2_pkce_refresh_native_rest_and_approval_gate() {
+    let _env = MAIL_ENV.lock().unwrap_or_else(|p| p.into_inner());
+    std::env::set_var("ERGON_MAIL_SEND", "on");
     let td = CloudTestDir::new("google");
     let _policy = tripwire::ScopedLocalPolicy::new(&td.cfg.data_dir, Some(true), Some(true));
     let mock = spawn_mock_cloud("google");
@@ -594,6 +599,8 @@ fn google_workspace_oauth2_pkce_refresh_native_rest_and_approval_gate() {
 
 #[test]
 fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
+    let _env = MAIL_ENV.lock().unwrap_or_else(|p| p.into_inner());
+    std::env::remove_var("ERGON_MAIL_SEND");
     let td = CloudTestDir::new("microsoft");
     let _policy = tripwire::ScopedLocalPolicy::new(&td.cfg.data_dir, Some(true), Some(true));
     let mock = spawn_mock_cloud("microsoft");
@@ -679,6 +686,21 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     assert_eq!(st_tm, 200);
     assert!(res_tm["output"].as_str().unwrap().contains("1 channel message"));
 
+    // Sending is off by default: even an approved mail never reaches Graph.
+    let send = json!({
+        "plugin_id": "outlook-mail",
+        "action": "send_mail",
+        "args": { "to": "cfo@contoso.test", "subject": "Report", "body": "Ready." }
+    })
+    .to_string();
+    let _ = http_req(addr, "POST", "/api/plugins/action", &send);
+    let (_, decs, _) = http_req(addr, "GET", "/api/decisions", "");
+    let did = decs["decisions"][0]["id"].as_str().unwrap().to_string();
+    let (_, done, raw_done) = http_req(addr, "POST", &format!("/api/decisions/{did}/approve"), "{}");
+    assert!(raw_done.contains("nothing was sent"), "{done}");
+    assert!(!mock.hits.lock().unwrap().iter().any(|h| h.path == "/me/sendMail"));
+    std::env::set_var("ERGON_MAIL_SEND", "on");
+
     // Park + approve Outlook sendMail and OneDrive workspace file publish
     let _ = http_req(
         addr,
@@ -704,7 +726,7 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     );
 
     let (_, decs, _) = http_req(addr, "GET", "/api/decisions", "");
-    for dec in decs["decisions"].as_array().unwrap() {
+    for dec in decs["decisions"].as_array().unwrap().iter().filter(|d| d["status"] == "pending") {
         let did = dec["id"].as_str().unwrap();
         let (st_app, _, raw_app) =
             http_req(addr, "POST", &format!("/api/decisions/{did}/approve"), "{}");

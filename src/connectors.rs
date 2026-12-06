@@ -3766,6 +3766,16 @@ fn resolve_smtp_secret(val_or_key: &str, secrets: &ConnectorSecretsStore) -> Res
         .ok_or_else(|| format!("missing connector secret '{trimmed}'"))
 }
 
+/// Mail leaves this box only when whoever runs it set `ERGON_MAIL_SEND=on`.
+/// Off by default, so a test or an agent mistake cannot email anyone. Checked
+/// inside each send path, after any approval.
+pub fn mail_send_enabled() -> bool {
+    std::env::var("ERGON_MAIL_SEND").is_ok_and(|v| v.trim() == "on")
+}
+
+pub const MAIL_SEND_OFF: &str =
+    "Sending mail is turned off on this server, so nothing was sent. The draft is unchanged.";
+
 pub fn execute_smtp_delivery(
     cfg: &Config,
     connector: &OutboundConnector,
@@ -3899,6 +3909,10 @@ pub fn execute_smtp_delivery(
             "blocked by Air-Gapped workspace policy: outbound connector delivery is disabled for this workspace".to_string(),
             &secrets,
         ));
+    }
+
+    if !mail_send_enabled() {
+        return Err(record_fail("blocked", MAIL_SEND_OFF.to_string(), &secrets));
     }
 
     if let Err(e) = validate_plain_loopback_security(&cfg.data_dir, &smtp.host, &smtp.security, "SMTP")
@@ -4757,6 +4771,7 @@ pub fn invoke_connector(
     let effective_require_approval = policy.profile == "strict_client"
         || (connector.require_approval
             && !(policy.profile == "fast_internal"
+                && connector.kind != "smtp_relay"
                 && tripwire::asked_to(&crate::asked::Outward {
                     destination: &connector.name,
                     action: method,

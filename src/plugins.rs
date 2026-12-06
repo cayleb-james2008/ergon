@@ -826,7 +826,9 @@ pub fn execute_plugin_action(
 
     // A write the person asked for in their own words needs no second yes;
     // anything else waits on /phone and Today.
-    let asked = crate::load_workspace_policy(&cfg.data_dir).profile == "fast_internal"
+    // Mail always waits for a yes, however it was asked.
+    let asked = act_spec.name != "send_mail"
+        && crate::load_workspace_policy(&cfg.data_dir).profile == "fast_internal"
         && crate::tripwire::asked_to(&crate::asked::Outward {
             destination: &spec.name,
             action: &act_spec.name,

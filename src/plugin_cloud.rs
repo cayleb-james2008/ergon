@@ -212,6 +212,8 @@ fn resolved_scopes(app: &OAuthAppConfig) -> String {
     }
     match app.provider.as_str() {
         "google" => GOOGLE_DEFAULT_SCOPES.to_string(),
+        // Without send permission Microsoft itself refuses to send.
+        _ if !crate::connectors::mail_send_enabled() => MS_DEFAULT_SCOPES.replace(" Mail.Send", ""),
         _ => MS_DEFAULT_SCOPES.to_string(),
     }
 }
@@ -1054,6 +1056,11 @@ pub fn execute_native_cloud_action(
     let Some(provider) = provider_for_plugin(plugin_id) else {
         return Ok(None);
     };
+    // Calendar invitations are mail too.
+    let mails = action == "send_mail" || args["attendees"].as_array().is_some_and(|a| !a.is_empty());
+    if mails && !crate::connectors::mail_send_enabled() {
+        return Err(crate::connectors::MAIL_SEND_OFF.to_string());
+    }
     let root_data_dir = records::infer_root_data_dir(&cfg.data_dir);
     let policy = crate::load_workspace_policy(&cfg.data_dir);
 
