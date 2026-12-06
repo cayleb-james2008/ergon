@@ -9,6 +9,7 @@
   lab.py pc RUN N 'POWERSHELL'          run on PC N
   lab.py shot RUN VM FILE.png           what is on that computer's screen
   lab.py open RUN VM                    sit down at that computer (needs vncviewer)
+  lab.py device RUN NAME COMMAND...     run a program on a phone-like device of its own (made on first use)
   lab.py in RUN COMMAND...              run a program inside the lab's network
 
 Files live in $ERGON_LAB_DIR (default ~/Work/scratch/company-lab): img/ holds the Ubuntu cloud image and a Windows 11
@@ -91,14 +92,19 @@ def _net(d):
     for a in ("1.1.1.1", "9.9.9.9", "198.51.100.20", "172.65.32.248", "20.190.151.7", "20.190.151.9", "104.18.40.9", "10.0.2.2"):
         ip("addr", "add", a + "/32", "dev", "lo")
     # Office and phones reach the world through NAT, like real ones; nothing can open a connection to them.
-    # Mail ports never leave the lab.
+    # Mail ports and the real Microsoft sign-in and mailboxes stay out of reach, and names are only looked up in its own DNS (Tailscale and Edge would ask Cloudflare over https).
     sh("nft", "-f", "-", input=f"""
 table ip lab {{
   chain hide {{ type nat hook postrouting priority srcnat;
     iifname {{ "br-office", "br-mobile" }} oifname "br-wan" masquerade
     oifname "{up}" masquerade
   }}
+  chain names {{ type nat hook prerouting priority dstnat;
+    iifname {{ "br-office", "br-mobile" }} meta l4proto {{ tcp, udp }} th dport 53 dnat to 1.1.1.1
+  }}
   chain through {{ type filter hook forward priority filter; policy accept;
+    ip daddr {{ 1.0.0.1, 149.112.112.112, 8.8.8.8, 8.8.4.4, 162.159.61.3, 162.159.61.4, 172.64.41.3, 172.64.41.4 }} reject
+    ip daddr {{ 20.190.128.0/18, 40.126.0.0/18 }} reject
     ct state established,related accept
     tcp dport {{ 25, 110, 143, 465, 587, 993, 995 }} reject
     oifname {{ "br-office", "br-mobile" }} drop
@@ -146,7 +152,7 @@ def mon(d, vm, cmd, timeout=600):
     s.sendall(cmd.encode() + b"\n")
     if cmd == "quit":
         return ""
-    return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", read().decode("utf-8", "replace")).partition("\n")[2].rsplit("\n", 1)[0].strip()
+    return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", read().decode("utf-8", "replace")).partition("\n")[2].replace("(qemu) ", "").replace("(qemu)", "").strip()
 
 
 def _until(s, mark):
@@ -230,8 +236,36 @@ def shot(d, vm, out):
     os.remove(ppm)
 
 
+# ---------------------------------------------------------------- phones and other small devices
+DEVICE_ENV = {**os.environ, "PATH": f"{LAB}/bin:{os.environ['PATH']}"}  # bin/ has the box's own Tailscale: 1.104 never got an answer from 1.106
+
+
+def device(d, name):
+    """A device on the mobile network with its own Tailscale, like a phone. Returns how to run a program on it."""
+    n = f"{d}/net/{name}"
+    if not alive(f"{n}.pid", "tailscaled"):
+        os.makedirs(n, exist_ok=True)
+        open(f"{n}/resolv.conf", "w").write("nameserver 100.100.100.100\nnameserver 1.1.1.1\noptions timeout:1\n")  # the company network's names first
+        ip = f"10.77.0.{10 + zlib.crc32(name.encode()) % 240}"
+        # Its own network and its own name servers; this computer's own resolver and message bus are hidden from it.
+        p = subprocess.Popen(inside(d) + ["unshare", "-n", "-m", "sh", "-ec", f"""
+for m in /run/dbus /run/systemd/resolve; do [ ! -d $m ] || mount -t tmpfs none $m; done
+r=$(readlink -m /etc/resolv.conf); [ -e "$r" ] || touch "$r"; mount --bind {n}/resolv.conf "$r"
+until ip link show eth0 >/dev/null 2>&1; do sleep 0.1; done
+ip link set lo up; ip addr add {ip}/24 dev eth0; ip link set eth0 up; ip route add default via 10.77.0.1
+exec tailscaled --statedir={n} --socket={n}/sock --port=0"""], env={**DEVICE_ENV, "SSL_CERT_FILE": f"{LAB}/ca/ca.pem", "TS_NO_LOGS_NO_SUPPORT": "true", "TS_DEBUG_MAX_QUEUES": "1"},
+                             stdin=subprocess.DEVNULL, stdout=open(f"{n}.log", "ab"), stderr=subprocess.STDOUT, start_new_session=True)
+        wait(10, name, lambda: os.readlink(f"/proc/{p.pid}/ns/net") not in [os.readlink(f"/proc/{i}/ns/net") for i in ("self", alive(f"{d}/world.pid", "world.py"))])
+        v = f"v{zlib.crc32(name.encode()):x}"
+        sh(*inside(d), "ip", "link", "add", v, "type", "veth", "peer", "name", "eth0", "netns", str(p.pid))
+        sh(*inside(d), "ip", "link", "set", v, "master", "br-mobile", "up")
+        open(f"{n}.pid", "w").write(str(p.pid))
+        wait(20, f"{name}'s Tailscale", lambda: os.path.exists(f"{n}/sock"), f"{n}.log")
+    return ["nsenter", "-t", open(f"{n}.pid").read(), "-U", "-n", "-m", "--preserve-credentials", f"--wdns={os.getcwd()}"]
+
+
 # ---------------------------------------------------------------- golden copies
-KEEP = ("company.json", "vms.json", "m365.json", "secrets.json")
+KEEP = ("company.json", "vms.json", "m365.json", "install.log")
 
 
 def save(name):
@@ -251,8 +285,9 @@ def save(name):
     for f in KEEP:
         if os.path.exists(f"{d}/{f}"):
             shutil.copy2(f"{d}/{f}", new)
-    if os.path.isdir(f"{d}/net"):
-        shutil.copytree(f"{d}/net", f"{new}/net", ignore=shutil.ignore_patterns("*.sock", "*.log", "*.pid"))
+    for sub in ("net", "files"):
+        if os.path.isdir(f"{d}/{sub}"):
+            shutil.copytree(f"{d}/{sub}", f"{new}/{sub}", ignore=shutil.ignore_patterns("sock", "*.log", "*.pid"))
     shutil.rmtree(g, ignore_errors=True)
     os.rename(new, g)
     print(f"saved {name} in {time.time() - t:.0f}s")
@@ -277,10 +312,25 @@ def start(name, run):
     for vm in spec:
         mon(d, vm, "cont")
     # The computers wake up where they were saved; put their clocks right, as a real one does after sleep.
-    wait(60, "the box", lambda: ga(d, "guest-set-time", {"time": int(time.time() * 1e9)}) is not None)
+    wait(60, "the box", lambda: box(d, f"date -s @{int(time.time())}", 20))
     for vm in spec:
         if vm != "box":
             pc(d, int(vm[2:]), f"Set-Date ([DateTimeOffset]::FromUnixTimeSeconds({int(time.time())}).LocalDateTime) | Out-Null", 90)
+    print(f"{run} is up in {time.time() - t:.0f}s")
+
+
+def resume(run):
+    """Turns a stopped lab on again where its people left it, the way real computers start in the morning."""
+    d, t = run_dir(run), time.time()
+    if alive(f"{d}/world.pid", "world.py"):
+        stop(run)
+    world_up(d)
+    for vm, (ram, cpus) in (spec := vms(d)).items():
+        vm_start(d, vm, ram, cpus)
+    wait(300, "the box", lambda: box(d, "systemctl is-active docker", 20))
+    for vm in spec:
+        if vm != "box":
+            wait(300, vm, lambda: pc(d, int(vm[2:]), "hostname", 30).strip())
     print(f"{run} is up in {time.time() - t:.0f}s")
 
 
@@ -308,7 +358,7 @@ def main():
     b.add_argument("--installer", help="a local install-box.sh instead of the published one")
     b.add_argument("--setup", help="Ergon-Setup.exe for the PCs")
     b.add_argument("--company", help="a folder made by company.py: PC 1 becomes that employee's computer as it was before Ergon")
-    for c in ("save", "stop"):
+    for c in ("save", "stop", "resume"):
         sub.add_parser(c).add_argument("name")
     s = sub.add_parser("start")
     s.add_argument("name")
@@ -326,6 +376,10 @@ def main():
     i = sub.add_parser("in")
     i.add_argument("name")
     i.add_argument("command", nargs=argparse.REMAINDER)
+    v = sub.add_parser("device")
+    v.add_argument("name")
+    v.add_argument("device")
+    v.add_argument("command", nargs=argparse.REMAINDER)
     n = sub.add_parser("_net")
     n.add_argument("dir")
     a = ap.parse_args()
@@ -339,6 +393,8 @@ def main():
         save(a.name)
     elif a.cmd == "start":
         start(a.name, a.run or a.name)
+    elif a.cmd == "resume":
+        resume(a.name)
     elif a.cmd == "stop":
         stop(a.name)
     elif a.cmd == "box":
@@ -349,6 +405,8 @@ def main():
         shot(d, a.vm, a.file)
     elif a.cmd == "open":
         sys.exit(subprocess.run(["vncviewer", "-SecurityTypes", "None", "-RemoteResize=0", f"{d}/{a.vm}.vnc"]).returncode)
+    elif a.cmd == "device":
+        sys.exit(subprocess.run(device(d, a.device) + a.command, env={**DEVICE_ENV, "LAB_RUN": d, "LAB_SOCK": f"{d}/net/{a.device}/sock"}).returncode)
     elif a.cmd == "in":
         sys.exit(subprocess.run(inside(d) + a.command).returncode)
     elif a.cmd == "status":

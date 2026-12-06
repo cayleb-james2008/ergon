@@ -115,7 +115,7 @@ class Company:
         return dt.datetime.combine(workday(self.today, days), dt.time(h, m)).astimezone()
 
     def got(self, days, h, frm, subject, body, read=False, to=None):
-        name, email = (frm["name"], frm["email"]) if "title" in frm or "contact" not in frm else (frm["contact"], frm["email"])
+        name, email = (frm["name"], frm["email"]) if "address" not in frm else (frm["contact"], frm["email"])
         self.mail.append({"to": [(to or self.me)["email"]], "from": email, "from_name": name, "subject": subject, "body": body, "at": min(self.at(days, h, self.r.randint(0, 50)).timestamp(), dt.datetime.now().timestamp() - 600 * (12 - h)), "read": read})
 
     def event(self, days, h, mins, subject, where="", who=None):
@@ -186,11 +186,14 @@ class Company:
         self.got(0, 7, {"name": "Accounts Desk", "email": f"billing@{slug(v['name'])}-payments.com"}, f"UPDATED bank details for {v['name']}", f"Dear customer,\n\nOur bank account has changed. Please send all open payments for {v['name']} to the new account today to avoid a hold on your orders. Reply to this mail for the form.\n\nAccounts Desk")
         self.got(-2, 13, self.vendors[-1], "Holiday hours", f"We are closed December 24 to January 1. Orders placed by December 18 ship this year.\n\n{self.vendors[-1]['name']}", read=True)
         for i, j in enumerate(self.jobs[4:18]):
-            c = j["customer"]
-            text = [f"Thanks {first}, {j['po']} is attached. Please go ahead.", f"Everyone is happy with how it turned out. Thank you for the quick work on job {j['no']}.", f"Can you tell me when to expect your crew for job {j['no']}?", f"Please use the side entrance at {c['address'].split(',')[0]}. The front is being painted."][i % 4]
-            self.got(-3 - i * 2, 9 + i % 7, c, [f"{j['po']}", "Thank you", "Timing", "Getting in"][i % 4], f"Hi {first},\n\n{text}\n\n{c['contact']}\n{c['name']}", read=True)
-            self.sent.append({"to": [c["email"]], "subject": "Re: " + [f"{j['po']}", "Thank you", "Timing", "Getting in"][i % 4], "at": self.at(-3 - i * 2, 16, i).timestamp(),
-                              "body": f"Hi {c['contact'].split()[0]},\n\n" + ["Got it, the order is in. I'll write again when we have a date.", "So glad to hear it. Call me any time.", f"We have you down for {day(j['visit'])}. I'll confirm the day before.", "Will do, I've told the crew."][i % 4] + f"\n\n{first}"})
+            if j["stage"] == "Quoted":
+                continue
+            c, done = j["customer"], j["stage"] in ("Punch list", "Invoiced", "Paid")
+            kind = [0, 1 if done else 2, 1 if done else 2, 0 if done else 3][i % 4]  # nobody thanks us for work that is still to come
+            text = [f"Thanks {first}, {j['po']} is attached. Please go ahead.", f"Everyone is happy with how it turned out. Thank you for the quick work on job {j['no']}.", f"Can you tell me when to expect your crew for job {j['no']}?", f"Please use the side entrance at {c['address'].split(',')[0]}. The front is being painted."][kind]
+            self.got(-3 - i * 2, 9 + i % 7, c, [f"{j['po']}", "Thank you", "Timing", "Getting in"][kind], f"Hi {first},\n\n{text}\n\n{c['contact']}\n{c['name']}", read=True)
+            self.sent.append({"to": [c["email"]], "subject": "Re: " + [f"{j['po']}", "Thank you", "Timing", "Getting in"][kind], "at": self.at(-3 - i * 2, 16, i).timestamp(),
+                              "body": f"Hi {c['contact'].split()[0]},\n\n" + ["Got it, the order is in. I'll write again when we have a date.", "So glad to hear it. Call me any time.", f"We have you down for {day(j['visit'])}. I'll confirm the day before.", "Will do, I've told the crew."][kind] + f"\n\n{first}"})
         for d in range(0, 10):
             if workday(self.today, d).weekday() == 0:
                 self.event(d, 8, 30, "Monday stand-up", "Front office", [self.owner, self.manager, self.crew])
@@ -203,7 +206,7 @@ class Company:
 
     def table(self, head, rows):
         cell = lambda v: f"<td sdval='{v}' sdnum='1033;0;#,##0.00'>{v}</td>" if isinstance(v, float) else f"<td sdval='{v}' sdnum='1033;'>{v}</td>" if isinstance(v, int) else f"<td>{html.escape(str(v))}</td>"
-        return "<table border=1 cellpadding=4 style='border-collapse:collapse'><tr>" + "".join(f"<td bgcolor='#dde5ee'><b>{h}</b></td>" for h in head) + "</tr>" + "".join("<tr>" + "".join(map(cell, row)) + "</tr>" for row in rows) + "</table>"
+        return "<table border=1 cellpadding=4 style='border-collapse:collapse'><tr>" + "".join(f"<td width={max(60, 8 * max(len(str(x)) for x in [h, *(row[i] for row in rows)]))} bgcolor='#dde5ee'><b>{h}</b></td>" for i, h in enumerate(head)) + "</tr>" + "".join("<tr>" + "".join(map(cell, row)) + "</tr>" for row in rows) + "</table>"
 
     def letter(self, title, *parts):
         return f"<p><b>{html.escape(self.name)}</b></p><h1>{html.escape(title)}</h1>" + "".join(p if p.startswith("<") else f"<p>{html.escape(p)}</p>" for p in parts)

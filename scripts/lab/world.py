@@ -345,6 +345,10 @@ def graph_err(code, text):
     return {"error": {"code": code, "message": text, "innerError": {"date": iso(), "request-id": secrets.token_hex(16)}}}
 
 
+SCOPES = {"offline_access": "Stay connected", "User.Read": "See who you are", "Mail.Read": "Read your mail", "Mail.ReadWrite": "Read and organize your mail", "Mail.Send": "Send mail as you",
+          "Calendars.Read": "Read your calendar", "Calendars.ReadWrite": "Read and change your calendar", "Files.Read": "Read your files", "Files.ReadWrite": "Read and change your files"}
+
+
 class Login(Handler):
     def handle_one(self):
         u = urllib.parse.urlsplit(self.path)
@@ -353,16 +357,21 @@ class Login(Handler):
         if u.path.endswith("/authorize"):
             if q.get("client_id") != APP["client_id"]:
                 return self.out(400, "<h1>Sorry, but we're having trouble signing you in.</h1>AADSTS700016: Application was not found in the directory.", "text/html")
+            # An office PC is signed in to work already, so its person only picks their account.
+            known = PEOPLE.get(CONF.get("pcs", {}).get(self.client_address[0], CONF.get("me", "")).lower()) if self.client_address[0].startswith("192.168.50.") else None
             if f:
-                p = PEOPLE.get(f.get("loginfmt", "").lower())
-                if p and f.get("passwd") == p["m365_password"] and not p.get("m365_blocked"):
+                p = known if known and "pick" in f else PEOPLE.get(f.get("loginfmt", "").lower())
+                if p and (p is known or f.get("passwd") == p["m365_password"]) and not p.get("m365_blocked"):
                     code = secrets.token_urlsafe(32)
                     CODES[code] = {"who": p["email"].lower(), "challenge": q.get("code_challenge"), "redirect": q["redirect_uri"], "scope": q["scope"], "at": time.time()}
                     return self.out(302, b"", Location=q["redirect_uri"] + "?" + urllib.parse.urlencode({"code": code, "state": q["state"]}))
             bad = "<p id=usernameError>Your account or password is incorrect.</p>" if f else ""
-            want = "".join(f"<li>{s}</li>" for s in q.get("scope", "").split())
-            return self.out(200, f"<!doctype html><meta name=viewport content='width=device-width'><title>Sign in to your account</title><h1>Sign in</h1>{bad}<form method=post>"
-                            f"<input name=loginfmt type=email placeholder='Email, phone, or Skype'><input name=passwd type=password placeholder=Password><p>This app would like to:<ul>{want}</ul>"
+            want = "".join(f"<li>{SCOPES.get(s, s)}</li>" for s in q.get("scope", "").split() if s not in ("openid", "email", "profile"))
+            ask = (f"<p>{known['name']}<br><small>{known['email']}</small></p><input type=hidden name=pick value=1>" if known else
+                   "<p><input name=loginfmt type=email placeholder='Email, phone, or Skype'><p><input name=passwd type=password placeholder=Password>")
+            return self.out(200, "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Sign in to your account</title>"
+                            "<style>body{font:15px/22px 'Segoe UI',sans-serif;max-width:400px;margin:12vh auto;padding:0 20px}button{font:inherit;padding:8px 28px}</style>"
+                            f"<small>Practice work account sign-in</small><h1>{'Continue as' if known else 'Sign in'}</h1>{bad}<form method=post>{ask}<p>Ergon would like to:<ul>{want}</ul>"
                             "<button id=idSIButton9>Accept</button></form>", "text/html")
         if u.path.endswith("/token"):
             no = lambda c, t: self.out(400, {"error": c, "error_description": t, "correlation_id": secrets.token_hex(16)})
@@ -504,7 +513,7 @@ class Model(Handler):
         c = http.client.HTTPSConnection("opencode.ai", timeout=300)
         c.sock = ssl.create_default_context().wrap_socket(socket.create_connection((ip, 443), 10), server_hostname="opencode.ai")
         t = time.time()
-        c.request("POST", self.path, raw, {"Content-Type": "application/json", "Authorization": "Bearer " + MODEL_KEY, "User-Agent": self.headers.get("User-Agent", "ergon")})
+        c.request("POST", self.path, raw, {**{k: v for k, v in self.headers.items() if k.lower().startswith("x-") or k.lower() in ("content-type", "user-agent")}, "Authorization": "Bearer " + MODEL_KEY})
         r = c.getresponse()
         self.send_response(r.status)
         for h in ("Content-Type", "Retry-After"):

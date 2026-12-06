@@ -1,5 +1,5 @@
 """Builds a company from empty disks with the same steps a customer follows (docs/BOX-INSTALL.md), so the install itself is tested too."""
-import json, os, shutil, time
+import base64, gzip, json, os, shutil, time
 
 from lab import CONTROL, HERE, LAB, box, die, ga, inside, pc, reflink, run_dir, sh, stop, vm_start, vms, wait, world_up, alive
 
@@ -80,23 +80,23 @@ def furnish_pc(d, n):
     mail = f"https://mail.{c['zone']}"
     favs = json.dumps([{"toplevel_name": c["name"]}, {"name": "Mail and calendar", "url": mail}]).replace("'", "''")
     said = pc(d, n, f"""$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
-Invoke-WebRequest -UseBasicParsing {CONTROL}/apps/pc.zip -OutFile C:\ErgonPoll\pc.zip
-Expand-Archive C:\ErgonPoll\pc.zip C:\ErgonPoll\pc -Force
-New-Item C:\Shared -ItemType Directory -Force | Out-Null
-Copy-Item C:\ErgonPoll\pc\S\* C:\Shared -Recurse -Force
-Copy-Item C:\ErgonPoll\pc\me\* $env:USERPROFILE -Recurse -Force
-Remove-Item C:\ErgonPoll\pc, C:\ErgonPoll\pc.zip -Recurse
-(Get-Item C:\ErgonPoll).Attributes = 'Hidden'
+Invoke-WebRequest -UseBasicParsing {CONTROL}/apps/pc.zip -OutFile C:\\ErgonPoll\\pc.zip
+Expand-Archive C:\\ErgonPoll\\pc.zip C:\\ErgonPoll\\pc -Force
+New-Item C:\\Shared -ItemType Directory -Force | Out-Null
+Copy-Item C:\\ErgonPoll\\pc\\S\\* C:\\Shared -Recurse -Force
+Copy-Item C:\\ErgonPoll\\pc\\me\\* $env:USERPROFILE -Recurse -Force
+Remove-Item C:\\ErgonPoll\\pc, C:\\ErgonPoll\\pc.zip -Recurse
+(Get-Item C:\\ErgonPoll).Attributes = 'Hidden'
 # The shared drive, for every program on this PC
-New-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\DOS Devices' -Name 'S:' -Value '\??\C:\Shared' -Force | Out-Null
-$k = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\DriveIcons\S\DefaultLabel'; New-Item $k -Force | Out-Null; Set-Item $k 'Shared'
-$e = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'; New-Item $e -Force | Out-Null
+New-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\DOS Devices' -Name 'S:' -Value '\\??\\C:\\Shared' -Force | Out-Null
+$k = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\DriveIcons\\S\\DefaultLabel'; New-Item $k -Force | Out-Null; Set-Item $k 'Shared'
+$e = 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Edge'; New-Item $e -Force | Out-Null
 foreach ($v in @('HideFirstRunExperience', 1), @('FavoritesBarEnabled', 1), @('RestoreOnStartup', 4), @('ShowRecommendationsEnabled', 0)) {{ New-ItemProperty $e -Name $v[0] -Value $v[1] -PropertyType DWord -Force | Out-Null }}
 New-ItemProperty $e -Name ManagedFavorites -Value '{favs}' -Force | Out-Null
-New-Item "$e\RestoreOnStartupURLs" -Force | Out-Null; New-ItemProperty "$e\RestoreOnStartupURLs" -Name 1 -Value '{mail}' -Force | Out-Null
+New-Item "$e\\RestoreOnStartupURLs" -Force | Out-Null; New-ItemProperty "$e\\RestoreOnStartupURLs" -Name 1 -Value '{mail}' -Force | Out-Null
 $w = New-Object -ComObject WScript.Shell; $desk = [Environment]::GetFolderPath('Desktop')
-$s = $w.CreateShortcut("$desk\Shared drive.lnk"); $s.TargetPath = 'C:\Shared'; $s.Save()
-$s = $w.CreateShortcut("$desk\Mail.url"); $s.TargetPath = '{mail}'; $s.Save()
+$s = $w.CreateShortcut("$desk\\Shared drive.lnk"); $s.TargetPath = 'C:\\Shared'; $s.Save()
+$s = $w.CreateShortcut("$desk\\Mail.url"); $s.TargetPath = '{mail}'; $s.Save()
 Set-LocalUser -Name $env:USERNAME -FullName '{me["name"]}'
 powercfg /change monitor-timeout-ac 0; powercfg /change standby-timeout-ac 0
 'all set'
@@ -104,7 +104,9 @@ shutdown /r /t 2""", 300)
     if "all set" not in said:
         die(f"furnishing PC {n}:\n{said}")
     time.sleep(15)
-    wait(300, f"PC {n} to restart", lambda: "True" in pc(d, n, "Test-Path 'S:\Job list.xlsx'", 30))
+    wait(300, f"PC {n} to restart", lambda: "True" in pc(d, n, "Test-Path 'S:\\Job list.xlsx'", 30))
+    if "screen 0" not in (said := pc(d, n, open(f"{HERE}/pc-screen.ps1").read(), 60)):
+        die(f"PC {n}'s screen size: {said}")
 
 
 def build_box(d, a, t0):
@@ -142,3 +144,12 @@ def build_box(d, a, t0):
     if "The company box is ready" not in out:
         die("the box install failed:\n" + out[-2500:])
     say(t0, "box installed")
+    os.makedirs(f"{LAB}/bin", exist_ok=True)
+    for path in ("/usr/bin/tailscale", "/usr/sbin/tailscaled"):  # for the phones (lab.py device)
+        size, raw = int(box(d, f"gzip -1c {path} > /root/ts.gz; stat -c %s /root/ts.gz")), b""
+        while len(raw) < size:
+            raw += base64.b64decode(box(d, f"tail -c +{len(raw) + 1} /root/ts.gz | head -c 6000000 | base64 -w0"))
+        new = f"{LAB}/bin/{os.path.basename(path)}"
+        open(new + ".new", "wb").write(gzip.decompress(raw))
+        os.chmod(new + ".new", 0o755)
+        os.replace(new + ".new", new)

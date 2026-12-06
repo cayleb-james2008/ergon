@@ -138,9 +138,13 @@ policy:
 dns:
   magic_dns: true
   base_domain: net.$BASE
-  override_local_dns: true
+  # Only the box's own names go through the private network: everything else keeps using the office's
+  # own name server, so its file servers and printers are still found.
+  override_local_dns: false
   nameservers:
-    global: [1.1.1.1, 9.9.9.9]
+    global: []
+    split:
+      $BASE: [1.1.1.1, 9.9.9.9]
   extra_records_path: /etc/headscale/extra-records.json
 unix_socket: /var/run/headscale/headscale.sock
 logtail:

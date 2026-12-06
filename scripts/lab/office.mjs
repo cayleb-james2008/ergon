@@ -7,14 +7,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const { chromium } = createRequire(path.join(HERE, "../../frontend/package.json"))("playwright-core");
+export const { chromium } = createRequire(path.join(HERE, "../../frontend/package.json"))("playwright-core");
 export const RUN = process.env.LAB_RUN;
 export const company = JSON.parse(fs.readFileSync(path.join(RUN, "company.json"), "utf8"));
 export const BASE = `https://ergon.${company.base}`;
 export const CONTROL = "http://10.0.2.2:8899";
 export const SHOTS = path.join(RUN, "shots");
 fs.mkdirSync(SHOTS, { recursive: true });
-const CHROME = process.env.E2E_CHROME || path.join(os.homedir(), ".cache/ms-playwright/chromium-1234/chrome-linux64/chrome");
+export const CHROME = process.env.E2E_CHROME || path.join(os.homedir(), ".cache/ms-playwright/chromium-1234/chrome-linux64/chrome");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const control = async (p, body) => {
