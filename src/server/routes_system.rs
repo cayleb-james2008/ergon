@@ -1682,11 +1682,16 @@ pub(super) fn try_route_system(
                     return Some(respond_err(stream, code, &e));
                 }
             };
-            let bytes = match std::fs::read(&resolved) {
-                Ok(b) => b,
+            // Streamed from disk: a backup can be many GB.
+            let (mut file, len) = match std::fs::File::open(&resolved)
+                .and_then(|f| f.metadata().map(|m| (f, m.len())))
+            {
+                Ok(v) => v,
                 Err(_) => return Some(respond_err(stream, 404, "backup archive not found")),
             };
-            let sha = receipts::sha256_hex(&bytes);
+            let Ok(sha) = backup::backup_sha256(&resolved) else {
+                return Some(respond_err(stream, 404, "backup archive not found"));
+            };
             let headers = vec![
                 ("X-Content-Type-Options", "nosniff".to_string()),
                 (
@@ -1695,7 +1700,9 @@ pub(super) fn try_route_system(
                 ),
                 ("X-Ergon-Backup-SHA256", sha),
             ];
-            respond_bytes(stream, 200, "application/zip", &bytes, &headers)
+            respond_head(stream, 200, "application/zip", len as usize, &headers)
+                .and_then(|_| std::io::copy(&mut file, stream).map(|_| ()))
+                .and_then(|_| std::io::Write::flush(stream))
         }
         ("POST", "/api/backups/restore") => {
             if !admin_local_or_auth(state, req, principal, auth_enforced) {

@@ -683,9 +683,9 @@ fn tampered_archive_zip_slip_and_symlinks_rejected_without_touching_data_dir() {
     std::fs::write(&sentinel_path, "LIVE_DATA_INTACT").unwrap();
 
     // Create a valid backup first
-    let built = backup::build_backup_archive(&src_dir, &[]).unwrap();
     let valid_zip_path = tmp.path().join("valid.zip");
-    std::fs::write(&valid_zip_path, &built.zip_bytes).unwrap();
+    let built = backup::build_backup_archive(&src_dir, &[], &valid_zip_path).unwrap();
+    let valid_bytes = std::fs::read(&valid_zip_path).unwrap();
 
     // 1. Non-empty restore without --force is rejected and leaves sentinel untouched
     let no_force = backup::restore_backup(&valid_zip_path, &target_dir, false);
@@ -693,7 +693,7 @@ fn tampered_archive_zip_slip_and_symlinks_rejected_without_touching_data_dir() {
     assert_eq!(std::fs::read_to_string(&sentinel_path).unwrap(), "LIVE_DATA_INTACT");
 
     // 2. Tamper one byte inside backup ZIP payload
-    let mut tampered_bytes = built.zip_bytes.clone();
+    let mut tampered_bytes = valid_bytes.clone();
     let mid = tampered_bytes.len() / 2;
     tampered_bytes[mid] ^= 0xFF;
     let tampered_path = tmp.path().join("tampered.zip");
@@ -1083,4 +1083,59 @@ fn background_scheduler_triggers_automatic_verified_backup_when_due() {
     );
     let ver = backup::verify_backup_file(&found[0].path, None);
     assert!(ver.valid, "scheduled backup failed verify: {:?}", ver.errors);
+}
+
+fn peak_rss_mib() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    status
+        .lines()
+        .find_map(|l| l.strip_prefix("VmHWM:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+        .map(|kb| kb / 1024)
+        .unwrap_or(0)
+}
+
+/// Backs up, verifies and restores an instance bigger than the old 512 MiB
+/// in-memory cap, and checks memory stays flat. Slow; run by hand:
+/// `ERGON_BIG_BACKUP_MB=4500 cargo test --test backup_restore large_backup -- --ignored --nocapture`
+/// (4500 crosses the 4 GiB ZIP64 boundary; needs ~3x that in free disk).
+#[test]
+#[ignore]
+fn large_backup_streams_to_disk_with_flat_memory() {
+    let mb: u64 = std::env::var("ERGON_BIG_BACKUP_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(640);
+    let tmp = TempDir::new("large");
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    // Incompressible (xorshift) 16 MiB files, so the archive is as big as the data.
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut chunk = vec![0u8; 16 << 20];
+    for i in 0..mb.div_ceil(16) {
+        for w in chunk.chunks_exact_mut(8) {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            w.copy_from_slice(&x.to_le_bytes());
+        }
+        std::fs::write(data.join(format!("workspace/f{i:04}.bin")), &chunk).unwrap();
+    }
+    let before = peak_rss_mib();
+
+    let out = tmp.path().join("out");
+    let cfg = BackupConfig { enabled: true, ..Default::default() };
+    let t = std::time::Instant::now();
+    let report = backup::run_backup_with_config(&data, &cfg, Some(&out)).unwrap();
+    println!("backup: {} MiB archive in {:?}, peak RSS {} MiB", report.zip_bytes >> 20, t.elapsed(), peak_rss_mib());
+    assert!(report.zip_bytes >= mb << 20);
+
+    let t = std::time::Instant::now();
+    let ev = backup::verify_backup_file(&report.path, None);
+    assert!(ev.valid, "{:?}", ev.errors);
+    println!("verify: {:?}, peak RSS {} MiB", t.elapsed(), peak_rss_mib());
+
+    let t = std::time::Instant::now();
+    let restored = tmp.path().join("restored");
+    let sum = backup::restore_backup(&report.path, &restored, false).unwrap();
+    assert_eq!(sum.total_bytes, report.total_bytes);
+    println!("restore: {:?}, peak RSS {} MiB (before backup: {before} MiB)", t.elapsed(), peak_rss_mib());
+    assert!(peak_rss_mib() < before + 256, "memory grew with instance size");
 }
