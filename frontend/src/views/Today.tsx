@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowUp, Lightbulb, LoaderCircle, Send, ShieldQuestion, Trash2, Wrench } from "lucide-react";
+import { ArrowUp, Lightbulb, LoaderCircle, Send, ShieldQuestion, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,7 +10,17 @@ import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText, type SwarmSummary } from "@/lib/v050";
 
-type Decision = { id: string; kind: string; summary: string };
+type ChangeStep = { id: string; text: string; later: boolean };
+type Decision = {
+  id: string;
+  kind: string;
+  summary: string;
+  /** A people change (new person, leaver): the plain checklist it will follow, and how its card reads. */
+  steps?: ChangeStep[];
+  title?: string;
+  yes?: string;
+  hold?: boolean;
+};
 type Offer = { id: string; title: string; detail: string };
 type Done = {
   task: string;
@@ -29,6 +39,10 @@ type Brief = {
 const EMPTY: Brief = { finished: [], pending_decisions: [], pending_offers: [], learned_recently: [] };
 
 function decisionLook(d: Decision, agent: string) {
+  if (d.kind === "it_change") {
+    const icon = d.hold ? UserMinus : /back/i.test(d.title ?? "") ? UserCheck : UserPlus;
+    return { icon, title: d.title ?? "Make this change?", yes: d.yes ?? "Yes", no: "Not now", hold: !!d.hold };
+  }
   if (d.kind === "delete") return { icon: Trash2, title: "Delete a file?", yes: "Delete it", no: "Keep it", hold: true };
   if (d.kind === "tool_offer") return { icon: Wrench, title: "Would this help?", yes: "Yes, use it", no: "No thanks", hold: false };
   if (/mail|send|message/.test(d.kind)) return { icon: Send, title: "Send this?", yes: "Send it", no: "Not now", hold: false };
@@ -132,7 +146,18 @@ export function Today({
                     detail={scrubUserText(d.summary)}
                     onYes={() => answer(`${path}/approve`)}
                     onNo={() => answer(`${path}/deny`)}
-                  />
+                  >
+                    {d.steps && d.steps.length > 0 && (
+                      <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
+                        {d.steps.map((step) => (
+                          <li key={step.id} className="flex gap-2">
+                            <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Then" : "•"}</span>
+                            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </ApprovalCard>
                 );
               })}
               {data.pending_offers.map((o) => {

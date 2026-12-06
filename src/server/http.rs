@@ -1269,6 +1269,25 @@ pub(super) fn render_security_markdown(sec: &Value) -> String {
     md
 }
 
+/// Run an approved (or declined) joiner or leaver change and record its outcome.
+/// `None` for any other kind of decision.
+pub(super) fn settle_it_change(
+    state: &AppState,
+    runtime: &PersonRuntime,
+    person: &Person,
+    decision: &Value,
+    approve: bool,
+) -> Option<(Value, String)> {
+    if decision["kind"].as_str()? != crate::it_desk::KIND {
+        return None;
+    }
+    let library = state.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let ctx = crate::it_desk::Ctx { root: &state.cfg, auth: &state.auth, people: &state.people, library: &library };
+    let outcome = crate::it_desk::settle(&ctx, &person.id, decision, approve);
+    let updated = records::set_decision_outcome(&runtime.cfg.data_dir, decision["id"].as_str()?, &outcome).unwrap_or_else(|| decision.clone());
+    Some((updated, outcome))
+}
+
 /// Carry out an approved (or declined) tripwire decision and return the
 /// updated decision + outcome. `None` for decisions that are not the
 /// tripwire's (deletes and questions keep their own handling).

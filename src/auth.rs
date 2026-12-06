@@ -1487,6 +1487,35 @@ impl AuthStore {
         people: &RwLock<PeopleState>,
         root_cfg: &Config,
     ) -> Result<AuthUser, (u16, String)> {
+        let pw_hash = hash_password(password).map_err(|e| (400, e))?;
+        self.create_user_with_hash(username, Some(pw_hash), role_str, display_name, email, people, root_cfg)
+    }
+
+    /// An account nobody can sign in to yet: the person signs in through the company
+    /// sign-in (matched by email), or an administrator sets a first password.
+    pub fn create_user_pending(
+        &self,
+        username: &str,
+        role_str: &str,
+        display_name: Option<&str>,
+        email: Option<&str>,
+        people: &RwLock<PeopleState>,
+        root_cfg: &Config,
+    ) -> Result<AuthUser, (u16, String)> {
+        self.create_user_with_hash(username, None, role_str, display_name, email, people, root_cfg)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_user_with_hash(
+        &self,
+        username: &str,
+        pw_hash: Option<String>,
+        role_str: &str,
+        display_name: Option<&str>,
+        email: Option<&str>,
+        people: &RwLock<PeopleState>,
+        root_cfg: &Config,
+    ) -> Result<AuthUser, (u16, String)> {
         let norm_user = normalize_username(username).map_err(|e| (400, e))?;
         let role = Role::parse_strict(role_str).ok_or_else(|| {
             (
@@ -1494,7 +1523,6 @@ impl AuthStore {
                 format!("role must be one of: {}", Role::ALL.join(", ")),
             )
         })?;
-        let pw_hash = hash_password(password).map_err(|e| (400, e))?;
         let clean_email = email
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty());
@@ -1527,7 +1555,7 @@ impl AuthStore {
             display_name: name,
             role,
             person_id,
-            password_hash: Some(pw_hash),
+            password_hash: pw_hash,
             oidc_sub: None,
             disabled: false,
             created_ms: now,

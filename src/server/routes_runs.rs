@@ -46,6 +46,8 @@ fn settle_decision_for_card_action(
     let (decision, outcome) =
         settle_tripwire_decision(state, runtime, person, &decision, approve)
             .unwrap_or((decision, outcome));
+    let (decision, outcome) = settle_it_change(state, runtime, person, &decision, approve)
+        .unwrap_or((decision, outcome));
     let (decision, outcome) = if decision["kind"].as_str() == Some("mcp_tool_call") {
         let final_outcome = if approve {
             mcp::settle_mcp_decision(&runtime.cfg, &decision)

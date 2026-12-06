@@ -809,7 +809,7 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     let pending_decisions: Vec<Value> = decisions
         .iter()
         .filter(|d| d["status"].as_str() == Some("pending"))
-        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"]}))
+        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"], "steps": d["steps"], "title": d["title"], "yes": d["yes"], "hold": d["hold"]}))
         .collect();
     let offers = load_offers(&cfg.data_dir);
     let pending_offers: Vec<Value> = offers

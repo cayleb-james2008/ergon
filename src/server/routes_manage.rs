@@ -617,6 +617,15 @@ pub fn try_route_manage(
             }
             respond_json(stream, 200, &watch::collect(&watch_inputs(state), watch::now()))
         }
+        // Who joined and left, what was done, and what each new person still owes.
+        ("GET", "/api/management/it/changes") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let library = state.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library };
+            respond_json(stream, 200, &it_desk::status(&ctx))
+        }
         // Employee model keys: assigned here and nowhere else.
         ("GET", "/api/management/model-keys") => {
             if !is_manage_admin(state, req, person, principal, auth_enforced) {

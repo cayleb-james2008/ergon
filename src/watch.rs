@@ -241,7 +241,7 @@ const IT_DESK: [(&str, &str, &str); 8] = [
     ("Backups and restore", "covered", "Scheduled backups, a daily restore test of the newest one, and an alert when either goes stale or fails."),
     ("Updates and patching", "partly", "Ergon updates itself and swaps back a bad update. The operating system underneath is not patched by Ergon."),
     ("Accounts and access", "partly", "Admins add people, reset passwords, turn accounts off, and failed sign-ins are throttled and watched. No periodic access review yet."),
-    ("Onboarding and offboarding", "partly", "Admins create accounts and enroll a PC, and can turn an account off. There is no step-by-step joiner or leaver checklist."),
+    ("Onboarding and offboarding", "partly", "One approval sets up a new person (account, starter agent set, mail directory) or shuts a leaver down (sessions, keys, saved sign-ins, files and mail handed over, undo window). Ergon cannot remove access inside Microsoft, Google or other outside apps, or enroll a PC for them."),
     ("Device and software inventory", "partly", "Enrolled PCs are listed with their status. Installed software and patch levels are not collected."),
     ("Email and phishing safety", "not_covered", "Ergon does not scan mail for phishing or watch the company mailbox for threats."),
     ("Help requests", "partly", "Support tickets are triaged and a solver can fix some on connected PCs. There is no service-level tracking."),

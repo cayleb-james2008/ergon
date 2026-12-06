@@ -1,0 +1,691 @@
+//! The IT desk's joiner and leaver changes.
+//!
+//! An administrator's agent asks for a change (a new person, or a leaver). Ergon freezes a
+//! plain checklist of exactly what will happen and parks it as one approval. Approving runs
+//! those same steps in code with no model involved; the checklist is recomputed at that
+//! moment and the change is refused if it no longer matches what was shown. Every outcome is
+//! written to `company/it_changes.json`, which doubles as the audit trail and holds what is
+//! needed to bring a leaver back within their window.
+
+use crate::auth::{AuthStore, AuthUser, Role};
+use crate::desk::mail;
+use crate::library::{self, Library};
+use crate::records::{self, now_millis};
+use crate::tools::atomic_write_bytes_with_mode;
+use crate::{plugin_cloud, secret_store, Config, PeopleState, Person};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, RwLock};
+
+/// The decision kind these approvals use.
+pub const KIND: &str = "it_change";
+const DAY_MS: u64 = 86_400_000;
+const DEFAULT_WINDOW_DAYS: u64 = 30;
+const MAX_WINDOW_DAYS: u64 = 90;
+const MAX_COPY_FILES: usize = 5_000;
+const MAX_COPY_BYTES: u64 = 512 * 1024 * 1024;
+const PROVIDERS: [&str; 2] = ["microsoft", "google"];
+/// Vault entries a person can hold: outside logins, app keys, cloud sign-ins, a personal AI key.
+const VAULT_PREFIXES: [&str; 4] = ["connector:", "plugin:", "plugin_oauth:", "person_model:"];
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+pub struct Ctx<'a> {
+    pub root: &'a Config,
+    pub auth: &'a AuthStore,
+    pub people: &'a RwLock<PeopleState>,
+    pub library: &'a Library,
+}
+
+struct Step {
+    id: &'static str,
+    text: String,
+    /// Waiting on a person or another system; Ergon does nothing for it now.
+    later: bool,
+}
+
+struct Plan {
+    title: String,
+    summary: String,
+    yes: String,
+    hold: bool,
+    steps: Vec<Step>,
+}
+
+impl Plan {
+    fn steps_json(&self) -> Value {
+        Value::Array(self.steps.iter().map(|s| json!({"id": s.id, "text": s.text, "later": s.later})).collect())
+    }
+}
+
+pub fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::Admin => "Administrator",
+        Role::Pm => "Project manager",
+        Role::Ae => "Account executive",
+        Role::Office => "Office and billing",
+        Role::Installer => "Installer",
+        Role::Member => "Team member",
+    }
+}
+
+/// What a new person's agent starts with, by role. Every id is in the baseline library.
+pub fn starter_set(role: Role) -> &'static [&'static str] {
+    match role {
+        Role::Admin => &[
+            "it-onboarder", "access-reviewer", "help-desk", "mail-security-reviewer", "onboard-employee",
+            "offboard-employee", "review-access", "check-backups-and-updates", "triage-help-request",
+            "review-suspicious-email",
+        ],
+        Role::Pm => &["inbox-triager", "reply-drafter", "scheduler", "meeting-briefer", "triage-inbox", "find-meeting-time", "meeting-brief"],
+        Role::Ae => &[
+            "inbox-triager", "reply-drafter", "scheduler", "meeting-briefer", "estimator", "triage-inbox", "draft-reply",
+            "find-meeting-time", "meeting-brief",
+        ],
+        Role::Office => &["inbox-triager", "reply-drafter", "collections-clerk", "invoice-follow-ups", "triage-inbox", "draft-reply", "chase-unpaid-invoices"],
+        Role::Installer => &["scheduler", "find-meeting-time"],
+        Role::Member => &["inbox-triager", "reply-drafter", "triage-inbox", "draft-reply"],
+    }
+}
+
+fn first_name(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or(name)
+}
+
+fn text(v: &Value, k: &str) -> String {
+    v[k].as_str().unwrap_or("").trim().to_string()
+}
+
+fn flat(raw: &str, cap: usize) -> String {
+    raw.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(cap).collect()
+}
+
+fn date(ms: u64) -> String {
+    records::date_string_local(ms)
+}
+
+fn person_of(ctx: &Ctx, user: &AuthUser) -> Result<Person, String> {
+    ctx.people
+        .read()
+        .unwrap_or_else(|p| p.into_inner())
+        .people
+        .iter()
+        .find(|p| p.id == user.person_id)
+        .cloned()
+        .ok_or_else(|| format!("{} has no workspace on this box", user.display_name))
+}
+
+fn find_user(ctx: &Ctx, who: &str) -> Result<AuthUser, String> {
+    let w = who.trim().to_ascii_lowercase();
+    if w.is_empty() {
+        return Err("say who".to_string());
+    }
+    let hits: Vec<AuthUser> = ctx
+        .auth
+        .list_users()
+        .into_iter()
+        .filter(|u| u.id == who.trim() || u.username == w || u.email.as_deref() == Some(w.as_str()) || u.display_name.to_ascii_lowercase() == w)
+        .collect();
+    match hits.len() {
+        1 => Ok(hits[0].clone()),
+        0 => Err(format!("no one called '{}' has an account here", who.trim())),
+        _ => Err(format!("more than one person matches '{}': use their email", who.trim())),
+    }
+}
+
+fn people_files(dir: &Path) -> (usize, u64) {
+    fn walk(dir: &Path, files: &mut usize, bytes: &mut u64) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let Ok(m) = std::fs::symlink_metadata(e.path()) else { continue };
+            if m.is_dir() {
+                walk(&e.path(), files, bytes);
+            } else if m.is_file() {
+                *files += 1;
+                *bytes += m.len();
+            }
+        }
+    }
+    let (mut files, mut bytes) = (0, 0);
+    walk(dir, &mut files, &mut bytes);
+    (files, bytes)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<usize, String> {
+    let mut n = 0;
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for e in std::fs::read_dir(from).map_err(|e| e.to_string())?.flatten() {
+        let Ok(m) = std::fs::symlink_metadata(e.path()) else { continue };
+        let target = to.join(e.file_name());
+        if m.is_dir() {
+            n += copy_tree(&e.path(), &target)?;
+        } else if m.is_file() {
+            std::fs::copy(e.path(), &target).map_err(|e| e.to_string())?;
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+fn connected_providers(person_dir: &Path) -> Vec<&'static str> {
+    PROVIDERS.iter().copied().filter(|p| plugin_cloud::connected_account_label(person_dir, p).is_some()).collect()
+}
+
+fn provider_name(p: &str) -> &'static str {
+    plugin_cloud::suite_label(p)
+}
+
+/// Saved outside logins (mail servers, app keys) other than the cloud sign-ins and the AI key.
+fn other_logins(person_dir: &Path) -> usize {
+    ["connector:", "plugin:"].iter().map(|p| secret_store::load_prefix_secrets(person_dir, p).map(|m| m.len()).unwrap_or(0)).sum()
+}
+
+// ---------------------------------------------------------------------------
+// The change log (audit trail)
+// ---------------------------------------------------------------------------
+
+fn log_path(root: &Config) -> PathBuf {
+    crate::company_db::company_dir(&root.data_dir).join("it_changes.json")
+}
+
+pub fn changes(root: &Config) -> Vec<Value> {
+    std::fs::read_to_string(log_path(root))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v["changes"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn save_changes(root: &Config, items: &[Value]) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(&json!({"changes": items})).map_err(|e| e.to_string())?;
+    atomic_write_bytes_with_mode(&log_path(root), &bytes, Some(0o600)).map_err(|e| e.to_string())
+}
+
+fn record(root: &Config, entry: Value) -> Result<(), String> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut items = changes(root);
+    items.push(entry);
+    save_changes(root, &items)
+}
+
+fn update_record(root: &Config, id: &str, f: impl FnOnce(&mut Value)) {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut items = changes(root);
+    if let Some(e) = items.iter_mut().find(|e| e["id"] == id) {
+        f(e);
+        let _ = save_changes(root, &items);
+    }
+}
+
+/// The leaver change that can still be brought back for this account, newest first.
+fn open_leaver(root: &Config, user_id: &str) -> Option<Value> {
+    changes(root).into_iter().rev().find(|c| c["kind"] == "leaver" && c["user_id"] == user_id && c["state"] != "restored" && c["state"] != "denied")
+}
+
+// ---------------------------------------------------------------------------
+// Asking
+// ---------------------------------------------------------------------------
+
+/// Turns what an agent asked for into a payload that names exact people, or says why not.
+fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String> {
+    match input["kind"].as_str().unwrap_or("").trim() {
+        "joiner" => {
+            let name = flat(&text(input, "name"), 80);
+            let email = text(input, "email").to_ascii_lowercase();
+            if name.is_empty() {
+                return Err("a new person needs a name".to_string());
+            }
+            if !email.contains('@') || email.contains(char::is_whitespace) || crate::auth::normalize_username(&email).is_err() {
+                return Err(format!("'{email}' is not a usable email address"));
+            }
+            let role = Role::parse_strict(&text(input, "role")).unwrap_or(Role::Member);
+            Ok(json!({"kind": "joiner", "name": name, "email": email, "role": role.as_str(), "requested_by": requester}))
+        }
+        "leaver" => {
+            let user = find_user(ctx, &text(input, "user"))?;
+            let successor = find_user(ctx, &text(input, "successor")).map_err(|e| format!("who takes over: {e}"))?;
+            let days = input["window_days"].as_u64().unwrap_or(DEFAULT_WINDOW_DAYS).clamp(1, MAX_WINDOW_DAYS);
+            Ok(json!({"kind": "leaver", "user_id": user.id, "successor_id": successor.id, "window_days": days, "requested_by": requester}))
+        }
+        "restore" => {
+            let user = find_user(ctx, &text(input, "user"))?;
+            Ok(json!({"kind": "restore", "user_id": user.id, "requested_by": requester}))
+        }
+        other => Err(format!("kind must be joiner, leaver or restore, not '{other}'")),
+    }
+}
+
+fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
+    if !ctx.auth.has_users() {
+        return Err("sign-in is not turned on yet: create the first administrator account before managing people".to_string());
+    }
+    match p["kind"].as_str().unwrap_or("") {
+        "joiner" => plan_joiner(ctx, p),
+        "leaver" => plan_leaver(ctx, p),
+        "restore" => plan_restore(ctx, p),
+        _ => Err("unknown change".to_string()),
+    }
+}
+
+fn plan_joiner(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
+    let (name, email) = (text(p, "name"), text(p, "email"));
+    let role = Role::parse_strict(&text(p, "role")).unwrap_or(Role::Member);
+    if ctx.auth.list_users().iter().any(|u| u.email.as_deref() == Some(email.as_str()) || u.username == email) {
+        return Err(format!("{email} already has an account"));
+    }
+    let first = first_name(&name).to_string();
+    let items: Vec<String> = starter_set(role).iter().filter_map(|id| ctx.library.get(id)).map(|i| i.name).collect();
+    let mut steps = vec![
+        Step { id: "account", text: format!("Create {name}'s account ({email}) as {}", role_label(role).to_lowercase()), later: false },
+        Step { id: "suite", text: format!("Give {first}'s agent its starter set: {}", items.join(", ")), later: false },
+        Step { id: "directory", text: format!("Add {name} to the company mail directory so mail can find them"), later: false },
+    ];
+    steps.push(Step {
+        id: "first_signin",
+        text: if ctx.auth.oidc_enabled() {
+            format!("{first} signs in the first time with the company sign-in")
+        } else {
+            format!("You set {first}'s first password under People; until then no one can sign in as {first}")
+        },
+        later: true,
+    });
+    let configured: Vec<&str> = PROVIDERS.iter().copied().filter(|p| plugin_cloud::is_provider_configured(&ctx.root.data_dir, p)).collect();
+    if !configured.is_empty() {
+        let apps: Vec<&str> = configured.iter().map(|p| provider_name(p)).collect();
+        steps.push(Step { id: "connect_apps", text: format!("{first} signs in to {} from Connections; Ergon cannot do that for them", apps.join(" and ")), later: true });
+    }
+    steps.push(Step { id: "ai_key", text: format!("Until you add a personal AI key under Model keys, {first} uses the company key"), later: true });
+    Ok(Plan {
+        title: "Set up a new person?".to_string(),
+        summary: format!("Set up {name} ({})", role_label(role).to_lowercase()),
+        yes: "Set them up".to_string(),
+        hold: false,
+        steps,
+    })
+}
+
+fn plan_leaver(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
+    let user = find_user(ctx, &text(p, "user_id"))?;
+    let succ = find_user(ctx, &text(p, "successor_id"))?;
+    let days = p["window_days"].as_u64().unwrap_or(DEFAULT_WINDOW_DAYS);
+    if user.id == succ.id {
+        return Err("a person cannot hand their work to themselves".to_string());
+    }
+    if succ.disabled {
+        return Err(format!("{} is turned off, so cannot take over", succ.display_name));
+    }
+    if user.person_id == text(p, "requested_by") {
+        return Err("you cannot turn off your own account: ask another administrator".to_string());
+    }
+    if user.disabled && open_leaver(ctx.root, &user.id).is_some_and(|c| c["state"] == "done") {
+        return Err(format!("{} has already been shut down", user.display_name));
+    }
+    if user.role.is_admin() && !user.disabled && ctx.auth.list_users().iter().filter(|u| u.role.is_admin() && !u.disabled).count() <= 1 {
+        return Err("this is the last active administrator: make someone else an administrator first".to_string());
+    }
+    let (name, sname) = (user.display_name.clone(), succ.display_name.clone());
+    let dir = ctx.root.person_config(&person_of(ctx, &user)?);
+    let until = date(now_millis() + days * DAY_MS);
+    let mut steps = vec![Step {
+        id: "disable",
+        text: format!("Turn off {name}'s sign-in and end every session they have open. Can be turned back on until {until}"),
+        later: false,
+    }];
+    let keys = crate::auth::list_api_keys(&ctx.root.data_dir).into_iter().filter(|k| k.person_id == user.person_id).count();
+    let ai_key = crate::load_person_model_override(&dir.data_dir).is_some_and(|o| o.api_key.is_some());
+    let mut gone = Vec::new();
+    if keys > 0 {
+        gone.push(format!("{keys} access key{}", if keys == 1 { "" } else { "s" }));
+    }
+    if ai_key {
+        gone.push("their personal AI key".to_string());
+    }
+    if !gone.is_empty() {
+        steps.push(Step { id: "keys", text: format!("Cancel {}. These cannot be brought back; new ones can be issued", gone.join(" and ")), later: false });
+    }
+    let apps = connected_providers(&dir.data_dir);
+    let logins = other_logins(&dir.data_dir) > 0;
+    if !apps.is_empty() || logins {
+        let mut what: Vec<String> = apps.iter().map(|p| format!("{} sign-in", provider_name(p))).collect();
+        if logins {
+            what.push("other saved logins".to_string());
+        }
+        steps.push(Step { id: "logins", text: format!("Delete the {} Ergon holds for {name}. If you bring them back they sign in again", what.join(" and ")), later: false });
+    }
+    let (files, _) = people_files(&dir.workspace_dir);
+    if files > 0 {
+        steps.push(Step { id: "files", text: format!("Copy {name}'s {files} file{} to {sname} in a folder called \"From {name}\". The originals stay", if files == 1 { "" } else { "s" }), later: false });
+    }
+    let in_dir = mail::directory(ctx.root).iter().any(|e| e["id"] == user.person_id.as_str() || e["email"].as_str().is_some_and(|m| user.email.as_deref() == Some(&m.to_ascii_lowercase())));
+    if in_dir {
+        steps.push(Step { id: "mail", text: format!("{sname} takes over {name}'s mail: their duties and earlier messages go to {sname}, and {name} leaves the mail directory"), later: false });
+    }
+    steps.push(Step {
+        id: "outside",
+        text: format!("Remove {name} from Microsoft, Google and any app Ergon does not run. Ergon cannot do that for you"),
+        later: true,
+    });
+    let waiting = records::load_decisions(&dir.data_dir).iter().filter(|d| d["status"] == "pending").count();
+    if waiting > 0 {
+        steps.push(Step { id: "waiting", text: format!("{waiting} request{} still waiting for {name} stay in their own list, since they act on {name}'s files", if waiting == 1 { "" } else { "s" }), later: true });
+    }
+    Ok(Plan {
+        title: "Turn off a leaver's access?".to_string(),
+        summary: format!("{name} is leaving. {sname} takes over their work"),
+        yes: "Turn off access".to_string(),
+        hold: true,
+        steps,
+    })
+}
+
+fn plan_restore(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
+    let user = find_user(ctx, &text(p, "user_id"))?;
+    let rec = open_leaver(ctx.root, &user.id).ok_or_else(|| format!("{} was not shut down by Ergon, so there is nothing to bring back", user.display_name))?;
+    if now_millis() > rec["undo_until_ms"].as_u64().unwrap_or(0) {
+        return Err(format!("the window to bring {} back ended on {}", user.display_name, date(rec["undo_until_ms"].as_u64().unwrap_or(0))));
+    }
+    let name = user.display_name;
+    let sname = text(&rec["snapshot"], "successor_name");
+    let mut steps = vec![Step { id: "enable", text: format!("Turn {name}'s sign-in back on"), later: false }];
+    if rec["snapshot"]["directory_entry"].is_object() {
+        steps.push(Step { id: "mail", text: format!("Put {name} back in the mail directory and take their duties and messages back from {sname}"), later: false });
+    }
+    steps.push(Step { id: "gone", text: format!("Their sessions, access keys, AI key and app sign-ins stay deleted: {name} signs in again and you issue new keys. Files already copied to {sname} stay there"), later: true });
+    Ok(Plan {
+        title: "Bring a leaver back?".to_string(),
+        summary: format!("Bring {name} back"),
+        yes: "Bring them back".to_string(),
+        hold: false,
+        steps,
+    })
+}
+
+/// Parks one change for approval in the asking administrator's own list.
+pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input: &Value, thread_id: &str) -> Result<Value, String> {
+    if !ctx.auth.has_users() {
+        return Err("sign-in is not turned on yet: create the first administrator account before managing people".to_string());
+    }
+    if !ctx.auth.role_for_person(requester_person_id).is_admin() {
+        return Err("only an administrator can ask for this".to_string());
+    }
+    let payload = canonical(ctx, requester_person_id, input)?;
+    let plan = plan(ctx, &payload)?;
+    if let Some(existing) = records::load_decisions(requester_dir)
+        .into_iter()
+        .find(|d| d["status"] == "pending" && d["kind"] == KIND && d["payload"] == payload)
+    {
+        return Ok(json!({"decision_id": existing["id"], "summary": existing["summary"], "steps": existing["steps"]}));
+    }
+    let id = records::add_decision_with(
+        requester_dir,
+        KIND,
+        &plan.summary,
+        None,
+        thread_id,
+        json!({"payload": payload, "steps": plan.steps_json(), "title": plan.title, "yes": plan.yes, "hold": plan.hold}),
+    );
+    Ok(json!({"decision_id": id, "summary": plan.summary, "steps": plan.steps_json()}))
+}
+
+// ---------------------------------------------------------------------------
+// Doing
+// ---------------------------------------------------------------------------
+
+/// Runs an approved change. The text it returns is what the administrator reads afterwards.
+pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: bool) -> String {
+    let payload = &decision["payload"];
+    let kind = text(payload, "kind");
+    let id = format!("it-{}", now_millis());
+    let base = json!({"id": id, "kind": kind, "ts": now_millis(), "summary": decision["summary"], "requested_by": payload["requested_by"], "decided_by": approver_person_id, "decision_id": decision["id"]});
+    if !approved {
+        let mut e = base;
+        e["state"] = json!("denied");
+        let _ = record(ctx.root, e);
+        return "You said no. Nothing was changed.".to_string();
+    }
+    if !ctx.auth.role_for_person(approver_person_id).is_admin() {
+        return "Only an administrator can approve this. Nothing was changed.".to_string();
+    }
+    let plan = match plan(ctx, payload) {
+        Ok(p) => p,
+        Err(e) => return format!("Nothing was changed: {e}."),
+    };
+    let ids = |v: &Value| v.as_array().map(|a| a.iter().map(|s| text(s, "id")).collect::<Vec<_>>()).unwrap_or_default();
+    if ids(&plan.steps_json()) != ids(&decision["steps"]) {
+        return "Nothing was changed: things changed since this was asked. Please ask again to see the new checklist.".to_string();
+    }
+    let outcome = match kind.as_str() {
+        "joiner" => apply_joiner(ctx, payload, &plan, base),
+        "leaver" => apply_leaver(ctx, payload, &plan, base),
+        "restore" => apply_restore(ctx, payload, &plan, base),
+        _ => Err("unknown change".to_string()),
+    };
+    outcome.unwrap_or_else(|e| format!("Nothing was changed: {e}."))
+}
+
+type Done = Vec<(&'static str, Result<String, String>)>;
+
+fn finish(ctx: &Ctx, mut entry: Value, plan: &Plan, done: Done, extra: Value) -> Result<String, String> {
+    let failed = done.iter().filter(|(_, r)| r.is_err()).count();
+    entry["state"] = json!(if failed == 0 { "done" } else { "partial" });
+    entry["steps"] = Value::Array(
+        done.iter()
+            .map(|(id, r)| json!({"id": id, "ok": r.is_ok(), "result": r.clone().unwrap_or_else(|e| e)}))
+            .collect(),
+    );
+    if let Some(o) = extra.as_object() {
+        for (k, v) in o {
+            entry[k] = v.clone();
+        }
+    }
+    record(ctx.root, entry)?;
+    let mut lines = vec![if failed == 0 { "Done.".to_string() } else { format!("Done, except {failed} step{} that failed.", if failed == 1 { "" } else { "s" }) }];
+    for (id, r) in &done {
+        match r {
+            Ok(m) => lines.push(format!("✓ {m}")),
+            Err(e) => lines.push(format!("✗ {id}: {e}")),
+        }
+    }
+    for s in plan.steps.iter().filter(|s| s.later) {
+        lines.push(format!("Still to do: {}", s.text));
+    }
+    Ok(lines.join("\n"))
+}
+
+fn apply_joiner(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    let (name, email) = (text(p, "name"), text(p, "email"));
+    let role = Role::parse_strict(&text(p, "role")).unwrap_or(Role::Member);
+    let user = ctx
+        .auth
+        .create_user_pending(&email, role.as_str(), Some(&name), Some(&email), ctx.people, ctx.root)
+        .map_err(|(_, e)| e)?;
+    let person = person_of(ctx, &user)?;
+    let cfg = ctx.root.person_config(&person);
+    let mut done: Done = vec![("account", Ok(format!("Created {name}'s account ({email})")))];
+    done.push((
+        "suite",
+        std::fs::create_dir_all(&cfg.workspace_dir).map_err(|e| e.to_string()).map(|_| {
+            let ids: Vec<&str> = starter_set(role).iter().copied().filter(|id| ctx.library.get(id).is_some()).collect();
+            library::with_suite_lock(|| {
+                let mut suite = library::load_suite(&cfg.data_dir);
+                for id in &ids {
+                    suite.install(id);
+                }
+                library::save_suite(&cfg.data_dir, &suite);
+            });
+            format!("Gave {}'s agent {} starter helpers and tasks", first_name(&name), ids.len())
+        }),
+    ));
+    done.push((
+        "directory",
+        (|| {
+            let mut dir = mail::directory(ctx.root);
+            if !dir.iter().any(|e| e["id"] == person.id.as_str()) {
+                dir.push(json!({"id": person.id, "name": name, "role": role_label(role), "email": email, "area": "", "duties": []}));
+                mail::set_directory(ctx.root, &Value::Array(dir))?;
+            }
+            Ok(format!("Added {name} to the mail directory"))
+        })(),
+    ));
+    finish(ctx, entry, plan, done, json!({"user_id": user.id, "person_id": person.id, "name": name}))
+}
+
+fn apply_leaver(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    let user = find_user(ctx, &text(p, "user_id"))?;
+    let succ = find_user(ctx, &text(p, "successor_id"))?;
+    let (person, sperson) = (person_of(ctx, &user)?, person_of(ctx, &succ)?);
+    let (cfg, scfg) = (ctx.root.person_config(&person), ctx.root.person_config(&sperson));
+    let (name, sname) = (user.display_name.clone(), succ.display_name.clone());
+    let days = p["window_days"].as_u64().unwrap_or(DEFAULT_WINDOW_DAYS);
+    let has = |id: &str| plan.steps.iter().any(|s| s.id == id);
+    let mut done: Done = Vec::new();
+    // Turning the account off comes first: if it fails, nothing else has been touched.
+    ctx.auth.update_user(&user.id, &json!({"disabled": true}), ctx.people, ctx.root).map_err(|(_, e)| e)?;
+    done.push(("disable", Ok(format!("Turned off {name}'s sign-in and ended their open sessions"))));
+    let mut snapshot = json!({"successor_id": succ.id, "successor_name": sname});
+    if has("keys") {
+        done.push((
+            "keys",
+            (|| {
+                let mine: Vec<_> = crate::auth::list_api_keys(&ctx.root.data_dir).into_iter().filter(|k| k.person_id == user.person_id).collect();
+                for k in &mine {
+                    crate::auth::revoke_api_key(&ctx.root.data_dir, &k.id)?;
+                }
+                crate::clear_person_model_override(&cfg.data_dir)?;
+                Ok(format!("Cancelled {} access key(s) and their personal AI key", mine.len()))
+            })(),
+        ));
+    }
+    if has("logins") {
+        done.push((
+            "logins",
+            (|| {
+                for prov in PROVIDERS {
+                    plugin_cloud::disconnect_provider(&cfg.data_dir, prov)?;
+                }
+                for prefix in VAULT_PREFIXES {
+                    secret_store::sync_prefix_secrets(&cfg.data_dir, prefix, &Default::default())?;
+                }
+                Ok(format!("Deleted the sign-ins and saved logins held for {name}"))
+            })(),
+        ));
+    }
+    if has("files") {
+        done.push((
+            "files",
+            (|| {
+                let (n, bytes) = people_files(&cfg.workspace_dir);
+                if n > MAX_COPY_FILES || bytes > MAX_COPY_BYTES {
+                    return Err(format!("too much to copy automatically ({n} files); copy them by hand"));
+                }
+                let into = scfg.workspace_dir.join(format!("From {}", flat(&name, 60).replace(['/', '\\'], "-")));
+                let copied = copy_tree(&cfg.workspace_dir, &into)?;
+                Ok(format!("Copied {copied} file(s) to {sname}"))
+            })(),
+        ));
+    }
+    if has("mail") {
+        done.push((
+            "mail",
+            (|| {
+                let mut dir = mail::directory(ctx.root);
+                let at = dir.iter().position(|e| e["id"] == person.id.as_str() || e["email"].as_str().is_some_and(|m| user.email.as_deref() == Some(&m.to_ascii_lowercase())));
+                let Some(at) = at else { return Ok("Nothing to hand over in the mail directory".to_string()) };
+                let entry = dir.remove(at);
+                snapshot["directory_entry"] = entry.clone();
+                let duties: Vec<String> = entry["duties"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(str::to_string)).collect();
+                let mut added = Vec::new();
+                if let Some(s) = dir.iter_mut().find(|e| e["id"] == sperson.id.as_str()) {
+                    let mut have: Vec<String> = s["duties"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(str::to_string)).collect();
+                    for d in duties {
+                        if !have.iter().any(|h| h.eq_ignore_ascii_case(&d)) {
+                            added.push(d.clone());
+                            have.push(d);
+                        }
+                    }
+                    s["duties"] = json!(have);
+                }
+                mail::set_directory(ctx.root, &Value::Array(dir))?;
+                let moved = mail::reassign_owner(ctx.root, &person.id, &sperson.id)?;
+                snapshot["duties_added"] = json!(added);
+                snapshot["person_id"] = json!(person.id);
+                snapshot["successor_person_id"] = json!(sperson.id);
+                snapshot["messages_moved"] = json!(moved);
+                Ok(format!("{sname} now handles {name}'s mail ({} earlier message(s) moved)", moved.len()))
+            })(),
+        ));
+    }
+    finish(
+        ctx,
+        entry,
+        plan,
+        done,
+        json!({"user_id": user.id, "name": name, "undo_until_ms": now_millis() + days * DAY_MS, "snapshot": snapshot}),
+    )
+}
+
+fn apply_restore(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    let user = find_user(ctx, &text(p, "user_id"))?;
+    let rec = open_leaver(ctx.root, &user.id).ok_or("nothing to bring back")?;
+    let snap = &rec["snapshot"];
+    let name = user.display_name.clone();
+    let mut done: Done = Vec::new();
+    ctx.auth.update_user(&user.id, &json!({"disabled": false}), ctx.people, ctx.root).map_err(|(_, e)| e)?;
+    done.push(("enable", Ok(format!("Turned {name}'s sign-in back on"))));
+    if snap["directory_entry"].is_object() {
+        done.push((
+            "mail",
+            (|| {
+                let mut dir = mail::directory(ctx.root);
+                let sid = text(snap, "successor_person_id");
+                let added: Vec<String> = snap["duties_added"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(str::to_string)).collect();
+                if let Some(s) = dir.iter_mut().find(|e| e["id"] == sid.as_str()) {
+                    let keep: Vec<Value> = s["duties"].as_array().into_iter().flatten().filter(|d| !added.iter().any(|a| d.as_str().is_some_and(|d| d.eq_ignore_ascii_case(a)))).cloned().collect();
+                    s["duties"] = json!(keep);
+                }
+                if !dir.iter().any(|e| e["id"] == snap["directory_entry"]["id"]) {
+                    dir.push(snap["directory_entry"].clone());
+                }
+                mail::set_directory(ctx.root, &Value::Array(dir))?;
+                let ids: Vec<String> = snap["messages_moved"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(str::to_string)).collect();
+                let back = mail::restore_owner(ctx.root, &ids, &text(snap, "person_id"), &sid)?;
+                Ok(format!("Put {name} back in the mail directory ({back} message(s) returned)"))
+            })(),
+        ));
+    }
+    update_record(ctx.root, &text(&rec, "id"), |e| e["state"] = json!("restored"));
+    finish(ctx, entry, plan, done, json!({"user_id": user.id, "name": name}))
+}
+
+/// Where each person stands on the sign-ins they still owe, for the admin's checklist.
+pub fn status(ctx: &Ctx) -> Value {
+    let rows: Vec<Value> = changes(ctx.root)
+        .into_iter()
+        .filter(|c| c["kind"] == "joiner" && c["state"] != "denied")
+        .rev()
+        .take(20)
+        .map(|c| {
+            let user = find_user(ctx, &text(&c, "user_id")).ok();
+            let dir = user.as_ref().and_then(|u| person_of(ctx, u).ok()).map(|p| ctx.root.person_config(&p).data_dir);
+            let signed_in = user.as_ref().is_some_and(|u| u.last_login_ms.is_some());
+            let connected: Vec<&str> = dir.map(|d| connected_providers(&d)).unwrap_or_default();
+            json!({"name": c["name"], "state": c["state"], "signed_in": signed_in, "apps_connected": connected})
+        })
+        .collect();
+    json!({"joiners": rows, "changes": changes(ctx.root).into_iter().rev().take(50).collect::<Vec<_>>()})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_starter_item_is_in_the_baseline() {
+        let ids: Vec<String> = crate::baseline::office_items().into_iter().map(|i| i.id).collect();
+        for role in [Role::Admin, Role::Pm, Role::Ae, Role::Office, Role::Installer, Role::Member] {
+            for id in starter_set(role) {
+                assert!(ids.iter().any(|i| i == id), "{id} missing from the baseline library");
+            }
+        }
+    }
+}

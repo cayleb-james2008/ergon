@@ -128,6 +128,8 @@ pub(super) fn try_route_company_work(
                     // need app state the records lock must not span).
                     let (decision, outcome) = settle_tripwire_decision(state, runtime, person, &decision, action == "approve")
                         .unwrap_or((decision, outcome));
+                    let (decision, outcome) = settle_it_change(state, runtime, person, &decision, action == "approve")
+                        .unwrap_or((decision, outcome));
                     let (decision, outcome) = if decision["kind"].as_str() == Some("mcp_tool_call") {
                         let final_outcome = if action == "approve" {
                             mcp::settle_mcp_decision(&runtime.cfg, &decision)

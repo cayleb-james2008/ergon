@@ -2370,7 +2370,7 @@ const OWN_RESULT_TOOLS: &[&str] = &[
     "file_support_ticket", "flag_decision", "improve_library_item", "install_item", "list_dir",
     "list_plugins", "make_spreadsheet", "memory_recall", "memory_reflect", "memory_retain",
     "move_file", "patch_file", "post_session_board", "publish_skill", "recall_lessons",
-    "record_lesson", "record_workflow", "request_checkpoint", "test_tool", "update_identity",
+    "record_lesson", "record_workflow", "request_checkpoint", "request_it_change", "test_tool", "update_identity",
     "update_memory", "write_company_memory", "write_document", "write_file",
 ];
 /// Programs whose output is what other files or servers say.

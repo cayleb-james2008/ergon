@@ -171,8 +171,9 @@ pub fn proof(id: &str) -> Option<&'static str> {
     }
 }
 
-const NO_ACCESS_CHANGES: &str = "You never change an account, password, permission or device yourself: you write the checklist, \
-    and each access change is a separate request that an administrator approves and applies in the management app.";
+const NO_ACCESS_CHANGES: &str = "You never change an account, password, permission or device yourself: you write the checklist. \
+    The main agent asks for the change with request_it_change, and an administrator approves it on a plain \
+    checklist before anything changes.";
 
 pub fn office_items() -> Vec<LibraryItem> {
     let mut skill = item(
@@ -223,19 +224,21 @@ pub fn office_items() -> Vec<LibraryItem> {
             "onboard-employee",
             "Onboard a new employee",
             "Writes the new-hire checklist: accounts, apps, devices, who to tell.",
-            &["name", "role", "start_date"],
-            "Delegate to it-onboarder to write an onboarding checklist for {name}, {role}, starting {start_date}, \
-             called Onboarding - {name}.md. Do not create anything; each account or access change is a request \
-             I approve.",
+            &["name", "email", "role", "start_date"],
+            "Delegate to it-onboarder to write an onboarding checklist for {name} ({email}), {role}, starting \
+             {start_date}, called Onboarding - {name}.md. Then ask for the account with request_it_change (kind \
+             joiner, with their name, email and role: admin, pm, ae, office, installer or member). Nothing is \
+             created until I approve the checklist it shows me.",
         ),
         task(
             "offboard-employee",
             "Offboard an employee",
             "Writes the leaver checklist so no access is forgotten.",
-            &["name", "last_day"],
+            &["name", "successor", "last_day"],
             "Delegate to it-onboarder to write an offboarding checklist for {name}, last day {last_day}, called \
              Offboarding - {name}.md: every account and app to close, devices to collect, mail and files to hand \
-             over. Do not change anything; each access change is a request I approve.",
+             over to {successor}. Then ask for the shutdown with request_it_change (kind leaver, user {name}'s \
+             email, successor {successor}'s email). Nothing changes until I approve the checklist it shows me.",
         ),
         task(
             "review-access",

@@ -2313,6 +2313,34 @@ pub fn execute_tool_full(
                 Err(e) => Err(e.message().to_string()),
             }
         }
+        "request_it_change" => {
+            let root_cfg = Config {
+                data_dir: ctx.root_data_dir.clone(),
+                workspace_dir: ctx.root_data_dir.join("workspace"),
+                memory_path: ctx.root_data_dir.join("memory.md"),
+                model_base_url: cfg.model_base_url.clone(),
+                model_id: cfg.model_id.clone(),
+                api_key: cfg.api_key.clone(),
+            };
+            let auth = crate::auth::AuthStore::load(&ctx.root_data_dir);
+            let people = std::sync::RwLock::new(PeopleState::load(&root_cfg));
+            let library = ctx.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            let it = crate::it_desk::Ctx { root: &root_cfg, auth: &auth, people: &people, library: &library };
+            let thread_id = args["_thread"].as_str().unwrap_or("");
+            let asked = crate::it_desk::request(&it, &ctx.person_id, &cfg.data_dir, args, thread_id)?;
+            let lines: Vec<String> = asked["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| format!("- {}{}", if s["later"] == true { "Later: " } else { "" }, s["text"].as_str().unwrap_or("")))
+                .collect();
+            Ok(format!(
+                "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on their Today list. Checklist they see:\n{}",
+                asked["decision_id"].as_str().unwrap_or(""),
+                asked["summary"].as_str().unwrap_or(""),
+                lines.join("\n")
+            ))
+        }
         "file_support_ticket" => {
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),

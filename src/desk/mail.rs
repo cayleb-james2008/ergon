@@ -116,6 +116,40 @@ pub fn route(root: &Config, mail: &Mail, hops: i64) -> Result<Value, String> {
     })
 }
 
+/// Hand every message `from` owns to `to`, remembering where it came from. Returns the ids moved.
+pub fn reassign_owner(root: &Config, from: &str, to: &str) -> Result<Vec<String>, String> {
+    with_lock(|| {
+        let mut log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
+        let mut moved = Vec::new();
+        for e in log.iter_mut().filter(|e| s(e, "owner") == from) {
+            e["previous_owner"] = json!(from);
+            e["owner"] = json!(to);
+            moved.push(s(e, "id").to_string());
+        }
+        if !moved.is_empty() {
+            write(&log_path(root), &json!(log))?;
+        }
+        Ok(moved)
+    })
+}
+
+/// Undo `reassign_owner` for the messages that are still where it put them.
+pub fn restore_owner(root: &Config, ids: &[String], from: &str, to: &str) -> Result<usize, String> {
+    with_lock(|| {
+        let mut log = read(&log_path(root), json!([])).as_array().cloned().unwrap_or_default();
+        let mut back = 0;
+        for e in log.iter_mut().filter(|e| ids.iter().any(|i| i == s(e, "id")) && s(e, "owner") == to && s(e, "previous_owner") == from) {
+            e["owner"] = json!(from);
+            e["previous_owner"] = Value::Null;
+            back += 1;
+        }
+        if back > 0 {
+            write(&log_path(root), &json!(log))?;
+        }
+        Ok(back)
+    })
+}
+
 /// What `person_id` may see. `admin` sees the whole log (audit).
 pub fn view_for(root: &Config, person_id: &str, admin: bool) -> Vec<Value> {
     let log = read(&log_path(root), json!([]));

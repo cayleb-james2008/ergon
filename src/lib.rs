@@ -35,6 +35,7 @@ pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_memory;
 pub mod interactive_briefs;
+pub mod it_desk;
 pub mod library;
 pub mod live_runs;
 pub mod llm;
@@ -1730,7 +1731,7 @@ impl Store {
 
 /// Whether this successful call left something for the person to decide.
 fn offers_a_decision(tool: &str, result_text: &str) -> bool {
-    tool == "flag_decision" || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
+    tool == "flag_decision" || tool == "request_it_change" || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
 
 /// The learned facts and preferences in a memory file: every bullet
@@ -2198,6 +2199,7 @@ fn system_prompt_for_session(
          {program_tools}\
          - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
          - desktop_action {{\"action\": \"run\", \"program\": \"python\", \"args\": [\"report.py\"], \"cwd\": \"optional\"}} / {{\"action\": \"read_file|write_file\", \"path\": \"C:/Users/me/Documents/x.txt\", \"content\": \"for write_file\"}} — run a program or work with a file on that same computer. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting.\n\
+         - request_it_change {{\"kind\": \"joiner|leaver|restore\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"leaver email\", \"successor\": \"who takes over, by email\", \"window_days\": 30}} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), or bring a recent leaver back (restore: user). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n\
          - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
          - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
          - record_lesson {{\"domain\": \"...\", \"slug\": \"...\", \"cue\": \"when X happens\", \"lesson\": \"do Y\", \"evidence\": \"verified run/test output\", \"confidence\": 0.9, \"verdict\": \"helped|hurt|no_observed_effect\"}} — save a verified, secret-free lesson to the company experience library.\n\
@@ -2875,6 +2877,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         }
         "flag_decision" | "request_checkpoint" => "Asking for your decision".to_string(),
         "file_support_ticket" => "Opening support ticket with diagnostics".to_string(),
+        "request_it_change" => "Preparing a people change for approval".to_string(),
         "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
         "update_identity" => "Updating companion name and personality".to_string(),
@@ -3628,6 +3631,7 @@ fn run_loop(
                     | "run_cli_adapter"
                     | "memory_retain"
                     | "file_support_ticket"
+                    | "request_it_change"
                     | "spawn_sub_session"
                     | "send_to_sub_session"
                     | "post_session_board"
@@ -3663,6 +3667,7 @@ fn run_loop(
                     | "memory_retain"
                     | "emit_ui_card"
                     | "file_support_ticket"
+                    | "request_it_change"
             ) || tool.starts_with("mcp.")
             {
                 args["_thread"] = json!(thread_id);
