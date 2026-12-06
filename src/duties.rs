@@ -172,7 +172,7 @@ fn est_cfg(ctx: &Ctx) -> Option<(Config, Value)> {
 /// Drafts one follow-up and holds it for a yes. Returns the decision id of the held draft.
 fn draft(ctx: &Ctx, est: &(Config, Value), kind: &str, o: &Overdue) -> Result<String, String> {
     let (target, default) = if kind == "invoice" { (INVOICE_TARGET, INVOICE_PROMPT) } else { (QUOTE_TARGET, QUOTE_PROMPT) };
-    let (prompt, arm) = improve::value_for(ctx.root, target, &s(&est.1, "estimator").to_string(), default);
+    let (prompt, arm) = improve::value_for(ctx.root, target, s(&est.1, "estimator"), default);
     let body = model_text(&est.0, &prompt, &o.facts).unwrap_or_else(|| fallback(kind, o));
     let signature = s(&est.1, "signature");
     let body = if signature.is_empty() { body } else { format!("{}\n\n{signature}", body.trim_end()) };

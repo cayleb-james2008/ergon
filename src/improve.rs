@@ -129,6 +129,7 @@ pub fn set_paused(root: &Config, on: bool, actor: &str) {
 
 /// One thing that happened. Only counts, names of things and short reasons: never the text of a
 /// customer's mail or document. `arm` says whether the person was on the new or the old version.
+#[allow(clippy::too_many_arguments)]
 pub fn record_signal(root: &Config, kind: &str, target: &str, person_id: &str, arm: Option<&str>, edit_ratio: Option<f64>, minutes: Option<f64>, note: &str) -> Result<(), String> {
     if !SIGNALS.contains(&kind) {
         return Err(format!("unknown signal kind '{kind}'"));
@@ -710,7 +711,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
             None => friction.push((key, 1)),
         }
     }
-    friction.sort_by(|a, b| b.1.cmp(&a.1));
+    friction.sort_by_key(|f| std::cmp::Reverse(f.1));
     let waiting = all.iter().filter(|p| s(p, "status") == "ready").count();
     let pct = |r: &Option<(usize, f64)>| r.map_or("no data".to_string(), |(n, v)| format!("{:.0}% ({n} answers)", v * 100.0));
     let mut lines = vec![
