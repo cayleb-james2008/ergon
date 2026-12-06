@@ -19,10 +19,10 @@ url = "2"
 ureq = { version = "2", default-features = false, features = ["json"] }
 
 [target.'cfg(windows)'.dependencies]
-tao = "0.37"
+tao = "0.38"
 webview2-com = "0.39"
 windows-core = "0.62"
-wry = "0.57"
+wry = "0.58"
 
 [build-dependencies]
 miniz_oxide = "0.9"
