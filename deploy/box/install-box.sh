@@ -216,16 +216,28 @@ $TLS_CERTS
 YML
 # Plain http only ever redirects to https (where the rule above applies); Let's Encrypt's own checks still get through.
 # Coolify keeps the proxy settings itself; saving them through Coolify keeps this change across restarts.
-tinker '
+proxy_rules() {
+  tinker '
 $s=\App\Models\InstanceSettings::get(); $s->fqdn="https://'"$COOLIFY_HOST"'"; $s->save();
 $server=\App\Models\Server::where("name","localhost")->first();
 $server->setupDynamicProxyConfiguration();
 $c=\App\Actions\Proxy\GetProxyConfiguration::run($server);
 $n=preg_replace("/^.*(tailnet-only|http\.redirections).*\n/m","",$c);
 $n=str_replace("      - \x27--entrypoints.https.address=:443\x27\n","      - \x27--entrypoints.https.address=:443\x27\n      - \x27--entrypoints.https.http.middlewares=tailnet-only@file\x27\n      - \x27--entrypoints.http.http.redirections.entrypoint.to=https\x27\n      - \x27--entrypoints.http.http.redirections.entrypoint.scheme=https\x27\n",$n);
-if (!str_contains($n,"tailnet-only")) { echo "NOFLAG"; }
-if ($n !== $c) { \App\Actions\Proxy\SaveProxyConfiguration::run($server,$n); \App\Actions\Proxy\StartProxy::run($server,false,true,true); }' | grep -q NOFLAG && die "could not add the private-network rule to Coolify's proxy"
-wait_for 60 "the proxy" bash -c '[ "$(docker inspect -f "{{.State.Health.Status}}" coolify-proxy)" = healthy ]'
+if ($n !== $c) { \App\Actions\Proxy\SaveProxyConfiguration::run($server,$n); \App\Actions\Proxy\StartProxy::run($server,false,true,true); }' >/dev/null
+  wait_for 60 "the proxy" bash -c '[ "$(docker inspect -f "{{.State.Health.Status}}" coolify-proxy)" = healthy ]'
+}
+# True when the proxy that is running really refuses addresses outside the private network.
+rules_live() {
+  docker inspect coolify-proxy --format '{{.Config.Cmd}}' | grep -q 'https.http.middlewares=tailnet-only' &&
+    [ "$(curl -sk -o /dev/null -m 10 -w '%{http_code}' --resolve "$COOLIFY_HOST:443:127.0.0.1" "https://$COOLIFY_HOST/")" = 403 ]
+}
+# Coolify's own first proxy start can still be finishing and overwrite the change, so check and repeat.
+for try in 1 2 3 4; do
+  proxy_rules; sleep 10
+  rules_live && break
+  [ "$try" != 4 ] || die "could not add the private-network rule to Coolify's proxy"
+done
 
 # ---- Headscale users, API key, first policy -----------------------------------------------------
 step "Private network accounts"
@@ -322,6 +334,7 @@ ERGON_CT=$(docker ps --format '{{.Names}}' | grep "^$ERGON_APP" | head -1)
 
 # ---- 5. Firewall (last, once the private network is proven to work) ----------------------------
 step "Firewall"
+rules_live || die "the private-network rule is not active; not opening anything"
 cat > "$DIR/firewall.sh" <<'SH'
 #!/bin/sh
 # Tailscale's own firewall rules are off (they would hide visitors' addresses from the proxy), so this does it all.
