@@ -949,6 +949,9 @@ fn scheduled_backup_due_logic_respects_enabled_and_interval() {
     let mut st = backup::BackupRuntimeState::default();
     let now = 1_800_000_000_000u64;
 
+    // On by default: a fresh box with no backup yet is due at once.
+    assert!(backup::is_scheduled_backup_due(&cfg, &st, now));
+    cfg.enabled = false;
     assert!(!backup::is_scheduled_backup_due(&cfg, &st, now));
     cfg.enabled = true;
     cfg.interval_hours = 6;
