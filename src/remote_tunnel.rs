@@ -1145,18 +1145,12 @@ pub fn get_node_lease(node_id: &str) -> Option<NodeWriteLease> {
     leases.get(node_id).cloned()
 }
 
-fn is_mutating_rpc_method(method: &str, params: &Value) -> bool {
+fn is_mutating_rpc_method(method: &str) -> bool {
     match method {
         "screen.capture" | "a11y.tree" | "fs.read" | "diag.bundle" | "session.status"
         | "list_windows" | "ticket.sync" | "exec.stop" => false,
-        "exec.run" => {
-            if params["read_only"].as_bool() == Some(true)
-                && params["elevated"].as_bool() != Some(true)
-            {
-                return false;
-            }
-            true
-        }
+        // Any command can change the machine; a caller's `read_only` flag
+        // proves nothing about what the command does.
         _ => true,
     }
 }
@@ -1237,7 +1231,7 @@ fn rpc_call_internal(
     timeout_ms: u64,
 ) -> Result<Value, String> {
     let clean_role = actor_role.trim().to_ascii_lowercase();
-    let mutating = is_mutating_rpc_method(method, &params);
+    let mutating = is_mutating_rpc_method(method);
     if mutating {
         if matches!(clean_role.as_str(), "diag-scout" | "verifier" | "read_only") {
             return Err(format!(
@@ -2494,6 +2488,12 @@ pub fn reset_nonce_cache_for_tests() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exec_run_is_mutating_even_when_the_caller_says_read_only() {
+        assert!(is_mutating_rpc_method("exec.run"));
+        assert!(!is_mutating_rpc_method("fs.read"));
+    }
 
     #[test]
     fn a_computer_that_goes_silent_is_dropped() {

@@ -228,6 +228,9 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
     let person_id_w = crate::records::infer_person_id(&cfg.data_dir);
     module
         .function(["host_workspace_write"], move |path: String, content: String| -> String {
+            if let Err(e) = crate::tools::check_agent_write_path(&path) {
+                return format!("error: {e}");
+            }
             if let Some((_, pfx)) =
                 crate::tools::active_isolation_scope(&root_data_dir_w, &hist_data_dir, &person_id_w)
             {
