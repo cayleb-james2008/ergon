@@ -227,7 +227,8 @@ fn word_count(t: &str) -> usize {
     t.split_whitespace().count()
 }
 
-fn check_ok(check: &Value, out: &str) -> bool {
+/// Whether one check of a case holds for an output.
+pub fn check(check: &Value, out: &str) -> bool {
     let v = s(check, "value");
     let low = out.to_lowercase();
     match s(check, "type") {
@@ -246,7 +247,7 @@ fn run_all(value: &str, cs: &[Value], run: Runner) -> Vec<Value> {
     cs.iter()
         .map(|c| {
             let out = run(value, s(c, "input")).unwrap_or_default();
-            let passed: Vec<bool> = c["checks"].as_array().into_iter().flatten().map(|k| check_ok(k, &out)).collect();
+            let passed: Vec<bool> = c["checks"].as_array().into_iter().flatten().map(|k| check(k, &out)).collect();
             let score = passed.iter().filter(|p| **p).count() as f64 / passed.len().max(1) as f64;
             let edit = c["gold"].as_str().map(|g| edit_ratio(g, &out));
             json!({"case": s(c, "id"), "split": s(c, "split"), "score": score, "passed": passed, "edit": edit})
@@ -711,7 +712,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     }
     friction.sort_by(|a, b| b.1.cmp(&a.1));
     let waiting = all.iter().filter(|p| s(p, "status") == "ready").count();
-    let pct = |r: &Option<(usize, f64)>| r.map_or("no data".to_string(), |(n, v)| format!("{:.0}% of {n}", v * 100.0));
+    let pct = |r: &Option<(usize, f64)>| r.map_or("no data".to_string(), |(n, v)| format!("{:.0}% ({n} answers)", v * 100.0));
     let mut lines = vec![
         format!("Ergon this week: {} change(s) proposed, {} adopted, {} declined, {} undone.", count("proposed"), count("adopted"), count("denied"), count("undone")),
     ];
@@ -725,7 +726,8 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
         lines.push(format!("Sent to the Ergon team: {}.", s(p, "title")));
     }
     for c in &changes {
-        lines.push(format!("Better: {} (held-back score {:.0}% to {:.0}%). You can undo it.", s(c, "title"), c["before"].as_f64().unwrap_or(0.0) * 100.0, c["after"].as_f64().unwrap_or(0.0) * 100.0));
+        let tail = if c["undoable"] == true { "You can undo it." } else { "It was later undone." };
+        lines.push(format!("Better: {} (held-back score {:.0}% to {:.0}%). {tail}", s(c, "title"), c["before"].as_f64().unwrap_or(0.0) * 100.0, c["after"].as_f64().unwrap_or(0.0) * 100.0));
     }
     for (k, n) in friction.iter().take(5) {
         lines.push(format!("Still rough: {k} ({n} times)."));

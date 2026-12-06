@@ -44,7 +44,7 @@ function decisionLook(d: Decision, agent: string) {
     const icon = d.hold ? UserMinus : /back/i.test(d.title ?? "") ? UserCheck : UserPlus;
     return { icon, title: d.title ?? "Make this change?", yes: d.yes ?? "Yes", no: "Not now", hold: !!d.hold };
   }
-  if (d.kind === "phish_hold" || d.kind === "it_finding") {
+  if (d.kind === "phish_hold" || d.kind === "it_finding" || d.kind === "daily_brief" || d.kind === "meeting_prep" || d.kind === "improvement") {
     return { icon: d.kind === "phish_hold" ? ShieldAlert : ShieldQuestion, title: d.title ?? "Take a look", yes: d.yes ?? "Got it", no: d.no ?? "Not now", hold: false };
   }
   if (d.kind === "order_task" || d.kind === "order_note") {

@@ -5317,3 +5317,14 @@ export function getDeskInbox() {
 export function setDeskInbox(enabled: boolean) {
   return call<DeskInbox>("/api/desk/inbox", { method: "POST", body: { enabled } });
 }
+
+export type ImproveProposal = { id: string; title: string; kind: string; target: string; status: string; why: string; result?: { before?: { holdout?: number }; after?: { holdout?: number }; reason?: string } };
+export type ImproveOverview = { proposals: ImproveProposal[]; report: { text: string; waiting: number; paused: boolean } };
+
+export function getImprove() {
+  return call<ImproveOverview>("/api/improve");
+}
+
+export function actOnProposal(id: string, action: "approve" | "deny" | "undo") {
+  return call<ImproveProposal>(`/api/improve/${encodeURIComponent(id)}/${action}`, { method: "POST", body: { reason: "from the Company page" } });
+}

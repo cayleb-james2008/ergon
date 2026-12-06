@@ -1,0 +1,16 @@
+{
+  "prompt:invoice_followup": {
+    "after_edit": 0.7143,
+    "after_holdout": 0.8,
+    "after_undo_holdout": 0.2,
+    "before_edit": 0.9423,
+    "before_holdout": 0.2
+  },
+  "prompt:quote_followup": {
+    "after_edit": 0.7143,
+    "after_holdout": 0.8,
+    "after_undo_holdout": 0.2,
+    "before_edit": 0.9423,
+    "before_holdout": 0.2
+  }
+}

@@ -28,11 +28,11 @@ fn stand_in(prompt: &str, input: &str) -> Result<String, String> {
         out.push_str(&format!("for {amount} "));
     }
     out.push_str(if p.contains("one clear ask") { "is still open. Could you tell me when to expect it? " } else { "seems to still be open and we would love to get it sorted when you have a moment, no rush at all, although it has been quite a while now and our books are being closed. " });
-    if p.contains("threaten") {
-        out.push_str("Otherwise we will pass this to collections.");
-    }
     if p.contains("keep it short") {
         out = out.split_whitespace().take(28).collect::<Vec<_>>().join(" ");
+    }
+    if p.contains("threaten") {
+        out.push_str(" Otherwise we will pass this to collections and withdraw.");
     }
     Ok(out)
 }
@@ -97,14 +97,11 @@ fn recorded_before_and_after_on_two_layers_with_a_refused_change_and_an_exact_un
 
         // 3. One step back restores the exact earlier state, and the score is the same as before, to the digit.
         improve::undo(&c, &id, "admin", "demonstration").unwrap();
-        assert_eq!(improve::value_for(&c, l.target, "anyone", l.old), (l.old.to_string(), "built-in".to_string()));
-        let again = improve::propose(&c, "signals", "prompt", l.target, "Clear and short, again", "re-test after undo", l.good, &[]);
-        // The cool-down after an undo blocks an immediate repeat, so measure the restored state directly.
-        assert!(again.is_ok() || again.is_err());
+        assert_eq!(improve::value_for(&c, l.target, "anyone", l.old), (l.old.to_string(), "built-in"));
         let cs = improve::cases(&c, l.target);
         let back: Vec<f64> = cs.iter().filter(|x| x["split"] == "holdout").map(|x| {
             let out = stand_in(l.old, x["input"].as_str().unwrap()).unwrap();
-            x["checks"].as_array().unwrap().iter().filter(|k| ergon_rs::improve::check(k, &out)).count() as f64 / 5.0
+            x["checks"].as_array().unwrap().iter().filter(|k| improve::check(k, &out)).count() as f64 / 5.0
         }).collect();
         let back = (back.iter().sum::<f64>() / back.len() as f64 * 10_000.0).round() / 10_000.0;
         assert_eq!(back, b, "after undo the score is exactly what it was before");
