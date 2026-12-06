@@ -212,8 +212,10 @@ try {
     await ep.fill("#pw-current", emp[2]);
     await ep.fill("#pw-new", NEW);
     await ep.fill("#pw-again", NEW);
+    // Wait for the server's answer: hashing can take longer than any fixed sleep on a slow runner.
+    const changed = ep.waitForResponse((x) => x.url().endsWith("/api/auth/password") && x.request().method() === "POST");
     await ep.getByRole("button", { name: "Change password" }).click();
-    await ep.waitForTimeout(1500);
+    await changed;
     const r = await ep.evaluate(async ([u, oldp, newp]) => {
       const post = (pw) => fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: u, password: pw }) }).then((x) => x.status);
       return [await post(oldp), await post(newp)];
