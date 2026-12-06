@@ -511,7 +511,7 @@ pub(super) fn execute_resumed_run(
         }
         Err(e) if e == "run cancelled by user" => {
             let mut store = runtime.store.lock().unwrap();
-            store.push(&thread_id, "step", "Run cancelled by user.");
+            store.push(&thread_id, "step", "Stopped.");
             let mut v = store
                 .thread_json(&thread_id)
                 .unwrap_or_else(|| json!({"thread_id": thread_id}));
@@ -1183,6 +1183,9 @@ pub(super) fn try_route_runs_and_chat(
             // the task the person typed (the no-key path used to drop
             // it, so the message vanished on reload).
             let by_person = from_a_person(req);
+            if let Some(minutes) = parsed["utc_offset_minutes"].as_i64() {
+                records::note_person_offset(&runtime.cfg.data_dir, minutes);
+            }
             if by_person {
                 crate::improve::note_request(&state.cfg, &person.id, &message);
             }
@@ -1257,7 +1260,7 @@ pub(super) fn try_route_runs_and_chat(
                                 rt_bg.store.lock().unwrap().push(
                                     &tid_bg,
                                     "step",
-                                    "Run cancelled by user.",
+                                    "Stopped.",
                                 );
                             }
                             Err(e) => {
@@ -1320,7 +1323,7 @@ pub(super) fn try_route_runs_and_chat(
                 }
                 Err(e) if e == "run cancelled by user" => {
                     let mut store = runtime.store.lock().unwrap();
-                    store.push(&thread_id, "step", "Run cancelled by user.");
+                    store.push(&thread_id, "step", "Stopped.");
                     let mut v = store
                         .thread_json(&thread_id)
                         .unwrap_or_else(|| json!({"thread_id": thread_id}));

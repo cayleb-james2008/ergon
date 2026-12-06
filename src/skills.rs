@@ -795,6 +795,27 @@ pub fn build_spreadsheet_from_csv(
     make_spreadsheet(cfg, title, columns, out_rows)
 }
 
+/// A `TOTAL` row under typed rows: every column whose cells are all amounts
+/// gets its exact sum. `skip` leading rows are headers.
+fn append_total_row(rows: &mut Vec<Vec<String>>, skip: usize) {
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let data = rows.get(skip..).unwrap_or_default();
+    let mut total = vec![String::new(); width];
+    for (c, cell) in total.iter_mut().enumerate().skip(1) {
+        let cells: Vec<&str> = data.iter().map(|r| r.get(c).map_or("", |s| s.trim())).collect();
+        let cents: Option<Vec<i128>> = cells.iter().map(|v| parse_money_cents_i128(v)).collect();
+        if let Some(cents) = cents.filter(|v| !v.is_empty()) {
+            let sum: i128 = cents.iter().sum();
+            let whole = cells.iter().all(|v| !v.contains('.')) && sum % 100 == 0;
+            *cell = if whole { (sum / 100).to_string() } else { fmt_cents_decimal(sum) };
+        }
+    }
+    if width > 1 && total.iter().any(|c| !c.is_empty()) {
+        total[0] = "TOTAL".to_string();
+        rows.push(total);
+    }
+}
+
 /// Rune skill: format columns + rows into a CSV spreadsheet file in the
 /// workspace. Returns a human-readable tool result.
 pub fn make_spreadsheet(
@@ -1632,7 +1653,10 @@ pub fn dispatch_builtin_skill(
                 build_spreadsheet_from_csv(cfg, title, from_csv, dedup_key, append_total)
             } else {
                 let columns = arg_string_list(args, &["columns", "headers"]);
-                let rows = arg_string_rows(args, "rows");
+                let mut rows = arg_string_rows(args, "rows");
+                if args.get("append_total").and_then(Value::as_bool) == Some(true) {
+                    append_total_row(&mut rows, usize::from(columns.is_empty()));
+                }
                 if columns.is_empty() && rows.is_empty() {
                     return Some(Err(
                         "make_spreadsheet needs args.columns or args.rows (or args.from_csv)".to_string(),

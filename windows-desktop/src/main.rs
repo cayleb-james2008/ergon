@@ -269,6 +269,23 @@ fn is_allowed_in_app_url(raw_url: &str, app_origin: &str) -> bool {
     same_app_origin(raw, app_origin)
 }
 
+/// Connecting Microsoft or Google happens in this window, because the answer
+/// must come back to the session signed in here. From the provider's sign-in
+/// page the company's own sign-in pages may follow, until the app is back.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn stays_in_window(raw_url: &str, app_origin: &str, signing_in: &mut bool) -> bool {
+    if is_allowed_in_app_url(raw_url, app_origin) {
+        *signing_in &= !same_app_origin(raw_url, app_origin);
+        return true;
+    }
+    let Ok(url) = url::Url::parse(raw_url.trim()) else { return false };
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    *signing_in |= matches!(url.host_str(), Some("login.microsoftonline.com" | "accounts.google.com"));
+    *signing_in
+}
+
 #[allow(dead_code)]
 fn open_external_url(url: &str) {
     let trimmed = url.trim();
@@ -389,6 +406,10 @@ fn run_windows_window(target_url: &str, origin: &str, is_manager: bool, mut owne
         let x = m_pos.x + ((m_size.width as i32 - w_size.width as i32) / 2).max(0);
         let y = m_pos.y + ((m_size.height as i32 - w_size.height as i32) / 2).max(0);
         window.set_outer_position(PhysicalPosition::new(x, y));
+        // On a small screen the window would run under the taskbar.
+        if m_size.height < w_size.height + (60.0 * mon.scale_factor()) as u32 || m_size.width < w_size.width {
+            window.set_maximized(true);
+        }
     }
 
     let data_root = std::env::var_os("LOCALAPPDATA")
@@ -400,13 +421,14 @@ fn run_windows_window(target_url: &str, origin: &str, is_manager: bool, mut owne
     let mut web_ctx = WebContext::new(Some(data_root));
 
     let origin_nav = origin.to_string();
+    let signing_in = std::cell::RefCell::new(false);
     let origin_pop = origin.to_string();
     let origin_perm = origin.to_string();
 
     let webview_res = WebViewBuilder::new_with_web_context(&mut web_ctx)
         .with_url(target_url)
         .with_navigation_handler(move |url| {
-            if is_allowed_in_app_url(&url, &origin_nav) {
+            if stays_in_window(&url, &origin_nav, &mut signing_in.borrow_mut()) {
                 true
             } else {
                 open_external_url(&url);
@@ -579,5 +601,19 @@ mod tests {
         assert!(!same_app_origin("data:text/html,example", "https://hub.example"));
         assert!(!is_allowed_in_app_url("data:text/html,example", "https://hub.example"));
         assert!(!same_app_origin("about:blank", "https://hub.example"));
+    }
+
+    #[test]
+    fn provider_sign_in_stays_in_the_window_until_the_app_is_back() {
+        let app = "https://hub.example";
+        let mut on = false;
+        assert!(!stays_in_window("https://sso.company.example/login", app, &mut on));
+        assert!(!stays_in_window("http://login.microsoftonline.com/", app, &mut on));
+        assert!(!stays_in_window("https://login.microsoftonline.com.evil.test/", app, &mut on));
+        assert!(stays_in_window("https://login.microsoftonline.com/t/oauth2/v2.0/authorize", app, &mut on));
+        assert!(stays_in_window("https://sso.company.example/login", app, &mut on));
+        assert!(!stays_in_window("http://sso.company.example/login", app, &mut on));
+        assert!(stays_in_window("https://hub.example/api/plugins/oauth/callback?code=1", app, &mut on));
+        assert!(!stays_in_window("https://sso.company.example/login", app, &mut on));
     }
 }

@@ -21,9 +21,16 @@ type Note =
   | { kind: "open" | "error" | "hello" };
 
 export function openSharedStream(url: string, scope: string, h: StreamHandlers): () => void {
-  const listen = (es: EventSource, relay?: (n: Note) => void) => {
+  let closed = false;
+  // The browser retries a dropped stream by itself, but gives up for good on an error page, which is what a
+  // proxy answers while Ergon is being updated: `reopen` starts a new one.
+  const listen = (es: EventSource, reopen: () => void, relay?: (n: Note) => void) => {
     es.onopen = () => { h.onOpen(); relay?.({ kind: "open" }); };
-    es.onerror = () => { h.onError(); relay?.({ kind: "error" }); };
+    es.onerror = () => {
+      h.onError();
+      relay?.({ kind: "error" });
+      if (es.readyState === EventSource.CLOSED) setTimeout(() => { if (!closed) reopen(); }, 3000);
+    };
     for (const [type, fn] of Object.entries(h.events)) {
       es.addEventListener(type, (ev) => {
         const m = ev as MessageEvent;
@@ -34,9 +41,10 @@ export function openSharedStream(url: string, scope: string, h: StreamHandlers):
   };
 
   if (typeof BroadcastChannel === "undefined" || !navigator.locks || isWebStandalone()) {
-    const es = new EventSource(url);
-    listen(es);
-    return () => es.close();
+    let es: EventSource;
+    const open = () => listen((es = new EventSource(url)), open);
+    open();
+    return () => { closed = true; es.close(); };
   }
 
   const name = `ergon-runs:${scope}`;
@@ -45,7 +53,13 @@ export function openSharedStream(url: string, scope: string, h: StreamHandlers):
   let es: EventSource | null = null;
   let lastId = "";
   let release = () => {};
-  let closed = false;
+  const open = () => {
+    es = new EventSource(lastId ? `${url}?since=${encodeURIComponent(lastId)}` : url);
+    listen(es, open, (n) => {
+      if (n.kind === "event" && n.id) lastId = n.id;
+      channel.postMessage(n);
+    });
+  };
 
   channel.onmessage = ({ data: n }: MessageEvent<Note>) => {
     if (n.kind === "hello") {
@@ -63,11 +77,7 @@ export function openSharedStream(url: string, scope: string, h: StreamHandlers):
   navigator.locks
     .request(name, { signal: abort.signal }, () => {
       if (closed) return;
-      es = new EventSource(lastId ? `${url}?since=${encodeURIComponent(lastId)}` : url);
-      listen(es, (n) => {
-        if (n.kind === "event" && n.id) lastId = n.id;
-        channel.postMessage(n);
-      });
+      open();
       return new Promise<void>((resolve) => { release = resolve; });
     })
     .catch(() => {}); // AbortError: this tab closed before it became the holder

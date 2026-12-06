@@ -638,6 +638,36 @@ pub(super) fn try_route_company_work(
                 _ => respond_err(stream, 404, "not found"),
             }
         }
+        ("GET", "/api/import/sources") => respond_json(
+            stream,
+            200,
+            &json!({ "sources": crate::import::list(&root_cfg.data_dir) }),
+        ),
+        ("POST", "/api/import/sources") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            match crate::import::save_and_run(&root_cfg.data_dir, &person.id, &parsed) {
+                Ok(v) => respond_json(stream, 200, &v),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", path) if path.starts_with("/api/import/sources/") && path.ends_with("/run") => {
+            let name = percent_decode(path.trim_start_matches("/api/import/sources/").trim_end_matches("/run"));
+            match crate::import::run_now(&root_cfg.data_dir, &person.id, &name) {
+                Ok(v) => respond_json(stream, 200, &v),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("DELETE", path) if path.starts_with("/api/import/sources/") => {
+            let name = percent_decode(path.trim_start_matches("/api/import/sources/"));
+            match crate::import::forget(&root_cfg.data_dir, &name) {
+                Ok(true) => respond_json(stream, 200, &json!({ "deleted": true })),
+                Ok(false) => respond_err(stream, 404, "no such source"),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
         ("GET", "/api/company/memory") => {
             let caller_role = if auth_enforced {
                 principal.map(|p| p.role).unwrap_or(auth::Role::Member)

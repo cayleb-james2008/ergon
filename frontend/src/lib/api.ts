@@ -3866,6 +3866,15 @@ export async function startPluginOAuth(
   );
 }
 
+/** Opens the provider's own sign-in page in this window; it comes back here. Answers what went wrong, if anything. */
+export async function signInWith(provider: "google" | "microsoft"): Promise<string | null> {
+  const res = await startPluginOAuth(provider, "/");
+  if (!res.ok) return res.error || "Could not open the sign-in page.";
+  if (!res.data.authorization_url) return "Could not open the sign-in page.";
+  window.location.assign(res.data.authorization_url);
+  return null;
+}
+
 export async function disconnectPluginOAuth(
   provider: "google" | "microsoft"
 ): Promise<Res<{ suites: PluginOAuthSuite[] }>> {

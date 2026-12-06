@@ -31,6 +31,7 @@ pub fn retry_delay(attempt: u32, retry_after: Option<&str>) -> std::time::Durati
 }
 
 const MODEL_ATTEMPTS: u32 = 4;
+const BROKEN_ANSWER: &str = "reading model SSE stream failed";
 const MODEL_RETRY_BUDGET: std::time::Duration = std::time::Duration::from_secs(150);
 const MAX_SSE_STREAM_BYTES: usize = 2 * 1024 * 1024;
 
@@ -479,6 +480,18 @@ fn consume_anthropic_sse_data_line(
     false
 }
 
+/// Whether a streamed reply went on after its one whole object. Only the first
+/// is used, and some models write for minutes after it, so listening stops there.
+fn ran_on(text: &str, len_before: usize) -> bool {
+    if text.len() == len_before || !text[..len_before].trim_end().ends_with('}') {
+        return false;
+    }
+    let text = text.trim_start();
+    let mut objects = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    matches!(objects.next(), Some(Ok(v)) if v.get("tool").is_some() || v.get("done").is_some())
+        && !text[objects.byte_offset()..].trim().is_empty()
+}
+
 fn finalize_sse_reply(
     content_buf: &str,
     tool_calls: &BTreeMap<usize, SseToolCallAccum>,
@@ -714,7 +727,20 @@ pub fn call_model_with_usage_streaming(
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
 ) -> Result<(Value, ModelCallUsage), String> {
-    call_model_with_usage_streaming_raw(cfg, session, messages, stream_target).map_err(|e| {
+    let ask = || call_model_with_usage_streaming_raw(cfg, session, messages, stream_target);
+    let mut answer = ask();
+    // An answer that broke off halfway is asked for again, so one dropped connection does not end a long task.
+    for attempt in 1..3 {
+        match &answer {
+            Err(e) if e.starts_with(BROKEN_ANSWER) && !e.contains("timed out") => {
+                crate::logging::warn("ergon::model", &format!("ergon: {e}; asking again"));
+                std::thread::sleep(retry_delay(attempt, None));
+                answer = ask();
+            }
+            _ => break,
+        }
+    }
+    answer.map_err(|e| {
         match friendly_model_error(&e) {
             Some(friendly) => {
                 crate::logging::warn("ergon::model", &format!("ergon: model call failed: {e}"));
@@ -756,6 +782,10 @@ fn call_model_with_usage_streaming_raw(
         if cfg.model_base_url.contains(":11434") {
             p["response_format"] = json!({"type": "json_object"});
         }
+        // How long a thinking model thinks before each step ("none" answers far faster).
+        if let Some(effort) = std::env::var("ERGON_REASONING_EFFORT").ok().filter(|e| !e.trim().is_empty()) {
+            p["reasoning_effort"] = json!(effort.trim());
+        }
         p
     };
 
@@ -769,7 +799,7 @@ fn call_model_with_usage_streaming_raw(
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(|s| s.clamp(10, 900))
         .unwrap_or(300);
-    let agent = ureq::AgentBuilder::new()
+    let agent = crate::tls::agent()
         .timeout_connect(std::time::Duration::from_secs(15))
         .timeout_read(std::time::Duration::from_secs(read_timeout_secs))
         .timeout_write(std::time::Duration::from_secs(60))
@@ -885,7 +915,7 @@ fn call_model_with_usage_streaming_raw(
             line.clear();
             let n = reader
                 .read_line(&mut line)
-                .map_err(|e| format!("reading model SSE stream failed: {e}"))?;
+                .map_err(|e| format!("{BROKEN_ANSWER}: {e}"))?;
             if n == 0 {
                 break;
             }
@@ -893,6 +923,7 @@ fn call_model_with_usage_streaming_raw(
             if bytes_seen > MAX_SSE_STREAM_BYTES * 2 {
                 return Err("model SSE stream exceeded maximum size".to_string());
             }
+            let len_before = content_buf.len();
             let done = if anthropic {
                 consume_anthropic_sse_data_line(
                     &line,
@@ -914,7 +945,7 @@ fn call_model_with_usage_streaming_raw(
                     stream_target,
                 )
             };
-            if done {
+            if done || ran_on(&content_buf, len_before) {
                 break;
             }
         }
@@ -1088,6 +1119,16 @@ fn extract_first_json_object(s: &str) -> Option<Value> {
     None
 }
 
+/// Some models write calls in their own tags now and then: `<tool_call:id>write_file{"path": ...}`. The first one counts.
+fn tagged_tool_call(s: &str) -> Option<Value> {
+    let before_json = &s[..s.find('{')?];
+    let call = &s[before_json.rfind("<tool_call")?..];
+    let call = &call[call.find('>')? + 1..];
+    let name: String = call.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect();
+    let args = extract_first_json_object(call)?;
+    (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
+}
+
 /// Parse one model reply: exactly one JSON object, either a tool call or
 /// done. Tolerates ```json fences or brief wrapper prose around the object.
 pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
@@ -1103,7 +1144,7 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
             return Ok(normalize_model_reply(v));
         }
     }
-    if let Some(v) = extract_first_json_object(unfenced) {
+    if let Some(v) = tagged_tool_call(unfenced).or_else(|| extract_first_json_object(unfenced)) {
         return Ok(normalize_model_reply(v));
     }
     // Last resort: first { .. last } slice.
@@ -1117,4 +1158,33 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
         }
     }
     Err(format!("model reply was not a JSON object: {}", truncate(raw, 300)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_model_reply, ran_on};
+    use serde_json::json;
+
+    #[test]
+    fn a_tool_call_in_the_models_own_tags_is_still_a_tool_call() {
+        for sep in [" ", "", "=", "\":"] {
+            let raw = format!("I have the list.<tool_calls:6124c78e><tool_call:6124c78e>write_file{sep}{{\"path\": \"a.md\", \"content\": \"x {{y}}\"}}</tool_calls:6124c78e><tool_call:6124c78e>list_dir {{}}");
+            assert_eq!(parse_model_reply(&raw).unwrap(), json!({"tool": "write_file", "args": {"path": "a.md", "content": "x {y}"}}), "{raw}");
+        }
+        let named = r#"<tool_call>{"name": "list_dir", "arguments": {"path": "."}}</tool_call>"#;
+        assert_eq!(parse_model_reply(named).unwrap(), json!({"tool": "list_dir", "args": {"path": "."}}));
+        let quoted = r#"Writing it. {"tool": "write_file", "args": {"content": "<tool_call>rm {}"}}"#;
+        assert_eq!(parse_model_reply(quoted).unwrap()["tool"], "write_file");
+    }
+
+    #[test]
+    fn listening_stops_after_the_one_object() {
+        let call = r#"{"tool":"write_file","args":{"content":"a } b"}}"#;
+        assert!(ran_on(&format!("{call}</think>"), call.len()));
+        assert!(ran_on(&format!("{call}\n{{\"tool\""), call.len()));
+        // Still inside the object, or only a line break after it.
+        assert!(!ran_on(call, call.find("} b").unwrap() + 1));
+        assert!(!ran_on(&format!("{call}\n"), call.len()));
+        assert!(!ran_on("I'll look {now} first", 14));
+    }
 }

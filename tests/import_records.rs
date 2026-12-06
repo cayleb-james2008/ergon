@@ -1,0 +1,345 @@
+//! Wave 2 Step 3a Integration Tests: Shared Company DB & Role-Scoped Company Memory.
+
+use ergon_rs::{
+    execute_tool_full, library, serve_with_gate, Config, Person, ToolCtx,
+};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TestEnv {
+    root: PathBuf,
+    cfg: Config,
+}
+
+impl TestEnv {
+    fn new(label: &str) -> Self {
+        let seq = TEST_SEQ.fetch_add(1, Ordering::SeqCst);
+        let base = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"));
+        let root = base.join("test-data").join(format!(
+            "import-records-{}-{}-{label}",
+            std::process::id(),
+            seq
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let data_dir = root.join("data");
+        let workspace_dir = data_dir.join("workspace");
+        let memory_path = data_dir.join("memory.md");
+        let cfg = Config {
+            data_dir,
+            workspace_dir,
+            memory_path,
+            model_base_url: "http://127.0.0.1:9/v1".to_string(),
+            model_id: "stub".to_string(),
+            api_key: None,
+        };
+        cfg.ensure_dirs().unwrap();
+        Self { root, cfg }
+    }
+}
+
+impl Drop for TestEnv {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+struct HttpResp {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl HttpResp {
+    fn session_cookie(&self) -> Option<String> {
+        for (k, v) in &self.headers {
+            if k.eq_ignore_ascii_case("set-cookie") {
+                if let Some(first) = v.split(';').next() {
+                    if first.trim().starts_with("ergon_session=") {
+                        return Some(first.trim().to_string());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body)
+            .unwrap_or_else(|e| panic!("invalid JSON ({}): {e}\n{}", self.status, self.body))
+    }
+}
+
+fn spawn_server(cfg: Config) -> SocketAddr {
+    std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let _ = serve_with_gate(listener, cfg, None);
+    });
+    for _ in 0..50 {
+        if TcpStream::connect(addr).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    addr
+}
+
+fn http_req(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&str>,
+    cookie: Option<&str>,
+) -> HttpResp {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let bytes = body.unwrap_or("").as_bytes();
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n",
+        addr.port()
+    );
+    if body.is_some() {
+        req.push_str("Content-Type: application/json\r\n");
+        req.push_str(&format!("Content-Length: {}\r\n", bytes.len()));
+    }
+    if let Some(c) = cookie {
+        req.push_str(&format!("Cookie: {c}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    if !bytes.is_empty() {
+        stream.write_all(bytes).unwrap();
+    }
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let (head, resp_body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    let headers = lines
+        .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())))
+        .collect();
+    HttpResp {
+        status,
+        headers,
+        body: resp_body.to_string(),
+    }
+}
+
+fn login(addr: SocketAddr, username: &str, password: &str) -> String {
+    let r = http_req(
+        addr,
+        "POST",
+        "/api/auth/login",
+        Some(&json!({ "username": username, "password": password }).to_string()),
+        None,
+    );
+    assert_eq!(r.status, 200, "login failed for {username}: {}", r.body);
+    r.session_cookie().expect("session cookie missing")
+}
+
+fn setup_multi_user(addr: SocketAddr) -> (String, String, String) {
+    let setup = http_req(
+        addr,
+        "POST",
+        "/api/auth/setup",
+        Some(
+            &json!({
+                "username": "alice_admin",
+                "password": "AdminPassword!123",
+                "display_name": "Alice Admin"
+            })
+            .to_string(),
+        ),
+        None,
+    );
+    assert_eq!(setup.status, 201, "setup failed: {}", setup.body);
+    let admin_cookie = setup.session_cookie().unwrap();
+
+    for (u, role, name) in [
+        ("carol_pm", "pm", "Carol PM"),
+        ("bob_inst", "installer", "Bob Installer"),
+    ] {
+        let cr = http_req(
+            addr,
+            "POST",
+            "/api/auth/users",
+            Some(
+                &json!({
+                    "username": u,
+                    "password": "UserPassword!123",
+                    "role": role,
+                    "display_name": name
+                })
+                .to_string(),
+            ),
+            Some(&admin_cookie),
+        );
+        assert_eq!(cr.status, 201, "create user {u}: {}", cr.body);
+    }
+
+    let pm_cookie = login(addr, "carol_pm", "UserPassword!123");
+    let inst_cookie = login(addr, "bob_inst", "UserPassword!123");
+    (admin_cookie, pm_cookie, inst_cookie)
+}
+
+fn person_id_for(addr: SocketAddr, cookie: &str) -> String {
+    let me = http_req(addr, "GET", "/api/auth/me", None, Some(cookie));
+    assert_eq!(me.status, 200);
+    me.json()["user"]["person_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn find_person_cfg(root_cfg: &Config, person_id: &str) -> Config {
+    if person_id == "default" {
+        root_cfg.clone()
+    } else {
+        root_cfg.person_config(&Person {
+            id: person_id.to_string(),
+            name: person_id.to_string(),
+            role: String::new(),
+        })
+    }
+}
+
+#[test]
+fn old_system_data_lands_in_the_shared_database_for_the_right_roles_only() {
+    let env = TestEnv::new("import");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, _pm, inst_cookie) = setup_multi_user(addr);
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let ctx_for = |cookie: &str| ToolCtx {
+        library: lib.clone(),
+        root_data_dir: env.cfg.data_dir.clone(),
+        person_id: person_id_for(addr, cookie),
+    };
+    let (admin_ctx, bob_ctx) = (ctx_for(&admin_cookie), ctx_for(&inst_cookie));
+    let admin_cfg = find_person_cfg(&env.cfg, &admin_ctx.person_id);
+    let bob_cfg = find_person_cfg(&env.cfg, &bob_ctx.person_id);
+
+    // A spreadsheet export from the old accounting system, with a quoted comma.
+    std::fs::write(
+        admin_cfg.workspace_dir.join("old-invoices.csv"),
+        "Invoice,Customer,Total\nA-1,\"Hartford Public Schools, Dist 4\",1200.50\nA-2,Acme Bleachers,87\n",
+    )
+    .unwrap();
+    let run = |cfg: &Config, ctx: &ToolCtx, args: Value| execute_tool_full(cfg, ctx, "import_records", &args);
+
+    let out: Value = serde_json::from_str(&run(&admin_cfg, &admin_ctx, json!({ "source": "Old-Invoices", "file": "old-invoices.csv" })).unwrap()).unwrap();
+    assert_eq!(out["rows"], 2);
+    // Rows an agent read from some other system (database, app, mail) go in the same way.
+    run(&admin_cfg, &admin_ctx, json!({ "source": "crm", "origin": "legacy CRM via MCP",
+        "columns": ["Name", "Phone"], "rows": [["Lena Ortiz", "555-0100"], ["Sam", null]] })).unwrap();
+
+    // Anyone allowed can find it, with the company's own wording.
+    let q = http_req(addr, "GET", "/api/company/db?table=imported&query=hartford", None, Some(&admin_cookie));
+    assert_eq!(q.status, 200, "{}", q.body);
+    assert_eq!(q.json()["total"], 1);
+    assert!(q.body.contains("Hartford Public Schools, Dist 4") && q.body.contains("old-invoices"));
+    let list = http_req(addr, "GET", "/api/company/db?table=imports", None, Some(&admin_cookie)).json();
+    assert_eq!(list["total"], 2);
+    let summary = http_req(addr, "GET", "/api/company/db?table=summary", None, Some(&admin_cookie)).json();
+    assert_eq!(summary["counts"]["imported_rows"], 4);
+    // Agents learn the data exists from shared memory, and re-importing replaces it.
+    run(&admin_cfg, &admin_ctx, json!({ "source": "crm", "columns": ["Name"], "rows": [["Only One"]] })).unwrap();
+    let mem = http_req(addr, "GET", "/api/company/memory", None, Some(&admin_cookie)).body;
+    assert_eq!(mem.matches("[import:crm]").count(), 1);
+    assert!(mem.contains("1 rows imported"));
+    assert!(http_req(addr, "GET", "/api/company/db?table=imported&query=lena", None, Some(&admin_cookie)).body.contains("\"total\":0"));
+
+    // Installers cannot import or read it, and bad input is refused plainly.
+    assert!(run(&bob_cfg, &bob_ctx, json!({ "source": "x", "columns": ["a"], "rows": [["1"]] })).unwrap_err().contains("forbidden"));
+    assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported", None, Some(&inst_cookie)).status, 403);
+    assert!(run(&admin_cfg, &admin_ctx, json!({ "source": "../evil", "file": "old-invoices.csv" })).is_err());
+    assert!(run(&admin_cfg, &admin_ctx, json!({ "source": "a", "file": "../../etc/passwd" })).is_err());
+    let unsupported = run(&admin_cfg, &admin_ctx, json!({ "source": "a", "file": "old.mdb" })).unwrap_err();
+    assert!(unsupported.contains("learn_task"), "{unsupported}");
+
+    // Survives a restart.
+    let addr2 = spawn_server(env.cfg.clone());
+    let c2 = login(addr2, "alice_admin", "AdminPassword!123");
+    assert_eq!(http_req(addr2, "GET", "/api/company/db?table=imported&query=acme", None, Some(&c2)).json()["total"], 1);
+}
+
+#[test]
+fn big_sources_more_file_types_and_scheduled_refresh() {
+    let env = TestEnv::new("import-big");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, _pm, inst_cookie) = setup_multi_user(addr);
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let ctx = ToolCtx { library: lib, root_data_dir: env.cfg.data_dir.clone(), person_id: person_id_for(addr, &admin_cookie) };
+    let cfg = find_person_cfg(&env.cfg, &ctx.person_id);
+    let ws = &cfg.workspace_dir;
+    let run = |args: Value| execute_tool_full(&cfg, &ctx, "import_records", &args).map(|s| serde_json::from_str::<Value>(&s).unwrap());
+
+    // 120,000 rows (past the old 50,000 cap) with a quoted newline and quote in one cell.
+    let mut big = String::from("id,note\n1,\"line one\nline two, \"\"quoted\"\"\"\n");
+    for i in 2..=120_000 { big.push_str(&format!("{i},job {i}\n")); }
+    std::fs::write(ws.join("big.csv"), &big).unwrap();
+    assert_eq!(run(json!({ "source": "big", "file": "big.csv" })).unwrap()["rows"], 120_000);
+    let hit = http_req(addr, "GET", "/api/company/db?table=imported&query=%22quoted%22&limit=5", None, Some(&admin_cookie)).json();
+    assert_eq!(hit["total"], 1);
+    assert_eq!(hit["rows"][0]["note"], "line one\nline two, \"quoted\"");
+    let last = http_req(addr, "GET", "/api/company/db?table=imported&query=job%20119999", None, Some(&admin_cookie)).json();
+    assert_eq!(last["total"], 1);
+
+    // jsonl, mail archive, contacts.
+    std::fs::write(ws.join("jobs.jsonl"), "{\"job\":\"J1\",\"site\":\"Dist 4 gym\"}\n{\"job\":\"J2\",\"site\":\"Library\",\"crew\":3}\n").unwrap();
+    assert_eq!(run(json!({ "source": "jobs", "file": "jobs.jsonl" })).unwrap()["columns"], json!(["job", "site", "crew"]));
+    std::fs::write(ws.join("old.mbox"), "From a@x Mon Jan 1 2018\nFrom: Pat <pat@school.edu>\nTo: bids@rhl.test\nSubject: Bleacher quote\n needed by May\nDate: Mon, 1 Jan 2018\n\nPlease quote 12 rows.\n\nFrom b@x Tue Jan 2 2018\nFrom: Lee <lee@town.org>\nSubject: Re: desks\n\nOk, thanks.\n").unwrap();
+    assert_eq!(run(json!({ "source": "mail", "file": "old.mbox" })).unwrap()["rows"], 2);
+    std::fs::write(ws.join("c.vcf"), "BEGIN:VCARD\nFN:Pat Kim\nEMAIL;TYPE=work:pat@school.edu\nTEL:555-0101\nORG:Dist 4;Facilities\nEND:VCARD\n").unwrap();
+    assert_eq!(run(json!({ "source": "contacts", "file": "c.vcf" })).unwrap()["rows"], 1);
+    let q = |t: &str| http_req(addr, "GET", &format!("/api/company/db?table=imported&query={t}"), None, Some(&admin_cookie)).json();
+    assert_eq!(q("bleacher%20quote%20needed")["total"], 1); // folded header joined
+    assert_eq!(q("facilities")["total"], 1);
+    assert_eq!(q("crew")["total"], 0);
+
+    // A failed re-import leaves the old copy in place.
+    assert!(run(json!({ "source": "jobs", "file": "missing.csv" })).is_err());
+    assert_eq!(q("dist%204%20gym")["total"], 1);
+
+    // Scheduled refresh: only admins can schedule; a changed file is picked up when due; a broken one is reported and keeps the old data.
+    std::fs::write(ws.join("sched.csv"), "ref,total\nS1,10\n").unwrap();
+    let root_ws = env.cfg.data_dir.join("workspace");
+    std::fs::create_dir_all(&root_ws).unwrap();
+    std::fs::write(root_ws.join("sched.csv"), "ref,total\nS1,10\n").unwrap();
+    assert_eq!(http_req(addr, "POST", "/api/import/sources", Some(&json!({ "name": "sched", "file": "sched.csv", "every_hours": 6 }).to_string()), Some(&inst_cookie)).status, 403);
+    let saved = http_req(addr, "POST", "/api/import/sources", Some(&json!({ "name": "sched", "file": "sched.csv", "every_hours": 6 }).to_string()), Some(&admin_cookie));
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    assert_eq!(q("s1")["total"], 1);
+    std::fs::write(root_ws.join("sched.csv"), "ref,total\nS1,10\nS2,20\n").unwrap();
+    let mut told = Vec::new();
+    let hours = |h: u64| ergon_rs::records::now_millis() + h * 3_600_000;
+    assert_eq!(ergon_rs::import::sync_due(&env.cfg.data_dir, hours(1), |t, _| told.push(t.to_string())), 0, "not due yet");
+    assert_eq!(ergon_rs::import::sync_due(&env.cfg.data_dir, hours(7), |t, _| told.push(t.to_string())), 1);
+    assert_eq!(q("s2")["total"], 1);
+    std::fs::remove_file(root_ws.join("sched.csv")).unwrap();
+    ergon_rs::import::sync_due(&env.cfg.data_dir, hours(14), |t, _| told.push(t.to_string()));
+    assert_eq!(told, ["Old data from sched was not refreshed"]);
+    assert_eq!(q("s2")["total"], 1, "old data kept");
+    let listed = http_req(addr, "GET", "/api/import/sources", None, Some(&admin_cookie)).json();
+    let row = listed["sources"].as_array().unwrap().iter().find(|s| s["source"] == "sched").unwrap();
+    assert!(row["saved"]["last_error"].as_str().unwrap().contains("could not open"));
+    assert_eq!(http_req(addr, "DELETE", "/api/import/sources/sched", None, Some(&admin_cookie)).status, 200);
+}

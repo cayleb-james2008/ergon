@@ -109,6 +109,14 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
             }
         });
         crate::duties::improve_cycle(&office, now);
+        crate::import::sync_due(&st.cfg.data_dir, now, |title, body| {
+            for u in &admins {
+                let person = st.people.read().unwrap().people.iter().find(|p| p.id == u.person_id).cloned();
+                if let Some(p) = person {
+                    watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), &p.id, "import_sync", title, body);
+                }
+            }
+        });
     });
 }
 
@@ -668,6 +676,20 @@ pub fn try_route_manage(
             let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library };
             match it_desk::request(&ctx, &person.id, &root_cfg.person_config(person).data_dir, &body, "") {
                 Ok(v) => respond_json(stream, 200, &v),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        // A phone-only employee cannot open Ergon until the phone is on the company network, so an admin adds it.
+        ("POST", "/api/management/people/phone") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let Some(user) = state.auth.list_users().into_iter().find(|u| !u.disabled && body["user_id"] == u.id.as_str()) else {
+                return Some(respond_err(stream, 400, "employee account not found or turned off"));
+            };
+            match crate::tailnet::add_device(&user, body["code"].as_str().unwrap_or("")) {
+                Ok(outcome) => respond_json(stream, 200, &json!({"outcome": outcome})),
                 Err(e) => respond_err(stream, 400, &e),
             }
         }

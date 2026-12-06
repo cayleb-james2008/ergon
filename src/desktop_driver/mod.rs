@@ -416,7 +416,13 @@ pub fn run_fs_read(args: &Value) -> Result<Value, String> {
         return Err("forbidden: sensitive credential or key path is blocked".to_string());
     }
     let max_bytes = args["max_bytes"].as_u64().unwrap_or(65_536).clamp(64, 524_288) as usize;
+    if args["base64"] == true && std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_FILE_BYTES as u64) {
+        return Err("fs.read failed: larger than 10 MB".to_string());
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("fs.read failed: {e}"))?;
+    if args["base64"] == true {
+        return Ok(json!({"ok": true, "path": raw, "bytes": bytes.len(), "content_base64": crate::tripwire::base64_encode(&bytes)}));
+    }
     let truncated = bytes.len() > max_bytes;
     let slice = &bytes[..bytes.len().min(max_bytes)];
     let hash = sha256_hex(&bytes);
@@ -431,6 +437,80 @@ pub fn run_fs_read(args: &Value) -> Result<Value, String> {
     }))
 }
 
+/// The largest file that travels between the workspace and the person's computer.
+pub(crate) const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+
+/// Where a person keeps their files: their own folders and every drive but the system's.
+fn file_places() -> Vec<std::path::PathBuf> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
+    let mut places: Vec<_> = home
+        .iter()
+        .flat_map(|h| std::fs::read_dir(h).into_iter().flatten().filter_map(Result::ok))
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            matches!(name.as_str(), "Desktop" | "Documents" | "Downloads") || name.starts_with("OneDrive")
+        })
+        .map(|e| e.path())
+        .collect();
+    if cfg!(windows) {
+        places.extend(('D'..='Z').map(|d| std::path::PathBuf::from(format!("{d}:\\"))).filter(|p| p.is_dir()));
+    }
+    places
+}
+
+/// Files on this computer by name, newest first. Every word of `query` has to be in the
+/// path. Without a query: what is in `path`, or in the places the person keeps files.
+pub fn run_fs_find(args: &Value) -> Result<Value, String> {
+    const SHOWN: usize = 60;
+    let words: Vec<String> = args["query"].as_str().unwrap_or("").to_lowercase().split_whitespace().map(str::to_string).collect();
+    let roots = match args["path"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) if Path::new(p).is_dir() => vec![std::path::PathBuf::from(p)],
+        Some(p) => return Err(format!("no folder {p} on this computer")),
+        None => file_places(),
+    };
+    // A slow network drive must not hold the assistant up.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    let mut folders: std::collections::VecDeque<_> = roots.iter().cloned().collect();
+    let (mut found, mut all_seen) = (Vec::new(), true);
+    while let Some(folder) = folders.pop_front() {
+        if std::time::Instant::now() > until {
+            all_seen = false;
+            break;
+        }
+        for e in std::fs::read_dir(&folder).into_iter().flatten().filter_map(Result::ok) {
+            let (path, name) = (e.path(), e.file_name().to_string_lossy().to_string());
+            let Ok(meta) = e.metadata() else { continue };
+            if name.starts_with(['.', '$', '~']) || matches!(name.as_str(), "node_modules" | "System Volume Information") || is_sensitive_fs_path(&path) {
+                continue;
+            }
+            if meta.is_dir() && !words.is_empty() {
+                folders.push_back(path.clone());
+            }
+            let low = path.to_string_lossy().to_lowercase();
+            if words.iter().all(|w| low.contains(w.as_str())) {
+                let changed = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+                found.push((changed, path, meta.is_dir(), meta.len()));
+            }
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    let mut lines = vec![format!(
+        "{} found in {}{}",
+        found.len(),
+        roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", "),
+        if all_seen { "" } else { " (stopped early: give a path to look in one folder)" }
+    )];
+    lines.extend(found.iter().take(SHOWN).map(|(changed, path, dir, len)| {
+        let (y, m, d) = crate::records::civil_from_millis(*changed);
+        let what = if *dir { "folder".to_string() } else { format!("{} KB", len.div_ceil(1024)) };
+        format!("{} | {what} | changed {y}-{m:02}-{d:02}", path.display())
+    }));
+    if found.len() > SHOWN {
+        lines.push(format!("...and {} more: add a word to narrow it down", found.len() - SHOWN));
+    }
+    Ok(json!({"ok": true, "found": lines.join("\n")}))
+}
+
 pub fn run_fs_write(args: &Value) -> Result<Value, String> {
     let raw = args["path"]
         .as_str()
@@ -441,9 +521,10 @@ pub fn run_fs_write(args: &Value) -> Result<Value, String> {
     if is_sensitive_fs_path(path) {
         return Err("forbidden: sensitive credential or key path is blocked".to_string());
     }
-    let content = args["content"]
-        .as_str()
-        .ok_or("fs.write requires string 'content'")?;
+    let content = match args["content_base64"].as_str() {
+        Some(b64) => crate::secret_store::base64_decode(b64)?,
+        None => args["content"].as_str().ok_or("fs.write requires string 'content'")?.as_bytes().to_vec(),
+    };
     if let Some(expected_sha) = args["expected_sha256"].as_str().filter(|s| !s.is_empty()) {
         if let Ok(existing) = std::fs::read(path) {
             let actual = sha256_hex(&existing);
@@ -464,13 +545,13 @@ pub fn run_fs_write(args: &Value) -> Result<Value, String> {
         std::fs::copy(path, &kept).map_err(|e| format!("could not keep the old copy: {e}"))?;
         previous = Some(kept);
     }
-    crate::tools::atomic_write_bytes(path, content.as_bytes())
+    crate::tools::atomic_write_bytes(path, &content)
         .map_err(|e| format!("fs.write failed: {e}"))?;
     Ok(json!({
         "ok": true,
         "path": raw,
         "bytes": content.len(),
-        "sha256": sha256_hex(content.as_bytes()),
+        "sha256": sha256_hex(&content),
         "previous_copy": previous,
         "ts_ms": now_millis(),
     }))

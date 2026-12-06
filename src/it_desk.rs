@@ -678,7 +678,7 @@ pub fn status(ctx: &Ctx) -> Value {
             json!({"name": c["name"], "state": c["state"], "signed_in": signed_in, "apps_connected": connected})
         })
         .collect();
-    json!({"joiners": rows, "changes": changes(ctx.root).into_iter().rev().take(50).collect::<Vec<_>>()})
+    json!({"joiners": rows, "changes": changes(ctx.root).into_iter().rev().take(50).collect::<Vec<_>>(), "network": crate::tailnet::login_server()})
 }
 
 #[cfg(test)]

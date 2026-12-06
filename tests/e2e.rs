@@ -2988,13 +2988,64 @@ fn delegation_draws_from_one_shared_step_budget() {
     let port = start_app(cfg);
     let (status, body) = chat(port, "Delegate a lot of reading");
     assert_eq!(status, 500, "the run stops at the budget: {body}");
-    assert!(body.contains("total budget"), "{body}");
+    assert!(body.contains("worked on this for 24 steps"), "{body}");
     let requests = stub.raw_requests.lock().unwrap();
     assert_eq!(
         requests.len(),
         24,
         "exactly the shared STEP_CAP of model calls happened, no multiplication"
     );
+}
+
+/// A quote needs the mail, the price list, the rules and the template at once: what was read stays in view.
+/// Only a very long task folds old results, and a folded file can be read again in full.
+#[test]
+fn the_agent_still_sees_the_first_file_after_reading_many() {
+    let read = |i: usize| json!({"tool": "read_file", "args": {"path": format!("file{i}.txt")}}).to_string();
+    let run = |label: &str, files: usize, filler: usize| {
+        let root = test_root(label);
+        let mut replies: Vec<String> = (0..files).map(read).collect();
+        replies.push(read(0));
+        replies.push(json!({"done": true, "summary": "Read them all."}).to_string());
+        let stub = start_stub_model(replies);
+        let cfg = test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port));
+        for i in 0..files {
+            let lines: String = (0..filler).map(|n| format!("row {n} of file {i}\n")).collect();
+            std::fs::write(cfg.workspace_dir.join(format!("file{i}.txt")), format!("{lines}price in file {i}: {}.50\n", 7000 + i)).unwrap();
+        }
+        let (status, body) = chat(start_app(cfg), "Compare the files");
+        assert_eq!(status, 200, "{body}");
+        let requests = stub.raw_requests.lock().unwrap().clone();
+        requests
+    };
+    let short = run("sees-all", 8, 30);
+    for i in 0..8 {
+        assert!(short[8].contains(&format!("{}.50", 7000 + i)), "file {i} was folded away in a short task");
+    }
+    let long = run("reads-again", 20, 280);
+    assert!(!long[20].contains("7000.50"), "a very long task folds its oldest results");
+    assert!(long[21].contains("7000.50"), "a folded file comes back in full when it is read again");
+}
+
+/// A long task is not lost because one answer broke off halfway: the same question is asked again.
+#[test]
+fn an_answer_that_breaks_off_halfway_is_asked_for_again() {
+    let root = test_root("broken-answer");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for (i, stream) in listener.incoming().enumerate() {
+            let mut stream = stream.unwrap();
+            read_http_request(&stream);
+            let event = format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": "{\"done\": true, \"summary\": \"All three quotes are ready.\"}"}}]}));
+            let sent = if i == 0 { &event[..60] } else { &event[..] };
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sent}", event.len());
+        }
+    });
+    let cfg = test_config(&root, Some("test-key"), format!("http://127.0.0.1:{port}/v1"));
+    let (status, body) = chat(start_app(cfg), "Are the quotes ready?");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("All three quotes are ready."), "{body}");
 }
 
 /// F6: publish_app returned an existing item of ANY kind — accepting

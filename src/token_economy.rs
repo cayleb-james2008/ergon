@@ -606,6 +606,72 @@ pub fn should_fold_optional_tool(
     true
 }
 
+/// Built-in tools every prompt describes in full: the everyday file, memory
+/// and approval tools. The rest are listed by name once a person's agent has
+/// gone a while without them, and `tool_help` gives their full description.
+const CORE_BUILTIN_TOOLS: &[&str] = &[
+    "list_dir", "read_file", "write_file", "patch_file", "move_file", "delete_file", "search_files",
+    "search_vault", "fetch_url", "write_document", "make_spreadsheet", "export_file", "update_memory",
+    "memory_recall", "memory_retain", "recall_lessons", "record_lesson", "flag_decision",
+    "request_checkpoint", "emit_ui_card", "file_support_ticket", "delegate", "desktop_action", "run_plugin_action",
+];
+static TOOL_HELP: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Shrink the TOOLS section of a rendered system prompt: built-in tools this
+/// person's agent has not used lately, and whose name the task does not
+/// mention, keep only their name. Saves most of the prompt on every model call.
+pub fn fold_builtin_tools(prompt: String, st: &TokenEconomyState, task: Option<&str>) -> String {
+    let Some(start) = prompt.find("TOOLS:\n").map(|i| i + "TOOLS:\n".len()) else {
+        return prompt;
+    };
+    // The section is the run of "- name ..." lines after the heading.
+    let mut end = start;
+    for line in prompt[start..].split_inclusive('\n') {
+        if !line.trim_start().starts_with("- ") {
+            break;
+        }
+        end += line.len();
+    }
+    let end = if prompt[..end].ends_with('\n') { end - 1 } else { end };
+    let mut kept = String::new();
+    let mut folded: Vec<&str> = Vec::new();
+    let mut help = TOOL_HELP.lock().unwrap_or_else(|p| p.into_inner());
+    for line in prompt[start..end].split_inclusive('\n') {
+        let body = line.trim_start().strip_prefix("- ").unwrap_or("");
+        let name = body.split(' ').next().unwrap_or("");
+        let is_tool = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+        if !is_tool || CORE_BUILTIN_TOOLS.contains(&name) || !should_fold_optional_tool(st, name, "", task) {
+            kept.push_str(line);
+            continue;
+        }
+        let entry = help.entry(name.to_string()).or_default();
+        if !entry.contains(body.trim_end()) {
+            entry.push_str(body.trim_end());
+            entry.push('\n');
+        }
+        if !folded.contains(&name) {
+            folded.push(name);
+        }
+    }
+    drop(help);
+    if folded.is_empty() {
+        return prompt;
+    }
+    if !kept.ends_with('\n') {
+        kept.push('\n');
+    }
+    kept.push_str(&format!(
+        "- tool_help {{\"name\": \"...\"}} — how to call one of your other built-in tools: {}.",
+        folded.join(", ")
+    ));
+    format!("{}{}{}", &prompt[..start], kept, &prompt[end..])
+}
+
+/// The full description of a built-in tool that `fold_builtin_tools` folded.
+pub fn builtin_tool_help(name: &str) -> Option<String> {
+    TOOL_HELP.lock().unwrap_or_else(|p| p.into_inner()).get(name).cloned()
+}
+
 pub fn summary_json(person_data_dir: &Path) -> Value {
     let st = load_state(person_data_dir);
     let active_facts: Vec<Value> = st
@@ -851,21 +917,31 @@ impl SessionReadCache {
 
     pub fn invalidate_if_mutated(&mut self, tool: &str) {
         if Self::is_mutating_workspace_tool(tool) {
-            self.entries.clear();
+            self.forget();
         }
+    }
+
+    /// The results are no longer in the conversation, so the next read has to bring them back in full.
+    pub fn forget(&mut self) {
+        self.entries.clear();
     }
 }
 
 /// Citation-safe rolling old-tool-output folding for model conversation history.
-/// Preserves system prompt (`messages[0]`), recent turns (`keep_recent_messages`),
-/// and any `[file:L##]` citation lines inside folded older tool results.
-pub fn compact_history_tool_outputs(messages: &mut [Value], keep_recent_messages: usize) -> usize {
-    if messages.len() <= 1 + keep_recent_messages {
+/// Folds nothing while the conversation fits `max_chars`, then the oldest results first. Preserves the
+/// system prompt (`messages[0]`), recent turns (`keep_recent_messages`), and any `[file:L##]` citation
+/// lines inside folded older tool results.
+pub fn compact_history_tool_outputs(messages: &mut [Value], keep_recent_messages: usize, max_chars: usize) -> usize {
+    let total: usize = messages.iter().filter_map(|m| m["content"].as_str()).map(|c| c.chars().count()).sum();
+    if messages.len() <= 1 + keep_recent_messages || total <= max_chars {
         return 0;
     }
     let cutoff = messages.len().saturating_sub(keep_recent_messages);
     let mut saved_total = 0usize;
     for msg in messages.iter_mut().take(cutoff).skip(1) {
+        if total - saved_total <= max_chars {
+            break;
+        }
         if msg["role"].as_str() != Some("user") {
             continue;
         }
@@ -1110,5 +1186,20 @@ mod tests {
         assert!(prompt.contains("tool-8"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn unused_builtin_tools_fold_to_names_and_tool_help_describes_them() {
+        let prompt = "Intro\n\nTOOLS:\n- read_file {\"path\": \"a\"} — read.\n- reconcile_ledger {\"source_files\": []} — reconcile ledgers.\n- audit_contract {\"contract_file\": \"x\"} — audit.\n- growth_loop {} — growth.\n         SUBAGENTS:\n- researcher — finds things.\n\nRULES".to_string();
+        let mut st = TokenEconomyState::default();
+        assert_eq!(fold_builtin_tools(prompt.clone(), &st, None), prompt, "a new person sees every tool");
+        st.total_runs = 20;
+        st.tool_last_used_run.insert("growth_loop".into(), 18);
+        let folded = fold_builtin_tools(prompt, &st, Some("Please audit the Acme contract"));
+        assert!(folded.contains("- read_file {"), "core tools stay");
+        assert!(folded.contains("- audit_contract {"), "a tool the task names stays");
+        assert!(folded.contains("- growth_loop {"), "a recently used tool stays");
+        assert!(!folded.contains("- reconcile_ledger {"));
+        assert!(folded.contains("tool_help {\"name\": \"...\"} — how to call one of your other built-in tools: reconcile_ledger.\n         SUBAGENTS:\n- researcher — finds things."));
+        assert!(builtin_tool_help("reconcile_ledger").unwrap().contains("reconcile ledgers"));
     }
 }

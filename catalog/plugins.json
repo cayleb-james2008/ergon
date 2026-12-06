@@ -189,7 +189,7 @@
       "default_enabled": false,
       "version": "1.0.0",
       "actions": [
-        { "name": "read_inbox", "label": "Read inbox", "description": "Poll unread Outlook / Microsoft 365 messages into workspace/intake/.", "access": "read", "requires_approval": false },
+        { "name": "read_inbox", "label": "Read inbox", "description": "Read the newest emails in the inbox (args: limit).", "access": "read", "requires_approval": false },
         { "name": "draft_reply", "label": "Draft reply", "description": "Compose an Outlook reply draft locally inside the workspace.", "access": "read", "requires_approval": false },
         { "name": "search_mail", "label": "Search mail", "description": "Find messages in the mailbox by words, sender or subject.", "access": "read", "requires_approval": false },
         { "name": "send_mail", "label": "Send email", "description": "Send mail via Microsoft Graph or smtp.office365.com (parks approval).", "access": "write", "requires_approval": true }
@@ -220,7 +220,7 @@
       "default_enabled": false,
       "version": "1.0.0",
       "actions": [
-        { "name": "list_events", "label": "List events", "description": "Read Microsoft 365 calendar events via Microsoft Graph.", "access": "read", "requires_approval": false },
+        { "name": "list_events", "label": "List events", "description": "Read the coming days of the calendar, soonest first (args: days, limit).", "access": "read", "requires_approval": false },
         { "name": "schedule_meeting", "label": "Schedule meeting", "description": "Create an Outlook calendar invite (parks Approve/Deny card).", "access": "write", "requires_approval": true }
       ],
       "connect_preset": {

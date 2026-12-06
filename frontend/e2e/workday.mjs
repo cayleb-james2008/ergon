@@ -74,7 +74,7 @@ try {
     const h1 = await p.locator("#today-view h1").innerText();
     await p.getByRole("button", { name: "Manage", exact: true }).click();
     await p.waitForSelector("#manage-app-view", { timeout: 10000 });
-    return { pass: /Dana Whitfield/.test(h1), detail: h1 };
+    return { pass: /^Good (morning|afternoon|evening), Dana$/.test(h1), detail: h1 };
   });
 
   // ---- Marcus, an account exec, at his desk ----

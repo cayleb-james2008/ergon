@@ -441,6 +441,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         {
             RouteAccess::RequireAdmin
         }
+        (_, p) if p == "/api/import/sources" || p.starts_with("/api/import/sources/") => RouteAccess::RequireAdmin,
         ("GET", "/api/evolution/scores") => RouteAccess::AuthenticatedSelf,
         ("GET", p) if p.starts_with("/api/evolution/history/") => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/evolution/outcomes") => RouteAccess::AuthenticatedSelf,
@@ -1021,7 +1022,7 @@ pub fn sanitize_redirect_after(raw: &str) -> String {
 }
 
 fn oidc_http_agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    crate::tls::agent()
         .timeout_connect(std::time::Duration::from_secs(10))
         .timeout_read(std::time::Duration::from_secs(15))
         .timeout_write(std::time::Duration::from_secs(10))
