@@ -1010,6 +1010,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             authorization: req.authorization.as_deref(),
             cookie: req.cookie_raw.as_deref(),
             body: &req.body,
+            sec_fetch_site: req.sec_fetch_site.as_deref(),
         };
         // HT1/HT3: an altered decoy cookie, or a decoy key coming back.
         if let Some(d) = state.tripwire.inspect(&view, client) {
@@ -1018,7 +1019,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         }
         // HT2: decoy resources and breadcrumbs (before the gate, so probes
         // of a gated or LAN-exposed desk are seen too).
-        if let Some(d) = state.tripwire.decoy(&req.method, &req.path, client, req.user_agent.as_deref()) {
+        if let Some(d) = state.tripwire.decoy(&req.method, &req.path, client, req.user_agent.as_deref(), req.sec_fetch_site.as_deref()) {
             KEEP_ALIVE_CONN.set(false);
             return respond(reader.get_mut(), d.status, d.content_type, &d.body);
         }
@@ -1065,6 +1066,9 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         } else {
             raw_auth_token.and_then(|t| state.auth.validate_session_token(t))
         };
+        if session_principal.is_some() {
+            state.tripwire.note_signed_in(client);
+        }
 
         let is_tunnel_ws =
             cfg!(feature = "management") && req.method == "GET" && req.path == "/api/tunnel/ws";

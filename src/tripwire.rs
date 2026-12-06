@@ -62,6 +62,7 @@ const MAX_EVENTS: usize = 2000;
 const MAX_ISSUED: usize = 2000;
 const BAN_THRESHOLD: f64 = 20.0;
 const SCORE_HALF_LIFE_MS: f64 = 30.0 * 60.0 * 1000.0;
+const SIGNED_IN_SHIELD_MS: u64 = 12 * 60 * 60 * 1000;
 const BASE_BAN_MS: u64 = 30 * 60 * 1000;
 const MAX_BAN_MS: u64 = 24 * 60 * 60 * 1000;
 /// The value the decoy `ergon_role` cookie is issued with (HT1).
@@ -3035,6 +3036,8 @@ pub struct Perimeter {
     /// API key in page source" findings. Alerts are still recorded.
     scan_mode: bool,
     pub trust_proxy: bool,
+    /// `ERGON_TRUSTED_PROXIES`: when set, only these peers may name the client.
+    trusted_proxies: Vec<crate::server::IpAllowEntry>,
     decorated: RwLock<HashMap<usize, Arc<DecoratedPage>>>,
     /// The same peer asking for the same decoy again gets the same keys
     /// (a real .env does not change per request), and the issuance log is
@@ -3042,6 +3045,8 @@ pub struct Perimeter {
     decoy_tokens: Mutex<DecoyTokenCache>,
     last_local_alert: Mutex<u64>,
     alerted_origins: Mutex<HashMap<String, u64>>,
+    /// Addresses a person recently signed in from: scored and alerted on, never banned.
+    signed_in: Mutex<HashMap<IpAddr, u64>>,
 }
 
 /// Fields of a request the perimeter traps read.
@@ -3056,6 +3061,15 @@ pub struct RequestView<'a> {
     pub authorization: Option<&'a str>,
     pub cookie: Option<&'a str>,
     pub body: &'a [u8],
+    /// The browser's Sec-Fetch-Site header, lowercased.
+    pub sec_fetch_site: Option<&'a str>,
+}
+
+/// A browser sent this on behalf of another site (an <img> in an email, a
+/// form on a web page): record it, but never score the address for it, or
+/// anyone could get a victim's office address banned.
+fn sent_by_other_site(sec_fetch_site: Option<&str>) -> bool {
+    sec_fetch_site.is_some_and(|s| s != "none" && s != "same-origin")
 }
 
 pub struct DecoyResponse {
@@ -3104,9 +3118,6 @@ const DECOYS: &[(&str, u32, &str)] = &[
     ("/api/debug/*", 10, "internal"),
     ("/api/v1/*", 6, "none"),
     ("/api/v2/*", 6, "none"),
-    ("/login", 5, "none"),
-    ("/admin", 6, "none"),
-    ("/admin/*", 6, "none"),
     ("/administrator*", 6, "none"),
     ("/console", 6, "none"),
     ("/debug", 6, "none"),
@@ -3173,26 +3184,52 @@ impl Perimeter {
             no_ban: env_truthy("ERGON_TRIPWIRE_NO_BAN") || env_truthy("ERGON_SCAN_MODE"),
             scan_mode: env_truthy("ERGON_SCAN_MODE"),
             trust_proxy: env_truthy("ERGON_TRUST_PROXY"),
+            trusted_proxies: crate::server::parse_mgmt_allow_ips(&std::env::var("ERGON_TRUSTED_PROXIES").unwrap_or_default()),
             decorated: RwLock::new(HashMap::new()),
             decoy_tokens: Mutex::new(HashMap::new()),
             last_local_alert: Mutex::new(0),
             alerted_origins: Mutex::new(HashMap::new()),
+            signed_in: Mutex::new(HashMap::new()),
         })
     }
 
     /// The client: the TCP peer, or — behind a trusted local proxy with
-    /// ERGON_TRUST_PROXY=1 — the right-most X-Forwarded-For entry.
+    /// ERGON_TRUST_PROXY=1 — the right-most X-Forwarded-For entry. With
+    /// ERGON_TRUSTED_PROXIES set, only a peer on that list is believed. A
+    /// forwarded loopback/unspecified address is never believed (it would be
+    /// unbannable).
     pub fn client_ip(&self, peer: Option<IpAddr>, forwarded_for: Option<&str>) -> Option<IpAddr> {
         let peer = peer?;
-        if self.trust_proxy && matches!(classify_ip(peer), AddrClass::Private(_)) {
+        let trusted_peer = if self.trusted_proxies.is_empty() {
+            matches!(classify_ip(peer), AddrClass::Private(_))
+        } else {
+            self.trusted_proxies.iter().any(|e| e.matches(peer))
+        };
+        if self.trust_proxy && trusted_peer {
             if let Some(ip) = forwarded_for
                 .and_then(|f| f.rsplit(',').next())
                 .and_then(|s| s.trim().parse::<IpAddr>().ok())
+                .filter(|ip| !never_ban(*ip))
             {
                 return Some(ip);
             }
         }
         Some(peer)
+    }
+
+    /// A request carrying a valid session came from this address.
+    pub fn note_signed_in(&self, ip: Option<IpAddr>) {
+        let Some(ip) = ip else { return };
+        let now = now_ms();
+        let mut m = lock(&self.signed_in);
+        if m.len() > 10_000 {
+            m.retain(|_, t| now.saturating_sub(*t) < SIGNED_IN_SHIELD_MS);
+        }
+        m.insert(ip, now);
+    }
+
+    fn recently_signed_in(&self, ip: IpAddr) -> bool {
+        lock(&self.signed_in).get(&ip).is_some_and(|t| now_ms().saturating_sub(*t) < SIGNED_IN_SHIELD_MS)
     }
 
     pub fn is_banned(&self, ip: IpAddr) -> bool {
@@ -3208,6 +3245,7 @@ impl Perimeter {
     pub fn add_score(&self, ip: Option<IpAddr>, points: f64, what: &str) {
         let Some(ip) = ip else { return };
         let now = now_ms();
+        let spare = never_ban(ip) || self.no_ban || self.recently_signed_in(ip);
         let (crossed, bans, paths, score) = {
             let mut peers = lock(&self.peers);
             if peers.len() > 10_000 {
@@ -3224,7 +3262,7 @@ impl Perimeter {
                 p.paths.push(what.to_string());
             }
             let crossed = p.score >= BAN_THRESHOLD && p.banned_until <= now;
-            if crossed && !never_ban(ip) && !self.no_ban {
+            if crossed && !spare {
                 let dur = (BASE_BAN_MS << p.bans.min(6)).min(MAX_BAN_MS);
                 p.banned_until = now + dur;
                 p.bans += 1;
@@ -3236,7 +3274,7 @@ impl Perimeter {
             return;
         }
         let _ = score;
-        if never_ban(ip) || self.no_ban {
+        if spare {
             let mut last = lock(&self.last_local_alert);
             if now.saturating_sub(*last) < 60 * 60 * 1000 {
                 return;
@@ -3322,7 +3360,9 @@ impl Perimeter {
                             .source(json!({"kind": "ip", "value": ip.map(|i| i.to_string())}))
                             .coalesce(format!("ht1|{ip:?}")),
                         );
-                        self.add_score(ip, 25.0, "tampered role cookie");
+                        if !sent_by_other_site(req.sec_fetch_site) {
+                            self.add_score(ip, 25.0, "tampered role cookie");
+                        }
                         return Some(DecoyResponse { status: 403, content_type: "application/json", body: json!({"error": "forbidden"}).to_string() });
                     }
                 }
@@ -3387,13 +3427,15 @@ impl Perimeter {
         if first_alert {
             records::add_decision_with(&self.root, "security_notice", "A decoy key Ergon handed out was just used", None, "", json!({"detail": detail, "severity": "critical"}));
         }
-        self.add_score(ip, 100.0, "used a decoy key");
+        if !sent_by_other_site(req.sec_fetch_site) {
+            self.add_score(ip, 100.0, "used a decoy key");
+        }
         Some(DecoyResponse { status: 401, content_type: "application/json", body: json!({"error": "invalid credentials"}).to_string() })
     }
 
     /// HT2: a decoy resource. Token-bearing decoys hand out fresh,
     /// attributable honeytokens; the rest look like a normal 404.
-    pub fn decoy(&self, method: &str, path: &str, ip: Option<IpAddr>, user_agent: Option<&str>) -> Option<DecoyResponse> {
+    pub fn decoy(&self, method: &str, path: &str, ip: Option<IpAddr>, user_agent: Option<&str>, sec_fetch_site: Option<&str>) -> Option<DecoyResponse> {
         if path == "/robots.txt" {
             return Some(DecoyResponse {
                 status: 200,
@@ -3419,7 +3461,9 @@ impl Perimeter {
             .source(json!({"kind": "ip", "value": ip_s, "path": path}))
             .coalesce(format!("ht2|{ip:?}|{path}")),
         );
-        self.add_score(ip, weight as f64, path);
+        if !sent_by_other_site(sec_fetch_site) {
+            self.add_score(ip, weight as f64, path);
+        }
         let slot = std::cell::Cell::new(0u8);
         let tok = || {
             let n = slot.get();
@@ -3478,7 +3522,9 @@ impl Perimeter {
                         .source(json!({"kind": "ip", "value": ip_s}))
                         .coalesce(format!("au1|{ip:?}")),
                 );
-                self.add_score(ip, 4.0, "wrong gate token");
+                if !sent_by_other_site(req.sec_fetch_site) {
+                    self.add_score(ip, 4.0, "wrong gate token");
+                }
             }
             _ => {
                 let origin = req.origin.unwrap_or("").to_string();
@@ -3504,7 +3550,6 @@ impl Perimeter {
                         .source(json!({"kind": "origin", "value": if site.is_empty() { host.clone() } else { site.clone() }}))
                         .coalesce(key.clone()),
                 );
-                self.add_score(ip, 3.0, "cross-site request");
                 // One Today notice per site per day.
                 let now = now_ms();
                 let fresh = {
@@ -3801,7 +3846,7 @@ mod tests {
         let p = Perimeter::new(&root);
         let remote: IpAddr = "203.0.113.9".parse().unwrap();
         for path in ["/.env", "/wp-login.php", "/.git/config", "/phpmyadmin"] {
-            assert!(p.decoy("GET", path, Some(remote), Some("zgrab")).is_some());
+            assert!(p.decoy("GET", path, Some(remote), Some("zgrab"), None).is_some());
         }
         assert!(p.is_banned(remote));
         assert!(p.bans_json().iter().any(|b| b["ip"] == "203.0.113.9"));
@@ -3809,7 +3854,7 @@ mod tests {
         assert!(!p.is_banned(remote));
         let local: IpAddr = "127.0.0.1".parse().unwrap();
         for path in ["/.env", "/wp-login.php", "/.git/config", "/phpmyadmin", "/.env.local"] {
-            p.decoy("GET", path, Some(local), None);
+            p.decoy("GET", path, Some(local), None, None);
         }
         assert!(!p.is_banned(local), "the person's own machine is never locked out");
         // ...but it is told, once.
@@ -3823,10 +3868,10 @@ mod tests {
         let root = tmp("ht3");
         let p = Perimeter::new(&root);
         let scanner: IpAddr = "198.51.100.7".parse().unwrap();
-        let d = p.decoy("GET", "/.env", Some(scanner), None).unwrap();
+        let d = p.decoy("GET", "/.env", Some(scanner), None, None).unwrap();
         let key = d.body.lines().find_map(|l| l.strip_prefix("ERGON_MODEL_API_KEY=")).unwrap().to_string();
         let attacker: IpAddr = "192.0.2.50".parse().unwrap();
-        let view = RequestView { method: "GET", path: "/api/status", query: "", host: Some("x"), origin: None, user_agent: None, gate: Some(&key), authorization: None, cookie: None, body: b"" };
+        let view = RequestView { method: "GET", path: "/api/status", query: "", host: Some("x"), origin: None, user_agent: None, gate: Some(&key), authorization: None, cookie: None, body: b"", sec_fetch_site: None };
         let r = p.inspect(&view, Some(attacker)).expect("a used decoy key is refused");
         assert_eq!(r.status, 401);
         assert!(p.is_banned(attacker));
@@ -3849,6 +3894,40 @@ mod tests {
         assert!(match_decoy("/favicon.ico").is_none());
         assert!(match_decoy("/administrator/index.php").is_some());
         assert!(match_decoy("/.git").is_some());
+    }
+
+    #[test]
+    fn other_sites_and_signed_in_offices_cannot_be_banned() {
+        let root = tmp("forced-ban");
+        let p = Perimeter::new(&root);
+        let office: IpAddr = "203.0.113.20".parse().unwrap();
+        for path in ["/.env", "/wp-login.php", "/.git/config", "/phpmyadmin", "/.env.local"] {
+            assert!(p.decoy("GET", path, Some(office), None, Some("cross-site")).is_some());
+        }
+        assert!(!p.is_banned(office), "an <img> on another site must not ban the office");
+        let other: IpAddr = "203.0.113.21".parse().unwrap();
+        p.note_signed_in(Some(other));
+        for path in ["/.env", "/wp-login.php", "/.git/config", "/phpmyadmin", "/.env.local"] {
+            p.decoy("GET", path, Some(other), None, None);
+        }
+        assert!(!p.is_banned(other), "an address someone is signed in from is never banned");
+        assert!(match_decoy("/login").is_none() && match_decoy("/admin").is_none());
+    }
+
+    #[test]
+    fn a_forwarded_loopback_address_is_not_believed() {
+        let root = tmp("xff-loopback");
+        let mut p = Perimeter::new(&root);
+        let p = Arc::get_mut(&mut p).unwrap();
+        p.trust_proxy = true;
+        let lan: IpAddr = "192.168.1.50".parse().unwrap();
+        assert_eq!(p.client_ip(Some(lan), Some("127.0.0.1")), Some(lan), "a LAN peer cannot make itself unbannable");
+        assert_eq!(p.client_ip(Some(lan), Some("0.0.0.0")), Some(lan));
+        assert_eq!(p.client_ip(Some(lan), Some("203.0.113.9")), Some("203.0.113.9".parse().unwrap()));
+        p.trusted_proxies = crate::server::parse_mgmt_allow_ips("10.0.0.2");
+        assert_eq!(p.client_ip(Some(lan), Some("203.0.113.9")), Some(lan), "only a listed proxy is believed");
+        let proxy: IpAddr = "10.0.0.2".parse().unwrap();
+        assert_eq!(p.client_ip(Some(proxy), Some("203.0.113.9")), Some("203.0.113.9".parse().unwrap()));
     }
 
     #[test]
@@ -3883,8 +3962,8 @@ mod tests {
         // A scanner re-asking for the same decoy gets the same key.
         let p = Perimeter::new(&root);
         let ip: IpAddr = "198.51.100.20".parse().unwrap();
-        let a = p.decoy("GET", "/config.json", Some(ip), None).unwrap().body;
-        let b = p.decoy("GET", "/config.json", Some(ip), None).unwrap().body;
+        let a = p.decoy("GET", "/config.json", Some(ip), None, None).unwrap().body;
+        let b = p.decoy("GET", "/config.json", Some(ip), None, None).unwrap().body;
         assert_eq!(a, b);
     }
 
