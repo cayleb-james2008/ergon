@@ -2201,8 +2201,9 @@ fn system_prompt_for_session(
             "- Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n",
         )
     };
+    let economy = token_economy::load_state(&cfg.data_dir);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
-        format!(
+        let full = format!(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
@@ -2218,7 +2219,7 @@ fn system_prompt_for_session(
          - invoke_connector {{\"connector_id\": \"...\", \"payload\": {{...}}, \"file\": \"optional-workspace-file.pdf\"}} — deliver JSON or a workspace file to a configured outbound connector (secrets are injected only by the host; may park for approval depending on workspace policy).\n\
          - export_file {{\"path\": \"Weekly Report.md\", \"format\": \"pdf\"}} — turn a finished Markdown/text file into a Word document (.docx) or native PDF (.pdf, optional \"brand_header\"), or a CSV/TSV (or multi-sheet \"sheets\": [{{\"name\": \"...\", \"path\": \"...\", \"totals_row\": true}}]) into an Excel workbook (.xlsx) with live SUM formulas, ready to share.\n\
          - write_document {{\"title\": \"Summary\", \"sections\": [\"section text\", ...]}} — produce a finished markdown document in the workspace (a built-in workflow formats and writes it).\n\
-         - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]]}} (or deterministic quote/BOM build from a workspace CSV: {{\"title\": \"Quote\", \"from_csv\": \"pricing.csv\", \"dedup_key\": \"SKU\", \"append_total\": true}}) — produce a finished CSV spreadsheet in the workspace.\n\
+         - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]], \"append_total\": true}} (or deterministic quote/BOM build from a workspace CSV: {{\"title\": \"Quote\", \"from_csv\": \"pricing.csv\", \"dedup_key\": \"SKU\", \"append_total\": true}}) — produce a finished CSV spreadsheet in the workspace.\n\
          - research {{\"topic\": \"Local Prices\", \"urls\": [\"https://...\", \"https://...\"]}} — fetch several pages and compile them into one research notes document in the workspace (built-in workflow).\n\
          - search_files {{\"query\": \"quarterly\", \"path\": \".\"}} — search the workspace's text files for a phrase; returns matching lines with file and line number.\n\
          - search_vault {{\"query\": \"renewal notice period\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic search across 100% of every page, slide, section, and Excel sheet in the workspace, returning ranked chunks cited with [path:Lstart-Lend], #Sheet, and Page N.\n\
@@ -2301,7 +2302,8 @@ fn system_prompt_for_session(
             identity_block = identity_block,
             program_tools = program_tools,
             software_charter = software_charter
-        )
+        );
+        token_economy::fold_builtin_tools(full, &economy, task)
     };
     let mut mem_s = memory;
     let mut comp_s = company_memory_block;

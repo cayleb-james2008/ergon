@@ -276,6 +276,17 @@ fn make_spreadsheet_accepts_native_2d_stringified_json_and_csv_rows() {
     let rows_only_csv = std::fs::read_to_string(td.cfg.workspace_dir.join("Rows-Only-Tool.csv")).unwrap();
     assert_eq!(rows_only_csv, "Item,Qty\nA,2\nB,4\n");
 
+    // (c2) Typed rows with a total: amount columns get their exact sum
+    skills::dispatch_builtin_skill(
+        &td.cfg,
+        "make_spreadsheet",
+        &json!({"title": "Budget", "columns": ["Item", "Cost", "Qty"], "rows": [["Coffee", "4.50", "2"], ["Paper", "12.00", "1"]], "append_total": true}),
+    )
+    .unwrap()
+    .unwrap();
+    let budget = std::fs::read_to_string(td.cfg.workspace_dir.join("Budget.csv")).unwrap();
+    assert!(budget.ends_with("Paper,12.00,1\nTOTAL,16.50,3\n"), "{budget}");
+
     // (d) CSV-like newline string rows preserving RFC-4180 quoted commas
     let csv_str_res = skills::dispatch_builtin_skill(
         &td.cfg,

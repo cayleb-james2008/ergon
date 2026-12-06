@@ -2075,6 +2075,11 @@ pub fn execute_tool_full(
             let v = crate::cli_anything::record_workflow_entry(&cfg.data_dir, args)?;
             Ok(v.to_string())
         }
+        "tool_help" => {
+            let name = args["name"].as_str().unwrap_or("").trim();
+            crate::token_economy::builtin_tool_help(name)
+                .ok_or_else(|| format!("no built-in tool named '{name}' to describe"))
+        }
         "recall_lessons" => {
             let query = args["query"].as_str().unwrap_or("");
             let domain = args["domain"].as_str();
