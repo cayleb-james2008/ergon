@@ -1,8 +1,0 @@
-cargo:rerun-if-env-changed=CARGO_FEATURE_MANAGEMENT_INSTALLER
-cargo:rerun-if-env-changed=ERGON_PAYLOAD_CLI_EXE
-cargo:rerun-if-env-changed=ERGON_PAYLOAD_DESKTOP_EXE
-cargo:rerun-if-changed=/tmp/fake.exe
-cargo:rerun-if-changed=/tmp/fake.exe
-cargo:rerun-if-changed=/home/user/ergon/packaging/windows/ergon.ico
-cargo:rerun-if-changed=/home/user/ergon/windows-installer/../packaging/windows/ergon-icon-64.rgba
-cargo:rustc-link-arg-bins=/home/user/ergon/windows-installer/target/x86_64-pc-windows-msvc/debug/build/ergon-setup-fd6e291b8962bbbe/out/setup.res
