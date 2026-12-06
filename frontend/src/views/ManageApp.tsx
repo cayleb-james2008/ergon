@@ -23,6 +23,11 @@ import {
   TrendingUp,
   Users,
   X,
+  CheckCheck,
+  HeartPulse,
+  Inbox,
+  MessageSquareText,
+  UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AnimatedBackground } from "@/components/ui/animated-background";
@@ -53,13 +58,15 @@ import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { DeskView } from "@/views/DeskView";
 import { Library } from "@/views/Library";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
-import { MetricCard } from "@/components/arc/metric-card/metric-card";
 import "@/components/arc/tokens.css";
 import { PeoplePanel } from "@/shell/PeoplePanel";
 import { BoxWatchPanel } from "@/views/BoxWatchPanel";
 import { ImprovePanel } from "@/views/ImprovePanel";
 import { ADVANCED_TABS, EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
-import { Count, Dot, PhasePill, Tag } from "@/parts";
+import { Count, Dot, Empty, PersonAvatar, PhasePill, SectionTitle, Tag, WorkFlow, type Tone } from "@/parts";
+
+const TONES: Tone[] = ["sky", "violet", "rose", "grey"];
+const initialsOf = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "?";
 import {
   createManagementEval,
   listAuthUsers,
@@ -479,8 +486,9 @@ export function ManageApp({
     </form>
   );
 
+  const runningSwarms = managementSwarms.filter((sw) => sw.status === "running").length;
   const renderCompany = () => (
-    <div className="flex min-w-0 flex-col gap-6">
+    <div className="mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-8">
       <header>
         <h1 className="text-title font-medium text-ink">Your company today</h1>
         <p className="mt-1 text-sm text-ink-2" role="status">
@@ -489,73 +497,83 @@ export function ManageApp({
         </p>
       </header>
 
-      <div className="grid min-w-0 items-start gap-6 lg:grid-cols-2">
-        <section aria-label="Needs your yes" className="flex min-w-0 flex-col gap-2">
-          <h2 className="text-sm font-medium text-ink-2">Needs your yes</h2>
-          {needsCount === 0 && <Illo name="inbox">You're all caught up</Illo>}
-          {pendingPromos.map((p) => (
-            <ApprovalCard
-              key={p.id}
-              icon={Share2}
-              title={`Share “${scrubUserText(p.title || p.item_id)}” with everyone?`}
-              detail={scrubUserText(p.summary) || `Built by ${p.author_name || "one person"}.`}
-              yes="Share it"
-              no="Not yet"
-              onYes={() => onApprovePromotion(p.id)}
-              onNo={() => onRejectPromotion(p.id)}
-            />
-          ))}
-          {openTickets.slice(0, 3).map((t) => (
-            <ApprovalCard
-              key={t.id}
-              icon={LifeBuoy}
-              title={`${t.person_name || "An employee"} needs help`}
-              detail={scrubUserText(t.title || t.summary || t.id)}
-              yes="Fix it for them"
-              no="Open"
-              onYes={() => onDelegateTicket(t.id)}
-              onNo={async () => onSelectSection?.("tickets")}
-            />
-          ))}
-        </section>
+      <WorkFlow
+        stages={[
+          { label: "Agents working", value: runningSwarms, context: runningSwarms ? "Running right now" : "Nothing running", tone: "info" },
+          { label: "Needs your yes", value: needsCount, context: needsCount ? "Waiting on you" : "Nothing waiting", tone: "warning" },
+          { label: "Jobs finished", value: finishedTasks.length, context: "By your agents", tone: "success" },
+        ]}
+      />
 
-        <div className="flex min-w-0 flex-col gap-6">
-          <section aria-label="This week" className="arc-scope grid min-w-0 gap-3 sm:grid-cols-2">
-            <MetricCard label="Jobs finished" value={finishedTasks.length} context="By your agents" />
-            <MetricCard label="People" value={people.length} context={`${people.filter((u) => u.last_login_ms).length} signed in so far`} />
-          </section>
+      <section aria-label="Needs your yes" className="flex min-w-0 flex-col gap-2.5">
+        <SectionTitle icon={Inbox} title="Needs your yes" count={needsCount} />
+        {needsCount === 0 && <Empty icon={CheckCheck} title="You're all caught up" description="Shared tools to approve and help requests from your team wait here." />}
+        {pendingPromos.map((p) => (
+          <ApprovalCard
+            key={p.id}
+            icon={Share2}
+            title={`Share “${scrubUserText(p.title || p.item_id)}” with everyone?`}
+            detail={scrubUserText(p.summary) || `Built by ${p.author_name || "one person"}.`}
+            yes="Share it"
+            no="Not yet"
+            onYes={() => onApprovePromotion(p.id)}
+            onNo={() => onRejectPromotion(p.id)}
+          />
+        ))}
+        {openTickets.slice(0, 3).map((t) => (
+          <ApprovalCard
+            key={t.id}
+            icon={LifeBuoy}
+            title={`${t.person_name || "An employee"} needs help`}
+            detail={scrubUserText(t.title || t.summary || t.id)}
+            yes="Fix it for them"
+            no="Open"
+            onYes={() => onDelegateTicket(t.id)}
+            onNo={async () => onSelectSection?.("tickets")}
+          />
+        ))}
+      </section>
 
-          <section aria-label="People" className="flex min-w-0 flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-medium text-ink-2">People</h2>
-              <Button variant="ghost" size="sm" onClick={() => onSelectSection?.("people")}>See everyone</Button>
-            </div>
-            {people.length <= 1 ? (
-              <Illo name="team">Add your team under People</Illo>
-            ) : (
-              people.slice(0, 5).map((u) => (
-                <div key={u.id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-hairline bg-surface p-4">
-                  <span className="min-w-0 truncate text-ui font-medium text-ink">{u.display_name}</span>
-                  <span className="flex shrink-0 items-center gap-1.5 text-sm text-ink-2">
-                    <Dot className={u.last_login_ms ? "bg-dot-green" : "bg-dot-amber"} />
-                    {u.last_login_ms ? "Signed in" : "Not signed in yet"}
-                  </span>
-                </div>
-              ))
-            )}
-          </section>
-        </div>
-      </div>
+      <section aria-label="People" className="flex min-w-0 flex-col gap-2.5">
+        <SectionTitle
+          icon={Users}
+          title="People"
+          count={people.length}
+          action={people.length > 1 && <Button variant="ghost" size="sm" onClick={() => onSelectSection?.("people")}>See everyone</Button>}
+        />
+        {people.length <= 1 ? (
+          <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-hairline p-6">
+            <Illo name="team">Add your team and each person gets their own agent.</Illo>
+            <Button size="sm" onClick={() => onSelectSection?.("people")}>
+              <UserPlus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              Add people
+            </Button>
+          </div>
+        ) : (
+          <ul className="flex min-w-0 flex-col divide-y divide-hairline rounded-xl border border-hairline bg-surface">
+            {people.slice(0, 5).map((u, i) => (
+              <li key={u.id} className="flex min-w-0 items-center gap-3 px-4 py-3">
+                <PersonAvatar p={{ initials: initialsOf(u.display_name), name: u.display_name, tone: TONES[i % TONES.length] }} size={32} />
+                <span className="min-w-0 flex-1 truncate text-ui font-medium text-ink">{u.display_name}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-sm text-ink-2">
+                  <Dot className={u.last_login_ms ? "bg-dot-green" : "bg-dot-amber"} />
+                  {u.last_login_ms ? "Signed in" : "Not signed in yet"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <ImprovePanel />
 
-      <section aria-label="Health of the box" className="flex min-w-0 flex-col gap-2">
-        <h2 className="text-sm font-medium text-ink-2">Health of the box</h2>
+      <section aria-label="Health of the box" className="flex min-w-0 flex-col gap-2.5">
+        <SectionTitle icon={HeartPulse} title="Health of the box" />
         <BoxWatchPanel />
       </section>
 
-      <section aria-label="Ask your agent team" className="flex min-w-0 flex-col gap-2">
-        <h2 className="text-sm font-medium text-ink-2">Ask your agent team</h2>
+      <section aria-label="Ask your agent team" className="flex min-w-0 flex-col gap-2.5">
+        <SectionTitle icon={MessageSquareText} title="Ask your agent team" />
         {renderDelegationComposer(true)}
       </section>
     </div>
@@ -758,11 +776,12 @@ export function ManageApp({
       <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-ui font-medium text-ink">Help requests</h2>
+            <LifeBuoy className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+            <h2 className="text-base font-medium text-ink">Help requests</h2>
             <Count n={filteredTickets.length} />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          {tickets.length > 0 && <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg bg-track p-0.5">
               <AnimatedBackground
                 defaultValue={filerFilter}
@@ -793,10 +812,12 @@ export function ManageApp({
             >
               {viewKind === "kanban" ? "Table view" : "Board view"}
             </Button>
-          </div>
+          </div>}
         </div>
 
-        {viewKind === "kanban" ? (
+        {tickets.length === 0 ? (
+          <Empty icon={LifeBuoy} title="No help requests" description="When someone on your team asks for help, or an agent gets stuck, it shows up here so you can fix it for them." />
+        ) : viewKind === "kanban" ? (
           <div className="w-full min-w-0 overflow-x-auto pb-1">
             <KanbanProvider
               columns={TICKET_COLUMNS}
@@ -893,6 +914,7 @@ export function ManageApp({
         )}
       </div>
 
+      {tickets.length > 0 && (
       <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
@@ -971,6 +993,7 @@ export function ManageApp({
           </>
         )}
       </div>
+      )}
     </div>
   );
 
@@ -1197,7 +1220,7 @@ export function ManageApp({
           </div>
 
           {promotions.length === 0 ? (
-            <Illo name="done">Nothing to review</Illo>
+            <Empty icon={CheckCheck} title="Nothing to review" description="Tools people ask to share with everyone wait here." />
           ) : (
             <ul className="flex flex-col gap-2">
               {promotions.map((p) => (
@@ -1497,7 +1520,7 @@ export function ManageApp({
                 <Count n={breakthroughs.length} />
               </div>
               {breakthroughs.length === 0 ? (
-                <Illo name="team">Shared wins show up here</Illo>
+                <Empty icon={Share2} title="No shared wins yet" description="Wins your team shares show up here." />
               ) : (
                 <ul className="flex max-h-64 flex-col gap-2 overflow-y-auto">
                   {breakthroughs.slice(0, 8).map((bt) => (

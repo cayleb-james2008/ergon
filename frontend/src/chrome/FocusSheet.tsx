@@ -132,7 +132,13 @@ export function FocusSheet({
           <Drawer.Overlay className="fixed inset-0 z-50 bg-ink/40" />
           <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 flex h-full max-h-[96svh] flex-col rounded-t-panel border-t border-hairline bg-surface text-ink focus-visible:outline-2 focus-visible:outline-ring">
             <Drawer.Handle className="mt-3 !h-1.5 !w-10 !bg-track" />
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{body(drawerSlots)}</div>
+            {/* Typing into a field opens the sheet all the way, so the rest of the form and its button stay in reach. */}
+            <div
+              className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+              onFocusCapture={(e) => e.target.matches("input, textarea, select") && setSnap(SNAPS[SNAPS.length - 1])}
+            >
+              {body(drawerSlots)}
+            </div>
             {footer && (
               <div className="shrink-0 border-t border-hairline bg-surface px-5 py-3">
                 {footer(drawerSlots)}

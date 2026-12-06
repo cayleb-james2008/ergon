@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Illo } from "@/components/illos/Illo";
+import { Activity, ArchiveRestore, DatabaseBackup, EyeOff, HardDrive, KeyRound, Lock, MemoryStick, RefreshCw, ShieldCheck, type LucideIcon } from "lucide-react";
 import { getBoxWatch, type BoxWatch, type WatchStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const DOT: Record<WatchStatus, string> = { ok: "bg-dot-green", warn: "bg-dot-amber", bad: "bg-dot-red", na: "bg-track" };
 const WORD: Record<WatchStatus, string> = { ok: "All good", warn: "Needs a look", bad: "Needs attention", na: "Not covered" };
 const COVER = { covered: ["Covered", "bg-dot-green"], partly: ["Partly", "bg-dot-amber"], not_covered: ["Not covered", "bg-track"] } as const;
+const ICON: Record<string, LucideIcon> = { backup: DatabaseBackup, restore: ArchiveRestore, disk: HardDrive, memory: MemoryStick, update: RefreshCw, signins: KeyRound, cert: Lock };
 const HEADLINE: Record<WatchStatus, string> = {
   ok: "The box is healthy",
   warn: "The box needs a look",
@@ -42,35 +43,38 @@ export function BoxWatchPanel() {
     <section className="flex min-w-0 flex-col gap-4" data-testid="box-watch" data-status={watch.status}>
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hairline bg-surface p-4">
         <div className="flex items-center gap-3">
-          <span aria-hidden className={cn("size-4 rounded-full", DOT[watch.status])} />
+          <ShieldCheck aria-hidden className={cn("size-7 shrink-0", watch.status === "ok" ? "text-pill-active-fg" : "text-pill-warn-fg")} strokeWidth={1.75} />
           <div>
-            <h2 className="text-lg font-medium text-ink" role="status">{HEADLINE[watch.status]}</h2>
-            <p className="text-xs text-ink-3">Checked just now, and again every few minutes. Nothing here sends email or messages anyone but you.</p>
+            <h3 className="text-ui font-medium text-ink" role="status">{HEADLINE[watch.status]}</h3>
+            <p className="text-sm text-ink-2">{seen.filter((c) => c.status === "ok").length} of {seen.length} checks are fine. Checked again every few minutes.</p>
           </div>
         </div>
         <Button size="sm" variant="outline" loading={busy} onClick={() => void load()}>Check now</Button>
       </div>
 
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {seen.map((c) => (
+        {seen.map((c) => {
+          const Icon = ICON[c.id] ?? Activity;
+          return (
           <li key={c.id} data-check={c.id} data-status={c.status} className="flex min-w-0 flex-col gap-1 rounded-xl border border-hairline bg-surface p-4">
-            <div className="flex items-center justify-between gap-2 text-xs text-ink-2">
-              <span>{c.title}</span>
+            <div className="flex items-center justify-between gap-2 text-sm text-ink-2">
+              <span className="flex min-w-0 items-center gap-2"><Icon className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />{c.title}</span>
               <span className="inline-flex items-center gap-1.5">
                 <span aria-hidden className={cn("size-2 rounded-full", DOT[c.status])} />
                 {WORD[c.status]}
               </span>
             </div>
-            <div className="font-mono text-2xl font-medium text-ink">{c.big}</div>
-            <p className="text-xs text-ink-3">{c.detail}</p>
+            <div className="text-title font-medium tracking-tight text-ink tabular-nums">{c.big}</div>
+            <p className="text-sm text-ink-2">{c.detail}</p>
           </li>
-        ))}
+          );
+        })}
       </ul>
 
       <div className="flex flex-col gap-2 rounded-xl border border-hairline bg-surface p-4" data-testid="it-desk">
         <div>
           <h3 className="text-ui font-medium text-ink">What the IT job covers</h3>
-          <p className="text-xs text-ink-3">Where Ergon stands today, area by area. Nothing is marked covered unless it really is.</p>
+          <p className="text-sm text-ink-2">Where Ergon stands today, area by area. Nothing is marked covered unless it really is.</p>
         </div>
         <ul className="flex flex-col divide-y divide-hairline">
           {watch.it_desk.map((r) => (
@@ -88,9 +92,8 @@ export function BoxWatchPanel() {
 
       {blind.length > 0 && (
         <div className="flex flex-col gap-2 rounded-xl border border-hairline bg-surface p-4">
-          <h3 className="text-ui font-medium text-ink">What Ergon cannot see</h3>
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="w-28 shrink-0"><Illo name="inbox" /></div>
+          <h3 className="flex items-center gap-2 text-ui font-medium text-ink"><EyeOff className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />What Ergon cannot see</h3>
+          <div>
             <ul className="flex min-w-0 flex-1 flex-col gap-2">
               {blind.map((c) => (
                 <li key={c.id} data-check={c.id} data-status="na" className="text-sm">

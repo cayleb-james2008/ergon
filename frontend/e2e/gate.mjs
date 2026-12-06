@@ -468,12 +468,13 @@ await startManager();
       return { pass: heads.includes("All company & hub swarms"), detail: heads.join("|") };
     });
 
-    await step("Help requests renders the request board", async () => {
+    await step("Help requests renders the request board, or says plainly that there are none", async () => {
       await p.locator('nav[aria-label="Management operations"] button').filter({ hasText: "Help requests" }).first().click();
       await p.waitForTimeout(900);
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       const tableView = await p.getByRole("button", { name: "Table view" }).count();
-      return { pass: heads.includes("Help requests") && tableView >= 1, detail: `tableView=${tableView}` };
+      const empty = heads.includes("No help requests");
+      return { pass: heads.includes("Help requests") && (tableView >= 1 || empty), detail: `tableView=${tableView} empty=${empty}` };
     });
 
     await step("People offers setting people up, and Advanced → Computers keeps enrollment", async () => {

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { Sparkles } from "lucide-react";
+import { SectionTitle } from "@/parts";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { actOnProposal, getImprove, setAutoPropose, type ImproveOverview } from "@/lib/api";
@@ -31,7 +33,7 @@ export function ImprovePanel() {
   const shown = data.proposals.filter((p) => !["expired", "denied"].includes(p.status)).slice(0, 8);
   return (
     <section aria-label="Ergon got better this week" className="flex min-w-0 flex-col gap-2" data-testid="improve-panel">
-      <h2 className="text-sm font-medium text-ink-2">Ergon got better this week</h2>
+      <SectionTitle icon={Sparkles} title="Ergon got better this week" />
       <div className="min-w-0 rounded-xl border border-hairline bg-surface p-4">
         <p className="whitespace-pre-line text-sm text-ink">{data.report.text}</p>
         {data.report.paused && <p className="mt-2 text-xs text-ink-3">Improvements are paused.</p>}

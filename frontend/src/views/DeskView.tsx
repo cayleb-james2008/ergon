@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import { MetricCard } from "@/components/arc/metric-card/metric-card";
 import "@/components/arc/tokens.css";
 import { Illo } from "@/components/illos/Illo";
+import { Inbox, Mail, Package, Receipt } from "lucide-react";
+import { Empty, SectionTitle } from "@/parts";
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/kibo-ui/pill";
 import { call } from "@/lib/api";
@@ -74,7 +76,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
   const routed = mail.filter((m) => m.action === "routed").length;
   const auto = est?.config?.default_mode === "auto";
 
-  if (loaded && people.length === 0) return <Illo name="team">Nothing here yet. Company mail is routed to its owner once people are set up under People and Outlook is connected in Settings.</Illo>;
+  if (loaded && people.length === 0) return <Illo name="team">Set your people up under People and connect Outlook in Settings. Company mail is then routed to its owner here.</Illo>;
 
   return (
     <section aria-label="Office desk" className="arc-scope flex min-w-0 flex-col gap-4" data-testid="desk-view">
@@ -96,9 +98,9 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
       </div>
 
       <section aria-label="Estimates" className="flex flex-col gap-2">
-        <h2 className="text-ui font-medium text-ink">Estimates</h2>
+        <SectionTitle icon={Receipt} title="Estimates" count={waiting} />
         {cases.length === 0 ? (
-          <Illo name="done">No change requests yet.</Illo>
+          <Empty icon={Receipt} title="No change requests yet" description="When a customer asks for a change, the estimate and its reply wait here." />
         ) : (
           <ul className="flex flex-col divide-y divide-hairline rounded-lg border border-hairline bg-surface px-3 [&>li]:py-3">
             {cases.map((c) => {
@@ -130,7 +132,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
 
       {orders.length > 0 && (
         <section aria-label="Orders" className="flex flex-col gap-2">
-          <h2 className="text-ui font-medium text-ink">Orders</h2>
+          <SectionTitle icon={Package} title="Orders" />
           <ul className="flex flex-col divide-y divide-hairline rounded-lg border border-hairline bg-surface px-3 [&>li]:py-3">
             {orders.map((o) => (
               <li key={o.id} className="flex min-w-0 flex-col gap-1">
@@ -150,7 +152,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
 
       <section aria-label="Company mail" className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-ui font-medium text-ink">Company mail</h2>
+          <SectionTitle icon={Mail} title="Company mail" />
           <select aria-label="Viewing as" value={who} onChange={(e) => setWho(e.target.value)} className="focus-ring rounded-md border border-hairline bg-surface px-2 py-1 text-sm text-ink">
             {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
@@ -161,7 +163,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
           )}
         </div>
         {mail.length === 0 ? (
-          <Illo name="inbox">{`Nothing for ${nameOf(who)} yet.`}</Illo>
+          <Empty icon={Inbox} title={`Nothing for ${nameOf(who)} yet`} description="Mail routed to them shows up here." />
         ) : (
           <ul className="flex flex-col divide-y divide-hairline rounded-lg border border-hairline bg-surface px-3 [&>li]:py-3">
             {mail.map((m) => (

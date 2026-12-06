@@ -1,11 +1,14 @@
 // Small shared parts of the screen. Each one is a thin skin of tokens over a library part.
 import type { ReactNode } from "react";
-import { ListChecks } from "lucide-react";
+import { ChevronRight, ListChecks, type LucideIcon } from "lucide-react";
+import { Pill, PillIndicator } from "@/components/kibo-ui/pill";
 import { SlidingNumber } from "@/components/ui/sliding-number";
 import { TextMorph } from "@/components/ui/text-morph";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { AvatarStack } from "@/components/kibo-ui/avatar-stack";
+import { EmptyState } from "@/components/arc/empty-state/empty-state";
+import "@/components/arc/tokens.css";
 import { cn } from "@/lib/utils";
 
 export type TagKey = "plan" | "ops" | "design" | "research" | "mint" | "dev" | "neutral" | "sky";
@@ -46,6 +49,48 @@ export function Count({ n, className }: { n: number; className?: string }) {
     >
       <SlidingNumber value={n} />
     </Badge>
+  );
+}
+
+/** A section heading people can find at a glance: an icon, the name in ink, an optional count and one action on the right. */
+export function SectionTitle({ icon: Icon, title, count, action, as: H = "h2" }: { icon: LucideIcon; title: string; count?: number; action?: ReactNode; as?: "h2" | "h3" }) {
+  return (
+    <div className="flex min-h-8 items-center gap-2">
+      <Icon className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+      <H className="min-w-0 truncate text-base font-medium text-ink">{title}</H>
+      {count ? <Count n={count} className="bg-blue-soft text-blue" /> : null}
+      {action && <div className="ml-auto shrink-0">{action}</div>}
+    </div>
+  );
+}
+
+/** Nothing to show here yet: Arc's empty state, with an icon that names the place and one line on what will appear. */
+export function Empty({ icon: Icon, title, description, action }: { icon: LucideIcon; title: string; description: string; action?: ReactNode }) {
+  return (
+    <div className="arc-scope rounded-xl border border-dashed border-hairline">
+      <EmptyState icon={<Icon size={22} strokeWidth={1.75} />} title={title} description={description} action={action} />
+    </div>
+  );
+}
+
+type Stage = { label: string; value: number; context: string; tone: "info" | "warning" | "success" };
+
+/** Where the work stands right now, left to right as it moves, from live counts. Hidden while nothing has moved yet. */
+export function WorkFlow({ stages }: { stages: Stage[] }) {
+  if (stages.every((st) => st.value === 0)) return null;
+  return (
+    <ol aria-label="How work moves" className="hidden min-w-0 flex-wrap items-center gap-1.5 sm:flex">
+      {stages.map((st, i) => (
+        <li key={st.label} className="flex items-center gap-1.5">
+          {i > 0 && <ChevronRight className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />}
+          <Pill variant="outline" className="h-8 bg-surface text-sm text-ink-2 sm:h-8 sm:text-sm" title={st.context}>
+            <PillIndicator variant={st.tone} pulse={st.tone === "info" && st.value > 0} />
+            <span className="font-medium text-ink tabular-nums">{st.value}</span>
+            {st.label}
+          </Pill>
+        </li>
+      ))}
+    </ol>
   );
 }
 
