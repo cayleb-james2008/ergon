@@ -332,6 +332,9 @@ fn persistent_main_session_sub_chats_board_and_prompts() {
     assert!(sub_prompt.contains("post_session_board"));
     assert!(sub_prompt.contains("write_file"));
     assert!(sub_prompt.contains("memory_recall"));
+    let own_chat = ergon_rs::Store::load(&p_cfg.data_dir.join("threads.json")).create_thread();
+    let own_prompt = system_prompt_for_thread(&p_cfg, &[], &own_chat, Some("Which orders are late?"));
+    assert!(!own_prompt.contains("MANAGED SUB-CHAT IDENTITY"), "a person's own chat must not report to main");
 
     // 4. HTTP routes: GET /api/sessions/overview, POST /api/sessions/sub, GET/POST /api/sessions/board
     let addr = spawn_server(env.cfg.clone());

@@ -2133,16 +2133,19 @@ fn system_prompt_for_session(
             if let Some(t) = store.threads.iter().find(|t| t.id == tid) {
                 if t.kind == "main" {
                     session_manager::render_main_coordination_prompt(&cfg.data_dir)
-                } else {
+                } else if t.rank.is_some() || !t.scope.is_empty() {
                     session_manager::render_sub_chat_prompt(
                         tid,
                         t.parent_session_id.as_deref().unwrap_or("main"),
                         &t.scope,
                         t.rank.as_deref(),
                     )
+                } else {
+                    // A person's own chat is not a worker: nothing to report to `main`.
+                    String::new()
                 }
             } else {
-                session_manager::render_sub_chat_prompt(tid, "main", "", None)
+                String::new()
             }
         }
         None => String::new(),
