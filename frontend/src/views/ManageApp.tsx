@@ -65,6 +65,7 @@ import "@/components/arc/tokens.css";
 import { PeoplePanel } from "@/shell/PeoplePanel";
 import { BoxWatchPanel } from "@/views/BoxWatchPanel";
 import { ImprovePanel } from "@/views/ImprovePanel";
+import { ShipPanel } from "@/views/ShipPanel";
 import { ADVANCED_TABS, EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
 import { Count, Dot, Empty, PersonAvatar, PhasePill, SectionTitle, Tag, TONES, WorkFlow, initialsOf } from "@/parts";
 import {
@@ -566,6 +567,7 @@ export function ManageApp({
       </section>
 
       <ImprovePanel />
+      <ShipPanel />
 
       <section aria-label="Health of the box" className="flex min-w-0 flex-col gap-2.5">
         <SectionTitle icon={HeartPulse} title="Health of the box" />

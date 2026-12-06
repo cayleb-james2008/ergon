@@ -485,20 +485,25 @@ fn resolve_hub_ingest_url(raw: &str) -> String {
 }
 
 fn relay_ticket_to_hub(ticket: &SupportTicket) -> Result<(), String> {
+    post_to_hub(&json!({
+        "idempotency_key": ticket.idempotency_key,
+        "ticket": ticket.to_json(),
+    }))
+    .map(|_| ())
+}
+
+/// Posts to the Ergon team's hub, signed. `Ok(false)` when no hub is set up.
+pub fn post_to_hub(body_val: &serde_json::Value) -> Result<bool, String> {
     let Ok(hub_url) = std::env::var("ERGON_SUPPORT_HUB_URL") else {
-        return Ok(());
+        return Ok(false);
     };
     let hub_url = hub_url.trim();
     if hub_url.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let target = resolve_hub_ingest_url(hub_url);
-    let body_val = json!({
-        "idempotency_key": ticket.idempotency_key,
-        "ticket": ticket.to_json(),
-    });
     let body_bytes =
-        serde_json::to_vec(&body_val).map_err(|e| format!("serialize hub relay: {e}"))?;
+        serde_json::to_vec(body_val).map_err(|e| format!("serialize hub relay: {e}"))?;
 
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(3))
@@ -526,7 +531,7 @@ fn relay_ticket_to_hub(ticket: &SupportTicket) -> Result<(), String> {
         }
     }
     match req.send_bytes(&body_bytes) {
-        Ok(_) => Ok(()),
+        Ok(_) => Ok(true),
         Err(ureq::Error::Status(code, _)) => Err(format!("support hub returned HTTP {code}")),
         Err(ureq::Error::Transport(t)) => Err(format!("support hub transport error: {}", t.kind())),
     }

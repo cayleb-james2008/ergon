@@ -108,6 +108,7 @@ pub use tools::{
 };
 pub mod ui;
 pub mod ui_cards;
+pub mod ship;
 pub mod update;
 pub mod watch;
 pub mod voice_engine;
@@ -2273,7 +2274,7 @@ fn system_prompt_for_session(
          {admin_tools}\
          - add_my_phone {{\"code\": \"the link or code the phone's Tailscale sign-in page shows\"}} — put your person's own phone (or laptop) on the company network so Ergon opens on it. First they set the Tailscale app's server to the company network address and press sign in.\n\
          - publish_website {{\"deploy_connector\": \"optional connector id that deploys the site\"}} — after you edit files in the website/ folder of your files, ask to put the changes on the live website. Your person sees what changed and decides; nothing goes live before their yes.\n\
-         - suggest_improvement {{\"where\": \"screen or area\", \"title\": \"...\", \"why\": \"what went wrong and how often\", \"suggestion\": \"what would help\"}} — when you notice a bug or a rough edge in Ergon itself, file a change request. A person reviews it; nothing changes by itself.\n\
+         - suggest_improvement {{\"where\": \"screen or area\", \"title\": \"...\", \"why\": \"what went wrong and how often\", \"suggestion\": \"what would help\", \"scope\": \"ergon|company\"}} — when you notice a bug or a rough edge, file a change request. First decide whose it is: \"ergon\" when the product itself is wrong and every company would meet it (then name no company, person or amount, and quote the on-screen words that are wrong in double quotes); \"company\" when it is about how this company works (its own tools, wording, data). A person reviews it; nothing changes by itself.\n\
          - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
          - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
          - record_lesson {{\"domain\": \"...\", \"slug\": \"...\", \"cue\": \"when X happens\", \"lesson\": \"do Y\", \"evidence\": \"verified run/test output\", \"confidence\": 0.9, \"verdict\": \"helped|hurt|no_observed_effect\"}} — save a verified, secret-free lesson to the company experience library.\n\

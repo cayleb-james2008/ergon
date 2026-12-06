@@ -324,6 +324,8 @@ if [ -z "${ERGON_APP:-}" ]; then
   api POST "/applications/$ERGON_APP/storages" -d '{"type":"persistent","name":"ergon-data","mount_path":"/data"}' >/dev/null
   [ -z "$CA" ] || { jq -n --rawfile c "$CA" '{type:"file",mount_path:"/etc/ergon-ca.pem",content:$c}' | api POST "/applications/$ERGON_APP/storages" -d @- >/dev/null; save ERGON_CA 1; . "$CONF"; }
 fi
+# Running again with --ref moves an existing Ergon to that version; Coolify only takes the branch when the app is made.
+[ -z "$REF_ARG" ] || api PATCH "/applications/$ERGON_APP" -d "$(jq -n --arg b "$REF" '{git_branch:$b}')" >/dev/null
 envs=$(jq -n \
   --arg url "https://$ERGON_HOST" --arg host "$ERGON_HOST" --arg pw "$ERGON_ADMIN_PASSWORD" --arg sk "$ERGON_SECRET_KEY" \
   --arg ct "$COOLIFY_TOKEN" --arg hsu "http://$HS:8080" --arg hsk "$HS_API_KEY" --arg hspub "https://$HS_HOST" --arg ca "${ERGON_CA:+/etc/ergon-ca.pem}" \

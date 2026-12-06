@@ -67,7 +67,7 @@ fn clip(text: &str, n: usize) -> String {
 // Audit log: each line carries the hash of the one before it
 // ---------------------------------------------------------------------------
 
-fn audit(root: &Config, event: &str, proposal_id: &str, actor: &str, detail: Value) {
+pub(crate) fn audit(root: &Config, event: &str, proposal_id: &str, actor: &str, detail: Value) {
     locked(|| audit_unlocked(root, event, proposal_id, actor, detail))
 }
 
@@ -657,11 +657,38 @@ pub fn post_cards(root: &Config, id: &str, admin_dirs: &[PathBuf]) -> usize {
     n
 }
 
+pub fn set_scope(root: &Config, id: &str, scope: &str) {
+    update(root, id, |p| p["scope"] = json!(scope));
+}
+
+/// What would travel to the Ergon team for this change request: refused if it says anything
+/// about this company or its people.
+pub fn ergon_ticket(root: &Config, id: &str) -> Result<Value, String> {
+    let p = get(root, id).ok_or("no such proposal")?;
+    let own: Vec<String> = crate::PeopleState::load(root)
+        .people
+        .iter()
+        .flat_map(|person| std::iter::once(person.name.clone()).chain(person.name.split_whitespace().map(str::to_string)))
+        .chain(std::env::var("ERGON_COMPANY_NAME").ok())
+        .collect();
+    let target = s(&p, "target");
+    let times = signals(root).iter().filter(|e| s(e, "target") == target).count().max(1);
+    crate::ship::ticket(target, s(&p, "title"), s(&p, "why"), s(&p, "after"), times, &own)
+}
+
 /// A yes to a change request about Ergon itself becomes a support ticket for the team. Safe to call twice.
 pub fn open_ticket(root: &Config, person_dir: &std::path::Path, person: &crate::Person, id: &str) {
     let Some(p) = get(root, id).filter(|p| s(p, "kind") == "app_change" && s(p, "status") == "accepted") else { return };
     let args = json!({"title": s(&p, "title"), "description": format!("{}\n\nSignals: {}", s(&p, "why"), p["evidence"]), "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
     let _ = crate::support_tickets::create_ticket(&root.data_dir, person_dir, &person.id, &person.name, &args);
+    if s(&p, "scope") == "ergon" && p["sent"] != true {
+        match ergon_ticket(root, id).and_then(|t| crate::ship::send(root, &t)) {
+            Ok(_) => {
+                update(root, id, |p| p["sent"] = json!(true));
+            }
+            Err(e) => crate::logging::warn("ergon::ship", &e),
+        }
+    }
 }
 
 /// Settles the card: a yes approves, a no denies. `None` for any other kind of card.

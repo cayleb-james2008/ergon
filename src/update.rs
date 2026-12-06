@@ -132,6 +132,9 @@ pub struct Config {
     pub may_apply: bool,
     /// Install releases without a Sigstore signature; honoured only for a non-default API.
     pub allow_unsigned: bool,
+    /// Hex Ed25519 key of a private release host (`<PREFIX>_UPDATE_PUBKEY`); it must have signed
+    /// `SHA256SUMS`. Never used for GitHub, which has its own signature.
+    pub pubkey: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -144,6 +147,7 @@ pub struct Release {
     pub asset_size: Option<u64>,
     pub sums_url: Option<String>,
     pub sums_bundle_url: Option<String>,
+    pub sums_sig_url: Option<String>,
     pub digest: Option<String>,
 }
 
@@ -262,6 +266,7 @@ pub fn parse_release(v: &Value, bin: &str) -> Result<Release, String> {
         .to_string();
     let sums_url = find("SHA256SUMS").and_then(|a| a["browser_download_url"].as_str()).map(|s| s.to_string());
     let sums_bundle_url = find("SHA256SUMS.sigstore.json").and_then(|a| a["browser_download_url"].as_str()).map(|s| s.to_string());
+    let sums_sig_url = find("SHA256SUMS.sig").and_then(|a| a["browser_download_url"].as_str()).map(|s| s.to_string());
     let digest = asset["digest"]
         .as_str()
         .and_then(|d| d.strip_prefix("sha256:"))
@@ -283,6 +288,7 @@ pub fn parse_release(v: &Value, bin: &str) -> Result<Release, String> {
         asset_size: asset["size"].as_u64(),
         sums_url,
         sums_bundle_url,
+        sums_sig_url,
         digest,
     })
 }
@@ -398,6 +404,7 @@ impl Updater {
             allow_dev: var("DEV").as_deref() == Some("1"),
             may_apply,
             allow_unsigned: var("ALLOW_UNSIGNED").as_deref() == Some("1"),
+            pubkey: var("PUBKEY"),
         };
         let mut up = Updater::new(cfg);
         up.mode_path = mode_path;
@@ -624,6 +631,11 @@ impl Updater {
                     if mode == Mode::Auto && snap["available"] == json!(true) {
                         if let Err(e) = me.apply_unattended() {
                             me.state.lock().unwrap().error = Some(e);
+                        } else if std::env::var("ERGON_UPDATE_RESTART").is_ok_and(|v| v == "1") && me.state.lock().unwrap().applied.is_some() {
+                            // A managed computer: nobody is there to press restart.
+                            if let Err(e) = me.restart() {
+                                me.state.lock().unwrap().error = Some(e);
+                            }
                         }
                     }
                 }
@@ -642,7 +654,8 @@ fn install(cfg: &Config, rel: &Release) -> Result<(), String> {
         }
     }
     let u = rel.sums_url.as_ref().ok_or("the release has no checksum, so it will not be installed")?;
-    let bundle_url = match (&rel.sums_bundle_url, cfg.allow_unsigned && !github_only) {
+    let pinned = cfg.pubkey.as_ref().filter(|_| !github_only);
+    let bundle_url = match (&rel.sums_bundle_url, pinned.is_some() || (cfg.allow_unsigned && !github_only)) {
         (_, true) => None,
         (Some(b), false) => Some(b),
         (None, false) => return Err("the release is not signed (no SHA256SUMS.sigstore.json), so it will not be installed".to_string()),
@@ -653,6 +666,14 @@ fn install(cfg: &Config, rel: &Release) -> Result<(), String> {
         let identity = format!("https://github.com/{}/.github/workflows/release.yml@refs/", cfg.repo);
         crate::sigstore::verify_blob(&sums, &bundle, &identity, RELEASE_ISSUER)
             .map_err(|e| format!("the release's signature does not check out ({e}), so it will not be installed"))?;
+    }
+    if let Some(key) = pinned {
+        let sig = rel.sums_sig_url.as_ref().ok_or("the release is not signed (no SHA256SUMS.sig), so it will not be installed")?;
+        let sig = http_get(sig, MAX_JSON_BYTES, false)?;
+        let (key, sig) = (unhex(key).ok_or("the pinned release key is not hex")?, unhex(String::from_utf8_lossy(&sig).trim()).ok_or("the release's signature is not hex")?);
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+            .verify(&sums, &sig)
+            .map_err(|_| "the release's signature does not check out, so it will not be installed")?;
     }
     let sums = String::from_utf8_lossy(&sums);
     let expected = hash_from_sums(&sums, &rel.asset_name).ok_or_else(|| format!("SHA256SUMS has no entry for {}", rel.asset_name))?;
@@ -695,6 +716,13 @@ fn install(cfg: &Config, rel: &Release) -> Result<(), String> {
         return Err(e);
     }
     Ok(())
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 || !s.is_ascii() {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
 }
 
 fn file_name(p: &Path) -> String {
@@ -1290,6 +1318,7 @@ mod tests {
             allow_dev: false,
             may_apply,
             allow_unsigned: true,
+            pubkey: None,
         })
     }
 
@@ -1415,6 +1444,7 @@ mod tests {
             asset_size: None,
             sums_url: Some("https://github.com/o/r/releases/download/v0.3.0/SHA256SUMS".into()),
             sums_bundle_url: None,
+            sums_sig_url: None,
             digest: Some(sha256_hex(&new)),
         };
         assert!(install(&cfg, &rel).unwrap_err().contains("not signed"));
@@ -1428,7 +1458,7 @@ mod tests {
         let dir = tmp("modes");
         let exe = fake_exe(&dir, "0.2.0");
         // No server at all: any network call would error, and off mode records nothing.
-        let off = Updater::new(Config { bin: "ergon", current: "0.2.0", repo: "o/r".into(), api: "http://127.0.0.1:1".into(), mode: Mode::Off, exe: exe.clone(), allow_dev: false, may_apply: true, allow_unsigned: true });
+        let off = Updater::new(Config { bin: "ergon", current: "0.2.0", repo: "o/r".into(), api: "http://127.0.0.1:1".into(), mode: Mode::Off, exe: exe.clone(), allow_dev: false, may_apply: true, allow_unsigned: true, pubkey: None });
         let snap = off.check_now();
         assert_eq!((snap["checked_at"].clone(), snap["error"].clone()), (Value::Null, Value::Null));
         assert!(off.apply().unwrap_err().contains("turned off"));
@@ -1444,7 +1474,7 @@ mod tests {
     fn an_unreachable_or_insecure_api_reports_an_error_and_changes_nothing() {
         let dir = tmp("neterr");
         let exe = fake_exe(&dir, "0.2.0");
-        let down = Updater::new(Config { bin: "ergon", current: "0.2.0", repo: "o/r".into(), api: "http://127.0.0.1:1".into(), mode: Mode::Notify, exe: exe.clone(), allow_dev: false, may_apply: true, allow_unsigned: true });
+        let down = Updater::new(Config { bin: "ergon", current: "0.2.0", repo: "o/r".into(), api: "http://127.0.0.1:1".into(), mode: Mode::Notify, exe: exe.clone(), allow_dev: false, may_apply: true, allow_unsigned: true, pubkey: None });
         let snap = down.check_now();
         assert!(snap["error"].as_str().unwrap().contains("could not reach"), "{snap}");
         assert_eq!(snap["available"], json!(false));
@@ -1496,6 +1526,7 @@ mod tests {
             allow_dev: false,
             may_apply: true,
             allow_unsigned: true,
+            pubkey: None,
         };
         let rel = Release {
             version: "0.3.0".into(),
@@ -1506,6 +1537,7 @@ mod tests {
             asset_size: None,
             sums_url: Some("http://127.0.0.1:1/dl/SHA256SUMS".into()),
             sums_bundle_url: Some("http://127.0.0.1:1/dl/SHA256SUMS.sigstore.json".into()),
+            sums_sig_url: None,
             digest: None,
         };
         let e = install(&cfg, &rel).unwrap_err();
@@ -1570,7 +1602,7 @@ mod tests {
         if cfg!(feature = "management") {
             assert_eq!(default_repo(), MANAGEMENT_REPO);
             let exe = std::env::temp_dir().join("ergon-update-cross-edition-test");
-            let up = Updater::new(Config { bin: "ergon", current: "0.1.0", repo: PUBLIC_REPO.into(), api: DEFAULT_API.into(), mode: Mode::Notify, exe, allow_dev: true, may_apply: true, allow_unsigned: false });
+            let up = Updater::new(Config { bin: "ergon", current: "0.1.0", repo: PUBLIC_REPO.into(), api: DEFAULT_API.into(), mode: Mode::Notify, exe, allow_dev: true, may_apply: true, allow_unsigned: false, pubkey: None });
             let e = up.apply_authorized().unwrap_err();
             assert!(e.contains("management edition"), "{e}");
             let snap = up.check_now();

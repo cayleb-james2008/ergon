@@ -172,6 +172,7 @@ fn start_server_with_mock_updater(
             allow_dev: true,
             may_apply: gate_token.is_none(),
             allow_unsigned: true,
+            pubkey: None,
         })
         .with_mode_path(mode_path),
     );

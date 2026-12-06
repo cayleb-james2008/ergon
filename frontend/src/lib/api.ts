@@ -5349,3 +5349,10 @@ export const twoStepStatus = () => call<{ enabled: boolean }>("/api/auth/two-ste
 export const twoStepBegin = () => call<{ secret: string; otpauth: string }>("/api/auth/two-step/begin", { method: "POST", body: {} });
 export const twoStepConfirm = (code: string) => call<{ enabled: boolean }>("/api/auth/two-step/confirm", { method: "POST", body: { code } });
 export const twoStepDisable = (code: string) => call<{ enabled: boolean }>("/api/auth/two-step/disable", { method: "POST", body: { code } });
+
+export type Fix = { id: string; title: string; status: string; times: number; risk?: string; lines?: number; files?: string[]; patch?: string; result?: { version?: string; error?: string } | null; undo?: { reason?: string } };
+export type ShipOverview = { operator: boolean; tickets: Fix[]; policy: Record<"low" | "normal" | "guarded", "ask" | "auto"> };
+export const getShip = () => call<ShipOverview>("/api/ship");
+export const setShipRule = (risk: string, rule: "ask" | "auto") => call<ShipOverview["policy"]>("/api/ship/policy", { method: "POST", body: { risk, rule } });
+export const actOnFix = (id: string, action: "draft" | "build" | "approve" | "reject" | "undo", confirm = false) =>
+  call<unknown>(`/api/ship/${encodeURIComponent(id)}/${action}`, { method: "POST", body: { confirm } });

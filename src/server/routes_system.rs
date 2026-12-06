@@ -2245,6 +2245,16 @@ pub(super) fn try_route_system(
             if !parsed.is_object() {
                 return Some(respond_err(stream, 400, "JSON object body is required"));
             }
+            // A fix for Ergon itself, from a company: only the operator takes them.
+            if parsed["ergon_fix"].is_object() {
+                if !crate::ship::is_operator() {
+                    return Some(respond_err(stream, 404, "not found"));
+                }
+                return Some(match crate::ship::intake(&root_cfg, &parsed["ergon_fix"]) {
+                    Ok(t) => respond_json(stream, 200, &json!({"ok": true, "id": t["id"]})),
+                    Err(e) => respond_err(stream, 400, &e),
+                });
+            }
             match support_tickets::ingest_ticket(&root_cfg.data_dir, &parsed) {
                 Ok((t, deduplicated)) => respond_json(
                     stream,

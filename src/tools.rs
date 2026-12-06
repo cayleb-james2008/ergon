@@ -2525,8 +2525,17 @@ pub fn execute_tool_full(
             let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
             let target = format!("screen:{}", text("where").to_lowercase().replace(' ', "-"));
             let p = crate::improve::propose(&root_cfg, &format!("agent:{}", ctx.person_id), "app_change", &target, &text("title"), &text("why"), &text("suggestion"), &[])?;
-            let p = crate::improve::test(&root_cfg, p["id"].as_str().unwrap_or(""), &|_: &str, _: &str| Err(String::new()))?;
-            Ok(format!("filed as {}; an administrator will see it and decide. Continue with the rest of the task.", p["id"].as_str().unwrap_or("a change request")))
+            let id = p["id"].as_str().unwrap_or("").to_string();
+            // Ergon's own fault or this company's matter? Only the first may travel, and only if it says nothing about anyone here.
+            let mut note = "";
+            if crate::ship::scope("app_change", &text("scope")) == "ergon" {
+                match crate::improve::ergon_ticket(&root_cfg, &id) {
+                    Ok(_) => crate::improve::set_scope(&root_cfg, &id, "ergon"),
+                    Err(_) => note = " It mentions this company or a person, so it stays here and is not sent to the Ergon team.",
+                }
+            }
+            crate::improve::test(&root_cfg, &id, &|_: &str, _: &str| Err(String::new()))?;
+            Ok(format!("filed as {id}; an administrator will see it and decide.{note} Continue with the rest of the task."))
         }
         "file_support_ticket" => {
             let root_cfg = Config {
