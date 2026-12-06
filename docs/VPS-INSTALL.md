@@ -6,7 +6,7 @@ You need a Linux server (Debian or Ubuntu are the usual choices) and a domain na
 curl -fsSL https://raw.githubusercontent.com/cayleb-james2008/ergon/main/deploy/install-server.sh | sudo bash -s -- ergon.example.com
 ```
 
-It installs Docker if it is missing, starts Ergon and Caddy, and prints the address and the admin password. Caddy gets the HTTPS certificate from Let's Encrypt by itself and renews it. Run it again any time: it keeps the saved settings and password.
+It installs Docker if it is missing, starts Ergon and Caddy, and prints the address, the admin password and the recovery code. On a first install it asks you to type the last 4 characters of the recovery code to show you saved it (it asks 3 times at most, and skips the question when nobody is at a keyboard). Caddy gets the HTTPS certificate from Let's Encrypt by itself and renews it. Run it again any time: it keeps the saved settings and password.
 
 Everything is in `/opt/ergon`:
 
@@ -15,6 +15,7 @@ Everything is in `/opt/ergon`:
 | Settings and the admin password | `ergon.conf` (only root can read it) |
 | Company data | Docker volume `ergon_ergon_data` (survives updates and restarts) |
 | Backups | `backups/`, made nightly at 03:15 with Ergon's own backup tool; the newest 14 are kept. Copy them off the server too. They do not contain the vault key (`ERGON_SECRET_KEY` in `ergon.conf`), so keep a copy of `ergon.conf` somewhere else: without it, restored connector passwords and sign-ins cannot be read. Only root can read the backups folder; a log of each nightly run is in `backups/backup.log` |
+| Recovery code | `sudo /opt/ergon/recovery-code.sh` prints it again. It is `ERGON_SECRET_KEY` in 8 groups of 8, and it unlocks saved passwords and sign-ins when a backup is restored: put it back as `ERGON_SECRET_KEY` in `ergon.conf`, dashes and all. Keep it in a password manager. Box Health on the Company page stays amber until an admin presses "I've saved the recovery code", and turns amber again if the key changes |
 | Update | `sudo /opt/ergon/update.sh`: backs up, pulls the newest Ergon, and puts the old one back if the new one does not answer |
 
 Options: `--tls-internal` (Caddy's own private certificate, for tests or a server with no public name), `--image` (another Ergon image), `--dir`, `--http-port`, `--https-port`.

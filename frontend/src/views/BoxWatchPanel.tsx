@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Activity, ArchiveRestore, DatabaseBackup, EyeOff, HardDrive, KeyRound, Lock, MemoryStick, RefreshCw, ShieldCheck, type LucideIcon } from "lucide-react";
-import { getBoxWatch, type BoxWatch, type WatchStatus } from "@/lib/api";
+import { confirmRecoverySaved, getBoxWatch, type BoxWatch, type WatchStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 const DOT: Record<WatchStatus, string> = { ok: "bg-dot-green", warn: "bg-dot-amber", bad: "bg-dot-red", na: "bg-track" };
 const WORD: Record<WatchStatus, string> = { ok: "All good", warn: "Needs a look", bad: "Needs attention", na: "Not covered" };
 const COVER = { covered: ["Covered", "bg-dot-green"], partly: ["Partly", "bg-dot-amber"], not_covered: ["Not covered", "bg-track"] } as const;
-const ICON: Record<string, LucideIcon> = { backup: DatabaseBackup, restore: ArchiveRestore, disk: HardDrive, memory: MemoryStick, update: RefreshCw, signins: KeyRound, cert: Lock };
+const ICON: Record<string, LucideIcon> = { backup: DatabaseBackup, restore: ArchiveRestore, disk: HardDrive, memory: MemoryStick, update: RefreshCw, signins: KeyRound, cert: Lock, recovery: ShieldCheck };
 const HEADLINE: Record<WatchStatus, string> = {
   ok: "The box is healthy",
   warn: "The box needs a look",
@@ -34,6 +34,14 @@ export function BoxWatchPanel() {
     const t = window.setInterval(() => void load(), 60_000);
     return () => window.clearInterval(t);
   }, [load]);
+
+  const saveRecovery = async () => {
+    setBusy(true);
+    const res = await confirmRecoverySaved();
+    setBusy(false);
+    if (res.ok) setWatch(res.data);
+    else toast.error(res.error || "Could not save that.");
+  };
 
   if (!watch) return <p className="text-sm text-ink-3">Loading…</p>;
   const seen = watch.checks.filter((c) => c.status !== "na");
@@ -66,6 +74,11 @@ export function BoxWatchPanel() {
             </div>
             <div className="text-title font-medium tracking-tight text-ink tabular-nums">{c.big}</div>
             <p className="text-sm text-ink-2">{c.detail}</p>
+            {c.id === "recovery" && c.status === "warn" && c.big !== "Cannot read" && (
+              <Button size="sm" variant="outline" className="mt-2 self-start" loading={busy} onClick={() => void saveRecovery()}>
+                I've saved the recovery code
+              </Button>
+            )}
           </li>
           );
         })}
