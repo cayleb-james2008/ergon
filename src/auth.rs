@@ -441,6 +441,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         {
             RouteAccess::RequireAdmin
         }
+        (_, p) if p == "/api/import/sources" || p.starts_with("/api/import/sources/") => RouteAccess::RequireAdmin,
         ("GET", "/api/evolution/scores") => RouteAccess::AuthenticatedSelf,
         ("GET", p) if p.starts_with("/api/evolution/history/") => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/evolution/outcomes") => RouteAccess::AuthenticatedSelf,

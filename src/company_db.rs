@@ -398,7 +398,7 @@ pub fn render_company_memory_for_prompt(
 // Company DB Query Engine
 // ---------------------------------------------------------------------------
 
-fn value_matches_query(v: &Value, q_lower: &str) -> bool {
+pub(crate) fn value_matches_query(v: &Value, q_lower: &str) -> bool {
     match v {
         Value::String(s) => s.to_ascii_lowercase().contains(q_lower),
         Value::Number(n) => n.to_string().to_ascii_lowercase().contains(q_lower),
@@ -803,8 +803,7 @@ pub fn query_company_db(
             Ok(json!({ "table": "memory", "total": total, "limit": limit, "rows": rows }))
         }
         "imports" | "imported" => {
-            let rows = crate::import::query_rows(root_data_dir, role, &table_norm)?;
-            let (total, rows) = filter_and_cap(rows, q, limit);
+            let (total, rows) = crate::import::query(root_data_dir, role, &table_norm, q, limit)?;
             Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
         }
         "summary" => {
