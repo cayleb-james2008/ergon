@@ -11,7 +11,7 @@ use crate::tools::{atomic_write_bytes_with_mode, sandbox_path};
 use crate::secret_store::{delete_secret, set_secret};
 use crate::{import_db, import_mail, import_web, tables, Config};
 use serde_json::{json, Map, Value};
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const MAX_ROWS: usize = 1_000_000;
@@ -46,7 +46,8 @@ impl<R: Read> Iterator for Csv<R> {
     type Item = Row;
     fn next(&mut self) -> Option<Row> {
         let (mut row, mut field, mut quoted, mut seen) = (Vec::new(), Vec::new(), false, false);
-        let done = |row: &mut Vec<String>, field: &mut Vec<u8>| row.push(String::from_utf8_lossy(&std::mem::take(field)).into_owned());
+        // Old exports are often Windows-1252, not UTF-8: a cell that is not valid UTF-8 is read byte for byte as Latin-1.
+        let done = |row: &mut Vec<String>, field: &mut Vec<u8>| row.push(String::from_utf8(std::mem::take(field)).unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect()));
         loop {
             let b = match self.bytes.next() {
                 None if !seen => return None,
@@ -76,12 +77,44 @@ impl<R: Read> Iterator for Csv<R> {
     }
 }
 
+fn outside_quotes(b: &[u8]) -> impl Iterator<Item = &u8> {
+    let mut q = false;
+    b.iter().filter(move |c| { if **c == b'"' { q = !q; } !q })
+}
+
 pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
-    let f = std::fs::File::open(path).map_err(|e| format!("could not open file: {e}"))?;
-    let mut rows = Csv { bytes: BufReader::new(f).bytes().peekable(), delim };
-    let columns = rows.next().ok_or("the file is empty")??
-        .into_iter().map(|c| c.trim_start_matches('\u{feff}').to_string()).collect();
-    Ok(Table { columns, rows: Box::new(rows) })
+    let mut f = std::fs::File::open(path).map_err(|e| format!("could not open file: {e}"))?;
+    let mut bom = [0u8; 2];
+    let n = f.read(&mut bom).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    // shortcut: a UTF-16 file (Excel's "Unicode Text") is read whole into memory, so it must stay under 200 MB.
+    let src: Box<dyn Read> = match (n, bom) {
+        (2, [0xFF, 0xFE]) | (2, [0xFE, 0xFF]) => {
+            let mut raw = Vec::new();
+            f.take(200 << 20).read_to_end(&mut raw).map_err(|e| e.to_string())?;
+            let le = raw[0] == 0xFF;
+            let units: Vec<u16> = raw[2..].chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
+            Box::new(std::io::Cursor::new(String::from_utf16_lossy(&units).into_bytes()))
+        }
+        _ => Box::new(f),
+    };
+    // The separator is whichever of , ; tab | the first 8 KB uses most (a ".csv" from a European system often uses ;).
+    let mut sample = vec![0u8; 8192];
+    let mut got = 0;
+    let mut src = src;
+    while got < sample.len() { match src.read(&mut sample[got..]).map_err(|e| e.to_string())? { 0 => break, k => got += k } }
+    sample.truncate(got);
+    let delim = [b',', b';', b'\t', b'|'].into_iter().max_by_key(|d| (outside_quotes(&sample).filter(|b| *b == d).count(), *d == delim)).unwrap_or(delim);
+    let mut rows = Csv { bytes: BufReader::new(std::io::Cursor::new(sample).chain(src)).bytes().peekable(), delim };
+    // Exports often start with title lines above the real header: the header is the first row that is nearly as full as the fullest of the first 20.
+    let mut head: Vec<Vec<String>> = Vec::new();
+    for r in rows.by_ref().take(20) { head.push(r?); }
+    let filled = |r: &Vec<String>| r.iter().filter(|c| !c.trim().is_empty()).count();
+    let widest = head.iter().map(filled).max().ok_or("the file is empty")?;
+    let at = head.iter().position(|r| filled(r) * 5 >= widest * 4).unwrap_or(0);
+    let mut it = head.into_iter().skip(at);
+    let columns = it.next().ok_or("the file is empty")?.into_iter().map(|c| c.trim_start_matches('\u{feff}').to_string()).collect();
+    Ok(Table { columns, rows: Box::new(it.map(Ok).chain(rows)) })
 }
 
 fn text(v: &Value) -> String {
