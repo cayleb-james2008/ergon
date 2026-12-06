@@ -256,6 +256,43 @@ fn matches_family(stored: &str, requested: &str) -> bool {
     stored == trimmed || stored == normalize_explicit_family(trimmed)
 }
 
+/// One bar per task family and one record per run would grow forever.
+/// Keep each bar's recent runs (and its best), and the most recently used
+/// families; accepted bars are what a person signed off, so they stay.
+fn trim_bars(bars: &mut Vec<StoredBar>) {
+    const MAX_RUNS_PER_BAR: usize = 50;
+    const MAX_BARS: usize = 300;
+    for s in bars.iter_mut() {
+        let runs = &mut s.bar.runs;
+        if runs.len() > MAX_RUNS_PER_BAR {
+            let cut = runs.len() - MAX_RUNS_PER_BAR;
+            let best = s.bar.best_run_id.clone();
+            let mut i = 0;
+            runs.retain(|r| {
+                i += 1;
+                i > cut || best.as_deref() == Some(r.run_id.as_str())
+            });
+            let kept: std::collections::HashSet<&str> = runs.iter().map(|r| r.run_id.as_str()).collect();
+            s.run_digests.retain(|id, _| kept.contains(id.as_str()));
+        }
+    }
+    if bars.len() > MAX_BARS {
+        let last_used = |s: &StoredBar| s.bar.runs.last().map(|r| r.ts_ms).unwrap_or(s.bar.updated_ms);
+        let mut ages: Vec<u64> = bars.iter().filter(|s| s.bar.status != STATUS_ACCEPTED).map(last_used).collect();
+        ages.sort_unstable();
+        let drop = (bars.len() - MAX_BARS).min(ages.len());
+        if drop > 0 {
+            let cutoff = ages[drop - 1];
+            let mut dropped = 0;
+            bars.retain(|s| {
+                let go = dropped < drop && s.bar.status != STATUS_ACCEPTED && last_used(s) <= cutoff;
+                dropped += go as usize;
+                !go
+            });
+        }
+    }
+}
+
 fn load_stored_unlocked(person_data_dir: &Path) -> Vec<StoredBar> {
     let path = quality_bars_path(person_data_dir);
     let Ok(text) = std::fs::read_to_string(&path) else {
@@ -899,6 +936,7 @@ pub fn record_task_run(
         let criteria = stored.bar.criteria.clone();
         let task_family = stored.bar.task_family.clone();
 
+        trim_bars(&mut bars);
         let _ = save_stored_unlocked(person_data_dir, &bars);
 
         json!({

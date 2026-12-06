@@ -33,6 +33,10 @@ const MAX_RECOMMENDATIONS: usize = 6;
 const HOST_SCAN_CACHE_TTL_MS: u64 = 5 * 60 * 1000;
 
 static HOST_APP_CACHE: Mutex<Option<(u64, HashSet<String>)>> = Mutex::new(None);
+/// Workspace and history signals per person. Every agent turn lists plugins,
+/// and re-reading the whole workspace each time made a run's cost grow with it.
+type Signals = BTreeMap<String, SignalAccum>;
+static SIGNAL_CACHE: Mutex<BTreeMap<std::path::PathBuf, (u64, Signals)>> = Mutex::new(BTreeMap::new());
 
 #[derive(Clone, Debug)]
 pub struct PluginRecommendation {
@@ -77,7 +81,7 @@ impl PluginRecommendation {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct SignalAccum {
     score: u32,
     sources: BTreeSet<String>,
@@ -1036,9 +1040,23 @@ pub fn detect_recommendations_for_plugins(
     air_gapped: bool,
     rescan_host: bool,
 ) -> Vec<PluginRecommendation> {
-    let mut accums: BTreeMap<String, SignalAccum> = BTreeMap::new();
-    scan_workspace_signals(person_data_dir, &mut accums);
-    scan_person_history(person_data_dir, &mut accums);
+    let now = records::now_millis();
+    let cached = SIGNAL_CACHE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(person_data_dir)
+        .filter(|(ts, _)| !rescan_host && now.saturating_sub(*ts) < HOST_SCAN_CACHE_TTL_MS)
+        .map(|(_, a)| a.clone());
+    let mut accums = cached.unwrap_or_else(|| {
+        let mut fresh = BTreeMap::new();
+        scan_workspace_signals(person_data_dir, &mut fresh);
+        scan_person_history(person_data_dir, &mut fresh);
+        SIGNAL_CACHE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(person_data_dir.to_path_buf(), (now, fresh.clone()));
+        fresh
+    });
     scan_host_apps(rescan_host, &mut accums);
 
     let mut out = Vec::new();
