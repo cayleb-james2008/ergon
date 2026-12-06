@@ -4,7 +4,7 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
-## Unreleased
+## 0.51.2 - 2026-12-06
 
 - The management console now has six places: Company, People, Library, Office desk, Help requests and Advanced (agent runs, model keys, readiness, security and audit, growth loops). Company shows what needs a decision, with the approval buttons right there.
 
