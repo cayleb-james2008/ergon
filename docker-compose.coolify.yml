@@ -27,7 +27,7 @@ services:
       ERGON_ALLOWED_HOSTS: "${ERGON_ALLOWED_HOSTS:-${SERVICE_FQDN_ERGON:-}}"
       # Default provider + model: OpenCode Go ($20/employee plan) with hy4-flash.
       # Leave ERGON_MODEL_API_KEY blank if an admin assigns each employee's seat key in the management app (AI Keys).
-      ERGON_MODEL_BASE_URL: "${ERGON_MODEL_BASE_URL:-https://opencode.ai/zen/go/v1}"
+      ERGON_MODEL_BASE_URL: "${ERGON_MODEL_BASE_URL:-https://opencode.ai/inference/go/openai/v1}"
       ERGON_MODEL_ID: "${ERGON_MODEL_ID:-hy4-flash}"
       ERGON_MODEL_API_KEY: "${ERGON_MODEL_API_KEY:-}"
       # First-boot Admin. Recommended: set both of these (the Admin exists the moment the container

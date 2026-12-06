@@ -131,7 +131,7 @@ fn office(name: &str, connector: &str, calls: Vec<Value>) -> Office {
         workspace_dir: workspace.clone(),
         memory_path: data_dir.join("memory.md"),
         model_base_url: format!("http://127.0.0.1:{}/v1", model(replies, id.clone())),
-        model_id: "deepseek-v4.1-flash".to_string(),
+        model_id: "hy4-flash".to_string(),
         api_key: Some("test-key".to_string()),
     };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

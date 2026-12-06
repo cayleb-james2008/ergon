@@ -48,7 +48,7 @@ fn test_config(root: &Path, api_key: Option<&str>, model_base: String) -> Config
         workspace_dir,
         memory_path: data_dir.join("memory.md"),
         model_base_url: model_base,
-        model_id: "deepseek-v4.1-flash".to_string(),
+        model_id: "hy4-flash".to_string(),
         api_key: api_key.map(|k| k.to_string()),
     }
 }

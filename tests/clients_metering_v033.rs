@@ -690,7 +690,7 @@ fn metering_summary_rollup_and_filters() {
             finished: true,
             answered: false,
             usage: records::RunUsage {
-                model_id: "deepseek-v4.1-flash".into(),
+                model_id: "hy4-flash".into(),
                 calls: 1,
                 prompt_tokens: 400,
                 completion_tokens: 200,

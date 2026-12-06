@@ -323,7 +323,7 @@ fn per_employee_encrypted_model_key_isolation_and_rbac() {
         addr,
         "POST",
         "/api/config",
-        r#"{"model_base_url":"https://opencode.ai/zen/go/v1","model_id":"deepseek-v4.1-flash"}"#,
+        r#"{"model_base_url":"https://opencode.ai/inference/go/openai/v1","model_id":"hy4-flash"}"#,
         &[("Authorization", &alice_auth)],
     );
     assert_eq!(st, 403);
@@ -397,7 +397,7 @@ fn per_employee_encrypted_model_key_isolation_and_rbac() {
             addr,
             "POST",
             "/api/management/model-keys",
-            &json!({"user_id": alice_id, "api_key": key, "model_base_url": provider_url, "model_id": "deepseek-v4.1-flash"}).to_string(),
+            &json!({"user_id": alice_id, "api_key": key, "model_base_url": provider_url, "model_id": "hy4-flash"}).to_string(),
             &[("Authorization", &admin_auth)],
         )
     };

@@ -243,7 +243,6 @@ const DEFAULT_MODEL_PRICING: ModelPricingMap = {
   "gpt-4o-mini": { input_per_1m_usd: 0.15, output_per_1m_usd: 0.6, cached_input_per_1m_usd: 0.075 },
   "gpt-4o": { input_per_1m_usd: 2.5, output_per_1m_usd: 10.0, cached_input_per_1m_usd: 1.25 },
   "claude-3-5-sonnet": { input_per_1m_usd: 3.0, output_per_1m_usd: 15.0, cached_input_per_1m_usd: 0.3 },
-  "deepseek-chat": { input_per_1m_usd: 0.27, output_per_1m_usd: 1.1, cached_input_per_1m_usd: 0.07 },
   "qwen2.5:3b": { input_per_1m_usd: 0.0, output_per_1m_usd: 0.0, cached_input_per_1m_usd: 0.0 },
 };
 
