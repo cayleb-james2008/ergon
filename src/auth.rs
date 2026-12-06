@@ -472,8 +472,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             "POST",
             "/api/voice/install"
                 | "/api/voice/install/cancel"
-                | "/api/voice/uninstall"
-                | "/api/voice/settings",
+                | "/api/voice/uninstall",
         ) => {
             RouteAccess::RequireAdmin
         }
@@ -481,6 +480,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         | (
             "POST",
             "/api/voice/turn"
+                | "/api/voice/settings"
                 | "/api/voice/turn-check"
                 | "/api/voice/stt"
                 | "/api/voice/tts",

@@ -192,7 +192,6 @@ fn scoped_api_keys_need_the_admin_scope_on_every_admin_route() {
         ("POST", "/api/update/mode", json!({"mode": "off"})),
         ("GET", "/api/improve", Value::Null),
         ("GET", "/api/desk/inbox", Value::Null),
-        ("POST", "/api/voice/settings", json!({"voice": "af_nova"})),
     ] {
         let r = call(c.addr, method, path, &body, &[("X-Ergon-Api-Key", &rw)]);
         assert_eq!(r.status, 403, "read/write key reached {method} {path}: {}", r.body);
@@ -232,9 +231,6 @@ fn company_wide_settings_are_admin_only_and_employee_routes_still_work() {
         let r = call(c.addr, "POST", path, &json!({"artifact_id": "x"}), &[("Cookie", pat)]);
         assert_eq!(r.status, 403, "pm reached {path}: {}", r.body);
     }
-
-    let r = call(c.addr, "POST", "/api/voice/settings", &json!({"voice": "af_nova"}), &[("Cookie", mia)]);
-    assert_eq!(r.status, 403, "member changed company voice: {}", r.body);
 
     // Employees can still file signals and proposals, and nothing else in the queue.
     let r = call(c.addr, "POST", "/api/improve/signal", &json!({"kind": "redo", "target": "x"}), &[("Cookie", mia)]);

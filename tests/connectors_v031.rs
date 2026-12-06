@@ -399,12 +399,12 @@ fn folder_watch_ingest_stability_dedup_and_security() {
     let watch_dir = td.root.join("dropzone");
     std::fs::create_dir_all(&watch_dir).unwrap();
 
-    // Serve with an extra allowed non-loopback host to verify loopback-only rejection.
+    // A non-loopback Host is refused. (Listing it in allowed hosts would turn accounts on.)
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let cfg_srv = td.cfg.clone();
     std::thread::spawn(move || {
-        let _ = serve_with_hosts(listener, cfg_srv, None, vec!["desk.tailnet.ts.net".to_string()]);
+        let _ = serve_with_hosts(listener, cfg_srv, None, vec![]);
     });
     std::thread::sleep(Duration::from_millis(40));
 
