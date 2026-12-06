@@ -21,11 +21,16 @@ const MIN_SESSION_TTL_SECS: u64 = 300;
 const MAX_SESSION_TTL_SECS: u64 = 30 * 86_400;
 const OIDC_PENDING_TTL_MS: u64 = 10 * 60 * 1000;
 const MAX_PENDING_OIDC: usize = 256;
+/// Short-lived cookie holding sha256(state), so a callback only completes in the browser
+/// that started the sign-in (no login CSRF with an attacker's own state).
+pub const OIDC_STATE_COOKIE: &str = "ergon_oidc";
 const LOGIN_FAIL_WINDOW_MS: u64 = 5 * 60 * 1000;
 const LOGIN_FAIL_LIMIT: usize = 10;
 /// Wrong passwords for one account from all addresses together.
 const ACCOUNT_FAIL_WINDOW_MS: u64 = 15 * 60 * 1000;
 const ACCOUNT_FAIL_LIMIT: usize = 30;
+/// Failed sign-ins from one address across all names, checked before any password hashing.
+const IP_FAIL_LIMIT: usize = 50;
 /// Most sign-in counters or remembered addresses kept before old ones are dropped.
 const MAX_LOGIN_RECORDS: usize = 10_000;
 
@@ -792,6 +797,8 @@ pub struct OidcConfig {
     pub default_role: Role,
     pub role_claim: String,
     pub auto_provision: bool,
+    /// When non-empty, new SSO accounts are only created for verified emails in these domains.
+    pub allowed_email_domains: Vec<String>,
 }
 
 impl Default for OidcConfig {
@@ -805,7 +812,9 @@ impl Default for OidcConfig {
             scopes: "openid profile email".to_string(),
             default_role: Role::Member,
             role_claim: "role".to_string(),
-            auto_provision: true,
+            // Off unless an administrator turns it on: any account at the IdP would get in.
+            auto_provision: false,
+            allowed_email_domains: Vec::new(),
         }
     }
 }
@@ -827,6 +836,7 @@ impl OidcConfig {
             "default_role": self.default_role.as_str(),
             "role_claim": self.role_claim,
             "auto_provision": self.auto_provision,
+            "allowed_email_domains": self.allowed_email_domains,
         })
     }
 
@@ -841,6 +851,7 @@ impl OidcConfig {
             "default_role": self.default_role.as_str(),
             "role_claim": self.role_claim,
             "auto_provision": self.auto_provision,
+            "allowed_email_domains": self.allowed_email_domains,
         })
     }
 
@@ -879,6 +890,7 @@ impl OidcConfig {
         if let Some(b) = v["auto_provision"].as_bool() {
             cfg.auto_provision = b;
         }
+        cfg.allowed_email_domains = parse_email_domains(&v["allowed_email_domains"]);
         cfg
     }
 
@@ -977,10 +989,28 @@ pub fn url_encode_component(s: &str) -> String {
     out
 }
 
+/// Lowercased, non-empty domain names from a JSON array (or comma-separated string).
+fn parse_email_domains(v: &Value) -> Vec<String> {
+    let items: Vec<String> = match v {
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        Value::String(s) => s.split(',').map(str::to_string).collect(),
+        _ => Vec::new(),
+    };
+    items
+        .iter()
+        .map(|d| d.trim().trim_start_matches('@').to_ascii_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect()
+}
+
 pub fn sanitize_redirect_after(raw: &str) -> String {
     let trimmed = raw.trim();
     // "/phone" and "/phone?..." are plain same-origin paths, so this one rule covers them.
-    if trimmed.starts_with('/') && !trimmed.starts_with("//") && !trimmed.contains('\\') {
+    if trimmed.starts_with('/')
+        && !trimmed.starts_with("//")
+        && !trimmed.contains('\\')
+        && !trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
         trimmed.to_string()
     } else {
         "/".to_string()
@@ -1412,6 +1442,9 @@ impl AuthStore {
         if let Some(b) = body["auto_provision"].as_bool() {
             next.auto_provision = b;
         }
+        if !body["allowed_email_domains"].is_null() {
+            next.allowed_email_domains = parse_email_domains(&body["allowed_email_domains"]);
+        }
         if next.enabled && (next.issuer.is_empty() || next.client_id.is_empty()) {
             return Err((
                 400,
@@ -1776,10 +1809,12 @@ impl AuthStore {
         let Some(u) = inner.users.iter_mut().find(|u| u.id == user_id) else {
             return Err((404, "user not found".to_string()));
         };
-        if let Some(ref existing) = u.password_hash {
-            if !verify_password(current_password, existing) {
-                return Err((401, "current password is incorrect".to_string()));
-            }
+        // An SSO or pending account has no password to prove: only an administrator may set one.
+        let Some(ref existing) = u.password_hash else {
+            return Err((403, "this account's password can only be set by an administrator".to_string()));
+        };
+        if !verify_password(current_password, existing) {
+            return Err((401, "current password is incorrect".to_string()));
         }
         u.password_hash = Some(new_hash);
         u.updated_ms = now_millis();
@@ -1808,6 +1843,19 @@ impl AuthStore {
         inner.sessions.retain(|_, s| s.user_id != removed.id);
         self.persist_users_locked(&inner).map_err(|e| (500, e))?;
         let _ = self.persist_sessions_locked(&inner);
+        // A deleted account's API keys stop working with it.
+        let person_id = removed.person_id.clone();
+        with_api_keys_lock(|| {
+            let mut keys = load_api_keys_unlocked(&self.root_data_dir);
+            let before = keys.len();
+            keys.retain(|k| k.person_id != person_id);
+            if keys.len() != before {
+                save_api_keys_unlocked(&self.root_data_dir, &keys)
+            } else {
+                Ok(())
+            }
+        })
+        .map_err(|e| (500, e))?;
         Ok(removed)
     }
 
@@ -1848,7 +1896,7 @@ impl AuthStore {
         (failed, t.iter().filter(|(ts, th)| *th && now.saturating_sub(*ts) < 86_400_000).count())
     }
 
-    fn note_login_failure(&self, keys: [&str; 2]) {
+    fn note_login_failure(&self, keys: [&str; 3]) {
         self.note_trouble(false);
         let now = now_millis();
         let fresh = |ts: &u64| now.saturating_sub(*ts) < ACCOUNT_FAIL_WINDOW_MS;
@@ -1878,6 +1926,9 @@ impl AuthStore {
         if ident.is_empty() || password.is_empty() {
             return Err((400, "username and password are required".to_string()));
         }
+        // Per address across every name first, so random usernames cannot each burn a hash.
+        let ip_key = format!("ip|{client_key}");
+        self.check_rate_limit(&ip_key, IP_FAIL_LIMIT, LOGIN_FAIL_WINDOW_MS)?;
         let rl_key = format!("{client_key}|{ident}");
         self.check_rate_limit(&rl_key, LOGIN_FAIL_LIMIT, LOGIN_FAIL_WINDOW_MS)?;
 
@@ -1894,31 +1945,33 @@ impl AuthStore {
         let account = candidate.as_ref().map_or(ident.as_str(), |u| u.username.as_str());
         let account_key = format!("account|{account}");
         let known_key = format!("{client_key}|{account}");
-        if !self.signed_in_from.lock().unwrap().contains(&known_key) {
-            self.check_rate_limit(&account_key, ACCOUNT_FAIL_LIMIT, ACCOUNT_FAIL_WINDOW_MS)?;
-        }
-        let keys = [rl_key.as_str(), account_key.as_str()];
+        // The account-wide limit only refuses wrong passwords, so other people's guesses
+        // can never lock the real owner out; it is checked after the password is verified.
+        let account_limited = !self.signed_in_from.lock().unwrap().contains(&known_key)
+            && self
+                .check_rate_limit(&account_key, ACCOUNT_FAIL_LIMIT, ACCOUNT_FAIL_WINDOW_MS)
+                .is_err();
+        let keys = [ip_key.as_str(), rl_key.as_str(), account_key.as_str()];
+        let refuse = |this: &Self| {
+            this.note_login_failure(keys);
+            if account_limited {
+                Err((429, "too many failed sign-in attempts; wait a few minutes and try again".to_string()))
+            } else {
+                Err((401, "invalid username or password".to_string()))
+            }
+        };
 
-        let Some(user) = candidate else {
-            // Perform a dummy PBKDF2 hash to equalize timing against username enumeration.
+        // Unknown and SSO-only accounts look exactly like a wrong password, timing included.
+        let Some(stored_hash) = candidate.as_ref().and_then(|u| u.password_hash.clone()) else {
             let _ = pbkdf2_hmac_sha256(password.as_bytes(), b"ergon-dummy-salt", PBKDF2_ITERATIONS);
-            self.note_login_failure(keys);
-            return Err((401, "invalid username or password".to_string()));
+            return refuse(self);
         };
-        if user.disabled {
-            self.note_login_failure(keys);
-            return Err((403, "this account has been disabled by an administrator".to_string()));
+        if !verify_password(password, &stored_hash) {
+            return refuse(self);
         }
-        let Some(ref stored_hash) = user.password_hash else {
-            self.note_login_failure(keys);
-            return Err((
-                401,
-                "this account uses SSO sign-in (no local password set)".to_string(),
-            ));
-        };
-        if !verify_password(password, stored_hash) {
-            self.note_login_failure(keys);
-            return Err((401, "invalid username or password".to_string()));
+        let user = candidate.expect("checked above");
+        if user.disabled {
+            return Err((403, "this account has been disabled by an administrator".to_string()));
         }
 
         self.clear_login_failures(&rl_key);
@@ -2038,12 +2091,13 @@ impl AuthStore {
     // OIDC Authorization Code + PKCE Flow
     // -----------------------------------------------------------------------
 
-    /// Initiate OIDC Authorization Code + PKCE (`S256`) login. Returns the redirect URL.
+    /// Initiate OIDC Authorization Code + PKCE (`S256`) login. Returns the redirect URL and
+    /// the `state`, which the caller binds to the browser (see `OIDC_STATE_COOKIE`).
     pub fn start_oidc_login(
         &self,
         redirect_after: &str,
         request_origin: &str,
-    ) -> Result<String, (u16, String)> {
+    ) -> Result<(String, String), (u16, String)> {
         let cfg = self.inner.read().unwrap().oidc.clone();
         if !cfg.is_configured() {
             return Err((400, "OIDC sign-in is not configured on this server".to_string()));
@@ -2095,7 +2149,7 @@ impl AuthStore {
             url_encode_component(&nonce),
             url_encode_component(&code_challenge),
         );
-        Ok(auth_url)
+        Ok((auth_url, state))
     }
 
     /// Complete OIDC Authorization Code + PKCE callback, map claims to a local
@@ -2167,10 +2221,11 @@ impl AuthStore {
                 return Err((401, "OIDC id_token audience does not match client_id".to_string()));
             }
             let now_secs = now / 1000;
-            if let Some(exp) = claims["exp"].as_u64() {
-                if exp.saturating_add(60) < now_secs {
-                    return Err((401, "OIDC id_token has expired".to_string()));
-                }
+            let Some(exp) = claims["exp"].as_u64() else {
+                return Err((401, "OIDC id_token has no expiry ('exp' claim)".to_string()));
+            };
+            if exp.saturating_add(60) < now_secs {
+                return Err((401, "OIDC id_token has expired".to_string()));
             }
             let token_nonce = claims["nonce"].as_str().unwrap_or("");
             if !tripwire::ct_eq(token_nonce.as_bytes(), pending.nonce.as_bytes()) {
@@ -2239,6 +2294,13 @@ impl AuthStore {
         };
 
         let email = claim_str("email").map(|s| s.to_ascii_lowercase());
+        // Only an email the provider vouches for may link to (or create) a local account.
+        let email_verified = userinfo_claims
+            .as_ref()
+            .map(|c| &c["email_verified"])
+            .filter(|v| !v.is_null())
+            .or_else(|| id_claims.as_ref().map(|c| &c["email_verified"]))
+            .is_some_and(|v| v.as_bool() == Some(true) || v.as_str() == Some("true"));
         let display_name = claim_str("name")
             .or_else(|| claim_str("preferred_username"))
             .or_else(|| email.clone())
@@ -2251,10 +2313,10 @@ impl AuthStore {
 
         let user = self.upsert_oidc_user(
             &sub,
-            email.as_deref(),
+            email.as_deref().filter(|_| email_verified),
             &display_name,
             mapped_role,
-            cfg.auto_provision,
+            &cfg,
             people,
             root_cfg,
         )?;
@@ -2271,7 +2333,7 @@ impl AuthStore {
         email: Option<&str>,
         display_name: &str,
         mapped_role: Role,
-        auto_provision: bool,
+        cfg: &OidcConfig,
         people: &RwLock<PeopleState>,
         root_cfg: &Config,
     ) -> Result<AuthUser, (u16, String)> {
@@ -2296,6 +2358,10 @@ impl AuthStore {
             if inner.users[idx].disabled {
                 return Err((403, "this account has been disabled by an administrator".to_string()));
             }
+            // An account already linked to another SSO identity is never taken over by email.
+            if inner.users[idx].oidc_sub.as_deref().is_some_and(|s| s != sub) {
+                return Err((403, "this account is linked to a different SSO identity".to_string()));
+            }
             let u = &mut inner.users[idx];
             u.oidc_sub = Some(sub.to_string());
             if u.email.is_none() {
@@ -2307,12 +2373,21 @@ impl AuthStore {
             return Ok(cloned);
         }
 
-        if !auto_provision {
+        if !cfg.auto_provision {
             return Err((
                 403,
                 "no matching local account exists and OIDC auto-provisioning is disabled"
                     .to_string(),
             ));
+        }
+        if !cfg.allowed_email_domains.is_empty() {
+            let domain = email.and_then(|e| e.rsplit_once('@')).map(|(_, d)| d).unwrap_or("");
+            if !cfg.allowed_email_domains.iter().any(|d| d == domain) {
+                return Err((
+                    403,
+                    "this email domain is not allowed to create an account here".to_string(),
+                ));
+            }
         }
 
         // Mint a clean unique username from email/display_name/sub.
@@ -2656,6 +2731,10 @@ pub fn authenticate_api_key(
     })?;
 
     let users = AuthStore::load_users_file(&AuthStore::users_path(root_data_dir));
+    // With accounts in place, a key whose person no longer has an account is dead.
+    if !users.is_empty() && !users.iter().any(|u| u.person_id == matched.person_id) {
+        return None;
+    }
     if let Some(u) = users.iter().find(|u| u.person_id == matched.person_id) {
         if u.disabled {
             return None;
@@ -2911,6 +2990,45 @@ mod tests {
         assert!(revoke_api_key(&dir, &rec.id).unwrap());
         assert!(authenticate_api_key(&dir, &raw, &people).is_none());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oidc_sign_in_never_takes_over_a_linked_account_and_respects_domains() {
+        let dir = std::env::temp_dir().join(format!("ergon-oidc-upsert-{}-{}", std::process::id(), now_millis()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = Config {
+            data_dir: dir.clone(),
+            workspace_dir: dir.join("workspace"),
+            memory_path: dir.join("memory.md"),
+            model_base_url: "http://127.0.0.1:9/v1".to_string(),
+            model_id: "test".to_string(),
+            api_key: None,
+        };
+        cfg.ensure_dirs().unwrap();
+        let people = RwLock::new(PeopleState::load(&cfg));
+        let store = AuthStore::load(&dir);
+        assert!(!OidcConfig::default().auto_provision, "auto-provisioning must be opt-in");
+        let mut oc = OidcConfig { auto_provision: true, ..OidcConfig::default() };
+
+        let olivia = store
+            .upsert_oidc_user("sub-olivia", Some("olivia@acme.example"), "Olivia", Role::Office, &oc, &people, &cfg)
+            .unwrap();
+        let again = store
+            .upsert_oidc_user("sub-mallory", Some("olivia@acme.example"), "Mallory", Role::Member, &oc, &people, &cfg)
+            .unwrap_err();
+        assert_eq!(again.0, 403, "a different identity took over by email");
+        assert_eq!(
+            store.upsert_oidc_user("sub-olivia", None, "Olivia", Role::Office, &oc, &people, &cfg).unwrap().id,
+            olivia.id
+        );
+
+        oc.allowed_email_domains = vec!["acme.example".to_string()];
+        let outsider = store.upsert_oidc_user("sub-x", Some("x@gmail.example"), "X", Role::Member, &oc, &people, &cfg);
+        assert_eq!(outsider.unwrap_err().0, 403);
+        let no_email = store.upsert_oidc_user("sub-y", None, "Y", Role::Member, &oc, &people, &cfg);
+        assert_eq!(no_email.unwrap_err().0, 403);
+        assert!(store.upsert_oidc_user("sub-z", Some("z@acme.example"), "Z", Role::Member, &oc, &people, &cfg).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

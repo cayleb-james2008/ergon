@@ -890,6 +890,10 @@ pub(super) fn respond_head(
         head.push_str("Keep-Alive: timeout=2, max=10000\r\n");
     }
     for (name, value) in extra_headers {
+        // A value carrying CR/LF would split the response (header injection); drop it.
+        if value.contains(['\r', '\n']) {
+            continue;
+        }
         let _ = write!(&mut head, "{name}: {value}\r\n");
     }
     let has = |n: &str| extra_headers.iter().any(|(h, _)| h.eq_ignore_ascii_case(n));
@@ -963,6 +967,10 @@ pub(super) fn respond_bytes_inner(
         head.push_str("Keep-Alive: timeout=2, max=10000\r\n");
     }
     for (name, value) in extra_headers {
+        // A value carrying CR/LF would split the response (header injection); drop it.
+        if value.contains(['\r', '\n']) {
+            continue;
+        }
         let _ = write!(&mut head, "{name}: {value}\r\n");
     }
     // Hardening on every response (unless the caller set its own).

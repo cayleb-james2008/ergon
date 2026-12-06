@@ -390,16 +390,23 @@ pub(super) fn try_route_system(
         ("GET", "/api/auth/oidc/login") => {
             let next = query_param(&req.query, "next").unwrap_or_else(|| "/".to_string());
             match state.auth.start_oidc_login(&next, &req_origin) {
-                Ok(auth_url) => {
+                Ok((auth_url, oidc_state)) => {
+                    let bind = format!(
+                        "{}={}; Path=/api/auth/oidc; HttpOnly; SameSite=Lax; Max-Age=600{}",
+                        auth::OIDC_STATE_COOKIE,
+                        crate::tripwire::sha256_hex(oidc_state.as_bytes()),
+                        if tls_enabled { "; Secure" } else { "" }
+                    );
                     if query_param(&req.query, "json").as_deref() == Some("1") {
-                        respond_json(stream, 200, &json!({"authorization_url": auth_url}))
+                        let body = json!({"authorization_url": auth_url}).to_string();
+                        respond_h(stream, 200, "application/json", &body, &[("Set-Cookie", bind)])
                     } else {
                         respond_h(
                             stream,
                             302,
                             "text/plain; charset=utf-8",
                             "",
-                            &[("Location", auth_url)],
+                            &[("Location", auth_url), ("Set-Cookie", bind)],
                         )
                     }
                 }
@@ -418,6 +425,26 @@ pub(super) fn try_route_system(
             }
             let code = query_param(&req.query, "code").unwrap_or_default();
             let state_param = query_param(&req.query, "state").unwrap_or_default();
+            let bound = req
+                .cookie_raw
+                .as_deref()
+                .unwrap_or("")
+                .split(';')
+                .filter_map(|c| c.trim().split_once('='))
+                .find(|(k, _)| *k == auth::OIDC_STATE_COOKIE)
+                .is_some_and(|(_, v)| {
+                    crate::tripwire::ct_eq(
+                        v.trim().as_bytes(),
+                        crate::tripwire::sha256_hex(state_param.trim().as_bytes()).as_bytes(),
+                    )
+                });
+            if !bound {
+                return Some(respond_err(
+                    stream,
+                    400,
+                    "invalid or expired OIDC state parameter (start sign-in again from this browser)",
+                ));
+            }
             match state
                 .auth
                 .complete_oidc_callback(&code, &state_param, &state.people, root_cfg)

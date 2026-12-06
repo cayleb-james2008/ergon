@@ -1088,6 +1088,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
         name: String,
         role: String,
         tamper_nonce: bool,
+        email_verified: bool,
     }
 
     let idp_listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1208,6 +1209,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
                         "exp": exp,
                         "nonce": nonce_out,
                         "email": ic.email,
+                        "email_verified": ic.email_verified,
                         "name": ic.name,
                         "role": ic.role,
                     })
@@ -1242,6 +1244,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
                         &json!({
                             "sub": ic.sub,
                             "email": ic.email,
+                            "email_verified": ic.email_verified,
                             "name": ic.name,
                             "role": ic.role,
                         }),
@@ -1298,6 +1301,16 @@ fn oidc_discovery_pkce_callback_end_to_end() {
             .collect()
     };
 
+    // The state is bound to the browser that started sign-in by a short-lived cookie.
+    let state_cookie = |r: &HttpResp| -> String {
+        r.set_cookies()
+            .into_iter()
+            .find(|c| c.starts_with("ergon_oidc="))
+            .and_then(|c| c.split(';').next())
+            .expect("OIDC state cookie missing")
+            .to_string()
+    };
+
     // 1. Start OIDC login -> 302 to IdP with state, nonce, PKCE S256 code_challenge
     let login_redir = http_req(port, "GET", "/api/auth/oidc/login?next=/phone", None, &[]);
     assert_eq!(login_redir.status, 302, "{}", login_redir.body);
@@ -1309,6 +1322,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
     let nonce_1 = q.get("nonce").unwrap().clone();
     let challenge_1 = q.get("code_challenge").unwrap().clone();
     assert!(!state_1.is_empty() && !nonce_1.is_empty() && !challenge_1.is_empty());
+    let bind_1 = state_cookie(&login_redir);
 
     // 2. Tampered state must be refused (400)
     let bad_state = http_req(
@@ -1331,6 +1345,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
             name: "Bad Nonce".to_string(),
             role: "office".to_string(),
             tamper_nonce: true,
+            email_verified: true,
         },
     );
     let bad_nonce_cb = http_req(
@@ -1338,7 +1353,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
         "GET",
         &format!("/api/auth/oidc/callback?code=code_bad_nonce&state={state_1}"),
         None,
-        &[],
+        &[("Cookie", &bind_1)],
     );
     assert_eq!(bad_nonce_cb.status, 401, "tampered nonce must be rejected: {}", bad_nonce_cb.body);
 
@@ -1346,6 +1361,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
     let login_redir2 = http_req(port, "GET", "/api/auth/oidc/login?next=/phone", None, &[]);
     assert_eq!(login_redir2.status, 302);
     let q2 = parse_query(login_redir2.header("location").unwrap());
+    let bind_2 = state_cookie(&login_redir2);
     let state_2 = q2.get("state").unwrap().clone();
     let nonce_2 = q2.get("nonce").unwrap().clone();
     let challenge_2 = q2.get("code_challenge").unwrap().clone();
@@ -1359,14 +1375,24 @@ fn oidc_discovery_pkce_callback_end_to_end() {
             name: "Olivia Office".to_string(),
             role: "office".to_string(),
             tamper_nonce: false,
+            email_verified: true,
         },
     );
-    let ok_cb = http_req(
+    // A callback in a browser that did not start this sign-in (login CSRF) is refused.
+    let csrf_cb = http_req(
         port,
         "GET",
         &format!("/api/auth/oidc/callback?code=code_good_2&state={state_2}"),
         None,
         &[],
+    );
+    assert_eq!(csrf_cb.status, 400, "callback without the state cookie: {}", csrf_cb.body);
+    let ok_cb = http_req(
+        port,
+        "GET",
+        &format!("/api/auth/oidc/callback?code=code_good_2&state={state_2}"),
+        None,
+        &[("Cookie", &bind_2)],
     );
     assert_eq!(ok_cb.status, 302, "OIDC callback failed: {}", ok_cb.body);
     assert_eq!(ok_cb.header("location"), Some("/phone"));
@@ -1378,7 +1404,7 @@ fn oidc_discovery_pkce_callback_end_to_end() {
         "GET",
         &format!("/api/auth/oidc/callback?code=code_good_2&state={state_2}"),
         None,
-        &[],
+        &[("Cookie", &bind_2)],
     );
     assert_eq!(replay.status, 400, "replayed OIDC state must fail");
 
@@ -1391,6 +1417,37 @@ fn oidc_discovery_pkce_callback_end_to_end() {
     // Office role can view invoices (200) but cannot hit admin endpoints (403)
     assert_eq!(http_req(port, "GET", "/api/invoices", None, &[("Cookie", &oidc_cookie)]).status, 200);
     assert_eq!(http_req(port, "GET", "/api/auth/users", None, &[("Cookie", &oidc_cookie)]).status, 403);
+
+    // 7. Another IdP identity claiming Olivia's email never takes over her account:
+    //    unverified email is not used for matching, and a verified one with a different
+    //    'sub' is refused because the account is already linked.
+    let sign_in_as = |code: &str, sub: &str, verified: bool| -> HttpResp {
+        let start = http_req(port, "GET", "/api/auth/oidc/login?next=/phone", None, &[]);
+        let q = parse_query(start.header("location").unwrap());
+        let bind = state_cookie(&start);
+        codes.lock().unwrap().insert(
+            code.to_string(),
+            IssuedCode {
+                code_challenge: q.get("code_challenge").unwrap().clone(),
+                nonce: q.get("nonce").unwrap().clone(),
+                sub: sub.to_string(),
+                email: "olivia.office@example.com".to_string(),
+                name: "Mallory".to_string(),
+                role: "member".to_string(),
+                tamper_nonce: false,
+                email_verified: verified,
+            },
+        );
+        let state = q.get("state").unwrap().clone();
+        http_req(port, "GET", &format!("/api/auth/oidc/callback?code={code}&state={state}&json=1"), None, &[("Cookie", &bind)])
+    };
+    let verified_other = sign_in_as("code_takeover_1", "attacker-sub-1", true);
+    assert_eq!(verified_other.status, 403, "linked account taken over by email: {}", verified_other.body);
+    let unverified = sign_in_as("code_takeover_2", "attacker-sub-2", false);
+    assert_eq!(unverified.status, 200, "{}", unverified.body);
+    let u = unverified.json()["user"].clone();
+    assert_ne!(u["username"], me["user"]["username"], "unverified email matched Olivia: {u}");
+    assert_ne!(u["role"], json!("office"));
 }
 
 #[test]
@@ -1467,9 +1524,11 @@ fn guesses_for_one_account_are_slowed_from_any_number_of_addresses() {
         let from = format!("198.51.100.{n}");
         assert_eq!(sign_in("opsadmin", "wrong-guess", &from), Err(401), "guess {n}");
     }
-    // A new address gets no further tries, even with the right password...
-    assert_eq!(sign_in("opsadmin", "CliAdminPass123", "198.51.100.200"), Err(429));
-    // ...but the owner is not locked out from where they already sign in.
+    // A new address gets no further wrong guesses...
+    assert_eq!(sign_in("opsadmin", "wrong-guess", "198.51.100.200"), Err(429));
+    // ...but other people's guesses never lock the owner out: the right password works
+    // from a new address and from where they already sign in.
+    assert_eq!(sign_in("opsadmin", "CliAdminPass123", "198.51.100.201"), Ok(()));
     assert_eq!(sign_in("opsadmin", "CliAdminPass123", "203.0.113.10"), Ok(()));
     assert_eq!(sign_in("second", "CliAdminPass123", "198.51.100.200"), Ok(()));
 }
