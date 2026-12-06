@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 const MAX_ROWS: usize = 1_000_000;
 const MAX_BYTES: u64 = 2 << 30;
-const MAX_CELL_CHARS: usize = 2_000;
+const MAX_CELL_CHARS: usize = 20_000;
 
 pub(crate) type Row = Result<Vec<String>, String>;
 /// A column list plus rows read one at a time, so a big source never sits in memory.
@@ -182,9 +182,12 @@ fn rows_from_json(columns: &Value, rows: &Value) -> Result<Table, String> {
 // ---------- storing ----------
 
 /// Writes the table as one JSON object per line, then swaps it in. Returns the row count.
-fn store(root: &Path, source: &str, origin: &str, by: &str, t: Table) -> Result<usize, String> {
-    let columns: Vec<String> = t.columns.iter().enumerate()
+/// With a `key` column the new rows are merged into the old copy instead of replacing it: a row
+/// with a key already there is updated, the rest are added, and nothing is ever removed.
+fn store(root: &Path, source: &str, origin: &str, by: &str, t: Table, key: Option<&str>) -> Result<usize, String> {
+    let mut columns: Vec<String> = t.columns.iter().enumerate()
         .map(|(i, c)| if c.trim().is_empty() { format!("column_{}", i + 1) } else { c.trim().to_string() }).collect();
+    if let Some(k) = key { if !columns.iter().any(|c| c == k) { return Err(format!("the key column '{k}' is not in the source (columns: {})", columns.join(", "))); } }
     std::fs::create_dir_all(dir(root)).map_err(|e| format!("save import: {e}"))?;
     let (path, tmp) = (dir(root).join(format!("{source}.jsonl")), dir(root).join(format!(".{source}.jsonl.tmp")));
     let written = (|| -> Result<usize, String> {
@@ -192,6 +195,7 @@ fn store(root: &Path, source: &str, origin: &str, by: &str, t: Table) -> Result<
         #[cfg(unix)]
         { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)); }
         let (mut n, mut bytes) = (0usize, 0u64);
+        let mut fresh = std::collections::HashSet::new();
         for row in t.rows {
             let row = row?;
             if n >= MAX_ROWS { return Err(format!("more than {MAX_ROWS} rows; import it in parts (by year or type)")); }
@@ -199,11 +203,21 @@ fn store(root: &Path, source: &str, origin: &str, by: &str, t: Table) -> Result<
             for (i, c) in columns.iter().enumerate() {
                 o.insert(c.clone(), json!(row.get(i).map_or(String::new(), |v| v.chars().take(MAX_CELL_CHARS).collect())));
             }
+            if let Some(v) = key.and_then(|k| o[k].as_str()).filter(|v| !v.is_empty()) { fresh.insert(v.to_string()); }
             let line = Value::Object(o).to_string();
             bytes += line.len() as u64 + 1;
             if bytes > MAX_BYTES { return Err("source is bigger than 2 GB; import it in parts".into()); }
             writeln!(w, "{line}").map_err(|e| format!("save import: {e}"))?;
             n += 1;
+        }
+        if let (Some(k), Ok(old)) = (key, std::fs::File::open(&path)) {
+            for line in BufReader::new(old).lines().map_while(Result::ok) {
+                let Ok(Value::Object(o)) = serde_json::from_str(&line) else { continue };
+                if o.get(k).and_then(Value::as_str).is_some_and(|v| fresh.contains(v)) { continue; }
+                if n >= MAX_ROWS { return Err(format!("more than {MAX_ROWS} rows; import it in parts (by year or type)")); }
+                writeln!(w, "{line}").map_err(|e| format!("save import: {e}"))?;
+                n += 1;
+            }
         }
         w.flush().map_err(|e| format!("save import: {e}"))?;
         w.get_ref().sync_all().map_err(|e| format!("save import: {e}"))?;
@@ -215,6 +229,11 @@ fn store(root: &Path, source: &str, origin: &str, by: &str, t: Table) -> Result<
         Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(e); }
     };
     std::fs::rename(&tmp, &path).map_err(|e| format!("save import: {e}"))?;
+    if key.is_some() { // columns an older copy had stay known
+        for c in meta(root, source).and_then(|m| serde_json::from_value::<Vec<String>>(m["columns"].clone()).ok()).unwrap_or_default() {
+            if !columns.contains(&c) { columns.push(c); }
+        }
+    }
     let meta = json!({ "source": source, "origin": origin.chars().take(200).collect::<String>(), "columns": columns,
         "rows": n, "imported_ms": now_millis(), "imported_by": by });
     atomic_write_bytes_with_mode(&dir(root).join(format!("{source}.json")), meta.to_string().as_bytes(), Some(0o600))
@@ -233,8 +252,8 @@ fn announce(root: &Path, role: Role, author: &str, source: &str, rows: usize, co
     add_company_memory(root, role, author, "fact", "company", &note).map(|_| ()).map_err(|(_, m)| m)
 }
 
-fn finish(root: &Path, role: Role, author: &str, source: &str, origin: &str, t: Table) -> Result<String, String> {
-    let rows = store(root, source, origin, author, t)?;
+fn finish(root: &Path, role: Role, author: &str, source: &str, origin: &str, t: Table, key: Option<&str>) -> Result<String, String> {
+    let rows = store(root, source, origin, author, t, key)?;
     let columns: Vec<String> = meta(root, source).map(|m| serde_json::from_value(m["columns"].clone()).unwrap_or_default()).unwrap_or_default();
     announce(root, role, author, source, rows, &columns)?;
     Ok(json!({ "ok": true, "source": source, "rows": rows, "columns": columns }).to_string())
@@ -260,14 +279,15 @@ pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args:
     match args["file"].as_str().map(str::trim).filter(|f| !f.is_empty()) {
         Some(f) => {
             let table = open_file(cfg, f, args["sheet"].as_str())?;
-            let out = finish(root, role, author, &source, origin, table)?;
+            let key = args["key"].as_str().map(str::trim).filter(|k| !k.is_empty());
+            let out = finish(root, role, author, &source, origin, table, key)?;
             if let Some(h) = args["every_hours"].as_u64() {
                 if !role.is_admin() { return Err("forbidden: only an administrator can schedule a refresh".into()); }
-                save_source(root, &source, json!({ "kind": "file", "file": f, "every_hours": h.clamp(1, 24 * 90) }))?;
+                save_source(root, &source, json!({ "kind": "file", "file": f, "key": key, "every_hours": h.clamp(1, 24 * 90) }))?;
             }
             Ok(out)
         }
-        None => finish(root, role, author, &source, origin, rows_from_json(&args["columns"], &args["rows"])?),
+        None => finish(root, role, author, &source, origin, rows_from_json(&args["columns"], &args["rows"])?, args["key"].as_str().map(str::trim).filter(|k| !k.is_empty())),
     }
 }
 
@@ -328,17 +348,19 @@ fn table_source(source: &str, table: &str) -> String {
 fn pull(root: &Path, role: Role, author: &str, source: &str, def: &Value) -> Result<String, String> {
     let origin = format!("saved source {source}");
     let query = def["query"].as_str().map(str::trim).filter(|q| !q.is_empty());
+    let key = def["key"].as_str().map(str::trim).filter(|k| !k.is_empty());
     match (def["kind"].as_str().unwrap_or(""), query) {
-        ("rest", _) => finish(root, role, author, source, &origin, import_web::rest(root, def)?),
-        ("googlesheet", _) => finish(root, role, author, source, &origin, import_web::googlesheet(root, def)?),
-        ("outlook", _) => finish(root, role, author, source, &origin, import_mail::outlook(root, def)?),
-        ("file", _) => finish(root, role, author, source, &origin, open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None)?),
-        (_, Some(_)) => finish(root, role, author, source, &origin, import_db::fetch(root, def, None)?),
+        ("rest", _) => finish(root, role, author, source, &origin, import_web::rest(root, def)?, key),
+        ("googlesheet", _) => finish(root, role, author, source, &origin, import_web::googlesheet(root, def)?, key),
+        // Mail is merged by message id and only asks for what arrived since the last run.
+        ("outlook", _) => finish(root, role, author, source, &origin, import_mail::outlook(root, def)?, key.or(Some("id"))),
+        ("file", _) => finish(root, role, author, source, &origin, open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None)?, key),
+        (_, Some(_)) => finish(root, role, author, source, &origin, import_db::fetch(root, def, None)?, key),
         _ => {
             let (mut done, mut failed) = (Vec::new(), Vec::new());
             for t in import_db::tables(root, def)? {
                 let name = table_source(source, &t);
-                match import_db::fetch(root, def, Some(&t)).and_then(|tb| finish(root, role, author, &name, &origin, tb)) {
+                match import_db::fetch(root, def, Some(&t)).and_then(|tb| finish(root, role, author, &name, &origin, tb, None)) {
                     Ok(r) => done.push(json!({ "source": name, "rows": serde_json::from_str::<Value>(&r).map_or(0, |v| v["rows"].as_u64().unwrap_or(0)) })),
                     Err(e) => failed.push(format!("{t}: {e}")),
                 }
@@ -401,7 +423,7 @@ pub fn save_and_run(root: &Path, admin: &str, body: &Value) -> Result<Value, Str
     let mut def = json!({ "kind": kind, "every_hours": body["every_hours"].as_u64().unwrap_or(0).min(24 * 90) });
     if let Some(n) = body["since_days"].as_u64() { def["since_days"] = json!(n); }
     if kind == "outlook" || kind == "googlesheet" { def["person"] = json!(admin); } // only the signed-in person's own mailbox, never someone else's
-    for k in ["file", "query", "folder", "sheet", "range", "app", "url", "rows_path", "next_path", "next_token_path", "next_token_param"] {
+    for k in ["file", "query", "key", "folder", "sheet", "range", "app", "url", "rows_path", "next_path", "next_token_path", "next_token_param"] {
         if let Some(v) = body[k].as_str() { def[k] = json!(v); }
     }
     if let Some(conn) = body["connection"].as_str().filter(|c| !c.trim().is_empty()) {
