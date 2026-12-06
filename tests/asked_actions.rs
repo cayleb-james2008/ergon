@@ -640,3 +640,11 @@ fn a_coworkers_library_tool_says_how_to_get_it() {
     let err = execute_tool_full(&cfg, &ctx, &item.id, &json!({"text": "hi"})).unwrap_err();
     assert!(err.contains("install_item"), "{err}");
 }
+
+#[test]
+fn a_model_that_forgets_the_tool_wrapper_now_and_then_still_finishes() {
+    let read = json!({"tool": "read_file", "args": {"path": "notes.txt"}});
+    let o = office("forgets-wrapper", "Reports API", vec![json!({"path": "notes.txt"}), read, json!({"limit": 100}), json!({"path": "notes.txt", "limit": 100})]);
+    std::fs::write(o.workspace.join("notes.txt"), NOTES).unwrap();
+    o.say("Read my notes"); // a 500 here means the slip after a good step ended the task
+}
