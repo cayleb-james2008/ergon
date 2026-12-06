@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ArrowUp, Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { ArrowUp, Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,7 +8,7 @@ import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { Empty, SectionTitle, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
-import { call, type WorkspaceFile } from "@/lib/api";
+import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText, type SwarmSummary } from "@/lib/v050";
 
 type ChangeStep = { id: string; text: string; later: boolean };
@@ -91,6 +91,41 @@ function Section({ icon, title, count, children }: { icon: LucideIcon; title: st
   );
 }
 
+const ACCOUNT = { microsoft: "Microsoft", google: "Google" } as const;
+
+/** Until the person signs in once, their agent cannot see mail or calendar: the most useful first step. */
+function ConnectMail({ agentName }: { agentName: string }) {
+  const [open, setOpen] = useState<Connection[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void listConnections().then((r) => {
+      if (!r.ok) return;
+      const mail = r.data.connections.filter((c) => c.provider && c.configured);
+      if (!mail.some((c) => c.connected)) setOpen(mail);
+    });
+  }, []);
+  if (!open.length) return null;
+  const providers = [...new Set(open.map((c) => c.provider!))];
+  const go = async (provider: "google" | "microsoft") => {
+    setBusy(true);
+    const error = await signInWith(provider);
+    setBusy(false);
+    if (error) toast.error(error);
+  };
+  return (
+    <section aria-label="Connect your mail and calendar" data-testid="connect-mail" className={`${row} flex flex-wrap items-center gap-3`}>
+      <Mail className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+      <div className="min-w-0 flex-1 basis-56">
+        <h2 className="text-ui font-medium text-ink">Connect your mail and calendar</h2>
+        <p className="mt-0.5 text-sm text-ink-2">Sign in once with your work account so {agentName} can help with them. Nothing is sent without your yes.</p>
+      </div>
+      {providers.map((p) => (
+        <Button key={p} loading={busy} onClick={() => void go(p)}>Sign in with {ACCOUNT[p]}</Button>
+      ))}
+    </section>
+  );
+}
+
 const row = "min-w-0 rounded-xl border border-hairline bg-surface p-4";
 
 export function Today({
@@ -153,7 +188,7 @@ export function Today({
           <header>
             <h1 className="text-title font-medium text-ink">
               {greeting}
-              {personName === "You" ? "" : `, ${personName}`}
+              {personName === "You" ? "" : `, ${personName.split(" ")[0]}`}
             </h1>
             <p className="mt-1 text-sm text-ink-2" role="status">
               {failed
@@ -165,6 +200,8 @@ export function Today({
                     : "Nothing needs you right now."}
             </p>
           </header>
+
+          <ConnectMail agentName={agentName} />
 
           {brief && (
             <WorkFlow

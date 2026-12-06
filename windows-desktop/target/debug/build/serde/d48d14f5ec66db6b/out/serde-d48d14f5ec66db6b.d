@@ -1,0 +1,14 @@
+/home/cayleb/Work/projects/ergon/windows-desktop/target/debug/build/serde/d48d14f5ec66db6b/out/serde-d48d14f5ec66db6b.d: /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/cayleb/Work/projects/ergon/windows-desktop/target/debug/build/serde/a56d756cdc7ef099/out/private.rs
+
+/home/cayleb/Work/projects/ergon/windows-desktop/target/debug/build/serde/d48d14f5ec66db6b/out/libserde-d48d14f5ec66db6b.rlib: /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/cayleb/Work/projects/ergon/windows-desktop/target/debug/build/serde/a56d756cdc7ef099/out/private.rs
+
+/home/cayleb/Work/projects/ergon/windows-desktop/target/debug/build/serde/d48d14f5ec66db6b/out/libserde-d48d14f5ec66db6b.rmeta: /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/cayleb/Work/projects/ergon/windows-desktop/target/debug/build/serde/a56d756cdc7ef099/out/private.rs
+
+/home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs:
+/home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs:
+/home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs:
+/home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs:
+/home/cayleb/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs:
+/home/cayleb/Work/projects/ergon/windows-desktop/target/debug/build/serde/a56d756cdc7ef099/out/private.rs:
+
+# env-dep:OUT_DIR=/home/cayleb/Work/projects/ergon/windows-desktop/target/debug/build/serde/a56d756cdc7ef099/out

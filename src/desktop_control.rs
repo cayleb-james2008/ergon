@@ -271,6 +271,7 @@ fn default_capabilities() -> Vec<String> {
         "exec.run",
         "fs.read",
         "fs.write",
+        "fs.find",
         "diag.bundle",
     ]
     .iter()
@@ -1071,10 +1072,17 @@ pub fn pc_work_params(exec_action: &str, args: &Value) -> Result<Value, String> 
             "cwd": text("cwd"),
         }));
     }
+    if exec_action == "fs.find" {
+        return Ok(json!({"path": text("path"), "query": text("query")}));
+    }
     let path = text("path").ok_or("this needs args.path")?;
     allowed(path)?;
     if exec_action == "fs.read" {
-        return Ok(json!({"path": path}));
+        let path = if args["base64"] == true { crate::docs::split_sheet(path).0 } else { path };
+        return Ok(json!({"path": path, "base64": args["base64"]}));
+    }
+    if args["content_base64"].is_string() {
+        return Ok(json!({"path": path, "content_base64": args["content_base64"], "keep_previous": true}));
     }
     let content = args["content"].as_str().ok_or("write_file needs args.content")?;
     Ok(json!({"path": path, "content": content, "keep_previous": true}))
@@ -1109,6 +1117,7 @@ fn summarize_action_params(action: &str, args: &Value) -> String {
             160,
         ),
         "fs.read" | "fs.write" => truncate(args["path"].as_str().unwrap_or(""), 160),
+        "fs.find" => truncate(&format!("{} {}", args["path"].as_str().unwrap_or(""), args["query"].as_str().unwrap_or("")), 160),
         "click" | "double_click" => format!(
             "x={}, y={}, button={}",
             args["x"].as_i64().unwrap_or(0),
@@ -1315,6 +1324,8 @@ pub fn execute_desktop_action(
             | "run"
             | "read_file"
             | "write_file"
+            | "find_files"
+            | "put_file"
     ) {
         return Err(DesktopActionErr::BadRequest(format!(
             "unsupported desktop_action '{clean_action}'"
@@ -1325,12 +1336,13 @@ pub fn execute_desktop_action(
         "a11y.tree" => "a11y_tree",
         "run" => "exec.run",
         "read_file" => "fs.read",
-        "write_file" => "fs.write",
+        "write_file" | "put_file" => "fs.write",
+        "find_files" => "fs.find",
         other => other,
     };
     // Programs and files: only these exact fields reach the computer, so a
     // caller can never ask for a shell or for raised rights.
-    let pc_work = matches!(exec_action, "exec.run" | "fs.read" | "fs.write");
+    let pc_work = matches!(exec_action, "exec.run" | "fs.read" | "fs.write" | "fs.find");
     let pc_params = pc_work
         .then(|| pc_work_params(exec_action, args))
         .transpose()

@@ -572,6 +572,8 @@ export async function postChatMessage(body: {
   thread_id?: string;
   message: string;
   attachments?: string[];
+  /** The server may be in another time zone than the person. */
+  utc_offset_minutes?: number;
 }): Promise<
   Res<{
     ok?: boolean;

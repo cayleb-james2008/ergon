@@ -1349,7 +1349,7 @@ pub fn execute_native_cloud_action(
 
         // ---- Microsoft 365 & Outlook (Microsoft Graph) ----
         ("outlook-mail", "read_inbox") => {
-            let top = args["limit"].as_u64().unwrap_or(5).clamp(1, 20);
+            let top = args["limit"].as_u64().unwrap_or(15).clamp(1, 20);
             let url = ms_endpoint(&app, &format!("/me/mailFolders/inbox/messages?$top={top}&$orderby=receivedDateTime%20desc&$select=subject,from,receivedDateTime,body"));
             let v = graph_read(&cfg.data_dir, &url, &token, None, "Outlook inbox")?;
             let lines: Vec<String> = v["value"].as_array().into_iter().flatten().map(mail_line).collect();

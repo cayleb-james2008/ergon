@@ -196,7 +196,7 @@ fn decode_hex_32(hex_str: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     let clean: Vec<u8> = input
         .bytes()
         .filter(|b| !b.is_ascii_whitespace())

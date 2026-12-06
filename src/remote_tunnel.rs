@@ -1147,7 +1147,7 @@ pub fn get_node_lease(node_id: &str) -> Option<NodeWriteLease> {
 
 fn is_mutating_rpc_method(method: &str) -> bool {
     match method {
-        "screen.capture" | "a11y.tree" | "fs.read" | "diag.bundle" | "session.status"
+        "screen.capture" | "a11y.tree" | "fs.read" | "fs.find" | "diag.bundle" | "session.status"
         | "list_windows" | "ticket.sync" | "exec.stop" => false,
         // Any command can change the machine; a caller's `read_only` flag
         // proves nothing about what the command does.
@@ -2082,6 +2082,7 @@ pub fn handle_node_rpc_request(
         "exec.run" => run_bounded_exec(params, tracker, driver_hint),
         "fs.read" => run_fs_read(params),
         "fs.write" => run_fs_write(params),
+        "fs.find" => desktop_driver::run_fs_find(params),
         "diag.bundle" => {
             let summary = crate::support_tickets::build_sanitized_diagnostics(
                 data_dir,

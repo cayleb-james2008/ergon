@@ -405,7 +405,8 @@ fn pc_work_may_run(cfg: &Config, action: &str, args: &serde_json::Value) -> bool
     if action != "run" {
         return args["path"]
             .as_str()
-            .is_some_and(|path| tripwire::pc_file_may_run(path, action == "write_file"));
+            .or((action == "find_files").then_some(""))
+            .is_some_and(|path| tripwire::pc_file_may_run(path, matches!(action, "write_file" | "put_file")));
     }
     let list: Vec<String> = args["args"]
         .as_array()
@@ -1588,12 +1589,11 @@ pub fn execute_tool_full(
                         })
                         .map(|p| {
                             format!(
-                                "- {} [{} | {} | {}]: {}",
+                                "- {} [{} | {}]: {}",
                                 p["id"].as_str().unwrap_or(""),
                                 p["name"].as_str().unwrap_or(""),
-                                p["effective_mode"].as_str().unwrap_or(""),
-                                p["status"].as_str().unwrap_or(""),
-                                p["tagline"].as_str().unwrap_or("")
+                                if p["cloud_connected"] == true || p["local_ready"] == true { "ready" } else { "not signed in" },
+                                crate::plugins::action_list(p)
                             )
                         })
                         .collect()
@@ -2305,7 +2305,17 @@ pub fn execute_tool_full(
                 .filter(|s| !s.is_empty())
                 .ok_or("desktop_action needs args.action")?;
             let node_id = args["node_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
-            if matches!(action, "run" | "read_file" | "write_file") && !pc_work_may_run(cfg, action, args) {
+            let mut args = args.clone();
+            if action == "put_file" {
+                let from = args["from"].as_str().ok_or("put_file needs args.from, a workspace file")?;
+                let bytes = std::fs::read(sandbox_path(&cfg.workspace_dir, from)?).map_err(|e| format!("put_file {from}: {e}"))?;
+                if bytes.len() > crate::desktop_driver::MAX_FILE_BYTES {
+                    return Err(format!("put_file {from}: larger than 10 MB"));
+                }
+                args["content_base64"] = tripwire::base64_encode(&bytes).into();
+            }
+            let args = &args;
+            if matches!(action, "run" | "read_file" | "write_file" | "find_files" | "put_file") && !pc_work_may_run(cfg, action, args) {
                 let what = args["path"]
                     .as_str()
                     .map(str::to_string)
@@ -2313,6 +2323,7 @@ pub fn execute_tool_full(
                 let verb = match action {
                     "run" => "Run",
                     "read_file" => "Open",
+                    "find_files" => "Look for files",
                     _ => "Write",
                 };
                 let decision_id = records::add_decision_with(
@@ -2329,7 +2340,9 @@ pub fn execute_tool_full(
                             "args": args["args"],
                             "cwd": args["cwd"],
                             "path": args["path"],
+                            "query": args["query"],
                             "content": args["content"],
+                            "content_base64": args["content_base64"],
                         }
                     }),
                 );
@@ -2346,8 +2359,21 @@ pub fn execute_tool_full(
                 caller_is_admin,
                 node_id,
                 action,
-                args,
+                &if action == "read_file" { serde_json::json!({"path": args["path"], "base64": true}) } else { args.clone() },
             ) {
+                // A copy lands in the workspace, so Word, Excel and PDF files read
+                // like any other and the table tools work on them too.
+                Ok(out) if action == "read_file" => {
+                    let bytes = crate::secret_store::base64_decode(out.result["content_base64"].as_str().unwrap_or(""))?;
+                    let (path, sheet) = docs::split_sheet(args["path"].as_str().unwrap_or(""));
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or("file");
+                    let rel = format!("From my computer/{name}");
+                    atomic_write_bytes(&sandbox_path(&cfg.workspace_dir, &rel)?, &bytes).map_err(|e| format!("{rel}: {e}"))?;
+                    let view = sheet.map_or(rel.clone(), |s| format!("{rel}#{s}"));
+                    let text = execute_tool(cfg, "read_file", &serde_json::json!({"path": view, "offset": args["offset"]}))?;
+                    Ok(format!("(copied to workspace file \"{rel}\")\n{text}"))
+                }
+                Ok(out) if action == "find_files" => Ok(out.result["found"].as_str().unwrap_or("").to_string()),
                 Ok(out) => Ok(serde_json::json!({
                     "ok": true,
                     "node_id": out.node_id,
