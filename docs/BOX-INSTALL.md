@@ -56,6 +56,12 @@ traefik.tcp.services.site.loadbalancer.server.port=80
 
 A TCP route is not subject to the private-network rule, so only this site is public; Ergon and Coolify stay private. Leave the company's email records alone; only the website's name moves.
 
+## Sizing and notes
+
+- Tested on 4 CPUs / 8 GB: whole install about 9 minutes, first Ergon build under 6 minutes, 7 GB of disk used, about 1.3 GB RAM idle. 2 CPUs / 4 GB also works; expect the first build to take 10 to 12 minutes.
+- Debian 12 and Ubuntu 24.04 behave the same (Ubuntu uses the nf_tables flavour of iptables; its `ufw` is off by default and is not touched).
+- Plain `http://` addresses only redirect to https. An app Coolify gives an automatic `http://...sslip.io` name is therefore not reachable from outside.
+
 ## Updating and backups
 
 - Ergon: Coolify, the Ergon app, Redeploy (it rebuilds from the same version). To change version, change the branch or tag there.
