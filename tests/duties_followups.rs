@@ -138,8 +138,10 @@ fn overdue_invoices_and_quiet_quotes_become_held_drafts_and_nothing_is_sent() {
     assert!(lines.contains("INV-0042") && lines.contains("Q-7"), "{lines}");
 
     // A second pass in the same hour, or the same day, repeats nothing.
-    assert!(run(&w, now + 3_600_000, &mut pings).iter().all(|d| *d != "followups" && *d != "brief"));
-    run(&w, now + 3 * 3_600_000, &mut pings);
+    // Later the same day; near midnight that is only a second later, so the test never crosses into tomorrow.
+    let later = |hours: u64| Some(now + hours * 3_600_000).filter(|t| records::date_string_local(*t) == records::date_string_local(now)).unwrap_or(now + 1_000);
+    assert!(run(&w, later(1), &mut pings).iter().all(|d| *d != "followups" && *d != "brief"));
+    run(&w, later(3), &mut pings);
     assert_eq!(held(&w).len(), 2);
     assert_eq!(records::load_decisions(&w.admin_dir).iter().filter(|d| d["kind"] == "daily_brief").count(), 1);
     assert_eq!(w.smtp.load(Ordering::SeqCst), 0);
