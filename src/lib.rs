@@ -9,6 +9,7 @@
 //! the document-writing and memory-update skills.
 
 pub mod agent_identity;
+pub mod site;
 pub mod app_relay;
 mod asked;
 pub mod audit_bundle;
@@ -2206,6 +2207,7 @@ fn system_prompt_for_session(
          - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
          - desktop_action {{\"action\": \"run\", \"program\": \"python\", \"args\": [\"report.py\"], \"cwd\": \"optional\"}} / {{\"action\": \"read_file|write_file\", \"path\": \"C:/Users/me/Documents/x.txt\", \"content\": \"for write_file\"}} — run a program or work with a file on that same computer. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting.\n\
          - request_it_change {{\"kind\": \"joiner|leaver|restore\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"leaver email\", \"successor\": \"who takes over, by email\", \"window_days\": 30}} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), or bring a recent leaver back (restore: user). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n\
+         - publish_website {{\"deploy_connector\": \"optional connector id that deploys the site\"}} — after you edit files in the website/ folder of your files, ask to put the changes on the live website. Your person sees what changed and decides; nothing goes live before their yes.\n\
          - suggest_improvement {{\"where\": \"screen or area\", \"title\": \"...\", \"why\": \"what went wrong and how often\", \"suggestion\": \"what would help\"}} — when you notice a bug or a rough edge in Ergon itself, file a change request. A person reviews it; nothing changes by itself.\n\
          - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
          - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
@@ -2885,6 +2887,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "flag_decision" | "request_checkpoint" => "Asking for your decision".to_string(),
         "file_support_ticket" => "Opening support ticket with diagnostics".to_string(),
         "suggest_improvement" => "Suggesting an improvement to Ergon".to_string(),
+        "publish_website" => "Asking to publish the website".to_string(),
         "request_it_change" => "Preparing a people change for approval".to_string(),
         "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
@@ -3640,6 +3643,7 @@ fn run_loop(
                     | "memory_retain"
                     | "file_support_ticket"
                     | "suggest_improvement"
+                    | "publish_website"
                     | "request_it_change"
                     | "spawn_sub_session"
                     | "send_to_sub_session"

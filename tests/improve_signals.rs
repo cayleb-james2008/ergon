@@ -146,6 +146,23 @@ fn an_agent_that_notices_a_rough_edge_in_ergon_files_a_change_request_a_person_m
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Reads one whole HTTP request (head and body) so the reply never races the client's send.
+fn read_request(st: &mut TcpStream) {
+    let _ = st.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut got = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = st.read(&mut buf).unwrap_or(0);
+        if n == 0 { return; }
+        got.extend_from_slice(&buf[..n]);
+        if let Some(pos) = got.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&got[..pos]).to_lowercase();
+            let len = head.lines().find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+            if got.len() >= pos + 4 + len { return; }
+        }
+    }
+}
+
 /// A model that answers each call with the next scripted reply.
 fn scripted_model(replies: Vec<&'static str>) -> SocketAddr {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -153,9 +170,7 @@ fn scripted_model(replies: Vec<&'static str>) -> SocketAddr {
     std::thread::spawn(move || {
         let mut replies = replies.into_iter();
         for mut st in l.incoming().flatten() {
-            let _ = st.set_read_timeout(Some(Duration::from_millis(300)));
-            let mut buf = [0u8; 65536];
-            while st.read(&mut buf).unwrap_or(0) == buf.len() {}
+            read_request(&mut st);
             let content = replies.next().unwrap_or(r#"{"done":true,"summary":"ok"}"#);
             let out = json!({"choices": [{"message": {"role": "assistant", "content": content}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string();
             let _ = st.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());
@@ -234,9 +249,7 @@ fn pressing_stop_on_a_live_run_leaves_one_signal_per_stopped_run() {
     std::thread::spawn(move || {
         for mut st in l.incoming().flatten() {
             std::thread::spawn(move || {
-                let _ = st.set_read_timeout(Some(Duration::from_millis(300)));
-                let mut buf = [0u8; 65536];
-                while st.read(&mut buf).unwrap_or(0) == buf.len() {}
+                read_request(&mut st);
                 std::thread::sleep(Duration::from_secs(6));
                 let out = json!({"choices": [{"message": {"role": "assistant", "content": r#"{"done":true,"summary":"late"}"#}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string();
                 let _ = st.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());

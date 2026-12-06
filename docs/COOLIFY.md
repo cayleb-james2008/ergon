@@ -49,6 +49,19 @@ Paste [docker-compose.coolify.yml](../docker-compose.coolify.yml) into a **Docke
 
 The variables `ERGON_MODEL`, `ERGON_PROVIDER` and `ERGON_OPENCODE_GO_BASE_URL` are **not read by Ergon**. Use the `ERGON_MODEL_*` names above.
 
+## Let agents deploy, create databases and publish the website (always behind a yes)
+
+In Coolify create an API token (Keys & Tokens, API tokens) with the deploy and write permissions. Then, as the person who looks after the server, add two connectors in Ergon (Settings, Connections, Outbound; or `POST /api/connectors/outbound`). Both keep **require approval** on:
+
+| Connector | Method and address | Header |
+|---|---|---|
+| Deploy an app | `POST https://<coolify>/api/v1/deploy?uuid=<the app's uuid>` | `Authorization: Bearer {{secret:coolify}}` |
+| New Postgres database | `POST https://<coolify>/api/v1/databases/postgresql` | `Authorization: Bearer {{secret:coolify}}` |
+
+Save the token as the secret named `coolify`. An agent then uses `invoke_connector`; a card waits on the person's Today list, and the call leaves only after the yes. For the database, the agent gives `name`, `server_uuid`, `project_uuid` and `environment_name` in the payload.
+
+**Website.** Keep the site in a git folder called `website` in the person's files, with `origin` pointing at the repository Coolify builds from (use an address that carries a write-only deploy token, since nobody can type a password there; the company hub image includes git). When an agent edits pages there it calls `publish_website` (optionally with the id of the deploy connector). One card lists the changed pages. A yes commits and pushes them and runs the deploy connector; a no changes nothing. `tests/coolify_site.rs` proves this against a real git repository and a stand-in Coolify.
+
 ## Admin console access (`/manage`)
 
 The console is deliberately closed to everyone except the machine it runs on. Behind Coolify the visitor's address reaches Ergon in the `X-Forwarded-For` header, so you open the console by listing the admin's public address in `ERGON_MGMT_ALLOW_IPS` and redeploying. If the admin's address changes often, either list the office network range, reach the VPS over a VPN and list the VPN address, or (knowingly) set `*`. The console always needs an administrator sign-in on top.
