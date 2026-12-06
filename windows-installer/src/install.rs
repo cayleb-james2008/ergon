@@ -526,7 +526,7 @@ fn join_company_network(p: &crate::pairing::Pairing, log: &InstallLog) -> Result
     }
     log.line(&format!("network: joining {}", p.net_server));
     let ts = ts.to_string_lossy();
-    let args = ["up", "--login-server", &p.net_server, "--auth-key", &p.net_key, "--unattended", "--reset"];
+    let args = ["up", "--login-server", &p.net_server, "--auth-key", &p.net_key, "--unattended", "--reset", "--timeout", "60s"];
     // The Tailscale service can take a few seconds to start after a fresh install.
     let mut joined = run_hidden(&ts, &args);
     for _ in 0..5 {
