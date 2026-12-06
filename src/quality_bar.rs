@@ -260,8 +260,8 @@ fn matches_family(stored: &str, requested: &str) -> bool {
 /// Keep each bar's recent runs (and its best), and the most recently used
 /// families; accepted bars are what a person signed off, so they stay.
 fn trim_bars(bars: &mut Vec<StoredBar>) {
-    const MAX_RUNS_PER_BAR: usize = 50;
-    const MAX_BARS: usize = 300;
+    const MAX_RUNS_PER_BAR: usize = 30;
+    const MAX_BARS: usize = 120;
     for s in bars.iter_mut() {
         let runs = &mut s.bar.runs;
         if runs.len() > MAX_RUNS_PER_BAR {
@@ -313,7 +313,7 @@ fn save_stored_unlocked(person_data_dir: &Path, bars: &[StoredBar]) -> Result<()
     let payload = json!({
         "bars": bars.iter().map(StoredBar::to_json).collect::<Vec<_>>()
     });
-    let bytes = serde_json::to_vec_pretty(&payload)
+    let bytes = serde_json::to_vec(&payload)
         .map_err(|e| format!("serialize quality_bars.json: {e}"))?;
     atomic_write_bytes_with_mode(&quality_bars_path(person_data_dir), &bytes, Some(0o600))
         .map_err(|e| format!("write quality_bars.json: {e}"))
