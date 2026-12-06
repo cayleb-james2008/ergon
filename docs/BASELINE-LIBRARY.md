@@ -65,10 +65,10 @@ An administrator can connect a database the company used before. The connection 
 | SQLite file | **Built**, proven (`tests/import_databases.rs`) |
 | PostgreSQL | **Built**, proven against a real PostgreSQL 16 (TLS checked against public roots; `sslmode=disable` for plain on-site servers) |
 | MySQL / MariaDB | **Built**, proven against a real MariaDB 10.11 |
-| SQL Server | Built, **not yet proven** against a real server. No encryption: works with servers that allow unencrypted connections (typical for older on-site ones). Dates in a custom query should be cast to text |
+| SQL Server | **Built**, proven against a real SQL Server 2022 (Docker). No encryption: works with servers that allow unencrypted connections (typical for older on-site ones; one that forces encryption is refused). Dates in a custom query should be cast to text |
 | Access (.mdb/.accdb) | Built, **not yet proven**. Needs `mdbtools` on the Ergon box; on a Windows PC export the tables to CSV |
 
-`scripts/test-import-databases.sh` starts a throwaway PostgreSQL and MariaDB and runs the proofs.
+`scripts/test-import-databases.sh` starts a throwaway PostgreSQL and MariaDB (and SQL Server when Docker is available) and runs the proofs.
 
 ### Mail history (Outlook / Microsoft 365)
 

@@ -37,4 +37,18 @@ CREATE TABLE notes(id int, text text);
 INSERT INTO notes VALUES (1,'comma, and "quote"\nnewline'),(2,'Bleacher set for café');
 SQL
 export ERGON_TEST_MYSQL_URL="mysql://ergon:secretpass@127.0.0.1:54398/oldco"
+# SQL Server, when Docker is available (the image is about 1.5 GB)
+if docker info >/dev/null 2>&1; then
+  trap 'docker rm -f ergon-mssql-test >/dev/null 2>&1; pg_ctl -D "$T/pg" stop -m fast >/dev/null 2>&1 || true; kill "${MYPID:-0}" 2>/dev/null || true; rm -rf "$T"' EXIT
+  docker rm -f ergon-mssql-test >/dev/null 2>&1 || true
+  docker run -d --name ergon-mssql-test -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Secretpass!2026' -p 127.0.0.1:54397:1433 mcr.microsoft.com/mssql/server:2022-latest >/dev/null
+  Q() { docker exec ergon-mssql-test /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Secretpass!2026' "$@" >/dev/null; }
+  for _ in $(seq 60); do Q -Q "select 1" 2>/dev/null && break; sleep 3; done
+  Q -Q "CREATE DATABASE oldco"
+  Q -d oldco -Q "CREATE TABLE jobs(id int, customer nvarchar(100), total decimal(10,2), done bit, created date, logo varbinary(10)); INSERT INTO jobs VALUES (1,N'Hartford Schools',1200.50,1,'2019-03-04',0x0102),(2,N'Acme',87,0,NULL,NULL);"
+  Q -d oldco -Q "CREATE TABLE notes(id int, text nvarchar(max)); INSERT INTO notes VALUES (1,N'comma, and \"quote\"'+CHAR(10)+N'newline'),(2,N'Bleacher set for café');"
+  Q -d oldco -Q "CREATE SCHEMA sales"
+  Q -d oldco -Q "CREATE TABLE sales.orders(id int, ref nvarchar(20)); INSERT INTO sales.orders VALUES (1,'PO-9')"
+  export ERGON_TEST_MSSQL_URL='server=tcp:127.0.0.1,54397;user=sa;password=Secretpass!2026;database=oldco;TrustServerCertificate=true'
+fi
 cargo test --test import_databases -- --nocapture "$@"

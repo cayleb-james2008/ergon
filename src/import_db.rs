@@ -236,7 +236,10 @@ fn mssql(root: &Path, def: &Value, sql: &str, w: Option<&mut BufWriter<std::fs::
         let cfg = Config::from_ado_string(&ado).map_err(|e| format!("connection text: {e}"))?;
         let tcp = tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(cfg.get_addr())).await
             .map_err(|_| "could not connect: timed out".to_string())?.map_err(|e| format!("could not connect: {e}"))?;
-        let mut client = Client::connect(cfg, tcp.compat_write()).await.map_err(|e| format!("could not sign in: {e}"))?;
+        let mut client = Client::connect(cfg, tcp.compat_write()).await.map_err(|e| match e.to_string() {
+            m if m.contains("No more packets") || m.contains("encrypt") => "could not sign in. If the server forces encrypted connections, Ergon cannot connect yet: ask for unencrypted logins on the private network, or export the tables to CSV".to_string(),
+            m => format!("could not sign in: {m}"),
+        })?;
         let mut stream = client.query(sql, &[]).await.map_err(|e| e.to_string())?;
         let cols: Vec<String> = stream.columns().await.map_err(|e| e.to_string())?.map(|c| c.iter().map(|c| c.name().to_string()).collect()).unwrap_or_default();
         let mut w = w;

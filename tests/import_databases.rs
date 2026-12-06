@@ -240,7 +240,7 @@ fn prove_server(kind: &str, url: &str, bad_url: &str, jobs_table: &str) {
 
     let bad = save(addr, &admin, json!({ "name": name, "kind": kind, "connection": bad_url }));
     assert_eq!(bad.status, 400, "{}", bad.body);
-    assert!(!bad.body.contains("secretpass") && !bad.body.contains(bad_url), "error must not echo the password: {}", bad.body);
+    assert!(!bad.body.contains(bad_url) && !bad.body.to_lowercase().contains("wrongpass"), "error must not echo the password: {}", bad.body);
     assert_eq!(http_req(addr, "GET", "/api/import/sources", None, Some(&admin)).json()["sources"].as_array().unwrap().len(), 0);
 
     let ok = save(addr, &admin, json!({ "name": name, "kind": kind, "connection": url, "every_hours": 24 }));
@@ -326,4 +326,10 @@ fn unreachable_servers_and_missing_tools_fail_plainly_and_save_nothing() {
     std::fs::write(env.cfg.data_dir.join("workspace/old.mdb"), b"not really access").unwrap();
     assert_eq!(save(addr, &admin, json!({ "name": "acc", "kind": "access", "file": "old.mdb" })).status, 400);
     assert_eq!(http_req(addr, "GET", "/api/import/sources", None, Some(&admin)).json()["sources"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn sql_server_database_comes_in() {
+    let Ok(url) = std::env::var("ERGON_TEST_MSSQL_URL") else { return eprintln!("skipped: set ERGON_TEST_MSSQL_URL (scripts/test-import-databases.sh does when Docker is available)") };
+    prove_server("sqlserver", &url, &url.replace("Secretpass", "Wrongpass"), "jobs");
 }
