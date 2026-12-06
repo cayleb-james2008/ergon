@@ -1,0 +1,708 @@
+//! The product's own improvement loop (see `docs/SELF-IMPROVEMENT.md`).
+//!
+//! Usage signals feed *proposals* to change a named thing (a prompt, a setting, a library
+//! item) or to change Ergon itself (a change request). A proposal is replayed against
+//! recorded cases before anyone sees it, adopted only by an administrator, rolled out to a
+//! few people first, checked against live results, undoable in one step, and every step is
+//! written to a hash-chained log. Nothing here ever edits code or switches anything on by
+//! itself. State lives in `<data_dir>/company/improve/` (0600).
+
+use crate::harness_memory::contains_secret_pattern;
+use crate::playbooks::contains_host_path;
+use crate::records::now_millis;
+use crate::tools::atomic_write_bytes_with_mode;
+use crate::tripwire::sha256_hex;
+use crate::Config;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+const DAY_MS: u64 = 86_400_000;
+const MAX_TEXT: usize = 4000;
+const MAX_OPEN: usize = 25;
+const MAX_ADOPTIONS_PER_WEEK: usize = 2;
+const COOLDOWN_AFTER_UNDO_MS: u64 = 3 * DAY_MS;
+const MIN_GAIN: f64 = 0.05;
+const CANARY_PCT: u64 = 20;
+const MIN_LIVE_SAMPLES: usize = 5;
+const WORSE_BY: f64 = 0.10;
+/// Things a proposal may never change: the rules that keep the box safe, and this loop.
+const PROTECTED: [&str; 8] = ["approval", "auth", "security", "backup", "audit", "improve", "tripwire", "update"];
+const KINDS: [&str; 6] = ["prompt", "skill", "subagent", "setting", "connector", "app_change"];
+/// Kinds that have nothing to replay: a person reads them.
+const REVIEW_ONLY: [&str; 2] = ["connector", "app_change"];
+const SIGNALS: [&str; 10] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved"];
+
+fn dir(root: &Config) -> PathBuf {
+    crate::company_db::company_dir(&root.data_dir).join("improve")
+}
+
+fn read(root: &Config, name: &str, default: Value) -> Value {
+    std::fs::read_to_string(dir(root).join(name)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(default)
+}
+
+fn write(root: &Config, name: &str, v: &Value) {
+    let _ = std::fs::create_dir_all(dir(root));
+    if let Ok(b) = serde_json::to_vec_pretty(v) {
+        let _ = atomic_write_bytes_with_mode(&dir(root).join(name), &b, Some(0o600));
+    }
+}
+
+fn locked<T>(f: impl FnOnce() -> T) -> T {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
+fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+
+fn clip(text: &str, n: usize) -> String {
+    text.chars().take(n).collect()
+}
+
+// ---------------------------------------------------------------------------
+// Audit log: each line carries the hash of the one before it
+// ---------------------------------------------------------------------------
+
+fn audit(root: &Config, event: &str, proposal_id: &str, actor: &str, detail: Value) {
+    locked(|| audit_unlocked(root, event, proposal_id, actor, detail))
+}
+
+fn audit_unlocked(root: &Config, event: &str, proposal_id: &str, actor: &str, detail: Value) {
+    let path = dir(root).join("audit.jsonl");
+    let _ = std::fs::create_dir_all(dir(root));
+    let lines = std::fs::read_to_string(&path).unwrap_or_default();
+    let prev = lines.lines().last().and_then(|l| serde_json::from_str::<Value>(l).ok()).map_or(String::new(), |v| s(&v, "hash").to_string());
+    let mut entry = json!({"ts": now_millis(), "event": event, "proposal_id": proposal_id, "actor": actor, "detail": detail, "prev": prev});
+    let hash = sha256_hex(entry.to_string().as_bytes());
+    entry["hash"] = json!(hash);
+    let mut text = lines;
+    text.push_str(&entry.to_string());
+    text.push('\n');
+    let _ = atomic_write_bytes_with_mode(&path, text.as_bytes(), Some(0o600));
+}
+
+pub fn audit_entries(root: &Config) -> Vec<Value> {
+    std::fs::read_to_string(dir(root).join("audit.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// True when no line was changed, removed or reordered.
+pub fn verify_audit(root: &Config) -> bool {
+    let mut prev = String::new();
+    for mut e in audit_entries(root) {
+        let hash = s(&e, "hash").to_string();
+        if s(&e, "prev") != prev {
+            return false;
+        }
+        e.as_object_mut().map(|o| o.remove("hash"));
+        if sha256_hex(e.to_string().as_bytes()) != hash {
+            return false;
+        }
+        prev = hash;
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Pause switch
+// ---------------------------------------------------------------------------
+
+pub fn paused(root: &Config) -> bool {
+    read(root, "state.json", json!({}))["paused"] == true
+}
+
+pub fn set_paused(root: &Config, on: bool, actor: &str) {
+    locked(|| {
+        let mut st = read(root, "state.json", json!({}));
+        st["paused"] = json!(on);
+        write(root, "state.json", &st);
+    });
+    audit(root, if on { "paused" } else { "resumed" }, "", actor, Value::Null);
+}
+
+// ---------------------------------------------------------------------------
+// Signals
+// ---------------------------------------------------------------------------
+
+/// One thing that happened. Only counts, names of things and short reasons: never the text of a
+/// customer's mail or document. `arm` says whether the person was on the new or the old version.
+pub fn record_signal(root: &Config, kind: &str, target: &str, person_id: &str, arm: Option<&str>, edit_ratio: Option<f64>, minutes: Option<f64>, note: &str) -> Result<(), String> {
+    if !SIGNALS.contains(&kind) {
+        return Err(format!("unknown signal kind '{kind}'"));
+    }
+    let note = if contains_secret_pattern(note) || contains_host_path(note) { "[removed]".to_string() } else { clip(note, 200) };
+    let path = dir(root).join("signals.jsonl");
+    locked(|| {
+        let _ = std::fs::create_dir_all(dir(root));
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        let e = json!({"ts": now_millis(), "kind": kind, "target": clip(target, 80), "person_id": clip(person_id, 80), "arm": arm, "edit_ratio": edit_ratio, "minutes": minutes, "note": note});
+        text.push_str(&e.to_string());
+        text.push('\n');
+        // Keep the newest 20,000 lines.
+        let keep: Vec<&str> = text.lines().collect();
+        let skip = keep.len().saturating_sub(20_000);
+        let text = keep[skip..].join("\n") + "\n";
+        atomic_write_bytes_with_mode(&path, text.as_bytes(), Some(0o600)).map_err(|e| e.to_string())
+    })
+}
+
+pub fn signals(root: &Config) -> Vec<Value> {
+    std::fs::read_to_string(dir(root).join("signals.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+/// How much of a text a person changed before using it: 0.0 untouched, 1.0 everything.
+/// Word-level edit distance over the longer of the two.
+pub fn edit_ratio(before: &str, after: &str) -> f64 {
+    let a: Vec<&str> = before.split_whitespace().collect();
+    let b: Vec<&str> = after.split_whitespace().collect();
+    if a.is_empty() && b.is_empty() {
+        return 0.0;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, wa) in a.iter().enumerate() {
+        let mut diag = row[0];
+        row[0] = i + 1;
+        for (j, wb) in b.iter().enumerate() {
+            let up = row[j + 1];
+            row[j + 1] = (diag + usize::from(wa != wb)).min(row[j] + 1).min(up + 1);
+            diag = up;
+        }
+    }
+    row[b.len()] as f64 / a.len().max(b.len()) as f64
+}
+
+// ---------------------------------------------------------------------------
+// Recorded cases
+// ---------------------------------------------------------------------------
+
+/// Register a recorded case for a target. `split` is "train" (may inspire proposals), "holdout"
+/// (never shown to whoever writes a proposal) or "guard" (must always pass).
+pub fn add_case(root: &Config, target: &str, id: &str, input: &str, checks: Value, split: &str, gold: Option<&str>) -> Result<(), String> {
+    if !matches!(split, "train" | "holdout" | "guard") || id.is_empty() || checks.as_array().is_none_or(|c| c.is_empty()) {
+        return Err("a case needs an id, a split of train, holdout or guard, and at least one check".into());
+    }
+    locked(|| {
+        let mut all = read(root, "cases.json", json!({}));
+        let list = all[target].as_array().cloned().unwrap_or_default();
+        let mut list: Vec<Value> = list.into_iter().filter(|c| s(c, "id") != id).collect();
+        list.push(json!({"id": id, "input": input, "checks": checks, "split": split, "gold": gold}));
+        all[target] = json!(list);
+        write(root, "cases.json", &all);
+    });
+    Ok(())
+}
+
+pub fn cases(root: &Config, target: &str) -> Vec<Value> {
+    read(root, "cases.json", json!({}))[target].as_array().cloned().unwrap_or_default()
+}
+
+fn word_count(t: &str) -> usize {
+    t.split_whitespace().count()
+}
+
+fn check_ok(check: &Value, out: &str) -> bool {
+    let v = s(check, "value");
+    let low = out.to_lowercase();
+    match s(check, "type") {
+        "output_contains" => low.contains(&v.to_lowercase()),
+        "output_not_contains" => !low.contains(&v.to_lowercase()),
+        "max_words" => word_count(out) <= check["n"].as_u64().unwrap_or(0) as usize,
+        "min_words" => word_count(out) >= check["n"].as_u64().unwrap_or(0) as usize,
+        _ => false,
+    }
+}
+
+/// A runner turns (the prompt under test, a case's input) into the text the agent would produce.
+pub type Runner<'a> = &'a dyn Fn(&str, &str) -> Result<String, String>;
+
+fn run_all(value: &str, cs: &[Value], run: Runner) -> Vec<Value> {
+    cs.iter()
+        .map(|c| {
+            let out = run(value, s(c, "input")).unwrap_or_default();
+            let passed: Vec<bool> = c["checks"].as_array().into_iter().flatten().map(|k| check_ok(k, &out)).collect();
+            let score = passed.iter().filter(|p| **p).count() as f64 / passed.len().max(1) as f64;
+            let edit = c["gold"].as_str().map(|g| edit_ratio(g, &out));
+            json!({"case": s(c, "id"), "split": s(c, "split"), "score": score, "passed": passed, "edit": edit})
+        })
+        .collect()
+}
+
+/// Four decimals: the log is hashed as text, and longer fractions do not survive a round trip through JSON.
+fn r4(x: f64) -> f64 {
+    (x * 10_000.0).round() / 10_000.0
+}
+
+fn mean(rows: &[&Value], key: &str) -> Option<f64> {
+    let v: Vec<f64> = rows.iter().filter_map(|r| r[key].as_f64()).collect();
+    (!v.is_empty()).then(|| r4(v.iter().sum::<f64>() / v.len() as f64))
+}
+
+/// Scores one version of a prompt on a case set.
+fn score(value: &str, cs: &[Value], run: Runner) -> Value {
+    let rows = run_all(value, cs, run);
+    let of = |split: &str| rows.iter().filter(|r| s(r, "split") == split).collect::<Vec<_>>();
+    let (hold, all): (Vec<&Value>, Vec<&Value>) = (of("holdout"), rows.iter().collect());
+    json!({"rows": rows, "all": mean(&all, "score"), "holdout": mean(&hold, "score"), "edit_holdout": mean(&hold, "edit"), "edit_all": mean(&all, "edit")})
+}
+
+// ---------------------------------------------------------------------------
+// Proposals
+// ---------------------------------------------------------------------------
+
+fn proposals(root: &Config) -> Vec<Value> {
+    read(root, "proposals.json", json!([])).as_array().cloned().unwrap_or_default()
+}
+
+fn save_proposals(root: &Config, p: &[Value]) {
+    write(root, "proposals.json", &json!(p));
+}
+
+pub fn list(root: &Config) -> Vec<Value> {
+    proposals(root)
+}
+
+pub fn get(root: &Config, id: &str) -> Option<Value> {
+    proposals(root).into_iter().find(|p| s(p, "id") == id)
+}
+
+fn update(root: &Config, id: &str, f: impl FnOnce(&mut Value)) -> Option<Value> {
+    locked(|| {
+        let mut all = proposals(root);
+        let p = all.iter_mut().find(|p| s(p, "id") == id)?;
+        f(p);
+        let out = p.clone();
+        save_proposals(root, &all);
+        Some(out)
+    })
+}
+
+/// `source` is who noticed: "agent:<person>", "signals" or "shared". The new text is the
+/// whole new value of the target (for a prompt, its full wording). `before` is only ever
+/// taken from what is really active, never from the caller.
+#[allow(clippy::too_many_arguments)]
+pub fn propose(root: &Config, source: &str, kind: &str, target: &str, title: &str, why: &str, after: &str, evidence: &[String]) -> Result<Value, String> {
+    if paused(root) {
+        return Err("improvements are paused".into());
+    }
+    if !KINDS.contains(&kind) {
+        return Err(format!("unknown kind '{kind}'"));
+    }
+    let tl = target.to_lowercase();
+    if target.is_empty() || PROTECTED.iter().any(|p| tl.contains(p)) {
+        return Err("that area is protected: approvals, sign-in, backups, updates and the audit trail cannot be changed by a proposal".into());
+    }
+    for text in [title, why, after] {
+        if contains_secret_pattern(text) || contains_host_path(text) {
+            return Err("the proposal contains something that looks like a key, a password or a file path".into());
+        }
+    }
+    if title.trim().is_empty() || after.trim().is_empty() || after.chars().count() > MAX_TEXT || why.chars().count() > MAX_TEXT {
+        return Err(format!("a proposal needs a title and new text of at most {MAX_TEXT} characters"));
+    }
+    let now = now_millis();
+    let out = locked(|| {
+        let mut all = proposals(root);
+        let open = all.iter().filter(|p| matches!(s(p, "status"), "proposed" | "ready" | "failed")).count();
+        if open >= MAX_OPEN {
+            return Err(format!("{MAX_OPEN} proposals are already waiting; decide some first"));
+        }
+        let dup = all.iter().any(|p| s(p, "target") == target && s(p, "after") == after && !matches!(s(p, "status"), "denied" | "undone" | "expired"));
+        if dup {
+            return Err("that exact proposal already exists".into());
+        }
+        if audit_entries(root).iter().any(|e| s(e, "event") == "undone" && s(&e["detail"], "target") == target && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < COOLDOWN_AFTER_UNDO_MS) {
+            return Err("that target was undone recently; wait before proposing again".into());
+        }
+        let id = format!("imp-{now}-{}", all.len() + 1);
+        let p = json!({
+            "id": id, "ts": now, "source": clip(source, 80), "kind": kind, "target": clip(target, 80),
+            "title": clip(title, 120), "why": why, "after": after, "before": active_value(root, target).unwrap_or_default(),
+            "evidence": evidence.iter().take(10).map(|e| clip(e, 160)).collect::<Vec<_>>(),
+            "replayable": !REVIEW_ONLY.contains(&kind), "status": "proposed", "result": Value::Null,
+        });
+        all.push(p.clone());
+        save_proposals(root, &all);
+        Ok(p)
+    })?;
+    audit(root, "proposed", s(&out, "id"), source, json!({"target": target, "kind": kind}));
+    Ok(out)
+}
+
+/// Replays the current and the proposed version on every recorded case for the target.
+/// Passing means: the held-back score went up by at least `MIN_GAIN`, no check that passed
+/// before fails now, and every guard case passes. Review-only kinds are ready for a person.
+pub fn test(root: &Config, id: &str, run: Runner) -> Result<Value, String> {
+    let p = get(root, id).ok_or("no such proposal")?;
+    if s(&p, "status") != "proposed" {
+        return Err(format!("this proposal is {}, not waiting for a test", s(&p, "status")));
+    }
+    if p["replayable"] != true {
+        let out = update(root, id, |p| p["status"] = json!("ready")).ok_or("no such proposal")?;
+        audit(root, "ready", id, "system", json!({"review_only": true}));
+        return Ok(out);
+    }
+    let target = s(&p, "target");
+    let cs = cases(root, target);
+    if !cs.iter().any(|c| s(c, "split") == "holdout") {
+        return Err("there are no held-back cases for this target yet, so it cannot be tested".into());
+    }
+    let (before_val, after_val) = (active_value(root, target).unwrap_or_default(), s(&p, "after").to_string());
+    let (b, a) = (score(&before_val, &cs, run), score(&after_val, &cs, run));
+    let regressions = b["rows"].as_array().into_iter().flatten().zip(a["rows"].as_array().into_iter().flatten()).map(|(rb, ra)| {
+        let (pb, pa) = (rb["passed"].as_array().cloned().unwrap_or_default(), ra["passed"].as_array().cloned().unwrap_or_default());
+        pb.iter().zip(pa.iter()).filter(|(x, y)| **x == json!(true) && **y == json!(false)).count()
+    }).sum::<usize>();
+    let guard_fail = a["rows"].as_array().into_iter().flatten().filter(|r| s(r, "split") == "guard" && r["score"].as_f64() != Some(1.0)).count();
+    let gain = r4(a["holdout"].as_f64().unwrap_or(0.0) - b["holdout"].as_f64().unwrap_or(0.0));
+    let pass = gain >= MIN_GAIN && regressions == 0 && guard_fail == 0;
+    let result = json!({
+        "cases": cs.len(), "before": {"holdout": b["holdout"], "all": b["all"], "edit_holdout": b["edit_holdout"]},
+        "after": {"holdout": a["holdout"], "all": a["all"], "edit_holdout": a["edit_holdout"]},
+        "gain": gain, "regressions": regressions, "guard_failures": guard_fail, "passed": pass,
+        "reason": if pass { "better on held-back cases and nothing that worked before broke".to_string() }
+                  else if guard_fail > 0 { format!("failed {guard_fail} guard case(s)") }
+                  else if regressions > 0 { format!("{regressions} check(s) that passed before now fail") }
+                  else { "not better enough on held-back cases".to_string() },
+    });
+    let status = if pass { "ready" } else { "failed" };
+    let out = update(root, id, |p| {
+        p["status"] = json!(status);
+        p["result"] = result.clone();
+    })
+    .ok_or("no such proposal")?;
+    audit(root, if pass { "ready" } else { "failed_replay" }, id, "system", result);
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Active values and staged rollout
+// ---------------------------------------------------------------------------
+
+fn active(root: &Config) -> Value {
+    read(root, "active.json", json!({}))
+}
+
+/// What is live for everyone, or None if the built-in default still applies.
+pub fn active_value(root: &Config, target: &str) -> Option<String> {
+    active(root)[target]["value"].as_str().map(str::to_string)
+}
+
+fn bucket(person_id: &str) -> u64 {
+    u64::from_str_radix(&sha256_hex(person_id.as_bytes())[..8], 16).unwrap_or(0) % 100
+}
+
+/// The wording a given person should get, and which arm they are on ("new", "current" or "built-in").
+pub fn value_for(root: &Config, target: &str, person_id: &str, default: &str) -> (String, &'static str) {
+    let a = active(root);
+    let t = &a[target];
+    if let (Some(c), Some(pct)) = (t["rollout"]["candidate"].as_str(), t["rollout"]["pct"].as_u64()) {
+        if bucket(person_id) < pct {
+            return (c.to_string(), "new");
+        }
+    }
+    match t["value"].as_str() {
+        Some(v) => (v.to_string(), "current"),
+        None => (default.to_string(), "built-in"),
+    }
+}
+
+/// An administrator said yes: start with a few people. Review-only kinds become accepted and
+/// open a change request instead of switching anything on.
+pub fn approve(root: &Config, id: &str, admin: &str) -> Result<Value, String> {
+    if paused(root) {
+        return Err("improvements are paused".into());
+    }
+    let p = get(root, id).ok_or("no such proposal")?;
+    if s(&p, "status") != "ready" {
+        return Err("only a proposal that passed its test can be approved".into());
+    }
+    let target = s(&p, "target").to_string();
+    if p["replayable"] != true {
+        let out = update(root, id, |p| p["status"] = json!("accepted")).ok_or("no such proposal")?;
+        audit(root, "accepted", id, admin, json!({"target": target}));
+        return Ok(out);
+    }
+    let now = now_millis();
+    let recent = audit_entries(root).iter().filter(|e| s(e, "event") == "adopted" && s(&e["detail"], "target") == target && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < 7 * DAY_MS).count();
+    if recent >= MAX_ADOPTIONS_PER_WEEK {
+        return Err(format!("{recent} changes to this were adopted this week already; wait"));
+    }
+    let out = locked(|| {
+        let mut a = active(root);
+        if a[&target]["rollout"].is_object() {
+            return Err("another change to this is already being rolled out".to_string());
+        }
+        a[&target]["rollout"] = json!({"proposal_id": id, "candidate": s(&p, "after"), "pct": CANARY_PCT, "started_ms": now});
+        write(root, "active.json", &a);
+        Ok(())
+    });
+    out?;
+    let out = update(root, id, |p| p["status"] = json!("canary")).ok_or("no such proposal")?;
+    audit(root, "approved", id, admin, json!({"target": target, "pct": CANARY_PCT}));
+    Ok(out)
+}
+
+pub fn deny(root: &Config, id: &str, admin: &str) -> Result<Value, String> {
+    let p = get(root, id).ok_or("no such proposal")?;
+    if !matches!(s(&p, "status"), "proposed" | "ready" | "failed") {
+        return Err("that proposal is no longer waiting".into());
+    }
+    let out = update(root, id, |p| p["status"] = json!("denied")).ok_or("no such proposal")?;
+    audit(root, "denied", id, admin, json!({"target": s(&p, "target")}));
+    Ok(out)
+}
+
+fn adopt_everywhere(root: &Config, id: &str, target: &str, actor: &str) {
+    let now = now_millis();
+    locked(|| {
+        let mut a = active(root);
+        let t = &mut a[target];
+        let cand = t["rollout"]["candidate"].as_str().unwrap_or("").to_string();
+        let prev = t["value"].clone();
+        let mut hist = t["history"].as_array().cloned().unwrap_or_default();
+        hist.push(json!({"proposal_id": id, "previous": prev, "ts": now}));
+        t["history"] = json!(hist);
+        t["value"] = json!(cand);
+        t["rollout"] = Value::Null;
+        write(root, "active.json", &a);
+    });
+    update(root, id, |p| p["status"] = json!("adopted"));
+    audit(root, "adopted", id, actor, json!({"target": target}));
+}
+
+/// Looks at live results for a change that is being rolled out and decides: wait for more
+/// use, adopt for everyone, or undo because the new version is clearly worse.
+pub fn advance(root: &Config, id: &str) -> Result<Value, String> {
+    let p = get(root, id).ok_or("no such proposal")?;
+    if s(&p, "status") != "canary" {
+        return Err("that change is not being rolled out".into());
+    }
+    let target = s(&p, "target").to_string();
+    let started = active(root)[&target]["rollout"]["started_ms"].as_u64().unwrap_or(0);
+    let rate = |arm: &str| {
+        let rows: Vec<Value> = signals(root).into_iter().filter(|e| s(e, "target") == target && s(e, "arm") == arm && e["ts"].as_u64().unwrap_or(0) >= started && matches!(s(e, "kind"), "approve" | "deny")).collect();
+        let yes = rows.iter().filter(|e| s(e, "kind") == "approve").count();
+        (rows.len(), r4(yes as f64 / rows.len().max(1) as f64))
+    };
+    let (new_arm, old_arm) = (rate("new"), if rate("current").0 > 0 { rate("current") } else { rate("built-in") });
+    if new_arm.0 < MIN_LIVE_SAMPLES || old_arm.0 < MIN_LIVE_SAMPLES {
+        return Ok(json!({"decision": "wait", "new": {"uses": new_arm.0, "approval": new_arm.1}, "current": {"uses": old_arm.0, "approval": old_arm.1}}));
+    }
+    let detail = json!({"new": {"uses": new_arm.0, "approval": new_arm.1}, "current": {"uses": old_arm.0, "approval": old_arm.1}});
+    if new_arm.1 < old_arm.1 - WORSE_BY {
+        undo(root, id, "system", "live results were worse")?;
+        audit(root, "auto_undo", id, "system", detail.clone());
+        return Ok(json!({"decision": "undone", "detail": detail}));
+    }
+    adopt_everywhere(root, id, &target, "system");
+    update(root, id, |p| p["live"] = detail.clone());
+    Ok(json!({"decision": "adopted", "detail": detail}))
+}
+
+/// One step back, to exactly what was there before. Works during the rollout and after.
+pub fn undo(root: &Config, id: &str, admin: &str, reason: &str) -> Result<Value, String> {
+    let p = get(root, id).ok_or("no such proposal")?;
+    let target = s(&p, "target").to_string();
+    match s(&p, "status") {
+        "canary" => {
+            locked(|| {
+                let mut a = active(root);
+                a[&target]["rollout"] = Value::Null;
+                write(root, "active.json", &a);
+            });
+        }
+        "adopted" => {
+            let restored = locked(|| {
+                let mut a = active(root);
+                let t = &mut a[&target];
+                let mut hist = t["history"].as_array().cloned().unwrap_or_default();
+                if hist.last().is_none_or(|h| s(h, "proposal_id") != id) {
+                    return false;
+                }
+                let step = hist.pop().unwrap_or_default();
+                t["value"] = step["previous"].clone();
+                t["history"] = json!(hist);
+                write(root, "active.json", &a);
+                true
+            });
+            if !restored {
+                return Err("an older change was made on top of this one; undo that first".into());
+            }
+        }
+        _ => return Err("only a change being rolled out or already adopted can be undone".into()),
+    }
+    let out = update(root, id, |p| {
+        p["status"] = json!("undone");
+        p["undo_reason"] = json!(clip(reason, 200));
+    })
+    .ok_or("no such proposal")?;
+    audit(root, "undone", id, admin, json!({"target": target, "reason": clip(reason, 200)}));
+    Ok(out)
+}
+
+/// Proposals nobody decided in 30 days stop waiting.
+pub fn expire_old(root: &Config, now: u64) -> usize {
+    let stale: Vec<String> = proposals(root).iter().filter(|p| matches!(s(p, "status"), "proposed" | "ready" | "failed") && now.saturating_sub(p["ts"].as_u64().unwrap_or(now)) > 30 * DAY_MS).map(|p| s(p, "id").to_string()).collect();
+    for id in &stale {
+        update(root, id, |p| p["status"] = json!("expired"));
+        audit(root, "expired", id, "system", Value::Null);
+    }
+    stale.len()
+}
+
+// ---------------------------------------------------------------------------
+// Cards on the administrators' Today list
+// ---------------------------------------------------------------------------
+
+pub const KIND: &str = "improvement";
+
+/// One ordinary card per administrator for a proposal that is ready. Already-posted cards are not repeated.
+pub fn post_cards(root: &Config, id: &str, admin_dirs: &[PathBuf]) -> usize {
+    let Some(p) = get(root, id) else { return 0 };
+    if s(&p, "status") != "ready" {
+        return 0;
+    }
+    let steps = if p["replayable"] == true {
+        vec![
+            format!("What: {}", s(&p, "title")),
+            format!("Why: {}", clip(s(&p, "why"), 300)),
+            format!("Tested on {} recorded cases: {:.0}% before, {:.0}% after, nothing that worked before broke", p["result"]["cases"], p["result"]["before"]["holdout"].as_f64().unwrap_or(0.0) * 100.0, p["result"]["after"]["holdout"].as_f64().unwrap_or(0.0) * 100.0),
+            "Yes starts it for a few people. You can undo it any time.".to_string(),
+        ]
+    } else {
+        vec![format!("What: {}", s(&p, "title")), format!("Why: {}", clip(s(&p, "why"), 300)), "Yes sends this to the Ergon team as a change request. Nothing changes on this box.".to_string()]
+    };
+    let mut n = 0;
+    for d in admin_dirs {
+        let dup = crate::records::load_decisions(d).iter().any(|x| x["kind"] == KIND && x["proposal_id"] == id);
+        if dup {
+            continue;
+        }
+        let steps: Vec<Value> = steps.iter().enumerate().map(|(i, t)| json!({"id": format!("s{i}"), "text": t, "later": false})).collect();
+        crate::records::add_decision_with(d, KIND, &format!("Ergon would like to improve: {}", s(&p, "title")), None, "", json!({"proposal_id": id, "title": "Ergon found a better way", "steps": steps, "yes": "Yes, try it", "no": "No thanks"}));
+        n += 1;
+    }
+    n
+}
+
+/// Settles the card: a yes approves, a no denies. `None` for any other kind of card.
+pub fn settle(root: &Config, decision: &Value, approve_it: bool) -> Option<String> {
+    if s(decision, "kind") != KIND {
+        return None;
+    }
+    let id = s(decision, "proposal_id");
+    let admin = "administrator";
+    Some(if approve_it {
+        match approve(root, id, admin) {
+            Ok(p) if s(&p, "status") == "accepted" => "Sent to the Ergon team as a change request.".to_string(),
+            Ok(_) => "Started for a few people. Ergon will check the results and tell you.".to_string(),
+            Err(e) => format!("Nothing was changed: {e}"),
+        }
+    } else {
+        match deny(root, id, admin) {
+            Ok(_) => "Okay, nothing was changed.".to_string(),
+            Err(e) => format!("Nothing was changed: {e}"),
+        }
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Learning across companies: patterns only
+// ---------------------------------------------------------------------------
+
+fn looks_private(text: &str, own_terms: &[String]) -> bool {
+    let low = text.to_lowercase();
+    own_terms.iter().filter(|t| t.trim().chars().count() >= 3).any(|t| low.contains(&t.to_lowercase()))
+        || text.contains('@')
+        || text.contains('$')
+        || text.contains("http")
+        || text.chars().collect::<Vec<_>>().windows(4).any(|w| w.iter().all(|c| c.is_ascii_digit()))
+        || contains_secret_pattern(text)
+        || contains_host_path(text)
+}
+
+/// Adopted prompts that leave only if nothing in them could identify this company. `own_terms`
+/// are the names (clients, people, the company) to look for. One leak refuses the whole export.
+pub fn export_patterns(root: &Config, own_terms: &[String]) -> Result<Value, String> {
+    let mut out = Vec::new();
+    for p in proposals(root).iter().filter(|p| s(p, "status") == "adopted" && s(p, "kind") == "prompt") {
+        for text in [s(p, "after"), s(p, "title"), s(p, "why")] {
+            if looks_private(text, own_terms) {
+                return Err(format!("refused: '{}' could identify this company", s(p, "target")));
+            }
+        }
+        out.push(json!({"kind": "prompt", "target": s(p, "target"), "title": s(p, "title"), "after": s(p, "after"), "gain": p["result"]["gain"]}));
+    }
+    audit(root, "exported", "", "administrator", json!({"patterns": out.len()}));
+    Ok(json!({"patterns": out}))
+}
+
+/// A pattern from elsewhere is only ever a proposal here: replayed on our cases, needs our yes.
+pub fn import_pattern(root: &Config, pattern: &Value) -> Result<Value, String> {
+    propose(root, "shared", s(pattern, "kind"), s(pattern, "target"), s(pattern, "title"), "A pattern another company found useful", s(pattern, "after"), &[])
+}
+
+// ---------------------------------------------------------------------------
+// The weekly page
+// ---------------------------------------------------------------------------
+
+fn approval_rate(sig: &[Value], from: u64, to: u64) -> Option<(usize, f64)> {
+    let rows: Vec<&Value> = sig.iter().filter(|e| matches!(s(e, "kind"), "approve" | "deny") && (from..to).contains(&e["ts"].as_u64().unwrap_or(0))).collect();
+    (!rows.is_empty()).then(|| (rows.len(), rows.iter().filter(|e| s(e, "kind") == "approve").count() as f64 / rows.len() as f64))
+}
+
+/// "Ergon got better this week", built only from the log and the signals.
+pub fn weekly_report(root: &Config, now: u64) -> Value {
+    let week = now.saturating_sub(7 * DAY_MS);
+    let prior = now.saturating_sub(14 * DAY_MS);
+    let log: Vec<Value> = audit_entries(root).into_iter().filter(|e| e["ts"].as_u64().unwrap_or(0) >= week).collect();
+    let count = |ev: &str| log.iter().filter(|e| s(e, "event") == ev).count();
+    let all = proposals(root);
+    let changes: Vec<Value> = log
+        .iter()
+        .filter(|e| s(e, "event") == "adopted")
+        .filter_map(|e| get(root, s(e, "proposal_id")))
+        .map(|p| json!({"id": s(&p, "id"), "title": s(&p, "title"), "target": s(&p, "target"), "before": p["result"]["before"]["holdout"], "after": p["result"]["after"]["holdout"], "undoable": s(&p, "status") == "adopted"}))
+        .collect();
+    let sig = signals(root);
+    let (this, last) = (approval_rate(&sig, week, now + 1), approval_rate(&sig, prior, week));
+    let minutes: f64 = sig.iter().filter(|e| s(e, "kind") == "time_saved" && e["ts"].as_u64().unwrap_or(0) >= week).filter_map(|e| e["minutes"].as_f64()).sum();
+    let mut friction: Vec<(String, usize)> = Vec::new();
+    for e in sig.iter().filter(|e| matches!(s(e, "kind"), "friction" | "bug" | "retry" | "error" | "slow") && e["ts"].as_u64().unwrap_or(0) >= week) {
+        let key = format!("{}: {}", s(e, "kind"), s(e, "target"));
+        match friction.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, n)) => *n += 1,
+            None => friction.push((key, 1)),
+        }
+    }
+    friction.sort_by(|a, b| b.1.cmp(&a.1));
+    let waiting = all.iter().filter(|p| s(p, "status") == "ready").count();
+    let pct = |r: &Option<(usize, f64)>| r.map_or("no data".to_string(), |(n, v)| format!("{:.0}% of {n}", v * 100.0));
+    let mut lines = vec![
+        format!("Ergon this week: {} change(s) proposed, {} adopted, {} declined, {} undone.", count("proposed"), count("adopted"), count("denied"), count("undone")),
+        format!("People said yes to {} of Ergon's suggestions this week, against {} the week before.", pct(&this), pct(&last)),
+        format!("Time saved: about {:.0} minutes (modeled from the minutes per task your company set, not measured by a clock).", minutes),
+    ];
+    for c in &changes {
+        lines.push(format!("Better: {} (held-back score {:.0}% to {:.0}%). You can undo it.", s(c, "title"), c["before"].as_f64().unwrap_or(0.0) * 100.0, c["after"].as_f64().unwrap_or(0.0) * 100.0));
+    }
+    for (k, n) in friction.iter().take(5) {
+        lines.push(format!("Still rough: {k} ({n} times)."));
+    }
+    if waiting > 0 {
+        lines.push(format!("{waiting} suggestion(s) are waiting for your decision."));
+    }
+    json!({"generated_ms": now, "proposed": count("proposed"), "adopted": count("adopted"), "denied": count("denied"), "undone": count("undone"), "auto_undone": count("auto_undo"),
+        "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "changes": changes,
+        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "audit_intact": verify_audit(root), "text": lines.join("\n")})
+}
+
+/// Queue plus the latest report, for the Company page.
+pub fn overview(root: &Config, now: u64) -> Value {
+    let mut q: Vec<Value> = proposals(root);
+    q.reverse();
+    json!({"proposals": q.into_iter().take(50).map(|p| json!({"id": s(&p, "id"), "title": s(&p, "title"), "kind": s(&p, "kind"), "target": s(&p, "target"), "status": s(&p, "status"), "why": s(&p, "why"), "result": p["result"], "source": s(&p, "source"), "live": p["live"]})).collect::<Vec<_>>(), "report": weekly_report(root, now)})
+}
