@@ -8,6 +8,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Security
 - Employee AI keys can only be assigned by an administrator, in the management app (new **AI Keys** page: add, replace, test and remove, showing only the last four characters). Employees can no longer set, change or clear their own key or model address.
+- CI and the release workflow rebuild the screens from `frontend/` and refuse a committed `assets/` folder that differs, so nothing ships that is not in the source. CI also runs the browser checks.
 - The model could mark its own program run as approved, and could set other server-only values such as the team-agent folder. Both are closed.
 - Team-agent helpers could call any tool; they are now limited to the file and board tools listed in their instructions.
 - On a server that several people sign in to, or a company hub, the assistant can no longer run or probe programs.
