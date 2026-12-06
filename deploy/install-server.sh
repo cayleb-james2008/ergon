@@ -196,6 +196,10 @@ for _ in $(seq 1 60); do
 done
 [ "${ok:-}" = 1 ] || { echo "Ergon did not answer yet. Check: cd $DIR && docker compose logs" >&2; exit 1; }
 
+# The first run that gets this far shows the password and recovery code, even if an earlier run stopped early.
+[ -f .first-start-done ] || NEW=1
+touch .first-start-done
+
 echo
 echo "Ergon is running: https://$ERGON_DOMAIN$HTTPS_SUFFIX"
 if [ "${NEW:-}" = 1 ]; then echo "Sign in as admin. Password (also saved in $DIR/ergon.conf): $ERGON_ADMIN_PASSWORD"; fi
