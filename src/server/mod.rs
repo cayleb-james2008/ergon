@@ -735,6 +735,8 @@ pub(super) fn serve_inner(
         start_desk_inbox_thread(&state);
         start_backup_scheduler_thread(&state);
         start_context_synthesis_thread(&state);
+        #[cfg(feature = "management")]
+        routes_manage::start_watch_thread(&state);
     }
     const MAX_ACTIVE_CONNS: usize = 128;
     const WARM_WORKER_FLOOR: usize = 2;

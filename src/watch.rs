@@ -1,0 +1,388 @@
+//! Box watch: a short list of honest checks on the machine Ergon runs on.
+//! Each check is green (`ok`), amber (`warn`), red (`bad`) or `na` (Ergon cannot see it).
+//! Nothing here sends mail or reaches out: it reads local files and counters, and
+//! tells the admins through their own notification feed.
+
+use crate::{backup, proactive_offers, records, tripwire};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+const DAY_MS: u64 = 86_400_000;
+
+pub struct Inputs {
+    pub data_dir: PathBuf,
+    pub update: Value,
+    /// Failed sign-ins in the last hour, and sign-ins refused by the throttle in the last day.
+    pub failed_hour: usize,
+    pub throttled_day: usize,
+    pub cert: Option<PathBuf>,
+    /// One entry per account with its own model key: name and the last test result, if any.
+    pub keys: Vec<(String, Value)>,
+    pub uptime_secs: u64,
+}
+
+fn check(id: &str, title: &str, status: &str, big: &str, detail: impl Into<String>) -> Value {
+    json!({"id": id, "title": title, "status": status, "big": big, "detail": detail.into()})
+}
+
+fn ago(ms: u64) -> String {
+    let h = ms / 3_600_000;
+    if h < 1 { "under 1h".into() } else if h < 48 { format!("{h}h") } else { format!("{}d", h / 24) }
+}
+
+fn level(v: f64, warn_below: f64, bad_below: f64) -> &'static str {
+    if v < bad_below { "bad" } else if v < warn_below { "warn" } else { "ok" }
+}
+
+fn newest_backup(data_dir: &Path) -> Option<PathBuf> {
+    let dir = backup::load_backup_config(data_dir).effective_local_dir(data_dir);
+    backup::list_backups(&dir).first().map(|b| dir.join(&b.name))
+}
+
+fn backup_check(data_dir: &Path, now: u64) -> Value {
+    let st = backup::load_backup_state(data_dir);
+    if let Some(e) = &st.last_error {
+        return check("backup", "Backups", "bad", "Failed", format!("The last backup failed: {e}"));
+    }
+    let Some(last) = st.last_run_ms else {
+        return check("backup", "Backups", "bad", "Never", "No backup has been taken yet.");
+    };
+    let age = now.saturating_sub(last);
+    let s = if age < 26 * 3_600_000 { "ok" } else if age < 3 * DAY_MS { "warn" } else { "bad" };
+    check("backup", "Backups", s, &format!("{} ago", ago(age)).replace("under 1h ago", "Just now"), &format!("The last backup finished {} ago.", ago(age)))
+}
+
+fn restore_cache(data_dir: &Path) -> PathBuf {
+    data_dir.join("watch_restore.json")
+}
+
+/// Restores the newest backup into a scratch folder, then throws the folder away.
+/// Runs at most once a day per backup; the answer is kept for the screen.
+pub fn run_restore_test(data_dir: &Path, now: u64) {
+    let Some(zip) = newest_backup(data_dir) else { return };
+    let name = zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let prior: Value = std::fs::read(restore_cache(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    if prior["name"] == name && now.saturating_sub(prior["ms"].as_u64().unwrap_or(0)) < DAY_MS {
+        return;
+    }
+    let scratch = data_dir.join(format!("watch-restore-{now}"));
+    let res = backup::restore_backup(&zip, &scratch, false);
+    let _ = std::fs::remove_dir_all(&scratch);
+    let out = json!({"name": name, "ms": now, "ok": res.is_ok(), "error": res.err()});
+    let _ = std::fs::write(restore_cache(data_dir), out.to_string());
+}
+
+fn restore_check(data_dir: &Path, now: u64) -> Value {
+    let r: Value = std::fs::read(restore_cache(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let Some(ms) = r["ms"].as_u64() else {
+        return check("restore", "Restore test", "warn", "Not yet", "No backup has been test-restored yet. This runs on its own once a backup exists.");
+    };
+    if r["ok"] != true {
+        return check("restore", "Restore test", "bad", "Failed", format!("The newest backup would not restore: {}", r["error"].as_str().unwrap_or("unknown error")));
+    }
+    let s = if now.saturating_sub(ms) < 3 * DAY_MS { "ok" } else { "warn" };
+    check("restore", "Restore test", s, &format!("{} ago", ago(now.saturating_sub(ms))).replace("under 1h ago", "Just now"), "The newest backup was restored into a scratch folder and every file matched. The folder was then deleted.")
+}
+
+#[cfg(unix)]
+fn disk_free(path: &Path) -> Option<(u64, u64)> {
+    let c = std::ffi::CString::new(path.to_str()?).ok()?;
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(c.as_ptr(), &mut s) } == 0).then(|| (s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64))
+}
+#[cfg(not(unix))]
+fn disk_free(_: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+fn gb(b: u64) -> f64 {
+    b as f64 / 1e9
+}
+
+fn disk_check(data_dir: &Path) -> Value {
+    let Some((free, total)) = disk_free(data_dir).filter(|t| t.1 > 0) else {
+        return check("disk", "Disk space", "na", "Not covered", "Ergon cannot read free disk space on this system yet.");
+    };
+    let pct = free as f64 * 100.0 / total as f64;
+    let s = if gb(free) < 1.0 { "bad" } else { level(pct, 15.0, 5.0) };
+    check("disk", "Disk space", s, &format!("{pct:.0}% free"), format!("{:.1} GB free of {:.1} GB, where Ergon keeps its data.", gb(free), gb(total)))
+}
+
+fn num(path: &str, key: &str) -> Option<u64> {
+    let t = std::fs::read_to_string(path).ok()?;
+    let line = if key.is_empty() { t.trim().to_string() } else { t.lines().find(|l| l.starts_with(key))?.to_string() };
+    line.split_whitespace().find_map(|w| w.parse().ok())
+}
+
+/// (available, total) bytes: the container's limit when it has one, else the machine's.
+fn memory() -> Option<(u64, u64)> {
+    if let (Some(max), Some(cur)) = (num("/sys/fs/cgroup/memory.max", ""), num("/sys/fs/cgroup/memory.current", "")) {
+        return Some((max.saturating_sub(cur), max));
+    }
+    Some((num("/proc/meminfo", "MemAvailable")? * 1024, num("/proc/meminfo", "MemTotal")? * 1024))
+}
+
+fn memory_check() -> Value {
+    let Some((avail, total)) = memory().filter(|t| t.1 > 0) else {
+        return check("memory", "Memory", "na", "Not covered", "Ergon cannot read free memory on this system yet.");
+    };
+    let pct = avail as f64 * 100.0 / total as f64;
+    check("memory", "Memory", level(pct, 15.0, 7.0), &format!("{pct:.0}% free"), format!("{:.1} GB available of {:.1} GB.", gb(avail), gb(total)))
+}
+
+fn update_check(u: &Value) -> Value {
+    let cur = u["current"].as_str().unwrap_or("?");
+    if let Some(v) = u["undone"].as_str() {
+        return check("update", "Updates", "warn", "Rolled back", format!("Version {v} failed to start and was swapped back. Running {cur}."));
+    }
+    if u["dev_build"] == true {
+        return check("update", "Updates", "na", "Dev build", "This is a development build, so updates are not applied.");
+    }
+    if let Some(e) = u["error"].as_str() {
+        return check("update", "Updates", "warn", "Check failed", format!("The last check for updates failed: {e}"));
+    }
+    if let Some(v) = u["staged"].as_str() {
+        return check("update", "Updates", "warn", "Restart needed", format!("Version {v} is installed and starts on the next restart. Running {cur}."));
+    }
+    if u["available"] == true {
+        return check("update", "Updates", "warn", "Available", format!("Version {} is out. Running {cur}.", u["latest"].as_str().unwrap_or("?")));
+    }
+    check("update", "Updates", "ok", &format!("v{cur}"), "Running the newest version.")
+}
+
+fn signin_check(failed: usize, throttled: usize) -> Value {
+    let s = if failed >= 100 { "bad" } else if failed >= 20 || throttled > 0 { "warn" } else { "ok" };
+    check("signins", "Sign-ins", s, &failed.to_string(), format!("Failed sign-ins in the last hour. The throttle turned away {throttled} in the last 24 hours."))
+}
+
+fn tlv(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (&tag, b) = b.split_first()?;
+    let (&l, b) = b.split_first()?;
+    let (len, b) = if l < 0x80 { (l as usize, b) } else {
+        let n = (l & 0x7f) as usize;
+        let len = b.get(..n)?.iter().fold(0usize, |a, &x| a << 8 | x as usize);
+        (len, &b[n..])
+    };
+    Some((tag, b.get(..len)?, &b[len..]))
+}
+
+/// When the certificate in this PEM file stops being valid, in ms since 1970.
+fn cert_expiry_ms(pem: &str) -> Option<u64> {
+    let body: String = pem.lines().skip_while(|l| !l.starts_with("-----BEGIN CERT")).skip(1).take_while(|l| !l.starts_with("-----")).collect();
+    let der = tripwire::base64_decode(&body)?;
+    let (_, cert, _) = tlv(&der)?;
+    let (_, mut tbs, _) = tlv(cert)?;
+    if tbs.first() == Some(&0xA0) { tbs = tlv(tbs)?.2; }
+    let (_, _, rest) = tlv(tbs)?; // serial
+    let (_, _, rest) = tlv(rest)?; // signature algorithm
+    let (_, _, rest) = tlv(rest)?; // issuer
+    let (_, validity, _) = tlv(rest)?;
+    let (_, _, after) = tlv(validity)?; // not before
+    let (tag, t, _) = tlv(after)?;
+    let t = std::str::from_utf8(t).ok()?;
+    let (yy, rest) = if tag == 0x17 { let y: i64 = t.get(..2)?.parse().ok()?; (if y >= 50 { 1900 + y } else { 2000 + y }, t.get(2..)?) } else { (t.get(..4)?.parse().ok()?, t.get(4..)?) };
+    let p = |i: usize| rest.get(i..i + 2)?.parse::<i64>().ok();
+    let (m, d, hh, mm, ss) = (p(0)?, p(2)?, p(4)?, p(6)?, p(8)?);
+    let (y, mp) = if m <= 2 { (yy - 1, m + 9) } else { (yy, m - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    u64::try_from(((days * 24 + hh) * 60 + mm) * 60 * 1000 + ss * 1000).ok()
+}
+
+fn cert_check(cert: Option<&Path>, now: u64) -> Value {
+    let Some(exp) = cert.and_then(|p| std::fs::read_to_string(p).ok()).as_deref().and_then(cert_expiry_ms) else {
+        return check("cert", "HTTPS certificate", "na", "Not covered", "Ergon is not serving its own certificate. Whatever sits in front of it (the hosting proxy) owns that one.");
+    };
+    let days = (exp as i64 - now as i64).div_euclid(DAY_MS as i64);
+    let s = if days < 7 { "bad" } else if days < 30 { "warn" } else { "ok" };
+    check("cert", "HTTPS certificate", s, &match days { ..=-1 => "Expired".into(), 0..=3650 => format!("{days} days"), _ => "10+ years".into() }, "Time left on the certificate Ergon serves.")
+}
+
+fn keys_check(keys: &[(String, Value)], now: u64) -> Value {
+    if keys.is_empty() {
+        return check("keys", "AI keys", "na", "None set", "No employee has their own AI key. The company-wide key is not tested here.");
+    }
+    let mut bad = vec![];
+    let mut stale = 0;
+    for (name, c) in keys {
+        match (c["ok"].as_bool(), c["checked_ms"].as_u64()) {
+            (Some(false), _) => bad.push(name.as_str()),
+            (Some(true), Some(ms)) if now.saturating_sub(ms) < 7 * DAY_MS => {}
+            _ => stale += 1,
+        }
+    }
+    let good = keys.len() - bad.len() - stale;
+    let big = format!("{good} of {} work", keys.len());
+    if !bad.is_empty() {
+        return check("keys", "AI keys", "bad", &big, format!("Not working: {}. Test them on the AI Keys page.", bad.join(", ")));
+    }
+    if stale > 0 {
+        return check("keys", "AI keys", "warn", &big, format!("{stale} not tested in the last 7 days. Test them on the AI Keys page."));
+    }
+    check("keys", "AI keys", "ok", &big, "Every employee key passed its last test this week.")
+}
+
+fn uptime_check(secs: u64) -> Value {
+    let big = if secs >= 86_400 { format!("{}d {}h", secs / 86_400, secs % 86_400 / 3_600) } else { format!("{}h {}m", secs / 3_600, secs % 3_600 / 60) };
+    check("uptime", "Uptime", "ok", &big, "Time since Ergon last started. It restarts for updates.")
+}
+
+fn not_covered() -> [Value; 2] {
+    [
+        check("host_patching", "Host patching", "na", "Not covered", "Ergon cannot see or patch the operating system under it. That belongs to whoever runs the machine."),
+        check("secrets", "Stored secrets expiring", "na", "Not covered", "Ergon does not know when outside passwords or keys it stores will expire."),
+    ]
+}
+
+/// The IT job, area by area, with what Ergon really does today. Edit this when a feature lands or goes.
+const IT_DESK: [(&str, &str, &str); 8] = [
+    ("Backups and restore", "covered", "Scheduled backups, a daily restore test of the newest one, and an alert when either goes stale or fails."),
+    ("Updates and patching", "partly", "Ergon updates itself and swaps back a bad update. The operating system underneath is not patched by Ergon."),
+    ("Accounts and access", "partly", "Admins add people, reset passwords, turn accounts off, and failed sign-ins are throttled and watched. No periodic access review yet."),
+    ("Onboarding and offboarding", "partly", "Admins create accounts and enroll a PC, and can turn an account off. There is no step-by-step joiner or leaver checklist."),
+    ("Device and software inventory", "partly", "Enrolled PCs are listed with their status. Installed software and patch levels are not collected."),
+    ("Email and phishing safety", "not_covered", "Ergon does not scan mail for phishing or watch the company mailbox for threats."),
+    ("Help requests", "partly", "Support tickets are triaged and a solver can fix some on connected PCs. There is no service-level tracking."),
+    ("Key and secret health", "partly", "Employee AI keys are tested and flagged when broken. Other stored passwords and keys are not tracked for expiry."),
+];
+
+/// Every check, plus the worst colour across the ones Ergon can see.
+pub fn collect(i: &Inputs, now: u64) -> Value {
+    let mut checks = vec![
+        backup_check(&i.data_dir, now),
+        restore_check(&i.data_dir, now),
+        disk_check(&i.data_dir),
+        memory_check(),
+        update_check(&i.update),
+        signin_check(i.failed_hour, i.throttled_day),
+        cert_check(i.cert.as_deref(), now),
+        keys_check(&i.keys, now),
+        uptime_check(i.uptime_secs),
+    ];
+    checks.extend(not_covered());
+    let worst = ["bad", "warn"].into_iter().find(|w| checks.iter().any(|c| c["status"] == *w)).unwrap_or("ok");
+    let it_desk: Vec<Value> = IT_DESK.iter().map(|(area, status, detail)| json!({"area": area, "status": status, "detail": detail})).collect();
+    json!({"status": worst, "checked_ms": now, "checks": checks, "it_desk": it_desk})
+}
+
+/// Tells every admin (through `notify`) about checks that turned amber or red since last time.
+pub fn alert_changes(data_dir: &Path, report: &Value, mut notify: impl FnMut(&str, &str, &str)) {
+    let path = data_dir.join("watch_state.json");
+    let prev: Value = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let mut now_state = serde_json::Map::new();
+    for c in report["checks"].as_array().into_iter().flatten() {
+        let (id, st) = (c["id"].as_str().unwrap_or(""), c["status"].as_str().unwrap_or(""));
+        if (st == "warn" || st == "bad") && prev[id] != st {
+            notify(id, &format!("Box watch: {} is {}", c["title"].as_str().unwrap_or(id), if st == "bad" { "red" } else { "amber" }), c["detail"].as_str().unwrap_or(""));
+        }
+        now_state.insert(id.to_string(), json!(st));
+    }
+    let _ = std::fs::write(path, Value::Object(now_state).to_string());
+}
+
+pub fn notify_admin(dir: &Path, events: Option<&crate::sse::RunEventBus>, person_id: &str, id: &str, title: &str, body: &str) {
+    proactive_offers::emit_notification(dir, events, person_id, "box_watch", title, body, "box_watch", id);
+}
+
+pub fn now() -> u64 {
+    records::now_millis()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inputs(dir: &Path) -> Inputs {
+        Inputs { data_dir: dir.into(), update: json!({"current": "1.0.0"}), failed_hour: 0, throttled_day: 0, cert: None, keys: vec![], uptime_secs: 90_000 }
+    }
+    fn status<'a>(r: &'a Value, id: &str) -> &'a str {
+        r["checks"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap()["status"].as_str().unwrap()
+    }
+    fn tmp(n: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ergon-watch-{n}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn no_backup_is_red_and_overall_red() {
+        let d = tmp("nobackup");
+        let r = collect(&inputs(&d), now());
+        assert_eq!(status(&r, "backup"), "bad");
+        assert_eq!(r["status"], "bad");
+        assert_eq!(status(&r, "host_patching"), "na");
+    }
+
+    #[test]
+    fn it_desk_coverage_is_listed_with_honest_labels() {
+        let r = collect(&inputs(&tmp("itdesk")), now());
+        let rows = r["it_desk"].as_array().unwrap();
+        assert_eq!(rows.len(), 8);
+        assert!(rows.iter().all(|x| ["covered", "partly", "not_covered"].contains(&x["status"].as_str().unwrap())));
+        assert!(rows.iter().any(|x| x["status"] == "not_covered"));
+    }
+
+    #[test]
+    fn updates_report_rollback_and_availability() {
+        assert_eq!(update_check(&json!({"current": "1", "undone": "2"}))["status"], "warn");
+        assert_eq!(update_check(&json!({"current": "1", "available": true, "latest": "2"}))["big"], "Available");
+        assert_eq!(update_check(&json!({"current": "1"}))["status"], "ok");
+    }
+
+    #[test]
+    fn signin_spikes_and_throttling_turn_amber_then_red() {
+        assert_eq!(signin_check(3, 0)["status"], "ok");
+        assert_eq!(signin_check(3, 1)["status"], "warn");
+        assert_eq!(signin_check(150, 0)["status"], "bad");
+    }
+
+    #[test]
+    fn keys_flag_broken_and_untested() {
+        let now = now();
+        let good = json!({"ok": true, "checked_ms": now});
+        assert_eq!(keys_check(&[("a".into(), good.clone())], now)["status"], "ok");
+        assert_eq!(keys_check(&[("a".into(), good.clone()), ("b".into(), Value::Null)], now)["status"], "warn");
+        assert_eq!(keys_check(&[("a".into(), json!({"ok": false}))], now)["status"], "bad");
+    }
+
+    #[test]
+    fn real_certificate_expiry_is_read() {
+        let d = tmp("cert");
+        let (cert, _) = crate::tls::ensure_self_signed_cert(&d, &[]).unwrap();
+        let exp = cert_expiry_ms(&std::fs::read_to_string(&cert).unwrap()).expect("expiry");
+        assert!(exp > now());
+        assert_eq!(cert_check(Some(&cert), now())["status"], "ok");
+        assert_eq!(cert_check(Some(&cert), exp + DAY_MS)["status"], "bad");
+        assert_eq!(cert_check(None, now())["status"], "na");
+    }
+
+    #[test]
+    fn alerts_fire_once_per_change() {
+        let d = tmp("alerts");
+        let r = collect(&inputs(&d), now());
+        let mut got = vec![];
+        alert_changes(&d, &r, |id, _, _| got.push(id.to_string()));
+        assert!(got.contains(&"backup".to_string()));
+        got.clear();
+        alert_changes(&d, &r, |id, _, _| got.push(id.to_string()));
+        assert!(got.is_empty());
+    }
+
+    #[test]
+    fn backup_then_restore_test_goes_green() {
+        let d = tmp("restore");
+        std::fs::write(d.join("hello.txt"), "hi").unwrap();
+        let cfg = backup::BackupConfig { enabled: true, ..Default::default() };
+        backup::run_backup_with_config(&d, &cfg, None).unwrap();
+        let t = now();
+        assert_eq!(status(&collect(&inputs(&d), t), "restore"), "warn");
+        run_restore_test(&d, t);
+        let r = collect(&inputs(&d), t);
+        assert_eq!(status(&r, "restore"), "ok", "{r}");
+        assert_eq!(status(&r, "backup"), "ok", "{r}");
+        assert!(std::fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("watch-restore-")));
+    }
+}

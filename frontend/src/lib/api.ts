@@ -5295,3 +5295,15 @@ export function approveCatalogUpdates() {
 export function rollBackCatalogUpdates() {
   return call<{ rolled_back: boolean }>("/api/plugins/registry/updates/rollback", { method: "POST", body: {} });
 }
+
+export type WatchStatus = "ok" | "warn" | "bad" | "na";
+export type BoxWatch = {
+  status: WatchStatus;
+  checked_ms: number;
+  checks: { id: string; title: string; status: WatchStatus; big: string; detail: string }[];
+  it_desk: { area: string; status: "covered" | "partly" | "not_covered"; detail: string }[];
+};
+
+export async function getBoxWatch(): Promise<Res<BoxWatch>> {
+  return call("/api/management/watch");
+}
