@@ -5295,3 +5295,13 @@ export function approveCatalogUpdates() {
 export function rollBackCatalogUpdates() {
   return call<{ rolled_back: boolean }>("/api/plugins/registry/updates/rollback", { method: "POST", body: {} });
 }
+
+export type DeskInbox = { enabled: boolean; checked_ms: number | null };
+
+export function getDeskInbox() {
+  return call<DeskInbox>("/api/desk/inbox");
+}
+
+export function setDeskInbox(enabled: boolean) {
+  return call<DeskInbox>("/api/desk/inbox", { method: "POST", body: { enabled } });
+}
