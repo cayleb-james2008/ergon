@@ -2200,9 +2200,15 @@ fn system_prompt_for_session(
             "- Local Software Fluency: Use discover_software + run_cli_adapter + build_tool to adapt any local CLI or installed software into reliable, reusable workflows.\n",
         )
     };
+    let today = records::date_string_local(records::now_millis());
+    let learn_first = if task.is_some_and(is_new_recurring_work) {
+        " This is new recurring work for this person: call learn_task first and follow what it says; do not do the work or send anything before that."
+    } else {
+        ""
+    };
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.\n\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done. Today is {today}.{learn_first}\n\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what was accomplished>\"}}\n\n\
@@ -2330,6 +2336,19 @@ fn system_prompt_for_session(
         prompt = truncate(&prompt, MAX_SYSTEM_PROMPT_BYTES);
     }
     prompt
+}
+
+/// A request to take over a task from now on, where learning how the person does it comes first.
+fn is_new_recurring_work(task: &str) -> bool {
+    let t = task.to_lowercase();
+    [
+        "every monday", "every tuesday", "every wednesday", "every thursday", "every friday",
+        "every week", "every day", "every morning", "every month", "each morning", "each day",
+        "each week", "take that over", "take this over", "take it over", "from now on",
+        "learn how i do", "watch this recording",
+    ]
+    .iter()
+    .any(|p| t.contains(p))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -5469,6 +5488,13 @@ mod v010_hardening_tests {
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn recurring_handover_asks_to_learn_first() {
+        assert!(is_new_recurring_work("Every Monday I make the sales report. Take that over?"));
+        assert!(is_new_recurring_work("from now on do my vendor follow-ups"));
+        assert!(!is_new_recurring_work("summarize sales.xlsx"));
+    }
 
     #[test]
     fn atomic_write_bytes_writes_and_replaces_cleanly() {

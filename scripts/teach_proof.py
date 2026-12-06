@@ -128,7 +128,7 @@ class Llm:
 
     def say(self, system, user):
         body = json.dumps({"model": MODEL, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], "temperature": 0.3}).encode()
-        req = urllib.request.Request(BASE + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": "Bearer " + self.key, "User-Agent": "ergon-teach-proof/1"})
+        req = urllib.request.Request(BASE + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": "Bearer " + self.key, "User-Agent": "ergon-teach-proof/1", "x-opencode-session": "teach-proof"})
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(req, timeout=120) as r:
