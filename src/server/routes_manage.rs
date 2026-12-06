@@ -43,6 +43,53 @@ pub(super) fn is_manage_admin(
     }
 }
 
+/// Employee whose agent a management key call is about: their account and workspace.
+fn key_target(state: &AppState, body: &Value) -> Option<(auth::AuthUser, Arc<PersonRuntime>)> {
+    let id = body["user_id"].as_str()?.trim();
+    let user = state.auth.list_users().into_iter().find(|u| u.id == id)?;
+    let person = state.people.read().unwrap().people.iter().find(|p| p.id == user.person_id).cloned()?;
+    Some((user, runtime_for(state, &person)))
+}
+
+fn key_check_path(rt: &PersonRuntime) -> PathBuf {
+    rt.cfg.data_dir.join("model_key_check.json")
+}
+
+/// Asks the model one tiny question with this employee's key and remembers the answer.
+/// The provider's text is kept only after the key itself is scrubbed out of it.
+fn check_model_key(state: &AppState, rt: &PersonRuntime) -> Value {
+    let cfg = effective_cfg(state, rt);
+    let ask = [json!({"role": "user", "content": "Reply with only this JSON: {\"ok\":true}"})];
+    let err = llm::call_model(&cfg, "model-key-check", &ask).err().map(|e| {
+        let e = cfg.api_key.as_deref().filter(|k| !k.is_empty()).map_or(e.clone(), |k| e.replace(k, "[key]"));
+        e.chars().take(300).collect::<String>()
+    });
+    let res = json!({"ok": err.is_none(), "error": err, "checked_ms": records::now_millis()});
+    let _ = tools::atomic_write_bytes_with_mode(&key_check_path(rt), res.to_string().as_bytes(), Some(0o600));
+    res
+}
+
+/// One row of the admin key list. Only the last four characters of a key ever leave the server.
+fn key_row(u: &auth::AuthUser, rt: &PersonRuntime) -> Value {
+    let ov = load_person_model_override(&rt.cfg.data_dir);
+    let key = ov.as_ref().and_then(|o| o.api_key.as_deref());
+    let check: Value = std::fs::read_to_string(key_check_path(rt))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null);
+    json!({
+        "user_id": u.id,
+        "username": u.username,
+        "display_name": u.display_name,
+        "disabled": u.disabled,
+        "has_key": key.is_some(),
+        "key_hint": key.map(|k| format!("…{}", &k[k.len().saturating_sub(4)..])),
+        "model_base_url": ov.as_ref().and_then(|o| o.model_base_url.clone()),
+        "model_id": ov.as_ref().and_then(|o| o.model_id.clone()),
+        "check": if key.is_some() { check } else { Value::Null },
+    })
+}
+
 fn promotions_path(root_data_dir: &Path) -> PathBuf {
     root_data_dir.join("company").join("library_promotions.json")
 }
@@ -517,6 +564,59 @@ pub fn try_route_manage(
                 },
                 Err(msg) => respond_err(stream, 401, &msg),
             }
+        }
+        // Employee model keys: assigned here and nowhere else.
+        ("GET", "/api/management/model-keys") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let rows: Vec<Value> = state
+                .auth
+                .list_users()
+                .iter()
+                .filter_map(|u| key_target(state, &json!({"user_id": u.id})).map(|(u, rt)| key_row(&u, &rt)))
+                .collect();
+            respond_json(stream, 200, &json!({"keys": rows, "company_key": state.model_cfg.lock().unwrap().api_key.is_some()}))
+        }
+        ("POST", "/api/management/model-keys" | "/api/management/model-keys/revoke" | "/api/management/model-keys/check") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let Some((user, rt)) = key_target(state, &body) else {
+                return Some(respond_err(stream, 404, "employee not found"));
+            };
+            let dir = &rt.cfg.data_dir;
+            match req.path.as_str() {
+                "/api/management/model-keys/revoke" => {
+                    if let Err(e) = clear_person_model_override(dir) {
+                        return Some(respond_err(stream, 500, &e));
+                    }
+                    let _ = std::fs::remove_file(key_check_path(&rt));
+                }
+                "/api/management/model-keys/check" => {
+                    if load_person_model_override(dir).and_then(|o| o.api_key).is_none() {
+                        return Some(respond_err(stream, 400, "this employee has no key assigned"));
+                    }
+                    check_model_key(state, &rt);
+                }
+                _ => {
+                    let text = |k: &str| body[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+                    let Some(api_key) = text("api_key") else {
+                        return Some(respond_err(stream, 400, "api_key is required"));
+                    };
+                    let base = text("model_base_url").map(|b| b.trim_end_matches('/').to_string());
+                    if base.as_deref().is_some_and(|b| !(b.starts_with("http://") || b.starts_with("https://")) || parse_url_host_port(b).is_none()) {
+                        return Some(respond_err(stream, 400, "model_base_url must be a valid http:// or https:// URL"));
+                    }
+                    let ov = PersonModelOverride { model_base_url: base, model_id: text("model_id"), api_key: Some(api_key) };
+                    if let Err(e) = save_person_model_override(dir, &ov) {
+                        return Some(respond_err(stream, 500, &e));
+                    }
+                    check_model_key(state, &rt);
+                }
+            }
+            respond_json(stream, 200, &key_row(&user, &rt))
         }
         ("GET", "/api/management/security") => {
             if !is_manage_admin(state, req, person, principal, auth_enforced) {

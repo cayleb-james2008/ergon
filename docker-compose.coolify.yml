@@ -26,7 +26,7 @@ services:
       ERGON_PUBLIC_URL: "${ERGON_PUBLIC_URL:-${SERVICE_URL_ERGON:-}}"
       ERGON_ALLOWED_HOSTS: "${ERGON_ALLOWED_HOSTS:-${SERVICE_FQDN_ERGON:-}}"
       # Default provider + model: OpenCode Go ($20/employee plan) with hy4-flash.
-      # Leave ERGON_MODEL_API_KEY blank if employees enter their own personal seat key in Settings.
+      # Leave ERGON_MODEL_API_KEY blank if an admin assigns each employee's seat key in the management app (AI Keys).
       ERGON_MODEL_BASE_URL: "${ERGON_MODEL_BASE_URL:-https://opencode.ai/zen/go/v1}"
       ERGON_MODEL_ID: "${ERGON_MODEL_ID:-hy4-flash}"
       ERGON_MODEL_API_KEY: "${ERGON_MODEL_API_KEY:-}"

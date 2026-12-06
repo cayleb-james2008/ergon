@@ -328,68 +328,120 @@ fn per_employee_encrypted_model_key_isolation_and_rbac() {
     );
     assert_eq!(st, 403);
 
-    // Alice sets her own $20 OpenCode Go seat key on /api/config/personal
-    let secret_seat_key = "sk-opencode-alice-personal-seat-999";
-    let (st, _, pcfg, raw) = http_req_with_headers(
+    // Employees cannot assign, change or clear any key themselves.
+    for (m, path) in [("POST", "/api/config/personal"), ("PUT", "/api/config/personal"), ("DELETE", "/api/config/personal")] {
+        let (st, _, _, _) = http_req_with_headers(
+            addr,
+            m,
+            path,
+            r#"{"api_key":"sk-self-assigned"}"#,
+            &[("Authorization", &alice_auth)],
+        );
+        assert_eq!(st, 403, "{m} {path}");
+    }
+    for (m, path) in [("GET", "/api/management/model-keys"), ("POST", "/api/management/model-keys")] {
+        let (st, _, _, _) = http_req_with_headers(
+            addr,
+            m,
+            path,
+            r#"{"api_key":"sk-self-assigned"}"#,
+            &[("Authorization", &alice_auth)],
+        );
+        assert_eq!(st, 403, "{m} {path}");
+    }
+
+    // Admin lists employees: nobody has a key yet.
+    let (st, _, list, raw) = http_req_with_headers(
+        addr,
+        "GET",
+        "/api/management/model-keys",
+        "",
+        &[("Authorization", &admin_auth)],
+    );
+    assert_eq!(st, 200, "{raw}");
+    let rows = list["keys"].as_array().unwrap();
+    let alice_id = rows.iter().find(|r| r["username"] == "alice").unwrap()["user_id"].as_str().unwrap().to_string();
+    assert!(rows.iter().all(|r| r["has_key"] == json!(false)));
+
+    // Admin assigns Alice her seat key; a fake provider accepts exactly that key.
+    let seat_key = "sk-opencode-alice-seat-9999";
+    let provider = TcpListener::bind("127.0.0.1:0").unwrap();
+    let provider_url = format!("http://{}", provider.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for conn in provider.incoming().flatten() {
+            let mut conn = conn;
+            // Read the whole request (headers and body) before answering, or the client sees a reset.
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 8192];
+            loop {
+                let n = conn.read(&mut buf).unwrap_or(0);
+                raw.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&raw).to_string();
+                let Some(end) = text.find("\r\n\r\n") else { if n == 0 { break } else { continue } };
+                let len = text[..end].to_ascii_lowercase().split("content-length:").nth(1)
+                    .and_then(|v| v.split("\r\n").next()?.trim().parse::<usize>().ok()).unwrap_or(0);
+                if n == 0 || raw.len() >= end + 4 + len { break; }
+            }
+            let req = String::from_utf8_lossy(&raw);
+            let good = req.contains(&format!("Bearer {seat_key}"));
+            let (status, body) = if good {
+                ("200 OK", r#"{"choices":[{"message":{"content":"{\"ok\":true}"}}]}"#.to_string())
+            } else {
+                ("401 Unauthorized", format!(r#"{{"error":"bad key {}"}}"#, req.split("Bearer ").nth(1).unwrap_or("").split("\r\n").next().unwrap_or("")))
+            };
+            let _ = write!(conn, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let assign = |key: &str| {
+        http_req_with_headers(
+            addr,
+            "POST",
+            "/api/management/model-keys",
+            &json!({"user_id": alice_id, "api_key": key, "model_base_url": provider_url, "model_id": "deepseek-v4.1-flash"}).to_string(),
+            &[("Authorization", &admin_auth)],
+        )
+    };
+    let (st, _, row, raw) = assign(seat_key);
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(row["has_key"], json!(true));
+    assert_eq!(row["key_hint"], json!("…9999"));
+    assert_eq!(row["check"]["ok"], json!(true), "{raw}");
+    assert!(!raw.contains(seat_key), "full key echoed back");
+
+    // Alice's agent now answers; Bob's still does not.
+    let status_of = |auth: &str| {
+        http_req_with_headers(addr, "GET", "/api/status", "", &[("Authorization", auth)]).2["model_configured"].clone()
+    };
+    assert_eq!(status_of(&alice_auth), json!(true));
+    assert_eq!(status_of(&bob_auth), json!(false));
+    let (_, _, pcfg, _) = http_req_with_headers(addr, "GET", "/api/config/personal", "", &[("Authorization", &alice_auth)]);
+    assert_eq!(pcfg["has_personal_key"], json!(true));
+    assert!(!pcfg.to_string().contains(seat_key));
+
+    // Encrypted on disk, never plaintext.
+    let ov_path = std::fs::read_dir(td.cfg.data_dir.join("people")).unwrap().flatten()
+        .map(|e| e.path().join("model_override.json")).find(|p| p.exists()).expect("override on disk");
+    let contents = std::fs::read_to_string(&ov_path).unwrap();
+    assert!(!contents.contains(seat_key) && contents.contains("vault:person_model:api_key"));
+
+    // Rotating to a key the provider rejects shows up as not working, with the key scrubbed from the error.
+    let bad_key = "sk-opencode-alice-rotated-0000";
+    let (st, _, row, raw) = assign(bad_key);
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(row["check"]["ok"], json!(false));
+    assert!(!raw.contains(bad_key), "key leaked in admin view: {raw}");
+
+    // Revoke removes the key and the working-status record.
+    let (st, _, row, _) = http_req_with_headers(
         addr,
         "POST",
-        "/api/config/personal",
-        &json!({
-            "model_base_url": "https://opencode.ai/zen/go/v1",
-            "model_id": "deepseek-v4.1-flash",
-            "api_key": secret_seat_key
-        })
-        .to_string(),
-        &[("Authorization", &alice_auth)],
+        "/api/management/model-keys/revoke",
+        &json!({"user_id": alice_id}).to_string(),
+        &[("Authorization", &admin_auth)],
     );
-    assert_eq!(st, 200, "{raw}");
-    assert_eq!(pcfg["has_personal_key"], json!(true));
-    assert_eq!(pcfg["using_personal"], json!(true));
-    assert_eq!(pcfg["effective_configured"], json!(true));
-    assert_eq!(pcfg["effective_model_id"], json!("deepseek-v4.1-flash"));
-
-    // Alice's /api/status now reports model_configured=true, while Bob remains false
-    let (st, _, alice_status, _) =
-        http_req_with_headers(addr, "GET", "/api/status", "", &[("Authorization", &alice_auth)]);
     assert_eq!(st, 200);
-    assert_eq!(alice_status["model_configured"], json!(true));
-
-    let (st, _, bob_status, _) =
-        http_req_with_headers(addr, "GET", "/api/status", "", &[("Authorization", &bob_auth)]);
-    assert_eq!(st, 200);
-    assert_eq!(bob_status["model_configured"], json!(false));
-
-    // Zero plaintext API keys anywhere in Alice's data dir
-    let mut found_override = false;
-    for entry in std::fs::read_dir(td.cfg.data_dir.join("people")).unwrap().flatten() {
-        let ov_path = entry.path().join("model_override.json");
-        if ov_path.exists() {
-            found_override = true;
-            let contents = std::fs::read_to_string(&ov_path).unwrap();
-            assert!(!contents.contains(secret_seat_key), "plaintext key leaked to model_override.json");
-            assert!(contents.contains("vault:person_model:api_key"));
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let mode = std::fs::metadata(&ov_path).unwrap().permissions().mode() & 0o777;
-                assert_eq!(mode, 0o600);
-            }
-        }
-    }
-    assert!(found_override, "expected model_override.json on disk for Alice");
-
-    // DELETE /api/config/personal resets Alice back to company default
-    let (st, _, cleared, raw) = http_req_with_headers(
-        addr,
-        "DELETE",
-        "/api/config/personal",
-        "",
-        &[("Authorization", &alice_auth)],
-    );
-    assert_eq!(st, 200, "{raw}");
-    assert_eq!(cleared["has_personal_key"], json!(false));
-    assert_eq!(cleared["using_personal"], json!(false));
-    assert_eq!(cleared["effective_configured"], json!(false));
+    assert_eq!(row["has_key"], json!(false));
+    assert_eq!(status_of(&alice_auth), json!(false));
 }
 
 #[test]

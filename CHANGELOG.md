@@ -7,6 +7,7 @@ itself from the newest release (see README, "Versions and updates").
 ## Unreleased
 
 ### Security
+- Employee AI keys can only be assigned by an administrator, in the management app (new **AI Keys** page: add, replace, test and remove, showing only the last four characters). Employees can no longer set, change or clear their own key or model address.
 - The model could mark its own program run as approved, and could set other server-only values such as the team-agent folder. Both are closed.
 - Team-agent helpers could call any tool; they are now limited to the file and board tools listed in their instructions.
 - On a server that several people sign in to, or a company hub, the assistant can no longer run or probe programs.

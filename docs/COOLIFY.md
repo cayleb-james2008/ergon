@@ -25,7 +25,7 @@ For a company install you almost always want the first row. The public image can
    - `ERGON_TRUST_PROXY=1` (already the image default)
    - `ERGON_ADMIN_USER=<admin username>` and `ERGON_ADMIN_PASSWORD=<long random password>`: the administrator exists from the first second, so nobody else can claim it.
    - `ERGON_MGMT_ALLOW_IPS=<public address(es) of the admin's office or desktop box>`: who may open `/manage` (see "Admin console access").
-   - Model: `ERGON_MODEL_BASE_URL`, `ERGON_MODEL_ID`, and either `ERGON_MODEL_API_KEY` (one company key) or leave the key empty and let each employee save a personal key in Settings.
+   - Model: `ERGON_MODEL_BASE_URL`, `ERGON_MODEL_ID`, and either `ERGON_MODEL_API_KEY` (one company key) or leave the key empty and assign each employee their own key in the management app (**AI Keys**).
 7. **Deploy.** Healthy means `GET /api/health` answers 200 (the image's own `ergon healthcheck` does this).
 8. Open `https://ergon.example.com`, sign in as the admin, then **Settings → People & sign-in accounts** to create the employee accounts.
 
@@ -65,7 +65,7 @@ On a hub built as above, **Fleet & Nodes → Add employee workstation** produces
 
 ## Per-employee model seats
 
-Leave `ERGON_MODEL_API_KEY` empty (or set a fallback) and let each employee open **Settings → Model connection → Personal AI seat key**. Keys are encrypted per person in `secrets.enc.json` (`0600`) and fall back to the company default if cleared.
+Leave `ERGON_MODEL_API_KEY` empty (or set a fallback) and an administrator assigns each employee's key in the management app under **AI Keys**; employees cannot set or change their own. Each page shows who has a key, its last four characters, and whether it works (Test). Keys are encrypted per person in `secrets.enc.json` (`0600`) and fall back to the company default if removed.
 
 ## Google Workspace and Microsoft 365 sign-in
 
