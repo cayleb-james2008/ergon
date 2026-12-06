@@ -28,6 +28,19 @@ pub fn set_directory(root: &Config, employees: &Value) -> Result<(), String> {
     write(&dir_path(root), employees)
 }
 
+/// Set what one person handles: their area and the words that mark mail as theirs.
+pub fn set_handles(root: &Config, id: &str, area: &str, duties: &str) -> Result<Value, String> {
+    with_lock(|| {
+        let mut dir = directory(root);
+        let e = dir.iter_mut().find(|e| s(e, "id") == id).ok_or("that person is not in the company mail directory yet")?;
+        e["area"] = json!(area.trim());
+        let words: Vec<String> = duties.split([',', '\n']).map(|d| d.trim().to_lowercase()).filter(|d| !d.is_empty()).collect();
+        e["duties"] = json!(words);
+        let out = e.clone();
+        set_directory(root, &Value::Array(dir)).map(|_| out)
+    })
+}
+
 fn has_phrase(text: &str, phrase: &str) -> bool {
     let p = phrase.to_lowercase();
     text.match_indices(&p).any(|(i, _)| {

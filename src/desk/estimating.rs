@@ -218,7 +218,8 @@ fn first_name(name: &str) -> &str {
 }
 
 fn quote_body(cfg: &Value, contract: &Value, est: &Value, case_id: &str) -> String {
-    let mut b = format!("Hi {},\n\nThanks for the change request on {}. Here is the price of the change against contract {}:\n\n", first_name(s(contract, "contact")), s(contract, "project"), s(contract, "id"));
+    let about = [s(contract, "project"), s(contract, "customer")].into_iter().find(|x| !x.is_empty()).unwrap_or("your order");
+    let mut b = format!("Hi {},\n\nThanks for the change request on {about}. Here is the price of the change against contract {}:\n\n", first_name(s(contract, "contact")), s(contract, "id"));
     for l in est["lines"].as_array().into_iter().flatten() {
         b += &format!("  {}: {} -> {} ({:+}): {}\n", s(l, "name"), l["from"], l["to"], l["delta"].as_i64().unwrap_or(0), money(l["amount_cents"].as_i64().unwrap_or(0)));
     }
@@ -294,7 +295,7 @@ pub(crate) fn contract_with_book(root: &Config, cid: &str) -> Option<(Value, Val
 fn config(root: &Config) -> Result<Value, String> {
     let c = read(&config_path(root), Value::Null);
     if c.is_null() {
-        Err("estimating is not set up yet (seed the demo or configure a connector)".to_string())
+        Err("estimating is not set up yet (an admin sets it up on the Office desk page)".to_string())
     } else {
         Ok(c)
     }
@@ -312,6 +313,10 @@ pub fn contracts(root: &Config) -> Value {
 }
 
 fn send(est_cfg: &Config, connector: &str, payload: Value, attachment: Option<&str>) -> Result<(String, Option<String>), String> {
+    // No sending mailbox yet: the reply is drafted for a person to send from their own mail.
+    if connector.is_empty() {
+        return Ok(("not_connected".to_string(), None));
+    }
     match connectors::invoke_connector(est_cfg, connector, &payload, attachment, "")? {
         InvokeOutcome::Delivered(_) => Ok(("sent".to_string(), None)),
         InvokeOutcome::Held { decision_id, .. } => Ok(("held".to_string(), Some(decision_id))),
@@ -361,6 +366,7 @@ pub fn handle_request(root: &Config, est_cfg: &Config, mode: &str, mail: &Mail) 
     let status = match (&est, state.as_str()) {
         (None, _) => "needs_review",
         (_, "sent") => "reply_sent",
+        (_, "not_connected") => "reply_ready",
         _ => "reply_held",
     };
     update_case(root, &id, |c| {
@@ -574,21 +580,196 @@ pub fn seed_demo(root: &Config, est_cfg: &Config, smtp: &Value) -> Result<Value,
         "C-2026-0412": {"id": "C-2026-0412", "customer": "Maple Grove Regional High School", "contact": "Karen Doyle", "contact_email": "kdoyle@maplegrove-schools.example", "project": "Library and classroom refresh", "version": 1, "status": "verified", "total_cents": 2_108_000, "lines": [{"sku": "CH-STK", "qty": 120}, {"sku": "DK-ADJ", "qty": 30}, {"sku": "SH-LIB", "qty": 14}], "history": [{"version": 1, "note": "Original contract", "delta_cents": 2_108_000}]},
         "C-2026-0377": {"id": "C-2026-0377", "customer": "Westbrook Athletic Boosters", "contact": "Tom Reyes", "contact_email": "treyes@westbrook-athletics.example", "project": "Gym bleacher replacement", "version": 1, "status": "verified", "total_cents": 8_175_000, "lines": [{"sku": "BL-15", "qty": 5}], "history": [{"version": 1, "note": "Original contract", "delta_cents": 8_175_000}]}
     }))?;
-    let policy = crate::load_workspace_policy(&est_cfg.data_dir);
-    let mut ids = Vec::new();
-    for (name, approval) in [("Estimating reply (held for approval)", true), ("Estimating reply (auto-send)", false)] {
-        let (v, _) = connectors::upsert_outbound_connector(
-            &est_cfg.data_dir,
-            &json!({"name": name, "kind": "smtp_relay", "require_approval": approval, "smtp_config": {
-                "host": smtp["host"], "port": smtp["port"], "security": smtp["security"],
-                "username_secret_key": "est_smtp_user", "password_secret_key": "est_smtp_pass",
-                "from_addr": smtp["from"]}, "secrets": {"est_smtp_user": smtp["username"], "est_smtp_pass": smtp["password"]}}),
-            &policy,
-        )
-        .map_err(|(_, e)| e)?;
-        ids.push(s(&v, "id").to_string());
-    }
+    let ids = sending_connectors(est_cfg, smtp, &Value::Null)?;
     let cfg = json!({"estimator": "dana-whitfield", "draft_connector": ids[0], "auto_connector": ids[1], "default_mode": "draft", "signature": "Dana Whitfield\nEstimating, Demo Furnishings Co.\n(555) 010-0142"});
     write(&config_path(root), &cfg)?;
     Ok(cfg)
+}
+
+/// The two outgoing connectors in the estimator's data dir: one holds replies for
+/// approval, one sends. `smtp` carries host, port, security, username, password
+/// and from. `prev` is the existing config, so saving again updates in place.
+fn sending_connectors(est_cfg: &Config, smtp: &Value, prev: &Value) -> Result<[String; 2], String> {
+    let policy = crate::load_workspace_policy(&est_cfg.data_dir);
+    let mut ids = [String::new(), String::new()];
+    for (i, (name, approval, key)) in [("Estimating reply (held for approval)", true, "draft_connector"), ("Estimating reply (auto-send)", false, "auto_connector")].into_iter().enumerate() {
+        let mut body = json!({"name": name, "kind": "smtp_relay", "require_approval": approval, "smtp_config": {
+            "host": smtp["host"], "port": smtp["port"], "security": smtp["security"],
+            "username_secret_key": "est_smtp_user", "password_secret_key": "est_smtp_pass",
+            "from_addr": smtp["from"]}, "secrets": {"est_smtp_user": smtp["username"], "est_smtp_pass": smtp["password"]}});
+        if !s(prev, key).is_empty() {
+            body["id"] = prev[key].clone();
+        }
+        let (v, _) = connectors::upsert_outbound_connector(&est_cfg.data_dir, &body, &policy).map_err(|(_, e)| e)?;
+        ids[i] = s(&v, "id").to_string();
+    }
+    Ok(ids)
+}
+
+// ---------------------------------------------------------------------------
+// Setup: what a real company fills in
+// ---------------------------------------------------------------------------
+
+fn slug(name: &str) -> String {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("-")
+}
+
+/// "$14,250.50" -> 1425050 cents.
+fn cents(t: &str) -> Option<i64> {
+    let t = t.trim().trim_start_matches('$').replace([',', '$', ' '], "");
+    let (d, c) = t.split_once('.').unwrap_or((&t, "0"));
+    let c = format!("{c:0<2}");
+    (!d.is_empty() || c != "00").then_some(())?;
+    Some(d.parse::<i64>().unwrap_or(0) * 100 + c.get(..2)?.parse::<i64>().ok()?).filter(|n| *n >= 0 && d.chars().all(|ch| ch.is_ascii_digit()))
+}
+
+/// One item per line: name, price, install price (optional), other words
+/// customers use separated by "/" (optional). Comma or tab separated, so a
+/// spreadsheet paste works; thousands commas like "$14,250" are understood.
+pub fn parse_price_lines(text: &str) -> Result<Vec<Value>, String> {
+    let mut items: Vec<Value> = Vec::new();
+    for (n, line) in text.lines().map(str::trim).enumerate().filter(|(_, l)| !l.is_empty()) {
+        let raw: Vec<&str> = if line.contains('\t') { line.split('\t').collect() } else { line.split(',').collect() };
+        let mut f: Vec<String> = Vec::new();
+        for part in raw {
+            let p = part.trim();
+            let thousands = p.len() >= 3 && p[..3].chars().all(|c| c.is_ascii_digit()) && (p.len() == 3 || p[3..].starts_with('.'));
+            match f.last_mut() {
+                Some(prev) if thousands && prev.ends_with(|c: char| c.is_ascii_digit()) && cents(prev).is_some() => prev.push_str(p),
+                _ => f.push(p.to_string()),
+            }
+        }
+        let bad = |what: &str| format!("Line {}: {what} (\"{line}\")", n + 1);
+        let name = f.first().filter(|x| !x.is_empty()).ok_or_else(|| bad("starts with the item name"))?;
+        let unit = f.get(1).and_then(|x| cents(x)).ok_or_else(|| bad("the second part should be the price"))?;
+        let install = match f.get(2).map(|x| x.trim()).filter(|x| !x.is_empty()) {
+            Some(x) => cents(x).ok_or_else(|| bad("the third part should be the install price, or leave it out"))?,
+            None => 0,
+        };
+        let sku = slug(name);
+        if sku.is_empty() || items.iter().any(|i| s(i, "sku") == sku) {
+            return Err(bad("each item needs its own name"));
+        }
+        let lower = name.to_lowercase();
+        let mut aliases = vec![lower.clone(), format!("{lower}s")];
+        for a in f.get(3).map(|x| x.as_str()).unwrap_or("").split(['/', ';']).map(|a| a.trim().to_lowercase()).filter(|a| !a.is_empty()) {
+            if !aliases.contains(&a) {
+                aliases.push(a);
+            }
+        }
+        items.push(json!({"sku": sku, "name": name, "aliases": aliases, "unit_cents": unit, "install_cents": install}));
+    }
+    Ok(items)
+}
+
+/// The price book back as the lines an admin typed.
+fn price_lines(book: &Value) -> String {
+    let dollars = |c: i64| if c % 100 == 0 { format!("{}", c / 100) } else { format!("{}.{:02}", c / 100, c % 100) };
+    book["items"].as_array().into_iter().flatten().map(|i| {
+        let lower = s(i, "name").to_lowercase();
+        let extra: Vec<&str> = i["aliases"].as_array().into_iter().flatten().filter_map(|a| a.as_str()).filter(|a| *a != lower && *a != format!("{lower}s")).collect();
+        let mut l = format!("{}, {}, {}", s(i, "name"), dollars(i["unit_cents"].as_i64().unwrap_or(0)), dollars(i["install_cents"].as_i64().unwrap_or(0)));
+        if !extra.is_empty() {
+            l.push_str(&format!(", {}", extra.join(" / ")));
+        }
+        l
+    }).collect::<Vec<_>>().join("\n")
+}
+
+/// What the setup form shows: the settings, the price book as lines, and whether replies can go out.
+pub fn setup_view(root: &Config) -> Value {
+    let cfg = read(&config_path(root), Value::Null);
+    let rules = &read(&book_path(root), Value::Null)["rules"];
+    json!({
+        "estimator": s(&cfg, "estimator"),
+        "signature": s(&cfg, "signature"),
+        "prices": price_lines(&read(&book_path(root), Value::Null)),
+        "change_fee_pct": rules["change_fee_bps"].as_i64().unwrap_or(0) as f64 / 100.0,
+        "restock_pct": rules["restock_bps"].as_i64().unwrap_or(0) as f64 / 100.0,
+        "sending": !s(&cfg, "draft_connector").is_empty(),
+        "mail_send_on": connectors::mail_send_enabled(),
+    })
+}
+
+/// Save who estimates, their signature, the price book and fees, and (optionally)
+/// the mailbox replies go out from. Contracts keep pointing at real items: an
+/// item still on a contract cannot be dropped from the price book.
+pub fn setup(root: &Config, est_cfg: &Config, body: &Value) -> Result<Value, String> {
+    let estimator = s(body, "estimator").to_string();
+    let pct = |k: &str, prev: i64| -> Result<i64, String> {
+        match body[k].as_f64() {
+            None => Ok(prev),
+            Some(p) if (0.0..=100.0).contains(&p) => Ok((p * 100.0).round() as i64),
+            Some(_) => Err("fees are a percent between 0 and 100".to_string()),
+        }
+    };
+    with_lock(|| {
+        let prev = read(&config_path(root), Value::Null);
+        let mut book = read(&book_path(root), json!({"items": [], "rules": {"change_fee_bps": 0, "change_fee_min_cents": 0, "restock_bps": 0, "volume_discount": []}}));
+        if let Some(text) = body["prices"].as_str() {
+            let items = parse_price_lines(text)?;
+            let contracts = read(&contracts_path(root), json!({}));
+            for c in contracts.as_object().into_iter().flat_map(|m| m.values()) {
+                for l in c["lines"].as_array().into_iter().flatten() {
+                    if !items.iter().any(|i| s(i, "sku") == s(l, "sku")) {
+                        let was = item(&book, s(l, "sku")).map_or(s(l, "sku"), |i| s(i, "name"));
+                        return Err(format!("{was} is on {}'s job, so keep it in the price list", s(c, "customer")));
+                    }
+                }
+            }
+            book["items"] = json!(items);
+        }
+        book["rules"]["change_fee_bps"] = json!(pct("change_fee_pct", book["rules"]["change_fee_bps"].as_i64().unwrap_or(0))?);
+        book["rules"]["restock_bps"] = json!(pct("restock_pct", book["rules"]["restock_bps"].as_i64().unwrap_or(0))?);
+        // Connectors live with the estimator, so a new estimator needs the mailbox again.
+        let same = s(&prev, "estimator") == estimator;
+        let [draft, auto] = if body["smtp"]["host"].as_str().is_some_and(|h| !h.trim().is_empty()) {
+            sending_connectors(est_cfg, &body["smtp"], if same { &prev } else { &Value::Null })?
+        } else if same {
+            [s(&prev, "draft_connector").to_string(), s(&prev, "auto_connector").to_string()]
+        } else {
+            [String::new(), String::new()]
+        };
+        let cfg = json!({
+            "estimator": estimator,
+            "draft_connector": draft,
+            "auto_connector": auto,
+            "default_mode": if same && s(&prev, "default_mode") == "auto" { "auto" } else { "draft" },
+            "signature": body["signature"].as_str().map(str::trim).unwrap_or(s(&prev, "signature")),
+        });
+        write(&book_path(root), &book)?;
+        write(&config_path(root), &cfg)?;
+        Ok(setup_view(root))
+    })
+}
+
+/// Add a customer's job so their change emails can be priced: customer, contact,
+/// their email, the project, and what they bought ("120 chairs, 30 desks").
+pub fn add_contract(root: &Config, body: &Value) -> Result<Value, String> {
+    let (customer, email) = (s(body, "customer").trim(), s(body, "contact_email").trim().to_lowercase());
+    if customer.is_empty() || !email.contains('@') {
+        return Err("a job needs the customer and their email".to_string());
+    }
+    let book = read(&book_path(root), Value::Null);
+    let text = s(body, "items").split([',', '\n']).map(|c| format!("add {}", c.trim())).collect::<Vec<_>>().join("; ");
+    let (found, unresolved) = parse_changes(&book, &text);
+    if !unresolved.is_empty() {
+        return Err(format!("Give a number for: {}", unresolved.join(", ")));
+    }
+    if found.is_empty() {
+        return Err("List what they bought, like \"120 chairs, 30 desks\", using names from the price list".to_string());
+    }
+    let lines: Vec<Value> = found.iter().map(|(sku, _, q)| json!({"sku": sku, "qty": q})).collect();
+    let total: i64 = found.iter().map(|(sku, _, q)| item(&book, sku).map_or(0, |i| (i["unit_cents"].as_i64().unwrap_or(0) + i["install_cents"].as_i64().unwrap_or(0)) * q)).sum();
+    with_lock(|| {
+        let mut all = read(&contracts_path(root), json!({}));
+        if all.as_object().is_some_and(|m| m.values().any(|c| s(c, "contact_email") == email)) {
+            return Err(format!("{email} already has a job on file"));
+        }
+        let id = format!("C-{:04}", all.as_object().map_or(0, |m| m.len()) + 1);
+        let c = json!({"id": id, "customer": customer, "contact": s(body, "contact").trim(), "contact_email": email, "project": s(body, "project").trim(), "version": 1, "status": "verified", "total_cents": total, "lines": lines, "history": [{"version": 1, "note": "Original contract", "delta_cents": total}]});
+        all[&id] = c.clone();
+        write(&contracts_path(root), &all)?;
+        Ok(c)
+    })
 }

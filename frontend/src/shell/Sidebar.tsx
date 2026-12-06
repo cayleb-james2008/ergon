@@ -55,7 +55,9 @@ function SidebarInner({
   onNavigate,
   onSubmitTicket,
   isMobile,
+  closeMenu,
 }: Omit<SidebarProps, "expanded" | "onToggleExpanded" | "mobileOpen" | "onMobileOpenChange"> & {
+  closeMenu?: () => void;
   collapsed: boolean;
   onToggleCollapse?: () => void;
   isMobile?: boolean;
@@ -114,11 +116,12 @@ function SidebarInner({
       {/* Bottom footer: Need Help + Settings */}
       <div className="shrink-0 border-t border-hairline p-2">
         <div className="flex flex-col gap-1">
-          <DeskSheet collapsed={collapsed} isAdmin={auth?.user?.role === "admin"} />
+          <DeskSheet collapsed={collapsed} isAdmin={auth?.user?.role === "admin"} closeMenu={closeMenu} />
           <HelpSheet
             tickets={tickets}
             onSubmitTicket={onSubmitTicket}
             collapsed={collapsed}
+            closeMenu={closeMenu}
           />
           <SettingsSheet
             theme={theme}
@@ -131,6 +134,7 @@ function SidebarInner({
             serverMode={serverMode}
             onSignedOut={onSignedOut}
             collapsed={collapsed}
+            closeMenu={closeMenu}
           />
         </div>
       </div>
@@ -153,6 +157,7 @@ export function Sidebar(props: SidebarProps) {
         <SidebarInner
           collapsed={false}
           isMobile
+          closeMenu={() => props.onMobileOpenChange(false)}
           face={props.face}
           identity={props.identity}
           tickets={props.tickets}

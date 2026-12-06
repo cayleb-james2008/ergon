@@ -14,6 +14,7 @@ export function HelpSheet({
   tickets,
   onSubmitTicket,
   collapsed,
+  closeMenu,
 }: {
   tickets: SupportTicket[];
   onSubmitTicket: (input: {
@@ -23,6 +24,7 @@ export function HelpSheet({
     includeScreen: boolean;
   }) => Promise<SupportTicket | null>;
   collapsed?: boolean;
+  closeMenu?: () => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [summary, setSummary] = useState("");
@@ -60,6 +62,7 @@ export function HelpSheet({
   return (
     <FocusSheet
       thing="help"
+      closeMenu={closeMenu}
       triggerLabel="Need help"
       trigger={
         <span

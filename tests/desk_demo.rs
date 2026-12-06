@@ -358,3 +358,84 @@ fn signed_off_contract_becomes_an_order_each_owner_finishes() {
     assert_ne!(call(d.addr, "GET", "/api/desk/orders", &Value::Null).1["orders"][0]["status"], "complete");
     d.finish("Estimate to order handoff");
 }
+
+#[test]
+fn a_real_company_sets_up_estimating_without_demo_data() {
+    std::env::set_var("ERGON_MAIL_SEND", "on");
+    let root = std::env::temp_dir().join(format!("ergon-desk-{}-setup", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cfg = Config {
+        data_dir: root.join("data"),
+        workspace_dir: root.join("workspace"),
+        memory_path: root.join("data/memory.md"),
+        model_base_url: "http://127.0.0.1:9".into(),
+        model_id: "offline".into(),
+        api_key: None,
+    };
+    cfg.ensure_dirs().unwrap();
+    let _policy = tripwire::ScopedLocalPolicy::new(&cfg.data_dir, Some(true), Some(true));
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let c = cfg.clone();
+    std::thread::spawn(move || {
+        let _ = serve(l, c);
+    });
+    std::thread::sleep(Duration::from_millis(60));
+
+    // People arrive the way the People page adds them: in the directory, nothing else filled in.
+    mail::set_directory(&cfg, &json!([
+        {"id": "ana-cruz", "name": "Ana Cruz", "role": "Office", "email": "ana@example.test", "area": "", "duties": []},
+        {"id": "bo-lee", "name": "Bo Lee", "role": "Installer", "email": "bo@example.test", "area": "", "duties": []}
+    ]))
+    .unwrap();
+    assert_eq!(call(addr, "POST", "/api/desk/handles", &json!({"id": "nobody", "duties": "install"})).0, 400);
+    let (st, bo) = call(addr, "POST", "/api/desk/handles", &json!({"id": "bo-lee", "area": "Installs", "duties": "Install, crew, delivery window"}));
+    assert_eq!(st, 200, "{bo}");
+    assert_eq!(bo["duties"], json!(["install", "crew", "delivery window"]));
+
+    // Price list typed (or pasted) by a person, thousands commas and all.
+    let prices = "Task chair, $390, 0, office chair / chair\nBleacher section, $14,250, $2,100.50, bleachers";
+    assert_eq!(call(addr, "POST", "/api/desk/setup", &json!({"estimator": "ghost", "prices": prices})).0, 400);
+    let (st, v) = call(addr, "POST", "/api/desk/setup", &json!({"estimator": "ana-cruz", "signature": "Ana Cruz", "prices": prices, "change_fee_pct": 2, "restock_pct": 10}));
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(v["sending"], false);
+    assert!(v["prices"].as_str().unwrap().contains("Bleacher section, 14250, 2100.50, bleachers"), "{v}");
+    let items = estimating::parse_price_lines(prices).unwrap();
+    assert_eq!((items[1]["unit_cents"].as_i64(), items[1]["install_cents"].as_i64()), (Some(1_425_000), Some(210_050)));
+    assert!(estimating::parse_price_lines("Chair, cheap").unwrap_err().contains("Line 1"));
+
+    // A customer's job, then their change email is priced and drafted for a person to send.
+    let job = json!({"customer": "Harbor Dental", "contact": "Kim Park", "contact_email": "Kim@Harbor.example", "project": "Lobby", "items": "12 task chairs"});
+    let (st, c) = call(addr, "POST", "/api/desk/contracts", &job);
+    assert_eq!(st, 201, "{c}");
+    assert_eq!(c["total_cents"], 468_000);
+    assert_eq!(call(addr, "POST", "/api/desk/contracts", &job).0, 400, "one job per customer email");
+    assert_eq!(call(addr, "POST", "/api/desk/contracts", &json!({"customer": "X", "contact_email": "x@y.test", "items": "some sofas"})).0, 400);
+    let (st, r) = call(addr, "POST", "/api/desk/inbound", &json!({"from": "kim@harbor.example", "to": "ana@example.test", "subject": "Lobby chairs", "body": "Could we add 3 more task chairs?"}));
+    assert_eq!(st, 201, "{r}");
+    let case = &call(addr, "GET", "/api/desk/estimates", &Value::Null).1["cases"][0];
+    assert_eq!(case["status"], "reply_ready", "{case}");
+    assert_eq!(case["estimate"]["total_change_cents"], 3 * 39_000 + 2_340);
+    assert!(case["reply"]["body"].as_str().unwrap().contains("Ana Cruz"));
+    assert!(case["reply"]["body"].as_str().unwrap().contains("change request on Lobby."), "{case}");
+
+    // Mail about installs goes to the person who handles installs.
+    let (_, m) = call(addr, "POST", "/api/desk/inbound", &json!({"from": "gc@site.test", "to": "ana@example.test", "subject": "Install crew delivery window", "body": "When does the crew arrive?"}));
+    assert_eq!(m["routing"]["owner"], "bo-lee", "{m}");
+
+    // An item on a live job can't vanish from the price list.
+    let (st, e) = call(addr, "POST", "/api/desk/setup", &json!({"estimator": "ana-cruz", "prices": "Bleacher section, 14250"}));
+    assert_eq!(st, 400);
+    assert!(e.to_string().contains("Harbor Dental"), "{e}");
+
+    // Connect the sending mailbox: the next reply waits for approval instead.
+    let (smtp_addr, _inbox) = smtp_server();
+    let smtp = json!({"host": "127.0.0.1", "port": smtp_addr.port(), "security": "plain_loopback_test", "username": "u", "password": "p", "from": "ana@example.test"});
+    let (st, v) = call(addr, "POST", "/api/desk/setup", &json!({"estimator": "ana-cruz", "smtp": smtp}));
+    assert_eq!(st, 200, "{v}");
+    assert_eq!((v["sending"].as_bool(), v["signature"].as_str()), (Some(true), Some("Ana Cruz")));
+    call(addr, "POST", "/api/desk/inbound", &json!({"from": "kim@harbor.example", "to": "ana@example.test", "subject": "One more", "body": "Please add 1 more task chair."}));
+    let cases = call(addr, "GET", "/api/desk/estimates", &Value::Null).1["cases"].clone();
+    assert_eq!(cases[1]["status"], "reply_held", "{cases}");
+    let _ = std::fs::remove_dir_all(&root);
+}

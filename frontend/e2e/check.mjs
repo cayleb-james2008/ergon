@@ -6,7 +6,7 @@ import fs from "node:fs";
 const GATE_CHECKS = 56;
 // replay.mjs and probe-graph.mjs targeted screens that no longer exist (Today paper, Work graph) and were removed.
 // gate.mjs declares every check once (see its header), so the count below is exact.
-const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 13 };
+const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 13, fieldday: 10 };
 const args = new Set(process.argv.slice(2));
 await stop();
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop().finally(() => process.exit(130)));
@@ -24,6 +24,9 @@ try {
   // workday.mjs starts its own company box and a scripted model, and walks a first week through it.
   console.log("\n== workday (own server, scripted model)");
   await import("./workday.mjs");
+  // fieldday.mjs: a second day with a phone-only owner, mostly installers, and the office desk set up from scratch.
+  console.log("\n== fieldday (own server, scripted model)");
+  await import("./fieldday.mjs");
   if (args.has("--lints")) {
     console.log(`\n== lints (report only) on ${await start({ fresh: true })}`);
     execFileSync("bash", [`${E2E}/lints.sh`, BASE, `${OUT}/lints`], { stdio: "inherit" });

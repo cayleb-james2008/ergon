@@ -16,17 +16,8 @@ import {
   type AuthUserRecord,
   type EmployeeModelKey,
 } from "@/lib/api";
+import { roleLabel } from "@/lib/words";
 
-const ROLE_LABEL: Record<string, string> = {
-  admin: "Administrator",
-  member: "Employee",
-  pm: "Project manager",
-  ae: "Account executive",
-  office: "Office",
-  installer: "Installer",
-};
-
-export const roleLabel = (r: string) => ROLE_LABEL[r] ?? r;
 
 /** 14 characters, no look-alikes (0/O, 1/l/I), from the browser's secure random source. */
 function generatePassword(): string {

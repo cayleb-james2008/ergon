@@ -20,8 +20,10 @@ pub(super) fn try_route_desk(
     let root = &state.cfg;
     let is_admin = !auth_enforced || principal.is_some_and(|p| p.role.is_admin());
     let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+    // Estimates and orders: the estimator, project managers and admins.
+    let sees_estimates = is_admin || principal.is_some_and(|p| p.role == auth::Role::Pm || p.home_person_id == desk::estimator_id(root));
     Some(match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/api/desk/directory") => respond_json(stream, 200, &json!({"employees": mail::directory(root)})),
+        ("GET", "/api/desk/directory") => respond_json(stream, 200, &json!({"employees": mail::directory(root), "sees_estimates": sees_estimates, "me": principal.map_or(person.id.as_str(), |p| p.home_person_id.as_str())})),
         ("GET", "/api/desk/mail") => {
             let asked = query_param(&req.query, "as").unwrap_or_else(|| person.id.clone());
             let own = principal.map(|p| p.home_person_id.clone()).unwrap_or_else(|| person.id.clone());
@@ -66,14 +68,31 @@ pub(super) fn try_route_desk(
             Ok(v) => respond_json(stream, 200, &v),
             Err(e) => respond_err(stream, 400, &e),
         },
+        // Setting up the desk for a real company: who estimates, the price list, who handles what.
+        ("GET" | "POST", "/api/desk/setup" | "/api/desk/handles") if !is_admin => respond_err(stream, 403, "forbidden: only admins can set up the office desk"),
+        ("GET", "/api/desk/setup") => respond_json(stream, 200, &estimating::setup_view(root)),
+        ("POST", "/api/desk/setup") => match desk::estimator_cfg_for(root, body["estimator"].as_str().unwrap_or("")) {
+            Err(_) => respond_err(stream, 400, "pick who prices change requests"),
+            Ok(est) => match estimating::setup(root, &est, &body) {
+                Ok(v) => respond_json(stream, 200, &v),
+                Err(e) => respond_err(stream, 400, &e),
+            },
+        },
+        ("POST", "/api/desk/handles") => match mail::set_handles(root, body["id"].as_str().unwrap_or(""), body["area"].as_str().unwrap_or(""), body["duties"].as_str().unwrap_or("")) {
+            Ok(v) => respond_json(stream, 200, &v),
+            Err(e) => respond_err(stream, 400, &e),
+        },
+        ("POST", "/api/desk/contracts") if auth_enforced && !is_admin && !principal.is_some_and(|p| p.home_person_id == desk::estimator_id(root)) => {
+            respond_err(stream, 403, "forbidden: only the estimator and admins can add customer jobs")
+        }
+        ("POST", "/api/desk/contracts") => match estimating::add_contract(root, &body) {
+            Ok(v) => respond_json(stream, 201, &v),
+            Err(e) => respond_err(stream, 400, &e),
+        },
         // Prices and customer contracts: the estimator, project managers and admins.
-                ("POST", "/api/desk/orders") if !is_admin => respond_err(stream, 403, "forbidden: only admins can start an order by hand"),
+        ("POST", "/api/desk/orders") if !is_admin => respond_err(stream, 403, "forbidden: only admins can start an order by hand"),
         ("POST", "/api/desk/orders") => respond_json(stream, 200, &json!({"outcome": desk::orders::hand_off(root, body["contract_id"].as_str().unwrap_or(""))})),
-        ("GET", "/api/desk/estimates" | "/api/desk/orders")
-            if auth_enforced
-                && !is_admin
-                && !principal.is_some_and(|p| p.role == auth::Role::Pm || p.home_person_id == desk::estimator_id(root)) =>
-        {
+        ("GET", "/api/desk/estimates" | "/api/desk/orders") if !sees_estimates => {
             respond_err(stream, 403, "forbidden: estimates are limited to the estimator, project managers and admins")
         }
         ("GET", "/api/desk/orders") => respond_json(stream, 200, &desk::orders::list(root)),
