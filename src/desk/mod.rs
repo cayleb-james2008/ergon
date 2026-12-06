@@ -5,6 +5,7 @@
 //! `<data_dir>/company/desk/` so every person's agent sees the same records.
 
 pub mod estimating;
+pub mod inbox;
 pub mod mail;
 
 use crate::Config;

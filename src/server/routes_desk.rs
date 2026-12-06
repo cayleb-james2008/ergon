@@ -46,6 +46,20 @@ pub(super) fn try_route_desk(
                 Err(e) => respond_err(stream, 400, &e),
             },
         },
+        // Real incoming mail from each person's connected Outlook: admins only.
+        ("GET", "/api/desk/inbox") if is_admin => respond_json(stream, 200, &desk::inbox::status(root)),
+        ("POST", "/api/desk/inbox") if is_admin => match desk::inbox::set_enabled(root, body["enabled"] == true) {
+            Ok(v) => respond_json(stream, 200, &v),
+            Err(e) => respond_err(stream, 500, &e),
+        },
+        ("POST", "/api/desk/inbox/check") if is_admin => {
+            let people = state.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
+            match desk::inbox::poll(root, &people) {
+                Ok(v) => respond_json(stream, 200, &json!({"routed": v})),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("GET" | "POST", "/api/desk/inbox" | "/api/desk/inbox/check") => respond_err(stream, 403, "forbidden: only admins can manage inbox routing"),
         // Replies go out only after approval unless an admin deliberately switches to auto-send.
         ("POST", "/api/desk/estimating/mode") if !is_admin => respond_err(stream, 403, "forbidden: only admins can change how estimate replies are sent"),
         ("POST", "/api/desk/estimating/mode") => match estimating::set_mode(root, body["mode"].as_str().unwrap_or(""), body["confirm"] == true) {

@@ -1445,3 +1445,31 @@ pub fn execute_native_cloud_action(
 
     Ok(Some(out))
 }
+
+/// Read one Microsoft Graph page for this person's connected Microsoft 365 account.
+/// Returns the JSON and the account's mail address, or `None` when they have not
+/// connected it. GET only, so reading never changes the mailbox.
+pub fn graph_get(cfg: &Config, path: &str) -> Result<Option<(Value, String)>, String> {
+    let root = records::infer_root_data_dir(&cfg.data_dir);
+    let Some(rec) = with_cloud_lock(|| load_connections_unlocked(&cfg.data_dir)).remove("microsoft") else {
+        return Ok(None);
+    };
+    let policy = crate::load_workspace_policy(&cfg.data_dir);
+    if policy.block_outbound_fetch || policy.profile == "air_gapped" {
+        return Err("blocked by Air-Gapped workspace policy: cloud suite REST access is disabled".to_string());
+    }
+    let Some(token) = ensure_valid_access_token(&root, &cfg.data_dir, "microsoft")? else {
+        return Ok(None);
+    };
+    let url = ms_endpoint(&resolve_app_config(&root, "microsoft"), path);
+    validate_endpoint_url(&cfg.data_dir, &url, "connector")?;
+    let res = build_http_agent()
+        .get(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Accept", "application/json")
+        .set("Prefer", "outlook.body-content-type=\"text\"")
+        .set("User-Agent", concat!("ergon/", env!("CARGO_PKG_VERSION")))
+        .call();
+    let v = read_ureq_result(res, "Outlook inbox")?;
+    Ok(Some((v, rec.account_email.unwrap_or_default())))
+}

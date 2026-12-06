@@ -10,6 +10,9 @@ itself from the newest release (see README, "Versions and updates").
 
 - Employees now have three places: Today (approve or decline right there, see what got done and what the agent learned), Chat and Library. The approval card is adapted from Kokonut UI (MIT).
 
+### Added
+- Office desk can read real incoming mail from each person's connected Outlook. An admin turns it on (`POST /api/desk/inbox`, no screen button yet); new messages are routed to the right person and get a held reply draft. It only reads: mail is not marked read, moved, deleted or sent, and mail that was already in the inbox is left alone.
+
 ### Changed
 - Sending mail is now off unless the server is started with `ERGON_MAIL_SEND=on`. While it is off, Gmail, Outlook, SMTP and calendar invitations send nothing, even after approval, and new Microsoft sign-ins do not ask for permission to send.
 - A mail send always waits for approval, even when you asked for it in your own words.

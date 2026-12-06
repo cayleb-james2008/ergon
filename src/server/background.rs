@@ -962,6 +962,22 @@ pub(super) fn start_imap_poll_thread(state: &Arc<AppState>) {
     });
 }
 
+/// Once a minute, route new mail from connected inboxes if an admin turned that on.
+pub(super) fn start_desk_inbox_thread(state: &Arc<AppState>) {
+    let weak = Arc::downgrade(state);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        if shutdown_requested() {
+            break;
+        }
+        let Some(st) = weak.upgrade() else {
+            break;
+        };
+        let people = st.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
+        let _ = crate::desk::inbox::poll(&st.cfg, &people);
+    });
+}
+
 pub(super) fn start_scheduler_thread(state: &Arc<AppState>) {
     let weak = Arc::downgrade(state);
     let tick_ms = scheduler_tick_ms();

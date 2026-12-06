@@ -732,6 +732,7 @@ pub(super) fn serve_inner(
         start_scheduler_thread(&state);
         start_folder_watch_thread(&state);
         start_imap_poll_thread(&state);
+        start_desk_inbox_thread(&state);
         start_backup_scheduler_thread(&state);
         start_context_synthesis_thread(&state);
     }
