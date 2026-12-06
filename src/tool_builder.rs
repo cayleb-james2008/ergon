@@ -620,7 +620,7 @@ pub fn park_tool_offer(
         pkg.params.clone(),
     );
 
-    let checks = format!("It passed all {} of its checks.", report.passed);
+    let checks = if report.passed == 1 { "It passed its check.".to_string() } else { format!("It passed all {} of its checks.", report.passed) };
     let tried_note = tried.map(|(note, _)| format!(" {note}.")).unwrap_or_default();
     let detail = if clean_desc.is_empty() {
         format!("{checks}{tried_note} Say yes to keep it and share it in the company library.")

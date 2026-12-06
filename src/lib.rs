@@ -2588,6 +2588,10 @@ fn credit_writes(
                 ledger.consumed.push(name.to_string());
             }
         }
+        // A tool's try-out saves what it made under tries/.
+        "build_tool" => {
+            ledger.written.extend(extract_written(result_text, &cfg.workspace_dir).into_iter().filter(|f| f.starts_with("tries/")));
+        }
         // A memory update is real work product too: the summary may
         // honestly name memory.md (it lives in the data dir, not the
         // workspace).

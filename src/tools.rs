@@ -425,7 +425,7 @@ pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your pers
 2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 5 short numbered questions in plain words: which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right. Do not build in that reply.
 3. Build once you know enough. Call build_tool with a script and tests made from the person's own example (their numbers or words in expect_output_contains or expect_files), plus one test for a missing or empty input. Pass \"try_on\": [their real files] and \"try_args\": [...] so the tool runs once on copies of their real files before anyone says yes. Scripts are Rune: pub fn main(a, b) returns a string; host_workspace_read(path) (Excel comes back as CSV, Word and PDF as text), host_workspace_write(path, text) (returns \"ok\"; pass a copy, text.clone(), if you use text again), host_workspace_list(dir), host_parse_csv(text) (rows of cells), host_fetch_url(url); money is safest as whole cents.
 4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. Save the confirmed steps with record_workflow so next time follows them.
-5. Tell your person in two sentences what the try-out made and where, and that the tool joins the shared library when they say yes on the card.
+5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which).
 6. When they correct a result later, fix the tool, not just the file: add a test that checks their correction, then improve_library_item with the fixed source, and update_memory with the preference.";
 
 pub(crate) const TOOL_ON_PREFIX: &str = "tool turned on as ";
@@ -1856,11 +1856,16 @@ pub fn execute_tool_full(
                 None
             } else {
                 let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on)?;
-                let note = match made.first() {
-                    None => format!("Tried on your files: {}", truncate(&out, 300)),
-                    Some(_) => format!("Tried on your files, made {}: {}", made.join(", "), truncate(&out, 300)),
+                let out = truncate(out.trim(), 300);
+                // The card names what the try-out made and opens it; the agent also sees the tool's answer.
+                let (card, agent) = match made.first() {
+                    None => (format!("Tried on your files, it answered: {out}"), String::new()),
+                    Some(_) => (
+                        format!("Tried on copies of your files, it made {}", made.iter().map(|m| m.rsplit('/').next().unwrap_or(m)).collect::<Vec<_>>().join(", ")),
+                        format!(" Saved as {}. It answered: {out}", made.join(", ")),
+                    ),
                 };
-                Some((note, made.first().cloned()))
+                Some((card, made.first().cloned(), agent))
             };
             let pkg = tool_builder::stage_tool(
                 &ctx.root_data_dir,
@@ -1872,7 +1877,7 @@ pub fn execute_tool_full(
                 source,
                 tests,
             )?;
-            let tried_note = tried.as_ref().map(|(n, _)| format!(" {n}")).unwrap_or_default();
+            let tried_note = tried.as_ref().map(|(n, _, a)| format!(" {n}.{a}")).unwrap_or_default();
             // On one person's own computer, a tool the task needed turns on
             // as soon as its tests pass. Anyone else's would reach colleagues,
             // so a shared server and a strict workspace still offer it.
@@ -1889,7 +1894,7 @@ pub fn execute_tool_full(
                     item.id, pkg.test_report.passed, pkg.test_report.total
                 ));
             }
-            let tried_ref = tried.as_ref().map(|(n, f)| (n.as_str(), f.as_deref()));
+            let tried_ref = tried.as_ref().map(|(n, f, _)| (n.as_str(), f.as_deref()));
             let pkg = tool_builder::park_tool_offer(&ctx.root_data_dir, cfg, thread_id, pkg, tried_ref)?;
             Ok(format!(
                 "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it.{tried_note}",

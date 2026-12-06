@@ -149,7 +149,7 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     let decisions: Value = serde_json::from_str(&decisions).unwrap();
     let offer = decisions["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "tool_offer" && d["status"] == "pending").expect("a Would this help? card").clone();
     assert_eq!(offer["path"], "tries/weekly-order-total/weekly-summary.md", "the card opens the try-out");
-    assert!(offer["detail"].as_str().unwrap().contains("Week total: 130.25"), "{offer}");
+    assert!(offer["detail"].as_str().unwrap().contains("it made weekly-summary.md"), "{offer}");
 
     // 3. Yes: it joins the shared library.
     let (status, body) = http(app, "POST", &format!("/api/decisions/{}/approve", offer["id"].as_str().unwrap()), Some("{}"));

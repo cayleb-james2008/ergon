@@ -3,7 +3,7 @@
 
   python3 scripts/teach_proof.py BINARY --key-file PATH [--out evidence/teach] [--only NAME]
 
-Starts a fresh Ergon (one person, their own computer) on the real model, then for each task
+Starts a fresh Ergon company box (an administrator and one signed-in employee) on the real model, then for each task
 an employee asks for something new. A second model call plays the employee: it answers the
 agent's questions only from that employee's fact sheet. The run passes a task when Ergon asked
 before building, built a tool whose try-out on copies of the real files has the right numbers,
@@ -16,6 +16,8 @@ import argparse, http.client, json, os, shutil, socket, subprocess, sys, tempfil
 BASE = "https://opencode.ai/inference/go/openai/v1"
 MODEL = "hy4-flash"
 HERE = os.path.dirname(os.path.abspath(__file__))
+PASSWORD = "Teach-Proof-Passphrase-2026!"
+SETUP_CODE = "teach-proof-setup-code"
 
 
 def xlsx(path, header, rows):
@@ -153,24 +155,38 @@ def employee(llm, task, agent_said):
 class Ergon:
     def __init__(self, binary, data, key):
         self.port = free_port()
+        self.cookie = None
         env = dict(os.environ, ERGON_DATA_DIR=data, ERGON_MODEL_BASE_URL=BASE, ERGON_MODEL_ID=MODEL, ERGON_MODEL_API_KEY=key,
-                   ERGON_NO_AUTO_MODEL="1", ERGON_LOG_STDERR="0", ERGON_DISABLE_SCHEDULER="1")
+                   ERGON_NO_AUTO_MODEL="1", ERGON_LOG_STDERR="0", ERGON_DISABLE_SCHEDULER="1", ERGON_SETUP_CODE=SETUP_CODE)
         self.log = open(os.path.join(data, "..", "server.log"), "ab")
         self.proc = subprocess.Popen([binary, "--no-open", "--host", "127.0.0.1", "--port", str(self.port), "--data", data],
                                      env=env, stdout=self.log, stderr=self.log, start_new_session=True)
         for _ in range(600):
             try:
                 if self.call("GET", "/api/health")[0] == 200:
-                    return
+                    break
             except OSError:
                 time.sleep(0.1)
-        raise SystemExit("server did not start")
+        else:
+            raise SystemExit("server did not start")
+        # A company box: an administrator, and the employee who asks, signed in on their own account.
+        st, js = self.call("POST", "/api/auth/setup", {"username": "admin", "password": PASSWORD, "display_name": "Pat Owner", "email": "pat@company.example", "setup_code": SETUP_CODE})
+        assert st in (200, 201), (st, js)
+        st, js = self.call("POST", "/api/auth/users", {"username": "employee", "password": PASSWORD, "role": "office", "display_name": "Employee", "email": "employee@company.example"})
+        assert st == 201, (st, js)
+        self.workspace = os.path.join(data, "people", js["user"]["person_id"], "workspace")
+        self.cookie = None
+        st, js = self.call("POST", "/api/auth/login", {"username": "employee", "password": PASSWORD})
+        assert st == 200, (st, js)
 
     def call(self, method, path, body=None, timeout=900):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
-        c.request(method, path, json.dumps(body) if body is not None else None, {"Content-Type": "application/json"})
+        headers = {"Content-Type": "application/json", **({"Cookie": self.cookie} if self.cookie else {})}
+        c.request(method, path, json.dumps(body) if body is not None else None, headers)
         r = c.getresponse()
         raw = r.read().decode()
+        if sc := r.getheader("Set-Cookie"):
+            self.cookie = sc.split(";")[0]
         try:
             return r.status, json.loads(raw)
         except ValueError:
@@ -202,11 +218,12 @@ def thread_steps(e, tid):
 def run_task(binary, key, llm, task, out):
     root = tempfile.mkdtemp(prefix=f"teach-{task['name']}-")
     data = os.path.join(root, "data")
-    ws = os.path.join(data, "workspace")
-    os.makedirs(ws)
+    os.makedirs(data)
+    e = Ergon(binary, data, key)
+    ws = e.workspace
+    os.makedirs(ws, exist_ok=True)
     task["setup"](ws)
     originals = {f: open(os.path.join(ws, f), "rb").read() for f in task["files"]}
-    e = Ergon(binary, data, key)
     log, checks, tid = [], {}, None
     try:
         message, body = task["ask"], {}
