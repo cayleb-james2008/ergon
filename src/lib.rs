@@ -92,6 +92,7 @@ pub mod token_economy;
 pub mod tool_builder;
 pub mod tools;
 pub mod tripwire;
+pub mod two_step;
 pub use tools::{
     check_mentions, execute_tool, execute_tool_full, export_workspace_file,
     export_workspace_file_with_options, extract_written,

@@ -236,7 +236,7 @@ pub(super) fn try_route_system(
             let client_key = client_ip
                 .map(|ip| ip.to_string())
                 .unwrap_or_else(|| "local".to_string());
-            match state.auth.login_local(username, password, &client_key) {
+            match state.auth.login_local_with_code(username, password, parsed["code"].as_str().unwrap_or(""), &client_key) {
                 Ok((user, raw_token, expires_at_ms)) => {
                     let linked_person = person_by_id(state, &user.person_id);
                     let _ = runtime_for(state, &linked_person);
@@ -279,6 +279,32 @@ pub(super) fn try_route_system(
                     ),
                 ],
             )
+        }
+        ("GET", "/api/auth/two-step") => {
+            let Some(p) = principal else { return Some(respond_err(stream, 401, "authentication required")) };
+            respond_json(stream, 200, &json!({"enabled": crate::two_step::enabled(&state.cfg.data_dir, &p.user_id)}))
+        }
+        ("POST", "/api/auth/two-step/begin" | "/api/auth/two-step/confirm" | "/api/auth/two-step/disable") => {
+            let Some(p) = principal.filter(|p| !p.is_break_glass) else { return Some(respond_err(stream, 401, "sign in with your own account first")) };
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let (root, code) = (&state.cfg.data_dir, parsed["code"].as_str().unwrap_or(""));
+            let out = match req.path.as_str() {
+                "/api/auth/two-step/begin" => crate::two_step::begin(root, &p.user_id, &p.username),
+                "/api/auth/two-step/confirm" => crate::two_step::confirm(root, &p.user_id, code).map(|_| json!({"enabled": true})),
+                _ => crate::two_step::disable(root, &p.user_id, Some(code)).map(|_| json!({"enabled": false})),
+            };
+            match out {
+                Ok(v) => respond_json(stream, 200, &v),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        ("POST", "/api/auth/two-step/reset") => {
+            // A lost phone: an administrator switches it off for that person, who signs in with the password and sets it up again.
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            match crate::two_step::disable(&state.cfg.data_dir, parsed["user_id"].as_str().unwrap_or(""), None) {
+                Ok(()) => respond_json(stream, 200, &json!({"ok": true})),
+                Err(e) => respond_err(stream, 400, &e),
+            }
         }
         ("POST", "/api/auth/password") => {
             let Some(p) = principal else {

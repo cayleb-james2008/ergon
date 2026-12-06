@@ -3035,6 +3035,7 @@ export async function setupInitialAdmin(body: {
 export async function loginLocal(body: {
   username: string;
   password: string;
+  code?: string;
 }): Promise<Res<{ ok: boolean; user: AuthUserRecord; token: string; expires_at_ms: number }>> {
   return call("/api/auth/login", { method: "POST", body });
 }
@@ -5328,3 +5329,8 @@ export function getImprove() {
 export function actOnProposal(id: string, action: "approve" | "deny" | "undo") {
   return call<ImproveProposal>(`/api/improve/${encodeURIComponent(id)}/${action}`, { method: "POST", body: { reason: "from the Company page" } });
 }
+
+export const twoStepStatus = () => call<{ enabled: boolean }>("/api/auth/two-step");
+export const twoStepBegin = () => call<{ secret: string; otpauth: string }>("/api/auth/two-step/begin", { method: "POST", body: {} });
+export const twoStepConfirm = (code: string) => call<{ enabled: boolean }>("/api/auth/two-step/confirm", { method: "POST", body: { code } });
+export const twoStepDisable = (code: string) => call<{ enabled: boolean }>("/api/auth/two-step/disable", { method: "POST", body: { code } });
