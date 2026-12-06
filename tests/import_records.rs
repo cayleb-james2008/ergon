@@ -302,6 +302,38 @@ fn a_key_column_updates_changed_rows_adds_new_ones_and_removes_nothing() {
 }
 
 #[test]
+fn messy_exports_old_encodings_title_lines_and_odd_separators_still_read_right() {
+    let env = TestEnv::new("import-messy");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, _pm, _inst) = setup_multi_user(addr);
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let ctx = ToolCtx { library: lib, root_data_dir: env.cfg.data_dir.clone(), person_id: person_id_for(addr, &admin_cookie) };
+    let cfg = find_person_cfg(&env.cfg, &ctx.person_id);
+    let run = |args: Value| execute_tool_full(&cfg, &ctx, "import_records", &args).map(|s| serde_json::from_str::<Value>(&s).unwrap());
+    let found = |q: &str| http_req(addr, "GET", &format!("/api/company/db?table=imported&query={q}"), None, Some(&admin_cookie)).json();
+    let ws = &cfg.workspace_dir;
+
+    // Windows-1252 accents, a report title above the header, and ; as the separator.
+    let mut a = b"Kundenliste 2024;;\n\nNr;Name;Ort\n1;M".to_vec();
+    a.extend_from_slice(&[0xFC]); // u-umlaut in cp1252
+    a.extend_from_slice(b"ller, \"Bau, GmbH\";K");
+    a.extend_from_slice(&[0xF6]);
+    a.extend_from_slice(b"ln\n2;Lee;Bonn\n");
+    std::fs::write(ws.join("kunden.csv"), a).unwrap();
+    let out = run(json!({ "source": "kunden", "file": "kunden.csv" })).unwrap();
+    assert_eq!(out["rows"], 2, "{out}");
+    assert_eq!(out["columns"], json!(["Nr", "Name", "Ort"]));
+    assert_eq!(found("m%C3%BCller")["total"], 1);
+
+    // Excel's "Unicode Text": UTF-16 with a byte-order mark and tabs.
+    let mut u: Vec<u8> = vec![0xFF, 0xFE];
+    for unit in "id\tnote\n1\tcaf\u{e9} order\n2\tplain\n".encode_utf16() { u.extend_from_slice(&unit.to_le_bytes()); }
+    std::fs::write(ws.join("excel.txt.csv"), u).unwrap();
+    assert_eq!(run(json!({ "source": "excel", "file": "excel.txt.csv" })).unwrap()["rows"], 2);
+    assert_eq!(found("caf%C3%A9")["total"], 1);
+}
+
+#[test]
 fn documents_come_in_as_text_a_row_per_pdf_page_or_run_of_paragraphs() {
     let env = TestEnv::new("import-docs");
     let addr = spawn_server(env.cfg.clone());
