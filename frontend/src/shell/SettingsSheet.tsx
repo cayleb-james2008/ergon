@@ -35,6 +35,7 @@ import { FocusSheet, openThing } from "@/chrome/FocusSheet";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill, Tag } from "@/parts";
 import { BackupsPanel } from "@/shell/BackupsPanel";
+import { ImportPanel } from "@/shell/ImportPanel";
 import { ConnectionsPanel } from "@/views/ConnectionsPanel";
 import { ModelKeyPanel } from "@/shell/ModelKeyPanel";
 import { PasswordPanel } from "@/shell/PasswordPanel";
@@ -452,6 +453,7 @@ export function SettingsSheet({
           {auth?.user && <PasswordPanel />}
           {auth?.user && <TwoStepPanel />}
           {auth?.user?.role === "admin" && <BackupsPanel />}
+          {auth?.user?.role === "admin" && <ImportPanel />}
 
           {!isManagerConsole && (
             <>
