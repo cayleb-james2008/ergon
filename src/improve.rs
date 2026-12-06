@@ -149,6 +149,30 @@ pub fn record_signal(root: &Config, kind: &str, target: &str, person_id: &str, a
     })
 }
 
+/// Remembers which version of a prompt wrote a held draft, so the person's yes or no can score it.
+pub fn track_draft(root: &Config, decision_id: &str, target: &str, arm: &str, person_id: &str) {
+    locked(|| {
+        let mut m = read(root, "drafts.json", json!({}));
+        m[decision_id] = json!({"target": target, "arm": arm, "person": person_id});
+        write(root, "drafts.json", &m);
+    });
+}
+
+/// Call when a decision is settled. Scores a tracked draft; anything else is ignored.
+pub fn note_decision(root: &Config, decision_id: &str, approved: bool) {
+    let t = locked(|| {
+        let mut m = read(root, "drafts.json", json!({}));
+        let t = m.as_object_mut().and_then(|o| o.remove(decision_id));
+        if t.is_some() {
+            write(root, "drafts.json", &m);
+        }
+        t
+    });
+    if let Some(t) = t {
+        let _ = record_signal(root, if approved { "approve" } else { "deny" }, s(&t, "target"), s(&t, "person"), Some(s(&t, "arm")), None, None, "");
+    }
+}
+
 pub fn signals(root: &Config) -> Vec<Value> {
     std::fs::read_to_string(dir(root).join("signals.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
 }

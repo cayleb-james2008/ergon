@@ -1,0 +1,341 @@
+//! Standing duties for the office: the morning brief, chasing unpaid invoices, chasing quotes
+//! that went quiet, and meeting prep. They run on their own schedule, read what Ergon already
+//! holds, and speak up with one card on the Today list. Nothing is ever sent: every follow-up
+//! is a draft held for a person's yes (the desk's draft connector), and what people say to each
+//! draft feeds the improvement loop (`improve`), which can propose better wording.
+//!
+//! Chasing is done through the desk's estimator: their draft connector, their Today list.
+//! State is in `company/duties.json`.
+
+use crate::connectors::{self, InvokeOutcome};
+use crate::auth::AuthStore;
+use crate::desk::{self, estimating};
+use crate::records::{self, now_millis};
+use crate::tools::atomic_write_bytes_with_mode;
+use crate::{improve, plugin_cloud, Config, PeopleState, Person};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, RwLock};
+
+const DAY_MS: u64 = 86_400_000;
+const CHECK_EVERY: u64 = 60 * 60_000;
+/// Days past due when a first and a second reminder are drafted.
+const INVOICE_STAGES: [u64; 2] = [7, 21];
+/// Days after a quote went out when a first and a second nudge are drafted.
+const QUOTE_STAGES: [u64; 2] = [3, 10];
+
+pub const INVOICE_TARGET: &str = "prompt:invoice_followup";
+pub const QUOTE_TARGET: &str = "prompt:quote_followup";
+pub const INVOICE_PROMPT: &str = "Write a short, polite email body reminding a customer about an unpaid invoice. Use the details given.";
+pub const QUOTE_PROMPT: &str = "Write a short, friendly email body checking whether a customer has any questions about a quote we sent. Use the details given.";
+
+static LOCK: Mutex<()> = Mutex::new(());
+
+pub struct Ctx<'a> {
+    pub root: &'a Config,
+    pub auth: &'a AuthStore,
+    pub people: &'a RwLock<PeopleState>,
+}
+
+fn path(root: &Config) -> PathBuf {
+    crate::company_db::company_dir(&root.data_dir).join("duties.json")
+}
+
+pub fn state(root: &Config) -> Value {
+    std::fs::read_to_string(path(root)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}))
+}
+
+fn update_state(root: &Config, f: impl FnOnce(&mut Value)) {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut st = state(root);
+    f(&mut st);
+    if let Ok(bytes) = serde_json::to_vec_pretty(&st) {
+        let _ = atomic_write_bytes_with_mode(&path(root), &bytes, Some(0o600));
+    }
+}
+
+fn s<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+
+fn people(ctx: &Ctx) -> Vec<Person> {
+    ctx.people.read().unwrap_or_else(|p| p.into_inner()).people.clone()
+}
+
+/// Whole days between two moments.
+fn days(from: u64, to: u64) -> u64 {
+    to.saturating_sub(from) / DAY_MS
+}
+
+fn terms_days(terms: &str) -> u64 {
+    let n: String = terms.chars().skip_while(|c| !c.is_ascii_digit()).take_while(|c| c.is_ascii_digit()).collect();
+    n.parse().unwrap_or(30)
+}
+
+fn card(dir: &Path, kind: &str, title: &str, summary: &str, lines: &[String], key: &str) -> String {
+    let steps: Vec<Value> = lines.iter().enumerate().map(|(i, l)| json!({"id": format!("f{i}"), "text": l, "later": false})).collect();
+    records::add_decision_with(dir, kind, summary, None, "", json!({"title": title, "steps": steps, "yes": "Got it", "no": "Remind me later", "fingerprint": key}))
+}
+
+fn has_card(dir: &Path, kind: &str, key: &str) -> bool {
+    records::load_decisions(dir).iter().any(|d| d["kind"] == kind && d["fingerprint"] == key)
+}
+
+// ---------------------------------------------------------------------------
+// What each overdue thing looks like
+// ---------------------------------------------------------------------------
+
+struct Overdue {
+    key: String,
+    to: String,
+    subject: String,
+    facts: String,
+    plain: String,
+}
+
+fn overdue_invoices(root: &Config, people: &[Person], now: u64) -> Vec<Overdue> {
+    let store = records::load_clients_store(&root.data_dir);
+    let mut out = Vec::new();
+    for p in people {
+        let dir = root.person_config(p).data_dir;
+        for inv in records::load_invoices(&dir).into_iter().filter(|i| i.status == "issued") {
+            let Some(issued) = inv.issued_ms else { continue };
+            let late = days(issued + terms_days(&inv.payment_terms) * DAY_MS, now);
+            if issued + terms_days(&inv.payment_terms) * DAY_MS > now {
+                continue;
+            }
+            let Some(stage) = INVOICE_STAGES.iter().rposition(|d| late >= *d) else { continue };
+            let to = store.clients.iter().find(|c| c.id == inv.client_id).and_then(|c| c.primary_contact().map(|k| k.email.clone())).unwrap_or_default();
+            let amount = format!("${:.2}", inv.total_usd);
+            out.push(Overdue {
+                key: format!("inv:{}:{stage}", inv.id),
+                    to,
+                subject: format!("Invoice {} is {late} days past due", inv.invoice_number),
+                facts: format!("{} {amount} due {} client {} days_late {late}", inv.invoice_number, records::date_string_local(issued + terms_days(&inv.payment_terms) * DAY_MS), inv.client_name),
+                plain: format!("{} owes {amount} on invoice {} ({late} days late)", inv.client_name, inv.invoice_number),
+            });
+        }
+    }
+    out
+}
+
+fn quiet_quotes(root: &Config, now: u64) -> Vec<Overdue> {
+    let mut out = Vec::new();
+    for c in estimating::cases(root).iter().filter(|c| s(c, "status") == "reply_sent") {
+        let age = days(c["ts"].as_u64().unwrap_or(now), now);
+        // shortcut: age is counted from the customer's request, not from the moment the quote was approved; refine when the case records its send time
+        let Some(stage) = QUOTE_STAGES.iter().rposition(|d| age >= *d) else { continue };
+        out.push(Overdue {
+            key: format!("quote:{}:{stage}", s(c, "id")),
+            to: s(c, "from").to_string(),
+            subject: format!("Checking in on your quote {}", s(c, "id")),
+            facts: format!("{} {} days since the quote went out", s(c, "id"), age),
+            plain: format!("{} has not answered quote {} ({age} days)", s(c, "from"), s(c, "id")),
+        });
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Drafting
+// ---------------------------------------------------------------------------
+
+/// The model's text for one prompt, or `None` when no model is set up or it fails.
+fn model_text(cfg: &Config, system: &str, user: &str) -> Option<String> {
+    if !cfg.model_configured() {
+        return None;
+    }
+    let system = format!("{system}\n\nRespond with a JSON object: {{\"output\": \"<the email body>\"}}");
+    let messages = vec![json!({"role": "system", "content": system}), json!({"role": "user", "content": user})];
+    let (reply, _) = crate::call_model_with_usage(cfg, "ergon-duties", &messages).ok()?;
+    reply["output"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+}
+
+/// What the improvement loop uses to test a new wording: the real model when set up.
+pub fn model_runner(cfg: &Config) -> impl Fn(&str, &str) -> Result<String, String> + '_ {
+    move |prompt, input| model_text(cfg, prompt, input).ok_or_else(|| "no model answer".to_string())
+}
+
+fn fallback(kind: &str, o: &Overdue) -> String {
+    match kind {
+        "invoice" => format!("Hello,\n\nA quick reminder that {}.\n\nCould you let me know when we can expect payment? If it has already gone out, thank you, and please ignore this note.\n", o.plain),
+        _ => format!("Hello,\n\nI wanted to check in on {}.\n\nDo you have any questions, or would you like to go ahead? Happy to help either way.\n", o.plain),
+    }
+}
+
+fn est_cfg(ctx: &Ctx) -> Option<(Config, Value)> {
+    let cfg = estimating::desk_config(ctx.root);
+    (!s(&cfg, "draft_connector").is_empty()).then_some(())?;
+    Some((desk::estimator_cfg(ctx.root).ok()?, cfg))
+}
+
+/// Drafts one follow-up and holds it for a yes. Returns the decision id of the held draft.
+fn draft(ctx: &Ctx, est: &(Config, Value), kind: &str, o: &Overdue) -> Result<String, String> {
+    let (target, default) = if kind == "invoice" { (INVOICE_TARGET, INVOICE_PROMPT) } else { (QUOTE_TARGET, QUOTE_PROMPT) };
+    let (prompt, arm) = improve::value_for(ctx.root, target, &s(&est.1, "estimator").to_string(), default);
+    let body = model_text(&est.0, &prompt, &o.facts).unwrap_or_else(|| fallback(kind, o));
+    let signature = s(&est.1, "signature");
+    let body = if signature.is_empty() { body } else { format!("{}\n\n{signature}", body.trim_end()) };
+    let id = match connectors::invoke_connector(&est.0, s(&est.1, "draft_connector"), &json!({"to": o.to, "subject": o.subject, "body": body}), None, "")? {
+        InvokeOutcome::Held { decision_id, .. } => decision_id,
+        // The draft connector is set to hold. If it ever delivers, say so loudly instead of pretending it was held.
+        InvokeOutcome::Delivered(_) => return Err("the follow-up connector sent instead of holding; turn on approval for it".to_string()),
+    };
+    improve::track_draft(ctx.root, &id, target, arm, s(&est.1, "estimator"));
+    Ok(id)
+}
+
+// ---------------------------------------------------------------------------
+// The brief, meeting prep, and the run loop
+// ---------------------------------------------------------------------------
+
+fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue], quotes: &[Overdue]) -> Vec<String> {
+    let dir = ctx.root.person_config(p).data_dir;
+    let waiting: Vec<Value> = records::load_decisions(&dir).into_iter().filter(|d| d["status"] == "pending" && !matches!(s(d, "kind"), "daily_brief" | "meeting_prep")).collect();
+    let finished = records::load_work(&dir).iter().filter(|e| e["finished"].as_bool() != Some(false) && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) <= DAY_MS).count();
+    let mut lines = Vec::new();
+    if !waiting.is_empty() {
+        lines.push(format!("{} thing(s) are waiting for your yes or no", waiting.len()));
+        lines.extend(waiting.iter().take(3).map(|d| format!("  {}", s(d, "summary"))));
+    }
+    if finished > 0 {
+        lines.push(format!("{finished} task(s) were finished for you since yesterday"));
+    }
+    if admin && !invoices.is_empty() {
+        lines.push(format!("{} unpaid invoice(s) are past due", invoices.len()));
+        lines.extend(invoices.iter().take(3).map(|o| format!("  {}", o.plain)));
+    }
+    if admin && !quotes.is_empty() {
+        lines.push(format!("{} quote(s) have not been answered", quotes.len()));
+        lines.extend(quotes.iter().take(3).map(|o| format!("  {}", o.plain)));
+    }
+    lines
+}
+
+/// Facts about one contact from the desk and the invoices, for meeting prep.
+pub fn contact_facts(root: &Config, people: &[Person], email: &str, now: u64) -> Vec<String> {
+    let e = email.to_lowercase();
+    let mut out = Vec::new();
+    for c in estimating::cases(root).iter().filter(|c| s(c, "from").to_lowercase() == e) {
+        out.push(format!("Quote {}: {} ({} days ago)", s(c, "id"), s(c, "status").replace('_', " "), days(c["ts"].as_u64().unwrap_or(now), now)));
+    }
+    if let Some(k) = estimating::contracts(root).as_object().into_iter().flat_map(|m| m.values()).find(|c| s(c, "contact_email").to_lowercase() == e) {
+        out.push(format!("Contract {} for {}: {}", s(k, "id"), s(k, "customer"), s(k, "project")));
+    }
+    let store = records::load_clients_store(&root.data_dir);
+    for cl in store.clients.iter().filter(|c| c.contacts.iter().any(|k| k.email.to_lowercase() == e)) {
+        for p in people {
+            for inv in records::load_invoices(&root.person_config(p).data_dir).into_iter().filter(|i| i.client_id == cl.id && i.status == "issued") {
+                out.push(format!("Invoice {} for ${:.2} is unpaid", inv.invoice_number, inv.total_usd));
+            }
+        }
+    }
+    out
+}
+
+fn iso(ms: u64) -> String {
+    let (days, secs) = ((ms / 1000 / 86_400) as i64, ms / 1000 % 86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
+/// Meetings in the next 24 hours from each person's connected calendar; one prep card per meeting
+/// that has an outside guest Ergon knows something about. Read only.
+fn meeting_prep(ctx: &Ctx, now: u64, notify: &mut impl FnMut(&str, &str, &str)) -> usize {
+    let mut n = 0;
+    let q = format!("/me/calendarView?startDateTime={}&endDateTime={}&$select=id,subject,start,attendees&$orderby=start/dateTime&$top=25", iso(now), iso(now + DAY_MS));
+    let everyone = people(ctx);
+    for p in &everyone {
+        let cfg = ctx.root.person_config(p);
+        let Ok(Some((page, account))) = plugin_cloud::graph_get(&cfg, &q) else { continue };
+        for ev in page["value"].as_array().into_iter().flatten() {
+            let key = format!("meet:{}", s(ev, "id"));
+            if has_card(&cfg.data_dir, "meeting_prep", &key) {
+                continue;
+            }
+            let mut lines = Vec::new();
+            for a in ev["attendees"].as_array().into_iter().flatten() {
+                let addr = s(&a["emailAddress"], "address");
+                if !addr.eq_ignore_ascii_case(&account) {
+                    lines.extend(contact_facts(ctx.root, &everyone, addr, now).into_iter().map(|l| format!("{addr}: {l}")));
+                }
+            }
+            if lines.is_empty() {
+                continue;
+            }
+            let title = format!("Before your meeting: {}", s(ev, "subject"));
+            card(&cfg.data_dir, "meeting_prep", &title, &title, &lines, &key);
+            notify(&p.id, &title, &lines.join(". "));
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Runs whatever is due. `notify` is told about each new card so the person's phone can ping.
+/// Returns the duties that did something.
+pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
+    let mut ran = Vec::new();
+    let last = state(ctx.root)["last_check_ms"].as_u64().unwrap_or(0);
+    if !ctx.auth.has_users() || now.saturating_sub(last) < CHECK_EVERY {
+        return ran;
+    }
+    update_state(ctx.root, |st| st["last_check_ms"] = json!(now));
+    let everyone = people(ctx);
+    let invoices = overdue_invoices(ctx.root, &everyone, now);
+    let quotes = quiet_quotes(ctx.root, now);
+
+    // Follow-up drafts, each held for a yes and never repeated.
+    if let Some(est) = est_cfg(ctx) {
+        let mut made = 0;
+        for (kind, items) in [("invoice", &invoices), ("quote", &quotes)] {
+            for o in items.iter().filter(|o| !o.to.is_empty()) {
+                if state(ctx.root)["followups"][&o.key].is_string() {
+                    continue;
+                }
+                match draft(ctx, &est, kind, o) {
+                    Ok(id) => {
+                        update_state(ctx.root, |st| st["followups"][&o.key] = json!(id));
+                        made += 1;
+                        notify(s(&est.1, "estimator"), "A follow-up is ready for your yes", &o.plain);
+                    }
+                    Err(e) => update_state(ctx.root, |st| st["last_error"] = json!(e)),
+                }
+            }
+        }
+        if made > 0 {
+            ran.push("followups");
+        }
+    }
+
+    // The brief: once a day per person, only when there is something to say.
+    let today = records::date_string_local(now);
+    let admin_ids: Vec<String> = ctx.auth.list_users().into_iter().filter(|u| u.role.is_admin() && !u.disabled).map(|u| u.person_id).collect();
+    for p in &everyone {
+        let dir = ctx.root.person_config(p).data_dir;
+        if state(ctx.root)["brief"][&p.id] == json!(today) {
+            continue;
+        }
+        let lines = brief_lines(ctx, p, now, admin_ids.contains(&p.id), &invoices, &quotes);
+        if lines.is_empty() {
+            continue;
+        }
+        let title = format!("Your morning, {}", p.name.split_whitespace().next().unwrap_or(&p.name));
+        card(&dir, "daily_brief", &title, &format!("Brief for {today}"), &lines, &format!("brief:{today}"));
+        update_state(ctx.root, |st| st["brief"][&p.id] = json!(today));
+        notify(&p.id, &title, &lines.join(". "));
+        ran.push("brief");
+    }
+    if meeting_prep(ctx, now, &mut notify) > 0 {
+        ran.push("meeting_prep");
+    }
+    update_state(ctx.root, |st| st["last_run_ms"] = json!(now_millis()));
+    ran
+}

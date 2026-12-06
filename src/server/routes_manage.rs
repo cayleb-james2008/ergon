@@ -101,6 +101,17 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
                 watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), pid, "it_duty", title, body);
             }
         });
+        let office = crate::duties::Ctx { root: &st.cfg, auth: &st.auth, people: &st.people };
+        crate::duties::run_due(&office, now, |pid, title, body| {
+            let person = st.people.read().unwrap().people.iter().find(|p| p.id == pid).cloned();
+            if let Some(p) = person {
+                watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), pid, "duty", title, body);
+            }
+        });
+        crate::improve::expire_old(&st.cfg, now);
+        for p in crate::improve::list(&st.cfg).iter().filter(|p| p["status"] == "canary") {
+            let _ = crate::improve::advance(&st.cfg, p["id"].as_str().unwrap_or(""));
+        }
     });
 }
 

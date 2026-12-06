@@ -34,6 +34,7 @@ pub mod growth_engine;
 pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_memory;
+pub mod duties;
 pub mod improve;
 pub mod interactive_briefs;
 pub mod it_desk;

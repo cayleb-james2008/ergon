@@ -300,6 +300,17 @@ fn config(root: &Config) -> Result<Value, String> {
     }
 }
 
+/// What the follow-up duties read: the desk's settings, cases and contracts.
+pub fn desk_config(root: &Config) -> Value {
+    config(root).unwrap_or(Value::Null)
+}
+pub fn cases(root: &Config) -> Vec<Value> {
+    load_cases(root)
+}
+pub fn contracts(root: &Config) -> Value {
+    read(&contracts_path(root), json!({}))
+}
+
 fn send(est_cfg: &Config, connector: &str, payload: Value, attachment: Option<&str>) -> Result<(String, Option<String>), String> {
     match connectors::invoke_connector(est_cfg, connector, &payload, attachment, "")? {
         InvokeOutcome::Delivered(_) => Ok(("sent".to_string(), None)),
