@@ -1,0 +1,122 @@
+# Self-improvement: how Ergon gets better without getting out of control
+
+## Plain-language summary
+
+Ergon watches how it is used and keeps a short list of changes that would make it better. Every change is written down as a **proposal**. A proposal is tried against real past cases first, and only a proposal that does better and breaks nothing is even shown to a person. An administrator says yes or no. A yes rolls out slowly, to a few people first. If results get worse, it rolls back by itself. Any change can be undone in one step, and every step is recorded. Once a week the managers get one short page: "Ergon got better this week."
+
+The rules that never bend:
+
+1. **Nothing changes by itself.** An agent can propose. Only an administrator can adopt.
+2. **Nothing is adopted untested.** A proposal that did not beat the current version on recorded cases is shown as "tested, did not help" and cannot be adopted.
+3. **Everything can be undone in one step**, back to exactly what it was before.
+4. **Safety rules cannot be proposed away.** Approval gates, sign-in, backups and the audit trail are off limits to the loop.
+5. **Private data never leaves.** Learning shared between companies carries patterns only, never documents, names, amounts or addresses.
+
+The scale of it: eight layers learn, from six kinds of signals, through one proposal path. The table below is honest about which parts are built and proven, which are built but only partly proven, and which are design only.
+
+## Where it stands (read this before anything else)
+
+| Marker | Meaning |
+|---|---|
+| **Built, proven** | Code exists, a test or a recorded run shows it working. Evidence named. |
+| **Built, partly proven** | Code exists. The proof uses stand-ins (a scripted model, a loopback mail server) or covers only part of it. Limit stated. |
+| **Design only** | Described here so the rest is built to fit. Not built. Not to be claimed. |
+
+## The layers that learn
+
+Each layer has one **thing that changes**, one **signal that scores it**, and one **way back**.
+
+| # | Layer | What changes | Scored by | Way back | Status |
+|---|---|---|---|---|---|
+| 1 | **Each employee's agent** | Their own standing instructions and quality bar for a kind of task | Their approvals, denials and edits | Per-person version history | **Built, proven** (quality bars and outcome scoring, `evidence/vision-3d`, `evidence/vision-3e`) |
+| 2 | **Shared skills, subagents and tools** | Library items, as new versions | Replay on recorded cases; live outcomes | Version rollback, automatic on live regression | **Built, proven** (`src/self_improve.rs`; `evidence/vision-3d-self-improvement.md`). Now also reachable through the proposal queue |
+| 3 | **Company memory** | Which notes and precedents the agents see | Whether answers cite them and people accept the answer | Notes are edited, not overwritten; history kept | **Built, partly proven** (shared memory and precedents exist; learning which notes help is not built) |
+| 4 | **Prompts** (the wording behind standing duties such as follow-up drafts) | A named prompt, as a versioned override | Replay on recorded cases (checks plus length and tone limits); live approval rate | One-step undo to the exact earlier text | **Built, proven with a scripted model.** Not yet shown with a real model unless `evidence/self-improvement/` says so |
+| 5 | **Connectors** (how Ergon talks to Outlook, mail, calendar) | Failure handling and retry settings; new connection recipes | Error and slow-task signals; self-heal log | Settings revert; recipes need an admin | **Built, partly proven** (`src/self_heal.rs` classifies and recovers; settings proposals reuse the queue). Recipe learning is design only |
+| 6 | **The Ergon app and its screens** | The product itself: code, copy, screens | Friction reports, repeated retries, support requests | Not automatic. A change request is reviewed by a person and shipped as a normal release | **Built, partly proven.** Agents file reviewable change requests (see below). Nothing ships from them without a human |
+| 7 | **The deploy and update system** | Update timing, health checks, swap-back | Update outcomes, restore tests | Swap-back to the previous build | **Design only** for learning. The update and swap-back machinery itself is owned and proven by the Windows update work, not this loop |
+| 8 | **Across companies** | Shared, anonymous patterns ("this wording works better for follow-ups") | Replay on the receiving company's own cases | The receiving company's admin declines or undoes | **Built, partly proven.** Export strips private detail and is tested for leaks. There is no second company, so the receiving side has only been exercised against a stand-in |
+
+## The signals
+
+Everything below is recorded as a plain event: what happened, to what, by whom, when. Events never contain the text of a customer's mail or document, only counts, names of things, and short reasons.
+
+| Signal | Source | What it tells us | Status |
+|---|---|---|---|
+| **Approve / deny** | Every Approve or Deny on a card | Was the agent right? | **Built** |
+| **Edit** | A person changes a draft before sending, or edits a result | How far off was it? (measured as how much of the text changed) | **Built** (edit size recorded) |
+| **Retry** | Someone asks again for the same thing | The first answer missed | **Built** |
+| **Error, slow or failed task** | Task and connector logs, self-heal log | Where it breaks or crawls | **Built** |
+| **Friction and bug reports** | An agent notices something wrong with Ergon itself and says so | Product problems we would not otherwise see | **Built** |
+| **Support requests** | The support tickets people file | What hurts enough to ask for help | **Built** (tickets exist; linking them to proposals is by hand) |
+| **Time saved** | Tasks finished that used to be manual, valued at a rate the company sets | The "is it worth it" number | **Built, modeled.** The minutes per task are an assumption each company edits; the report labels the figure "modeled" |
+
+## How a proposal travels
+
+```
+  signal → proposal → replay test → admin yes/no → staged rollout → live check → adopted
+                          │                │              │             │
+                      "did not help"     "no"        "pause/undo"   auto-undo if worse
+```
+
+1. **Proposed.** By an agent that noticed a pattern, by the loop that reads the signals, or by a person. It names the thing to change, the new version, the reason, and the signals behind it.
+2. **Tested.** The current version and the proposed version both run over the recorded cases for that thing. Some cases are kept back and never used to write the proposal, so the proposal cannot just memorize its homework. A proposal passes only if it improves the score, breaks no check that used to pass, and also passes the **guard cases** (things that must never happen, such as sending without approval).
+3. **Waiting for a person.** A passing proposal becomes one ordinary card for administrators on their Today list, and one row in the proposal queue on the Company page. A failing proposal is kept, marked "tested, did not help", and cannot be approved.
+4. **Staged rollout.** A yes starts it for a small share of people (20% by default). Everyone else keeps the old version, which gives a fair comparison.
+5. **Live check.** After enough real uses, the loop compares the two groups. Clearly worse: it undoes itself and tells the administrators. Not worse: it goes to everyone.
+6. **Adopted, with a one-step undo** that stays available. Undo restores the exact earlier text, not an approximation.
+7. **Recorded.** Each step is added to a tamper-evident log. Each entry carries the fingerprint of the one before it, so a quiet edit shows.
+
+### Proposals about Ergon itself
+
+Some problems are not fixed by changing a prompt: a confusing screen, a missing button, a bug. An agent that notices one files a **change request**: what happened, how often, what would help, and the signals behind it. It goes through the same queue, but there is nothing to replay and nothing that can switch on. An administrator can accept it, which opens a support ticket for the development team, or decline it. The agent never edits Ergon's own code. A person ships any fix as a normal release.
+
+## Guardrails
+
+| Risk | Guard | Status |
+|---|---|---|
+| An agent proposes something harmful | Proposals cannot touch protected areas: approval rules, sign-in, access, backups, the audit trail, the loop itself. Such proposals are refused on arrival | **Built, tested** |
+| A proposal hides a secret or a private path | Text is scanned on arrival; proposals containing keys, passwords or file paths are refused | **Built, tested** |
+| The loop runs away (too many changes) | A cap on open proposals and on adoptions per target per week; a cool-down after any undo | **Built, tested** |
+| A proposal that games the test | Held-back cases; guard cases that must always pass; a proposal cannot add or remove cases | **Built, tested** |
+| An administrator is away and cards pile up | Nothing is adopted without a yes, so waiting costs nothing. Old proposals expire | **Built** |
+| Something goes wrong anyway | A single pause switch stops all proposing, testing and rollout. Undo is always one step | **Built, tested** |
+| A bad update to Ergon itself | Handled by the update system's own swap-back and restore test, not by this loop | **Owned by the update work** |
+
+## Proof the loop makes things better
+
+The proof lives in `evidence/self-improvement/`, with a run log, the recorded cases, and screenshots.
+
+- **Before and after on held-back cases.** Follow-up drafts for unpaid invoices are scored on cases the proposal never saw. The score is how many of the checks pass (amount named, invoice number named, one clear ask, short, no threats) and how much a person would have to edit.
+- **A bad proposal is refused.** One proposal in the run is made to look attractive and to fail a guard case. The replay refuses it.
+- **Undo is exact.** After the undo the score is the same as before, to the digit.
+- **Honest limits.** The scripted model in the main run is a stand-in that follows written instructions. It proves the machinery: record, propose, test, approve, stage, measure, undo, report. It does not prove a real model gets better. A run with a real model is added to the same folder only if one was actually done, and the folder says which is which.
+
+## The weekly report ("Ergon got better this week")
+
+One page for managers, written in plain words:
+
+- How many changes were proposed, adopted, declined, undone.
+- For each adopted change: what it was, the before and after score, who approved it, and the undo button.
+- This week's approval rate against last week's, and the total time saved. Time saved is marked **modeled** whenever it comes from the company's own per-task minutes.
+- What people struggled with: the top friction reports, with a count.
+- What is waiting for a decision.
+
+It is generated from the log, so it cannot say anything that did not happen.
+
+## Learning across companies, without leaking
+
+Only one kind of thing may travel: a **pattern**, which is an improved prompt or setting for a named shared item (for example the unpaid-invoice follow-up), together with its replay gain. Before it leaves, the text is scrubbed against the company's own people, clients and amounts, and anything that looks like an address, a number or a name is cause to refuse the export. A pattern is exported only with the administrator's yes, and only from a company that opted in. On the receiving side a pattern is just a proposal: it is replayed on that company's own cases and needs that company's administrator. Nothing is applied on arrival.
+
+With one company today this is proven only against a stand-in receiver. Real cross-company learning needs a second company and an agreement on what may be shared.
+
+## What was reused
+
+Existing, tested pieces: outcome scoring, versioned artifacts, replay checks, automatic rollback and the evolution log in `src/self_improve.rs`; the approval cards and settle chain; the self-heal log; support tickets; the hash-chained audit style used for receipts. Nothing new was added to the front end beyond a proposal list on the Company page. No new dependency.
+
+## What is deliberately not built
+
+- Agents changing Ergon's own code or settings of the box without a person.
+- Changing approval, sign-in, backup or audit rules by proposal.
+- A model that rewrites its own test cases.
+- Anything that sends private data out of a company, even anonymized, without an administrator's yes.
