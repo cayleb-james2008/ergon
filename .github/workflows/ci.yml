@@ -95,6 +95,8 @@ jobs:
         env:
           E2E_CHROME: /usr/bin/google-chrome
         run: npm run check:ui -- --skip-build
+      - name: Eleven made-up companies use Ergon for three short weeks
+        run: python3 scripts/simulate.py target/debug/ergon --weeks 3 --days 1 --parallel 3 --strict --out sim-results.json
 
   rust-windows:
     name: Rust check (Windows x86_64-msvc)
