@@ -9,7 +9,7 @@ use crate::company_db::{add_company_memory, company_dir, delete_company_memory, 
 use crate::records::now_millis;
 use crate::tools::{atomic_write_bytes_with_mode, sandbox_path};
 use crate::secret_store::{delete_secret, set_secret};
-use crate::{import_db, tables, Config};
+use crate::{import_db, import_mail, tables, Config};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -307,6 +307,7 @@ pub fn forget_source(root: &Path, source: &str) -> Result<bool, String> {
 fn check(root: &Path, def: &Value) -> Result<(), String> {
     match def["kind"].as_str().unwrap_or("") {
         "file" => open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None).map(drop),
+        "outlook" => import_mail::check(root, def),
         _ => import_db::tables(root, def).map(drop),
     }
 }
@@ -327,6 +328,7 @@ fn pull(root: &Path, role: Role, author: &str, source: &str, def: &Value) -> Res
     let origin = format!("saved source {source}");
     let query = def["query"].as_str().map(str::trim).filter(|q| !q.is_empty());
     match (def["kind"].as_str().unwrap_or(""), query) {
+        ("outlook", _) => finish(root, role, author, source, &origin, import_mail::outlook(root, def)?),
         ("file", _) => finish(root, role, author, source, &origin, open_file(&root_config(root), def["file"].as_str().unwrap_or(""), None)?),
         (_, Some(_)) => finish(root, role, author, source, &origin, import_db::fetch(root, def, None)?),
         _ => {
@@ -392,9 +394,11 @@ pub fn list(root: &Path) -> Vec<Value> {
 pub fn save_and_run(root: &Path, admin: &str, body: &Value) -> Result<Value, String> {
     let name = clean_source(body["name"].as_str().unwrap_or(""))?;
     let kind = body["kind"].as_str().unwrap_or("file");
-    if !["file", "sqlite", "access", "postgres", "mysql", "sqlserver"].contains(&kind) { return Err(format!("unknown source kind '{kind}'")); }
+    if !["file", "outlook", "sqlite", "access", "postgres", "mysql", "sqlserver"].contains(&kind) { return Err(format!("unknown source kind '{kind}'")); }
     let mut def = json!({ "kind": kind, "every_hours": body["every_hours"].as_u64().unwrap_or(0).min(24 * 90) });
-    for k in ["file", "query"] {
+    if let Some(n) = body["since_days"].as_u64() { def["since_days"] = json!(n); }
+    if kind == "outlook" { def["person"] = json!(admin); } // only the signed-in person's own mailbox, never someone else's
+    for k in ["file", "query", "folder"] {
         if let Some(v) = body[k].as_str() { def[k] = json!(v); }
     }
     if let Some(conn) = body["connection"].as_str().filter(|c| !c.trim().is_empty()) {

@@ -69,3 +69,7 @@ An administrator can connect a database the company used before. The connection 
 | Access (.mdb/.accdb) | Built, **not yet proven**. Needs `mdbtools` on the Ergon box; on a Windows PC export the tables to CSV |
 
 `scripts/test-import-databases.sh` starts a throwaway PostgreSQL and MariaDB and runs the proofs.
+
+### Mail history (Outlook / Microsoft 365)
+
+An administrator can bring in their own Outlook mailbox (inbox, sent items, archive or all; optionally only the last N days) with read-only Microsoft Graph, one row per message (from, to, date, subject, first 255 characters of the text; drafts skipped). It always reads the signed-in person's own mailbox, so a company-wide copy of someone else's mail is never made without that person doing it themselves. **Built**, proven against the stand-in Microsoft service (`tests/plugin_oauth_cloud.rs`: two pages followed, drafts skipped, only GET requests reach the mailbox). **Not proven** on a real Microsoft 365 tenant.

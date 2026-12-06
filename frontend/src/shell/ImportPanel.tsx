@@ -8,8 +8,9 @@ import { call } from "@/lib/api";
 type Saved = { kind: string; every_hours?: number; last_ok_ms?: number; last_error?: string };
 type Dataset = { source: string; rows: number; imported_ms?: number; saved?: Saved | null };
 
-const KINDS: { id: string; label: string; hint: string; needs: "file" | "connection" }[] = [
+const KINDS: { id: string; label: string; hint: string; needs: "file" | "connection" | "none" }[] = [
   { id: "file", label: "A spreadsheet or export in Ergon's files", hint: "File name, for example old-invoices.csv", needs: "file" },
+  { id: "outlook", label: "Your Outlook mail (Microsoft 365)", hint: "", needs: "none" },
   { id: "postgres", label: "PostgreSQL database", hint: "postgres://user:password@host:5432/database", needs: "connection" },
   { id: "mysql", label: "MySQL or MariaDB database", hint: "mysql://user:password@host:3306/database", needs: "connection" },
   { id: "sqlserver", label: "SQL Server database", hint: "server=tcp:host,1433;user=name;password=...;database=name", needs: "connection" },
@@ -49,7 +50,7 @@ export function ImportPanel() {
     setBusy("add");
     const res = await call<{ rows: number }>("/api/import/sources", {
       method: "POST",
-      body: { name: name.trim(), kind, every_hours: hours, [k.needs]: where.trim(), ...(query.trim() ? { query: query.trim() } : {}) },
+      body: { name: name.trim(), kind, every_hours: hours, ...(k.needs === "none" ? {} : { [k.needs]: where.trim() }), ...(query.trim() ? { query: query.trim() } : {}) },
     });
     setBusy(null);
     if (!res.ok) return toast.error(res.error || "Could not bring that in.");
@@ -132,8 +133,12 @@ export function ImportPanel() {
           </select>
         </label>
         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="What to call it, for example old-accounting" aria-label="Name" autoComplete="off" spellCheck={false} />
+        {k.needs === "none" ? (
+          <p className="text-sm text-ink-2">Brings in your own inbox, read only. Sign in to Microsoft 365 under Connections first. Other people's mail is never pulled in this way.</p>
+        ) : (
         <Input type={k.needs === "connection" ? "password" : "text"} value={where} onChange={(e) => setWhere(e.target.value)} placeholder={k.hint} aria-label={k.needs === "connection" ? "Connection" : "File name"} autoComplete="off" spellCheck={false} />
-        {kind !== "file" && (
+        )}
+        {k.needs === "connection" && (
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Only part of it? One SELECT here. Empty brings in everything" aria-label="Only this part" autoComplete="off" spellCheck={false} />
         )}
         <label className="flex flex-col gap-1 text-sm text-ink-2">
@@ -143,7 +148,7 @@ export function ImportPanel() {
           </select>
         </label>
         <div>
-          <Button type="submit" loading={busy === "add"} disabled={!name.trim() || !where.trim()}>
+          <Button type="submit" loading={busy === "add"} disabled={!name.trim() || (k.needs !== "none" && !where.trim())}>
             Bring it in
           </Button>
         </div>

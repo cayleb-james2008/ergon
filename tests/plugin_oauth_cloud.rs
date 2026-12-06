@@ -197,6 +197,17 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                         ("POST", "/v4/spreadsheets") => (200, json!({ "spreadsheetId": "sh-88" })),
                         ("PUT", p) if p.starts_with("/v4/spreadsheets/") => (200, json!({ "updatedCells": 2 })),
                         // Microsoft Graph endpoints
+                        // Mail history, two pages; the first links to the second and holds a draft.
+                        ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages?$top=100") && p.contains("skiptoken=p2") => (
+                            200,
+                            json!({ "value": [{ "subject": "Old PO 17", "from": { "emailAddress": { "address": "vendor@contoso.test" } }, "toRecipients": [], "receivedDateTime": "2025-01-02T10:00:00Z", "bodyPreview": "PO 17 shipped", "isDraft": false }] }),
+                        ),
+                        ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages?$top=100") => (
+                            200,
+                            json!({ "@odata.nextLink": format!("http://127.0.0.1:{}{}&skiptoken=p2", addr.port(), p), "value": [
+                                { "subject": "Bleacher quote for Dist 4", "from": { "emailAddress": { "address": "pat@school.test" } }, "toRecipients": [{ "emailAddress": { "address": "alice@contoso.test" } }, { "emailAddress": { "address": "bids@contoso.test" } }], "receivedDateTime": "2026-12-01T09:00:00Z", "bodyPreview": "Please quote 12 rows", "isDraft": false },
+                                { "subject": "Unsent draft", "from": { "emailAddress": { "address": "alice@contoso.test" } }, "toRecipients": [], "receivedDateTime": "2026-12-02T09:00:00Z", "bodyPreview": "never sent", "isDraft": true }] }),
+                        ),
                         ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages") => (
                             200,
                             json!({ "value": [{
@@ -838,4 +849,42 @@ fn read_only_microsoft_still_searches_and_never_reaches_the_send_endpoints() {
 
     let (_, conns, _) = http_req(addr, "GET", "/api/connections", "");
     assert!(!conns.to_string().contains("tok-initial-1"), "tokens must never be listed");
+}
+
+#[test]
+fn outlook_mail_history_comes_in_read_only_and_only_from_the_signed_in_persons_own_mailbox() {
+    let _env = MAIL_ENV.lock().unwrap_or_else(|p| p.into_inner());
+    let td = CloudTestDir::new("microsoft-history");
+    let _policy = tripwire::ScopedLocalPolicy::new(&td.cfg.data_dir, Some(true), Some(true));
+    let mock = spawn_mock_cloud("microsoft");
+    let addr = spawn_server(td.cfg.clone());
+    let base = format!("http://127.0.0.1:{}", mock.addr.port());
+    let (st, _, raw) = http_req(addr, "PUT", "/api/plugins/oauth/apps", &json!({ "provider": "microsoft", "client_id": "ms-app-id-1", "tenant": "contoso.onmicrosoft.com",
+        "auth_url": format!("{base}/oauth/auth"), "token_url": format!("{base}/oauth/token"), "userinfo_url": format!("{base}/userinfo"), "api_base_url": base }).to_string());
+    assert_eq!(st, 200, "{raw}");
+
+    // Not connected yet: nothing is saved and the reason is plain.
+    let (st, _, raw) = http_req(addr, "POST", "/api/import/sources", &json!({ "name": "mail", "kind": "outlook" }).to_string());
+    assert_eq!(st, 400, "{raw}");
+    assert!(raw.contains("not connected"), "{raw}");
+
+    let (_, s_json, _) = http_req(addr, "POST", "/api/plugins/oauth/start", &json!({ "provider": "microsoft" }).to_string());
+    let state = extract_query_param(s_json["authorization_url"].as_str().unwrap(), "state");
+    assert_eq!(http_req(addr, "GET", &format!("/api/plugins/oauth/callback?code=ms-code-1&state={state}&json=1"), "").0, 200);
+
+    // Asking for someone else's mailbox is ignored: the saved source is the caller's own.
+    let (st, done, raw) = http_req(addr, "POST", "/api/import/sources", &json!({ "name": "mail", "kind": "outlook", "person": "someone-else", "every_hours": 24 }).to_string());
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(done["rows"], 2, "both pages, draft skipped: {done} {:?}", mock.hits.lock().unwrap().iter().map(|h| h.path.clone()).collect::<Vec<_>>());
+    let (_, listed, _) = http_req(addr, "GET", "/api/import/sources", "");
+    assert_ne!(listed["sources"][0]["saved"]["person"], json!("someone-else"));
+    let (_, hit, _) = http_req(addr, "GET", "/api/company/db?table=imported&query=bleacher", "");
+    assert_eq!(hit["rows"][0]["to"], "alice@contoso.test; bids@contoso.test");
+    assert_eq!(hit["rows"][0]["body"], "Please quote 12 rows");
+    assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=po%2017", "").1["total"], 1, "second page followed");
+    assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=unsent", "").1["total"], 0);
+
+    // Only reading: nothing but GETs left for the mailbox.
+    let writes: Vec<String> = mock.hits.lock().unwrap().iter().filter(|h| h.path.starts_with("/me") && h.method != "GET").map(|h| format!("{} {}", h.method, h.path)).collect();
+    assert!(writes.is_empty(), "{writes:?}");
 }

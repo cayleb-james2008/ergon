@@ -1525,7 +1525,13 @@ pub fn graph_get(cfg: &Config, path: &str) -> Result<Option<(Value, String)>, St
     let Some(token) = ensure_valid_access_token(&root, &cfg.data_dir, "microsoft")? else {
         return Ok(None);
     };
-    let url = ms_endpoint(&resolve_app_config(&root, "microsoft"), path);
+    let app = resolve_app_config(&root, "microsoft");
+    // A next-page link from Graph is followed only when it stays on the same API.
+    let path = match path.starts_with("http") {
+        true => path.strip_prefix(ms_endpoint(&app, "").as_str()).ok_or("refusing a link that leaves the Microsoft API")?,
+        false => path,
+    };
+    let url = ms_endpoint(&app, path);
     let v = graph_read(&cfg.data_dir, &url, &token, None, "Microsoft 365")?;
     Ok(Some((v, rec.account_email.unwrap_or_default())))
 }

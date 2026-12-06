@@ -40,6 +40,7 @@ pub mod hindsight_memory;
 pub mod duties;
 pub mod import;
 mod import_db;
+mod import_mail;
 pub mod improve;
 pub mod interactive_briefs;
 pub mod it_desk;
