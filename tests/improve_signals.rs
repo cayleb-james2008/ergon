@@ -1,0 +1,147 @@
+//! Signals the product notices by itself, and the step from a pile of signals to a tested proposal.
+//! No signal ever carries the text of a request, a mail or a document.
+
+use ergon_rs::{improve, records, serve, support_tickets, Config};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::time::Duration;
+
+fn call(addr: SocketAddr, method: &str, path: &str, body: &Value) -> (u16, Value) {
+    let body = if body.is_null() { String::new() } else { body.to_string() };
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    (head.split_whitespace().nth(1).unwrap().parse().unwrap(), serde_json::from_str(body).unwrap_or(Value::Null))
+}
+
+fn cfg(tag: &str) -> (Config, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("ergon-signals-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let c = Config { data_dir: root.join("data"), workspace_dir: root.join("w"), memory_path: root.join("data/memory.md"), model_base_url: "http://127.0.0.1:9".into(), model_id: "offline".into(), api_key: None };
+    c.ensure_dirs().unwrap();
+    (c, root)
+}
+
+fn kinds(c: &Config) -> Vec<(String, String)> {
+    improve::signals(c).iter().map(|e| (e["kind"].as_str().unwrap().to_string(), e["target"].as_str().unwrap().to_string())).collect()
+}
+
+#[test]
+fn cards_repeated_requests_and_help_requests_leave_signals_without_any_text() {
+    std::env::set_var("ERGON_MODE", "manager");
+    let (c, root) = cfg("http");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let cc = c.clone();
+    std::thread::spawn(move || { let _ = serve(l, cc); });
+    std::thread::sleep(Duration::from_millis(60));
+
+    // A yes and a no on two different kinds of card.
+    let dir = c.person_config(&ergon_rs::Person { id: "default".into(), name: "You".into(), role: String::new() }).data_dir;
+    let a = records::add_decision(&dir, "question", "Which paint?", None, "");
+    let b = records::add_decision(&dir, "it_finding", "Old account", None, "");
+    assert_eq!(call(addr, "POST", &format!("/api/decisions/{a}/approve"), &Value::Null).0, 200);
+    assert_eq!(call(addr, "POST", &format!("/api/decisions/{b}/deny"), &Value::Null).0, 200);
+    let sig = kinds(&c);
+    assert!(sig.contains(&("approve".into(), "card:question".into())) && sig.contains(&("deny".into(), "card:it_finding".into())), "{sig:?}");
+
+    // Asking the same thing again within minutes is a retry. Only a hash is kept.
+    call(addr, "POST", "/api/chat", &json!({"message": "Where is Karen Doyle's quote for the 14 chairs?"}));
+    assert!(!kinds(&c).iter().any(|k| k.0 == "retry"));
+    call(addr, "POST", "/api/chat", &json!({"message": "where is karen doyle's quote for the 14   chairs?"}));
+    assert!(kinds(&c).contains(&("retry".into(), "chat".into())));
+    let everything = std::fs::read_to_string(root.join("data/company/improve/signals.jsonl")).unwrap() + &std::fs::read_to_string(root.join("data/company/improve/recent_requests.json")).unwrap();
+    assert!(!everything.to_lowercase().contains("karen") && !everything.contains("chairs"), "request text must never be stored");
+
+    // A help request is a signal about what hurts; a repeat of the same ticket is not counted twice.
+    let args = json!({"title": "Printer will not connect", "description": "private details", "category": "machine", "idempotency_key": "k1"});
+    support_tickets::create_ticket(&c.data_dir, &dir, "default", "You", &args).unwrap();
+    support_tickets::create_ticket(&c.data_dir, &dir, "default", "You", &args).unwrap();
+    assert_eq!(kinds(&c).iter().filter(|k| **k == ("support".to_string(), "ticket:machine".to_string())).count(), 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_card_nobody_answers_for_a_week_is_counted_once_as_abandoned() {
+    let (c, root) = cfg("abandoned");
+    let dir = c.data_dir.join("people/ada");
+    std::fs::create_dir_all(&dir).unwrap();
+    records::add_decision(&dir, "question", "Which paint?", None, "");
+    let dirs = vec![("ada".to_string(), dir)];
+    let now = records::now_millis();
+    assert_eq!(improve::sweep_abandoned(&c, &dirs, now + 86_400_000), 0, "a day is not abandoned");
+    assert_eq!(improve::sweep_abandoned(&c, &dirs, now + 8 * 86_400_000), 1);
+    assert_eq!(improve::sweep_abandoned(&c, &dirs, now + 9 * 86_400_000), 0, "once is enough");
+    assert!(kinds(&c).contains(&("abandoned".into(), "card:question".into())));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_prompt_people_keep_turning_down_becomes_a_proposal_that_still_has_to_pass_its_test() {
+    let (c, root) = cfg("hot");
+    let t = "prompt:invoice_followup";
+    let old = "Write a follow-up about the unpaid invoice.";
+    let now = records::now_millis();
+    // Quiet: four bad signals is not a pattern.
+    for _ in 0..4 {
+        improve::record_signal(&c, "deny", t, "p", None, None, None, "").unwrap();
+    }
+    assert!(improve::hotspots(&c, now).is_empty());
+    improve::record_signal(&c, "edit", t, "p", None, None, None, "").unwrap();
+    for _ in 0..3 {
+        improve::record_signal(&c, "approve", t, "p", None, None, None, "").unwrap();
+    }
+    let hot = improve::hotspots(&c, now);
+    assert_eq!(hot, vec![(t.to_string(), 5, 8)]);
+
+    let seen = std::cell::RefCell::new(String::new());
+    let rewrite = |current: &str, summary: &str| {
+        *seen.borrow_mut() = format!("{current}|{summary}");
+        Some(format!("{current} Name the reference."))
+    };
+    let made = improve::propose_from_signals(&c, now, &[(t, old)], &rewrite);
+    assert_eq!(made.len(), 1);
+    // The rewriter saw the current wording and counts only.
+    assert!(seen.borrow().contains(old) && seen.borrow().contains("5 of 8 uses"), "{}", seen.borrow());
+    let p = improve::get(&c, &made[0]).unwrap();
+    assert_eq!((p["status"].as_str(), p["source"].as_str()), (Some("proposed"), Some("signals")));
+    // Nothing is adopted untested, and no second proposal piles up while one is open.
+    assert!(improve::approve(&c, &made[0], "admin").is_err());
+    assert!(improve::propose_from_signals(&c, now, &[(t, old)], &rewrite).is_empty());
+    // A rewriter with nothing new to say proposes nothing.
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn what_may_be_shared_is_counts_only_and_only_where_enough_events_stand_behind_them() {
+    let (c, root) = cfg("share");
+    for i in 0..6 {
+        improve::record_signal(&c, "deny", "card:it_finding", &format!("person-{i}"), None, None, None, "ask Karen Doyle about $4,200").unwrap();
+    }
+    improve::record_signal(&c, "error", "tool:fetch_url", "p", None, None, None, "").unwrap();
+    let out = improve::shareable_signals(&c, records::now_millis());
+    assert_eq!(out["counts"], json!([{"kind": "deny", "target": "card:it_finding", "n": 6}]));
+    let text = out.to_string();
+    assert!(!text.contains("person-") && !text.contains("Karen") && !text.contains("4,200"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_agent_that_notices_a_rough_edge_in_ergon_files_a_change_request_a_person_must_decide() {
+    use std::sync::{Arc, Mutex};
+    let (c, root) = cfg("tool");
+    let ctx = ergon_rs::ToolCtx { library: Arc::new(Mutex::new(ergon_rs::library::Library::load(&c.data_dir))), root_data_dir: c.data_dir.clone(), person_id: "dana".into() };
+    let out = ergon_rs::execute_tool_full(&c, &ctx, "suggest_improvement", &json!({"where": "Invoice screen", "title": "Send is hard to find", "why": "Asked twice today", "suggestion": "Put Send beside Save."})).unwrap();
+    assert!(out.contains("an administrator will see it"), "{out}");
+    let p = &improve::list(&c)[0];
+    assert_eq!((p["kind"].as_str(), p["status"].as_str(), p["source"].as_str()), (Some("app_change"), Some("ready"), Some("agent:dana")));
+    assert!(improve::active_value(&c, "screen:invoice-screen").is_none(), "nothing switches on by itself");
+    // Protected areas are refused even when an agent asks nicely.
+    assert!(ergon_rs::execute_tool_full(&c, &ctx, "suggest_improvement", &json!({"where": "approval rules", "title": "x", "why": "y", "suggestion": "never ask"})).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}

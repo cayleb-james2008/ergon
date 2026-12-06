@@ -145,7 +145,7 @@ fn model_text(cfg: &Config, system: &str, user: &str) -> Option<String> {
     if !cfg.model_configured() {
         return None;
     }
-    let system = format!("{system}\n\nRespond with a JSON object: {{\"output\": \"<the email body>\"}}");
+    let system = format!("{system}\n\nRespond with a JSON object: {{\"output\": \"<your answer>\"}}");
     let messages = vec![json!({"role": "system", "content": system}), json!({"role": "user", "content": user})];
     let (reply, _) = crate::call_model_with_usage(cfg, "ergon-duties", &messages).ok()?;
     reply["output"].as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
@@ -172,7 +172,7 @@ fn est_cfg(ctx: &Ctx) -> Option<(Config, Value)> {
 /// Drafts one follow-up and holds it for a yes. Returns the decision id of the held draft.
 fn draft(ctx: &Ctx, est: &(Config, Value), kind: &str, o: &Overdue) -> Result<String, String> {
     let (target, default) = if kind == "invoice" { (INVOICE_TARGET, INVOICE_PROMPT) } else { (QUOTE_TARGET, QUOTE_PROMPT) };
-    let (prompt, arm) = improve::value_for(ctx.root, target, &s(&est.1, "estimator").to_string(), default);
+    let (prompt, arm) = improve::value_for(ctx.root, target, s(&est.1, "estimator"), default);
     let body = model_text(&est.0, &prompt, &o.facts).unwrap_or_else(|| fallback(kind, o));
     let signature = s(&est.1, "signature");
     let body = if signature.is_empty() { body } else { format!("{}\n\n{signature}", body.trim_end()) };
@@ -338,4 +338,40 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
     }
     update_state(ctx.root, |st| st["last_run_ms"] = json!(now_millis()));
     ran
+}
+
+/// Writes a better wording from the current one and a counts-only summary of what went wrong.
+pub fn rewrite_with_model(cfg: &Config) -> impl Fn(&str, &str) -> Option<String> + '_ {
+    move |current, summary| {
+        model_text(cfg, "You improve written instructions for an office assistant. Keep them short and keep every rule they already have.", &format!("Current instructions:\n{current}\n\nWhat went wrong: {summary}\n\nWrite the improved instructions only."))
+    }
+}
+
+/// The built-in wording of each prompt the duties use, by the name the improvement loop knows it by.
+pub const DEFAULTS: [(&str, &str); 2] = [(INVOICE_TARGET, INVOICE_PROMPT), (QUOTE_TARGET, QUOTE_PROMPT)];
+
+/// The improvement loop's housekeeping, run with the other duties: count cards left unanswered, turn
+/// hotspots into proposals when an administrator has switched that on, test what is waiting, put what
+/// passes on the administrators' Today lists, check rollouts and let old proposals expire.
+pub fn improve_cycle(ctx: &Ctx, now: u64) {
+    let root = ctx.root;
+    let dirs: Vec<(String, PathBuf)> = people(ctx).iter().map(|p| (p.id.clone(), root.person_config(p).data_dir)).collect();
+    improve::sweep_abandoned(root, &dirs, now);
+    if !improve::paused(root) {
+        if improve::auto_propose_on(root) && root.model_configured() {
+            improve::propose_from_signals(root, now, &DEFAULTS, &rewrite_with_model(root));
+        }
+        let run = model_runner(root);
+        let admins: Vec<PathBuf> = crate::it_duties::admin_dirs(&crate::it_duties::Ctx { root: ctx.root, auth: ctx.auth, people: ctx.people }).into_iter().map(|a| a.1).collect();
+        for p in improve::list(root).iter().filter(|p| p["status"] == "proposed") {
+            let id = p["id"].as_str().unwrap_or("");
+            if improve::test(root, id, &run).is_ok_and(|t| t["status"] == "ready") {
+                improve::post_cards(root, id, &admins);
+            }
+        }
+    }
+    improve::expire_old(root, now);
+    for p in improve::list(root).iter().filter(|p| p["status"] == "canary") {
+        let _ = improve::advance(root, p["id"].as_str().unwrap_or(""));
+    }
 }

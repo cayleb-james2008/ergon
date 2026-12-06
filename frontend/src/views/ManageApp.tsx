@@ -57,6 +57,7 @@ import { MetricCard } from "@/components/arc/metric-card/metric-card";
 import "@/components/arc/tokens.css";
 import { ModelKeysPanel } from "@/views/ModelKeysPanel";
 import { BoxWatchPanel } from "@/views/BoxWatchPanel";
+import { ImprovePanel } from "@/views/ImprovePanel";
 import { ADVANCED_TABS, EnrollEmployeeSheet, type ManagementSection } from "@/shell/ManagementShell";
 import { Count, Dot, PhasePill, Tag } from "@/parts";
 import {
@@ -531,6 +532,8 @@ export function ManageApp({
           </section>
         </div>
       </div>
+
+      <ImprovePanel />
 
       <section aria-label="Health of the box" className="flex min-w-0 flex-col gap-2">
         <h2 className="text-sm font-medium text-ink-2">Health of the box</h2>

@@ -38,6 +38,7 @@ import { BackupsPanel } from "@/shell/BackupsPanel";
 import { ConnectionsPanel } from "@/views/ConnectionsPanel";
 import { ModelKeyPanel } from "@/shell/ModelKeyPanel";
 import { PasswordPanel } from "@/shell/PasswordPanel";
+import { TwoStepPanel } from "@/shell/TwoStepPanel";
 import { PeoplePanel } from "@/shell/PeoplePanel";
 import {
   convertDelegationItem,
@@ -446,6 +447,7 @@ export function SettingsSheet({
           <ConnectionsPanel />
           {auth?.user && <ModelKeyPanel />}
           {auth?.user && <PasswordPanel />}
+          {auth?.user && <TwoStepPanel />}
           {auth?.user?.role === "admin" && <PeoplePanel />}
           {auth?.user?.role === "admin" && <BackupsPanel />}
 

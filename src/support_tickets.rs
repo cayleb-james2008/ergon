@@ -821,6 +821,9 @@ pub fn create_ticket(
         }
     }
 
+    if !already_existed {
+        crate::improve::signal_in(root_data_dir, "support", &format!("ticket:{}", final_ticket.category), person_id);
+    }
     Ok((final_ticket, already_existed))
 }
 

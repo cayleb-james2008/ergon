@@ -2375,6 +2375,15 @@ pub fn execute_tool_full(
                 lines.join("\n")
             ))
         }
+        "suggest_improvement" => {
+            // An agent that notices a bug or a rough edge in Ergon itself files a change request. A person reviews it; nothing changes by itself.
+            let root_cfg = Config { data_dir: ctx.root_data_dir.clone(), workspace_dir: ctx.root_data_dir.join("workspace"), memory_path: ctx.root_data_dir.join("memory.md"), model_base_url: cfg.model_base_url.clone(), model_id: cfg.model_id.clone(), api_key: cfg.api_key.clone() };
+            let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
+            let target = format!("screen:{}", text("where").to_lowercase().replace(' ', "-"));
+            let p = crate::improve::propose(&root_cfg, &format!("agent:{}", ctx.person_id), "app_change", &target, &text("title"), &text("why"), &text("suggestion"), &[])?;
+            let p = crate::improve::test(&root_cfg, p["id"].as_str().unwrap_or(""), &|_: &str, _: &str| Err(String::new()))?;
+            Ok(format!("filed as {}; an administrator will see it and decide. Continue with the rest of the task.", p["id"].as_str().unwrap_or("a change request")))
+        }
         "file_support_ticket" => {
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),

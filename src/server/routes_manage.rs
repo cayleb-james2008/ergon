@@ -108,10 +108,7 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
                 watch::notify_admin(&runtime_for(&st, &p).cfg.data_dir, Some(&st.events), pid, "duty", title, body);
             }
         });
-        crate::improve::expire_old(&st.cfg, now);
-        for p in crate::improve::list(&st.cfg).iter().filter(|p| p["status"] == "canary") {
-            let _ = crate::improve::advance(&st.cfg, p["id"].as_str().unwrap_or(""));
-        }
+        crate::duties::improve_cycle(&office, now);
     });
 }
 

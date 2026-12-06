@@ -33,7 +33,7 @@ const PROTECTED: [&str; 8] = ["approval", "auth", "security", "backup", "audit",
 const KINDS: [&str; 6] = ["prompt", "skill", "subagent", "setting", "connector", "app_change"];
 /// Kinds that have nothing to replay: a person reads them.
 const REVIEW_ONLY: [&str; 2] = ["connector", "app_change"];
-const SIGNALS: [&str; 10] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved"];
+const SIGNALS: [&str; 11] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved", "abandoned"];
 
 fn dir(root: &Config) -> PathBuf {
     crate::company_db::company_dir(&root.data_dir).join("improve")
@@ -129,6 +129,7 @@ pub fn set_paused(root: &Config, on: bool, actor: &str) {
 
 /// One thing that happened. Only counts, names of things and short reasons: never the text of a
 /// customer's mail or document. `arm` says whether the person was on the new or the old version.
+#[allow(clippy::too_many_arguments)]
 pub fn record_signal(root: &Config, kind: &str, target: &str, person_id: &str, arm: Option<&str>, edit_ratio: Option<f64>, minutes: Option<f64>, note: &str) -> Result<(), String> {
     if !SIGNALS.contains(&kind) {
         return Err(format!("unknown signal kind '{kind}'"));
@@ -227,7 +228,8 @@ fn word_count(t: &str) -> usize {
     t.split_whitespace().count()
 }
 
-fn check_ok(check: &Value, out: &str) -> bool {
+/// Whether one check of a case holds for an output.
+pub fn check(check: &Value, out: &str) -> bool {
     let v = s(check, "value");
     let low = out.to_lowercase();
     match s(check, "type") {
@@ -246,7 +248,7 @@ fn run_all(value: &str, cs: &[Value], run: Runner) -> Vec<Value> {
     cs.iter()
         .map(|c| {
             let out = run(value, s(c, "input")).unwrap_or_default();
-            let passed: Vec<bool> = c["checks"].as_array().into_iter().flatten().map(|k| check_ok(k, &out)).collect();
+            let passed: Vec<bool> = c["checks"].as_array().into_iter().flatten().map(|k| check(k, &out)).collect();
             let score = passed.iter().filter(|p| **p).count() as f64 / passed.len().max(1) as f64;
             let edit = c["gold"].as_str().map(|g| edit_ratio(g, &out));
             json!({"case": s(c, "id"), "split": s(c, "split"), "score": score, "passed": passed, "edit": edit})
@@ -641,6 +643,149 @@ pub fn settle(root: &Config, decision: &Value, approve_it: bool) -> Option<Strin
 }
 
 // ---------------------------------------------------------------------------
+// Automatic signals: what the product notices without anyone filling in a form
+// ---------------------------------------------------------------------------
+// Signals carry a kind, the name of a thing ("card:it_finding", "tool:fetch_url", "chat") and the
+// person who met it. Never the text of a request, a mail or a document.
+
+const RETRY_WINDOW_MS: u64 = 15 * 60_000;
+const ABANDONED_AFTER_MS: u64 = 7 * DAY_MS;
+/// Negative signals on one prompt in a fortnight before Ergon looks at rewriting it.
+const HOT_MIN: usize = 5;
+
+fn cfg_in(root_data_dir: &std::path::Path) -> Config {
+    Config { data_dir: root_data_dir.to_path_buf(), workspace_dir: root_data_dir.join("workspace"), memory_path: root_data_dir.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None }
+}
+
+/// For code that only holds the company folder (tool runs, the ticket desk).
+pub fn signal_in(root_data_dir: &std::path::Path, kind: &str, target: &str, person_id: &str) {
+    let _ = record_signal(&cfg_in(root_data_dir), kind, target, person_id, None, None, None, "");
+}
+
+/// Every settled card is a yes or a no about that kind of card.
+pub fn note_card(root: &Config, kind: &str, person_id: &str, approved: bool) {
+    if kind != KIND {
+        let _ = record_signal(root, if approved { "approve" } else { "deny" }, &format!("card:{kind}"), person_id, None, None, None, "");
+    }
+}
+
+/// The same request twice within fifteen minutes means the first answer missed. Only a hash is kept.
+pub fn note_request(root: &Config, person_id: &str, text: &str) {
+    let norm = text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    if norm.is_empty() {
+        return;
+    }
+    let key = sha256_hex(format!("{person_id}|{norm}").as_bytes());
+    let now = now_millis();
+    let repeat = locked(|| {
+        let mut m = read(root, "recent_requests.json", json!({}));
+        let obj = m.as_object_mut().expect("object");
+        obj.retain(|_, ts| now.saturating_sub(ts.as_u64().unwrap_or(0)) < RETRY_WINDOW_MS);
+        let repeat = obj.contains_key(&key);
+        if obj.len() < 500 {
+            obj.insert(key, json!(now));
+        }
+        write(root, "recent_requests.json", &m);
+        repeat
+    });
+    if repeat {
+        let _ = record_signal(root, "retry", "chat", person_id, None, None, None, "");
+    }
+}
+
+/// Cards that sat unanswered for a week, counted once each.
+pub fn sweep_abandoned(root: &Config, person_dirs: &[(String, PathBuf)], now: u64) -> usize {
+    let mut seen = read(root, "abandoned.json", json!([])).as_array().cloned().unwrap_or_default();
+    let mut found = 0;
+    for (pid, dir) in person_dirs {
+        for d in crate::records::load_decisions(dir) {
+            let id = s(&d, "id");
+            let old = now.saturating_sub(d["ts"].as_u64().unwrap_or(now)) >= ABANDONED_AFTER_MS;
+            if s(&d, "status") == "pending" && old && s(&d, "kind") != KIND && !seen.iter().any(|x| x == id) {
+                let _ = record_signal(root, "abandoned", &format!("card:{}", s(&d, "kind")), pid, None, None, None, "");
+                seen.push(json!(id));
+                found += 1;
+            }
+        }
+    }
+    let skip = seen.len().saturating_sub(2000);
+    write(root, "abandoned.json", &json!(seen[skip..]));
+    found
+}
+
+/// Prompts that people keep turning down, fixing or abandoning: (target, bad, total) over the last fortnight.
+pub fn hotspots(root: &Config, now: u64) -> Vec<(String, usize, usize)> {
+    let from = now.saturating_sub(14 * DAY_MS);
+    let mut by: Vec<(String, usize, usize)> = Vec::new();
+    for e in signals(root).iter().filter(|e| e["ts"].as_u64().unwrap_or(0) >= from && s(e, "target").starts_with("prompt:")) {
+        let bad = matches!(s(e, "kind"), "deny" | "edit" | "error" | "retry" | "abandoned" | "slow" | "friction");
+        if !bad && s(e, "kind") != "approve" {
+            continue;
+        }
+        let t = s(e, "target").to_string();
+        match by.iter_mut().find(|r| r.0 == t) {
+            Some(r) => {
+                r.1 += usize::from(bad);
+                r.2 += 1;
+            }
+            None => by.push((t, usize::from(bad), 1)),
+        }
+    }
+    by.retain(|r| r.1 >= HOT_MIN);
+    by.sort_by_key(|r| std::cmp::Reverse(r.1));
+    by
+}
+
+pub fn auto_propose_on(root: &Config) -> bool {
+    read(root, "state.json", json!({}))["auto_propose"] == true
+}
+
+pub fn set_auto_propose(root: &Config, on: bool, actor: &str) {
+    locked(|| {
+        let mut st = read(root, "state.json", json!({}));
+        st["auto_propose"] = json!(on);
+        write(root, "state.json", &st);
+    });
+    audit(root, if on { "auto_propose_on" } else { "auto_propose_off" }, "", actor, Value::Null);
+}
+
+/// Turns each hotspot into a proposal. `defaults` are the built-in wordings by target; `rewrite` gets the
+/// current wording and a counts-only summary of what went wrong, and returns the new wording (a model in
+/// production, a script in tests). The proposals still have to pass their test and an administrator's yes.
+pub fn propose_from_signals(root: &Config, now: u64, defaults: &[(&str, &str)], rewrite: &dyn Fn(&str, &str) -> Option<String>) -> Vec<String> {
+    let mut made = Vec::new();
+    for (target, bad, total) in hotspots(root, now) {
+        let busy = proposals(root).iter().any(|p| s(p, "target") == target && matches!(s(p, "status"), "proposed" | "ready" | "canary"));
+        let Some(default) = defaults.iter().find(|d| d.0 == target).map(|d| d.1) else { continue };
+        if busy {
+            continue;
+        }
+        let current = active_value(root, &target).unwrap_or_else(|| default.to_string());
+        let summary = format!("{bad} of {total} uses in the last two weeks were turned down, fixed by hand, retried or left unanswered");
+        let Some(after) = rewrite(&current, &summary).filter(|a| a.trim() != current.trim()) else { continue };
+        if let Ok(p) = propose(root, "signals", "prompt", &target, &format!("Better wording for {}", target.trim_start_matches("prompt:").replace('_', " ")), &summary, &after, &[format!("{bad} negative signals"), format!("{total} uses")]) {
+            made.push(s(&p, "id").to_string());
+        }
+    }
+    made
+}
+
+/// What may be shared with other companies about signals: counts by kind and named thing, only where
+/// at least five people-events stand behind a count, with no names, notes, or text of any kind.
+pub fn shareable_signals(root: &Config, now: u64) -> Value {
+    let from = now.saturating_sub(30 * DAY_MS);
+    let mut by: Vec<(String, String, usize)> = Vec::new();
+    for e in signals(root).iter().filter(|e| e["ts"].as_u64().unwrap_or(0) >= from) {
+        let (k, t) = (s(e, "kind").to_string(), s(e, "target").to_string());
+        match by.iter_mut().find(|r| r.0 == k && r.1 == t) {
+            Some(r) => r.2 += 1,
+            None => by.push((k, t, 1)),
+        }
+    }
+    json!({"counts": by.into_iter().filter(|r| r.2 >= 5 && !looks_private(&r.1, &[])).map(|r| json!({"kind": r.0, "target": r.1, "n": r.2})).collect::<Vec<_>>()})
+}
+
+// ---------------------------------------------------------------------------
 // Learning across companies: patterns only
 // ---------------------------------------------------------------------------
 
@@ -702,16 +847,16 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     let (this, last) = (approval_rate(&sig, week, now + 1), approval_rate(&sig, prior, week));
     let minutes: f64 = sig.iter().filter(|e| s(e, "kind") == "time_saved" && e["ts"].as_u64().unwrap_or(0) >= week).filter_map(|e| e["minutes"].as_f64()).sum();
     let mut friction: Vec<(String, usize)> = Vec::new();
-    for e in sig.iter().filter(|e| matches!(s(e, "kind"), "friction" | "bug" | "retry" | "error" | "slow") && e["ts"].as_u64().unwrap_or(0) >= week) {
+    for e in sig.iter().filter(|e| matches!(s(e, "kind"), "friction" | "bug" | "retry" | "error" | "slow" | "abandoned") && e["ts"].as_u64().unwrap_or(0) >= week) {
         let key = format!("{}: {}", s(e, "kind"), s(e, "target"));
         match friction.iter_mut().find(|(k, _)| *k == key) {
             Some((_, n)) => *n += 1,
             None => friction.push((key, 1)),
         }
     }
-    friction.sort_by(|a, b| b.1.cmp(&a.1));
+    friction.sort_by_key(|f| std::cmp::Reverse(f.1));
     let waiting = all.iter().filter(|p| s(p, "status") == "ready").count();
-    let pct = |r: &Option<(usize, f64)>| r.map_or("no data".to_string(), |(n, v)| format!("{:.0}% of {n}", v * 100.0));
+    let pct = |r: &Option<(usize, f64)>| r.map_or("no data".to_string(), |(n, v)| format!("{:.0}% ({n} answers)", v * 100.0));
     let mut lines = vec![
         format!("Ergon this week: {} change(s) proposed, {} adopted, {} declined, {} undone.", count("proposed"), count("adopted"), count("denied"), count("undone")),
     ];
@@ -725,7 +870,8 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
         lines.push(format!("Sent to the Ergon team: {}.", s(p, "title")));
     }
     for c in &changes {
-        lines.push(format!("Better: {} (held-back score {:.0}% to {:.0}%). You can undo it.", s(c, "title"), c["before"].as_f64().unwrap_or(0.0) * 100.0, c["after"].as_f64().unwrap_or(0.0) * 100.0));
+        let tail = if c["undoable"] == true { "You can undo it." } else { "It was later undone." };
+        lines.push(format!("Better: {} (held-back score {:.0}% to {:.0}%). {tail}", s(c, "title"), c["before"].as_f64().unwrap_or(0.0) * 100.0, c["after"].as_f64().unwrap_or(0.0) * 100.0));
     }
     for (k, n) in friction.iter().take(5) {
         lines.push(format!("Still rough: {k} ({n} times)."));

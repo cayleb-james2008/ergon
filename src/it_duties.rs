@@ -111,7 +111,7 @@ fn access_findings(ctx: &Ctx, now: u64) -> Vec<Finding> {
 }
 
 /// Every active administrator's own data folder, where their Today list lives.
-fn admin_dirs(ctx: &Ctx) -> Vec<(String, PathBuf)> {
+pub(crate) fn admin_dirs(ctx: &Ctx) -> Vec<(String, PathBuf)> {
     let people = ctx.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
     ctx.auth
         .list_users()

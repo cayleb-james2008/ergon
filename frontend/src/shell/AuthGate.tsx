@@ -18,6 +18,8 @@ export function AuthGate({
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [setupCode, setSetupCode] = useState("");
+  const [code, setCode] = useState("");
+  const [needCode, setNeedCode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -40,10 +42,11 @@ export function AuthGate({
           display_name: displayName.trim() || undefined,
           setup_code: auth.setup_code_required ? setupCode.trim() : undefined,
         })
-      : await loginLocal({ username: username.trim(), password });
+      : await loginLocal({ username: username.trim(), password, code: needCode ? code.trim() : undefined });
     setSubmitting(false);
 
     if (!res.ok) {
+      if (/two-step/i.test(res.error ?? "")) setNeedCode(true);
       setError(res.error || "Check your username and password and try again.");
       return;
     }
@@ -140,6 +143,24 @@ export function AuthGate({
               {isSetup ? "Use at least 8 characters." : "Enter your password."}
             </span>
           </div>
+
+          {needCode && (
+            <div className="field-group flex flex-col gap-1">
+              <label htmlFor="auth-code" className="text-xs font-medium text-ink">
+                Code from your authenticator app
+              </label>
+              <Input
+                id="auth-code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="123456"
+                className="font-mono"
+              />
+            </div>
+          )}
 
           {error && (
             <p role="alert" className="rounded-md bg-tag-dev-bg px-3 py-2 text-xs font-medium text-destructive-foreground">

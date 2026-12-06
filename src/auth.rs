@@ -316,6 +316,9 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
 
         // Authenticated self password change & per-person plugins catalog
         ("POST", "/api/auth/password") => RouteAccess::AuthenticatedSelf,
+        ("GET", "/api/auth/two-step") => RouteAccess::AuthenticatedSelf,
+        ("POST", "/api/auth/two-step/begin" | "/api/auth/two-step/confirm" | "/api/auth/two-step/disable") => RouteAccess::AuthenticatedSelf,
+        ("POST", "/api/auth/two-step/reset") => RouteAccess::RequireAdmin,
         ("GET", "/api/plugins") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/connections") => RouteAccess::AuthenticatedSelf,
         ("PUT" | "POST", "/api/connections/access") => RouteAccess::RequireAdmin,
@@ -1922,6 +1925,18 @@ impl AuthStore {
         password: &str,
         client_key: &str,
     ) -> Result<(AuthUser, String, u64), (u16, String)> {
+        self.login_local_with_code(username_or_email, password, "", client_key)
+    }
+
+    /// Password sign-in. Someone who turned on two-step sign-in also needs a current `code`;
+    /// a wrong code counts against the same limits as a wrong password.
+    pub fn login_local_with_code(
+        &self,
+        username_or_email: &str,
+        password: &str,
+        code: &str,
+        client_key: &str,
+    ) -> Result<(AuthUser, String, u64), (u16, String)> {
         let ident = username_or_email.trim().to_ascii_lowercase();
         if ident.is_empty() || password.is_empty() {
             return Err((400, "username and password are required".to_string()));
@@ -1974,6 +1989,12 @@ impl AuthStore {
             return Err((403, "this account has been disabled by an administrator".to_string()));
         }
 
+        if let Err(e) = crate::two_step::check_login(&self.root_data_dir, &user.id, code) {
+            if !code.trim().is_empty() {
+                self.note_login_failure(keys);
+            }
+            return Err((401, e));
+        }
         self.clear_login_failures(&rl_key);
         {
             let mut known = self.signed_in_from.lock().unwrap();

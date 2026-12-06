@@ -92,6 +92,7 @@ pub mod token_economy;
 pub mod tool_builder;
 pub mod tools;
 pub mod tripwire;
+pub mod two_step;
 pub use tools::{
     check_mentions, execute_tool, execute_tool_full, export_workspace_file,
     export_workspace_file_with_options, extract_written,
@@ -2204,6 +2205,7 @@ fn system_prompt_for_session(
          - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
          - desktop_action {{\"action\": \"run\", \"program\": \"python\", \"args\": [\"report.py\"], \"cwd\": \"optional\"}} / {{\"action\": \"read_file|write_file\", \"path\": \"C:/Users/me/Documents/x.txt\", \"content\": \"for write_file\"}} — run a program or work with a file on that same computer. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting.\n\
          - request_it_change {{\"kind\": \"joiner|leaver|restore\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"leaver email\", \"successor\": \"who takes over, by email\", \"window_days\": 30}} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), or bring a recent leaver back (restore: user). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n\
+         - suggest_improvement {{\"where\": \"screen or area\", \"title\": \"...\", \"why\": \"what went wrong and how often\", \"suggestion\": \"what would help\"}} — when you notice a bug or a rough edge in Ergon itself, file a change request. A person reviews it; nothing changes by itself.\n\
          - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
          - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
          - record_lesson {{\"domain\": \"...\", \"slug\": \"...\", \"cue\": \"when X happens\", \"lesson\": \"do Y\", \"evidence\": \"verified run/test output\", \"confidence\": 0.9, \"verdict\": \"helped|hurt|no_observed_effect\"}} — save a verified, secret-free lesson to the company experience library.\n\
@@ -2881,6 +2883,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         }
         "flag_decision" | "request_checkpoint" => "Asking for your decision".to_string(),
         "file_support_ticket" => "Opening support ticket with diagnostics".to_string(),
+        "suggest_improvement" => "Suggesting an improvement to Ergon".to_string(),
         "request_it_change" => "Preparing a people change for approval".to_string(),
         "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
@@ -3635,6 +3638,7 @@ fn run_loop(
                     | "run_cli_adapter"
                     | "memory_retain"
                     | "file_support_ticket"
+                    | "suggest_improvement"
                     | "request_it_change"
                     | "spawn_sub_session"
                     | "send_to_sub_session"
@@ -3698,8 +3702,14 @@ fn run_loop(
                         (msg, true)
                     }
                     tripwire::PreTool::Proceed => {
+                        let t_tool = std::time::Instant::now();
                         let res = execute_tool_full(cfg, ctx, &tool, &args);
                         tripwire::post_tool(&tool, &args, &res);
+                        // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
+                        let signal = if res.is_err() { Some("error") } else if t_tool.elapsed().as_secs() >= 15 { Some("slow") } else { None };
+                        if let Some(kind) = signal {
+                            improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), kind, &format!("tool:{tool}"), &ctx.person_id);
+                        }
                         match res {
                             Ok(r) => {
                                 read_cache.invalidate_if_mutated(&tool);
