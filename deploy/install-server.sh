@@ -147,6 +147,18 @@ dc up -d
 exit 1
 SH
 chmod +x backup.sh update.sh
+
+cat > recovery-code.sh <<'SH'
+#!/usr/bin/env bash
+# Prints the recovery code: the key that unlocks saved passwords when a backup is restored.
+set -euo pipefail
+cd "$(dirname "$0")"
+k=$(sed -n 's/^ERGON_SECRET_KEY=//p' ergon.conf)
+[ -n "$k" ] || { echo "no ERGON_SECRET_KEY in $PWD/ergon.conf" >&2; exit 1; }
+# 64 hex characters in 8 groups of 8; Ergon takes it back as ERGON_SECRET_KEY with or without the dashes.
+if [[ "$k" =~ ^[0-9a-fA-F]{64}$ ]]; then printf '%s\n' "$k" | tr a-f A-F | sed 's/.\{8\}/&-/g; s/-$//'; else printf '%s\n' "$k"; fi
+SH
+chmod 700 recovery-code.sh
 printf '15 3 * * * root %s/backup.sh >>%s/backups/backup.log 2>&1\n' "$DIR" "$DIR" > /etc/cron.d/ergon-backup || echo "note: could not schedule the nightly backup" >&2
 
 docker compose --env-file ergon.conf up -d
@@ -162,4 +174,33 @@ echo
 echo "Ergon is running: https://$ERGON_DOMAIN$HTTPS_SUFFIX"
 if [ "${NEW:-}" = 1 ]; then echo "Sign in as admin. Password (also saved in $DIR/ergon.conf): $ERGON_ADMIN_PASSWORD"; fi
 echo "Update: sudo $DIR/update.sh     Backup now: sudo $DIR/backup.sh (runs nightly at 03:15)"
+echo "Recovery code: sudo $DIR/recovery-code.sh"
+
+if [ "${NEW:-}" = 1 ]; then
+  code=$(./recovery-code.sh)
+  cat <<MSG
+
+======================================================================
+  RECOVERY CODE - write this down or store it in a password manager.
+  Without it, a backup cannot unlock saved passwords.
+
+      $code
+
+  Show it again any time: sudo $DIR/recovery-code.sh
+======================================================================
+
+MSG
+  # Ask only when someone is at a keyboard (with curl | bash, stdin is the script, so use the terminal).
+  if ( exec </dev/tty ) 2>/dev/null; then
+    saved=""
+    for _ in 1 2 3; do
+      printf 'Type the last 4 characters of the code to confirm you saved it: ' >/dev/tty
+      read -r -t 600 ans </dev/tty || break
+      if [ "$(printf '%s' "$ans" | tr a-z A-Z)" = "${code: -4}" ]; then saved=1; break; fi
+      echo "That does not match the end of the code above." >/dev/tty
+    done
+    if [ -n "$saved" ]; then echo "Thank you. Keep it somewhere safe."
+    else echo "Not confirmed. Box Health in Ergon will keep reminding admins until the code is marked saved." >&2; fi
+  fi
+fi
 }
