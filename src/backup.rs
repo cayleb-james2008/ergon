@@ -629,6 +629,7 @@ struct BackupZipEntry {
     local_offset: u64,
     version_made_by: u16,
     external_attrs: u32,
+    dos_datetime: u32,
 }
 
 impl BackupZipEntry {
@@ -891,6 +892,7 @@ impl<R: Read + Seek> BackupZipReader<R> {
             let e = le16(&cd, p + 30).ok_or("corrupt ZIP entry")? as usize;
             let c = le16(&cd, p + 32).ok_or("corrupt ZIP entry")? as usize;
             let external_attrs = le32(&cd, p + 38).ok_or("corrupt ZIP entry")?;
+            let dos_datetime = le32(&cd, p + 12).ok_or("corrupt ZIP entry")?;
             let mut local_offset = le32(&cd, p + 42).ok_or("corrupt ZIP entry")? as u64;
             let name_bytes = cd.get(p + 46..p + 46 + n).ok_or("truncated ZIP entry name")?;
             let name = std::str::from_utf8(name_bytes)
@@ -933,6 +935,7 @@ impl<R: Read + Seek> BackupZipReader<R> {
                 local_offset,
                 version_made_by,
                 external_attrs,
+                dos_datetime,
             });
             p = p
                 .checked_add(46 + n + e + c)
@@ -967,6 +970,7 @@ impl<R: Read + Seek> BackupZipReader<R> {
         let size_ok = |v: Option<u64>, want: u64| v == Some(want) || v == Some(ZIP64_LIMIT);
         if flags & 8 == 0
             && (le16(&head, 8) != Some(entry.method)
+                || le32(&head, 10) != Some(entry.dos_datetime)
                 || le32(&head, 14) != Some(entry.crc32)
                 || !size_ok(lsize(18), entry.comp_size)
                 || !size_ok(lsize(22), entry.uncomp_size))
