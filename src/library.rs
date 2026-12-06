@@ -757,11 +757,7 @@ impl Library {
             existing.description = Self::clean_text(d, 300);
         }
         if let Some(tests) = extra_tests {
-            for t in tests {
-                if !existing.tests.contains(&t) {
-                    existing.tests.push(t);
-                }
-            }
+            existing.tests = merge_tests(&existing.tests, &tests);
         }
         Ok(())
     }
@@ -885,6 +881,19 @@ impl Library {
 pub struct Suite {
     pub installed: Vec<String>, // library item ids
     pub removed_ids: Vec<String>, // explicitly removed by this person (overrides auto_install)
+}
+
+/// `old` plus `new`, where a new test with an old test's name replaces it: a
+/// person's correction supersedes the example it corrects.
+pub fn merge_tests(old: &[Value], new: &[Value]) -> Vec<Value> {
+    let named = |t: &Value| t.get("name").and_then(Value::as_str).map(str::to_string);
+    let mut out: Vec<Value> = old.iter().filter(|o| named(o).is_none_or(|n| !new.iter().any(|t| named(t).as_deref() == Some(n.as_str())))).cloned().collect();
+    for t in new {
+        if !out.contains(t) {
+            out.push(t.clone());
+        }
+    }
+    out
 }
 
 pub fn suite_path(person_data_dir: &Path) -> std::path::PathBuf {

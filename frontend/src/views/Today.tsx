@@ -24,6 +24,9 @@ type Decision = {
   hold?: boolean;
   /** The words of a held message, so the person can change them before saying yes. */
   draft?: string;
+  /** A new tool: what it does and what its try-out on the person's files made. */
+  detail?: string;
+  path?: string;
 };
 type Offer = { id: string; title: string; detail: string };
 type Done = {
@@ -182,14 +185,21 @@ export function Today({
               {data.pending_decisions.map((d) => {
                 const look = decisionLook(d, agentName);
                 const path = `/api/decisions/${encodeURIComponent(d.id)}`;
+                const offer = d.kind === "tool_offer";
+                const tried = offer ? files.find((f) => f.path === d.path) : undefined;
                 return (
                   <ApprovalCard
                     key={d.id}
                     {...look}
-                    detail={scrubUserText(d.summary)}
+                    detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.summary)}
                     onYes={() => answer(`${path}/approve`)}
                     onNo={() => answer(`${path}/deny`)}
                   >
+                    {tried && (
+                      <div className="-mx-2 mt-1">
+                        <FilePreviewTrigger file={tried} />
+                      </div>
+                    )}
                     {d.draft && <DraftEditor key={d.draft} id={d.id} text={d.draft} onSaved={load} />}
                     {d.steps && d.steps.length > 0 && (
                       <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
