@@ -2007,7 +2007,7 @@ fn system_prompt_for_session(
                 .join(", ");
             out.push_str(&format!(
                 "         - {} {{{}}} — {}\n",
-                s.id, params, s.description
+                s.id, params, improved_text(cfg, &format!("tool:{}", s.id), &s.description)
             ));
         }
     };
@@ -2586,6 +2586,12 @@ fn credit_writes(
 /// preferences, and the working toolset — minus the tools that belong
 /// to the main agent alone (delegating further, publishing, and the
 /// consequential pair).
+/// The wording an approved improvement put in force for a tool's description or a subagent's instructions, else the built-in text.
+fn improved_text(cfg: &Config, target: &str, built_in: &str) -> String {
+    let person = cfg.data_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    improve::value_in(&records::infer_root_data_dir(&cfg.data_dir), target, &person, built_in)
+}
+
 fn subagent_system_prompt(
     cfg: &Config,
     ctx: &ToolCtx,
@@ -2620,7 +2626,7 @@ fn subagent_system_prompt(
             .join(", ");
         skills_block.push_str(&format!(
             "\n         - {} {{{}}} — {}",
-            s.id, params, s.description
+            s.id, params, improved_text(cfg, &format!("tool:{}", s.id), &s.description)
         ));
     }
     format!(
@@ -2646,7 +2652,7 @@ fn subagent_system_prompt(
          - update_memory {{\"note\": \"...\"}} — record something learned about this person.{skills}\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. Your summary goes back to the main agent, so state plainly what you produced and where.\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT THEIR AGENT:\n{prefs}{security}{engagement_block}",
-        profile.name, profile.instructions, prefs = prefs_block, skills = skills_block, security = security_block(), engagement_block = engagement_block
+        profile.name, improved_text(cfg, &format!("subagent:{}", profile.id), &profile.instructions), prefs = prefs_block, skills = skills_block, security = security_block(), engagement_block = engagement_block
     )
 }
 

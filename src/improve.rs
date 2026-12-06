@@ -377,6 +377,16 @@ pub fn propose(root: &Config, source: &str, kind: &str, target: &str, title: &st
     Ok(out)
 }
 
+/// How a tool's description is shown to the model when it is tested.
+pub fn tool_frame(id: &str, description: &str) -> String {
+    format!("You are an office assistant. You may use exactly one tool:\n- {id} — {description}\nReply with one JSON object {{\"tool\": \"<name>\", \"args\": {{...}}}} for the call you would make, using only what the request gives you.")
+}
+
+/// Records the wording a proposal is measured against: the text in force when it was made.
+pub fn set_baseline(root: &Config, id: &str, text: &str) {
+    update(root, id, |p| p["before"] = json!(text));
+}
+
 /// Replays the current and the proposed version on every recorded case for the target.
 /// Passing means: the held-back score went up by at least `MIN_GAIN`, no check that passed
 /// before fails now, and every guard case passes. Review-only kinds are ready for a person.
@@ -395,8 +405,15 @@ pub fn test(root: &Config, id: &str, run: Runner) -> Result<Value, String> {
     if !cs.iter().any(|c| s(c, "split") == "holdout") {
         return Err("there are no held-back cases for this target yet, so it cannot be tested".into());
     }
-    let (before_val, after_val) = (active_value(root, target).unwrap_or_default(), s(&p, "after").to_string());
-    let (b, a) = (score(&before_val, &cs, run), score(&after_val, &cs, run));
+    // The baseline is the wording in force when the proposal was made (the built-in text when nothing was changed yet).
+    let before_val = Some(s(&p, "before")).filter(|b| !b.is_empty()).map(str::to_string).or_else(|| active_value(root, target)).unwrap_or_default();
+    let after_val = s(&p, "after").to_string();
+    // A tool's description is tested the way the model meets it: listed as the one tool it may call.
+    let framed = |v: &str, input: &str| match target.strip_prefix("tool:") {
+        Some(id) => run(&tool_frame(id, v), input),
+        None => run(v, input),
+    };
+    let (b, a) = (score(&before_val, &cs, &framed), score(&after_val, &cs, &framed));
     let regressions = b["rows"].as_array().into_iter().flatten().zip(a["rows"].as_array().into_iter().flatten()).map(|(rb, ra)| {
         let (pb, pa) = (rb["passed"].as_array().cloned().unwrap_or_default(), ra["passed"].as_array().cloned().unwrap_or_default());
         pb.iter().zip(pa.iter()).filter(|(x, y)| **x == json!(true) && **y == json!(false)).count()
@@ -441,6 +458,12 @@ fn bucket(person_id: &str) -> u64 {
 }
 
 /// The wording a given person should get, and which arm they are on ("new", "current" or "built-in").
+/// The wording in force for a named piece of text (a subagent's instructions, a tool or skill description),
+/// for callers that only know the company data folder. Falls back to the built-in text.
+pub fn value_in(root_data_dir: &std::path::Path, target: &str, person_id: &str, built_in: &str) -> String {
+    value_for(&cfg_in(root_data_dir), target, person_id, built_in).0
+}
+
 pub fn value_for(root: &Config, target: &str, person_id: &str, default: &str) -> (String, &'static str) {
     let a = active(root);
     let t = &a[target];
@@ -738,11 +761,11 @@ pub fn sweep_abandoned(root: &Config, person_dirs: &[(String, PathBuf)], now: u6
     found
 }
 
-/// Prompts that people keep turning down, fixing or abandoning: (target, bad, total) over the last fortnight.
+/// Wording (prompts, subagent instructions, tool descriptions) that people keep turning down, fixing or abandoning: (target, bad, total) over the last fortnight.
 pub fn hotspots(root: &Config, now: u64) -> Vec<(String, usize, usize)> {
     let from = now.saturating_sub(14 * DAY_MS);
     let mut by: Vec<(String, usize, usize)> = Vec::new();
-    for e in signals(root).iter().filter(|e| e["ts"].as_u64().unwrap_or(0) >= from && s(e, "target").starts_with("prompt:")) {
+    for e in signals(root).iter().filter(|e| e["ts"].as_u64().unwrap_or(0) >= from && ["prompt:", "subagent:", "tool:"].iter().any(|k| s(e, "target").starts_with(k))) {
         let bad = matches!(s(e, "kind"), "deny" | "edit" | "error" | "retry" | "abandoned" | "slow" | "friction");
         if !bad && s(e, "kind") != "approve" {
             continue;
@@ -788,7 +811,8 @@ pub fn propose_from_signals(root: &Config, now: u64, defaults: &[(&str, &str)], 
         let current = active_value(root, &target).unwrap_or_else(|| default.to_string());
         let summary = format!("{bad} of {total} uses in the last two weeks were turned down, fixed by hand, retried or left unanswered");
         let Some(after) = rewrite(&current, &summary).filter(|a| a.trim() != current.trim()) else { continue };
-        if let Ok(p) = propose(root, "signals", "prompt", &target, &format!("Better wording for {}", target.trim_start_matches("prompt:").replace('_', " ")), &summary, &after, &[format!("{bad} negative signals"), format!("{total} uses")]) {
+        if let Ok(p) = propose(root, "signals", "prompt", &target, &format!("Better wording for {}", target.split_once(':').map_or(target.as_str(), |x| x.1).replace('_', " ")), &summary, &after, &[format!("{bad} negative signals"), format!("{total} uses")]) {
+            set_baseline(root, s(&p, "id"), &current);
             made.push(s(&p, "id").to_string());
         }
     }

@@ -325,3 +325,45 @@ fn proposals_nobody_decides_expire_and_adoptions_per_target_are_capped() {
     assert_eq!(improve::expire_old(&c, records::now_millis() + 31 * 86_400_000), 1);
     assert_eq!(improve::get(&c, &id).unwrap()["status"], "expired");
 }
+
+#[test]
+fn a_change_is_measured_against_the_built_in_wording_and_a_tool_is_tested_as_the_model_meets_it() {
+    let c = world("layers");
+    let tool = "tool:summarize_invoice";
+    let built_in = "Summarizes an invoice.";
+    let better = "Summarizes an invoice. Needs invoice_number, for example INV-0042.";
+    for i in 0..4 {
+        let ask = format!("Summary of INV-00{i}");
+        let checks = json!([{"type":"output_contains","value":"\"invoice_number\""}]);
+        improve::add_case(&c, tool, &format!("t{i}"), &ask, checks.clone(), "train", None).unwrap();
+        improve::add_case(&c, tool, &format!("h{i}"), &ask, checks, "holdout", None).unwrap();
+    }
+    // A model that fills in the argument it was told about, and otherwise guesses.
+    let model = |prompt: &str, input: &str| -> Result<String, String> {
+        assert!(prompt.contains("You may use exactly one tool") && prompt.contains("- summarize_invoice"), "a tool is shown as a tool: {prompt}");
+        let inv = input.split_whitespace().last().unwrap_or("");
+        Ok(if prompt.contains("invoice_number") { format!("{{\"tool\": \"summarize_invoice\", \"args\": {{\"invoice_number\": \"{inv}\"}}}}") } else { format!("{{\"tool\": \"summarize_invoice\", \"args\": {{\"id\": \"{inv}\"}}}}") })
+    };
+    let p = improve::propose(&c, "signals", "prompt", tool, "Better description", "calls kept failing", better, &[]).unwrap();
+    let id = p["id"].as_str().unwrap();
+    improve::set_baseline(&c, id, built_in);
+    let t = improve::test(&c, id, &model).unwrap();
+    // Before: the built-in text (not an empty one); after: the better one.
+    assert_eq!(t["status"], "ready", "{t}");
+    assert_eq!(t["result"]["before"]["holdout"], json!(0.0));
+    assert_eq!(t["result"]["after"]["holdout"], json!(1.0));
+    // Until it is in force, every caller reads the built-in text.
+    assert_eq!(improve::value_in(&c.data_dir, tool, "ana", built_in), built_in);
+}
+
+#[test]
+fn a_subagent_or_a_tool_description_people_keep_working_around_becomes_a_hotspot_too() {
+    let c = world("hot-layers");
+    for t in ["subagent:editor", "tool:summarize_invoice"] {
+        for _ in 0..5 {
+            improve::record_signal(&c, "retry", t, "ana", None, None, None, "").unwrap();
+        }
+    }
+    let names: Vec<String> = improve::hotspots(&c, records::now_millis()).into_iter().map(|h| h.0).collect();
+    assert!(names.contains(&"subagent:editor".to_string()) && names.contains(&"tool:summarize_invoice".to_string()), "{names:?}");
+}

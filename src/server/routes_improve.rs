@@ -33,6 +33,11 @@ pub(super) fn try_route_improve(
         } else {
             let evidence: Vec<String> = body["evidence"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_string)).collect();
             let made = improve::propose(root, &format!("agent:{}", person.id), text(&body, "kind"), text(&body, "target"), text(&body, "title"), text(&body, "why"), text(&body, "after"), &evidence);
+            let made = made.inspect(|p| {
+                if let Some(b) = crate::duties::built_in(root, text(&body, "target")) {
+                    improve::set_baseline(root, p["id"].as_str().unwrap_or(""), &b);
+                }
+            });
             done(stream, made.map(|p| test_and_offer(state, runtime, &p)))
         });
     }

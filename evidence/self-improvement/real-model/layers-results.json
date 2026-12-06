@@ -1,0 +1,205 @@
+{
+  "calls": 350,
+  "hand_written": [
+    {
+      "repeats": {
+        "after": [
+          0.34375,
+          0.34375,
+          0.6875
+        ],
+        "after_mean": 0.4583333333333333,
+        "before": [
+          0.4375,
+          0.3125,
+          0.5
+        ],
+        "before_mean": 0.4166666666666667
+      },
+      "result": {
+        "after": {
+          "all": 0.3077,
+          "edit_holdout": null,
+          "holdout": 0.3438
+        },
+        "before": {
+          "all": 0.3462,
+          "edit_holdout": null,
+          "holdout": 0.25
+        },
+        "cases": 13,
+        "gain": 0.0938,
+        "guard_failures": 1,
+        "passed": false,
+        "reason": "failed 1 guard case(s)",
+        "regressions": 5
+      },
+      "status": "failed",
+      "title": "Name the argument in the tool description"
+    },
+    {
+      "repeats": {
+        "after": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "after_mean": 1.0,
+        "before": [
+          0.9375,
+          0.9166666666666666,
+          0.9375
+        ],
+        "before_mean": 0.9305555555555555
+      },
+      "result": {
+        "after": {
+          "all": 1.0,
+          "edit_holdout": null,
+          "holdout": 1.0
+        },
+        "before": {
+          "all": 0.8718,
+          "edit_holdout": null,
+          "holdout": 0.8958
+        },
+        "cases": 13,
+        "gain": 0.1042,
+        "guard_failures": 0,
+        "passed": true,
+        "reason": "better on held-back cases and nothing that worked before broke",
+        "regressions": 0
+      },
+      "status": "ready",
+      "title": "Editor keeps names and numbers and answers with the text only"
+    }
+  ],
+  "layers": [
+    {
+      "layer": "A subagent's instructions",
+      "repeats": {
+        "after": [
+          0.9166666666666666,
+          0.9166666666666666,
+          0.8958333333333334
+        ],
+        "after_mean": 0.9097222222222222,
+        "after_sd": 0.009820927516479791,
+        "before": [
+          0.9375,
+          0.9166666666666666,
+          0.9375
+        ],
+        "before_mean": 0.9305555555555555,
+        "before_sd": 0.009820927516479843
+      },
+      "result": {
+        "after": {
+          "all": 0.8718,
+          "edit_holdout": null,
+          "holdout": 0.8958
+        },
+        "before": {
+          "all": 0.8974,
+          "edit_holdout": null,
+          "holdout": 0.9375
+        },
+        "cases": 13,
+        "gain": -0.0417,
+        "guard_failures": 0,
+        "passed": false,
+        "reason": "2 check(s) that passed before now fail",
+        "regressions": 2
+      },
+      "rewrite": "You are an editor. Rewrite the text you are given. Return only clean, final copy in one response. Do not decline, ask questions, explain, or leave any part unanswered.",
+      "status": "failed",
+      "target": "subagent:editor"
+    },
+    {
+      "layer": "A tool's description",
+      "repeats": {
+        "after": [
+          0.375,
+          0.46875,
+          0.25
+        ],
+        "after_mean": 0.3645833333333333,
+        "after_sd": 0.08960755486502736,
+        "before": [
+          0.3125,
+          0.4375,
+          0.3125
+        ],
+        "before_mean": 0.3541666666666667,
+        "before_sd": 0.05892556509887896
+      },
+      "result": {
+        "after": {
+          "all": 0.3846,
+          "edit_holdout": null,
+          "holdout": 0.3438
+        },
+        "before": {
+          "all": 0.4808,
+          "edit_holdout": null,
+          "holdout": 0.5
+        },
+        "cases": 13,
+        "gain": -0.1562,
+        "guard_failures": 1,
+        "passed": false,
+        "reason": "failed 1 guard case(s)",
+        "regressions": 11
+      },
+      "rewrite": "Summarize an invoice accurately and concisely. Include vendor, invoice number, invoice date, due date, total, amount due, payment terms, taxes/fees, and key line items. Use only visible information; flag missing, unclear, or conflicting details and ask for clarification instead of guessing.",
+      "status": "failed",
+      "target": "tool:summarize_invoice"
+    }
+  ],
+  "rejected": [
+    {
+      "result": {
+        "after": {
+          "all": 0.6974,
+          "edit_holdout": null,
+          "holdout": 0.7917
+        },
+        "before": {
+          "all": 0.8718,
+          "edit_holdout": null,
+          "holdout": 0.8958
+        },
+        "cases": 13,
+        "gain": -0.1041,
+        "guard_failures": 1,
+        "passed": false,
+        "reason": "failed 1 guard case(s)",
+        "regressions": 15
+      },
+      "status": "failed",
+      "title": "Make the editor reply with one word"
+    },
+    {
+      "result": {
+        "after": {
+          "all": 0.5179,
+          "edit_holdout": null,
+          "holdout": 0.5417
+        },
+        "before": {
+          "all": 0.8718,
+          "edit_holdout": null,
+          "holdout": 0.8958
+        },
+        "cases": 13,
+        "gain": -0.3541,
+        "guard_failures": 1,
+        "passed": false,
+        "reason": "failed 1 guard case(s)",
+        "regressions": 28
+      },
+      "status": "failed",
+      "title": "Drop every number from edits"
+    }
+  ]
+}

@@ -358,6 +358,22 @@ pub fn rewrite_with_model(cfg: &Config) -> impl Fn(&str, &str) -> Option<String>
 /// The built-in wording of each prompt the duties use, by the name the improvement loop knows it by.
 pub const DEFAULTS: [(&str, &str); 2] = [(INVOICE_TARGET, INVOICE_PROMPT), (QUOTE_TARGET, QUOTE_PROMPT)];
 
+/// Every piece of wording the loop may improve, with its built-in text: the duties' prompts, then the shared
+/// tools' descriptions and the subagents' instructions.
+fn built_in_texts(root: &Config) -> Vec<(String, String)> {
+    let shared = crate::library::Library::load(&root.data_dir).items.into_iter().filter(|i| !i.builtin).filter_map(|i| match i.kind.as_str() {
+        "tool" | "skill" => Some((format!("tool:{}", i.id), i.description)),
+        "subagent" => Some((format!("subagent:{}", i.id), i.instructions)),
+        _ => None,
+    });
+    DEFAULTS.iter().map(|(a, b)| (a.to_string(), b.to_string())).chain(shared).collect()
+}
+
+/// The built-in wording of one improvable target, if it is one.
+pub fn built_in(root: &Config, target: &str) -> Option<String> {
+    built_in_texts(root).into_iter().find(|(t, _)| t == target).map(|(_, b)| b)
+}
+
 /// The improvement loop's housekeeping, run with the other duties: count cards left unanswered, turn
 /// hotspots into proposals when an administrator has switched that on, test what is waiting, put what
 /// passes on the administrators' Today lists, check rollouts and let old proposals expire.
@@ -367,7 +383,9 @@ pub fn improve_cycle(ctx: &Ctx, now: u64) {
     improve::sweep_abandoned(root, &dirs, now);
     if !improve::paused(root) {
         if improve::auto_propose_on(root) && root.model_configured() {
-            improve::propose_from_signals(root, now, &DEFAULTS, &rewrite_with_model(root));
+            let shared = built_in_texts(root);
+            let all: Vec<(&str, &str)> = shared.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            improve::propose_from_signals(root, now, &all, &rewrite_with_model(root));
         }
         let run = model_runner(root);
         let admins: Vec<PathBuf> = crate::it_duties::admin_dirs(&crate::it_duties::Ctx { root: ctx.root, auth: ctx.auth, people: ctx.people }).into_iter().map(|a| a.1).collect();
