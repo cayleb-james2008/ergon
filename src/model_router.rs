@@ -8,9 +8,7 @@ use crate::records::now_millis;
 use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static ROUTING_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn routing_policy_path(root_data_dir: &Path) -> PathBuf {
     crate::company_db::company_dir(root_data_dir).join("routing_policy.json")
@@ -177,7 +175,7 @@ impl RoutingPolicy {
 }
 
 pub fn load_routing_policy(root_data_dir: &Path) -> RoutingPolicy {
-    let _guard = ROUTING_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(routing_policy_path(root_data_dir));
     let Ok(raw) = std::fs::read_to_string(routing_policy_path(root_data_dir)) else {
         return RoutingPolicy::default();
     };
@@ -190,7 +188,7 @@ pub fn update_routing_policy(
     root_data_dir: &Path,
     patch: &Value,
 ) -> Result<RoutingPolicy, String> {
-    let _guard = ROUTING_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(routing_policy_path(root_data_dir));
     let mut current = std::fs::read_to_string(routing_policy_path(root_data_dir))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())

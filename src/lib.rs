@@ -8,6 +8,15 @@
 //! sandboxed workspace folder, and uses Rune scripts (see `skills`) for
 //! the document-writing and memory-update skills.
 
+/// Holds the lock for one file until the end of the enclosing block. It replaces process-wide
+/// `static Mutex<()>`s, so one person's save never waits on another person's.
+macro_rules! lock_file {
+    ($path:expr) => {
+        let __lock = $crate::tools::path_lock(&$path);
+        let _g = __lock.lock().unwrap_or_else(|p| p.into_inner());
+    };
+}
+
 pub mod agent_identity;
 pub mod site;
 pub mod box_api;

@@ -2,7 +2,7 @@
 
 Measured on main at 17e1421: 137k lines of Rust in 98 top-level modules, 18k lines of React.
 
-1. **The agent's tool list is hand-written prose in lib.rs (about 60 tools, ~40 KB sent on every call).**
+1. **The agent's tool list is hand-written prose in lib.rs (about 70 tools, ~25 KB prompt; rarely used tools are folded away by re-parsing that prose).**
    Each tool lives in four unsynced places: the prompt text (lib.rs ~2259), the dispatch match
    (tools.rs, 64 arms), the "what I'm doing" label (lib.rs ~2958), and approval/risk lists (lib.rs ~3820,
    tripwire.rs ~2420). Adding or swapping a tool means editing all four by hand; a missed one silently
@@ -43,3 +43,8 @@ Measured on main at 17e1421: 137k lines of Rust in 98 top-level modules, 18k lin
 
 Order of work: 3 (preset) -> 1 (registry) -> 2 (store, module by module) -> 4 -> 5 -> 6/7.
 Constraint: nothing merges to main before the demo bundle is built; all work is on a branch.
+
+## Status (Dec 7)
+- Done on branch: company preset (3), tool registry (1), per-file locks for 12 modules (2).
+- Still on the old global locks (they wrap the lock in a `with_lock` helper, so each needs its callers changed): support_tickets, routines, scheduler, token_economy, goal_loops, delegation_audit, decision_log, private_evals, readiness, team_agents, self_heal, desktop_control, remote_tunnel, connectors, mcp, secret_store, company_db, library.
+- Not started: desk out of core (4), catalog layers (5), god files (6).
