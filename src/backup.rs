@@ -1246,7 +1246,8 @@ fn collect_snapshot_files(
                 continue;
             }
             if ft.is_dir() {
-                if depth == 0 && name == "backups" {
+                // "ocr" is the downloaded document-reading add-on: 4 GB that can be installed again.
+                if depth == 0 && (name == "backups" || name == "ocr") {
                     continue;
                 }
                 walk(root, &p, excluded_roots, depth + 1, out)?;

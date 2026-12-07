@@ -13,7 +13,7 @@ RUN cargo build --release --locked --bin ergon && strip /src/target/release/ergo
 
 FROM debian:bookworm-slim
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ca-certificates git ffmpeg && \
+    apt-get install -y --no-install-recommends ca-certificates git ffmpeg curl poppler-utils libgomp1 && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd -g 10001 ergon && \
     useradd -u 10001 -g 10001 -m -d /home/ergon -s /usr/sbin/nologin ergon && \
@@ -21,6 +21,8 @@ RUN apt-get update && \
     chown -R 10001:10001 /data
 
 COPY --from=builder /src/target/release/ergon /usr/local/bin/ergon
+# Optional, downloads nothing until run: reading scanned pages.
+COPY --chmod=755 scripts/install-ocr.sh /usr/local/bin/ergon-install-ocr
 
 ENV ERGON_HOST=0.0.0.0 \
     ERGON_PORT=8787 \
