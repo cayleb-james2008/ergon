@@ -3033,16 +3033,17 @@ fn delegation_draws_from_one_shared_step_budget() {
         json!({"tool": "delegate", "args": {"subagent": "researcher", "task": "First sub-task"}})
             .to_string(),
     );
-    for _ in 0..11 {
-        replies.push(json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string());
+    // A different file each time: the very same failing read over and over is stopped long before the budget.
+    for i in 0..11 {
+        replies.push(json!({"tool": "read_file", "args": {"path": format!("notes{i}.txt")}}).to_string());
     }
     replies.push(json!({"done": true, "summary": "First sub-task done."}).to_string());
     replies.push(
         json!({"tool": "delegate", "args": {"subagent": "researcher", "task": "Second sub-task"}})
             .to_string(),
     );
-    for _ in 0..60 {
-        replies.push(json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string());
+    for i in 0..60 {
+        replies.push(json!({"tool": "read_file", "args": {"path": format!("more{i}.txt")}}).to_string());
     }
     replies.push(json!({"done": true, "summary": "Second sub-task done."}).to_string());
     replies.push(json!({"done": true, "summary": "All done."}).to_string());
@@ -3064,13 +3065,93 @@ fn delegation_draws_from_one_shared_step_budget() {
     );
     assert!(requests[40].contains("8 steps left"), "the agent hears the limit coming");
     assert!(requests[46].contains("2 steps left"));
+    assert!(requests[40].contains("The ask, word for word:"), "the request is repeated back near the limit");
+}
+
+/// A step that keeps giving the same answer ends the run with what was tried and a question, not at the step cap.
+#[test]
+fn the_same_failing_step_over_and_over_ends_with_a_question() {
+    let root = test_root("stuck-run");
+    let replies = vec![json!({"tool": "read_file", "args": {"path": "count-today.csv"}}).to_string(); ergon_rs::STEP_CAP];
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    let (status, body) = chat(port, "Total the units in count-today.csv");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("I got stuck") && body.contains("count-today.csv") && body.contains('?'), "{body}");
+    let requests = stub.raw_requests.lock().unwrap();
+    assert_eq!(requests.len(), 5, "told to stop after the fourth identical failure, ended when it did it again");
+    assert!(requests[4].contains("Stop repeating"), "the agent is told first: {}", requests[4]);
+}
+
+/// A look whose answer never changes ends the same way. Repeat reads come from the run's cache, so it is the seventh.
+#[test]
+fn the_same_unchanged_look_over_and_over_ends_with_a_question() {
+    let root = test_root("stuck-look");
+    let replies = vec![json!({"tool": "list_dir", "args": {"path": "."}}).to_string(); ergon_rs::STEP_CAP];
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    let (status, body) = chat(port, "Wait for the count file to show up");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("I got stuck") && body.contains("where else to look"), "{body}");
+    assert_eq!(stub.raw_requests.lock().unwrap().len(), 7);
+}
+
+/// The same dead end inside a tracked goal is not reported as finished.
+#[test]
+fn a_stuck_goal_is_stopped_with_the_question_not_called_finished() {
+    let root = test_root("stuck-goal");
+    let replies = vec![json!({"tool": "read_file", "args": {"path": "count-today.csv"}}).to_string(); ergon_rs::STEP_CAP];
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    let goal = json!({"title": "Stock count", "objective": "Total count-today.csv", "finish_criteria": [{"metric": "Completed", "target": 1, "current": 0}]});
+    let (status, body) = http(port, "POST", "/api/goals", Some(&goal.to_string()));
+    assert_eq!(status, 201, "{body}");
+    let id = serde_json::from_str::<Value>(&body).unwrap()["goal"]["id"].clone();
+    let (status, body) = http(port, "POST", "/api/chat", Some(&json!({"message": "Total count-today.csv", "goal_id": id}).to_string()));
+    assert_eq!(status, 202, "{body}");
+    let mut main = String::new();
+    for _ in 0..300 {
+        main = http(port, "GET", "/api/threads/main", None).1;
+        if main.contains("Stock count") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(main.contains("Stopped: Stock count") && main.contains("I got stuck"), "{main}");
+    assert!(!main.contains("Finished: Stock count"), "{main}");
+    let goals = http(port, "GET", "/api/goals", None).1;
+    assert!(goals.contains("\"stopped\""), "{goals}");
+}
+
+/// A goal that uses up its steps once ended in its own thread only: the person watching the main chat saw nothing.
+#[test]
+fn a_goal_that_runs_out_of_steps_says_so_in_the_main_chat() {
+    let root = test_root("goal-out-of-steps");
+    let replies = (0..ergon_rs::STEP_CAP).map(|i| json!({"tool": "read_file", "args": {"path": format!("notes{i}.txt")}}).to_string()).collect();
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    let goal = json!({"title": "Month close", "objective": "Close the month", "finish_criteria": [{"metric": "Completed", "target": 1, "current": 0}]});
+    let (status, body) = http(port, "POST", "/api/goals", Some(&goal.to_string()));
+    assert_eq!(status, 201, "{body}");
+    let id = serde_json::from_str::<Value>(&body).unwrap()["goal"]["id"].clone();
+    let (status, body) = http(port, "POST", "/api/chat", Some(&json!({"message": "Close the month", "goal_id": id}).to_string()));
+    assert_eq!(status, 202, "{body}");
+    let mut main = String::new();
+    for _ in 0..600 {
+        main = http(port, "GET", "/api/threads/main", None).1;
+        if main.contains("Month close") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(main.contains("Stopped: Month close") && main.contains("without finishing"), "{main}");
 }
 
 /// Asked about an invoice, the agent once went back to a quote that had failed before: it only saw the unanswered request.
 #[test]
 fn a_new_question_after_a_failed_one_shows_how_the_old_one_ended() {
     let root = test_root("failed-then-new");
-    let mut replies = vec![json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string(); ergon_rs::STEP_CAP];
+    let mut replies: Vec<String> = (0..ergon_rs::STEP_CAP).map(|i| json!({"tool": "read_file", "args": {"path": format!("notes{i}.txt")}}).to_string()).collect();
     replies.push(json!({"done": true, "summary": "They are right."}).to_string());
     let stub = start_stub_model(replies);
     let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
