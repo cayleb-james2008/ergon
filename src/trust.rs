@@ -63,7 +63,7 @@ pub fn key(connector_id: &str, payload: &Value, has_attachment: bool) -> Option<
         _ => return None,
     }
     .to_ascii_lowercase();
-    let plain = payload.as_object()?.keys().all(|k| matches!(k.as_str(), "to" | "subject" | "body" | "text" | "message"));
+    let plain = payload.as_object()?.keys().all(|k| k.starts_with('_') || matches!(k.as_str(), "to" | "subject" | "body" | "text" | "message"));
     if has_attachment || !plain || to.matches('@').count() != 1 || to.contains([',', ';', ' ', '<']) {
         return None;
     }
@@ -94,6 +94,10 @@ pub fn take(data_dir: &Path, key: &str, summary: &str) -> bool {
 
 /// Learns from one settled card. Called for every yes and no, from wherever it was given.
 pub fn note(data_dir: &Path, decision: &Value, approved: bool) {
+    // A no, or a changed message, starts over for that person, whether or not that card could have counted.
+    if decision["kind"] != OFFER && (!approved || decision["edited"] == true) {
+        return forget_recipients(data_dir, decision);
+    }
     let Some(key) = decision["trust_key"].as_str() else { return };
     if decision["kind"] == OFFER {
         // Asked once: a no here keeps the count from asking again.
@@ -102,20 +106,17 @@ pub fn note(data_dir: &Path, decision: &Value, approved: bool) {
         }
         return;
     }
-    if !approved || decision["edited"] == true {
-        return forget(data_dir, key);
-    }
     let ask = edit(data_dir, |state| {
         let rule = &mut state["rules"][key];
         let yes = rule["yes"].as_u64().unwrap_or(0) + 1;
         rule["yes"] = json!(yes);
-        let ask = yes >= ENOUGH && rule["asked"] != true && rule["on"] != true;
+        let ask = yes >= ENOUGH && rule["asked"] != true && rule["on"] != true && enabled(data_dir);
         if ask {
             rule["asked"] = json!(true);
         }
         ask
     });
-    if ask && enabled(data_dir) {
+    if ask {
         let to = key.split_once(':').map_or(key, |(_, to)| to);
         records::add_decision_with(
             data_dir,
@@ -135,6 +136,30 @@ pub fn forget(data_dir: &Path, key: &str) {
             rules.remove(key);
         }
     });
+    // A question still waiting about it goes too.
+    for d in records::load_decisions(data_dir).iter().filter(|d| d["kind"] == OFFER && d["status"] == "pending" && d["trust_key"] == key) {
+        records::expire_decision(data_dir, d["id"].as_str().unwrap_or(""), "Not needed any more.");
+    }
+}
+
+/// Starts over for everyone a mail card was addressed to.
+pub fn forget_recipients(data_dir: &Path, decision: &Value) {
+    let to = match decision["kind"].as_str() {
+        Some("connector_delivery") => &decision["payload"]["to"],
+        Some("plugin_action") => &decision["args"]["to"],
+        _ => return,
+    };
+    let to = to.to_string().to_ascii_lowercase();
+    let keys: Vec<String> = load(data_dir)["rules"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| k.split_once(':').is_some_and(|(_, who)| to.contains(who)))
+        .map(|(k, _)| k.clone())
+        .collect();
+    for key in keys {
+        forget(data_dir, &key);
+    }
 }
 
 /// What the person can see: who goes without asking, and what was sent that way, newest first.

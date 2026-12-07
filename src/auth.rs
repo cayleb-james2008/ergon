@@ -458,6 +458,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         ("POST", p) if p.starts_with("/api/workflows/recorded/") && p.ends_with("/toggle") => {
             RouteAccess::AuthenticatedSelf
         }
+        ("POST", "/api/trust/switch") => RouteAccess::RequireAdmin,
         ("POST", "/api/desktop/pair") => RouteAccess::Public,
         ("GET", "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe" | "/api/install/Ergon-Setup.exe") => {
             RouteAccess::Public

@@ -137,6 +137,31 @@ fn five_yeses_earn_one_offer_and_only_plain_mail_to_that_person_stops_asking() {
     assert_eq!(http(port, "POST", "/api/trust/revoke", &json!({"key": key})).0, 200);
     assert!(send(pat(), "Hello.").is_some(), "revoked");
 
+    // A no after the rule is on turns it off: here on a money card, which could never have counted.
+    yes_times(5);
+    answer(offers_id(&offers()), "approve");
+    assert_eq!(send(pat(), "Hello."), None);
+    answer(&send(pat(), "Please send payment.").unwrap(), "deny");
+    assert!(send(pat(), "Hello.").is_some(), "a no starts over");
+
+    // Ten a day, then it asks again; a strict workspace always asks.
+    yes_times(5);
+    answer(offers_id(&offers()), "approve");
+    let went = (0..12).filter(|_| send(pat(), "Hello.").is_none()).count();
+    assert!(went <= 10 && went > 0, "{went}");
+    for d in records::load_decisions(&cfg.data_dir).iter().filter(|d| d["status"] == "pending") {
+        records::expire_decision(&cfg.data_dir, d["id"].as_str().unwrap(), "test");
+    }
+    ergon_rs::trust::forget(&cfg.data_dir, key.as_str().unwrap());
+    yes_times(5);
+    answer(offers_id(&offers()), "approve");
+    std::fs::remove_file(cfg.data_dir.join("trust.json")).unwrap();
+    std::fs::write(cfg.data_dir.join("trust.json"), json!({"rules": {key.as_str().unwrap(): {"on": true}}, "sent": []}).to_string()).unwrap();
+    assert_eq!(send(pat(), "Hello."), None);
+    ergon_rs::save_workspace_policy(&cfg.data_dir, "strict_client").unwrap();
+    assert!(send(pat(), "Hello.").is_some(), "strict workspaces always ask");
+    ergon_rs::save_workspace_policy(&cfg.data_dir, "fast_internal").unwrap();
+
     // A delete card never counts toward anything.
     for i in 0..6 {
         let id = records::add_decision(&cfg.data_dir, "delete", "Delete x", Some(&format!("gone-{i}")), "");
@@ -147,4 +172,69 @@ fn five_yeses_earn_one_offer_and_only_plain_mail_to_that_person_stops_asking() {
 
 fn offers_id(o: &[Value]) -> &str {
     o[0]["id"].as_str().unwrap()
+}
+
+#[test]
+fn only_an_administrator_can_switch_it_for_the_company() {
+    use ergon_rs::auth::{route_access, RouteAccess};
+    assert_eq!(route_access("POST", "/api/trust/switch"), RouteAccess::RequireAdmin);
+}
+
+/// The way a connected Microsoft account sends: the same rule applies to those cards.
+#[test]
+fn a_connected_outlook_account_earns_the_same_trust() {
+    let root = std::env::temp_dir().join(format!("ergon-trust-ms-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cfg = Config { data_dir: root.join("data"), workspace_dir: root.join("data/workspace"), memory_path: root.join("data/memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
+    cfg.ensure_dirs().unwrap();
+    std::env::set_var("ERGON_MAIL_SEND", "on");
+    let _policy = ergon_rs::tripwire::ScopedLocalPolicy::new(&cfg.data_dir, Some(true), Some(true));
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let graph = l.local_addr().unwrap();
+    let sent = Arc::new(AtomicUsize::new(0));
+    let n = sent.clone();
+    std::thread::spawn(move || {
+        for st in l.incoming().flatten() {
+            let mut r = BufReader::new(st.try_clone().unwrap());
+            let (mut line, mut len) = (String::new(), 0usize);
+            let mut first = String::new();
+            loop {
+                line.clear();
+                if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if first.is_empty() {
+                    first = line.clone();
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+            }
+            let _ = r.read_exact(&mut vec![0; len]);
+            if first.contains("sendMail") {
+                n.fetch_add(1, Ordering::SeqCst);
+            }
+            let _ = (&st).write_all(b"HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        }
+    });
+    ergon_rs::plugin_cloud::save_oauth_app_config(&cfg.data_dir, &json!({"provider": "microsoft", "client_id": "app-1", "api_base_url": format!("http://{graph}")})).unwrap();
+    ergon_rs::secret_store::set_secret(&cfg.data_dir, "plugin_oauth:microsoft:access_token", "stand-in-token").unwrap();
+    std::fs::write(cfg.data_dir.join("plugin_connections.json"), json!({"connections": {"microsoft": {
+        "provider": "microsoft", "account_email": "me@demo.example", "scopes": "Mail.Send", "expires_at_ms": 0, "connected_at_ms": 1,
+        "access_token_ref": ergon_rs::secret_store::vault_ref("plugin_oauth:microsoft:access_token")}}}).to_string()).unwrap();
+
+    let args = json!({"to": "pat@demo.example", "subject": "Delivery", "body": "See you Friday."});
+    let send = || ergon_rs::plugins::execute_plugin_action(&cfg, "outlook-mail", "send_mail", None, &args, "").unwrap().0;
+    let pending = |kind: &str| records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["status"] == "pending" && d["kind"] == kind);
+    for _ in 0..5 {
+        assert!(send().contains("parked"), "held until trusted");
+        let id = pending("plugin_action").unwrap()["id"].as_str().unwrap().to_string();
+        records::resolve_decision(&cfg, &id, true).unwrap();
+    }
+    let offer = pending("trust_offer").expect("offered after five")["id"].as_str().unwrap().to_string();
+    records::resolve_decision(&cfg, &offer, true).unwrap();
+    let before = sent.load(Ordering::SeqCst);
+    let out = send();
+    assert!(!out.contains("parked"), "{out}");
+    assert_eq!(sent.load(Ordering::SeqCst), before + 1, "{out}");
 }

@@ -600,9 +600,6 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
         }
         d["payload"]["body"] = json!(new_body);
         d["edited"] = json!(true);
-        if let Some(key) = d["trust_key"].as_str() {
-            crate::trust::forget(person_data_dir, key);
-        }
         let text = d["payload"].to_string();
         let sha = crate::tripwire::sha256_hex(text.as_bytes());
         let old_sha = d["payload_sha256"].as_str().unwrap_or("").to_string();
@@ -613,8 +610,26 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
                 d["detail"] = json!(detail.replace(&old_sha, &sha));
             }
         }
+        let edited = d.clone();
         save_array(&decisions_path(person_data_dir), "decisions", &items);
-        Ok(old)
+        Ok((old, edited))
+    })
+    .map(|(old, edited)| {
+        // Outside the records lock: forgetting may close a waiting question.
+        crate::trust::forget_recipients(person_data_dir, &edited);
+        old
+    })
+}
+
+pub fn expire_decision(person_data_dir: &Path, id: &str, why: &str) {
+    with_records_lock(person_data_dir, || {
+        let mut items = load_decisions(person_data_dir);
+        if let Some(d) = items.iter_mut().find(|d| d["id"] == id && d["status"] == "pending") {
+            d["status"] = json!("expired");
+            d["resolved_ts"] = json!(now_millis());
+            d["outcome"] = json!(why);
+            save_array(&decisions_path(person_data_dir), "decisions", &items);
+        }
     })
 }
 
