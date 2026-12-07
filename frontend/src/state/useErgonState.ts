@@ -324,7 +324,8 @@ export function useErgonState() {
       if (b.main_thread) {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
-          setMessages(savedChatMessages(b.main_thread.messages));
+          // Keep each message's id when the saved copy lands, so the streamed answer settles in place instead of remounting.
+          setMessages((prev) => savedChatMessages(b.main_thread!.messages).map((m, i) => (prev[i]?.role === m.role ? { ...m, id: prev[i]!.id } : m)));
         }
       }
       if (Array.isArray(b.tasks)) setTasks(b.tasks);
