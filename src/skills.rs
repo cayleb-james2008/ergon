@@ -471,6 +471,8 @@ fn with_rune_hint(e: String) -> String {
         " (a value was used again after it was handed to a function or loop, which moves it: pass a copy with .clone(), for example host_workspace_write(path, text.clone()) or for row in rows.clone())"
     } else if e.contains("Result") && (e.contains("binary operation") || e.contains("DISPLAY_FMT")) {
         " (parse::<f64>() and parse::<i64>() give a Result: take the number out first with .unwrap_or(0.0) or .unwrap_or(0) before maths or a `...${x}` string)"
+    } else if e.contains("Expected `;` but got `$`") || e.contains("but got `${`") {
+        " (text with ${x} in it must be wrapped in backticks: `Wrote ${n} lines`, not plain quotes or bare words)"
     } else if e.contains("terminated by a semicolon") {
         " (end each statement with ; and build text with `...${x}` backticks or a + b; an `if` used as a value needs its own let)"
     } else if e.contains("Missing entry") {
