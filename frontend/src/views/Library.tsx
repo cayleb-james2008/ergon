@@ -6,7 +6,7 @@ import { Empty, SectionTitle } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
-import { useStyledTool } from "@/lib/toolFrame";
+import { ToolFrame } from "@/views/ToolFrame";
 
 type Item = {
   id: string;
@@ -34,7 +34,6 @@ export function Library({ files, title = "Library", intro = "Tools your company 
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<Item | null>(null);
-  const tool = useStyledTool(open?.url);
 
   const load = useCallback(async () => {
     const [lib, suite] = await Promise.all([
@@ -104,10 +103,7 @@ export function Library({ files, title = "Library", intro = "Tools your company 
             Back to library
           </Button>
         </div>
-        {tool.ready && <iframe
-          title={open.name}
-          {...(tool.doc !== null ? { srcDoc: tool.doc, sandbox: "allow-scripts allow-forms allow-popups" } : { src: open.url, sandbox: "allow-scripts allow-forms allow-same-origin allow-popups" })}
-          className="min-h-0 w-full flex-1 rounded-xl border border-hairline bg-surface" />}
+        <ToolFrame name={open.name} url={open.url} className="min-h-0 w-full flex-1 rounded-xl border border-hairline bg-surface" />
       </section>
     );
   }

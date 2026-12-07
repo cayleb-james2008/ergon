@@ -193,7 +193,7 @@ export function useErgonState() {
   const [managementCompiled, setManagementCompiled] = useState<boolean>(false);
   const [identity, setIdentity] = useState<AgentIdentity>(DEFAULT_IDENTITY);
   const [face, setFace] = useState<AppFace>(() => initialFaceFromLocation());
-  const [splitPane, setSplitPane] = useState(false);
+  const [splitPane, setSplitPane] = useState(false); // shortcut: closed until a person opens it; open by default once the demo build is out
 
   // Main persistent thread state
   const [threadId, setThreadId] = useState("main");

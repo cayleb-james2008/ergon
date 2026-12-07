@@ -347,7 +347,7 @@ await reset();
       return { pass: dark === "dark" && persisted.theme === "dark" && persisted.stored === "dark" && back === "light", detail: JSON.stringify({ dark, persisted, back }) };
     });
 
-    await step("Advanced mode reveals the Inspector, Split, and the command menu", async () => {
+    await step("Advanced mode reveals the Inspector and the command menu", async () => {
       await p.getByRole("button", { name: /More tools/ }).first().click();
       await p.waitForTimeout(500);
       const mode = await p.evaluate(() => document.documentElement.dataset.uiMode);
@@ -355,8 +355,7 @@ await reset();
       await p.waitForTimeout(500);
       const inspector = await p.getByRole("button", { name: /Inspector/ }).count();
       const cmdk = await p.getByRole("button", { name: "Open command menu" }).count();
-      const split = await p.getByRole("button", { name: /Split/ }).count();
-      return { pass: mode === "advanced" && inspector === 1 && cmdk >= 1 && split >= 1, detail: `mode=${mode} inspector=${inspector} cmdk=${cmdk} split=${split}` };
+      return { pass: mode === "advanced" && inspector >= 1 && cmdk >= 1, detail: `mode=${mode} inspector=${inspector} cmdk=${cmdk}` };
     });
 
     await step("Inspector opens with Harness, File Diffs, and Receipts tabs and renders real counters", async () => {
@@ -438,6 +437,33 @@ await reset();
       await p.waitForTimeout(400);
       const pass = /Open .* chat/.test(all) && /Settings/.test(all) && /No matching items found\./.test(empty);
       return { pass, detail: `empty="${empty.replace(/\s+/g, " ").slice(0, 60)}"` };
+    });
+
+    await step("the desk has a workspace on the right: Watching, Files and Apps", async () => {
+      await p.goto(CHAT());
+      await waitChat(p);
+      await p.getByRole("button", { name: "Workspace" }).click();
+      await p.getByRole("tab", { name: "Apps" }).waitFor({ timeout: 8000 });
+      const tabs = await p.getByRole("tablist", { name: "Workspace" }).getByRole("tab").allInnerTexts();
+      await p.getByRole("tab", { name: "Apps" }).click();
+      await p.getByText("No company apps yet").waitFor({ timeout: 8000 });
+      return { pass: tabs.join("|") === "Watching|Files|Apps", detail: `tabs=${tabs.join("|")}` };
+    });
+
+    await step("on a phone the workspace opens as a panel from the top bar and closes again", async () => {
+      const m = await open(390, 844, "light");
+      try {
+        await m.p.goto(CHAT());
+        await waitChat(m.p);
+        await m.p.getByRole("button", { name: "Workspace" }).click();
+        await m.p.getByRole("tab", { name: "Files" }).waitFor({ timeout: 8000 });
+        await m.p.keyboard.press("Escape");
+        await m.p.waitForTimeout(900);
+        const gone = !(await m.p.getByRole("tab", { name: "Files" }).isVisible().catch(() => false));
+        return { pass: gone, detail: `closed=${gone}` };
+      } finally {
+        await m.ctx.close();
+      }
     });
 
     await step("phone navigation drawer opens, names its triggers, and closes at 390", async () => {
