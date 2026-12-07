@@ -1,5 +1,6 @@
 use super::*;
 
+const GOAL_GRADE_PREFIX: &str = "goal-grade-";
 static ASYNC_CHAT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn request_origin_from(req: &Request) -> String {
@@ -1262,7 +1263,11 @@ pub(super) fn try_route_runs_and_chat(
                         );
                         st_bg.search_cache.invalidate(&person_bg.id);
                         match res {
-                            Ok(_) => {}
+                            Ok(outcome) => {
+                                if let (Some(gid), None) = (&goal_stop, &outcome.paused_checkpoint) {
+                                    finish_goal(&rt_bg.cfg.data_dir, &rt_bg.store, gid, &outcome.summary, &outcome.written_files);
+                                }
+                            }
                             Err(e) if e == "run cancelled by user" => {
                                 rt_bg.store.lock().unwrap().push(
                                     &tid_bg,
@@ -1975,6 +1980,9 @@ pub(super) fn try_route_runs_and_chat(
                             return Some(respond_err(stream, 400, "valid choice_id is required"));
                         }
                         outcome_msg = Some(format!("Selected {cid}"));
+                        if let Some(gid) = id.strip_prefix(GOAL_GRADE_PREFIX) {
+                            grade_goal(state, &runtime.cfg.data_dir, &person.id, gid, cid == "good");
+                        }
                         if let Some(rev) = id.strip_prefix(ui_cards::UNDO_DELETE_PREFIX) {
                             if selected_id.is_some() {
                                 return Some(respond_err(stream, 409, "already put back"));
@@ -2199,4 +2207,41 @@ fn from_a_person(req: &Request) -> bool {
     req.api_key_header.is_none()
         && !auth::extract_bearer_token(req.authorization.as_deref())
             .is_some_and(|token| token.starts_with(auth::API_KEY_PREFIX))
+}
+
+/// A goal's run ended: tell the person in the main chat, with the output, and ask how it did.
+fn finish_goal(person_dir: &std::path::Path, store: &SharedStore, goal_id: &str, summary: &str, files: &[String]) {
+    let Some(goal) = crate::goal_loops::get_goal(person_dir, goal_id) else { return };
+    if goal.status == "stopped" {
+        return;
+    }
+    let _ = crate::goal_loops::set_goal_status(person_dir, goal_id, "achieved", Some("Finished, ready for your review".to_string()));
+    let mut text = format!("Finished: {}\n\n{}", goal.title, summary.trim());
+    if !files.is_empty() {
+        text.push_str(&format!("\n\nFiles: {}", files.iter().take(8).cloned().collect::<Vec<_>>().join(", ")));
+    }
+    let choice = |id: &str, label: &str, d: &str| crate::contracts::UiChoice { id: id.to_string(), label: label.to_string(), description: Some(d.to_string()) };
+    let card = crate::contracts::UiCard::QuickChoiceCard {
+        id: format!("{GOAL_GRADE_PREFIX}{goal_id}"),
+        prompt: "How did it do?".to_string(),
+        choices: vec![choice("good", "Good", "Keep working this way"), choice("fix", "Needs a fix", "Your assistant and its helpers learn from this")],
+        selected_id: None,
+    };
+    store.lock().unwrap().push_message_with_meta("main", "assistant", &text, Vec::new(), vec![card], None);
+}
+
+/// The person graded a finished goal: the helpers it drew on learn from it.
+fn grade_goal(state: &AppState, person_dir: &std::path::Path, person_id: &str, goal_id: &str, good: bool) {
+    let Some(goal) = crate::goal_loops::get_goal(person_dir, goal_id) else { return };
+    let mut lib = state.library.lock().unwrap();
+    for h in &goal.helpers {
+        let Some(item) = lib.get(h) else { continue };
+        let rec = crate::self_improve::OutcomeRecord {
+            id: String::new(), ts_ms: records::now_millis(), person_id: person_id.to_string(), artifact_kind: item.kind.clone(),
+            artifact_id: item.id.clone(), artifact_version: item.version.max(1), run_id: goal.thread_id.clone(), task: goal.objective.clone(),
+            approved: Some(good), edits_needed: u32::from(!good), reruns: 0, time_saved_mins: 0.0, explicit_score: None, quality_score: 0.0,
+            feedback: (!good).then(|| "the person said the finished goal needed a fix".to_string()),
+        };
+        crate::self_improve::record_outcome(&state.cfg.data_dir, Some(&mut lib), rec);
+    }
 }

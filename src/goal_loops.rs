@@ -127,6 +127,8 @@ pub struct GoalCard {
     pub history: Vec<GoalHistoryEntry>,
     /// The chat thread where the main agent runs this goal.
     pub thread_id: String,
+    /// Library helpers the team drew on, so the person's grade reaches them.
+    pub helpers: Vec<String>,
     pub created_ms: u64,
     pub updated_ms: u64,
 }
@@ -146,6 +148,7 @@ impl GoalCard {
             "cost_usd": self.cost_usd,
             "history": self.history.iter().map(GoalHistoryEntry::to_json).collect::<Vec<_>>(),
             "thread_id": self.thread_id,
+            "helpers": self.helpers,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
         })
@@ -178,6 +181,7 @@ impl GoalCard {
             cost_usd: v["cost_usd"].as_f64().unwrap_or(0.0),
             history,
             thread_id: v["thread_id"].as_str().unwrap_or("").to_string(),
+            helpers: v["helpers"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
         })
@@ -288,6 +292,7 @@ pub fn create_goal(person_data_dir: &Path, payload: &Value) -> Result<GoalCard, 
         cost_usd: 0.0,
         history: Vec::new(),
         thread_id: String::new(),
+        helpers: Vec::new(),
         created_ms: now_ms,
         updated_ms: now_ms,
     };
@@ -424,6 +429,21 @@ pub fn set_goal_status(person_data_dir: &Path, goal_id: &str, status: &str, note
         save_goals_unlocked(person_data_dir, &goals)?;
         Ok(updated)
     })
+}
+
+/// The goal running in this thread used this library helper.
+pub fn note_helper(person_data_dir: &Path, thread_id: &str, helper: &str) {
+    with_goal_lock(|| {
+        let mut goals = load_goals_unlocked(person_data_dir);
+        if let Some(g) = goals.iter_mut().find(|g| g.thread_id == thread_id && !g.helpers.iter().any(|h| h == helper)) {
+            g.helpers.push(helper.to_string());
+            let _ = save_goals_unlocked(person_data_dir, &goals);
+        }
+    });
+}
+
+pub fn get_goal(person_data_dir: &Path, goal_id: &str) -> Option<GoalCard> {
+    list_goals(person_data_dir).into_iter().find(|g| g.id == goal_id)
 }
 
 pub fn set_goal_thread(person_data_dir: &Path, goal_id: &str, thread_id: &str) -> Result<(), String> {

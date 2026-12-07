@@ -127,6 +127,7 @@ export function ChatSpine({
   onUploadFiles,
   onCardAction,
   onOpenLiveView,
+  onGoalFinished,
   files = [],
 }: {
   files?: WorkspaceFile[];
@@ -145,6 +146,8 @@ export function ChatSpine({
   onUploadFiles: (files: FileList | File[]) => Promise<number>;
   onCardAction: (cardId: string, payload: UiCardActionPayload) => Promise<boolean>;
   onOpenLiveView: (swarmId: string) => void;
+  /** A background goal ended: its message is waiting in this chat. */
+  onGoalFinished?: () => void;
 }) {
   const agentName = identity.name?.trim() || "Companion";
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -214,9 +217,20 @@ export function ChatSpine({
   const anyGoalActive = goals.some((g) => g.status === "active");
   useEffect(() => {
     if (!anyGoalActive) return;
-    const t = window.setInterval(() => void getGoals().then((r) => r.ok && setGoals(r.data.goals)), 5000);
+    const t = window.setInterval(
+      () =>
+        void getGoals().then((r) => {
+          if (!r.ok) return;
+          setGoals((prev) => {
+            const ended = r.data.goals.some((g) => g.status !== "active" && prev.find((p) => p.id === g.id)?.status === "active");
+            if (ended) onGoalFinished?.();
+            return r.data.goals;
+          });
+        }),
+      5000
+    );
     return () => window.clearInterval(t);
-  }, [anyGoalActive]);
+  }, [anyGoalActive, onGoalFinished]);
 
   const handleCreateGoal = async (e: FormEvent) => {
     e.preventDefault();

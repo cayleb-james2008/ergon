@@ -4085,6 +4085,7 @@ fn run_loop(
                     if !ledger.used_artifacts.iter().any(|a| a == id) {
                         ledger.used_artifacts.push(id.to_string());
                     }
+                    goal_loops::note_helper(&cfg.data_dir, thread_id, id);
                 }
             }
             if dynamic_skills.contains(&tool)
