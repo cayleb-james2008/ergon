@@ -42,7 +42,8 @@ const SMALL_CHARS: usize = 1500;
 const SMALL_LINES: usize = 40;
 /// Replay cases a company-level change needs behind it before a rule may approve it.
 const MIN_AUTO_CASES: u64 = 8;
-const SIGNALS: [&str; 11] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved", "abandoned"];
+/// "garbled": the model wrote something Ergon could not read and had to be asked again.
+const SIGNALS: [&str; 12] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved", "abandoned", "garbled"];
 
 fn dir(root: &Config) -> PathBuf {
     crate::company_db::company_dir(&root.data_dir).join("improve")
@@ -963,7 +964,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     let (this, last) = (approval_rate(&sig, week, now + 1), approval_rate(&sig, prior, week));
     let minutes: f64 = sig.iter().filter(|e| s(e, "kind") == "time_saved" && e["ts"].as_u64().unwrap_or(0) >= week).filter_map(|e| e["minutes"].as_f64()).sum();
     let mut friction: Vec<(String, usize)> = Vec::new();
-    for e in sig.iter().filter(|e| matches!(s(e, "kind"), "friction" | "bug" | "retry" | "error" | "slow" | "abandoned") && e["ts"].as_u64().unwrap_or(0) >= week) {
+    for e in sig.iter().filter(|e| matches!(s(e, "kind"), "friction" | "bug" | "retry" | "error" | "slow" | "abandoned" | "garbled") && e["ts"].as_u64().unwrap_or(0) >= week) {
         let key = format!("{}: {}", s(e, "kind"), s(e, "target"));
         match friction.iter_mut().find(|(k, _)| *k == key) {
             Some((_, n)) => *n += 1,

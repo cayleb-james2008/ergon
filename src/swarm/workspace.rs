@@ -71,7 +71,7 @@ fn safe_git() -> Command {
     cmd
 }
 
-fn git_repo_root(dir: &Path) -> Option<PathBuf> {
+pub fn git_repo_root(dir: &Path) -> Option<PathBuf> {
     if !dir.exists() {
         return None;
     }

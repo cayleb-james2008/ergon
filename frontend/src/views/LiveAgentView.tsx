@@ -65,13 +65,8 @@ export function LiveAgentView({
   const pct = totalTasks > 0 ? Math.round((doneCount / totalTasks) * 100) : null;
 
   const trackerBlocks: TrackerBlockProps[] = useMemo(() => {
-    if (!plan?.tasks?.length) {
-      return [
-        { tooltip: "Planning", color: isRunning ? "bg-blue" : "bg-track" },
-        { tooltip: "Executing", color: "bg-track" },
-        { tooltip: "Verifying", color: "bg-track" },
-      ];
-    }
+    // Milestones are whatever the agent plans for this task; none until it plans some.
+    if (!plan?.tasks?.length) return [];
     return plan.tasks.map((t) => ({
       tooltip: `${scrubUserText(t.title)} (${t.status})`,
       color:
@@ -83,7 +78,7 @@ export function LiveAgentView({
               ? "bg-unread"
               : "bg-track",
     }));
-  }, [isRunning, plan?.tasks]);
+  }, [plan?.tasks]);
 
   const people: Person[] = members.map((m, idx) => {
     const tones: Person["tone"][] = ["sky", "violet", "rose", "grey"];
@@ -126,12 +121,12 @@ export function LiveAgentView({
                 {swarm && <span className="font-mono text-xs text-ink-3">{swarm.id}</span>}
               </div>
               <h1 className="mt-2 break-words text-title font-medium text-ink [overflow-wrap:anywhere]">
-                {scrubUserText(plan?.goal.title || swarm?.title || "Current agent activity")}
+                {scrubUserText(plan?.goal.title || swarm?.title || (isRunning ? "Working on it" : "Nothing running"))}
               </h1>
               <p className="mt-1 break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
                 {scrubUserText(
                   plan?.goal.line ||
-                    "Your agent is ready. Active tasks, progress milestones, and live previews appear here."
+                    (isRunning ? "Working on your request." : "Ask for something in the chat and the steps show up here.")
                 )}
               </p>
             </div>
@@ -146,7 +141,7 @@ export function LiveAgentView({
 
           <WorkingThoughtStrip thoughts={thoughts} busy={busy} startedMs={runStartedMs} />
 
-          <div className="grid min-w-0 gap-4 md:grid-cols-2">
+          {(totalTasks > 0 || latestCapture) && <div className="grid min-w-0 gap-4 md:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-3">
@@ -154,7 +149,7 @@ export function LiveAgentView({
                 </span>
                 <People people={people} size={24} />
               </div>
-              <Tracker data={trackerBlocks} />
+              {trackerBlocks.length > 0 && <Tracker data={trackerBlocks} />}
               <ul className="flex flex-col gap-2 pt-1">
                 {(plan?.tasks ?? []).length === 0 ? (
                   <li className="text-sm text-ink-2">No active task steps yet.</li>
@@ -207,7 +202,7 @@ export function LiveAgentView({
                 </div>
               )}
             </div>
-          </div>
+          </div>}
         </div>
       </section>
     );
@@ -278,7 +273,7 @@ export function LiveAgentView({
                 v{plan?.version ?? 1} · {doneCount}/{totalTasks} done
               </span>
             </div>
-            <Tracker data={trackerBlocks} />
+            {trackerBlocks.length > 0 && <Tracker data={trackerBlocks} />}
             <div className="grid min-w-0 gap-2 sm:grid-cols-2">
               {(plan?.tasks ?? []).map((t) => (
                 <div

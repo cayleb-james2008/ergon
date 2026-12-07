@@ -6,6 +6,8 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+## 0.51.5 - 2026-12-07
+
 ### Added
 - **Competitor watch**: agents can watch a company's competitors and feed what they find into growth. Name a rival and its public pages (`growth_loop add_competitor`); a check reads them and reports only what changed since the last look, prices first, with no model reading unchanged pages. A new one-tap task, **Watch my competitors**, and a `competitor-analyst` helper turn real moves into ideas, ask once before spending, run the ideas as parallel tests under a cap and repeat every Monday. See `docs/COMPETITOR-WATCH.md`.
 - **Company preset carries more**: the warehouse board, the shared drive's files and imported company records now travel in the one preset file too. Set `ERGON_PRESET_FILE` to a preset file and a new box loads it once on its first start.
@@ -14,6 +16,7 @@ itself from the newest release (see README, "Versions and updates").
 - **Company files**: a fourth shared library next to skills, tools and subagents. One shared drive hosted on the Ergon box that every person and every agent can use. Agents list, read, save and fetch files with the `company_files` tool; people add, open, download and remove them on the Library screen. A file can be limited to certain roles; saving over a file keeps the old copy, and a removed file's last copy is kept too.
 
 ### Changed
+- **Your agent's memory finds things the way Hindsight does** (audit in `docs/MEMORY-VS-HINDSIGHT.md`): four searches (meaning, wording, links through shared names, and time: "yesterday", "last week", "in March") that each return only what they matched, then fused, so an unrelated question now brings back nothing. Recent, time-relevant and often-confirmed memories edge ahead. Saying something again adds a proof instead of a copy, a name keeps the spelling the memory already uses, names with accents are no longer split, and a full memory forgets replaced and unproven things first.
 - **Every answer says where it came from**: a small last line ("From: orders.csv, the warehouse board") lists the files, tables and apps the agent really opened for that answer. It is added by Ergon from what the agent did, not written by the model, so it cannot be skipped or made up.
 - **Steadier answers**: an answer the model wrote with real line breaks inside it no longer fails the whole turn (the person got no reply). A new `date_math` tool counts days between dates and names weekdays, so the agent no longer counts days itself. Two records count as the same job only when an id or full name matches.
 - **Warehouse board**: the lines are a grid of boxes with job cards, status filters and drag to move a job, colour-coded initials, a ready count, search, and a details window to edit, move or delete a job. A company can put its own logo on it.

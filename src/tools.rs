@@ -1978,6 +1978,22 @@ pub fn execute_tool_full(
                 item.name, item.id, item.version
             ))
         }
+        "publish_helper" => {
+            let name = args["name"].as_str().ok_or("publish_helper needs args.name")?;
+            let instructions = args["instructions"].as_str().ok_or("publish_helper needs args.instructions")?;
+            if crate::harness_memory::contains_secret_pattern(instructions) {
+                return Err("those instructions contain something that looks like a secret".to_string());
+            }
+            let mut lib = ctx.library.lock().unwrap();
+            let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
+            lib.save(&ctx.root_data_dir);
+            Ok(format!("shared helper '{}' (id {}, v{}) with the company library — every agent can now draw on it", item.name, item.id, item.version))
+        }
+        "goal_progress" => {
+            let id = args["goal_id"].as_str().ok_or("goal_progress needs args.goal_id")?;
+            let g = crate::goal_loops::note_goal(&cfg.data_dir, id, args["note"].as_str().unwrap_or(""), args["done"].as_bool() == Some(true))?;
+            Ok(format!("goal is now {}", g.status))
+        }
         "read_company_memory" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             let allowed = company_db::allowed_client_ids_for_memory(
@@ -2811,7 +2827,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             ))
         }
-        "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), ""),
+        "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), args["_thread"].as_str().unwrap_or("")),
         "manage_box" => {
             let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
             crate::box_api::request(cfg, admin, args, args["_thread"].as_str().unwrap_or(""))
