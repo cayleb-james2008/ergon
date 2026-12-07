@@ -1861,6 +1861,7 @@ pub fn execute_tool_full(
     name: &str,
     args: &Value,
 ) -> Result<String, String> {
+    crate::space_files::note_doing(name, args);
     match name {
         "list_plugins" => {
             let suite_filter = args["suite"].as_str().map(str::trim).unwrap_or("");

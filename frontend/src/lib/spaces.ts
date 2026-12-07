@@ -18,7 +18,9 @@ export type SpaceRow = {
   computer?: { name: string; online: boolean } | null;
 };
 
-export type SpaceMember = { person: string; name: string; role: SpaceRole; host: boolean; here: boolean; working: boolean };
+/** What a working agent is doing this moment: the tool, and the file it names. */
+export type Doing = { task: string; tool: string | null; path: string | null; since: number | null };
+export type SpaceMember = { person: string; name: string; role: SpaceRole; host: boolean; here: boolean; working: boolean; doing?: Doing | null };
 
 export type SpaceMessage = {
   id: string;

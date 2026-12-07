@@ -66,12 +66,16 @@ def send(e, sid, text, want_card=False):
     return {"status": st}, wait(e, sid, since, want_card=want_card), since
 
 
+DOING_SEEN = []  # what the space screen showed about agents at work, each look: (person, what it was asked, tool, file)
+
+
 def wait(e, sid, since, timeout=900, want_card=False):
     t0 = time.time()
     s = {}
     while time.time() - t0 < timeout:
-        time.sleep(4)
+        time.sleep(1.5)
         s = state(e, sid)
+        DOING_SEEN.extend((m["person"], d.get("task"), d.get("tool"), d.get("path")) for m in s.get("members", []) if (d := m.get("doing")))
         mine = [m for m in s.get("messages", []) if m.get("ts_ms", 0) >= since]
         done = any(m.get("role") in ("assistant", "error") for m in mine)
         cards = any(m.get("ui_cards") or m.get("cards") for m in mine)
@@ -307,7 +311,9 @@ def run_pc(binary, key, out, n):
         # 2. the editor's agent changes the real file on the computer; the host's screen is told as it happens
         landed = []
         watch_file(quote, "1,325", landed)
+        DOING_SEEN.clear()
         r, s, since = send(e, sid, "Add a line for Delivery, qty 1, $85.00 to quote-1042.md and update the total to $1,325.00.")
+        checks["while it worked the screen showed whose agent was on which file, and what it was asked"] = any(t and "Delivery" in t and f for _, t, _, f in DOING_SEEN)
         text = open(quote).read()
         step("coworker", "add a delivery line", said(s, since), {"send": r})
         checks["the editor's agent changed the real file on the host's computer"] = "Delivery" in text and "1,325" in text

@@ -604,7 +604,9 @@ pub fn state(w: &Who, id: &str) -> Result<Value, String> {
     let _ = files::sweep(&sdir, &folder, None);
     let mut who: Vec<(String, &str)> = vec![(s.host.clone(), "host")];
     who.extend(s.members.iter().map(|(p, a)| (p.clone(), a.as_str())));
-    let members: Vec<Value> = who.iter().map(|(p, r)| json!({"person": p, "name": name_of(w.people, p), "role": if *r == "host" { "drive" } else { r }, "host": *r == "host", "here": here.contains(p), "working": working.contains(p)})).collect();
+    let doing = files::doing_in(id);
+    let members: Vec<Value> = who.iter().map(|(p, r)| json!({"person": p, "name": name_of(w.people, p), "role": if *r == "host" { "drive" } else { r }, "host": *r == "host", "here": here.contains(p), "working": working.contains(p),
+        "doing": doing.iter().find(|d| d.0 == *p).map(|(_, task, now)| json!({"task": task, "tool": now.as_ref().map(|n| &n.0), "path": now.as_ref().and_then(|n| n.1.as_ref()), "since": now.as_ref().map(|n| n.2)}))})).collect();
     let messages = store(w.root, id).lock().unwrap_or_else(|p| p.into_inner()).thread_json(id).map_or(json!([]), |t| t["messages"].clone());
     let all = files::changes(&sdir);
     let recent: Vec<Value> = all[all.len().saturating_sub(40)..].iter().rev().map(|c| named(c, w.people)).collect();

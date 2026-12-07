@@ -33,6 +33,10 @@ pub struct ActiveRun {
     reads: Mutex<HashMap<String, Option<String>>>,
     touched: Mutex<HashSet<String>>,
     sdir: PathBuf,
+    /// What the agent is doing this moment: the tool and the file it names, for everyone watching the space.
+    doing: Mutex<Option<(String, Option<String>, u64)>>,
+    /// What the person asked for, in their words, so everyone can see what the agent is on.
+    task: Mutex<String>,
 }
 
 static ACTIVE: Mutex<Vec<Arc<ActiveRun>>> = Mutex::new(Vec::new());
@@ -53,6 +57,31 @@ pub fn current() -> Option<(String, String, bool)> {
 
 fn active_in(space: &str) -> Vec<Arc<ActiveRun>> {
     ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|r| r.space == space).cloned().collect()
+}
+
+/// The agent on this thread is about to use a tool: whoever watches the space sees what and on which file, as it happens.
+pub fn note_doing(tool: &str, args: &Value) {
+    CURRENT.with(|c| {
+        let Some(run) = c.borrow().as_ref().cloned() else { return };
+        let file = ["path", "to", "from", "file", "input_file"].iter().find_map(|k| args[*k].as_str()).and_then(|p| rel_in(&run, &run.folder.join(p.trim_start_matches("./"))));
+        *run.doing.lock().unwrap_or_else(|p| p.into_inner()) = Some((tool.to_string(), file, now_millis()));
+        crate::space_events::touch_dir(&run.sdir, "doing", &[]);
+    });
+}
+
+/// The agent on this thread says what it was asked to do.
+pub fn note_task(text: &str) {
+    CURRENT.with(|c| {
+        if let Some(run) = c.borrow().as_ref() {
+            *run.task.lock().unwrap_or_else(|p| p.into_inner()) = text.chars().take(160).collect();
+            crate::space_events::touch_dir(&run.sdir, "doing", &[]);
+        }
+    });
+}
+
+/// For each agent working in the space: who, what it was asked, and the tool and file it is on this moment.
+pub fn doing_in(space: &str) -> Vec<(String, String, Option<(String, Option<String>, u64)>)> {
+    active_in(space).iter().map(|r| (r.person.clone(), r.task.lock().unwrap_or_else(|p| p.into_inner()).clone(), r.doing.lock().unwrap_or_else(|p| p.into_inner()).clone())).collect()
 }
 
 pub fn working_people(space: &str) -> Vec<String> {
@@ -82,6 +111,8 @@ impl RunGuard {
             reads: Mutex::new(HashMap::new()),
             touched: Mutex::new(HashSet::new()),
             sdir: sdir.to_path_buf(),
+            doing: Mutex::new(None),
+            task: Mutex::new(String::new()),
         });
         ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).push(run.clone());
         CURRENT.with(|c| *c.borrow_mut() = Some(run.clone()));

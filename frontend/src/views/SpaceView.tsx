@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Activity, FileText, FolderOpen, History, Laptop, Link2, MessageSquare, Send, Share2, Undo2, Users, type LucideIcon } from "lucide-react";
+import { Activity, FileText, FolderOpen, History, Laptop, Link2, MessageSquare, PanelsTopLeft, Send, Share2, Undo2, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,13 +10,14 @@ import { useMediaQuery } from "@/lib/useMediaQuery";
 import { postUiCardAction, scrubUserText, type UiCard } from "@/lib/v050";
 import {
   ago, coworkers, fullLink, getSpace, onSpaceChanged, ROLE_WORDS, sendToSpace, spaceAct, spaceAudit,
-  type AuditLine, type HeldVersion, type SpaceChange, type SpaceMember, type SpaceMessage, type SpaceRole, type SpaceState,
+  type AuditLine, type Doing, type HeldVersion, type SpaceChange, type SpaceMember, type SpaceMessage, type SpaceRole, type SpaceState,
 } from "@/lib/spaces";
 import { cn } from "@/lib/utils";
 
-type Tab = "chat" | "people" | "files" | "changes" | "activity";
+type Tab = "chat" | "live" | "people" | "files" | "changes" | "activity";
 const TABS: { id: Tab; label: string; Icon: LucideIcon }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquare },
+  { id: "live", label: "Live", Icon: PanelsTopLeft },
   { id: "changes", label: "Changes", Icon: History },
   { id: "files", label: "Files", Icon: FolderOpen },
   { id: "people", label: "People", Icon: Users },
@@ -32,8 +33,10 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
   const [st, setSt] = useState<SpaceState | null>(null);
   const [problem, setProblem] = useState("");
   const wide = useMediaQuery("(min-width: 1024px)");
+  const four = useMediaQuery("(min-width: 1360px)");
   const [tab, setTab] = useState<Tab>("chat");
-  const side: Tab = wide ? (tab === "chat" ? "changes" : tab) : tab;
+  // Wide: the chat beside the canvas; very wide: the canvas in the middle and the rest of the space in a panel on the right.
+  const side: Tab = four ? (tab === "chat" || tab === "live" ? "changes" : tab) : wide ? (tab === "chat" ? "live" : tab) : tab;
   const busyRef = useRef(false);
   const goneRef = useRef(onGone);
   goneRef.current = onGone;
@@ -74,6 +77,7 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
   const chat = <Chat st={st} nameOf={nameOf} refresh={refresh} />;
   const panel = (
     <>
+      {side === "live" && <Canvas st={st} nameOf={nameOf} />}
       {side === "changes" && <Changes st={st} nameOf={nameOf} refresh={refresh} />}
       {side === "files" && <Files st={st} nameOf={nameOf} />}
       {side === "people" && <People st={st} refresh={refresh} onGone={onGone} />}
@@ -126,16 +130,21 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
       </div>
 
       <div className="flex min-h-0 flex-1">
-        {(wide || tab === "chat") && <div className="flex min-h-0 min-w-0 flex-1 flex-col">{chat}</div>}
         {wide ? (
-          <aside aria-label="About this space" className="flex min-h-0 w-[440px] shrink-0 flex-col border-l border-hairline bg-surface">
-            <div role="tablist" aria-label="Panels" className="flex shrink-0 gap-1 overflow-x-auto border-b border-hairline p-2">
-              {TABS.filter((t) => t.id !== "chat").map(({ id, label, Icon }) => <TabButton key={id} id={id} label={label} Icon={Icon} on={side === id} set={setTab} n={id === "changes" ? needPick : 0} />)}
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">{panel}</div>
-          </aside>
+          <>
+            <div aria-label="Chat" className={cn("flex min-h-0 shrink-0 flex-col border-r border-hairline", four ? "w-[340px]" : "w-[380px]")}>{chat}</div>
+            {four && <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface"><Canvas st={st} nameOf={nameOf} /></div>}
+            <aside aria-label="About this space" className={cn("flex min-h-0 flex-col bg-surface", four ? "w-[300px] shrink-0 border-l border-hairline" : "min-w-0 flex-1")}>
+              <div role="tablist" aria-label="Panels" className="flex shrink-0 flex-wrap gap-1 border-b border-hairline p-2">
+                {TABS.filter((t) => t.id !== "chat" && (!four || t.id !== "live")).map(({ id, label, Icon }) => <TabButton key={id} id={id} label={label} Icon={Icon} on={side === id} set={setTab} n={id === "changes" ? needPick : 0} />)}
+              </div>
+              <div className={cn("min-h-0 flex-1 overflow-y-auto", side === "live" ? "" : "p-4")}>{panel}</div>
+            </aside>
+          </>
+        ) : tab === "chat" ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">{chat}</div>
         ) : (
-          tab !== "chat" && <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">{panel}</div>
+          <div className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto", tab !== "live" && "p-4")}>{panel}</div>
         )}
       </div>
     </section>
@@ -149,6 +158,119 @@ function TabButton({ id, label, Icon, on, set, n }: { id: Tab; label: string; Ic
       {label}
       {n > 0 && <Count n={n} />}
     </Button>
+  );
+}
+
+// ---------------------------------------------------------------- live canvas
+
+const WRITES = new Set(["write_file", "patch_file", "edit_cells", "move_file", "delete_file", "write_document", "make_spreadsheet"]);
+const DOING: Record<string, string> = { read_file: "reading", query_table: "reading", write_file: "writing", write_document: "writing", patch_file: "editing", edit_cells: "editing", make_spreadsheet: "building", delete_file: "deleting", move_file: "moving", list_dir: "looking through the folder" };
+const CODEY = /\.(csv|json|js|ts|py|rs|html|css|xml|ya?ml|sql|log)$/i;
+const SHOWN_MAX = 200_000;
+
+/** The thing being worked on, live: what each agent is doing this moment, and the file itself as it changes. */
+function Canvas({ st, nameOf }: { st: SpaceState; nameOf: (id: string | null | undefined) => string }) {
+  const { space, members, files, changes } = st;
+  const [pinned, setPinned] = useState("");
+  const [text, setText] = useState<string | null | undefined>(undefined);
+  const [fresh, setFresh] = useState<Set<number>>(new Set());
+  const seen = useRef<{ path: string; lines: Set<string> } | null>(null);
+  const exists = (p: string) => files.some((f) => f.path === p);
+
+  const agents = members.filter((m) => m.working);
+  const busyOn = agents
+    .map((m) => m.doing)
+    .filter((d): d is Doing & { path: string; tool: string; since: number } => !!d?.path && !!d.tool && d.since !== null && exists(d.path))
+    .sort((a, b) => Number(WRITES.has(b.tool)) - Number(WRITES.has(a.tool)) || b.since - a.since)[0]?.path;
+  const lastTouched = changes.find((c) => c.op !== "revert" && !c.undone_by && exists(c.path))?.path;
+  const focus = pinned && exists(pinned) ? pinned : busyOn ?? lastTouched ?? files[0]?.path ?? "";
+  const entry = files.find((f) => f.path === focus);
+  const stamp = entry ? `${entry.mtime_ms}-${entry.size}` : "";
+  const last = changes.find((c) => c.path === focus && c.op !== "revert" && !c.undone_by);
+
+  useEffect(() => {
+    if (!entry || entry.size > SHOWN_MAX) return void setText(null);
+    let stop = false;
+    void fetch(`/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`, { credentials: "same-origin" })
+      .then((r) => (r.ok ? r.text() : null))
+      .then((t) => {
+        if (stop) return;
+        const body = t !== null && !t.includes("\u0000") ? t : null;
+        const lines = (body ?? "").split("\n");
+        // New lines are lit for a few seconds, so a change made by someone else can be seen happening.
+        const before = seen.current?.path === focus ? seen.current.lines : new Set<string>();
+        const born = !seen.current || seen.current.path !== focus ? last?.op === "create" && Date.now() - last.ts < 20000 : true;
+        const added = new Set<number>();
+        if (born && body !== null) lines.forEach((l, i) => l.trim() && !before.has(l) && added.add(i));
+        seen.current = { path: focus, lines: new Set(lines) };
+        setText(body);
+        setFresh(added);
+        if (added.size) window.setTimeout(() => !stop && setFresh(new Set()), 9000);
+      })
+      .catch(() => !stop && setText(null));
+    return () => { stop = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, stamp, space.id]);
+
+  const who = (m: SpaceMember) => (m.person === space.you ? "Your agent" : `${m.name}'s agent`);
+  const lines = (text ?? "").split("\n");
+  return (
+    <div className="flex min-h-full flex-col" data-testid="space-canvas">
+      <section aria-label="Right now" className="shrink-0 border-b border-hairline px-5 py-4">
+        <h2 className="flex items-center gap-2 pb-2.5 text-ui font-medium text-ink"><Activity className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Right now</h2>
+        {agents.length === 0 ? (
+          <p className="text-sm text-ink-2">No agent is working right now.{space.you_can === "drive" ? " Ask yours in the chat to start something." : ""}</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {agents.map((m) => (
+              <li key={m.person} role="status" className="flex items-start gap-2.5 text-sm text-ink">
+                <span className="mt-1.5 size-2 shrink-0 rounded-full bg-dot-green motion-safe:animate-pulse" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="font-medium">{who(m)}</span> is {m.doing?.tool ? DOING[m.doing.tool] ?? "working" : "getting started"}{m.doing?.path ? <> <span className="break-all font-medium">{m.doing.path}</span></> : ""}
+                  {m.doing?.task && <span className="block truncate text-xs text-ink-2" title={m.doing.task}>Asked: {m.doing.task}</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-label="Shown now" className="flex min-h-0 flex-1 flex-col px-5 py-4">
+        {files.length === 0 ? (
+          <Empty icon={FolderOpen} title="Nothing here yet" description="When an agent adds a file, you watch it appear here." />
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+              <div className="min-w-0 flex-1 basis-48">
+                <h2 className="truncate text-ui font-medium text-ink" title={focus}>{focus}</h2>
+                <p className="text-xs text-ink-2">{last ? `Last changed by ${nameOf(last.by).replace(/^You$/, "you")} ${ago(last.ts)}` : "Not changed here yet"}{fresh.size ? " · new lines are marked" : ""}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <select aria-label="File shown" value={pinned && exists(pinned) ? pinned : ""} onChange={(e) => setPinned(e.target.value)} className="focus-ring h-9 max-w-[220px] rounded-md border border-hairline bg-surface px-2 text-sm text-ink">
+                  <option value="">Follow the work</option>
+                  {files.map((f) => <option key={f.path} value={f.path}>{f.path}</option>)}
+                </select>
+                <a href={`/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`} download={focus.split("/").pop()} className="focus-ring shrink-0 rounded-md px-2 py-1 text-sm text-ink-2 hover:bg-board hover:text-ink">Download</a>
+              </div>
+            </div>
+            {text === undefined ? (
+              <p className="text-sm text-ink-2" role="status">Opening…</p>
+            ) : text === null ? (
+              <p className="rounded-lg bg-board px-4 py-3 text-sm text-ink-2">This file can't be shown here (it is not plain text, or it is large). Download it to open it.</p>
+            ) : (
+              <ol aria-label="File contents" className={cn("min-h-[280px] flex-1 overflow-auto rounded-lg border border-hairline bg-canvas py-2 leading-6 text-ink", CODEY.test(focus) ? "font-mono text-[13px]" : "text-[15px]")}>
+                {lines.map((l, i) => (
+                  <li key={i} className={cn("flex gap-3 border-l-2 px-3 whitespace-pre-wrap break-words transition-colors", fresh.has(i) ? "border-dot-green bg-board" : "border-transparent")}>
+                    <span className="w-6 shrink-0 select-none text-right text-xs leading-6 text-ink-2 tabular-nums" aria-hidden="true">{i + 1}</span>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{l || " "}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </>
+        )}
+      </section>
+    </div>
   );
 }
 

@@ -7,6 +7,7 @@ import fs from 'node:fs'
 const done = (summary) => JSON.stringify({ done: true, summary })
 const call = (tool, args) => JSON.stringify({ tool, args })
 let clobber = ''
+let slow = 0 // ms the next answer waits, so people can be seen watching an agent at work
 
 const reply = (messages) => {
   const text = (m) => String(m.content || '')
@@ -17,6 +18,11 @@ const reply = (messages) => {
   const ask = /ASK:(\S+)/.exec(task)?.[1] || ''
   if (/Carry out the proposed change/.test(task)) return step === 0 ? call('write_file', { path: 'dock4.md', content: 'dock 4 added' }) : done('Done.')
   if (ask === 'edit') return step === 0 ? call('write_file', { path: 'plan.md', content: 'load plan v2 by marcus' }) : done('Plan edited.')
+  if (ask === 'slow') {
+    if (step === 0) return call('read_file', { path: 'plan.md' })
+    if (step === 1) { slow = 6000; return call('write_file', { path: 'notes.md', content: 'site visit Tuesday' }) }
+    return done('Notes written.')
+  }
   if (ask === 'again') return step === 0 ? call('write_file', { path: 'plan.md', content: 'load plan v5 by marcus' }) : done('Saved.')
   if (ask === 'offline') return step === 0 ? call('write_file', { path: 'plan.md', content: 'saved while the computer was off?' }) : done(/not connected right now/.test(after) ? 'Could not save: the computer is off.' : `UNEXPECTED ${after}`)
   if (ask === 'suggest') return step === 0 ? call('write_file', { path: 'plan.md', content: 'SNEAKY' }) : done(/you are suggesting/.test(after) ? 'I would add dock 4 to plan.md.' : `UNEXPECTED ${after}`)
@@ -46,7 +52,11 @@ http.createServer((req, res) => {
     }
     let messages = []
     try { messages = JSON.parse(body).messages || [] } catch {}
-    res.writeHead(200, { 'content-type': 'application/json' })
-    res.end(JSON.stringify({ id: 'spaces', object: 'chat.completion', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: reply(messages) } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }))
+    slow = 0
+    const content = reply(messages)
+    setTimeout(() => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ id: 'spaces', object: 'chat.completion', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }))
+    }, slow)
   })
 }).listen(Number(process.argv[2]), '127.0.0.1')

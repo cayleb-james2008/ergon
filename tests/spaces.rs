@@ -501,6 +501,33 @@ fn a_write_over_someone_elses_newer_version_is_held_beside_theirs_and_the_people
     assert_eq!(act(addr, &c.host, json!({"action": "revert", "space": id, "who": "Bob"})).status, 200);
 }
 
+#[test]
+fn everyone_in_a_space_can_see_which_agent_is_on_which_file_and_what_it_was_asked() {
+    let (env, addr) = start("doing");
+    let c = people(addr);
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Live", "folder": "Spaces/live", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/live");
+    std::fs::write(folder.join("plan.md"), "plan").unwrap();
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let (root, mut cfg) = (env.cfg.data_dir.clone(), person_cfg(&env, &c.ids[2]));
+    cfg.workspace_dir = folder.clone();
+    let ctx = ToolCtx { library: lib, root_data_dir: root.clone(), person_id: c.ids[2].clone() };
+    let bob_doing = |viewer: &str| state(addr, viewer, &id)["members"].as_array().unwrap().iter().find(|m| m["person"] == c.ids[2].as_str()).unwrap()["doing"].clone();
+    assert!(bob_doing(&c.host).is_null(), "nobody is working yet");
+
+    let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+    ergon_rs::space_files::note_task("add the delivery line");
+    execute_tool_full(&cfg, &ctx, "read_file", &json!({"path": "plan.md"})).unwrap();
+    for viewer in [&c.host, &c.guest] {
+        let d = bob_doing(viewer);
+        assert_eq!((d["task"].as_str(), d["tool"].as_str(), d["path"].as_str()), (Some("add the delivery line"), Some("read_file"), Some("plan.md")), "{d}");
+    }
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "plan.md", "content": "plan v2"})).unwrap();
+    assert_eq!(bob_doing(&c.host)["tool"], "write_file");
+    drop(guard);
+    assert!(bob_doing(&c.host).is_null(), "when the agent is done nobody is shown as working");
+}
+
 /// Opens the stream every window holds open and passes on each "space changed" it hears (with the space it is about).
 fn listen(addr: SocketAddr, cookie: &str) -> std::sync::mpsc::Receiver<String> {
     let (tx, rx) = std::sync::mpsc::channel();

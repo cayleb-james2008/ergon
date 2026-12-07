@@ -31,6 +31,7 @@ pub(super) fn start_run(state: &Arc<AppState>, runtime: &Arc<PersonRuntime>, per
             let _ = crate::space_device::pull(&root, &space, false);
         }
         let _guard = RunGuard::enter(&spaces::dir(&root, &space.id), &space.id, &folder, &pid, &space.host, suggest);
+        crate::space_files::note_task(&msg);
         let task = if suggest {
             format!("[{asker}] {msg}\n\n(You are only suggesting. Look at what you need but change nothing, and reply with the specific change you would make and why, in a few sentences.)")
         } else if let Some(why) = offline {
