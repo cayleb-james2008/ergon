@@ -1,5 +1,6 @@
 import { PLACES } from "@/shell/PhoneNav";
-import { Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Menu, PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -8,7 +9,7 @@ import { DeskSheet } from "@/shell/DeskSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
-import type { AuthMePayload, Status, SupportTicket } from "@/lib/api";
+import { call, type AuthMePayload, type Status, type SupportTicket } from "@/lib/api";
 import { type AgentIdentity } from "@/lib/v050";
 import type { AppFace, ThemeSetting, UiMode } from "@/state/useErgonState";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,8 @@ type SidebarProps = {
   serverMode: "employee" | "manager";
   onSignedOut: () => Promise<void>;
   onNavigate: (next: AppFace) => void;
+  /** Hand the agent a job in chat. */
+  onAsk: (text: string) => void;
   onSubmitTicket: (input: {
     summary: string;
     details: string;
@@ -37,6 +40,32 @@ type SidebarProps = {
     includeScreen: boolean;
   }) => Promise<SupportTicket | null>;
 };
+
+/** The person's own skills: one tap hands the agent the job. */
+function Skills({ onAsk, close }: { onAsk: (text: string) => void; close?: () => void }) {
+  const [skills, setSkills] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    void call<{ installed?: { id: string; kind: string; name: string }[] }>("/api/suite").then((r) => {
+      if (r.ok) setSkills((r.data.installed ?? []).filter((i) => i.kind === "skill").slice(0, 8));
+    });
+  }, []);
+  if (skills.length === 0) return null;
+  return (
+    <section aria-label="Your skills" className="mt-4">
+      <h2 className="px-2.5 pb-1 text-sm font-medium text-ink">Your skills</h2>
+      <ul>
+        {skills.map((k) => (
+          <li key={k.id}>
+            <Button variant="ghost" size="sm" onClick={() => { close?.(); onAsk(`Use my ${k.name} skill.`); }} className="h-9 w-full justify-start gap-2.5 text-sm font-normal text-ink-2">
+              <Sparkles className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">{k.name}</span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 function SidebarInner({
   collapsed,
@@ -53,6 +82,7 @@ function SidebarInner({
   serverMode,
   onSignedOut,
   onNavigate,
+  onAsk,
   onSubmitTicket,
   isMobile,
   closeMenu,
@@ -111,6 +141,7 @@ function SidebarInner({
             </li>
           ))}
         </ul>
+        {!collapsed && <Skills onAsk={onAsk} close={closeMenu} />}
       </nav>
 
       {/* Bottom footer: Need Help + Settings */}
@@ -173,6 +204,7 @@ export function Sidebar(props: SidebarProps) {
             props.onMobileOpenChange(false);
             props.onNavigate(next);
           }}
+          onAsk={props.onAsk}
           onSubmitTicket={props.onSubmitTicket}
         />
       </VaulSideDrawer>
@@ -202,6 +234,7 @@ export function Sidebar(props: SidebarProps) {
         serverMode={props.serverMode}
         onSignedOut={props.onSignedOut}
         onNavigate={props.onNavigate}
+        onAsk={props.onAsk}
         onSubmitTicket={props.onSubmitTicket}
       />
     </aside>

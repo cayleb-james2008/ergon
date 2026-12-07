@@ -194,8 +194,16 @@ try {
       await frame.getByRole("button", { name: "Get a quote" }).click();
       await frame.getByText("Quote ready: $1,240.00").waitFor({ timeout: 5000 });
       await shot(mm, "11-app-in-library");
+      // The same app opens in the desk's right-hand workspace, still without a new tab.
+      await mm.getByRole("button", { name: "Chat", exact: true }).first().click();
+      await mm.getByRole("button", { name: "Workspace" }).click();
+      await mm.getByRole("tab", { name: "Apps" }).click();
+      await mm.getByRole("button", { name: /Furniture estimator/ }).click();
+      await mm.frameLocator('iframe[title="Furniture estimator"]').getByRole("heading", { name: "Furniture estimator" }).waitFor({ timeout: 10000 });
+      await shot(mm, "11b-app-in-workspace");
+      const tabs = ctx.pages().length;
       await ctx.close();
-      return { pass: pub.ok(), detail: `publish ${pub.status()}` };
+      return { pass: pub.ok() && tabs === 1, detail: `publish ${pub.status()} tabs ${tabs}` };
     } finally {
       app.close();
     }
