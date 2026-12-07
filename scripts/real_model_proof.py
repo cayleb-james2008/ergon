@@ -180,7 +180,9 @@ PRIVATE = "PRIVATE-NOTE-5521"
 
 
 def idea_of(text):
-    return next((k for k in ("cookie", "receipt", "poster", "text") if k in text.lower()), "?")
+    # The first one named is the subject: a poster idea may go on to mention the cookie.
+    t = text.lower()
+    return min((k for k in TRUTH if k in t), key=t.index, default="?")
 
 
 def growth(box):
