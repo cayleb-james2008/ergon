@@ -112,6 +112,19 @@ function summarizeForTitle(text: string): string {
   return `${first.slice(0, 53).trimEnd()}…`;
 }
 
+/** An answer that has a summary card keeps its first sentence up front; the rest is one tap away, never cut. */
+function FoldedAnswer({ text, folded }: { text: string; folded: boolean }) {
+  const [more, setMore] = useState(false);
+  const first = folded ? text.match(/^.+?[.!?](?=\s|$)/s)?.[0] ?? "" : "";
+  if (!folded || more || first.length === 0 || text.length - first.length < 40) return <Prose text={text} />;
+  return (
+    <>
+      <Prose text={first} />
+      <button type="button" onClick={() => setMore(true)} className="focus-ring mt-1 rounded text-sm text-ink-2 underline underline-offset-2 hover:text-ink">More detail</button>
+    </>
+  );
+}
+
 export function ChatSpine({
   threadId,
   identity,
@@ -528,7 +541,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {isUser ? scrubUserText(msg.content) : <Prose text={scrubUserText(msg.content)} />}
+                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer text={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard" && c.topic !== "email"))} />}
                       </div>
                     )}
 
