@@ -25,10 +25,12 @@ pub const PORTABLE: &[&str] = &[
     "company/desk/estimating/contracts.json",
     "company/desk/board.json",
     "company/files.json",
+    "identity.json",
+    "company/desk/mail.json",
 ];
 
 /// Whole folders a preset may also carry (the shared drive's files, imported company records), as base64.
-const ASSET_DIRS: &[&str] = &["company/files/", "company/imports/"];
+const ASSET_DIRS: &[&str] = &["company/files/", "company/imports/", "workspace/website/"];
 const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 
 fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
@@ -132,6 +134,12 @@ pub fn apply(root: &Path, preset: &Value) -> Result<Vec<(String, &'static str)>,
         }
         let bytes = serde_json::to_vec_pretty(&safe(path, preset["files"][path].clone())).map_err(|e| e.to_string())?;
         atomic_write_bytes_with_mode(&full, &bytes, Some(0o600)).map_err(|e| format!("write {path}: {e}"))?;
+    }
+    // The website travels as plain files; publishing needs it to be a git folder, so it becomes one here.
+    let site = root.join("workspace/website");
+    if site.is_dir() && !site.join(".git").exists() && plan.iter().any(|(p, _)| p.starts_with("workspace/website/")) {
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&site).args(["-c", "user.name=Ergon", "-c", "user.email=ergon@localhost"]).args(args).output().is_ok_and(|o| o.status.success());
+        let _ = git(&["init", "-q"]) && git(&["add", "-A"]) && git(&["commit", "-q", "-m", "Company website"]);
     }
     Ok(plan)
 }

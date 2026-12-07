@@ -122,7 +122,7 @@ export function DeskView({ isAdmin }: { isAdmin: boolean }) {
 
       {est && <div className="grid min-w-0 gap-2 sm:grid-cols-3 sm:gap-3">
         <MetricCard label="Waiting on you" value={waiting} context={waiting ? "Estimates to approve or send" : "Nothing waiting"} />
-        <MetricCard label="Mail routed" value={routed} context={`In ${nameOf(who)}'s view`} />
+        <MetricCard label="Mail routed" value={routed} context={who ? `In ${nameOf(who)}'s view` : "Across the company"} />
         <MetricCard label="Customer jobs" value={contracts.length} context="Priced from your price list" />
       </div>}
 

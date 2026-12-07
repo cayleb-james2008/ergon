@@ -348,6 +348,10 @@ pub fn redact_host_paths(input: &str) -> String {
     out
 }
 
+fn id_is_bridge(args: &Value) -> bool {
+    args["plugin_id"].as_str() == Some("local-mcp-bridge")
+}
+
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------
@@ -2341,8 +2345,8 @@ fn system_prompt_for_session(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word, even when you also saved it to a file.\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
+         - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
          {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
@@ -3131,7 +3135,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
                         .join(" ")
                 })
                 .unwrap_or_else(|| "a connected app".to_string());
-            format!("Working in {pname}")
+            if id_is_bridge(args) { "Using your connected tools".to_string() } else { format!("Working in {pname}") }
         }
         "list_plugins" => "Checking which apps are connected".to_string(),
         "invoke_connector" => "Sending it to the connected app".to_string(),
@@ -3163,7 +3167,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
         "update_identity" => "Updating agent name and personality".to_string(),
         "memory_reflect" => "Consolidating workspace insights".to_string(),
-        "emit_ui_card" => "Preparing interactive card".to_string(),
+        "emit_ui_card" => "Putting the answer on a card".to_string(),
         "harness_steward" => "Updating personal workspace skills".to_string(),
         "discover_software" | "run_cli_adapter" => "Checking local tool".to_string(),
         "desktop_action" => match (args["action"].as_str().unwrap_or(""), path_label) {
