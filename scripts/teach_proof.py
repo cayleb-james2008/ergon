@@ -510,7 +510,7 @@ def run_ladder(binary, key, llm, task, out):
     return result
 
 
-def wait_idle(e, limit=900):
+def wait_idle(e, limit=2700):
     """A yes on a tool card starts a follow-on run on the server; wait until nothing is running."""
     t0 = time.time()
     time.sleep(1)
@@ -531,13 +531,13 @@ def run_route(binary, key, llm, task, out):
     os.makedirs(ws, exist_ok=True)
     task["setup"](ws)
     task = dict(task, facts=task["facts"].format(url=app.url))
-    log, sends, cards, checks = [], [], [], {}
+    log, sends, checks = [], [], {}
     try:
         message, body = task["ask"].format(url=app.url), {"attachments": SLIPS}
         for turn in range(12):
             log.append({"who": "employee", "text": message})
             t0 = time.time()
-            status, reply = e.call("POST", "/api/chat", {**body, "message": message, "thread_id": "main"})
+            status, reply = e.call("POST", "/api/chat", {**body, "message": message, "thread_id": "main"}, timeout=2700)
             body = {}
             if status != 200:
                 log.append({"who": "error", "status": status, "text": str(reply)[:600]})
@@ -547,7 +547,6 @@ def run_route(binary, key, llm, task, out):
                 wait_idle(e)
                 offers = pending_offers(e)
                 for o in offers:
-                    cards.append(f"{o.get('summary')}\n{o.get('detail')}")
                     log.append({"who": "tool card, said yes", "summary": o.get("summary"), "detail": o.get("detail")})
                     e.call("POST", f"/api/decisions/{o['id']}/approve", {})
                 if offers:
@@ -575,7 +574,8 @@ def run_route(binary, key, llm, task, out):
         steps = [m["content"] for m in thread.get("messages", []) if m.get("role") == "step"]
         _, lib = e.call("GET", "/api/library")
         learned = [i for i in lib.get("items", []) if i.get("origin") == "learned"]
-        made = written_text(ws, SLIPS) + "\n".join(cards + steps)
+        # Only what the saved tool itself printed when run: reading a slip also shows every PO.
+        made = "\n".join(s for s in steps for i in learned if s.startswith(f"Tool: {i['id']}\n"))
         got = [p["row"] for p in app.posts if p["row"]]
         pairs = sorted((str(r["po"]), str(r["qty"]).removesuffix(".0")) for r in got)
         route = app.url + "api/receive"
@@ -587,6 +587,8 @@ def run_route(binary, key, llm, task, out):
         log.append({"who": "steps", "items": steps})
         log.append({"who": "stand-in app", "gets": app.gets, "posts": app.posts})
         log.append({"who": "library", "items": [{"id": i["id"], "name": i.get("name"), "source": i.get("source")} for i in learned]})
+    except Exception as ex:  # noqa: BLE001 - keep the conversation so far in the record
+        log.append({"who": "crashed", "text": repr(ex)[:600]})
     finally:
         e.stop()
         app.stop()
@@ -819,7 +821,7 @@ def main():
         except Exception as ex:  # noqa: BLE001 - one task's crash must not hide the others' results
             r = {"task": t["name"], "role": t["role"], "passed": False, "checks": {"ran to the end": False}, "error": repr(ex)[:500]}
         r["try"] = n
-        print(f"{t['name']} try {n}: {'PASS' if r['passed'] else 'FAIL'}", flush=True)
+        print(f"{t['name']} try {n}: {'PASS' if r['passed'] else 'FAIL'} {r.get('error', '')}".rstrip(), flush=True)
         return r
 
     import concurrent.futures
