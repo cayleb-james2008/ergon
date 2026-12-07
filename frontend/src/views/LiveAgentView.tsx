@@ -1,6 +1,5 @@
 import { useMemo } from "react";
-import { CheckCircle2, Circle, Loader2, Monitor, PanelRight, Target } from "lucide-react";
-import { BorderTrail } from "@/components/ui/border-trail";
+import { CheckCircle2, Circle, Loader2, PanelRight, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ProgressCircle } from "@/components/ProgressCircle/ProgressCircle";
 import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
@@ -15,6 +14,7 @@ import {
 } from "@/lib/v050";
 import type { UiMode } from "@/state/useErgonState";
 import { TeamView } from "@/views/team/TeamView";
+import { CheckChips, NeedsYourCall, openQuestions, VisualProgress } from "@/views/team/ProgressParts";
 
 // Live View is Ergon's Fleet: the goal, what the agent planned for it (if anything), and the team working on it.
 export function LiveAgentView({
@@ -45,8 +45,7 @@ export function LiveAgentView({
   const plan = activeSwarm?.plan;
   const members = activeSwarm?.members ?? [];
   const board = activeSwarm?.board ?? [];
-  const latestCapture = (activeSwarm?.captures ?? []).at(-1);
-  const isRunning = busy || swarm?.status === "running";
+  const captures = activeSwarm?.captures ?? [];
 
   // Steps exist only when the agent planned some for this task; there are no preset ones.
   const steps = plan?.tasks ?? [];
@@ -107,16 +106,11 @@ export function LiveAgentView({
           </section>
         )}
 
-        {latestCapture && (
-          <section className="relative flex flex-col gap-2.5 overflow-clip">
-            <SectionTitle icon={Monitor} title="What the team sees" />
-            <div className="relative overflow-clip rounded-card border border-hairline bg-surface p-3 shadow-card">
-              {isRunning && <BorderTrail size={48} className="bg-blue" />}
-              <img src={latestCapture.url} alt={scrubUserText(latestCapture.caption || "Live capture")} className="h-56 w-full rounded-md border border-hairline object-cover" />
-              <p className="mt-2 text-[15px] text-ink-2">{scrubUserText(latestCapture.caption)}</p>
-            </div>
-          </section>
-        )}
+        {swarm && <NeedsYourCall items={openQuestions(board)} members={members} onAnswer={(agent, text) => onPostBoardMessage(swarm.id, `@${agent} ${text}`)} />}
+
+        {swarm && <CheckChips members={members} board={board} />}
+
+        <VisualProgress captures={captures} />
 
         {swarm ? (
           <TeamView swarmId={swarm.id} members={members} board={board} onPost={(id, text) => onPostBoardMessage(id, text)} />
