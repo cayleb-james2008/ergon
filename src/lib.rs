@@ -125,7 +125,7 @@ use std::sync::{Arc, Mutex};
 pub const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 pub const NO_KEY_ERROR: &str =
     "no model key configured: set ERGON_MODEL_API_KEY so the agent can reach its model. Ergon will not fabricate an answer without one.";
-pub const STEP_CAP: usize = 24;
+pub const STEP_CAP: usize = 48;
 pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
 
@@ -1714,15 +1714,16 @@ impl Store {
             t.messages
                 .iter()
                 .rev()
-                .filter(|m| m.role == "user" || m.role == "assistant")
+                .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
                 .take(13)
                 .any(|m| m.outside)
         })
     }
 
     /// The conversation so far, as model messages: the last 12
-    /// user/assistant turns (step and error lines are the ledger, not
-    /// conversation), each truncated. Without this the agent saw only
+    /// user/assistant turns (step lines are the ledger, not conversation),
+    /// each truncated. A request that failed shows how it ended: left
+    /// unanswered, the agent took it up again whatever was asked next. Without this the agent saw only
     /// the current task — a thread was a log, not a conversation, and
     /// "now change it" had nothing to refer to.
     pub fn history_json(&self, thread_id: &str) -> Vec<Value> {
@@ -1732,7 +1733,7 @@ impl Store {
         let turns: Vec<&ChatMessage> = t
             .messages
             .iter()
-            .filter(|m| m.role == "user" || m.role == "assistant")
+            .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
             .collect();
         turns
             .iter()
@@ -1740,7 +1741,11 @@ impl Store {
             .map(|m| {
                 json!({
                     "role": if m.role == "user" { "user" } else { "assistant" },
-                    "content": truncate(&m.content, 1500),
+                    "content": if m.role == "error" {
+                        format!("{}\n(That request ended here. Go back to it only if asked.)", truncate(&m.content, 1500))
+                    } else {
+                        truncate(&m.content, 1500)
+                    },
                 })
             })
             .collect()
@@ -3520,8 +3525,7 @@ fn run_loop(
     let mut steps: Vec<String> = prior_steps.to_vec();
 
     // Two caps, both enforced: this loop's own step cap, and the
-    // whole run's shared model-call budget (STEP_CAP by default, or up to
-    // MAX_COMPACTED_STEPS = 48 when compacted multi-step execution is enabled).
+    // whole run's shared model-call budget (STEP_CAP unless the caller asks for fewer).
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
     let mut claim_checked = false;
@@ -4254,6 +4258,11 @@ fn run_loop(
         if let Some(nudge) = loop_nudge {
             spotlighted.push_str("\n\n");
             spotlighted.push_str(&nudge);
+        }
+        // Work that stops at the limit gives the person nothing, so the agent hears it coming.
+        let steps_left = (step_cap - local_steps).min(total_budget_cap.saturating_sub(*budget));
+        if steps_left == 8 || steps_left == 2 {
+            spotlighted.push_str(&format!("\n\nNote: {steps_left} steps left. Make what was asked from what you have, then reply done and say plainly what is finished and what is missing."));
         }
         messages.push(json!({
             "role": "user",
