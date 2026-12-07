@@ -566,6 +566,12 @@ export function useErgonState() {
       upsertCardInMessages(d.card as UiCard, typeof d.message_id === "string" ? d.message_id : undefined);
     };
 
+    // Answered somewhere else (Today, a phone): update the card if this chat holds it, and add nothing if not.
+    const handleUiCardSettled = (ev: MessageEvent) => {
+      const card = parseData(ev)?.card as UiCard | undefined;
+      if (card) setMessages((prev) => prev.map((m) => (m.cards?.some((c) => c.id === card.id) ? { ...m, cards: m.cards.map((c) => (c.id === card.id ? card : c)) } : m)));
+    };
+
     const handleSwarmBoardMsg = (ev: MessageEvent) => {
       const d = parseData(ev) as SwarmBoardMessage | null;
       if (!d) return;
@@ -700,7 +706,7 @@ export function useErgonState() {
           agent_tool_activity: handleAgentToolActivity,
           file_written: handleFileWritten,
           ui_card_upsert: handleUiCard,
-          ui_card_resolve: handleUiCard,
+          ui_card_resolve: handleUiCardSettled,
           swarm_board_msg: handleSwarmBoardMsg,
           swarm_member_state: handleSwarmMemberState,
           swarm_plan_updated: handleSwarmPlanUpdated,
