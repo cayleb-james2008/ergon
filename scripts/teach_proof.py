@@ -220,6 +220,194 @@ MORE_TASKS = [
 ]
 
 
+def day_setup(ws):
+    day = os.path.join(HERE, "..", "evidence", "teach", "agent-made", "day")
+    for f in ("mail.csv", "new-orders.csv", "deliveries.csv"):
+        shutil.copy(os.path.join(day, f), os.path.join(ws, f))
+
+
+def day_next(ws):
+    """The next day's files for the coworker: same columns, new rows."""
+    files = {
+        "mail.csv": "From,Subject,Body\nOak Street Dental,Need chairs ASAP,Waiting room chairs broke\nWillow Arts,Hello,Just saying hi\nElm Park School,Today: install time?,What time today\n",
+        "new-orders.csv": "Order,Customer,Item,Qty,Status\nSO-3201,Willow Arts,Easel stand ES-4,10,new\nSO-3202,Elm Park School,Folding chair FC-20,60,entered\n",
+        "deliveries.csv": "Order,Customer,Promised,Delivered\nD-601,Aspen Clinic,2026-12-03,2026-12-05\nD-602,Spruce Hall,2026-12-09,\nD-603,Ivy Dental,2026-12-04,\n",
+    }
+    for f, t in files.items():
+        with open(os.path.join(ws, f), "w") as fh:
+            fh.write(t)
+
+
+DAY_FACTS = ("My day: first mail.csv, I list what is urgent (anything saying urgent, today or asap) in Urgent mail.md. "
+             "Then new-orders.csv: only Status new rows go to orders-to-enter.csv with columns Customer, Product code (the code at the end of the Item, like FC-20), Quantity, Our ref (the Order number). "
+             "Then deliveries.csv: late means delivered after Promised, or not delivered and Promised before today; list them in Late deliveries.md. "
+             "Last, Day summary.md with the three counts. Today is 2026-12-06. The files keep the same names and columns every day. Nothing is ever sent or typed into another program; I check everything. "
+             "Small reusable tools for each step and one that runs the whole day are fine.")
+
+# The complexity ladder: one job with several outputs, a connected batch, then a whole day taught by video or by description.
+LADDER_TASKS = [
+    {
+        "name": "law-month-end", "role": "Priya, office manager at a law firm", "rung": 2,
+        "setup": lambda ws: (csv_file("time-entries-nov.csv", "Date,Lawyer,Client,Hours,Billable\n2026-11-03,Calder,Hutton Farms,2.5,yes\n2026-11-04,Finch,Hutton Farms,1.25,yes\n2026-11-05,Calder,Rivera Estate,3,yes\n2026-11-06,Finch,Rivera Estate,0.5,no\n2026-11-12,Finch,Lake Dental,2.75,yes\n")(ws),
+                             csv_file("rates.csv", "Lawyer,Rate\nCalder,300\nFinch,200\n")(ws)),
+        "files": ["time-entries-nov.csv", "rates.csv"],
+        "ask": "Month end is a whole process for me: billable hours per client, then an invoice draft for each client at each lawyer's rate. Can you learn it and take it over?",
+        "facts": "Files: time-entries-nov.csv (next month time-entries-dec.csv) and rates.csv. Only Billable yes rows count. Hours per client go in billable-hours.md. "
+                 "Then one invoice draft per client in invoices.md: each line lawyer, hours, rate, amount (hours x rate) and the client total. "
+                 "November: Hutton Farms = Calder 2.5 x 300 = 750 + Finch 1.25 x 200 = 250, total 1000; Rivera Estate = Calder 3 x 300 = 900; Lake Dental = Finch 2.75 x 200 = 550. Nothing gets sent.",
+        "run": "Please run the whole month end now on time-entries-nov.csv and rates.csv.",
+        "expect": ["1000", "900", "550"], "reject": [],
+        "coworker_setup": csv_file("time-entries-dec.csv", "Date,Lawyer,Client,Hours,Billable\n2026-12-01,Finch,Lake Dental,2,yes\n2026-12-02,Calder,Lake Dental,1,yes\n2026-12-03,Calder,Hutton Farms,1,no\n"),
+        "coworker_files": {"rates.csv": "Lawyer,Rate\nCalder,300\nFinch,200\n"},
+        "coworker_ask": "Can you run Priya's month end for December? The file is time-entries-dec.csv with rates.csv.",
+        "coworker_expect": ["700"],
+    },
+    {
+        "name": "restaurant-week", "role": "Marco, kitchen manager", "rung": 3,
+        "setup": lambda ws: (csv_file("inventory-count.csv", "Item,On hand,Par,Unit,Supplier\nOlive oil,2,6,bottles,Sysco\nFlour,40,25,lb,Sysco\nTomatoes,8,20,lb,Valley Produce\nBasil,1,4,bunches,Valley Produce\n")(ws),
+                             csv_file("prices.csv", "Item,Price\nOlive oil,12\nFlour,1\nTomatoes,2\nBasil,3\n")(ws),
+                             csv_file("budget.csv", "Supplier,Weekly budget\nSysco,40\nValley Produce,40\n")(ws)),
+        "files": ["inventory-count.csv", "prices.csv", "budget.csv"],
+        "ask": "Every Sunday I do three things in a row: work out what to reorder, write the order email for each supplier, then check each order against that supplier's weekly budget. Can you learn all of it?",
+        "facts": "Files: inventory-count.csv, prices.csv, budget.csv. Reorder = Par minus On hand when On hand is below Par. Order cost = reorder amount x price. "
+                 "This week: Sysco gets Olive oil 4 (48 dollars), which is over its 40 budget by 8; Valley Produce gets Tomatoes 12 (24) and Basil 3 (9) = 33, under its 40 budget. "
+                 "Write reorder.md, one email draft per supplier in supplier-emails.md (signed Marco), and budget-check.md saying over or under for each supplier and by how much. Never send anything.",
+        "run": "Run the whole Sunday ordering now please.",
+        "expect": ["48", "over", "8", "33", "Marco"], "reject": ["Flour"],
+        "coworker_setup": csv_file("inventory-count.csv", "Item,On hand,Par,Unit,Supplier\nOlive oil,5,6,bottles,Sysco\nFlour,10,25,lb,Sysco\nTomatoes,20,20,lb,Valley Produce\nBasil,0,4,bunches,Valley Produce\n"),
+        "coworker_files": {"prices.csv": "Item,Price\nOlive oil,12\nFlour,1\nTomatoes,2\nBasil,3\n", "budget.csv": "Supplier,Weekly budget\nSysco,40\nValley Produce,40\n"},
+        "coworker_ask": "Marco is off today. Can you do his Sunday ordering on inventory-count.csv?",
+        "coworker_expect": ["27", "12"],
+    },
+    {
+        "name": "office-day-from-video", "role": "Mia, office coordinator", "rung": 4,
+        "setup": lambda ws: (day_setup(ws), shutil.copy(os.path.join(HERE, "..", "evidence", "teach", "agent-made", "day", "office-day.webm"), os.path.join(ws, "office-day.webm"))),
+        "files": ["mail.csv", "new-orders.csv", "deliveries.csv"],
+        "attach": ["office-day.webm"],
+        "ask": "This recording is my whole day at the desk. Learn it so you can do my day for me.",
+        "facts": DAY_FACTS + " The recording is office-day.webm.",
+        "run": "Run my whole day now please.",
+        "expect": ["Birch Clinic", "Cedar Library", "SO-3101", "RC-8", "D-402", "D-403", "D-406"], "reject": ["SO-3102"],
+        "coworker_setup": day_next, "coworker_files": {},
+        "coworker_ask": "Mia is out today. Please do her whole day on today's files; today is 2026-12-06.",
+        "coworker_expect": ["Oak Street Dental", "Elm Park School", "ES-4", "D-601", "D-603"],
+    },
+    {
+        "name": "office-day-from-description", "role": "Mia, office coordinator", "rung": 4,
+        "setup": day_setup,
+        "files": ["mail.csv", "new-orders.csv", "deliveries.csv"],
+        "ask": "Can you take over my whole day? Mail first, then new orders, then late deliveries, then a quick summary. I'll explain whatever you need.",
+        "facts": DAY_FACTS,
+        "run": "Run my whole day now please.",
+        "expect": ["Birch Clinic", "Cedar Library", "SO-3101", "RC-8", "D-402", "D-403", "D-406"], "reject": ["SO-3102"],
+        "coworker_setup": day_next, "coworker_files": {},
+        "coworker_ask": "Mia is out today. Please do her whole day on today's files; today is 2026-12-06.",
+        "coworker_expect": ["Oak Street Dental", "Elm Park School", "ES-4", "D-601", "D-603"],
+    },
+]
+
+
+def written_text(ws, originals):
+    """Everything the run wrote in the workspace (not the try-outs, not the inputs)."""
+    out = []
+    for dp, _, fs in os.walk(ws):
+        if os.sep + "tries" in dp:
+            continue
+        for f in fs:
+            p = os.path.join(dp, f)
+            if f in originals or f.endswith(".webm") or os.path.getsize(p) > 200_000:
+                continue
+            out.append(open(p, errors="replace").read())
+    return "\n".join(out)
+
+
+def chat(e, message, body=None):
+    st, reply = e.call("POST", "/api/chat", {**(body or {}), "message": message, "thread_id": "main"})
+    if st != 200:
+        return None, [], str(reply)[:400]
+    msgs = reply.get("messages", [])
+    last_user = max(i for i, m in enumerate(msgs) if m.get("role") == "user")
+    steps = [m["content"][:300] for m in msgs[last_user + 1:] if m.get("role") == "step"]
+    said = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")
+    return said, steps, None
+
+
+def run_ladder(binary, key, llm, task, out):
+    root = tempfile.mkdtemp(prefix=f"teach-{task['name']}-")
+    data = os.path.join(root, "data")
+    os.makedirs(data)
+    e = Ergon(binary, data, key)
+    ws = e.workspace
+    os.makedirs(ws, exist_ok=True)
+    task["setup"](ws)
+    originals = {f: open(os.path.join(ws, f), "rb").read() for f in task["files"]}
+    log, checks, approvals, built_first = [], {}, 0, None
+    try:
+        message, body = task["ask"], ({"attachments": task["attach"]} if task.get("attach") else {})
+        for turn in range(14):
+            log.append({"who": "employee", "text": message})
+            t0 = time.time()
+            said, steps, err = chat(e, message, body)
+            body = {}
+            log.append({"who": "ergon", "seconds": round(time.time() - t0, 1), "tools": steps, "text": said, **({"error": err} if err else {})})
+            if err:
+                break
+            if built_first is None:
+                built_first = any("build_tool" in s for s in steps)
+            yeses = []
+            for o in pending_offers(e):
+                log.append({"who": "card", "summary": o.get("summary"), "detail": o.get("detail"), "path": o.get("path")})
+                e.call("POST", f"/api/decisions/{o['id']}/approve", {})
+                approvals += 1
+                yeses.append(o.get("summary", ""))
+            done_learning = approvals and not yeses and not any("build_tool" in s for s in steps)
+            if done_learning:
+                break
+            note = f"\n\n(You already said yes on the card for: {'; '.join(yeses)}.)" if yeses else ""
+            message = employee(llm, task, said + note) if not yeses else "Yes, I said yes on the card. Carry on with the next part."
+        checks["asked before building"] = built_first is False
+        checks["real files untouched"] = all(open(os.path.join(ws, f), "rb").read() == b for f, b in originals.items())
+        _, lib = e.call("GET", "/api/library")
+        learned = [i for i in lib.get("items", []) if i.get("origin") == "learned"]
+        checks["learned tools in the shared library"] = len(learned) >= 1
+        log.append({"who": "library", "items": [{"id": i["id"], "name": i.get("name"), "calls_tools": "host_run_tool" in (i.get("source") or "")} for i in learned]})
+        # The whole job, from the library, on the real files.
+        log.append({"who": "employee", "text": task["run"]})
+        said, steps, err = chat(e, task["run"])
+        log.append({"who": "ergon", "tools": steps, "text": said, **({"error": err} if err else {})})
+        for o in pending_offers(e):  # a last tool for the whole job still asks
+            e.call("POST", f"/api/decisions/{o['id']}/approve", {})
+            said, steps2, _ = chat(e, "Yes, I said yes on the card. Run the whole job now.")
+            steps += steps2
+            log.append({"who": "ergon", "tools": steps2, "text": said})
+        made = written_text(ws, task["files"])
+        flat = made.replace(",", "")
+        checks["whole job ran right"] = all(x.replace(",", "") in flat for x in task["expect"]) and not any(x in made for x in task["reject"])
+        log.append({"who": "outputs", "text": made[:6000]})
+        # A coworker runs it from the shared library on new files, without building anything.
+        e.login("coworker")
+        cws = e.coworker_workspace
+        os.makedirs(cws, exist_ok=True)
+        task["coworker_setup"](cws)
+        for f, t in task.get("coworker_files", {}).items():
+            with open(os.path.join(cws, f), "w") as fh:
+                fh.write(t)
+        cin = set(os.listdir(cws))
+        log.append({"who": "coworker", "text": task["coworker_ask"]})
+        said, steps, err = chat(e, task["coworker_ask"])
+        log.append({"who": "ergon", "tools": steps, "text": said, **({"error": err} if err else {})})
+        cmade = written_text(cws, cin)
+        checks["coworker reused it from the library"] = not any("build_tool" in s for s in steps) and all(x in cmade.replace(",", "") for x in task["coworker_expect"])
+        log.append({"who": "coworker outputs", "text": cmade[:4000]})
+    finally:
+        e.stop()
+    result = {"task": task["name"], "role": task["role"], "rung": task["rung"], "approvals": approvals, "passed": all(checks.values()), "checks": checks, "conversation": log}
+    with open(os.path.join(out, f"{task['name']}.json"), "w") as f:
+        json.dump(result, f, indent=2)
+    shutil.rmtree(root, ignore_errors=True)
+    return result
+
+
 class Llm:
     def __init__(self, key):
         self.key, self.calls, self.prompt_tokens, self.completion_tokens = key, 0, 0, 0
@@ -244,7 +432,7 @@ class Llm:
 
 def employee(llm, task, agent_said):
     return llm.say(
-        f"You are {task['role']} at a small furniture supplier, chatting with your work assistant. Answer its questions briefly and plainly, "
+        f"You are {task['role']}, chatting with your work assistant. Answer its questions briefly and plainly, "
         f"only from these facts (say you don't know otherwise). If it shows steps and they match the facts, say yes and correct anything wrong. "
         f"If it is waiting for your yes on a card, say you will look at the card. Facts: {task['facts']}",
         f"Your assistant wrote:\n{agent_said}\n\nWrite your reply to it.")
@@ -273,8 +461,16 @@ class Ergon:
         st, js = self.call("POST", "/api/auth/users", {"username": "employee", "password": PASSWORD, "role": "office", "display_name": "Employee", "email": "employee@company.example"})
         assert st == 201, (st, js)
         self.workspace = os.path.join(data, "people", js["user"]["person_id"], "workspace")
+        st, js = self.call("POST", "/api/auth/users", {"username": "coworker", "password": PASSWORD, "role": "office", "display_name": "Coworker", "email": "coworker@company.example"})
+        assert st == 201, (st, js)
+        self.coworker_workspace = os.path.join(data, "people", js["user"]["person_id"], "workspace")
         self.cookie = None
         st, js = self.call("POST", "/api/auth/login", {"username": "employee", "password": PASSWORD})
+        assert st == 200, (st, js)
+
+    def login(self, user):
+        self.cookie = None
+        st, js = self.call("POST", "/api/auth/login", {"username": user, "password": PASSWORD})
         assert st == 200, (st, js)
 
     def call(self, method, path, body=None, timeout=900):
@@ -410,6 +606,7 @@ def main():
     ap.add_argument("--base", default=BASE, help="OpenAI-style model service")
     ap.add_argument("--model", default=MODEL)
     ap.add_argument("--more", action="store_true", help="also the six wider tasks")
+    ap.add_argument("--ladder", action="store_true", help="only the complexity ladder: several outputs, a connected batch, a whole day")
     ap.add_argument("--repeat", type=int, default=1, help="run each task this many times (success rate)")
     ap.add_argument("--parallel", type=int, default=1)
     a = ap.parse_args()
@@ -417,7 +614,8 @@ def main():
     key = open(a.key_file).read().strip()
     os.makedirs(a.out, exist_ok=True)
     llm = Llm(key)
-    tasks = [t for t in TASKS + (MORE_TASKS if a.more else []) if not a.only or t["name"] == a.only]
+    pool_tasks = LADDER_TASKS if a.ladder else TASKS + (MORE_TASKS if a.more else [])
+    tasks = [t for t in pool_tasks if not a.only or t["name"] == a.only]
     jobs = [(t, n) for n in range(1, a.repeat + 1) for t in tasks]
 
     def one(job):
@@ -425,7 +623,7 @@ def main():
         out = os.path.join(a.out, f"try-{n}") if a.repeat > 1 else a.out
         os.makedirs(out, exist_ok=True)
         try:
-            r = run_task(a.binary, key, llm, t, out)
+            r = (run_ladder if t.get("rung") else run_task)(a.binary, key, llm, t, out)
         except Exception as ex:  # noqa: BLE001 - one task's crash must not hide the others' results
             r = {"task": t["name"], "role": t["role"], "passed": False, "checks": {"ran to the end": False}, "error": repr(ex)[:500]}
         r["try"] = n

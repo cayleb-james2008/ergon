@@ -426,6 +426,15 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
         .build()
         .map_err(|e| format!("register host_query_table: {e}"))?;
 
+    // A tool can call another library tool, so learned steps compose into a whole workflow.
+    let run_cfg = cfg.clone();
+    module
+        .function(["host_run_tool"], move |id: String, args: Vec<String>| -> String {
+            run_library_tool(&run_cfg, &id, &args).unwrap_or_else(|e| format!("error: {e}"))
+        })
+        .build()
+        .map_err(|e| format!("register host_run_tool: {e}"))?;
+
     // --- pure deterministic data parsers (zero I/O) ---
     module
         .function(["host_parse_csv"], |raw: String| -> Vec<Vec<String>> {
@@ -1751,6 +1760,28 @@ pub fn dispatch_builtin_skill(
         _ => return None,
     };
     Some(res)
+}
+
+thread_local! {
+    static TOOL_DEPTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// Runs a company library tool by id from inside another tool. The library is the nearest
+/// library.json above this person (a try-out sandbox sits inside the company folder).
+fn run_library_tool(cfg: &Config, id: &str, args: &[String]) -> Result<String, String> {
+    let root = cfg.data_dir.ancestors().find(|d| d.join("library.json").is_file()).ok_or("no company library here")?;
+    let item = crate::library::Library::load(root).get(id).ok_or_else(|| format!("no library tool with id '{id}'"))?;
+    if item.source.trim().is_empty() {
+        return Err(format!("'{id}' is not a tool that can be run from a script"));
+    }
+    let depth = TOOL_DEPTH.with(|d| d.get());
+    if depth >= 4 {
+        return Err("tools may call each other at most 4 deep".into());
+    }
+    TOOL_DEPTH.with(|d| d.set(depth + 1));
+    let out = run_library_skill(cfg, &item.source, args);
+    TOOL_DEPTH.with(|d| d.set(depth));
+    out
 }
 
 /// Run a LIBRARY skill: a Rune script from the company library,
