@@ -1734,19 +1734,24 @@ impl Store {
         let Some(t) = self.threads.iter().find(|t| t.id == thread_id) else {
             return Vec::new();
         };
-        let turns: Vec<&ChatMessage> = t
+        let stopped = |i: usize| t.messages.get(i + 1).is_some_and(|n| n.role == "step" && n.content == "Stopped.");
+        let turns: Vec<(&ChatMessage, bool)> = t
             .messages
             .iter()
-            .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
+            .enumerate()
+            .filter(|(_, m)| matches!(m.role.as_str(), "user" | "assistant" | "error"))
+            .map(|(i, m)| (m, m.role == "user" && stopped(i)))
             .collect();
         turns
             .iter()
             .skip(turns.len().saturating_sub(12))
-            .map(|m| {
+            .map(|(m, was_stopped)| {
                 json!({
                     "role": if m.role == "user" { "user" } else { "assistant" },
                     "content": if m.role == "error" {
                         format!("{}\n(That request ended here. Go back to it only if asked.)", truncate(&m.content, 1500))
+                    } else if *was_stopped {
+                        format!("{}\n(The person pressed Stop on this request. Drop it; do not do it unless they ask again.)", truncate(&m.content, 1500))
                     } else {
                         truncate(&m.content, 1500)
                     },
@@ -5736,6 +5741,19 @@ mod v010_hardening_tests {
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn a_stopped_request_is_marked_dropped_for_the_next_message() {
+        let mut store = Store::default();
+        let tid = store.create_thread();
+        let tid = tid.as_str();
+        for (role, text) in [("user", "make a warehouse plan"), ("step", "Stopped."), ("user", "what is 12 times 14")] {
+            store.push(tid, role, text);
+        }
+        let h = store.history_json(tid);
+        assert!(h[0]["content"].as_str().unwrap().contains("pressed Stop"), "{h:?}");
+        assert_eq!(h[1]["content"], "what is 12 times 14");
+    }
 
     #[test]
     fn recurring_handover_asks_to_learn_first() {

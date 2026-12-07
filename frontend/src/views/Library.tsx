@@ -109,7 +109,7 @@ export function Library({ files, title = "Library", intro = "Tools and files you
             Back to library
           </Button>
         </div>
-        <ToolFrame name={open.name} url={open.url} className="min-h-0 w-full flex-1 rounded-xl border border-hairline bg-surface" />
+        <ToolFrame name={open.name} url={open.url} className="min-h-[70vh] w-full flex-1 rounded-xl border border-hairline bg-surface" />
       </section>
     );
   }
