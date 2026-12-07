@@ -46,6 +46,8 @@ pub mod growth_engine;
 pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_memory;
+pub mod hindsight_recall;
+pub mod hindsight_retain;
 pub mod duties;
 pub mod import;
 mod import_db;
@@ -2474,6 +2476,8 @@ pub struct AgentLoopOptions {
     /// What the person typed or said, for a run they started themself. Left
     /// empty by schedules, webhooks, pipelines and resumed runs.
     pub asked: Option<String>,
+    /// Set when this run is a tracked goal: the main agent orchestrates it.
+    pub goal_id: Option<String>,
     /// A hard dollar ceiling for this one run (an experiment's share of a growth budget):
     /// the run ends at the next step once it has spent that much, with no approval card.
     pub spend_cap_usd: Option<f64>,
@@ -2490,6 +2494,7 @@ impl Default for AgentLoopOptions {
             external_cancel: None,
             preassigned_run_id: None,
             asked: None,
+            goal_id: None,
             spend_cap_usd: None,
             stop_early: None,
         }
@@ -4041,6 +4046,17 @@ fn run_loop(
                     dynamic_skills.insert(rest.split(':').next().unwrap_or(rest).to_string());
                 }
             }
+            if tool == "swarm" {
+                if let Some(id) = args["profile"].as_str().filter(|_| ok) {
+                    if !ledger.used_artifacts.iter().any(|a| a == id) {
+                        ledger.used_artifacts.push(id.to_string());
+                    }
+                    goal_loops::note_helper(&cfg.data_dir, thread_id, id);
+                }
+                if ok && args["action"].as_str() == Some("add") {
+                    goal_loops::note_by_thread(&cfg.data_dir, thread_id, &format!("Started helper {}", args["name"].as_str().unwrap_or("")));
+                }
+            }
             if dynamic_skills.contains(&tool)
                 && !ledger.used_artifacts.iter().any(|a| a == &tool)
             {
@@ -4245,6 +4261,9 @@ fn run_loop(
             }
         }
 
+        for p in &ledger.written[prev_written_len..] {
+            goal_loops::note_by_thread(&cfg.data_dir, thread_id, &format!("Wrote {}", p.rsplit('/').next().unwrap_or(p)));
+        }
         if let Some(lctx) = live {
             let newly_written: Vec<String> = ledger.written[prev_written_len..].to_vec();
             for p in &newly_written {
@@ -5010,6 +5029,15 @@ fn run_agent_inner(
         .map(|i| i.id.clone())
         .collect();
     let mut system = system_prompt_for_session(cfg, Some(ctx), &suite_items, Some(task), Some(thread_id));
+    if let Some(gid) = options.goal_id.as_deref() {
+        let helpers: Vec<String> = suite_items.iter().filter(|i| i.kind == "subagent").map(|i| format!("{} ({})", i.id, i.description)).collect();
+        if !helpers.is_empty() {
+            system.push_str(&format!("\n\n         HELPERS IN THE SHARED LIBRARY, use one as profile when it fits the part: {}", helpers.join("; ")));
+        }
+        system.push_str(&format!(
+            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan only if the goal needs it (a direct task needs no plan), then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Leave workspace out so helpers write into the person's own files, and use swarm helpers (not spawn_sub_session) for goals. Follow with swarm_wait (it returns when a helper reports, or after a short wait; then read_board) , check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
+        ));
+    }
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {
         system.push_str("\n\n         ");
         system.push_str(&guidance);
