@@ -245,6 +245,12 @@ export function ChatSpine({
     }
   }, [busy, thoughts.length]);
 
+  // A new answer or card: show it from the question down, so a long one starts at its first line.
+  useEffect(() => {
+    const asked = scrollRef.current?.querySelectorAll("[data-asked]");
+    asked?.[asked.length - 1]?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [messages.length, busy]);
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -460,6 +466,7 @@ export function ChatSpine({
                 return (
                   <article
                     key={msg.id}
+                    data-asked={isUser || undefined}
                     className={cn(
                       "flex w-full min-w-0 max-w-full flex-col gap-2.5",
                       isUser ? "items-end" : "items-start"
