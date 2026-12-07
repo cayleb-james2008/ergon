@@ -478,6 +478,72 @@ pub fn memory_recall(
     ranked.into_iter().map(|(_, it)| it).collect()
 }
 
+/// Every memory, including ones a newer belief replaced: the brain map draws the whole history.
+pub fn memory_all(person_data_dir: &Path) -> Vec<HindsightItem> {
+    lock_file!(bank_path(person_data_dir));
+    load_unlocked(person_data_dir)
+}
+
+/// Hindsight's temporal link: memories made within a day of each other, weight `1 - gap/24h` but never below 0.3.
+const TEMPORAL_WINDOW_MS: u64 = 24 * 3_600_000;
+/// Hindsight asks 0.7 of its neural embeddings. Ergon's hashed 256-d vectors sit lower, so the floor is lower.
+const SEMANTIC_LINK_MIN: f32 = 0.35;
+
+/// Links between memories as Hindsight builds them: `semantic` (similar wording) and `temporal` (made close in time).
+/// Each memory keeps its `per_unit` strongest links of each kind, as Hindsight caps links per memory.
+pub fn memory_links(items: &[HindsightItem], per_unit: usize) -> Vec<Value> {
+    let vecs: Vec<[f32; EMBED_DIM]> = items
+        .iter()
+        .map(|i| embed_256d(&format!("{} {}", i.entities.join(" "), i.content)))
+        .collect();
+    let n = items.len();
+    let mut sem: Vec<Vec<(usize, f32)>> = vec![Vec::new(); n];
+    let mut time: Vec<Vec<(usize, f32)>> = vec![Vec::new(); n];
+    for i in 0..n {
+        for j in i + 1..n {
+            let sim = cosine_sim(&vecs[i], &vecs[j]);
+            if sim >= SEMANTIC_LINK_MIN {
+                sem[i].push((j, sim));
+                sem[j].push((i, sim));
+            }
+            let gap = items[i].created_ms.abs_diff(items[j].created_ms);
+            if gap <= TEMPORAL_WINDOW_MS {
+                let w = (1.0 - gap as f32 / TEMPORAL_WINDOW_MS as f32).max(0.3);
+                time[i].push((j, w));
+                time[j].push((i, w));
+            }
+        }
+    }
+    let mut kept: HashMap<(usize, usize, &'static str), f32> = HashMap::new();
+    for (kind, lists) in [("semantic", sem), ("temporal", time)] {
+        for (i, mut list) in lists.into_iter().enumerate() {
+            list.sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal));
+            for (j, w) in list.into_iter().take(per_unit) {
+                kept.insert((i.min(j), i.max(j), kind), w);
+            }
+        }
+    }
+    let mut out: Vec<Value> = kept
+        .into_iter()
+        .map(|((i, j, kind), w)| json!({ "a": items[i].id, "b": items[j].id, "kind": kind, "weight": (w * 100.0).round() / 100.0 }))
+        .collect();
+    out.sort_by(|x, y| (x["a"].as_str(), x["b"].as_str(), x["kind"].as_str()).cmp(&(y["a"].as_str(), y["b"].as_str(), y["kind"].as_str())));
+    out
+}
+
+/// "Forget that": drop one memory. Returns false when there is no such memory.
+pub fn memory_forget(person_data_dir: &Path, id: &str) -> Result<bool, String> {
+    lock_file!(bank_path(person_data_dir));
+    let mut items = load_unlocked(person_data_dir);
+    let before = items.len();
+    items.retain(|i| i.id != id);
+    if items.len() == before {
+        return Ok(false);
+    }
+    save_unlocked(person_data_dir, &items)?;
+    Ok(true)
+}
+
 pub fn memory_counts(person_data_dir: &Path) -> Value {
     lock_file!(bank_path(person_data_dir));
     let items = load_unlocked(person_data_dir);

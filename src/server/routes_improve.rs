@@ -38,7 +38,7 @@ pub(super) fn try_route_improve(
                     improve::set_baseline(root, p["id"].as_str().unwrap_or(""), &b);
                 }
             });
-            done(stream, made.map(|p| test_and_offer(state, runtime, &p)))
+            done(stream, made.map(|p| test_and_offer(state, runtime, person, &p)))
         });
     }
     if !admin {
@@ -81,11 +81,14 @@ pub(super) fn try_route_improve(
 }
 
 /// A new proposal is tested straight away; one that passes goes to the administrators' Today lists.
-fn test_and_offer(state: &AppState, runtime: &Arc<PersonRuntime>, p: &Value) -> Value {
+fn test_and_offer(state: &AppState, runtime: &Arc<PersonRuntime>, person: &Person, p: &Value) -> Value {
     let id = text(p, "id");
     let run = crate::duties::model_runner(&runtime.cfg);
     let tested = improve::test(&state.cfg, id, &run).unwrap_or_else(|e| json!({"id": id, "status": "proposed", "note": e}));
     let tested = if text(&tested, "status") == "ready" { improve::auto_decide(&state.cfg, id).unwrap_or(tested) } else { tested };
+    if text(&tested, "status") == "accepted" {
+        improve::open_ticket(&state.cfg, &runtime.cfg.data_dir, person, id);
+    }
     if text(&tested, "status") == "ready" {
         let admins: Vec<PathBuf> = state
             .auth

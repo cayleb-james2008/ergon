@@ -9,6 +9,7 @@ import { AgentIcon } from "@/components/AgentIcon";
 import { ErgonLogo } from "@/shell/ErgonLogo";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { usePins, requestOpenApp } from "@/lib/pins";
+import { BrainSheet } from "@/shell/BrainSheet";
 import { DeskSheet } from "@/shell/DeskSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
@@ -186,6 +187,7 @@ function SidebarInner({
       {/* Bottom footer: Need Help + Settings */}
       <div className="shrink-0 border-t border-hairline p-2">
         <div className="flex flex-col gap-1">
+          <BrainSheet collapsed={collapsed} agentName={identity.name?.trim() || "Companion"} closeMenu={closeMenu} />
           <DeskSheet collapsed={collapsed} isAdmin={auth?.user?.role === "admin"} closeMenu={closeMenu} />
           <HelpSheet
             tickets={tickets}
