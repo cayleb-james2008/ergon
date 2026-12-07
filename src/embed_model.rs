@@ -31,8 +31,10 @@ pub(crate) struct Cut {
 /// (their best hashed match reaches 0.41); at 0.3 it is four, without losing a single answer. Two unrelated memories
 /// can collide to 0.38 in 256 hashed slots, so the link floor sits at 0.5.
 const HASHED_CUT: Cut = Cut { semantic: 0.3, temporal: 0.1, link: 0.5 };
-/// Hindsight's own floors for neural embeddings (0.3, 0.1 and 0.7) moved to where this model's scores sit.
-const STATIC_CUT: Cut = Cut { semantic: 0.22, temporal: 0.1, link: 0.45 };
+/// Hindsight's own floors for neural embeddings are 0.3, 0.1 and 0.7. For this model the weakest tenth of right answers
+/// scores 0.31 and the best unrelated match 0.26, so 0.3 keeps nearly every answer and lets three of twelve unrelated
+/// questions through (the old vectors let four). Its links between memories read lower than the 0.7 of bigger models.
+const STATIC_CUT: Cut = Cut { semantic: 0.3, temporal: 0.1, link: 0.55 };
 
 /// The embedder memory uses right now: the local model when loaded, the hashed stand-in otherwise.
 #[derive(Clone)]
@@ -107,6 +109,8 @@ pub(crate) struct StaticModel {
     weights: Option<Vec<f32>>,
     normalize: bool,
     max_tokens: Option<usize>,
+    /// Median length of the vocabulary's pieces: the library first cuts a text to `max_tokens` times this many characters.
+    median_piece: usize,
 }
 
 impl StaticModel {
@@ -149,6 +153,13 @@ impl StaticModel {
         if bad {
             return Err("the tokenizer has more pieces than the model has vectors".into());
         }
+        let mut lens: Vec<usize> = vocab.keys().map(|k| k.chars().count()).collect();
+        lens.sort_unstable();
+        let median_piece = match lens.len() {
+            0 => 1,
+            n if n % 2 == 1 => lens[n / 2],
+            n => (lens[n / 2 - 1] + lens[n / 2]) / 2,
+        };
         Ok(StaticModel {
             unk: m["unk_token"].as_str().and_then(|u| vocab.get(u)).copied(),
             prefix: m["continuing_subword_prefix"].as_str().unwrap_or("##").to_string(),
@@ -164,6 +175,7 @@ impl StaticModel {
             weights,
             normalize: cfg["normalize"].as_bool().unwrap_or(true),
             max_tokens,
+            median_piece,
         })
     }
 
@@ -171,6 +183,10 @@ impl StaticModel {
     pub(crate) fn encode(&self, text: &str) -> Vec<f32> {
         let mut sum = vec![0.0_f32; self.dim];
         let mut used = 0_usize;
+        let text = match self.max_tokens.and_then(|m| text.char_indices().nth(m.saturating_mul(self.median_piece))) {
+            Some((end, _)) => &text[..end],
+            None => text,
+        };
         for tok in self.token_ids(text).into_iter().take(self.max_tokens.unwrap_or(usize::MAX)).filter(|&t| Some(t) != self.unk) {
             let row = self.mapping.as_ref().and_then(|m| m.get(tok as usize)).map_or(tok as usize, |&r| r as usize);
             let Some(vec) = self.table.get(row * self.dim..(row + 1) * self.dim) else { continue };
@@ -331,11 +347,12 @@ pub(crate) fn model_dir(data_dir: &Path) -> std::path::PathBuf {
 
 const FILES: [&str; 3] = ["tokenizer.json", "model.safetensors", "config.json"];
 
-// TODO(pins): filled from the real files before merge.
+/// minishlab/potion-base-8M at one exact commit (MIT; distilled from BAAI/bge-base-en-v1.5 on C4). A model update upstream
+/// cannot change what a box loads: size and SHA-256 are checked before a file is kept.
 const PINS: [PinnedFile; 3] = [
-    PinnedFile { url: "https://huggingface.co/minishlab/blink-8M/resolve/main/tokenizer.json", sha256: "", size: 0, path: "tokenizer.json", label: "" },
-    PinnedFile { url: "https://huggingface.co/minishlab/blink-8M/resolve/main/model.safetensors", sha256: "", size: 0, path: "model.safetensors", label: "" },
-    PinnedFile { url: "https://huggingface.co/minishlab/blink-8M/resolve/main/config.json", sha256: "", size: 0, path: "config.json", label: "" },
+    PinnedFile { url: "https://huggingface.co/minishlab/potion-base-8M/resolve/bf8b056651a2c21b8d2565580b8569da283cab23/tokenizer.json", sha256: "e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50", size: 683666, path: "tokenizer.json", label: "" },
+    PinnedFile { url: "https://huggingface.co/minishlab/potion-base-8M/resolve/bf8b056651a2c21b8d2565580b8569da283cab23/model.safetensors", sha256: "f65d0f325faadc1e121c319e2faa41170d3fa07d8c89abd48ca5358d9a223de2", size: 30236760, path: "model.safetensors", label: "" },
+    PinnedFile { url: "https://huggingface.co/minishlab/potion-base-8M/resolve/bf8b056651a2c21b8d2565580b8569da283cab23/config.json", sha256: "2a6ac0e9aaa356a68a5688070db78fc3a464fefe85d2f06a1905ce3718687553", size: 202, path: "config.json", label: "" },
 ];
 
 fn load_dir(dir: &Path) -> Result<StaticModel, String> {
@@ -442,10 +459,20 @@ mod tests {
         let long = "price invoice pdf cafe";
         assert_eq!(tiny(&[], false).unwrap().encode(long), tiny_with(&[], r#"{"normalize": false, "max_length": 8192}"#).unwrap().encode(long));
         let cut = tiny_with(&[], r#"{"normalize": false, "max_length": 2}"#).unwrap();
-        assert_eq!(cut.encode(long), cut.encode("price invoice"), "only the first two pieces count");
+        assert_eq!(cut.encode(long), cut.encode("price in"), "the text is first cut to 2 x the median piece length (4) = 8 characters, as the reference library does");
         let none = tiny_with(&[], r#"{"normalize": false, "max_length": null}"#).unwrap();
         assert_eq!(none.encode(long), tiny(&[], false).unwrap().encode(long), "null means no limit");
         assert!(tiny_with(&[], r#"{"max_length": "a lot"}"#).is_err());
+    }
+
+    #[test]
+    fn the_pinned_files_name_one_commit_on_an_allowed_host_with_full_hashes() {
+        for (pin, name) in PINS.iter().zip(FILES) {
+            assert_eq!(pin.path, name);
+            assert!(crate::voice_engine::validate_model_download_url(pin.url).is_ok(), "{}", pin.url);
+            assert!(pin.url.contains("/resolve/") && !pin.url.contains("/resolve/main/"), "pinned to a commit, not a branch");
+            assert!(pin.sha256.len() == 64 && pin.sha256.chars().all(|c| c.is_ascii_hexdigit()) && pin.size > 0);
+        }
     }
 
     #[test]
@@ -471,7 +498,8 @@ mod tests {
     fn the_embedder_falls_back_to_hashed_vectors_with_their_own_floors() {
         let h = Embedder::hashed();
         assert_eq!(h.vec("estimate price").len(), 256);
-        assert_ne!(h.cut().semantic, Embedder::of(tiny(&[], true).unwrap()).cut().semantic, "each kind of vector has its own floor");
+        let (a, b) = (h.cut(), Embedder::of(tiny(&[], true).unwrap()).cut());
+        assert_ne!((a.semantic, a.link), (b.semantic, b.link), "each kind of vector has its own floors");
         assert!(prepare(Path::new("/nonexistent/embed"), &[], false).is_err(), "no files, no model, no crash");
     }
 
