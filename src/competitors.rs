@@ -25,7 +25,9 @@ const PAGE_LINES: usize = 400;
 const SHOWN: usize = 10;
 const REPORT_CHARS: usize = 5000;
 /// A page with fewer lines than this builds itself in a browser (or blocked the visit): the watch cannot see it.
-const THIN: usize = 3;
+const MIN_LINES: usize = 2;
+/// A line shorter than this is a stray mark, not content.
+const MIN_CHARS: usize = 3;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -113,7 +115,8 @@ pub fn add(root: &Path, name: &str, urls: &[String], note: &str) -> Result<Strin
         all[at]["note"] = json!(note);
     }
     save(root, &all)?;
-    Ok(format!("Watching {name}: {} page(s). The first check keeps a copy; changes show from the next one.", have.len()))
+    let more = if have.len() == 1 { " Only one page is watched, and a home page rarely shows prices, services or offers: read the site (fetch_url; its menu and /sitemap.xml name the pages) and add the pricing, services, offers and reviews pages too." } else { "" };
+    Ok(format!("Watching {name}: {} page(s). The first check keeps a copy; changes show from the next one.{more}", have.len()))
 }
 
 /// Stop watching a competitor and forget what was kept of its pages.
@@ -163,7 +166,7 @@ fn tidy(lines: Vec<String>) -> Vec<String> {
     lines
         .into_iter()
         .map(|l| l.chars().take(LINE_CHARS).collect::<String>())
-        .filter(|l| l.chars().count() >= THIN && l.chars().any(char::is_alphanumeric) && seen.insert(l.clone()))
+        .filter(|l| l.chars().count() >= MIN_CHARS && l.chars().any(char::is_alphanumeric) && seen.insert(l.clone()))
         .take(PAGE_LINES)
         .collect()
 }
@@ -207,8 +210,8 @@ pub fn check(root: &Path, only: Option<&str>, fetch: &dyn Fn(&str) -> Result<Vec
                 continue;
             }
         };
-        if lines.len() < THIN {
-            let why = if seen.as_ref().is_some_and(|s| s.len() >= THIN) { "now shows almost nothing: blocked or down?" } else { "shows almost no text to a plain page read, so the watch cannot see changes on it; watch another page of theirs" };
+        if lines.len() < MIN_LINES {
+            let why = if seen.as_ref().is_some_and(|s| s.len() >= MIN_LINES) { "now shows almost nothing: blocked or down?" } else { "shows almost no text to a plain page read, so the watch cannot see changes on it; watch another page of theirs" };
             bad.push(format!("{name}: {url} {why}"));
             continue;
         }
@@ -346,8 +349,8 @@ mod tests {
         assert!(add(&root, "Birch", &["ftp://x.example/a".to_string()], "").is_err());
         assert!(add(&root, "Birch", &["https://x.example/?key=sk-abcdefghijklmnopqrstuvwxyz123456".to_string()], "").is_err());
         assert!(add(&root, "Birch", &[A.to_string()], "see /home/cayleb/notes").is_err());
-        add(&root, "Birch", &[A.to_string()], "").unwrap();
-        add(&root, "birch", &[A.to_string(), B.to_string()], "").unwrap();
+        assert!(add(&root, "Birch", &[A.to_string()], "").unwrap().contains("Only one page is watched"));
+        assert!(!add(&root, "birch", &[A.to_string(), B.to_string()], "").unwrap().contains("Only one page"));
         assert_eq!(load(&root).len(), 1, "the same name adds pages instead of a second competitor");
         let many: Vec<String> = (0..MAX_PAGES).map(|i| format!("https://birch.example/p{i}")).collect();
         assert!(add(&root, "Birch", &many, "").is_err());

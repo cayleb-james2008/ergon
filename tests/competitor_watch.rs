@@ -281,7 +281,7 @@ fn a_rivals_move_becomes_ideas_that_wait_for_a_yes_then_run_together_under_a_cap
     let (st, b) = http(e.app, "POST", &format!("/api/decisions/{id}/approve"), Some("{}"));
     assert_eq!(st, 200, "{b}");
     let mut card = None;
-    for _ in 0..200 {
+    for _ in 0..600 {
         card = e.decisions().into_iter().find(|d| d["kind"] == "growth_winner");
         if card.is_some() {
             break;

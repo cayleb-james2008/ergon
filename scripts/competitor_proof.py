@@ -127,22 +127,22 @@ def main():
         items = lib["items"] if isinstance(lib, dict) else []
         template = next(i["template"] for i in items if i["id"] == "watch-competitors")
 
-        def chat(message):
+        def chat(message, thread_id=None):
             t0 = time.time()
-            st, v = call(app, "POST", "/api/chat", {"message": message})
+            st, v = call(app, "POST", "/api/chat", {"message": message, **({"thread_id": thread_id} if thread_id else {})})
             msgs = [m for m in v.get("messages", []) if m.get("role") == "assistant"] if isinstance(v, dict) else []
             reply = msgs[-1]["content"] if msgs else json.dumps(v)[:1500]
             return reply, time.time() - t0, v
 
-        # 1. first run: it asks who the rivals are; the person answers with home pages only.
-        reply, secs, _ = chat(template)
+        # 1. first run: it asks who the rivals are; the person answers in the same conversation, as in the app.
+        reply, secs, _ = chat(template, "main")
         notes["1_asks_who"] = {"seconds": round(secs, 1), "reply": reply[:600]}
-        reply, secs, _ = chat(f"Birch Floors at {ORIGIN}/birch/ and Cedar Surfaces at {ORIGIN}/cedar/. Watch both of them.")
+        reply, secs, _ = chat(f"Birch Floors at {ORIGIN}/birch/ and Cedar Surfaces at {ORIGIN}/cedar/. Watch both of them.", "main")
         notes["1_setup"] = {"seconds": round(secs, 1), "reply": reply[:900]}
         comps = read_json(os.path.join(company, "competitors.json"), {}).get("competitors", [])
         names = " ".join(c["name"].lower() for c in comps)
         checks["setup_two_rivals_added"] = "birch" in names and "cedar" in names
-        checks["setup_pages_are_specific"] = any(len(c["pages"]) >= 1 for c in comps) and all(p.startswith(ORIGIN) for c in comps for p in c["pages"])
+        checks["setup_pages_are_specific"] = len(comps) >= 2 and all(p.startswith(ORIGIN) for c in comps for p in c["pages"]) and all(any(p.rstrip("/").rsplit("/", 1)[-1] not in ("birch", "cedar") for p in c["pages"]) for c in comps)  # a page beyond the home page each
         pages_dir = os.path.join(company, "competitor_pages")
         checks["setup_first_copy_kept"] = os.path.isdir(pages_dir) and len(os.listdir(pages_dir)) >= sum(len(c["pages"]) for c in comps) > 0
         notes["1_watchlist"] = comps

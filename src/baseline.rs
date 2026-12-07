@@ -410,16 +410,17 @@ pub fn office_items() -> Vec<LibraryItem> {
             "Checks what competitors changed on their public pages, finds where we can beat them, and offers the best ideas for a test.",
             &[],
             "Check what my competitors are doing: start with growth_loop check_competitors. If none are watched yet, ask me who \
-             they are (or suggest the ones you know of for our line of work), read each one's site with fetch_url, pick the public \
-             pages that show prices, services, offers, reviews or jobs, add them with growth_loop add_competitor, then run \
-             check_competitors once to keep the first copy and tell me changes show from the next check; set it to repeat every \
-             Monday with schedule_task and say so. If something changed, delegate to competitor-analyst with the changes and what \
-             our files say about our own offer, called Competitor ideas.md, and save the plain facts of what changed (dated, one \
-             note per competitor) with write_company_memory so every agent knows. If the ideas are worth testing, ask me once with \
-             request_checkpoint (approve or reject) naming them and a $1 spend cap; if I approve, run growth_loop run_experiments \
-             with those ideas, the number each one should move as metric_name, our current value as metric_before and budget_usd 1, \
-             so I get one card to approve the winner. If nothing changed, say so in one line. Never sign in to anything, contact a \
-             competitor or buy anything.",
+             they are (a name and website each), then wait for my answer: guess no names and schedule nothing yet. Once I answer, \
+             read each site with fetch_url and pick the pages that show prices, services, offers, reviews or jobs (the menu names \
+             them and /sitemap.xml lists them; a home page alone is not enough), add them with growth_loop add_competitor, run \
+             check_competitors once to keep the first copy, tell me changes show from the next check, and set it to repeat every \
+             Monday with schedule_task. If something changed, delegate to competitor-analyst with the changes and what our files \
+             say about our own offer, called Competitor ideas.md, and save the plain facts of what changed (dated, one note per \
+             competitor) with write_company_memory so every agent knows. If the ideas are worth testing, ask me once with \
+             request_checkpoint, input_mode approve_reject and no choices, naming them and a $1 spend cap; if I approve, run \
+             growth_loop run_experiments with those ideas, the number each one should move as metric_name, our current value as \
+             metric_before and budget_usd 1, so I get one card to approve the winner. If nothing changed, say so in one line. \
+             Never sign in to anything, contact a competitor or buy anything.",
         ),
         task(
             "meeting-brief",
