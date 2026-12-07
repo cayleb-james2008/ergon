@@ -623,7 +623,7 @@ pub fn should_fold_optional_tool(
 /// and approval tools. The rest are listed by name once a person's agent has
 /// gone a while without them, and `tool_help` gives their full description.
 const CORE_BUILTIN_TOOLS: &[&str] = &[
-    "list_dir", "read_file", "write_file", "patch_file", "move_file", "delete_file", "search_files",
+    "list_dir", "read_file", "write_file", "patch_file", "edit_cells", "move_file", "delete_file", "search_files",
     "search_vault", "fetch_url", "write_document", "make_spreadsheet", "export_file", "update_memory",
     "memory_recall", "memory_retain", "recall_lessons", "record_lesson", "flag_decision",
     "request_checkpoint", "emit_ui_card", "file_support_ticket", "delegate", "desktop_action", "run_plugin_action",

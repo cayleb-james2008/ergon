@@ -5,7 +5,6 @@ import {
   ExpandableContent,
   ExpandableTrigger,
 } from "@/components/ui/expandable";
-import { SlidingNumber } from "@/components/ui/sliding-number";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { Dot } from "@/parts";
 import { scrubUserText, type ThoughtStep } from "@/lib/v050";
@@ -13,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Compact ~34px single-line streaming thought strip (Cult Expandable + Motion Primitives
- * TextShimmer strictly while active + SlidingNumber elapsed seconds).
+ * TextShimmer strictly while active).
  */
 export function WorkingThoughtStrip({
   thoughts,
@@ -72,10 +71,7 @@ export function WorkingThoughtStrip({
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-2 text-xs text-ink-3 tabular-nums">
-          <span className="inline-flex items-center">
-            <span className="font-mono"><SlidingNumber value={elapsedSecs} /></span>
-            <span>s</span>
-          </span>
+          {elapsedSecs >= 1 && <span>{elapsedSecs}s</span>}
           {expanded ? (
             <ChevronDown className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
           ) : (
@@ -97,13 +93,13 @@ export function WorkingThoughtStrip({
                     )}
                   />
                   <span className="min-w-0 text-ink-2">
-                    <span className="font-medium text-ink">{scrubUserText(t.stage)}: </span>
+                    {t.stage && t.stage.toLowerCase() !== "working" && <span className="font-medium text-ink">{scrubUserText(t.stage)}: </span>}
                     {scrubUserText(t.text)}
                   </span>
                 </span>
-                <span className="shrink-0 text-xs text-ink-3 tabular-nums">
-                  {Math.max(0, Math.round((t.elapsed_ms || 0) / 1000))}s
-                </span>
+                {(t.elapsed_ms || 0) >= 2000 && (
+                  <span className="shrink-0 text-xs text-ink-3 tabular-nums">{Math.round(t.elapsed_ms / 1000)}s</span>
+                )}
               </li>
             ))}
           </ul>

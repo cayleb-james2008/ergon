@@ -14,7 +14,7 @@ button{cursor:pointer}button:hover{background:var(--fill)}.add{display:flex;gap:
 .s-ready{color:var(--ok)}.s-hold{color:var(--warn)}.s-done{color:var(--mute)}:focus-visible{outline:2px solid var(--ink2);outline-offset:2px}
 #msg{color:var(--warn);min-height:22px;margin:8px 0 0}
 </style></head><body><main>
-<h1>Warehouse board<span id="sample" class="tag" hidden>Example data</span></h1>
+<h1>Warehouse board</h1>
 <p class="sub">Each production line and the jobs on it. Changes by you or by your agent show up here within a few seconds.</p>
 <ul id="board"></ul><p id="msg" role="status"></p>
 </main><script>
@@ -22,7 +22,7 @@ const API="/api/desk/board",ST=["open","hold","ready","done"],board=document.get
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 async function call(body){const r=await fetch(API,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
  const j=await r.json().catch(()=>({}));if(!r.ok){msg.textContent=(j.error||"That did not work.").replace(/^[a-z_]+: /,"");return null}msg.textContent="";return j}
-let last="";function draw(d){const now=JSON.stringify(d);if(now===last)return;last=now;document.getElementById("sample").hidden=!d.sample_data;if(board.contains(document.activeElement)&&document.activeElement.tagName=="INPUT"&&document.activeElement.value)return;
+let last="";function draw(d){const now=JSON.stringify(d);if(now===last)return;last=now;if(board.contains(document.activeElement)&&document.activeElement.tagName=="INPUT"&&document.activeElement.value)return;
  board.replaceChildren(...d.lines.map(l=>{const li=el("li","row"),jobs=el("div","jobs");li.append(el("span","code","Line "+l.line),jobs);
   if(!l.jobs.length)jobs.append(el("span","none","No jobs"));
   for(const j of l.jobs){const row=el("div","job"),sel=el("select");sel.setAttribute("aria-label","Status of "+j.title);sel.className="s-"+j.status;

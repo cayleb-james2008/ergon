@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import { CalendarClock, Check, Clock, FolderOpen, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
+import { Prose } from "@/components/Prose";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -475,7 +476,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {scrubUserText(msg.content)}
+                        {isUser ? scrubUserText(msg.content) : <Prose text={scrubUserText(msg.content)} />}
                       </div>
                     )}
 

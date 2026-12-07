@@ -892,6 +892,29 @@ fn execute_tool_with_scope(
             atomic_write_bytes(&full, content.as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;
             Ok(format!("wrote {rel} ({} bytes){}", content.len(), crate::tables::check_sums(content)))
         }
+        "edit_cells" => {
+            let rel = args["path"].as_str().ok_or("edit_cells needs args.path")?;
+            check_agent_write_path(rel)?;
+            if let Some(pfx) = iso_prefix {
+                check_engagement_path_allowed(&cfg.workspace_dir, pfx, rel, false)?;
+            }
+            if !rel.to_ascii_lowercase().ends_with(".xlsx") {
+                return Err("edit_cells changes an .xlsx workbook; use patch_file for text files".to_string());
+            }
+            let full = sandbox_path(&cfg.workspace_dir, rel)?;
+            let set: Vec<(String, String)> = args["set"]
+                .as_object()
+                .ok_or("edit_cells needs args.set, an object of column header to new value")?
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_string)))
+                .collect();
+            let (find_col, find_val) = (args["find_column"].as_str().ok_or("edit_cells needs args.find_column")?, args["find_value"].as_str().ok_or("edit_cells needs args.find_value")?);
+            let bytes = std::fs::read(&full).map_err(|e| format!("edit_cells {rel}: {e}"))?;
+            let (out, said) = crate::docs::xlsx_edit_row(&bytes, args["sheet"].as_str(), find_col, find_val, &set).map_err(|e| format!("edit_cells {rel}: {e}"))?;
+            let _ = file_history::record_revision(&cfg.data_dir, &cfg.workspace_dir, rel, "edit_cells");
+            atomic_write_bytes(&full, &out).map_err(|e| format!("edit_cells {rel}: {e}"))?;
+            Ok(format!("{said} in {rel}"))
+        }
         "patch_file" => {
             let raw_rel = args["path"].as_str().ok_or("patch_file needs args.path")?;
             check_agent_write_path(raw_rel)?;
