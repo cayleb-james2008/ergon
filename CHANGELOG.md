@@ -17,6 +17,11 @@ itself from the newest release (see README, "Versions and updates").
 - Answers: a file that lives in a shared space is no longer flagged as "not in the workspace", a file on your computer is cited by its name instead of its whole path, a guest is told the space's computer is the host's (not "your PC"), and a guest's agent no longer offers to redo what the host put back.
 - `waiting` table in the company records: mail not yet answered plus jobs on hold, so "what needs an answer today" is one look instead of many.
 
+### Changed
+- **Stops going in circles**: when one step keeps giving the same answer (the same failure four times, or the same unchanged look about six times), the agent is told to stop and ask. If it repeats the step anyway, the run ends with what it tried and one question, and a goal, workflow step or routine that ends this way is not marked finished. Waiting on a helper and repeated clicks or key presses do not count.
+- **Long jobs keep your request in view**: the request stays word for word after older turns are summarised, and is repeated when few steps remain.
+- **A job that cannot finish tells you:** when a tracked job runs out of steps or breaks off, the main chat now says so, instead of only the job's own thread.
+
 ## 0.51.7 - 2026-12-07
 
 ### Added

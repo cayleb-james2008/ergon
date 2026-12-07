@@ -1284,7 +1284,7 @@ pub(super) fn try_route_runs_and_chat(
                             Err(e) => {
                                 rt_bg.store.lock().unwrap().push(&tid_bg, "error", &e);
                                 if let Some(gid) = &goal_stop {
-                                    let _ = crate::goal_loops::stop_goal(&rt_bg.cfg.data_dir, gid, Some("the run stopped before it finished"));
+                                    fail_goal(&rt_bg.cfg.data_dir, &rt_bg.store, gid, &e);
                                 }
                             }
                         }
@@ -2238,6 +2238,12 @@ fn finish_goal(person_dir: &std::path::Path, store: &SharedStore, goal_id: &str,
     if goal.status == "stopped" {
         return;
     }
+    // Ended for going round in circles: not finished, so no "how did it do".
+    if summary.starts_with(crate::STUCK_PREFIX) {
+        let _ = crate::goal_loops::stop_goal(person_dir, goal_id, Some("stuck, needs your answer"));
+        store.lock().unwrap().push("main", "assistant", &format!("Stopped: {}\n\n{}", goal.title, summary.trim()));
+        return;
+    }
     let _ = crate::goal_loops::set_goal_status(person_dir, goal_id, "achieved", Some("Finished, ready for your review".to_string()));
     let mut text = format!("Finished: {}\n\n{}", goal.title, summary.trim());
     if !files.is_empty() {
@@ -2251,6 +2257,19 @@ fn finish_goal(person_dir: &std::path::Path, store: &SharedStore, goal_id: &str,
         selected_id: None,
     };
     store.lock().unwrap().push_message_with_meta("main", "assistant", &text, Vec::new(), vec![card], None);
+}
+
+/// A goal's run broke off: say so where the person is looking, not only in the goal's own thread.
+fn fail_goal(person_dir: &std::path::Path, store: &SharedStore, goal_id: &str, error: &str) {
+    let Some(goal) = crate::goal_loops::get_goal(person_dir, goal_id) else { return };
+    if goal.status == "stopped" {
+        return;
+    }
+    let _ = crate::goal_loops::stop_goal(person_dir, goal_id, Some("the run stopped before it finished"));
+    // Sentences written for the person are shown as they are; anything else is technical and stays in the goal's thread.
+    let plain = error.starts_with("I ") || error.starts_with(tripwire::HALT_PREFIX);
+    let why = if plain { error } else { "Something went wrong before it finished. Ask me to carry on and I will pick it up." };
+    store.lock().unwrap().push("main", "assistant", &format!("Stopped: {}\n\n{why}", goal.title));
 }
 
 /// The person graded a finished goal: the helpers it drew on learn from it.

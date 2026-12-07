@@ -875,6 +875,7 @@ fn call_in_line(
             );
         }
     };
+    let began = std::time::Instant::now();
     let mut waited = false;
     let permit = crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
         waited = true;
@@ -888,6 +889,9 @@ fn call_in_line(
         crate::model_gate::calm(&lane);
     }
     drop(permit);
+    // Where a slow task's time went, for every caller: waiting in line and "slow down" pauses are inside the milliseconds.
+    let (read, cached, wrote) = out.as_ref().map_or((0, 0, 0), |(_, u)| (u.prompt_tokens, u.cached_tokens, u.completion_tokens));
+    crate::logging::info("ergon::model", &format!("call {session}: {} ms, {read} tokens in ({cached} cached), {wrote} out{}", began.elapsed().as_millis(), if out.is_ok() { "" } else { ", unusable" }));
     out
 }
 
@@ -1171,7 +1175,7 @@ fn call_model_inner(
     parse_single_json_model_response(cfg, &v, latency_ms, anthropic)
 }
 
-fn normalize_model_reply(mut v: Value) -> Value {
+pub(crate) fn normalize_model_reply(mut v: Value) -> Value {
     if let Some(obj) = v.as_object_mut() {
         // Common local-model / OpenAI-function-call aliases:
         // {"name": "write_file", "arguments": {...}} -> {"tool": "write_file", "args": {...}}
@@ -1196,6 +1200,11 @@ fn normalize_model_reply(mut v: Value) -> Value {
                     obj.insert("args".to_string(), parsed);
                 }
             }
+        }
+        // Seen: the call wrapped in itself, {"tool":"x","args":{"tool":"x","args":{...}}}.
+        let inner = obj.get("args").and_then(Value::as_object).filter(|a| a.keys().all(|k| k == "args" || k == "tool")).and_then(|a| a.get("args")).filter(|i| i.is_object()).cloned();
+        if let Some(inner) = inner.filter(|_| obj.contains_key("tool")) {
+            obj.insert("args".to_string(), inner);
         }
         // Finishing sometimes arrives dressed as a tool call.
         if obj.get("tool").and_then(Value::as_str) == Some("done") {
@@ -1289,7 +1298,9 @@ fn tagged_tool_call(s: &str) -> Option<Value> {
 /// Every call in a DeepSeek reply, in order: one call as itself, several as {"calls": [...]}.
 fn dsml_calls(s: &str) -> Option<Value> {
     let marks: Vec<usize> = s.match_indices("invoke name=\"").map(|(i, _)| i).collect();
-    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| dsml_call(&s[a..*marks.get(n + 1).unwrap_or(&s.len())])).collect();
+    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| dsml_call(&s[a..*marks.get(n + 1).unwrap_or(&s.len())]))
+        .flat_map(|c| match c["calls"].as_array() { Some(list) => list.clone(), None => vec![c] }) // a "calls" wrapper among other calls is just its list
+        .collect();
     match calls.len() {
         0 => None,
         1 => calls.into_iter().next(),
@@ -1311,6 +1322,20 @@ fn dsml_call(s: &str) -> Option<Value> {
         let plain = head.contains("string=\"true\"");
         args.insert(key.to_string(), if plain { json!(v) } else { serde_json::from_str(v).unwrap_or(json!(v)) });
         rest = &rest[close..];
+    }
+    // invoke name="calls": a list written straight inside the tag, a "calls" parameter, or one parameter per call named for its tool.
+    if name == "calls" {
+        let inner = s.find('>').map(|i| s[i + 1..].trim()).and_then(|t| t.find('[').zip(t.rfind(']')).and_then(|(a, b)| serde_json::from_str::<Value>(&t[a..=b]).ok()));
+        let list = match (args.get("calls").cloned(), inner) {
+            (Some(Value::Array(a)), _) => a,
+            (_, Some(Value::Array(a))) => a,
+            _ => args.iter().map(|(k, v)| json!({ "tool": k, "args": if v.is_object() { v.clone() } else { json!({}) } })).collect(),
+        };
+        return (!list.is_empty()).then(|| json!({ "calls": list }));
+    }
+    // parameter name="tool" beside parameter name="args": the call as it was meant.
+    if let (Some(t), Some(a)) = (args.get("tool").and_then(|v| v.as_str()), args.get("args").and_then(|v| v.as_object())) {
+        return Some(json!({ "tool": t, "args": a }));
     }
     // parameter name="args" holding the whole argument object: those are the arguments.
     if args.len() == 1 {
@@ -1416,6 +1441,16 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_call_wrapped_in_itself_is_unwrapped() {
+        for raw in [r#"{"tool":"read_file","args":{"tool":"read_file","args":{"path":"a.csv"}}}"#, r#"{"tool":"read_file","args":{"args":{"path":"a.csv"}}}"#] {
+            assert_eq!(super::parse_model_reply(raw).unwrap()["args"]["path"], "a.csv", "{raw}");
+        }
+        // A tool whose own input has a field called "args" keeps it.
+        let kept = super::parse_model_reply(r#"{"tool":"test_tool","args":{"args":{"n":1},"source":"x"}}"#).unwrap();
+        assert_eq!(kept["args"]["source"], "x");
+    }
+
+    #[test]
     fn a_reasoning_models_thinking_is_published_as_it_arrives() {
         let bus = crate::sse::RunEventBus::new();
         let target = super::ModelStreamTarget { events: &bus, person_id: "ann", run_id: "r1", thread_id: "t1", step_index: 0 };
@@ -1460,6 +1495,18 @@ mod tests {
     fn a_dsml_args_parameter_holding_the_whole_object_is_flattened() {
         let v = parse_model_reply("<｜DSML｜invoke name=\"query_table\"><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
         assert_eq!(v["args"]["path"].as_str(), Some("a.xlsx"));
+    }
+
+    #[test]
+    fn deepseek_calls_tag_shapes_all_read() {
+        let a = parse_model_reply("<｜DSML｜invoke name=\"calls\">[{\"tool\":\"list_dir\",\"args\":{\"path\":\"a\"}},{\"tool\":\"list_dir\",\"args\":{\"path\":\"b\"}}]</｜DSML｜invoke>").unwrap();
+        assert_eq!(a["calls"].as_array().map(|c| c.len()), Some(2));
+        let b = parse_model_reply("<｜DSML｜invoke name=\"calls\"><｜DSML｜parameter name=\"list_dir\" string=\"false\">{\"path\":\"a\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!(b["tool"].as_str(), Some("list_dir"));
+        let m = parse_model_reply("<｜DSML｜invoke name=\"calls\"><｜DSML｜parameter name=\"list_dir\" string=\"false\">{\"path\":\"a\"}</｜DSML｜parameter></｜DSML｜invoke><｜DSML｜invoke name=\"read_file\"><｜DSML｜parameter name=\"path\" string=\"true\">b</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!((m["calls"][0]["tool"].as_str(), m["calls"][1]["args"]["path"].as_str()), (Some("list_dir"), Some("b")));
+        let c = parse_model_reply("<｜DSML｜invoke name=\"x\"><｜DSML｜parameter name=\"tool\" string=\"true\">query_table</｜DSML｜parameter><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!((c["tool"].as_str(), c["args"]["path"].as_str()), (Some("query_table"), Some("a.xlsx")));
     }
 
     #[test]

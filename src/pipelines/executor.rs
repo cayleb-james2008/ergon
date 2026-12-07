@@ -1104,7 +1104,7 @@ pub(super) fn execute_single_step_core(
                 opts,
             ) {
                 Ok(out) => {
-                    if out.budget_gated {
+                    if out.budget_gated || out.summary.starts_with(crate::STUCK_PREFIX) {
                         return StepCoreOutcome::Failed {
                             error: out.summary,
                             usage: Some(out.usage),
