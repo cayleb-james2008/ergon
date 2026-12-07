@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Purchase Orders</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css">
+<script src="/api/company/appkit/kit.js"></script>
+<style>.end{display:flex;gap:.35rem;flex-wrap:wrap;justify-content:flex-end;align-items:center}.end .btn{padding:.2rem .55rem}</style>
+</head>
+<body>
+<main class="page">
+<div class="head"><div><h1>Purchase Orders</h1><p class="sub">Late first, with the vendor to chase. Purchasing and office mark each PO as it moves.</p></div></div>
+<div id="app"></div>
+<p id="msg" class="msg" role="status"></p>
+</main>
+<script>
+var el = Ergon.el;
+var VENDORS = ['Kessler Steel','Brightline Fabrics','Northway Freight','Dalton Plastics'];
+var STATUS = ['open','confirmed','late','received'];
+var LABEL = {open:'Open',confirmed:'Confirmed',late:'Late',received:'Received'};
+var TODAY = new Date().toISOString().slice(0,10);
+var MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function daysAfter(from){ return Math.round((new Date(TODAY+'T00:00:00') - new Date(from+'T00:00:00'))/86400000); }
+function fmtDate(iso){ var d = new Date(iso+'T00:00:00'); return d.getDate()+' '+MONTHS[d.getMonth()]+' '+d.getFullYear(); }
+function rank(p){ if(p.status==='late') return 0; if(p.status==='open') return 1; if(p.status==='confirmed') return 2; return 3; }
+
+Ergon.mount(function(data){
+  var pos = (data.pos || []).slice().sort(function(a,b){
+    var r = rank(a) - rank(b);
+    if (r !== 0) return r;
+    return String(a.promised||'').localeCompare(String(b.promised||''));
+  });
+  var counts = {open:0, confirmed:0, late:0, received:0};
+  pos.forEach(function(p){ if (counts[p.status] !== undefined) counts[p.status]++; });
+
+  var page = el('div');
+  page.appendChild(el('div','chips',
+    Ergon.chip('Late', counts.late ? 'bad' : '', counts.late),
+    Ergon.chip('Open', counts.open ? 'warn' : '', counts.open),
+    Ergon.chip('Confirmed','info',counts.confirmed),
+    Ergon.chip('Received','ok',counts.received)));
+
+  var numIn = el('input',{type:'text',placeholder:'PO-7781','aria-label':'PO number'});
+  var venIn = el('select',{'aria-label':'Vendor'});
+  VENDORS.forEach(function(v){ venIn.appendChild(el('option',{value:v}, v)); });
+  var itemIn = el('input',{type:'text',placeholder:'What we ordered','aria-label':'What we ordered'});
+  var dateIn = el('input',{type:'date','aria-label':'Promised date'});
+  var addBtn = el('button',{type:'submit',class:'btn'});
+  addBtn.appendChild(Ergon.icon('plus'));
+  addBtn.appendChild(el('span', null, 'Add PO'));
+  var form = el('form','form');
+  form.appendChild(numIn); form.appendChild(venIn); form.appendChild(itemIn); form.appendChild(dateIn); form.appendChild(addBtn);
+  form.addEventListener('submit', function(e){
+    e.preventDefault();
+    var num = numIn.value.trim().toUpperCase();
+    var item = itemIn.value.trim();
+    var promised = dateIn.value;
+    if (!num || !item || !promised) { Ergon.say('Fill the PO number, the item and the promised date.'); return; }
+    var clash = pos.some(function(p){ return String(p.number).toUpperCase() === num; });
+    if (clash) { Ergon.say(num + ' is already on the list.'); return; }
+    Ergon.save(function(d){
+      d.pos = d.pos || [];
+      d.pos.push({id: crypto.randomUUID(), number:num, vendor:venIn.value, item:item, promised:promised, status:'open'});
+    }).then(function(){
+      Ergon.say(num + ' added as Open.');
+      Ergon.redraw();
+    });
+  });
+
+  page.appendChild(el('section','section', Ergon.heading('clipboard','Add a purchase order'), form));
+
+  if (pos.length === 0) {
+    page.appendChild(Ergon.empty('package','No purchase orders yet','Add the first PO above: number, vendor, item and promised date.'));
+    return page;
+  }
+
+  var list = el('ul','list');
+  pos.forEach(function(p){
+    var overdue = p.promised && p.status !== 'received' && p.promised < TODAY;
+    var tone = p.status === 'late' ? 'bad' : p.status === 'received' ? 'ok' : p.status === 'confirmed' ? 'info' : 'warn';
+    var iconName = p.status === 'received' ? 'check-circle' : p.status === 'late' ? 'alert' : p.status === 'confirmed' ? 'check' : 'clock';
+    var li = el('li');
+    li.appendChild(Ergon.icon(iconName));
+    var main = el('div','main');
+    main.appendChild(el('b', null, p.number + ' — ' + p.vendor));
+    main.appendChild(el('small', null, (p.item || '') + (p.promised ? ' · promised ' + fmtDate(p.promised) : '')));
+    if (overdue) {
+      var days = daysAfter(p.promised);
+      main.appendChild(Ergon.chip(days + (days === 1 ? ' day' : ' days') + ' overdue', 'bad'));
+    }
+    li.appendChild(main);
+
+    var end = el('div','end');
+    end.appendChild(Ergon.chip(LABEL[p.status] || p.status, tone));
+    STATUS.forEach(function(s){
+      if (s === p.status) return;
+      var b = el('button',{type:'button',class:'btn'}, s === 'confirmed' ? 'Confirm' : LABEL[s]);
+      b.addEventListener('click', function(){
+        b.disabled = true;
+        Ergon.save(function(d){
+          var t = (d.pos || []).find(function(x){ return x.id === p.id; });
+          if (t) t.status = s;
+        }).then(function(){
+          Ergon.say(p.number + ' marked ' + LABEL[s] + '.');
+          Ergon.redraw();
+        });
+      });
+      end.appendChild(b);
+    });
+    li.appendChild(end);
+    list.appendChild(li);
+  });
+
+  page.appendChild(el('section','section', Ergon.heading('package','All purchase orders', pos.length), list,
+    el('small', null, 'Late is set by hand. A promised date that has passed shows as overdue on the row.')));
+  return page;
+});
+</script>
+</body>
+</html>

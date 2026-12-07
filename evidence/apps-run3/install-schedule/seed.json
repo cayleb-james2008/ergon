@@ -1,0 +1,76 @@
+{
+ "crews": [
+  "A",
+  "B",
+  "C"
+ ],
+ "days": [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday"
+ ],
+ "jobs": [
+  {
+   "address": "Site address to confirm",
+   "crew": "A",
+   "customer": "Maple Grove High",
+   "day": "Monday",
+   "id": "seed-a-mon-1",
+   "item": "Item to confirm",
+   "status": "scheduled",
+   "weekStart": "2026-12-07"
+  },
+  {
+   "address": "Site address to confirm",
+   "crew": "A",
+   "customer": "Example customer 2",
+   "day": "Tuesday",
+   "id": "seed-a-tue-1",
+   "item": "Item to confirm",
+   "status": "onsite",
+   "weekStart": "2026-12-07"
+  },
+  {
+   "address": "Site address to confirm",
+   "crew": "B",
+   "customer": "Example customer 3",
+   "day": "Monday",
+   "id": "seed-b-mon-1",
+   "item": "Item to confirm",
+   "status": "delayed",
+   "weekStart": "2026-12-07"
+  },
+  {
+   "address": "Site address to confirm",
+   "crew": "B",
+   "customer": "Example customer 4",
+   "day": "Wednesday",
+   "id": "seed-b-wed-1",
+   "item": "Item to confirm",
+   "status": "scheduled",
+   "weekStart": "2026-12-07"
+  },
+  {
+   "address": "Site address to confirm",
+   "crew": "C",
+   "customer": "Example customer 5",
+   "day": "Thursday",
+   "id": "seed-c-thu-1",
+   "item": "Item to confirm",
+   "status": "done",
+   "weekStart": "2026-12-07"
+  },
+  {
+   "address": "Site address to confirm",
+   "crew": "C",
+   "customer": "Example customer 6",
+   "day": "Friday",
+   "id": "seed-c-fri-1",
+   "item": "Item to confirm",
+   "status": "scheduled",
+   "weekStart": "2026-12-07"
+  }
+ ]
+}

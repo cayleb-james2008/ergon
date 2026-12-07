@@ -1,0 +1,85 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Weekly Install Board</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page">
+<div class="head"><div><h1>Weekly Install Board</h1><p class="sub">Weekly installs by crew and weekday for office and crew leads. Move, add, and mark status; no customer access.</p></div><div class="tools"><button class="btn" id="prevWeek" aria-label="Previous week">Previous</button><button class="btn" id="nextWeek" aria-label="Next week">Next</button></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p>
+</main><script>
+const { el, icon, chip, empty, heading } = Ergon;
+const CREWS = ["A", "B", "C"];
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+const STATUS = { scheduled: ["Scheduled", "info"], onsite: ["On site", "warn"], done: ["Done", "ok"], delayed: ["Delayed", "bad"] };
+const MAX = 2;
+let weekStart = "2026-12-07";
+function addDays(iso, n) { const d = new Date(iso + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function shiftWeek(n) { weekStart = addDays(weekStart, n * 7); Ergon.redraw(); }
+document.getElementById("prevWeek").onclick = () => shiftWeek(-1);
+document.getElementById("nextWeek").onclick = () => shiftWeek(1);
+function statusSelect(j) {
+  const sel = el("select", { "aria-label": "Status for " + j.customer, "data-tone": STATUS[j.status][1] }, Object.entries(STATUS).map(([k, [t]]) => el("option", { value: k, selected: k === j.status }, t)));
+  sel.onchange = async () => { await Ergon.save(d => { const x = d.jobs.find(v => v.id === j.id); if (x) x.status = sel.value; }); Ergon.say("Status updated."); Ergon.redraw(); };
+  return sel;
+}
+function moveSelects(j) {
+  const crew = el("select", { "aria-label": "Crew for " + j.customer }, CREWS.map(c => el("option", { value: c, selected: c === j.crew }, "Crew " + c)));
+  const day = el("select", { "aria-label": "Day for " + j.customer }, DAYS.map(d => el("option", { value: d, selected: d === j.day }, d)));
+  const apply = async () => {
+    const ok = await Ergon.save(d => {
+      const count = d.jobs.filter(x => x.weekStart === j.weekStart && x.crew === crew.value && x.day === day.value && x.id !== j.id).length;
+      if (count >= MAX) return false;
+      const x = d.jobs.find(v => v.id === j.id); if (!x) return false;
+      x.crew = crew.value; x.day = day.value; return true;
+    });
+    Ergon.say(ok ? "Install moved." : "That crew already has 2 installs on that weekday.");
+    Ergon.redraw();
+  };
+  crew.onchange = apply; day.onchange = apply;
+  return el("div", "end", el("small", null, "Move"), crew, day);
+}
+function jobCard(j) {
+  return el("div", "card" + (j.status === "delayed" ? " attn" : ""),
+    el("div", "main", el("b", null, j.customer), el("small", null, j.address), el("small", null, j.item), j.status === "delayed" ? chip("Delayed", "bad") : null),
+    el("div", "end", statusSelect(j)),
+    moveSelects(j));
+}
+function addForm(crew, day) {
+  const f = el("form", "form",
+    el("input", { name: "customer", placeholder: "Customer", maxlength: 120, "aria-label": "Customer for Crew " + crew + " on " + day }),
+    el("input", { name: "address", placeholder: "Site address", maxlength: 180, "aria-label": "Site address for Crew " + crew + " on " + day }),
+    el("input", { name: "item", placeholder: "Item being installed", maxlength: 180, "aria-label": "Item being installed for Crew " + crew + " on " + day }),
+    el("button", { class: "btn", type: "submit" }, icon("plus"), "Add install"));
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const customer = f.customer.value.trim(), address = f.address.value.trim(), item = f.item.value.trim();
+    if (!customer || !address || !item) { Ergon.say("Enter customer, site address, and item."); return; }
+    const ok = await Ergon.save(d => {
+      const count = d.jobs.filter(x => x.weekStart === weekStart && x.crew === crew && x.day === day).length;
+      if (count >= MAX) return false;
+      d.jobs.push({ id: crypto.randomUUID(), weekStart, crew, day, customer, address, item, status: "scheduled" });
+      return true;
+    });
+    Ergon.say(ok ? "Install added." : "That crew already has 2 installs on that weekday.");
+    if (ok) f.reset();
+    Ergon.redraw();
+  };
+  return f;
+}
+function dayBox(crew, day, jobs) {
+  const delayed = jobs.some(j => j.status === "delayed");
+  return el("section", { class: "box" + (delayed ? " attn" : "") },
+    el("header", null, el("h3", null, icon("calendar"), day), chip(jobs.length + "/" + MAX)),
+    el("div", "rows", jobs.length ? jobs.map(jobCard) : el("div", "row", el("small", null, "Nothing scheduled"))),
+    el("footer", null, addForm(crew, day)));
+}
+function crewBox(crew, jobs) {
+  return el("section", "box",
+    el("header", null, el("h3", null, icon("users"), "Crew " + crew), chip(jobs.length + " installs")),
+    el("div", "grid", DAYS.map(day => dayBox(crew, day, jobs.filter(j => j.day === day)))));
+}
+mount(d => {
+  const jobs = d.jobs.filter(j => j.weekStart === weekStart);
+  const counts = Object.fromEntries(Object.keys(STATUS).map(k => [k, jobs.filter(j => j.status === k).length]));
+  return el("div", null,
+    el("div", "chips", chip("Week of " + weekStart, "info"), chip("scheduled", counts.scheduled ? "info" : "", counts.scheduled), chip("on site", counts.onsite ? "warn" : "", counts.onsite), chip("done", counts.done ? "ok" : "", counts.done), chip("delayed", counts.delayed ? "bad" : "", counts.delayed)),
+    jobs.length ? el("div", "section", heading("grid", "Crews", CREWS.length), el("div", "grid", CREWS.map(c => crewBox(c, jobs.filter(j => j.crew === c))))) : empty("calendar", "No installs this week", "Add an install below to put it on the board."));
+});
+</script></body></html>

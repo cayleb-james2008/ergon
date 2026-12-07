@@ -1,0 +1,91 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tool Checkout</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page"><div class="head"><div><h1>Tool Checkout</h1><p class="sub">See what tools are out, who has them, and what has been out more than 3 days.</p></div><div class="tools"><button class="btn" id="show-all">Show all tools</button></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p></main><script>
+const CREW = ['Hank','Dee','Marcus','Priya'];
+const DAY = 24*60*60*1000;
+function daysOut(rec, today) { return Math.floor((today - new Date(rec.checkedOutAt + 'T12:00:00Z').getTime()) / DAY); }
+function isOverdue(rec, today) { return rec.status === 'Out' && daysOut(rec, today) > 3; }
+function todayISO() { return new Date().toISOString().slice(0,10); }
+function toolLabel(t) { return t.number + ' — ' + t.name; }
+function render(data) {
+  const today = data.today || todayISO();
+  const tools = data.tools || [];
+  const out = tools.filter(t => t.status === 'Out');
+  const back = tools.filter(t => t.status === 'Back');
+  const late = out.filter(t => isOverdue(t, today));
+  const root = el('div');
+  root.append(el('div','chips',
+    chip(out.length + ' out', 'info'),
+    chip(late.length + ' over 3 days', late.length ? 'bad' : 'ok'),
+    chip(back.length + ' back', 'ok')
+  ));
+  const grid = el('div','grid');
+  const outBox = el('section','box' + (late.length ? ' attn' : ''));
+  outBox.append(el('header', null, el('h3', null, icon('wrench'), ' Out now '), chip(out.length)));
+  if (!out.length) {
+    outBox.append(empty('check-circle','All tools are back','Check out a tool below when a crew takes one.'));
+  } else {
+    const list = el('ul','list');
+    out.sort((a,b) => (isOverdue(b,today)-isOverdue(a,today)) || String(a.checkedOutAt).localeCompare(String(b.checkedOutAt))).forEach(t => {
+      const d = daysOut(t,today);
+      const li = el('li', isOverdue(t,today) ? 'attn' : '');
+      li.append(icon(isOverdue(t,today) ? 'alert' : 'clock'));
+      li.append(el('div','main',
+        el('b', null, toolLabel(t)),
+        el('small', null, t.holder + ' · ' + t.job + ' · since ' + t.checkedOutAt + ' · ' + d + (d === 1 ? ' day out' : ' days out') + (isOverdue(t,today) ? ' — over 3 days' : ''))
+      ));
+      li.append(el('div','end', el('button','btn',{onclick: async () => { await Ergon.save(d => { const rec = d.tools.find(x => x.id === t.id); rec.status = 'Back'; rec.holder = ''; rec.job = ''; rec.checkedOutAt = ''; }); Ergon.say(toolLabel(t) + ' marked back.'); Ergon.redraw(); }}, 'Mark back')));
+      list.append(li);
+    });
+    outBox.append(list);
+  }
+  grid.append(outBox);
+  const formBox = el('section','box');
+  formBox.append(el('header', null, el('h3', null, icon('plus'), ' Check out a tool')));
+  const form = el('form','form');
+  const toolSel = el('select', {required:true, 'aria-label':'Tool'});
+  toolSel.append(el('option',{value:''},'Choose a tool'));
+  tools.filter(t => t.status === 'Back').sort((a,b)=>a.number.localeCompare(b.number)).forEach(t => toolSel.append(el('option',{value:t.id},toolLabel(t))));
+  const holderSel = el('select', {required:true, 'aria-label':'Crew'});
+  holderSel.append(el('option',{value:''},'Who has it'));
+  CREW.forEach(n => holderSel.append(el('option',{value:n},n)));
+  const job = el('input',{required:true, placeholder:'Job 112 Maple St', 'aria-label':'Job'});
+  const date = el('input',{type:'date', value:today, required:true, 'aria-label':'Checked out date'});
+  const submit = el('button','primary',{type:'submit'},'Check out');
+  form.append(el('div','field',el('label',null,'Tool'),toolSel));
+  form.append(el('div','field',el('label',null,'Crew'),holderSel));
+  form.append(el('div','field',el('label',null,'Job'),job));
+  form.append(el('div','field',el('label',null,'Since'),date));
+  form.append(submit);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (!toolSel.value || !holderSel.value || !job.value.trim() || !date.value) return;
+    const label = toolLabel(tools.find(t => t.id === toolSel.value));
+    await Ergon.save(d => { const rec = d.tools.find(x => x.id === toolSel.value); rec.status='Out'; rec.holder=holderSel.value; rec.job=job.value.trim(); rec.checkedOutAt=date.value; });
+    Ergon.say(label + ' checked out to ' + holderSel.value + ' for ' + job.value.trim() + '.');
+    toolSel.value=''; holderSel.value=''; job.value=''; date.value=today;
+    Ergon.redraw();
+  };
+  formBox.append(form);
+  grid.append(formBox);
+  root.append(grid);
+  if (data.showAll) {
+    const all = el('section','section');
+    all.append(heading('list','All tools', tools.length));
+    const list = el('ul','list');
+    tools.slice().sort((a,b)=>a.number.localeCompare(b.number)).forEach(t => {
+      const li = el('li');
+      li.append(icon(t.status === 'Out' ? 'clock' : 'check-circle'));
+      li.append(el('div','main', el('b',null,toolLabel(t)), el('small',null,t.status === 'Out' ? (t.holder + ' · ' + t.job + ' · since ' + t.checkedOutAt) : 'Back')));
+      li.append(el('div','end', chip(t.status, t.status === 'Out' ? 'warn' : 'ok')));
+      list.append(li);
+    });
+    all.append(list);
+    root.append(all);
+  }
+  return root;
+}
+Ergon.mount(render);
+document.getElementById('show-all').onclick = async () => { await Ergon.save(d => { d.showAll = !d.showAll; }); Ergon.redraw(); };
+</script></body></html>

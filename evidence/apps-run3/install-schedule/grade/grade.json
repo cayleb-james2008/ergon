@@ -1,0 +1,60 @@
+{
+ "passed": 41,
+ "total": 50,
+ "failed": [
+  {
+   "view": "desk-light",
+   "name": "no errors",
+   "ok": false,
+   "note": "ReferenceError: mount is not defined"
+  },
+  {
+   "view": "desk-light",
+   "name": "first screen has content",
+   "ok": false,
+   "note": "147 chars"
+  },
+  {
+   "view": "desk-light",
+   "name": "empty data still reads",
+   "ok": false,
+   "note": "ReferenceError: mount is not defined"
+  },
+  {
+   "view": "desk-dark",
+   "name": "no errors",
+   "ok": false,
+   "note": "ReferenceError: mount is not defined"
+  },
+  {
+   "view": "desk-dark",
+   "name": "first screen has content",
+   "ok": false,
+   "note": "147 chars"
+  },
+  {
+   "view": "phone-light",
+   "name": "no errors",
+   "ok": false,
+   "note": "ReferenceError: mount is not defined"
+  },
+  {
+   "view": "phone-light",
+   "name": "first screen has content",
+   "ok": false,
+   "note": "147 chars"
+  },
+  {
+   "view": "phone-dark",
+   "name": "no errors",
+   "ok": false,
+   "note": "ReferenceError: mount is not defined"
+  },
+  {
+   "view": "phone-dark",
+   "name": "first screen has content",
+   "ok": false,
+   "note": "147 chars"
+  }
+ ]
+}

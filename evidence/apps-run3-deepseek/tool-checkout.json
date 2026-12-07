@@ -1,0 +1,25 @@
+{
+  "app": "tool-checkout",
+  "role": "Hank, shop foreman at a framing crew",
+  "passed": false,
+  "checks": {
+    "read the build guide": false,
+    "asked a round of questions first": false,
+    "left a Would this help card with a preview": false,
+    "page and example data are served": false,
+    "passes the browser grade": false,
+    "in the company library after yes": false,
+    "live page served after yes": false
+  },
+  "grade": "no app was built",
+  "conversation": [
+    {
+      "who": "employee",
+      "text": "guys keep walking off with the nail guns and saws and nobody knows who has what. can you build a thing for checking tools in and out"
+    },
+    {
+      "who": "ergon",
+      "error": "{'error': 'model reply was neither a tool call nor done: {\"tools\":[{\"due_date\":\"2026-12-08\",\"holder\":\"Framing crew\",\"id\":\"t1\",\"name\":\"Nail gun 1\",\"note\":\"\",\"out_date\":\"2026-12-04\",\"status\":\"Checked out\",\"tag\":\"NG-01\"},{\"due_date\":\"\",\"holder\":\"\",\"id\":\"t2\",\"name\":\"Nail gun 2\",\"note\":\"Spare nails in the box\",\"out_date\":\"\",\"status\":\"In the store\",\"tag\":\"NG-02\\n\u2026[truncated]', 'thread_id': 'main'}"
+    }
+  ]
+}

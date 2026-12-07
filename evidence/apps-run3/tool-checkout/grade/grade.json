@@ -1,0 +1,36 @@
+{
+ "passed": 45,
+ "total": 50,
+ "failed": [
+  {
+   "view": "desk-light",
+   "name": "first screen has content",
+   "ok": false,
+   "note": "127 chars"
+  },
+  {
+   "view": "desk-light",
+   "name": "empty data still reads",
+   "ok": false,
+   "note": "127 chars, empty state false"
+  },
+  {
+   "view": "desk-dark",
+   "name": "first screen has content",
+   "ok": false,
+   "note": "127 chars"
+  },
+  {
+   "view": "phone-light",
+   "name": "first screen has content",
+   "ok": false,
+   "note": "127 chars"
+  },
+  {
+   "view": "phone-dark",
+   "name": "first screen has content",
+   "ok": false,
+   "note": "127 chars"
+  }
+ ]
+}
