@@ -1,0 +1,201 @@
+{
+ "items": [
+  {
+   "id": "hm-seed-1",
+   "kind": "world",
+   "content": "The weekly summary goes to Maya Chen every Friday morning.",
+   "entities": [
+    "weekly summary",
+    "Maya Chen",
+    "Friday"
+   ],
+   "confidence": 0.85,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 108000000,
+   "updated_ms": 108000000
+  },
+  {
+   "id": "hm-seed-2",
+   "kind": "world",
+   "content": "The Q1 budget lives in the workspace as Q1 budget.csv and Tomas Ruiz keeps it up to date.",
+   "entities": [
+    "Q1 budget",
+    "Tomas Ruiz"
+   ],
+   "confidence": 0.85,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 104400000,
+   "updated_ms": 104400000
+  },
+  {
+   "id": "hm-seed-3",
+   "kind": "world",
+   "content": "Jonas Weber runs sales and wants quotes sent the same day.",
+   "entities": [
+    "Jonas Weber",
+    "quotes"
+   ],
+   "confidence": 0.85,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 100800000,
+   "updated_ms": 100800000
+  },
+  {
+   "id": "hm-seed-4",
+   "kind": "experience",
+   "content": "Wrote the weekly summary from the notes and saved it as Weekly summary.md.",
+   "entities": [
+    "weekly summary",
+    "meeting notes"
+   ],
+   "confidence": 0.85,
+   "source_session_id": "side-job-1",
+   "superseded_by": null,
+   "created_ms": 93600000,
+   "updated_ms": 93600000
+  },
+  {
+   "id": "hm-seed-5",
+   "kind": "experience",
+   "content": "Turned the meeting notes into a short list of actions and saved Meeting actions.md.",
+   "entities": [
+    "meeting notes",
+    "Maya Chen"
+   ],
+   "confidence": 0.85,
+   "source_session_id": "side-job-2",
+   "superseded_by": null,
+   "created_ms": 91800000,
+   "updated_ms": 91800000
+  },
+  {
+   "id": "hm-seed-6",
+   "kind": "experience",
+   "content": "Could not delete old-draft.md without an OK, so it waited for approval.",
+   "entities": [
+    "old-draft.md"
+   ],
+   "confidence": 0.85,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 90000000,
+   "updated_ms": 90000000
+  },
+  {
+   "id": "hm-seed-7",
+   "kind": "opinion",
+   "content": "Maya Chen likes long weekly summaries with every detail included.",
+   "entities": [
+    "Maya Chen",
+    "weekly summary"
+   ],
+   "confidence": 0.35,
+   "source_session_id": "main",
+   "superseded_by": "hm-seed-8",
+   "created_ms": 97200000,
+   "updated_ms": 97200000
+  },
+  {
+   "id": "hm-seed-8",
+   "kind": "opinion",
+   "content": "Maya Chen prefers key points first in the weekly summary, five bullets at most.",
+   "entities": [
+    "Maya Chen",
+    "weekly summary"
+   ],
+   "confidence": 0.92,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 43200000,
+   "updated_ms": 43200000
+  },
+  {
+   "id": "hm-seed-9",
+   "kind": "opinion",
+   "content": "Priya Raman wants design reviews on Thursdays, never Mondays.",
+   "entities": [
+    "Priya Raman",
+    "design reviews"
+   ],
+   "confidence": 0.8,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 36000000,
+   "updated_ms": 36000000
+  },
+  {
+   "id": "hm-seed-10",
+   "kind": "opinion",
+   "content": "Quotes go out faster when Jonas Weber approves them from his phone.",
+   "entities": [
+    "Jonas Weber",
+    "quotes"
+   ],
+   "confidence": 0.75,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 32400000,
+   "updated_ms": 32400000
+  },
+  {
+   "id": "hm-seed-11",
+   "kind": "mental_model",
+   "content": "Summaries land best as five short bullets with the decision first, because Maya Chen reads them on her phone before the Friday meeting.",
+   "entities": [
+    "weekly summary",
+    "Maya Chen",
+    "Friday"
+   ],
+   "confidence": 0.9,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 21600000,
+   "updated_ms": 21600000
+  },
+  {
+   "id": "hm-seed-12",
+   "kind": "mental_model",
+   "content": "Anything that deletes or sends needs a person's OK first, so old-draft.md style cleanups should wait for approval.",
+   "entities": [
+    "old-draft.md",
+    "approval"
+   ],
+   "confidence": 0.88,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 18000000,
+   "updated_ms": 18000000
+  },
+  {
+   "id": "hm-seed-13",
+   "kind": "world",
+   "content": "Priya Raman owns the brand files and the design review calendar.",
+   "entities": [
+    "Priya Raman",
+    "design reviews"
+   ],
+   "confidence": 0.85,
+   "source_session_id": "main",
+   "superseded_by": null,
+   "created_ms": 72000000,
+   "updated_ms": 72000000
+  },
+  {
+   "id": "hm-seed-14",
+   "kind": "experience",
+   "content": "Checked the Q1 budget against last quarter and flagged two lines that moved more than ten percent.",
+   "entities": [
+    "Q1 budget",
+    "Tomas Ruiz"
+   ],
+   "confidence": 0.85,
+   "source_session_id": "side-job-3",
+   "superseded_by": null,
+   "created_ms": 14400000,
+   "updated_ms": 14400000
+  }
+ ]
+}
