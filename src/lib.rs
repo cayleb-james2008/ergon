@@ -3946,6 +3946,8 @@ fn run_loop(
             None => format!("Tool: {tool}"),
         };
         steps.push(step_line.clone());
+        // A step went through: protocol slips are counted per step, not per run, so a long run is not ended by its third slip.
+        json_retries = 0;
         let rendered_step = format!("{step_line}\n{}", truncate(&result_text, 500));
         push_live_step(live, rendered_step.clone());
         let newly_parked_decision = ok
