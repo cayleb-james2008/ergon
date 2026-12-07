@@ -217,7 +217,13 @@ pub fn today_line(person_data_dir: &Path, now_ms: u64) -> String {
         [(local / 86_400_000 % 7) as usize];
     let sign = if offset < 0 { '-' } else { '+' };
     let (h, m) = (offset.abs() / 60, offset.abs() % 60);
-    format!("Today is {day}, {} (their clock is UTC{sign}{h:02}:{m:02}).\n", date_string(local))
+    // Lead times are promised in weeks, and models get weekdays wrong across a new year.
+    let weeks: Vec<String> = (1..=10).map(|w| date_string(local + w * 7 * 86_400_000)).collect();
+    format!(
+        "Today is {day}, {} (their clock is UTC{sign}{h:02}:{m:02}). The next {day}s: {}.\n",
+        date_string(local),
+        weeks.join(", ")
+    )
 }
 
 /// The local calendar date of a timestamp on the host's clock.
@@ -4540,10 +4546,12 @@ mod today_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let ms = 1_796_605_200_000; // 2026-12-07 01:00 UTC
         note_person_offset(&dir, -300);
-        assert_eq!(today_line(&dir, ms), "Today is Sunday, 2026-12-06 (their clock is UTC-05:00).\n");
+        let line = today_line(&dir, ms);
+        assert!(line.starts_with("Today is Sunday, 2026-12-06 (their clock is UTC-05:00). The next Sundays: 2026-12-13, "), "{line}");
+        assert!(line.contains(" 2027-01-03, 2027-01-10, ") && line.ends_with(" 2027-02-14.\n"), "{line}");
         note_person_offset(&dir, 9_999); // not a time zone: ignored
         note_person_offset(&dir, 330);
-        assert_eq!(today_line(&dir, ms), "Today is Monday, 2026-12-07 (their clock is UTC+05:30).\n");
+        assert!(today_line(&dir, ms).starts_with("Today is Monday, 2026-12-07 (their clock is UTC+05:30)."));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
