@@ -21,6 +21,7 @@ pub mod agent_identity;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
+pub mod trust;
 pub mod app_relay;
 mod asked;
 pub mod audit_bundle;
@@ -143,7 +144,7 @@ use std::sync::{Arc, Mutex};
 
 pub const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 pub const NO_KEY_ERROR: &str =
-    "no model key configured: set ERGON_MODEL_API_KEY so the agent can reach its model. Ergon will not fabricate an answer without one.";
+    "no model key configured: ask your administrator to add an AI key for you (Manage, then People). Ergon will not make up an answer without one.";
 pub const STEP_CAP: usize = 48;
 pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
@@ -3726,9 +3727,13 @@ fn run_loop(
             (next, llm::ModelCallUsage::default())
         } else {
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
-            Ok(v) => v,
+            Ok(v) => {
+                model_gate::note_reply(0);
+                v
+            }
             // After real work, plain words with no call syntax are the answer itself: no second call to say it again.
             Err(e) if !last_tool.is_empty() && e.starts_with(llm::NOT_JSON) && !e.contains(['{', '<']) && e.len() < 1500 => {
+                model_gate::note_reply(0);
                 (json!({ "done": true, "summary": e[llm::NOT_JSON.len()..].trim() }), llm::ModelCallUsage::default())
             }
             Err(e) if e.starts_with(llm::NOT_JSON) && json_retries < 4 => {
@@ -3736,6 +3741,7 @@ fn run_loop(
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
                 improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                model_gate::note_reply(1);
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
                 // Tag soup is dropped, not kept: replaying it teaches the model to write more of it.
@@ -3775,6 +3781,7 @@ fn run_loop(
             }
             Err(e) => {
                 improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "error", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                model_gate::note_reply(2);
                 return Err(e);
             }
         }};

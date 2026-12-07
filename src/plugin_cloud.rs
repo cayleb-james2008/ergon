@@ -931,6 +931,12 @@ pub fn disconnect_provider(person_data_dir: &Path, provider_raw: &str) -> Result
     })
 }
 
+/// Whether this person's own account for the plugin can be used right now.
+pub fn signed_in(cfg: &Config, plugin_id: &str) -> bool {
+    let root = records::infer_root_data_dir(&cfg.data_dir);
+    provider_for_plugin(plugin_id).is_some_and(|p| matches!(ensure_valid_access_token(&root, &cfg.data_dir, p), Ok(Some(_))))
+}
+
 fn ensure_valid_access_token(
     root_data_dir: &Path,
     person_data_dir: &Path,
