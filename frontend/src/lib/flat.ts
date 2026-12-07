@@ -1,3 +1,6 @@
+/** A company-memory line written for agents, not people: the screens show the imported data itself instead. */
+export const agentOnly = (content: string) => content.startsWith("[import:");
+
 /** Plain text for a small card: no markdown marks, and a pipe table reads "a · b" per row instead of raw bars. */
 export function flatTables(text: string): string {
   return text
