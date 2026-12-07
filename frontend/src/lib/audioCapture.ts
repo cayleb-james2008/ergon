@@ -32,17 +32,19 @@ export function encodeMonoPcm16Wav(samples: Float32Array, sampleRate = 16000): B
   return new Blob([buffer], { type: "audio/wav" });
 }
 
+// Fallback when the browser cannot open a 16 kHz audio context: averaging each span of input
+// samples acts as a low-pass filter, so loud highs do not fold back into the voice as noise.
 export function resampleTo16k(input: Float32Array, sourceRate: number): Float32Array {
   if (sourceRate === 16000 || input.length === 0) return input;
-  const targetLen = Math.max(1, Math.round((input.length * 16000) / sourceRate));
-  const out = new Float32Array(targetLen);
   const ratio = sourceRate / 16000;
+  const targetLen = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Float32Array(targetLen);
   for (let i = 0; i < targetLen; i++) {
-    const srcIdx = i * ratio;
-    const i0 = Math.floor(srcIdx);
-    const i1 = Math.min(input.length - 1, i0 + 1);
-    const frac = srcIdx - i0;
-    out[i] = input[i0] * (1 - frac) + input[i1] * frac;
+    const a = Math.floor(i * ratio);
+    const b = Math.min(input.length, Math.max(a + 1, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let k = a; k < b; k++) sum += input[k];
+    out[i] = sum / (b - a);
   }
   return out;
 }
@@ -71,6 +73,7 @@ export class LiveMicSession {
   private source: MediaStreamAudioSourceNode | null = null;
   private chunks: Float32Array[] = [];
   private muted = false;
+  private pre: Float32Array[] = [];
 
   async start(onFrame: (pcm16k: Float32Array, rms: number) => void): Promise<void> {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -85,7 +88,12 @@ export class LiveMicSession {
       },
     });
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    this.ctx = new AudioCtx();
+    // Let the browser resample properly to 16 kHz when it can.
+    try {
+      this.ctx = new AudioCtx({ sampleRate: 16000 });
+    } catch {
+      this.ctx = new AudioCtx();
+    }
     const srcRate = this.ctx.sampleRate;
     this.source = this.ctx.createMediaStreamSource(this.stream);
     this.processor = this.ctx.createScriptProcessor(2048, 1, 1);
@@ -113,6 +121,18 @@ export class LiveMicSession {
 
   setMuted(m: boolean) {
     this.muted = m;
+  }
+
+  /** Keeps the last ~0.6 s heard before speech is detected, so the first word is not cut off. */
+  holdPreroll(pcm16k: Float32Array) {
+    this.pre.push(pcm16k);
+    if (this.pre.length > 5) this.pre.shift();
+  }
+
+  /** Starts a new utterance with the held lead-in. */
+  startUtterance() {
+    this.chunks = [...this.pre];
+    this.pre = [];
   }
 
   appendChunk(pcm16k: Float32Array) {
