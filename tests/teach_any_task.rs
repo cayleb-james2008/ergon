@@ -172,6 +172,7 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     let before = seen.lock().unwrap().len();
     say(app, "Next time leave refunds out of the total");
     assert!(!seen.lock().unwrap()[before].contains(LEARN), "once it is learned, later asks are plain asks");
+    assert!(seen.lock().unwrap()[before].contains("fix that tool with improve_library_item"), "a later change in that chat fixes the tool");
     let (_, library) = http(app, "GET", "/api/library", None);
     let library: Value = serde_json::from_str(&library).unwrap();
     let fixed = library["items"].as_array().unwrap().iter().find(|i| i["id"] == tool["id"]).unwrap().clone();

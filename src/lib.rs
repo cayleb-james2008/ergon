@@ -2214,20 +2214,26 @@ fn system_prompt_for_session(
         )
     };
     // The person's answers to the learning questions come in a later turn, and only chat text carries over.
-    let asked_in_thread = || {
+    // Some(true): this is the reply to learning questions. Some(false): a later turn of a chat that already handed work over.
+    let handover_turn = || {
         let tid = thread_id.map(str::trim).filter(|s| !s.is_empty())?;
         let history = Store::load(&cfg.data_dir.join("threads.json")).history_json(tid);
-        // Only a reply to learning questions: the agent's last message asked, and the ask before it handed over recurring work.
         let text = |m: &Value| m["content"].as_str().unwrap_or("").to_string();
-        let mut earlier = history.iter().rev().skip_while(|m| m["role"] == "user" && Some(text(m).as_str()) == task);
-        let asked = earlier.next().filter(|m| m["role"] == "assistant").is_some_and(|m| text(m).contains('?'));
-        let handed_over = earlier.next().filter(|m| m["role"] == "user").is_some_and(|m| is_new_recurring_work(&text(m)));
-        Some(asked && handed_over)
+        let earlier: Vec<&Value> = history.iter().rev().skip_while(|m| m["role"] == "user" && Some(text(m).as_str()) == task).collect();
+        let asked = earlier.first().filter(|m| m["role"] == "assistant").is_some_and(|m| text(m).contains('?'));
+        let handed_over = |m: &&Value| m["role"] == "user" && is_new_recurring_work(&text(m));
+        if asked && earlier.get(1).is_some_and(handed_over) {
+            Some(true)
+        } else {
+            earlier.iter().any(handed_over).then_some(false)
+        }
     };
-    let learn_first = if task.is_some_and(is_new_recurring_work) || asked_in_thread() == Some(true) {
-        " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that."
-    } else {
-        ""
+    let learn_first = match handover_turn() {
+        // "From now on, put X first" after the tool exists is a correction, not new work.
+        Some(false) => " This chat already handed recurring work to you: if this message changes how it is done, fix that tool with improve_library_item (add a test for the change) and run it again; do not build a second tool or just edit the file.",
+        Some(true) => LEARN_FIRST,
+        None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
+        None => "",
     };
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
@@ -2381,6 +2387,8 @@ fn system_prompt_for_session(
 }
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
+const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
+
 fn is_new_recurring_work(task: &str) -> bool {
     let t = task.to_lowercase();
     [
