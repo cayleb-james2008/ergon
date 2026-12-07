@@ -2,6 +2,8 @@
 
 A company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.
 
+The tool is always `company_app`; the app's name goes in args.name (never call the app's name as a tool).
+
 ## Page skeleton (always start from this)
 ```
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NAME</title>
@@ -44,11 +46,11 @@ A company app is ONE html page that the whole company opens inside Ergon (right 
 8. Show who and when only where it matters, and dates as dates (`toLocaleDateString(undefined,{month:"short",day:"numeric"})`), never a time of 12:00:00 AM. Row actions are bordered `.btn`s (status changes, check in); only small icon-only buttons are `.quiet`. A `.box` that is only a form puts the `.form` straight inside it.
 
 ## Build recipe (follow in order, don't skip)
-1. Interview (the first build is refused until you have asked and they have answered): ask the person at most 3 plain questions (who uses it, what do they decide from it, what does today's tool/sheet look like). If they gave a sheet or file, read it first (import with `import_records` if it is company data).
+1. Interview (the first build is refused until you have asked and they have answered: ask in your reply, once, then build when they answer): ask the person at most 3 plain questions (who uses it, what do they decide from it, what does today's tool/sheet look like). If they gave a sheet or file, read it first (import with `import_records` if it is company data).
 2. Spec in 5 lines: purpose, the one question the first screen answers, records and fields, who edits what, what "done" looks like.
 3. Data model: the JSON shape above; write the seed.
 4. Page: skeleton + patterns; chips on top, then the grid or list.
-5. `company_app build` with name, description, html, seed. The checker returns problems; fix every one and build again until `ok`.
+5. Check your page against the person's own words: every action they asked for (move, mark, add, filter) exists as a control, and the example data uses their real names. Then `company_app build` with name, description, html, seed. The checker returns problems; fix every one and build again until `ok`.
 6. Look at what you built: `company_app` build returns a preview link and a readable outline of the first screen; check it answers the person's question.
 7. The person sees a "Would this help?" card with the preview; approve = it is shared in the company library.
 8. After approval, update it only with `company_app build` again with the same name (version goes up).

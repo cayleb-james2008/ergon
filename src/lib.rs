@@ -4016,7 +4016,7 @@ fn run_loop(
             }
             if tool == "company_app" {
                 args["_thread"] = json!(thread_id);
-                args["_task"] = json!(task);
+                args["_turns"] = json!(history.iter().filter(|m| m["role"] == "user" && m["content"].as_str() != Some(task)).count());
             }
             if tool == "request_checkpoint" {
                 args["_defer_decision"] = json!(true);
