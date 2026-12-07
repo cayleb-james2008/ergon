@@ -2354,12 +2354,15 @@ fn system_prompt_for_session(
         .iter()
         .map(|(_, name)| format!("A sign-in button for {name} is already showing in your person's chat. Do not tell them it is missing and do not stop: do everything else in this ask now, and end by saying in one sentence that the {name} part waits for them to press the button; they will tell you when it is done.\n"))
         .collect();
-    let send_line = if connectors::work_email_send_ready(&cfg.data_dir) {
-        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
-    } else if mailbox_line.is_empty() {
+    let own_address = connectors::work_email_send_ready(&cfg.data_dir);
+    let send_line = if !own_address && mailbox_line.is_empty() {
         "\nTheir email is not connected, so nothing can be sent from Ergon yet: call an email you write a draft, never \"ready to send\", and say once that connecting their email in Settings, under Connections, lets you send it after their yes."
+    } else if !connectors::mail_send_enabled() {
+        "\nSending from Ergon is switched off for this company, so nothing can go out from here: call an email you write a draft for them to send from their own mail, and never ask for a yes to send it."
+    } else if own_address {
+        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
     } else {
-        ""
+        "\nWhen they ask you to reply, send or tell someone by email, call run_plugin_action send_mail with the whole message: it is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);

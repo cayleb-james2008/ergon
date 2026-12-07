@@ -679,6 +679,8 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
     assert!(prompt.contains("(alice@contoso.test)") && prompt.contains("outlook-mail search_mail"), "{prompt}");
     assert!(!prompt.contains("never \"ready to send\""), "{prompt}");
+    // Connected but sending switched off: the agent must not ask for a yes that cannot do anything.
+    assert!(prompt.contains("Sending from Ergon is switched off"), "{prompt}");
 
     // Read actions across Outlook Mail, Outlook Calendar, OneDrive, and Teams
     let (st_om, res_om, raw_om) = http_req(
@@ -737,6 +739,8 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     assert!(raw_done.contains("nothing was sent"), "{done}");
     assert!(!mock.hits.lock().unwrap().iter().any(|h| h.path == "/me/sendMail"));
     std::env::set_var("ERGON_MAIL_SEND", "on");
+    let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
+    assert!(prompt.contains("held until they press Approve") && !prompt.contains("switched off"), "{prompt}");
 
     // Park + approve Outlook sendMail and OneDrive workspace file publish
     let _ = http_req(
