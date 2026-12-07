@@ -4010,6 +4010,9 @@ fn run_loop(
                 ui_cards: ui_cards_acc.clone(),
             });
         }
+        if reply["tool"] == json!("patch") {
+            reply["tool"] = json!("patch_file");
+        }
         // A reply with no "tool" name still says what it means: the name inside args, or the shape of the args.
         if reply["tool"].as_str().is_none_or(|t| t.trim().is_empty()) {
             if reply["card"].is_object() {
