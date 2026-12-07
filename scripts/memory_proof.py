@@ -61,10 +61,14 @@ def run(variant):
             place = texts.index(gold) + 1 if gold in texts else 0
             for k, n in enumerate((1, 3, 5)):
                 found[k] += 1 if 0 < place <= n else 0
-            st, js = c.req("POST", "/api/chat", {"message": q["q"]}, timeout=240)
-            msgs = js.get("messages", []) if isinstance(js, dict) else []
-            at = max((k for k, m in enumerate(msgs) if m.get("role") == "user" and m.get("content") == q["q"]), default=-1)
-            reply = "\n".join(str(m.get("content", "")) for m in msgs[at + 1:] if m.get("role") == "assistant")
+            for attempt in range(4):  # a busy model line answers slowly or not at all: wait and ask again
+                st, js = c.req("POST", "/api/chat", {"message": q["q"]}, timeout=240)
+                msgs = js.get("messages", []) if isinstance(js, dict) else []
+                at = max((k for k, m in enumerate(msgs) if m.get("role") == "user" and m.get("content") == q["q"]), default=-1)
+                reply = "\n".join(str(m.get("content", "")) for m in msgs[at + 1:] if m.get("role") == "assistant")
+                if reply.strip():
+                    break
+                time.sleep(20)
             ok = any(w in reply.lower() for w in q["expect"])
             correct += ok
             rows.append((q["q"], place, ok, reply.strip().replace("\n", " ")[:160]))
