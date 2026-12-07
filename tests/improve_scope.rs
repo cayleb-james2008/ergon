@@ -144,7 +144,8 @@ fn weak_evidence_regressions_a_switch_off_or_a_wrong_target_wait_for_an_administ
 #[test]
 fn ergon_level_changes_wait_for_the_administrator_become_a_request_and_leave_only_as_a_clean_pattern() {
     let (cfg, addr, root) = start("ergon");
-    let p = file(addr, "prompt", "harness:planner", "Plan in smaller steps.");
+    let big = "Plan in smaller steps. ".repeat(100);
+    let p = file(addr, "prompt", "harness:planner", &big);
     let id = p["id"].as_str().unwrap();
     assert_eq!((p["scope"].as_str(), p["replayable"].clone()), (Some("ergon"), json!(false)));
     assert_eq!(p["status"], "ready", "nothing to replay, so it goes straight to a person");
@@ -162,6 +163,47 @@ fn ergon_level_changes_wait_for_the_administrator_become_a_request_and_leave_onl
     for (k, t) in [("app_change", "approval rules"), ("prompt", "harness:audit log"), ("connector", "auth")] {
         assert_eq!(call(addr, "POST", "/api/improve/proposals", &json!({"kind": k, "target": t, "title": "x", "why": "y", "after": "z"})).0, 400, "{t}");
     }
+    assert!(improve::verify_audit(&cfg));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn tickets(root: &std::path::Path) -> usize {
+    let mut n = 0;
+    let mut stack = vec![root.join("data")];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if std::fs::read_to_string(&p).is_ok_and(|s| s.contains("improve-imp-")) {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn a_small_bug_fix_to_ergon_is_accepted_by_the_rule_with_no_card_and_opens_a_ticket_and_a_large_one_waits() {
+    let (cfg, addr, root) = start("small");
+    assert_eq!(improve::tier_of("fix the label"), "small");
+    assert_eq!(improve::tier_of(&"x\n".repeat(41)), "large");
+    let (_, p) = call(addr, "POST", "/api/improve/proposals", &json!({"kind": "app_change", "target": "screen:today", "title": "Button label is cut off", "why": "Seen 9 times", "after": "Shorten the label to 'Send'", "evidence": ["9 friction reports"]}));
+    assert_eq!((p["tier"].as_str(), p["scope"].as_str()), (Some("small"), Some("ergon")), "{p}");
+    assert_eq!(p["status"], "accepted", "a small fix needs no admin card: {p}");
+    let log = improve::audit_entries(&cfg);
+    assert!(log.iter().any(|e| e["event"] == "accepted" && e["actor"] == "auto-rule"), "{log:?}");
+    assert!(tickets(&root) > 0, "the team got a ticket with the patch");
+    assert!(improve::active_value(&cfg, "screen:today").is_none(), "nothing changes on this box");
+    // A rework is the administrator's call.
+    let (_, big) = call(addr, "POST", "/api/improve/proposals", &json!({"kind": "app_change", "target": "screen:company", "title": "Rework the Company page", "why": "Many", "after": "Rework. ".repeat(300)}));
+    assert_eq!((big["tier"].as_str(), big["status"].as_str()), (Some("large"), Some("ready")), "{big}");
+    // Switching the rule off sends even a small one to the administrator.
+    assert_eq!(call(addr, "POST", "/api/improve/auto-approve", &json!({"scope": "ergon", "on": false})).0, 200);
+    let (_, off) = call(addr, "POST", "/api/improve/proposals", &json!({"kind": "app_change", "target": "screen:files", "title": "Typo", "why": "Seen", "after": "Fix typo"}));
+    assert_eq!(off["status"], "ready", "{off}");
+    // Safety areas are refused at any size.
+    assert_eq!(call(addr, "POST", "/api/improve/proposals", &json!({"kind": "app_change", "target": "approval gate", "title": "x", "why": "y", "after": "z"})).0, 400);
     assert!(improve::verify_audit(&cfg));
     let _ = std::fs::remove_dir_all(&root);
 }

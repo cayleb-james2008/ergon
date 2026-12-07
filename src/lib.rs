@@ -2287,7 +2287,7 @@ fn system_prompt_for_session(
     let learn_first = match handover_turn() {
         // "From now on, put X first" after the tool exists is a correction, not new work.
         Some(false) => " This chat already handed recurring work to you: if this message changes how it is done, fix that tool with improve_library_item (add a test for the change) and run it again; do not build a second tool or just edit the file.",
-        Some(true) => LEARN_FIRST,
+        Some(true) => LEARN_BUILD,
         None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
         None => "",
     };
@@ -2339,11 +2339,11 @@ fn system_prompt_for_session(
          {software_charter}\
          - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
-         - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson and memory_retain.\n\
-         - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
+         - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson (for the company) or update_memory (for this person).\n\
+         - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via browse_library (item_id) -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2395,6 +2395,8 @@ fn system_prompt_for_session(
 }
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
+/// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
+const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
 const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
 
 fn is_new_recurring_work(task: &str) -> bool {
@@ -2536,6 +2538,8 @@ pub struct WriteLedger {
     pub ok_steps: usize,
     /// Non-builtin library skills, tools, or subagents invoked during this run.
     pub used_artifacts: Vec<String>,
+    /// The run was learning a task: its plan names files that do not exist yet, which is not a false claim.
+    pub learning: bool,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -2680,6 +2684,7 @@ fn credit_writes(
                 ledger.consumed.push(name.to_string());
             }
         }
+        "learn_task" => ledger.learning = true,
         // A tool's try-out saves what it made under tries/.
         "build_tool" => {
             ledger.written.extend(extract_written(result_text, &cfg.workspace_dir).into_iter().filter(|f| f.starts_with("tries/")));
@@ -2789,14 +2794,10 @@ fn subagent_system_prompt(
          - read_file {{\"path\": \"notes.txt\"}} — read a workspace file (also PDF, .docx, .pptx, and .xlsx as CSV; \"offset\" reads on in long files).\n\
          - write_file {{\"path\": \"out.txt\", \"content\": \"...\"}} — write a workspace file.\n\
          - patch_file {{\"path\": \"brief.md\", \"find\": \"...\", \"replace\": \"...\"}} — surgically replace a unique substring in an existing workspace text file (pass \"replace_all\": true to replace all occurrences).\n\
-         - query_table {{\"path\": \"expenses.xlsx#Q4\", \"where\": [...], \"group_by\": [...], \"aggregates\": [...], \"sort\": {{...}}, \"limit\": 50, \"save_as\": \"totals.csv\"}} — deterministic exact-decimal filter/group/aggregate over workspace .csv, .tsv, .xlsx#Sheet, or .json tables.\n\
-         - aggregate_vault {{\"glob\": \"invoices/*.csv\", \"sheet\": \"optional\", \"where\": [...], \"group_by\": [...], \"aggregates\": [...], \"sort\": {{...}}, \"limit\": 50, \"save_as\": \"rollup.csv\"}} — exact-decimal multi-file CSV/TSV/XLSX rollup.\n\
+         - query_table {{\"path\": \"expenses.xlsx#Q4\", \"where\": [...], \"group_by\": [...], \"aggregates\": [...], \"sort\": {{...}}, \"limit\": 50, \"save_as\": \"totals.csv\"}} — deterministic exact-decimal filter/group/aggregate over workspace .csv, .tsv, .xlsx#Sheet, or .json tables; \"glob\": \"invoices/*.csv\" instead of \"path\" rolls up many files.\n\
          - fetch_url {{\"url\": \"https://...\"}} — fetch a URL and read its text.\n\
          - export_file {{\"path\": \"Summary.md\", \"format\": \"pdf\"}} — make a Word (.docx) or native PDF (.pdf) copy of a Markdown/text file, or a single/multi-sheet Excel (.xlsx) workbook with optional \"sheets\" and \"totals_row\".\n\
-         - write_document {{\"title\": \"Summary\", \"sections\": [\"...\"]}} — produce a finished markdown document.\n\
          - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]]}} — produce a finished CSV spreadsheet.\n\
-         - research {{\"topic\": \"...\", \"urls\": [\"https://...\"]}} — compile research notes from several pages.\n\
-         - search_files {{\"query\": \"...\", \"path\": \".\"}} — search workspace text files.\n\
          - search_vault {{\"query\": \"...\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic chunk search across 100% of every page, slide, section, and Excel sheet.\n\
          - edit_cells {{\"path\": \"Job list.xlsx\", \"find_column\": \"Job\", \"find_value\": \"26142\", \"set\": {{\"Status\": \"Installed\"}}}} — change cells of one row of an existing Excel workbook in place (the row is found by the value in one column, cells by their column header); everything else in the file stays as it was. Use this, not a new copy, when asked to update a spreadsheet.\n\
          - move_file {{\"from\": \"a.txt\", \"to\": \"archive/a.txt\"}} — move or rename a workspace file.\n\
@@ -3661,6 +3662,10 @@ fn run_loop(
         let (reply, call_usage) =
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
+            // After real work, plain words with no call syntax are the answer itself: no second call to say it again.
+            Err(e) if !last_tool.is_empty() && e.starts_with(llm::NOT_JSON) && !e.contains(['{', '<']) && e.len() < 1500 => {
+                (json!({ "done": true, "summary": e[llm::NOT_JSON.len()..].trim() }), llm::ModelCallUsage::default())
+            }
             Err(e) if e.starts_with(llm::NOT_JSON) && json_retries < 4 => {
                 // Thrown-away replies cost real time and were invisible: say how long this one took.
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
@@ -5516,7 +5521,7 @@ fn run_agent_inner(
         &ledger.written,
         &ledger.consumed,
     );
-    if !missing_named.is_empty() {
+    if !missing_named.is_empty() && !ledger.learning {
         store.lock().unwrap().push(
             thread_id,
             "step",
@@ -5526,7 +5531,7 @@ fn run_agent_inner(
             ),
         );
     }
-    let unwritten_named = drop_files_this_run_read(unwritten_named, &ledger.read);
+    let unwritten_named = if ledger.learning { Vec::new() } else { drop_files_this_run_read(unwritten_named, &ledger.read) };
     // A run that ends waiting on the person ("say yes and I'll run it on clients.csv") claims nothing yet.
     let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
         d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started

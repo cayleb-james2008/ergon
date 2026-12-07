@@ -407,7 +407,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
 
         // Shared Company Memory, Company DB, Tool Builder, Proactive Offers & Push Notifications
         ("GET", "/api/company/memory") => RouteAccess::AuthenticatedSelf,
-        ("POST" | "DELETE", p)
+        ("POST" | "DELETE" | "PATCH", p)
             if p == "/api/company/memory" || p.starts_with("/api/company/memory/") =>
         {
             RouteAccess::RequireClientManage
@@ -494,6 +494,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         | ("POST", "/api/memory/hindsight/retain" | "/api/memory/hindsight/reflect") => {
             RouteAccess::AuthenticatedSelf
         }
+        ("DELETE", p) if p.starts_with("/api/memory/hindsight/") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/library/methods" | "/api/economy/stats") => RouteAccess::AuthenticatedSelf,
         (
             "GET",
@@ -2865,6 +2866,10 @@ mod tests {
         );
         assert_eq!(
             route_access("DELETE", "/api/company/memory/cmem-1"),
+            RouteAccess::RequireClientManage
+        );
+        assert_eq!(
+            route_access("PATCH", "/api/company/memory/cmem-1"),
             RouteAccess::RequireClientManage
         );
         assert_eq!(
