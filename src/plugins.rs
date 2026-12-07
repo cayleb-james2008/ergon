@@ -1101,7 +1101,8 @@ pub fn execute_plugin_action(
                 "write_document",
                 &json!({ "title": title.trim(), "sections": [head, body] }),
             )?;
-            format!("{wrote}. This draft is only here in Ergon: it is not in their mailbox and nothing is attached to it.")
+            // Without the last sentence the default model told people to "approve it to send", 8 tries in 8.
+            format!("{wrote}. This draft is only here in Ergon: it is not in their mailbox and nothing is attached to it. Nothing was sent and no yes is waiting: call it a draft and never say there is something to approve.")
         }
         ("crm-billing", "list_clients") => {
             let root = records::infer_root_data_dir(&cfg.data_dir);
