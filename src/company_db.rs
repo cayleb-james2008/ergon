@@ -835,7 +835,7 @@ pub fn query_company_db(
             Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
         }
         // The office desk: the same mail and quote cases this person sees on screen.
-        "mail" => {
+        "mail" | "waiting" => {
             let mut rows = crate::desk::mail::view_for(root_cfg, principal_person_id, false);
             if role.is_admin() || role == Role::Pm || principal_person_id == crate::desk::estimator_id(root_cfg) {
                 if let Ok(est) = crate::desk::estimator_cfg(root_cfg) {
@@ -857,8 +857,17 @@ pub fn query_company_db(
                 };
                 r["status_plain"] = json!(plain);
             }
+            if table_norm == "waiting" {
+                // What needs an answer today in one look: mail not yet answered, and the jobs on hold.
+                rows.retain(|r| !matches!(r["status"].as_str(), Some("reply_sent" | "reply_denied")));
+                if let Ok(board) = crate::desk::board::run(root_cfg, principal_person_id, &json!({"action": "find", "status": "hold"})) {
+                    for j in board["matches"].as_array().into_iter().flatten() {
+                        rows.push(json!({"kind": "job on hold", "line": j["line"], "title": j["title"], "details": j["details"]}));
+                    }
+                }
+            }
             let (total, rows) = filter_and_cap(rows, q, limit);
-            Ok(json!({ "table": "mail", "total": total, "limit": limit, "rows": rows }))
+            Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
         }
         // The one price book (the same one the office desk quotes from): what each thing costs and what installing it adds.
         "prices" => {
@@ -1175,6 +1184,22 @@ mod tests {
         let library = Library::load(&root);
         let out = query_company_db(&root, &cfg, &people, &library, "alice", Role::Installer, "prices", Some("chair"), 10).unwrap();
         assert_eq!((out["rows"][0]["unit_price"].as_str(), out["rows"][0]["install_each"].as_str()), (Some("45.50"), Some("5.00")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn waiting_table_has_unanswered_mail_and_jobs_on_hold() {
+        let root = temp_root("waiting");
+        let cfg = test_config(&root);
+        let desk = crate::desk::desk_dir(&cfg);
+        std::fs::create_dir_all(&desk).unwrap();
+        std::fs::write(desk.join("mail.json"), r#"[{"id":"m1","owner":"alice","subject":"Library change"},{"id":"m2","owner":"alice","subject":"Old","status":"reply_sent"}]"#).unwrap();
+        std::fs::write(desk.join("board.json"), r#"{"jobs":[{"id":"j1","line":"C","title":"Rockville","status":"hold","details":"waiting on PO"},{"id":"j2","line":"A","title":"Yale","status":"ready"}]}"#).unwrap();
+        let people = PeopleState { people: vec![], active: "default".into(), recovered: Vec::new() };
+        let library = Library::load(&root);
+        let out = query_company_db(&root, &cfg, &people, &library, "alice", Role::Installer, "waiting", None, 10).unwrap();
+        let titles: Vec<String> = out["rows"].as_array().unwrap().iter().map(|r| r["subject"].as_str().or(r["title"].as_str()).unwrap_or("").to_string()).collect();
+        assert_eq!(titles, vec!["Library change".to_string(), "Rockville".to_string()], "{out}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

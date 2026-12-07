@@ -23,7 +23,7 @@ const api = async (url, method, body) => {
   return JSON.parse(r[1]);
 };
 // Company settings: the model (the lab's world answers for the provider) and the Microsoft 365 app registration.
-await api("/api/config", "POST", { model_base_url: "https://opencode.ai/zen/go/v1", model_id: "hy4-flash", api_key: "lab-" + company.m365.client_id });
+await api("/api/config", "POST", { model_base_url: "https://opencode.ai/zen/go/v1", model_id: company.model || "deepseek-v4.1-flash", api_key: "lab-" + company.m365.client_id });
 await api("/api/plugins/oauth/apps", "PUT", { provider: "microsoft", client_id: company.m365.client_id, client_secret: company.m365.client_secret, tenant: company.m365.tenant });
 
 // People: everyone in one go, the way the page offers it.

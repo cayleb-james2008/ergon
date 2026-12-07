@@ -8,6 +8,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Added
 - **Shared spaces**: any agent can share a folder of its workspace, and other people's agents work in it. Share from the sidebar ("Share a folder") or by asking your agent in words ("share my Quotes folder, Marcus can edit it, Lena can only suggest"). A space is that real folder plus its own chat. People join by invite or by a link inside the company, as *Look* (read and watch), *Suggest* (their agent proposes and the person sharing accepts on one card) or *Edit* (their agent changes the files). Several people work at once and see who is here and whose agent is working. Their agents get no accounts or files of yours: they use only what both of you may see, never your mail, connectors or private folders. Every change is named and can be put back with one button or in words; a save over someone's newer version is held beside theirs, side by side, until someone picks; the activity list records who asked for what. The agent does all of it through one `space` tool, the screen is a thin layer over the same actions. Proof: `tests/spaces.rs`, `frontend/e2e/spaces.mjs` (four browsers, a phone), `scripts/spaces_proof.py` (real model).
+- `waiting` table in the company records: mail not yet answered plus jobs on hold, so "what needs an answer today" is one look instead of many.
 
 ## 0.51.7 - 2026-12-07
 
