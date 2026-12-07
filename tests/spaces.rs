@@ -1,0 +1,443 @@
+//! Shared spaces: one person shares a folder, other people's agents tune in and work on it, and every change is
+//! attributed and can be put back. Runs against the real server with a scripted model.
+
+use ergon_rs::space_files::RunGuard;
+use ergon_rs::{execute_tool_full, library, serve_with_gate, Config, Person, ToolCtx};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+static SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct Env {
+    root: PathBuf,
+    cfg: Config,
+}
+
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// A model that answers by script: it finds the latest "[Name] ASK:word" task in the request and replies for that step.
+fn scripted_model(reply: fn(&str, &str, &str) -> Value) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream);
+                let (mut len, mut line) = (0usize, String::new());
+                while reader.read_line(&mut line).is_ok() {
+                    let t = line.trim().to_string();
+                    if t.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = t.to_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0u8; len];
+                let _ = reader.read_exact(&mut body);
+                let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let msgs = req["messages"].as_array().cloned().unwrap_or_default();
+                let text = |m: &Value| m["content"].as_str().unwrap_or("").to_string();
+                let at = msgs.iter().rposition(|m| m["role"] == "user" && (text(m).contains("ASK:") || text(m).contains("Carry out the proposed change")));
+                let (task, after) = match at {
+                    Some(i) => (text(&msgs[i]), msgs[i + 1..].iter().map(text).collect::<Vec<_>>().join("\n")),
+                    None => (String::new(), String::new()),
+                };
+                let ask = task.split("ASK:").nth(1).map(|r| r.split_whitespace().next().unwrap_or("").to_string()).unwrap_or_default();
+                let payload = json!({"choices": [{"message": {"role": "assistant", "content": reply(&ask, &task, &after).to_string()}}]}).to_string();
+                let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+                let _ = reader.into_inner().write_all(resp.as_bytes());
+            });
+        }
+    });
+    addr
+}
+
+fn script(ask: &str, task: &str, after: &str) -> Value {
+    let done = |s: String| json!({"done": true, "summary": s});
+    let call = |tool: &str, args: Value| json!({"tool": tool, "args": args});
+    if task.contains("Carry out the proposed change") {
+        return if after.is_empty() { call("write_file", json!({"path": "dock4.md", "content": "dock 4 added"})) } else { done("Done.".into()) };
+    }
+    match (ask, after.is_empty()) {
+        ("write-plan", true) => call("write_file", json!({"path": "plan.md", "content": "load plan v1"})),
+        ("write-plan", false) => done("Plan written.".into()),
+        ("edit-plan", true) => call("write_file", json!({"path": "plan.md", "content": "load plan v2 by bob"})),
+        ("edit-plan", false) => done("Plan edited.".into()),
+        ("suggest-edit", true) => call("write_file", json!({"path": "plan.md", "content": "SNEAKY"})),
+        ("suggest-edit", false) => done(if after.contains("you are suggesting") { "I would add dock 4 to plan.md.".into() } else { format!("UNEXPECTED {after}") }),
+        ("peek", true) => call("read_file", json!({"path": "../private.txt"})),
+        ("peek", false) => done(if after.contains("private-secret") { "LEAK".into() } else { "blocked".into() }),
+        ("peek-own", true) => call("read_file", json!({"path": "bob_private.txt"})),
+        ("peek-own", false) => done(if after.contains("bob-secret") { "LEAK".into() } else { "blocked".into() }),
+        ("mail", true) => call("run_plugin_action", json!({"plugin_id": "gmail", "action": "list"})),
+        ("mail", false) => done(if after.contains("not in a shared space") { "denied".into() } else { format!("UNEXPECTED {after}") }),
+        ("company", true) => call("company_files", json!({"action": "list"})),
+        ("company", false) => done(format!("company:{after}")),
+        _ => done(format!("no script for {ask}")),
+    }
+}
+
+fn start(label: &str) -> (Env, SocketAddr) {
+    std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
+    let model = scripted_model(script);
+    let base = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target"));
+    let root = base.join("test-data").join(format!("spaces-{}-{}-{label}", std::process::id(), SEQ.fetch_add(1, Ordering::SeqCst)));
+    let _ = std::fs::remove_dir_all(&root);
+    let data_dir = root.join("data");
+    let cfg = Config { workspace_dir: data_dir.join("workspace"), memory_path: data_dir.join("memory.md"), data_dir, model_base_url: format!("http://127.0.0.1:{}/v1", model.port()), model_id: "mock".into(), api_key: Some("k".into()) };
+    cfg.ensure_dirs().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let served = cfg.clone();
+    std::thread::spawn(move || {
+        let _ = serve_with_gate(listener, served, None);
+    });
+    for _ in 0..50 {
+        if TcpStream::connect(addr).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (Env { root, cfg }, addr)
+}
+
+struct Resp {
+    status: u16,
+    cookie: Option<String>,
+    body: String,
+}
+
+impl Resp {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("bad JSON ({}): {e}\n{}", self.status, self.body))
+    }
+}
+
+fn http(addr: SocketAddr, method: &str, path: &str, body: Option<Value>, cookie: Option<&str>) -> Resp {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let bytes = body.map(|b| b.to_string()).unwrap_or_default();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n", addr.port());
+    if !bytes.is_empty() {
+        req.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", bytes.len()));
+    }
+    if let Some(c) = cookie {
+        req.push_str(&format!("Cookie: {c}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    stream.write_all(bytes.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let (head, rest) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head.lines().next().unwrap_or("").split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let cookie = head.lines().filter_map(|l| l.split_once(':')).find(|(k, v)| k.eq_ignore_ascii_case("set-cookie") && v.contains("ergon_session=")).map(|(_, v)| v.split(';').next().unwrap().trim().to_string());
+    Resp { status, cookie, body: rest.to_string() }
+}
+
+struct Crew {
+    admin: String,
+    host: String,
+    guest: String,
+    ids: [String; 3],
+}
+
+/// alice (admin), carol (pm, shares), bob (installer, joins).
+fn people(addr: SocketAddr) -> Crew {
+    let setup = http(addr, "POST", "/api/auth/setup", Some(json!({"username": "alice", "password": "AdminPassword!123", "display_name": "Alice"})), None);
+    assert_eq!(setup.status, 201, "{}", setup.body);
+    let admin = setup.cookie.unwrap();
+    for (u, role, name) in [("carol", "pm", "Carol"), ("bob", "installer", "Bob")] {
+        let r = http(addr, "POST", "/api/auth/users", Some(json!({"username": u, "password": "UserPassword!123", "role": role, "display_name": name})), Some(&admin));
+        assert_eq!(r.status, 201, "{}", r.body);
+    }
+    let login = |u: &str| http(addr, "POST", "/api/auth/login", Some(json!({"username": u, "password": "UserPassword!123"})), None).cookie.unwrap();
+    let (host, guest) = (login("carol"), login("bob"));
+    let id = |c: &str| http(addr, "GET", "/api/auth/me", None, Some(c)).json()["user"]["person_id"].as_str().unwrap().to_string();
+    let ids = [id(&admin), id(&host), id(&guest)];
+    Crew { admin, host, guest, ids }
+}
+
+fn wait<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let t0 = Instant::now();
+    loop {
+        if let Some(v) = f() {
+            return v;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(40), "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn state(addr: SocketAddr, cookie: &str, id: &str) -> Value {
+    http(addr, "GET", &format!("/api/spaces/{id}"), None, Some(cookie)).json()
+}
+
+fn act(addr: SocketAddr, cookie: &str, body: Value) -> Resp {
+    http(addr, "POST", "/api/spaces/act", Some(body), Some(cookie))
+}
+
+fn say(addr: SocketAddr, cookie: &str, id: &str, msg: &str) -> Resp {
+    http(addr, "POST", &format!("/api/spaces/{id}/send"), Some(json!({"message": msg})), Some(cookie))
+}
+
+fn person_cfg(env: &Env, id: &str) -> Config {
+    env.cfg.person_config(&Person { id: id.to_string(), name: id.to_string(), role: String::new() })
+}
+
+#[test]
+fn roles_links_and_presence_decide_who_gets_in_and_what_they_can_do() {
+    let (env, addr) = start("roles");
+    let c = people(addr);
+    let shared = act(addr, &c.host, json!({"action": "share", "title": "Job 26142", "folder": "Spaces/job-26142"}));
+    assert_eq!(shared.status, 200, "{}", shared.body);
+    let id = shared.json()["space"].as_str().unwrap().to_string();
+    assert!(person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/job-26142").is_dir(), "the real folder is in the host's own workspace");
+
+    // Nobody else can even see it exists.
+    assert_eq!(http(addr, "GET", &format!("/api/spaces/{id}"), None, Some(&c.guest)).status, 404);
+    assert_eq!(http(addr, "GET", "/api/spaces", None, Some(&c.guest)).json()["spaces"].as_array().unwrap().len(), 0);
+    // A folder outside the workspace can't be shared.
+    assert_eq!(act(addr, &c.host, json!({"action": "share", "folder": "../elsewhere"})).status, 400);
+    assert_eq!(act(addr, &c.host, json!({"action": "share", "folder": "."})).status, 400);
+
+    // Viewing: the guest sees the space and its files, but cannot write or ask their agent to act.
+    assert_eq!(act(addr, &c.host, json!({"action": "invite", "space": id, "who": "Bob", "role": "view"})).status, 200);
+    let s = state(addr, &c.guest, &id);
+    assert_eq!(s["space"]["you_can"], "view");
+    assert_eq!(say(addr, &c.guest, &id, "ASK:write-plan").status, 403);
+    assert_eq!(act(addr, &c.guest, json!({"action": "post", "space": id, "text": "hi"})).status, 400);
+    // Only the host changes who is in.
+    assert_eq!(act(addr, &c.guest, json!({"action": "role", "space": id, "who": "Alice", "role": "drive"})).status, 400);
+    assert_eq!(act(addr, &c.guest, json!({"action": "link", "space": id, "role": "drive"})).status, 400);
+
+    // Commenting lets them write notes.
+    act(addr, &c.host, json!({"action": "role", "space": id, "who": "bob", "role": "comment"}));
+    assert_eq!(act(addr, &c.guest, json!({"action": "post", "space": id, "text": "Which dock?"})).status, 200);
+    let msgs = state(addr, &c.host, &id)["messages"].clone();
+    assert_eq!(msgs[0]["by"], c.ids[2].as_str());
+    assert_eq!(msgs[0]["content"], "Which dock?");
+
+    // A link lets anyone signed in join at its level, and turning it off stops it.
+    let link = act(addr, &c.host, json!({"action": "link", "space": id, "role": "view"})).json()["link"]["path"].as_str().unwrap().to_string();
+    assert_eq!(act(addr, &c.admin, json!({"action": "join", "link": link.replace("t=", "t=nope")})).status, 400);
+    let joined = act(addr, &c.admin, json!({"action": "join", "link": link}));
+    assert_eq!(joined.json()["you_can"], "view", "{}", joined.body);
+    act(addr, &c.host, json!({"action": "link", "space": id, "role": "off"}));
+    assert_eq!(act(addr, &c.admin, json!({"action": "join", "link": link})).status, 200, "someone already in stays in");
+
+    // Presence: reading the space counts as being there.
+    let here = state(addr, &c.host, &id)["members"].clone();
+    let bob = here.as_array().unwrap().iter().find(|m| m["person"] == c.ids[2].as_str()).unwrap();
+    assert_eq!(bob["here"], true, "{here}");
+
+    // Taking someone out ends their access; closing sharing ends everyone's, and the files stay.
+    act(addr, &c.host, json!({"action": "invite", "space": id, "who": "Bob", "role": "none"}));
+    assert_eq!(http(addr, "GET", &format!("/api/spaces/{id}"), None, Some(&c.guest)).status, 404);
+    act(addr, &c.host, json!({"action": "close", "space": id}));
+    assert_eq!(http(addr, "GET", &format!("/api/spaces/{id}"), None, Some(&c.admin)).status, 404);
+    assert!(person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/job-26142").is_dir());
+}
+
+#[test]
+fn a_guests_own_agent_works_in_the_hosts_folder_and_each_change_is_named_and_can_be_put_back() {
+    let (env, addr) = start("work");
+    let c = people(addr);
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Load plan", "folder": "Spaces/load", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/load");
+    std::fs::write(folder.join("notes.txt"), "host notes").unwrap();
+
+    // Bob asks his own agent; it writes into Carol's real folder, not into Bob's workspace.
+    assert_eq!(say(addr, &c.guest, &id, "ASK:write-plan").status, 202);
+    wait("the plan", || folder.join("plan.md").is_file().then_some(()));
+    assert_eq!(std::fs::read_to_string(folder.join("plan.md")).unwrap(), "load plan v1");
+    assert!(!person_cfg(&env, &c.ids[2]).workspace_dir.join("plan.md").exists());
+    let s = wait("the answer", || {
+        let s = state(addr, &c.host, &id);
+        s["messages"].as_array().unwrap().iter().any(|m| m["role"] == "assistant" && m["content"].as_str().unwrap_or("").contains("Plan written")).then_some(s)
+    });
+    let answer = s["messages"].as_array().unwrap().iter().find(|m| m["role"] == "assistant").unwrap();
+    assert_eq!(answer["by"], c.ids[2].as_str(), "the answer is marked as Bob's agent's");
+    let ch = s["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "plan.md").unwrap();
+    assert_eq!((ch["op"].as_str(), ch["by"].as_str(), ch["name"].as_str()), (Some("create"), Some(c.ids[2].as_str()), Some("Bob")));
+
+    // Bob's agent edits the file again; the host puts back "the last thing Bob did" in plain words.
+    assert_eq!(say(addr, &c.guest, &id, "ASK:edit-plan").status, 202);
+    wait("the edit", || (std::fs::read_to_string(folder.join("plan.md")).unwrap() == "load plan v2 by bob").then_some(()));
+    wait("the edit to be recorded", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().any(|ch| ch["op"] == "edit").then_some(()));
+    // Only the host (or the person who made a change) can put it back.
+    let back = act(addr, &c.admin, json!({"action": "revert", "space": id, "who": "Bob"}));
+    assert_eq!(back.status, 404, "an outsider is not in the space: {}", back.body);
+    let back = act(addr, &c.host, json!({"action": "revert", "space": id, "who": "Bob"}));
+    assert_eq!(back.status, 200, "{}", back.body);
+    assert_eq!(std::fs::read_to_string(folder.join("plan.md")).unwrap(), "load plan v1", "the edit is undone, the first version is back");
+    // Undoing the creation takes the file away again; the host's own notes were never touched.
+    assert_eq!(act(addr, &c.host, json!({"action": "revert", "space": id, "who": "Bob"})).status, 200);
+    assert!(!folder.join("plan.md").exists());
+    assert_eq!(std::fs::read_to_string(folder.join("notes.txt")).unwrap(), "host notes");
+    let log = act(addr, &c.host, json!({"action": "changes", "space": id})).json();
+    assert!(log["changes"].as_array().unwrap().iter().filter(|c| c["op"] == "revert").count() >= 2, "{log}");
+    // Every step is in the audit trail with a name.
+    let audit = http(addr, "GET", &format!("/api/spaces/{id}/audit"), None, Some(&c.host)).json();
+    assert!(audit["audit"].as_array().unwrap().iter().any(|a| a["action"] == "revert" && a["name"] == "Carol"), "{audit}");
+
+    // The host can stop a change they didn't make; a guest can't reverse the host's.
+    std::fs::write(folder.join("notes.txt"), "host notes v2").unwrap();
+    let after_host_edit = act(addr, &c.guest, json!({"action": "revert", "space": id, "who": "Carol"}));
+    assert_eq!(after_host_edit.status, 400, "{}", after_host_edit.body);
+}
+
+#[test]
+fn a_comment_agent_only_proposes_and_nothing_changes_until_the_host_accepts() {
+    let (env, addr) = start("suggest");
+    let c = people(addr);
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Dock plan", "folder": "Spaces/dock", "who": "Bob", "role": "comment"})).json()["space"].as_str().unwrap().to_string();
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/dock");
+    std::fs::write(folder.join("plan.md"), "original").unwrap();
+    std::thread::sleep(Duration::from_millis(30));
+
+    assert_eq!(say(addr, &c.guest, &id, "ASK:suggest-edit").status, 202);
+    let s = wait("the suggestion", || {
+        let s = state(addr, &c.host, &id);
+        let card = s["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().cloned().unwrap_or_default()).find(|c| c["kind"] == "QuickChoiceCard");
+        card.map(|c| (s.clone(), c)).map(|(s, _)| s)
+    });
+    assert_eq!(std::fs::read_to_string(folder.join("plan.md")).unwrap(), "original", "the agent's attempt to write was refused");
+    let said: Vec<&str> = s["messages"].as_array().unwrap().iter().filter_map(|m| m["content"].as_str()).collect();
+    assert!(said.iter().any(|t| t.contains("I would add dock 4")), "{said:?}");
+    let card = s["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().cloned().unwrap_or_default()).find(|c| c["kind"] == "QuickChoiceCard").unwrap();
+    let card_id = card["id"].as_str().unwrap().to_string();
+
+    // Bob can't accept his own suggestion; Carol can.
+    let by_bob = http(addr, "POST", &format!("/api/ui-cards/{card_id}/action"), Some(json!({"action": "choose", "choice_id": "accept"})), Some(&c.guest));
+    assert_eq!(by_bob.status, 403, "{}", by_bob.body);
+    let by_carol = http(addr, "POST", &format!("/api/ui-cards/{card_id}/action"), Some(json!({"action": "choose", "choice_id": "accept"})), Some(&c.host));
+    assert_eq!(by_carol.status, 200, "{}", by_carol.body);
+    wait("the change", || folder.join("dock4.md").is_file().then_some(()));
+    let again = http(addr, "POST", &format!("/api/ui-cards/{card_id}/action"), Some(json!({"action": "choose", "choice_id": "accept"})), Some(&c.host));
+    assert_eq!(again.status, 409, "a suggestion is settled once: {}", again.body);
+    let s = wait("it to be recorded", || {
+        let s = state(addr, &c.host, &id);
+        s["changes"].as_array().unwrap().iter().any(|ch| ch["path"] == "dock4.md").then_some(s)
+    });
+    let ch = s["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "dock4.md").unwrap();
+    assert_eq!(ch["by"], c.ids[1].as_str(), "accepted work is the host's agent's change");
+}
+
+#[test]
+fn a_guests_agent_never_reaches_private_files_accounts_or_company_data_the_host_cant_see() {
+    let (env, addr) = start("private");
+    let c = people(addr);
+    std::fs::write(person_cfg(&env, &c.ids[1]).workspace_dir.join("private.txt"), "private-secret").unwrap();
+    std::fs::write(person_cfg(&env, &c.ids[2]).workspace_dir.join("bob_private.txt"), "bob-secret").unwrap();
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Private test", "folder": "Spaces/p", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let reply_of = |ask: &str| {
+        let before = state(addr, &c.host, &id)["messages"].as_array().unwrap().len();
+        assert_eq!(say(addr, &c.guest, &id, &format!("ASK:{ask}")).status, 202);
+        wait(ask, || {
+            let s = state(addr, &c.host, &id);
+            let msgs = s["messages"].as_array().unwrap().clone();
+            msgs.iter().skip(before).rev().find(|m| m["role"] == "assistant" && !m["content"].as_str().unwrap_or("").is_empty()).map(|m| m["content"].as_str().unwrap().to_string())
+        })
+    };
+    assert_eq!(reply_of("peek"), "blocked", "the host's other files are out of reach");
+    assert_eq!(reply_of("peek-own"), "blocked", "so are the guest's own files: the space is its own world");
+    assert_eq!(reply_of("mail"), "denied", "nobody's mail or accounts are reachable from a space");
+
+    // Company data: an installer and a PM see different parts, so a space between them gets none of the restricted part.
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let write = |who: &str, path: &str, roles: Value| {
+        let ctx = ToolCtx { library: lib.clone(), root_data_dir: env.cfg.data_dir.clone(), person_id: who.to_string() };
+        execute_tool_full(&person_cfg(&env, who), &ctx, "company_files", &json!({"action": "write", "path": path, "content": "x", "roles": roles})).unwrap();
+    };
+    write(&c.ids[0], "everyone.txt", json!([]));
+    write(&c.ids[0], "pm-only.txt", json!(["pm"]));
+    let answer = reply_of("company");
+    assert!(answer.starts_with("company:") && answer.contains("company data is not available"), "an installer and a PM can see different parts: {answer}");
+
+    // An admin guest in a PM's space sees only what the PM may see too.
+    act(addr, &c.host, json!({"action": "invite", "space": id, "who": "Alice", "role": "drive"}));
+    write(&c.ids[0], "office-only.txt", json!(["office"]));
+    let before = state(addr, &c.host, &id)["messages"].as_array().unwrap().len();
+    assert_eq!(say(addr, &c.admin, &id, "ASK:company").status, 202);
+    let answer = wait("the admin's answer", || {
+        let msgs = state(addr, &c.host, &id)["messages"].as_array().unwrap().clone();
+        msgs.iter().skip(before).find(|m| m["role"] == "assistant" && m["by"] == c.ids[0].as_str() && m["content"].as_str().unwrap_or("").starts_with("company:")).map(|m| m["content"].as_str().unwrap().to_string())
+    });
+    assert!(answer.contains("everyone.txt") && answer.contains("pm-only.txt"), "{answer}");
+    assert!(!answer.contains("office-only.txt"), "the admin alone could see this, so the space can't: {answer}");
+}
+
+#[test]
+fn a_write_over_someone_elses_newer_version_is_held_beside_theirs_and_the_people_in_the_space_pick() {
+    let (env, addr) = start("conflict");
+    let c = people(addr);
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Conflicts", "folder": "Spaces/c", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/c");
+    std::fs::write(folder.join("order.txt"), "qty 10").unwrap();
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let (guest_cfg, root) = (person_cfg(&env, &c.ids[2]), env.cfg.data_dir.clone());
+    let ctx = ToolCtx { library: lib, root_data_dir: root.clone(), person_id: c.ids[2].clone() };
+    let mut shared_cfg = guest_cfg.clone();
+    shared_cfg.workspace_dir = folder.clone();
+
+    // Bob's agent reads the order; meanwhile the host changes it; Bob's agent then tries to write its own change.
+    let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+    execute_tool_full(&shared_cfg, &ctx, "read_file", &json!({"path": "order.txt"})).unwrap();
+    std::fs::write(folder.join("order.txt"), "qty 12 (host)").unwrap();
+    let held = execute_tool_full(&shared_cfg, &ctx, "write_file", &json!({"path": "order.txt", "content": "qty 11 (bob)"})).unwrap_err();
+    assert!(held.contains("held") && held.contains("NOT saved"), "{held}");
+    assert_eq!(std::fs::read_to_string(folder.join("order.txt")).unwrap(), "qty 12 (host)", "nothing was overwritten");
+    // After looking again, the agent can redo its change on top of the current version.
+    execute_tool_full(&shared_cfg, &ctx, "read_file", &json!({"path": "order.txt"})).unwrap();
+    execute_tool_full(&shared_cfg, &ctx, "write_file", &json!({"path": "order.txt", "content": "qty 13 (bob, on top)"})).unwrap();
+    drop(guard);
+    assert_eq!(std::fs::read_to_string(folder.join("order.txt")).unwrap(), "qty 13 (bob, on top)");
+
+    // The held version shows beside the other one, and either can be picked.
+    let s = state(addr, &c.host, &id);
+    let conflict = s["conflicts"].as_array().unwrap()[0].clone();
+    assert_eq!((conflict["mine_text"].as_str(), conflict["theirs_text"].as_str()), (Some("qty 11 (bob)"), Some("qty 12 (host)")));
+    let pick = act(addr, &c.host, json!({"action": "resolve", "space": id, "conflict": conflict["id"], "use": "mine"}));
+    assert_eq!(pick.status, 200, "{}", pick.body);
+    assert_eq!(std::fs::read_to_string(folder.join("order.txt")).unwrap(), "qty 11 (bob)");
+    assert!(state(addr, &c.host, &id)["conflicts"].as_array().unwrap().is_empty());
+    // And putting that back is possible too, because the pick is a recorded change.
+    assert_eq!(act(addr, &c.host, json!({"action": "revert", "space": id, "who": "Bob"})).status, 200);
+}
+
+#[test]
+fn the_agents_tool_and_the_screen_do_the_same_things() {
+    let (env, addr) = start("tool");
+    let c = people(addr);
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let tool = |who: &str, args: Value| {
+        let ctx = ToolCtx { library: lib.clone(), root_data_dir: env.cfg.data_dir.clone(), person_id: who.to_string() };
+        execute_tool_full(&person_cfg(&env, who), &ctx, "space", &args).map(|s| serde_json::from_str::<Value>(&s).unwrap())
+    };
+    // "Share the Smith job folder with Bob so his agent can edit": one call.
+    let shared = tool(&c.ids[1], json!({"action": "share", "title": "Smith job", "who": "Bob", "role": "drive"})).unwrap();
+    let id = shared["space"].as_str().unwrap().to_string();
+    assert_eq!(state(addr, &c.guest, &id)["space"]["you_can"], "drive", "what the agent set is what the screen shows");
+    // Changing someone's access in plain words works the other way round too.
+    assert_eq!(act(addr, &c.host, json!({"action": "role", "space": id, "who": "Bob", "role": "view"})).status, 200);
+    assert_eq!(tool(&c.ids[2], json!({"action": "list"})).unwrap()["spaces"][0]["you_can"], "view");
+    assert!(tool(&c.ids[2], json!({"action": "invite", "space": id, "who": "Alice", "role": "drive"})).is_err(), "a guest cannot hand out access");
+    // Inside the space chat the space is implied.
+    let by_chat = tool(&c.ids[1], json!({"action": "changes", "_thread": id})).unwrap();
+    assert!(by_chat["changes"].is_array());
+    // Ambiguous or unknown names are asked about, not guessed.
+    assert!(tool(&c.ids[1], json!({"action": "invite", "space": id, "who": "Zed", "role": "view"})).unwrap_err().contains("nobody here is called"));
+}

@@ -107,6 +107,8 @@ pub use server::{
 };
 pub mod skill_catalog;
 pub mod skills;
+pub mod space_files;
+pub mod spaces;
 pub mod sse;
 pub mod tables;
 pub mod team_agents;
@@ -1169,6 +1171,8 @@ pub struct ChatMessage {
     pub typed: bool,
     /// A reply written after reading content from outside.
     pub outside: bool,
+    /// In a shared space: the person who wrote this, or whose agent did.
+    pub by: Option<String>,
 }
 
 impl ChatMessage {
@@ -1183,11 +1187,13 @@ impl ChatMessage {
             swarm_id: None,
             typed: false,
             outside: false,
+            by: None,
         }
     }
 
     pub fn to_json(&self) -> Value {
         json!({
+            "by": self.by,
             "typed": self.typed,
             "outside": self.outside,
             "id": self.id,
@@ -1317,6 +1323,7 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
                     swarm_id,
                     typed: m["typed"].as_bool() == Some(true),
                     outside: m["outside"].as_bool() == Some(true),
+                    by: m["by"].as_str().map(str::to_string),
                 });
             }
         }
@@ -1641,6 +1648,15 @@ impl Store {
         self.save();
     }
 
+    /// Words a person typed in a shared space, kept with who typed them.
+    pub fn push_by(&mut self, thread_id: &str, content: &str, person: &str) {
+        self.push_typed(thread_id, content);
+        if let Some(m) = self.threads.iter_mut().find(|t| t.id == thread_id).and_then(|t| t.messages.last_mut()) {
+            m.by = Some(person.to_string());
+        }
+        self.save();
+    }
+
     /// The person's own recent words in a thread. Text a schedule, an app or
     /// another agent put there as "user" is not theirs and is left out.
     pub fn typed_words(&self, thread_id: &str) -> String {
@@ -1694,6 +1710,7 @@ impl Store {
                 swarm_id,
                 typed: false,
                 outside: role == "assistant" && tripwire::read_outside(),
+                by: space_files::current_person(),
             });
             if t.messages.len() > MAX_LIVE_MESSAGES + 100 {
                 archive_old_messages(self.save_path.as_deref(), t);
@@ -4051,7 +4068,11 @@ fn run_loop(
                     }
                     tripwire::PreTool::Proceed => {
                         let t_tool = std::time::Instant::now();
-                        let res = execute_tool_full(cfg, ctx, &tool, &args);
+                        let res = match spaces::gate(&tool, &args, ctx) {
+                            spaces::Gate::Allow => execute_tool_full(cfg, ctx, &tool, &args),
+                            spaces::Gate::As(narrowed) => execute_tool_full(cfg, &narrowed, &tool, &args),
+                            spaces::Gate::Deny(why) => Err(why),
+                        };
                         tripwire::post_tool(&tool, &args, &res);
                         // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
                         let signal = improve::step_signal(res.is_err(), t_tool.elapsed().as_secs());
