@@ -2300,11 +2300,16 @@ fn system_prompt_for_session(
         .iter()
         .map(|(_, name)| format!("A sign-in button for {name} is already showing in your person's chat. Do not tell them it is missing and do not stop: do everything else in this ask now, and end by saying in one sentence that the {name} part waits for them to press the button; they will tell you when it is done.\n"))
         .collect();
+    let send_line = if connectors::work_email_send_ready(&cfg.data_dir) {
+        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
+    } else {
+        ""
+    };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{signin_line}\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first>\"}}\n\n\

@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><title>Receiving log</title>
+<style>body{margin:0;background:#f4f5f8;font:15px Arial,sans-serif}header{background:#263a6e;color:#fff;padding:10px 14px;font-weight:bold}
+form{background:#fff;margin:16px;padding:16px;width:460px;border:1px solid #ddd}label{display:block;margin-top:10px}input,select{width:100%;box-sizing:border-box;padding:8px;font-size:15px}
+button{margin-top:16px;background:#263a6e;color:#fff;border:0;padding:9px 16px}#ok{margin:16px;color:#1e6e45;font-weight:bold}</style>
+<header>Receiving Log — new delivery</header>
+<form onsubmit="event.preventDefault();document.getElementById('ok').textContent='Saved ✓ '+po.value;"><label>PO number<input id=po></label><label>Item<input id=item></label>
+<label>Qty received<input id=qty></label><label>Condition<select id=cond><option>OK</option><option>Damaged</option></select></label><label>Dock door<input id=door></label><button>Save</button></form><div id=ok></div>

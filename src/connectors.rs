@@ -2104,6 +2104,18 @@ pub fn rotate_webhook_secret(
 const EMAIL_TRIGGER: &str = "Work email";
 const EMAIL_USER_KEY: &str = "work_email_user";
 const EMAIL_PASS_KEY: &str = "work_email_pass";
+const EMAIL_SEND_ID: &str = "work-email-send";
+
+/// The send server (host, port, security) for the big providers, from the address alone.
+fn smtp_server(address: &str) -> Option<(&'static str, u16, &'static str)> {
+    Some(match address.rsplit_once('@')?.1.to_ascii_lowercase().as_str() {
+        "gmail.com" | "googlemail.com" => ("smtp.gmail.com", 465, "smtps"),
+        "outlook.com" | "hotmail.com" | "live.com" | "msn.com" => ("smtp.office365.com", 587, "starttls"),
+        "icloud.com" | "me.com" | "mac.com" => ("smtp.mail.me.com", 587, "starttls"),
+        "yahoo.com" | "ymail.com" | "rocketmail.com" => ("smtp.mail.yahoo.com", 465, "smtps"),
+        _ => return None,
+    })
+}
 
 /// The mail server for the big providers, from the address alone.
 fn mail_host(address: &str) -> Option<&'static str> {
@@ -2137,7 +2149,8 @@ pub fn email_status(person_data_dir: &Path, address: &str) -> Value {
 
 /// Connect a personal mailbox for reading only, keeping mail from the allowed work domains.
 /// Only an admin can change the domains; everyone else keeps what is set (first time: the work domain).
-/// No send connector is created, so nothing can be sent from it.
+/// Also adds a send connector that always holds each email for the person's approval
+/// (agent sends are never sent without a yes; the server also needs ERGON_MAIL_SEND=on).
 pub fn connect_email(person_data_dir: &Path, root_data_dir: &Path, body: &Value, is_admin: bool) -> Result<Value, (u16, String)> {
     let address = body["address"].as_str().unwrap_or("").trim().to_ascii_lowercase();
     let password: String = body["password"].as_str().unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
@@ -2171,7 +2184,29 @@ pub fn connect_email(person_data_dir: &Path, root_data_dir: &Path, body: &Value,
     if let Some(old) = existing {
         let _ = delete_trigger(person_data_dir, &old.id);
     }
+    // Same password. A provider we do not know can still read; typing its send server (smtp_host) adds sending.
+    let typed = body["smtp_host"].as_str().map(str::trim).filter(|h| !h.is_empty());
+    let server = match typed {
+        Some(h) => Some((h, 0, body["smtp_security"].as_str().unwrap_or("starttls"))),
+        None => smtp_server(&address),
+    };
+    if let Some((smtp_host, port, security)) = server {
+        let mut smtp = json!({
+            "host": smtp_host, "security": security, "from_addr": address,
+            "username_secret_key": EMAIL_USER_KEY, "password_secret_key": EMAIL_PASS_KEY,
+        });
+        if port > 0 {
+            smtp["port"] = json!(port);
+        }
+        let send = json!({"id": EMAIL_SEND_ID, "name": "Work email (send)", "kind": "smtp_relay", "require_approval": true, "smtp_config": smtp});
+        upsert_outbound_connector(person_data_dir, &send, &crate::load_workspace_policy(root_data_dir))?;
+    }
     Ok(json!({"connected": true, "created": created["trigger"]["id"], "allowed_domains": domains}))
+}
+
+/// True once Connect email has set up sending for this person.
+pub fn work_email_send_ready(person_data_dir: &Path) -> bool {
+    load_connector(person_data_dir, EMAIL_SEND_ID).is_ok_and(|c| c.enabled)
 }
 
 /// Stop reading the mailbox and forget the password. Mail already kept stays.
@@ -2179,6 +2214,7 @@ pub fn disconnect_email(person_data_dir: &Path) -> Result<(), String> {
     if let Some(t) = email_trigger(person_data_dir) {
         delete_trigger(person_data_dir, &t.id)?;
     }
+    delete_outbound_connector(person_data_dir, EMAIL_SEND_ID)?;
     with_connectors_lock(|| {
         let mut secrets = ConnectorSecretsStore::load_result_unlocked(person_data_dir)?;
         secrets.secrets.remove(EMAIL_USER_KEY);
