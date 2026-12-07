@@ -124,3 +124,12 @@ fn a_reply_with_the_path_and_content_but_no_tool_name_still_writes() {
     assert_eq!(std::fs::read_to_string(cfg.workspace_dir.join("quote.md")).unwrap(), "hello");
     assert_eq!(asked.load(Ordering::SeqCst), 2, "no protocol reminder round trip");
 }
+
+#[test]
+fn calls_with_their_settings_beside_the_tool_name_run_too() {
+    two_files_one_model_call("beside", json!({"calls": [
+        {"tool": "read_file", "path": "a.txt"},
+        {"tool": "read_file", "path": "b.txt"},
+        {"tool": "write_file", "path": "no.txt", "content": "x"}
+    ]}));
+}
