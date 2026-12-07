@@ -230,8 +230,13 @@ impl WorkspacePolicy {
     }
 }
 
+/// The company's one policy file. A person's folder asks the company folder, so an Air-Gapped or Strict Client rule binds everyone's agent.
+fn workspace_policy_path(data_dir: &Path) -> PathBuf {
+    records::infer_root_data_dir(data_dir).join("workspace_policy.json")
+}
+
 pub fn load_workspace_policy(data_dir: &Path) -> WorkspacePolicy {
-    let path = data_dir.join("workspace_policy.json");
+    let path = workspace_policy_path(data_dir);
     if let Ok(text) = std::fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             let p = v["profile"].as_str().unwrap_or("fast_internal");
@@ -271,7 +276,7 @@ pub fn save_workspace_policy_with_options(
     } else if profile.is_none_or(|s| s.trim().is_empty()) {
         policy.isolate_active_engagement = current.isolate_active_engagement;
     }
-    let path = data_dir.join("workspace_policy.json");
+    let path = workspace_policy_path(data_dir);
     let body = serde_json::to_vec(&json!({
         "profile": policy.profile,
         "isolate_active_engagement": policy.isolate_active_engagement,
@@ -1814,7 +1819,7 @@ impl Store {
 
 /// Whether this successful call left something for the person to decide.
 fn offers_a_decision(tool: &str, result_text: &str) -> bool {
-    tool == "flag_decision" || tool == "request_it_change" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
+    tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
 
 /// The learned facts and preferences in a memory file: every bullet
@@ -2477,6 +2482,8 @@ pub struct AgentLoopOptions {
     /// What the person typed or said, for a run they started themself. Left
     /// empty by schedules, webhooks, pipelines and resumed runs.
     pub asked: Option<String>,
+    /// Set when this run is a tracked goal: the main agent orchestrates it.
+    pub goal_id: Option<String>,
     /// A hard dollar ceiling for this one run (an experiment's share of a growth budget):
     /// the run ends at the next step once it has spent that much, with no approval card.
     pub spend_cap_usd: Option<f64>,
@@ -2493,6 +2500,7 @@ impl Default for AgentLoopOptions {
             external_cancel: None,
             preassigned_run_id: None,
             asked: None,
+            goal_id: None,
             spend_cap_usd: None,
             stop_early: None,
         }
@@ -2659,6 +2667,7 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         }
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
+        ("publish_website", _) => ("Publish the website?".to_string(), None),
         // The agent's own words for what it wants a yes on, not the note it was handed back.
         ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
         _ => {
@@ -3107,7 +3116,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
-            format!("Delegating sub-task to {sub}")
+            format!("Asking the {sub} helper")
         }
         "flag_decision" | "request_checkpoint" => "Asking for your decision".to_string(),
         "file_support_ticket" => "Opening support ticket with diagnostics".to_string(),
@@ -3688,7 +3697,8 @@ fn run_loop(
         if compact_messages_if_needed(&mut messages, ledger, context_budget_chars, live, thread_id) {
             read_cache.forget();
         }
-        let stream_target = live.map(|lctx| ModelStreamTarget {
+        // A helper's report is for the agent, so only the main answer streams into the chat.
+        let stream_target = live.filter(|_| label.is_none()).map(|lctx| ModelStreamTarget {
             events: lctx.events,
             person_id: lctx.person_id,
             run_id: lctx.run_id,
@@ -3708,6 +3718,7 @@ fn run_loop(
                 // Thrown-away replies cost real time and were invisible: say how long this one took.
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
+                improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
                 // Tag soup is dropped, not kept: replaying it teaches the model to write more of it.
@@ -3745,7 +3756,10 @@ fn run_loop(
                 *budget -= 1;
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "error", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                return Err(e);
+            }
         };
         trouble_since = None;
         if is_cancelled(live) {
@@ -3833,7 +3847,7 @@ fn run_loop(
                 .or_else(|| reply["intent"].as_str());
             let done_text = raw_done_thought
                 .map(|t| build_friendly_thought_text("done", &json!({}), Some(t)))
-                .unwrap_or_else(|| "Answered".to_string());
+                .unwrap_or_else(|| if label.is_some() { "Helper finished" } else { "Answered" }.to_string());
             let done_step = crate::contracts::ThoughtStep {
                 id: format!("th-{session_tag}-{local_steps}-done"),
                 agent: label.unwrap_or("ergon").to_string(),
@@ -4044,6 +4058,17 @@ fn run_loop(
                     dynamic_skills.insert(rest.split(':').next().unwrap_or(rest).to_string());
                 }
             }
+            if tool == "swarm" {
+                if let Some(id) = args["profile"].as_str().filter(|_| ok) {
+                    if !ledger.used_artifacts.iter().any(|a| a == id) {
+                        ledger.used_artifacts.push(id.to_string());
+                    }
+                    goal_loops::note_helper(&cfg.data_dir, thread_id, id);
+                }
+                if ok && args["action"].as_str() == Some("add") {
+                    goal_loops::note_by_thread(&cfg.data_dir, thread_id, &format!("Started helper {}", args["name"].as_str().unwrap_or("")));
+                }
+            }
             if dynamic_skills.contains(&tool)
                 && !ledger.used_artifacts.iter().any(|a| a == &tool)
             {
@@ -4248,6 +4273,9 @@ fn run_loop(
             }
         }
 
+        for p in &ledger.written[prev_written_len..] {
+            goal_loops::note_by_thread(&cfg.data_dir, thread_id, &format!("Wrote {}", p.rsplit('/').next().unwrap_or(p)));
+        }
         if let Some(lctx) = live {
             let newly_written: Vec<String> = ledger.written[prev_written_len..].to_vec();
             for p in &newly_written {
@@ -5013,6 +5041,15 @@ fn run_agent_inner(
         .map(|i| i.id.clone())
         .collect();
     let mut system = system_prompt_for_session(cfg, Some(ctx), &suite_items, Some(task), Some(thread_id));
+    if let Some(gid) = options.goal_id.as_deref() {
+        let helpers: Vec<String> = suite_items.iter().filter(|i| i.kind == "subagent").map(|i| format!("{} ({})", i.id, i.description)).collect();
+        if !helpers.is_empty() {
+            system.push_str(&format!("\n\n         HELPERS IN THE SHARED LIBRARY, use one as profile when it fits the part: {}", helpers.join("; ")));
+        }
+        system.push_str(&format!(
+            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan only if the goal needs it (a direct task needs no plan), then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Leave workspace out so helpers write into the person's own files, and use swarm helpers (not spawn_sub_session) for goals. Follow with swarm_wait (it returns when a helper reports, or after a short wait; then read_board) , check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
+        ));
+    }
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {
         system.push_str("\n\n         ");
         system.push_str(&guidance);
@@ -5559,6 +5596,12 @@ fn run_agent_inner(
         &ledger.written,
         &ledger.consumed,
     );
+    // A file on the company's shared drive is not "missing": it is just not in this person's workspace.
+    let shared = shared_files::list(&cfg.data_dir, auth::Role::Admin, "", "");
+    let missing_named: Vec<_> = missing_named
+        .into_iter()
+        .filter(|n| !shared.iter().any(|f| f["path"].as_str().is_some_and(|p| p.ends_with(n.as_str()))))
+        .collect();
     if !missing_named.is_empty() && !ledger.learning {
         store.lock().unwrap().push(
             thread_id,

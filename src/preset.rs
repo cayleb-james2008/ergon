@@ -19,7 +19,8 @@ pub const PORTABLE: &[&str] = &[
     "company/routing_policy.json",
     "company/signal_rules.json",
     "company/desk/directory.json",
-    "company/desk/price_book.json",
+    "company/desk/estimating/price_book.json",
+    "company/desk/jobs.json",
     "company/desk/board.json",
     "company/files.json",
 ];
