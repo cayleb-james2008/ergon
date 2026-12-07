@@ -852,7 +852,10 @@ def run_clicks(binary, key, llm, task, out):
         result = {"task": task["name"], "role": task["role"], "passed": bool(checks) and all(checks.values()), "checks": checks or {"ran to the end": False}, "timing": times, "conversation": log}
         with open(os.path.join(out, f"{task['name']}.json"), "w") as f:
             json.dump(result, f, indent=2)
-    shutil.rmtree(root, ignore_errors=True)
+    if checks.get("right rows in the app") and checks.get("saved a tool that makes the rows"):
+        shutil.rmtree(root, ignore_errors=True)
+    else:
+        print(f"run data kept to look into: {root}", flush=True)
     return result
 
 
