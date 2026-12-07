@@ -3123,6 +3123,26 @@ fn a_stuck_goal_is_stopped_with_the_question_not_called_finished() {
     assert!(goals.contains("\"stopped\""), "{goals}");
 }
 
+/// A job that walked the same dead end in three runs is told to leave it at the second failure of the fourth.
+#[test]
+fn a_dead_end_hit_in_three_runs_is_called_out_in_the_fourth() {
+    let root = test_root("dead-end");
+    let read = |i: usize| json!({"tool": "read_file", "args": {"path": format!("q3-{i}.csv")}}).to_string();
+    let done = json!({"done": true, "summary": "The Q3 figures could not be found."}).to_string();
+    let replies = (0..4).flat_map(|run| (0..3).map(move |i| read(run * 10 + i)).chain([done.clone()])).collect();
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    for _ in 0..4 {
+        let (status, body) = chat(port, "Compare with Q3");
+        assert_eq!(status, 200, "{body}");
+    }
+    let requests = stub.raw_requests.lock().unwrap();
+    let told: Vec<bool> = requests.iter().map(|r| r.contains("hit this dead end")).collect();
+    assert!(!told[..12].contains(&true) && told[12..].contains(&true), "{told:?}");
+    // From the second run on, the note from the earlier ones is in front of the agent.
+    assert!(requests[4].contains("failed 3 times") && !requests[0].contains("failed 3 times"), "{}", requests[4]);
+}
+
 /// A goal that uses up its steps once ended in its own thread only: the person watching the main chat saw nothing.
 #[test]
 fn a_goal_that_runs_out_of_steps_says_so_in_the_main_chat() {
