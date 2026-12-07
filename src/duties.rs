@@ -19,6 +19,8 @@ use std::sync::{Mutex, RwLock};
 
 const DAY_MS: u64 = 86_400_000;
 const CHECK_EVERY: u64 = 60 * 60_000;
+/// A morning brief never pings anyone before this hour, on the server's clock.
+const BRIEF_FROM_HOUR: i64 = 6;
 /// Days past due when a first and a second reminder are drafted.
 const INVOICE_STAGES: [u64; 2] = [7, 21];
 /// Days after a quote went out when a first and a second nudge are drafted.
@@ -200,7 +202,8 @@ fn draft(ctx: &Ctx, est: &(Config, Value), kind: &str, o: &Overdue) -> Result<St
 fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue], quotes: &[Overdue], set_aside: usize) -> Vec<String> {
     let dir = ctx.root.person_config(p).data_dir;
     let waiting: Vec<Value> = records::load_decisions(&dir).into_iter().filter(|d| d["status"] == "pending" && !matches!(s(d, "kind"), "daily_brief" | "meeting_prep")).collect();
-    let finished = records::load_work(&dir).iter().filter(|e| e["finished"].as_bool() != Some(false) && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) <= DAY_MS).count();
+    let work = records::load_work(&dir);
+    let finished: Vec<&Value> = work.iter().rev().filter(|e| e["finished"].as_bool() != Some(false) && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) <= DAY_MS).collect();
     let mut lines = Vec::new();
     if !waiting.is_empty() {
         lines.push(format!("Waiting for your yes or no: {}", waiting.len()));
@@ -213,9 +216,11 @@ fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue
     if set_aside > 0 {
         lines.push(format!("Set aside after two weeks with no answer, nothing was done: {set_aside}"));
     }
-    if finished > 0 {
-        lines.push(format!("Finished for you since yesterday: {finished}"));
+    if !finished.is_empty() {
+        lines.push(format!("Finished for you since yesterday: {}", finished.len()));
+        lines.extend(finished.iter().take(3).map(|e| format!("  {}", crate::truncate(s(e, "task"), 100))));
     }
+    lines.extend(due_today(ctx, p, now));
     if admin && !invoices.is_empty() {
         lines.push(format!("Unpaid invoices past due: {}", invoices.len()));
         lines.extend(invoices.iter().take(3).map(|o| format!("  {}", o.plain)));
@@ -223,6 +228,38 @@ fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue
     if admin && !quotes.is_empty() {
         lines.push(format!("Quotes with no answer yet: {}", quotes.len()));
         lines.extend(quotes.iter().take(3).map(|o| format!("  {}", o.plain)));
+    }
+    // One suggestion, only beside real news: an offer alone already has its own card.
+    if !lines.is_empty() {
+        if let Some(o) = records::load_offers(&dir).iter().find(|o| o["status"] == "pending") {
+            lines.push(format!("One idea: {}", s(o, "title")));
+        }
+    }
+    lines
+}
+
+/// What today holds: scheduled jobs, and from a connected account, meetings and unread mail. Read only;
+/// anything that cannot be read is left out, never guessed.
+fn due_today(ctx: &Ctx, p: &Person, now: u64) -> Vec<String> {
+    let cfg = ctx.root.person_config(p);
+    let today = records::date_string_local(now);
+    let mut lines: Vec<String> = crate::routines::list_routines(&cfg.data_dir)
+        .iter()
+        .filter(|r| crate::scheduler::compute_routine_next_run_ms(r, now).is_some_and(|t| records::date_string_local(t) == today))
+        .take(3)
+        .map(|r| format!("Due today: {}", s(r, "name")))
+        .collect();
+    // From now to local midnight.
+    let local = (now as i64 + records::local_offset_minutes(now) * 60_000).max(0) as u64;
+    let end = now + DAY_MS - local % DAY_MS;
+    let q = format!("/me/calendarView?startDateTime={}&endDateTime={}&$select=subject&$orderby=start/dateTime&$top=5", iso(now), iso(end));
+    if let Ok(Some((page, _))) = plugin_cloud::graph_get(&cfg, &q) {
+        lines.extend(page["value"].as_array().into_iter().flatten().map(|ev| format!("Meeting today: {}", crate::truncate(s(ev, "subject"), 100))));
+    }
+    if let Ok(Some((inbox, _))) = plugin_cloud::graph_get(&cfg, "/me/mailFolders/inbox?$select=unreadItemCount") {
+        if let Some(n) = inbox["unreadItemCount"].as_u64().filter(|n| *n > 0) {
+            lines.push(format!("Unread mail: {n}"));
+        }
     }
     lines
 }
@@ -340,7 +377,8 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
         if n > 0 {
             update_state(ctx.root, |st| st["set_aside"][&p.id] = json!(st["set_aside"][&p.id].as_u64().unwrap_or(0) + n));
         }
-        if state(ctx.root)["brief"][&p.id] == json!(today) {
+        let hour = (now as i64 + records::local_offset_minutes(now) * 60_000).rem_euclid(DAY_MS as i64) / 3_600_000;
+        if hour < BRIEF_FROM_HOUR || state(ctx.root)["brief"][&p.id] == json!(today) {
             continue;
         }
         let set_aside = state(ctx.root)["set_aside"][&p.id].as_u64().unwrap_or(0) as usize;
@@ -349,7 +387,7 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
             continue;
         }
         let title = format!("Your day, {}", p.name.split_whitespace().next().unwrap_or(&p.name));
-        card(&dir, "daily_brief", &title, "What is waiting and what got done", &lines, &format!("brief:{today}"));
+        card(&dir, "daily_brief", &title, "What is waiting, what got done and what today holds", &lines, &format!("brief:{today}"));
         update_state(ctx.root, |st| {
             st["brief"][&p.id] = json!(today);
             st["set_aside"][&p.id] = json!(0);
