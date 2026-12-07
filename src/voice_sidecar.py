@@ -242,12 +242,12 @@ def _run_stt(wav_bytes: bytes) -> dict:
     audio, sr = _decode_wav_mono_16k(wav_bytes)
     duration_ms = int(round(audio.size * 1000.0 / max(sr, 1)))
     if audio.size < 1600:
-        return {"ok": True, "text": "", "latency_ms": 0, "duration_ms": duration_ms, "model": "nemo-parakeet-tdt-0.6b-v3"}
+        return {"ok": True, "text": "", "speech": False, "latency_ms": 0, "duration_ms": duration_ms, "model": "nemo-parakeet-tdt-0.6b-v3"}
 
     # Peak RMS quick check to skip dead silence cleanly.
     rms = float(np.sqrt(np.mean(audio * audio)))
     if rms < 1e-4:
-        return {"ok": True, "text": "", "latency_ms": int((time.perf_counter() - t0) * 1000), "duration_ms": duration_ms, "model": "nemo-parakeet-tdt-0.6b-v3"}
+        return {"ok": True, "text": "", "speech": False, "latency_ms": int((time.perf_counter() - t0) * 1000), "duration_ms": duration_ms, "model": "nemo-parakeet-tdt-0.6b-v3"}
 
     stt = _ensure_stt()
     # The browser already cut this clip at the end of a sentence. Silero VAD on top of that can throw a short or quiet
@@ -259,6 +259,10 @@ def _run_stt(wav_bytes: bytes) -> dict:
         if 0 < peak < 0.25:
             audio = audio * min(0.6 / peak, 20.0)
         audio = np.concatenate([np.zeros(sr // 5, np.float32), audio.astype(np.float32), np.zeros(sr // 5, np.float32)])
+    # A fan, a cough or a bumped desk is not something said: ask the speech detector, so nothing is made of noise.
+    clip = audio.astype(np.float32)[None, :]
+    if not any(True for _ in next(iter(_ENGINES["vad"].segment_batch(clip, np.array([clip.shape[1]]), sr)))):
+        return {"ok": True, "text": "", "speech": False, "latency_ms": int((time.perf_counter() - t0) * 1000), "duration_ms": duration_ms, "model": "nemo-parakeet-tdt-0.6b-v3"}
     tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
@@ -289,6 +293,7 @@ def _run_stt(wav_bytes: bytes) -> dict:
     return {
         "ok": True,
         "text": text,
+        "speech": True,
         "latency_ms": int((time.perf_counter() - t0) * 1000),
         "duration_ms": duration_ms,
         "peak": round(float(np.max(np.abs(audio))), 3),
