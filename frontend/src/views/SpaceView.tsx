@@ -443,7 +443,7 @@ function People({ st, refresh, onGone }: { st: SpaceState; refresh: () => Promis
       <div>
         {space.you_host ? (
           confirm ? (
-            <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-ink">Stop sharing? The files stay in your workspace.</span>
+            <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-ink">Stop sharing? {space.computer ? `The files stay on ${space.computer.name}.` : "The files stay in your workspace."}</span>
               <Button size="sm" variant="destructive-outline" onClick={() => void run({ action: "close" }, onGone)}>Yes, stop sharing</Button>
               <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>Keep sharing</Button></div>
           ) : (

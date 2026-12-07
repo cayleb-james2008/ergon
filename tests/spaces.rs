@@ -653,6 +653,7 @@ fn a_folder_on_the_hosts_own_computer_is_shared_and_what_guests_do_reaches_it() 
     wait("the plan on the computer", || (std::fs::read_to_string(folder.join("plan.md")).ok()? == "load plan v1").then_some(()));
     let ch = wait("the change", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "plan.md").cloned());
     assert_eq!((ch["op"].as_str(), ch["by"].as_str()), (Some("create"), Some(c.ids[2].as_str())));
+    let plan_change = ch["id"].as_str().unwrap().to_string();
 
     // An edit made on the computer itself reaches the space on its own, as the host's change.
     std::fs::write(folder.join("price.txt"), "price 120").unwrap();
@@ -662,7 +663,8 @@ fn a_folder_on_the_hosts_own_computer_is_shared_and_what_guests_do_reaches_it() 
     assert_eq!(std::fs::read_to_string(mirror.join("price.txt")).unwrap(), "price 120");
 
     // Putting Bob's change back puts it back on the computer: the file is moved aside there, never lost.
-    assert_eq!(act(addr, &c.host, json!({"action": "revert", "space": id, "who": "Bob"})).status, 200);
+    // Asked for by the id the tool's help names ("id"), it undoes that one change and nothing else.
+    assert_eq!(act(addr, &c.host, json!({"action": "revert", "space": id, "id": plan_change})).status, 200);
     wait("the file to leave the computer's folder", || (!folder.join("plan.md").exists()).then_some(()));
     assert_eq!(std::fs::read_dir(folder.join(".ergon-removed")).unwrap().count(), 1);
     assert_eq!(std::fs::read_to_string(folder.join("price.txt")).unwrap(), "price 120", "their own edit stays");
@@ -674,7 +676,7 @@ fn a_whole_drive_a_user_folder_or_a_huge_folder_is_refused_before_anything_is_co
     let c = people(addr);
     let _pc = pair_pc(&env, &c.ids[1]);
     let spaces_before = std::fs::read_dir(env.cfg.data_dir.join("spaces")).map_or(0, |d| d.count());
-    for (path, why) in [("/", "share a folder inside it"), ("~", "share a folder inside it"), ("/etc", "system folder")] {
+    for (path, why) in [("/", "cannot be shared"), ("~", "cannot be shared"), ("/etc", "system folder")] {
         let r = act(addr, &c.host, json!({"action": "share", "folder": path}));
         assert_eq!(r.status, 400, "{path}: {}", r.body);
         assert!(r.body.contains(why), "{path}: {}", r.body);
@@ -687,6 +689,42 @@ fn a_whole_drive_a_user_folder_or_a_huge_folder_is_refused_before_anything_is_co
     // Nothing was made on the box, not even a half-copied folder.
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(std::fs::read_dir(env.cfg.data_dir.join("spaces")).map_or(0, |d| d.count()), spaces_before);
+}
+
+#[test]
+fn a_file_the_computer_keeps_read_only_cannot_be_changed_removed_moved_or_put_back_from_a_space() {
+    let (env, addr) = start("pc-readonly");
+    let c = people(addr);
+    let pc = pair_pc(&env, &c.ids[1]);
+    let folder = env.root.join("pc-signed");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("signed quote.txt"), "total 10000.00").unwrap();
+    std::fs::write(folder.join("notes.txt"), "notes").unwrap();
+    let mut perms = std::fs::metadata(folder.join("signed quote.txt")).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(folder.join("signed quote.txt"), perms).unwrap();
+    let shared = act(addr, &c.host, json!({"action": "share", "title": "Signed", "folder": folder.to_string_lossy(), "who": "Bob", "role": "drive"}));
+    assert_eq!(shared.status, 200, "{}", shared.body);
+    let id = shared.json()["space"].as_str().unwrap().to_string();
+    let (root, sdir) = (env.cfg.data_dir.clone(), env.cfg.data_dir.join("spaces").join(&id));
+    assert_eq!(ergon_rs::space_files::read_only_files(&sdir), ["signed quote.txt"], "the computer's read-only files are noted");
+
+    // The agent cannot change it, delete it, or move it away to make a new one in its place.
+    let mirror = ergon_rs::spaces::folder_of(&root, &ergon_rs::spaces::load(&root, &id).unwrap());
+    let lib = Arc::new(Mutex::new(library::Library::load(&root)));
+    let ctx = ToolCtx { library: lib, root_data_dir: root.clone(), person_id: c.ids[2].clone() };
+    let mut cfg = person_cfg(&env, &c.ids[2]);
+    cfg.workspace_dir = mirror.clone();
+    let guard = RunGuard::enter(&sdir, &id, &mirror, &c.ids[2], &c.ids[1], false);
+    for (tool, args) in [("write_file", json!({"path": "signed quote.txt", "content": "total 11000.00"})), ("delete_file", json!({"path": "signed quote.txt"})), ("move_file", json!({"from": "signed quote.txt", "to": "signed quote (previous).txt"})), ("move_file", json!({"from": "notes.txt", "to": "signed quote.txt"}))] {
+        let err = execute_tool_full(&cfg, &ctx, tool, &args).unwrap_err();
+        assert!(err.contains("read-only"), "{tool}: {err}");
+    }
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "notes.txt", "content": "more notes"})).unwrap();
+    drop(guard);
+    assert_eq!(std::fs::read_to_string(folder.join("signed quote.txt")).unwrap(), "total 10000.00");
+    assert_eq!(std::fs::read_to_string(mirror.join("notes.txt")).unwrap(), "more notes", "ordinary files still save");
+    drop(pc);
 }
 
 #[test]

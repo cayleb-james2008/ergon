@@ -296,13 +296,37 @@ pub fn note_read(full: &Path, bytes: &[u8]) {
     });
 }
 
+/// A file the computer keeps read-only stays that way: an agent may not change, remove or move it, nor get round that by
+/// renaming it and writing a new one in its place.
+pub fn refuse_if_read_only(full: &Path, what: &str) -> Result<(), String> {
+    CURRENT.with(|c| {
+        let Some(run) = c.borrow().as_ref().cloned() else { return Ok(()) };
+        let Some(rel) = rel_in(&run, full) else { return Ok(()) };
+        if read_only_files(&run.sdir).contains(&rel) {
+            return Err(format!("{rel} is read-only on the computer this space is kept on, so it cannot be {what} from here. Tell the person; do not rename, delete or recreate it to get round that"));
+        }
+        Ok(())
+    })
+}
+
+/// Files the sharer's computer marks read-only (noted at each look at the computer).
+pub fn read_only_files(sdir: &Path) -> Vec<String> {
+    let v: Value = std::fs::read_to_string(sdir.join("device.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    v["read_only"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect()
+}
+
 /// Called before any file write. Refuses (and holds the agent's version) when someone changed the file since the agent
 /// last looked at it.
 pub fn guard_write(full: &Path, bytes: &[u8]) -> Result<(), String> {
+    refuse_if_read_only(full, "changed")?;
     CURRENT.with(|c| {
         let Some(run) = c.borrow().as_ref().cloned() else { return Ok(()) };
         let Some(rel) = rel_in(&run, full) else { return Ok(()) };
         let now = std::fs::read(full).ok();
+        // The same words are already there: nothing to hold beside anything.
+        if now.as_deref() == Some(bytes) {
+            return Ok(());
+        }
         let now_sha = now.as_ref().map(|b| sha256_hex(b));
         let base = run.reads.lock().unwrap_or_else(|p| p.into_inner()).get(&rel).cloned().unwrap_or_else(|| run.start.get(&rel).cloned());
         if now_sha == base {
@@ -315,6 +339,9 @@ pub fn guard_write(full: &Path, bytes: &[u8]) -> Result<(), String> {
 /// Keeps an agent's version beside the one that is there now, for the people in the space to pick from, and says so
 /// in words the agent can act on.
 pub fn hold(sdir: &Path, rel: &str, by: &str, mine: &[u8], theirs: Option<&[u8]>) -> String {
+    if theirs == Some(mine) {
+        return format!("{rel} already says the same thing, so nothing needed saving.");
+    }
     let mine_sha = sha256_hex(mine);
     keep(sdir, &mine_sha, mine);
     let theirs_sha = theirs.map(sha256_hex);
@@ -388,6 +415,11 @@ pub fn revert(sdir: &Path, folder: &Path, by: &str, pick: &dyn Fn(&Value) -> boo
     let mut targets: Vec<&Value> = all.iter().filter(|c| c["op"] != "revert" && c["undone_by"].is_null() && pick(c)).collect();
     if targets.is_empty() {
         return Err("there is no change like that to put back".into());
+    }
+    // A file the computer keeps read-only cannot be put back from here: say so before anything is touched.
+    let locked = read_only_files(sdir);
+    if let Some(p) = targets.iter().filter_map(|c| c["path"].as_str()).find(|p| locked.iter().any(|l| l == p)) {
+        return Err(format!("{p} is read-only on the computer this space is kept on, so it cannot be put back from here"));
     }
     targets.reverse();
     let (mut done, mut skipped) = (vec![], vec![]);

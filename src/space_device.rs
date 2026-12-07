@@ -68,7 +68,18 @@ fn call(s: &Space, method: &str, mut params: Value) -> Result<Value, String> {
     } else {
         params["path"] = json!(h.path);
     }
-    crate::remote_tunnel::rpc_call_from_control(&h.node, method, params, &s.host, "employee", None, CALL_MS)
+    crate::remote_tunnel::rpc_call_from_control(&h.node, method, params, &s.host, "employee", None, CALL_MS).map_err(|e| plain(&e, &h.name))
+}
+
+/// What went wrong with the computer, in words a person can read.
+fn plain(e: &str, computer: &str) -> String {
+    if e.contains("timed out") {
+        format!("{computer} did not answer in time")
+    } else if e.contains("os error 5") || e.contains("os error 13") || e.contains("os error 32") {
+        format!("{computer} refused it: the file is read-only or open in another program")
+    } else {
+        e.to_string()
+    }
 }
 
 fn read_remote(s: &Space, rel: &str) -> Result<Vec<u8>, String> {
@@ -101,7 +112,7 @@ fn load(sdir: &Path) -> BTreeMap<String, Mark> {
 fn save(sdir: &Path, s: &Space, marks: &BTreeMap<String, Mark>, synced: bool) {
     let old: Value = std::fs::read_to_string(record_path(sdir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let files: serde_json::Map<String, Value> = marks.iter().map(|(k, m)| (k.clone(), json!({"sha": m.sha, "bytes": m.bytes, "remote": m.remote_mtime, "local": m.local_mtime}))).collect();
-    let v = json!({"host": s.host, "files": files, "left_out": old["left_out"], "synced_ms": if synced { json!(now_millis()) } else { old["synced_ms"].clone() }});
+    let v = json!({"host": s.host, "files": files, "left_out": old["left_out"], "read_only": old["read_only"], "synced_ms": if synced { json!(now_millis()) } else { old["synced_ms"].clone() }});
     let _ = atomic_write_bytes(&record_path(sdir), v.to_string().as_bytes());
 }
 
@@ -119,10 +130,12 @@ fn mtime_of(path: &Path) -> u64 {
     std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
 }
 
-fn listing(s: &Space) -> Result<(BTreeMap<String, (u64, u64)>, bool), String> {
+/// What the computer holds: path -> (bytes, time), whether the list is whole, and which files it keeps read-only.
+fn listing(s: &Space) -> Result<(BTreeMap<String, (u64, u64)>, bool, Vec<String>), String> {
     let got = call(s, "fs.list", json!({}))?;
     let files = got["files"].as_array().into_iter().flatten().filter_map(|f| Some((f["path"].as_str()?.to_string(), (f["bytes"].as_u64()?, f["mtime_ms"].as_u64().unwrap_or(0))))).collect();
-    Ok((files, got["complete"].as_bool().unwrap_or(false)))
+    let read_only = got["files"].as_array().into_iter().flatten().filter(|f| f["read_only"].as_bool() == Some(true)).filter_map(|f| f["path"].as_str().map(str::to_string)).collect();
+    Ok((files, got["complete"].as_bool().unwrap_or(false), read_only))
 }
 
 /// Whether the working copy of a file differs from what was last agreed (an edit that has not reached the computer).
@@ -148,7 +161,7 @@ pub fn pull(root: &Path, s: &Space, first: bool) -> Result<usize, String> {
     let (sdir, mirror) = (spaces::dir(root, &s.id), spaces::folder_of(root, s));
     let lock = path_lock(&record_path(&sdir));
     let _g = lock.lock().unwrap_or_else(|p| p.into_inner());
-    let (remote, complete) = listing(s)?;
+    let (remote, complete, read_only) = listing(s)?;
     let mut marks = load(&sdir);
     let mut changed = 0;
     for (rel, &(bytes, mtime)) in &remote {
@@ -184,8 +197,9 @@ pub fn pull(root: &Path, s: &Space, first: bool) -> Result<usize, String> {
     if complete {
         let too_big: Vec<&String> = remote.iter().filter(|(_, v)| v.0 > MAX_SYNC_FILE).map(|(k, _)| k).collect();
         let mut rec: Value = std::fs::read_to_string(record_path(&sdir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-        if rec["left_out"] != json!(too_big) {
+        if rec["left_out"] != json!(too_big) || rec["read_only"] != json!(read_only) {
             rec["left_out"] = json!(too_big);
+            rec["read_only"] = json!(read_only);
             let _ = atomic_write_bytes(&record_path(&sdir), rec.to_string().as_bytes());
         }
     }
@@ -300,7 +314,7 @@ pub fn push(root: &Path, s: &Space, by: &str) -> Result<usize, String> {
         }
     }
     // The computer's own times for what was just sent, so the next look does not read them all again.
-    if let Ok((remote, _)) = listing(s) {
+    if let Ok((remote, _, _)) = listing(s) {
         for (rel, _) in &sent {
             if let (Some(m), Some(&(bytes, mtime))) = (marks.get_mut(rel), remote.get(rel)) {
                 if bytes == m.bytes {

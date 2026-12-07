@@ -442,7 +442,7 @@ pub fn run_fs_list(args: &Value) -> Result<Value, String> {
     const MAX_LISTED: usize = 5000;
     let root = folder_here(args["path"].as_str().unwrap_or(""))?;
     if let Some(what) = too_wide(&root) {
-        return Err(format!("{} is {what}: share a folder inside it instead", shown(&root)));
+        return Err(format!("{} is {what}, so it cannot be shared. Ask the person which folder inside it they mean; do not share something else instead", shown(&root)));
     }
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let (mut files, mut stack, mut complete) = (Vec::new(), vec![root.clone()], true);
@@ -458,7 +458,7 @@ pub fn run_fs_list(args: &Value) -> Result<Value, String> {
                 complete = false;
             } else if let Ok(rel) = e.path().strip_prefix(&root) {
                 let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
-                files.push(json!({"path": rel.to_string_lossy().replace('\\', "/"), "bytes": meta.len(), "mtime_ms": mtime}));
+                files.push(json!({"path": rel.to_string_lossy().replace('\\', "/"), "bytes": meta.len(), "mtime_ms": mtime, "read_only": meta.permissions().readonly()}));
             }
         }
     }
@@ -513,6 +513,7 @@ fn too_wide_for(path: &Path, home: Option<&Path>) -> Option<&'static str> {
     let names: Vec<String> = path.components().filter_map(|c| match c { std::path::Component::Normal(n) => Some(n.to_string_lossy().to_lowercase()), _ => None }).collect();
     match names.first().map(String::as_str) {
         None => Some("a whole drive"),
+        Some("users") if matches!(names.get(1).map(String::as_str), Some("public" | "default" | "default user" | "all users")) => Some("a folder every account uses"),
         Some("windows" | "program files" | "program files (x86)" | "programdata" | "$recycle.bin" | "system volume information" | "bin" | "boot" | "dev" | "etc" | "lib" | "lib64" | "proc" | "root" | "run" | "sbin" | "sys" | "usr" | "var") => Some("a system folder"),
         _ => None,
     }
@@ -769,7 +770,7 @@ mod tests {
     fn a_whole_drive_the_users_folder_and_system_folders_cannot_be_shared() {
         let home = Path::new("/home/dana");
         let wide = |p: &str| too_wide_for(Path::new(p), Some(home));
-        for p in ["/", "/home", "/home/dana", "/home/bob", "/usr", "/etc/ssh", "/var/log"] {
+        for p in ["/", "/home", "/home/dana", "/home/bob", "/usr", "/etc/ssh", "/var/log", "/Users/Public/Documents"] {
             assert!(wide(p).is_some(), "{p} should be too wide");
         }
         for p in ["/home/dana/Quotes", "/home/dana/Work/Quotes", "/data/quotes", "/srv"] {
@@ -779,7 +780,7 @@ mod tests {
         assert!(too_wide_for(Path::new("/root/Quotes"), Some(Path::new("/root"))).is_none());
         assert!(too_wide_for(Path::new("/root"), Some(Path::new("/root"))).is_some());
         let err = run_fs_list(&json!({"path": "/"})).unwrap_err();
-        assert!(err.contains("share a folder inside it"), "{err}");
+        assert!(err.contains("cannot be shared"), "{err}");
     }
 
     #[test]

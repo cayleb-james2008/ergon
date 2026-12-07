@@ -397,7 +397,7 @@ fn act_inner(w: &Who, args: &Value) -> Result<Value, String> {
             crate::space_device::need_online(&s)?;
             let all = files::changes(&sdir);
             let live = |c: &&Value| c["op"] != "revert" && c["undone_by"].is_null();
-            let (change, batch, who) = (args["change"].as_str(), args["batch"].as_str(), args["who"].as_str());
+            let (change, batch, who) = (args["change"].as_str().or(args["id"].as_str()), args["batch"].as_str(), args["who"].as_str());
             let target_batch: Option<String> = match (change, batch, who) {
                 (Some(_), _, _) => None,
                 (None, Some(b), _) => Some(b.to_string()),
@@ -556,7 +556,7 @@ fn share_from_computer(w: &Who, args: &Value, path: &str) -> Result<Value, Strin
                 return Err(format!("could not copy {real} from {name}: {e}"));
             }
             let _ = store(w.root, &id);
-            audit(w.root, &id, w.me, "shared", &format!("the folder {leaf} on {name}"));
+            audit(w.root, &id, w.me, "shared", &format!("{leaf} on {name}"));
             s
         }
     };

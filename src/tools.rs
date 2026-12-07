@@ -1581,6 +1581,8 @@ fn execute_tool_with_scope(
             // follows links and calls a dangling link "not there".
             let src = sandbox_path_resolving(&cfg.workspace_dir, from, false)?;
             let dst = sandbox_path_resolving(&cfg.workspace_dir, to, false)?;
+            crate::space_files::refuse_if_read_only(&src, "moved")?;
+            crate::space_files::refuse_if_read_only(&dst, "replaced")?;
             if src.symlink_metadata().is_err() {
                 return Err(format!("move_file: no such file: {from}"));
             }
@@ -2270,6 +2272,7 @@ pub fn execute_tool_full(
             // file is itself a file that exists and can be parked
             // for deletion (of the link, never its target).
             let full = sandbox_path_resolving(&cfg.workspace_dir, rel, false)?;
+            crate::space_files::refuse_if_read_only(&full, "deleted")?;
             if full.symlink_metadata().is_err() {
                 return Err(format!("delete_file: no such file: {rel}"));
             }
