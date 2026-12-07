@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Bot, CircleCheck, Brain, CheckCheck, FileArchive, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { TextShimmer } from "@/components/ui/text-shimmer";
@@ -50,7 +50,7 @@ const EMPTY: Brief = { finished: [], pending_decisions: [], pending_offers: [], 
 function decisionLook(d: Decision, agent: string) {
   if (d.kind === "trust_offer") return { icon: MailCheck, title: d.title ?? "Stop asking?", yes: d.yes ?? "Yes", no: d.no ?? "Keep asking me", hold: false };
   if (d.kind === "it_change") {
-    const icon = d.hold ? UserMinus : /back/i.test(d.title ?? "") ? UserCheck : /data|chat/i.test(d.title ?? "") ? FileArchive : UserPlus;
+    const icon = d.hold ? UserMinus : /back/i.test(d.title ?? "") ? UserCheck : UserPlus;
     return { icon, title: d.title ?? "Make this change?", yes: d.yes ?? "Yes", no: "Not now", hold: !!d.hold };
   }
   if (d.kind === "phish_hold" || d.kind === "it_finding" || d.kind === "daily_brief" || d.kind === "meeting_prep" || d.kind === "improvement") {
