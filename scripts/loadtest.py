@@ -21,7 +21,7 @@ DUTIES = ["invoice", "install", "estimate", "freight", "proposal", "warehouse", 
           "quote", "delivery window", "payment", "punch list", "shipment", "contract", "site visit"]
 
 # ---------------------------------------------------------------- mock model
-MODEL = {"latency": (0.3, 1.5), "calls": 0, "tool_calls": 0, "other": 0, "in_chars": 0, "system_chars": 0,
+MODEL = {"latency": (0.3, 1.5), "limit": 0, "recent": [], "refused": 0, "calls": 0, "tool_calls": 0, "other": 0, "in_chars": 0, "system_chars": 0,
          "last_request": None, "lock": threading.Lock()}
 TAG = re.compile(r"LT#(\d+) (write|delete|ask) (\S+)")
 
@@ -66,6 +66,22 @@ class ModelHandler(BaseHTTPRequestHandler):
         if not self.path.rstrip("/").endswith("chat/completions"):
             return self._send(404, "application/json", b'{"error":"not found"}')
         msgs = req.get("messages", [])
+        with MODEL["lock"]:
+            now = time.time()  # --model-limit N: more than N calls in any second gets "slow down"
+            MODEL["recent"] = [t for t in MODEL["recent"] if now - t < 1]
+            if MODEL["limit"] and len(MODEL["recent"]) >= MODEL["limit"]:
+                MODEL["refused"] += 1
+                refuse = True
+            else:
+                MODEL["recent"].append(now)
+                refuse = False
+        if refuse:
+            self.send_response(429)
+            self.send_header("Retry-After", "1")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+            return
         with MODEL["lock"]:
             MODEL["calls"] += 1
             MODEL["in_chars"] += sum(len(str(m.get("content", ""))) for m in msgs)
@@ -593,6 +609,7 @@ def main():
     ap.add_argument("--minutes", type=float, default=5)
     ap.add_argument("--think", default="2,8", help="seconds between actions, min,max")
     ap.add_argument("--model-latency", default="0.3,1.5", help="mock model seconds, min,max")
+    ap.add_argument("--model-limit", type=int, default=0, help="mock model refuses (429) beyond this many calls per second")
     ap.add_argument("--sample-secs", type=float, default=10)
     ap.add_argument("--data", help="data dir (default: fresh temp dir)")
     ap.add_argument("--out", help="write JSON results here")
@@ -608,6 +625,7 @@ def main():
     args = ap.parse_args()
     think = tuple(map(float, args.think.split(",")))
     MODEL["latency"] = tuple(map(float, args.model_latency.split(",")))
+    MODEL["limit"] = args.model_limit
     binary = os.path.abspath(args.binary)
 
     mnt = None

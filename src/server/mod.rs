@@ -747,7 +747,21 @@ pub(super) fn serve_inner(
         #[cfg(feature = "management")]
         routes_manage::start_watch_thread(&state);
     }
-    const MAX_ACTIVE_CONNS: usize = 128;
+    // Requests being served at once. Threads are cheap (small resident stacks) and each waiting chat holds one,
+    // so a few hundred people fit; the per-address cap in `live` still stops one client taking them all.
+    #[cfg(unix)]
+    unsafe {
+        // Every open window and request is a file; the usual soft limit of 1024 runs out near 300 people.
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 && lim.rlim_cur < lim.rlim_max {
+            lim.rlim_cur = lim.rlim_max.min(65536);
+            libc::setrlimit(libc::RLIMIT_NOFILE, &lim);
+        }
+    }
+    let max_active_conns: usize = std::env::var("ERGON_MAX_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map_or(2048, |n| n.clamp(64, 16384));
     const WARM_WORKER_FLOOR: usize = 2;
     // Requests being served. Long-lived connections leave this count (see `live`).
     let active_conns = Arc::new(AtomicUsize::new(0));
@@ -794,7 +808,7 @@ pub(super) fn serve_inner(
                 // One public address may not hold every place (slowloris). Behind a
                 // trusted proxy every visitor shares the proxy's address: not counted.
                 let peer_ip = (!state.trust_proxy).then_some(addr.ip());
-                let ip_place = if prev < MAX_ACTIVE_CONNS { live_conns.claim_ip(peer_ip) } else { None };
+                let ip_place = if prev < max_active_conns { live_conns.claim_ip(peer_ip) } else { None };
                 if ip_place.is_none() {
                     active_conns.fetch_sub(1, Ordering::SeqCst);
                     let body = r#"{"error":"server busy — too many concurrent connections"}"#;
@@ -815,7 +829,7 @@ pub(super) fn serve_inner(
                 let mut inner = lock.lock().unwrap_or_else(|p| p.into_inner());
                 inner.queue.push_back((stream, guard));
                 if inner.queue.len() > inner.idle_workers + inner.starting_workers
-                    && inner.total_workers < MAX_ACTIVE_CONNS + live_conns.count()
+                    && inner.total_workers < max_active_conns + live_conns.count()
                 {
                     inner.total_workers += 1;
                     inner.starting_workers += 1;

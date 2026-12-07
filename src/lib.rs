@@ -56,6 +56,7 @@ pub use llm::{
 };
 pub mod logging;
 pub mod mcp;
+pub mod model_gate;
 pub mod model_router;
 pub mod pipelines;
 pub mod plugin_cloud;
