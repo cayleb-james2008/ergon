@@ -588,7 +588,7 @@ pub fn record_experiment_outcome(
     if promote_to_playbook && norm_verdict == "winner" {
         // The goal is in the summary so a colleague asking in those words finds it. Only its first sentence:
         // a model may pack the other ideas' numbers, or anything else, into the rest.
-        let short: String = exp.goal.split(['\n', ';']).next().unwrap_or("").split(". ").next().unwrap_or("").chars().take(120).collect();
+        let short = first_sentence(&exp.goal);
         let aim = if short.is_empty() { String::new() } else { format!(" for \"{short}\"") };
         let summary = format!(
             "Verified {} experiment{aim} lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
@@ -898,6 +898,52 @@ mod tests {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Whose results are whose
+// ---------------------------------------------------------------------------
+
+/// The experiments this person may see. A batch of ideas is its owner's alone until they approve
+/// a winner, and then only the winner is shared.
+pub fn experiments_for(root_data_dir: &Path, person_id: &str) -> Vec<GrowthExperiment> {
+    let mut all = load_experiments(root_data_dir);
+    all.retain(|e| e.batch_id.is_none() || e.created_by == person_id || e.verdict == "winner");
+    for e in all.iter_mut().filter(|e| e.created_by != person_id) {
+        e.goal = first_sentence(&e.goal);
+    }
+    all
+}
+
+/// A goal's first sentence: models pack the other ideas' numbers into what follows.
+fn first_sentence(goal: &str) -> String {
+    goal.split(['\n', ';']).next().unwrap_or("").split(". ").next().unwrap_or("").chars().take(120).collect()
+}
+
+/// The words of a text that can tell one idea from another.
+fn telling_words(text: &str) -> std::collections::HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .map(|w| w.to_lowercase().trim_end_matches('s').to_string())
+        .filter(|w| w.len() >= 4 && !["when", "your", "with", "from", "that", "thi", "have", "will", "into", "about", "every", "week", "weekly"].contains(&w.as_str()))
+        .collect()
+}
+
+/// Whether the agent may put `text` where colleagues' agents read it (lessons, company memory).
+/// Not while it is testing an idea or its person has a winner card to answer, and never about an
+/// idea that was not approved.
+pub fn may_share(root_data_dir: &Path, person_data_dir: &Path, person_id: &str, text: &str) -> Result<(), String> {
+    let waiting = in_batch() || crate::records::load_decisions(person_data_dir).iter().any(|d| d["kind"] == "growth_winner" && d["status"] == "pending");
+    let said = telling_words(text);
+    let about_a_loser = || {
+        load_experiments(root_data_dir).iter().any(|e| {
+            let idea = telling_words(&e.hypothesis);
+            e.batch_id.is_some() && e.created_by == person_id && e.verdict != "winner" && !idea.is_empty() && idea.intersection(&said).count() >= idea.len().min(2)
+        })
+    };
+    if waiting || about_a_loser() {
+        return Err("Not shared: idea test results stay with your person. Only the idea they approve on its card goes to the company. If you need this later, keep it in your own notes with update_memory.".to_string());
+    }
+    Ok(())
+}
 
 // ---------------------------------------------------------------------------
 // Parallel idea tests under a spend cap

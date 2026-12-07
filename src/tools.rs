@@ -2085,6 +2085,7 @@ pub fn execute_tool_full(
             let content = args["content"]
                 .as_str()
                 .ok_or("write_company_memory needs args.content")?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, content)?;
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             let entry = company_db::add_company_memory(
                 &ctx.root_data_dir,
@@ -2445,6 +2446,8 @@ pub fn execute_tool_full(
             .to_string())
         }
         "record_lesson" => {
+            let text = ["cue", "lesson", "evidence"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join(" ");
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &text)?;
             let lesson = crate::harness_memory::record_lesson(
                 &ctx.root_data_dir,
                 &ctx.person_id,
@@ -2601,7 +2604,7 @@ pub fn execute_tool_full(
                 "list_bottlenecks" => json!({
                     "ok": true,
                     "bottlenecks": crate::growth_engine::load_bottlenecks(&ctx.root_data_dir).iter().map(|b| b.to_json()).collect::<Vec<_>>(),
-                    "experiments": crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
+                    "experiments": crate::growth_engine::experiments_for(&ctx.root_data_dir, &ctx.person_id).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
                 }),
                 "create_bottleneck" => {
                     let bn = crate::growth_engine::upsert_bottleneck(
@@ -2656,7 +2659,11 @@ pub fn execute_tool_full(
                         .unwrap_or_default();
                     let id = args["experiment_id"].as_str().ok_or("needs experiment_id")?;
                     // An idea tested in a batch reaches the playbook only by the person's yes on its card.
-                    let batched = crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().any(|e| e.id == id && e.batch_id.is_some());
+                    let found = crate::growth_engine::load_experiments(&ctx.root_data_dir).into_iter().find(|e| e.id == id);
+                    let batched = found.as_ref().is_some_and(|e| e.batch_id.is_some());
+                    if batched && found.is_some_and(|e| e.created_by != ctx.person_id) {
+                        return Err("that idea test belongs to a colleague".to_string());
+                    }
                     let exp = crate::growth_engine::record_experiment_outcome(
                         &ctx.root_data_dir,
                         id,
