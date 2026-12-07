@@ -2079,6 +2079,16 @@ pub fn handle_node_rpc_request(
         m if m.starts_with("input.") || m.starts_with("ui.") => {
             desktop_driver::execute_native_or_sim(driver_hint, m, params, Some(sim_state))
         }
+        // The assistant's own programs and files get the person's rights, not the helper's.
+        #[cfg(target_os = "windows")]
+        "exec.run" | "fs.read" | "fs.write" | "fs.find" if params["as_person"] == true => {
+            desktop_driver::ui_windows::as_person(method, params, tracker).unwrap_or_else(|| match method {
+                "exec.run" => run_bounded_exec(params, tracker, driver_hint),
+                "fs.read" => run_fs_read(params),
+                "fs.write" => run_fs_write(params),
+                _ => desktop_driver::run_fs_find(params),
+            })
+        }
         "exec.run" => run_bounded_exec(params, tracker, driver_hint),
         "fs.read" => run_fs_read(params),
         "fs.write" => run_fs_write(params),

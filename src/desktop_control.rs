@@ -1021,7 +1021,7 @@ pub const BACKGROUND_ACTIONS: [&str; 7] = ["windows", "open_app", "read_window",
 
 fn background_params(args: &Value) -> Value {
     let mut out = serde_json::Map::new();
-    for key in ["window", "element", "text", "key", "append", "program", "args", "confirmed"] {
+    for key in ["window", "element", "text", "key", "append", "program", "args", "x", "y", "confirmed"] {
         if !args[key].is_null() {
             out.insert(key.to_string(), args[key].clone());
         }
@@ -1120,24 +1120,32 @@ pub fn pc_work_params(exec_action: &str, args: &Value) -> Result<Value, String> 
             "args": list,
             "shell": false,
             "elevated": false,
+            "as_person": true,
             "timeout_ms": PC_WORK_TIMEOUT_MS,
             "cwd": text("cwd"),
         }));
     }
     if exec_action == "fs.find" {
-        return Ok(json!({"path": text("path"), "query": text("query")}));
+        return Ok(json!({"path": text("path"), "query": text("query"), "as_person": true}));
     }
     let path = text("path").ok_or("this needs args.path")?;
     allowed(path)?;
     if exec_action == "fs.read" {
         let path = if args["base64"] == true { crate::docs::split_sheet(path).0 } else { path };
-        return Ok(json!({"path": path, "base64": args["base64"]}));
+        return Ok(json!({"path": path, "base64": args["base64"], "as_person": true}));
     }
     if args["content_base64"].is_string() {
-        return Ok(json!({"path": path, "content_base64": args["content_base64"], "keep_previous": true}));
+        return Ok(json!({"path": path, "content_base64": args["content_base64"], "keep_previous": true, "as_person": true}));
     }
     let content = args["content"].as_str().ok_or("write_file needs args.content")?;
-    Ok(json!({"path": path, "content": content, "keep_previous": true}))
+    Ok(json!({"path": path, "content": content, "keep_previous": true, "as_person": true}))
+}
+
+/// What the conversation must remember after a yes to a step in an app, so the
+/// assistant does not do it a second time.
+pub fn approved_app_step(decision: &Value, outcome: &str) -> Option<String> {
+    (decision["payload"]["action"].as_str()?.starts_with("ui.") && !outcome.starts_with("Approved, but"))
+        .then(|| format!("You said yes to \"{}\", so I have just done that step. Do not do it again.", decision["summary"].as_str().unwrap_or("the step")))
 }
 
 /// Carry out, or drop, work on the person's computer that waited for them.
