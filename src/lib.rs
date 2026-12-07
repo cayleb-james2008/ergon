@@ -3687,13 +3687,18 @@ fn run_loop(
         let (reply, call_usage) =
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
-            Err(e) if e.starts_with("model reply was not a JSON object:") && json_retries < 2 => {
+            Err(e) if e.starts_with(llm::NOT_JSON) && json_retries < 4 => {
                 // Thrown-away replies cost real time and were invisible: say how long this one took.
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
+                // Kept, so it goes on from what it worked out instead of working it out again.
+                let said = e[llm::NOT_JSON.len()..].trim();
+                if !said.is_empty() {
+                    messages.push(json!({ "role": "assistant", "content": said }));
+                }
                 messages.push(json!({
                     "role": "user",
-                    "content": "Protocol reminder: reply with ONLY one valid JSON object — either {\"tool\": \"<name>\", \"args\": {...}} (e.g. {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}) or {\"done\": true, \"summary\": \"...\"}."
+                    "content": "Protocol reminder: that reply did nothing. Go on from it: reply with ONLY one valid JSON object — either {\"tool\": \"<name>\", \"args\": {...}} (e.g. {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}) or {\"done\": true, \"summary\": \"...\"}."
                 }));
                 continue;
             }
