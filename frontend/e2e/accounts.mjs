@@ -103,7 +103,7 @@ try {
     await p.locator('[data-thing="settings"]').first().click();
     await p.waitForSelector('[role="dialog"]', { timeout: 8000 });
     await p.waitForTimeout(700);
-    const more = p.getByTestId("advanced-settings").getByRole("button", { name: /Advanced/ });
+    const more = p.getByTestId("advanced-settings").getByRole("button", { name: /More settings/ });
     await more.click();
     await p.waitForSelector('[data-testid="advanced-settings"] [role="button"][aria-expanded="true"]', { timeout: 4000 });
   };
