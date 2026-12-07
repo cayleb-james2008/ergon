@@ -553,6 +553,55 @@ fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
 }
 
 #[test]
+fn a_waiting_save_carries_the_finished_file() {
+    let pc = test_root("pc-waiting-save");
+    std::fs::write(pc.join("note.txt"), NOTES).unwrap();
+    let at = |name: &str| pc.join("jobs").join(name).to_string_lossy().into_owned();
+    let write = |path: &str, content: &str| json!({"tool": "write_file", "args": {"path": path, "content": content}});
+    let put = |from: &str, name: &str| on_pc(json!({"action": "put_file", "from": from, "path": at(name)}));
+    let o = office(
+        "pc-waiting-save",
+        "Reports API",
+        vec![
+            on_pc(json!({"action": "read_file", "path": pc.join("note.txt").to_string_lossy()})),
+            write("quote.txt", "total 90"),
+            put("quote.txt", "quote.txt"),
+            write("draft.txt", "total 80"),
+            put("draft.txt", "quote.txt"),
+            write("quote.txt", "total 100"),
+            put("quote.txt", "quote.txt"),
+            write("draft.txt", "total 85"),
+            put("draft.txt", "draft.txt"),
+            write("draft.txt", "total 100"),
+        ],
+    );
+    pair_own_computer(&o, "default");
+    let answer = o.say("Look at my note and make the quote");
+    assert!(answer.contains("Saving quote.txt on your computer"), "a long path shows as the file's name: {answer}");
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert!(!pc.join("jobs").exists(), "it waits");
+    assert_eq!(o.waiting("pc_work"), 2, "one question for each file");
+    let cards = answer["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["ui_cards"].as_array().cloned().unwrap_or_default())
+        .filter(|c| c["kind"] == "PermissionGateCard")
+        .count();
+    assert_eq!(cards, 2, "no card stays behind for a replaced file");
+
+    let (_, body) = http(o.app, "GET", "/api/decisions", None);
+    let list: Value = serde_json::from_str(&body).unwrap();
+    for d in list["decisions"].as_array().unwrap().iter().filter(|d| d["kind"] == "pc_work" && d["status"] == "pending") {
+        let (status, body) = http(o.app, "POST", &format!("/api/decisions/{}/approve", d["id"].as_str().unwrap()), Some("{}"));
+        assert_eq!(status, 200, "{body}");
+    }
+    for name in ["quote.txt", "draft.txt"] {
+        assert_eq!(std::fs::read_to_string(pc.join("jobs").join(name)).unwrap(), "total 100", "{name}");
+    }
+}
+
+#[test]
 fn nobody_runs_programs_or_opens_files_on_another_persons_computer() {
     use ergon_rs::desktop_control::execute_desktop_action;
     let o = office("pc-owner", "Reports API", vec![]);

@@ -292,14 +292,15 @@ pub fn mention_candidates(text: &str) -> Vec<Vec<String>> {
                     }
                 }
                 let raw_full: String = chars[start..end].iter().collect();
-                // A URL is not a workspace file: the expansion abuts
-                // a scheme colon ("https://…") or begins with "//".
-                let is_url = raw_full.starts_with("//")
+                // Neither a URL nor a path on the person's computer is a
+                // workspace file: the expansion abuts a scheme colon
+                // ("https://…") or a backslash ("S:\\Jobs\\…"), or begins with "//".
+                let is_elsewhere = raw_full.starts_with("//")
                     || raw_full.contains("://")
-                    || (start > 0 && chars[start - 1] == ':');
+                    || (start > 0 && matches!(chars[start - 1], ':' | '\\'));
                 let lead = |s: &str| s.trim_start_matches(['.', '/', '(', '\'', ',', '&', '#', '+', ' ']).to_string();
                 let raw = lead(raw_full.trim());
-                if !raw.is_empty() && !is_url {
+                if !raw.is_empty() && !is_elsewhere {
                     let mut cands = vec![raw.clone()];
                     for (j, ch) in raw.char_indices() {
                         if ch == ' ' {
@@ -383,10 +384,9 @@ pub fn check_mentions(
         }
         // Basename presence anywhere in the workspace also counts as
         // present (a summary naming "Report.md" for docs/Report.md).
-        let base_present = workspace_has_basename(workspace, &basename(&shortest), 0);
-        if base_present {
-            if !unwritten.contains(&shortest) {
-                unwritten.push(shortest);
+        if let Some(found) = cands.iter().find(|c| workspace_has_basename(workspace, &basename(c), 0)) {
+            if !unwritten.contains(found) {
+                unwritten.push(found.clone());
             }
             continue;
         }
@@ -2466,6 +2466,7 @@ pub fn execute_tool_full(
                 .ok_or("desktop_action needs args.action")?;
             let node_id = args["node_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
             let mut args = args.clone();
+            let thread = args.as_object_mut().and_then(|o| o.remove("_thread"));
             if action == "put_file" {
                 let from = args["from"].as_str().ok_or("put_file needs args.from, a workspace file")?;
                 let bytes = std::fs::read(sandbox_path(&cfg.workspace_dir, from)?).map_err(|e| format!("put_file {from}: {e}"))?;
@@ -2491,7 +2492,7 @@ pub fn execute_tool_full(
                     "pc_work",
                     &format!("{verb} on your computer: {}", truncate(&what, 120)),
                     None,
-                    args["_thread"].as_str().unwrap_or(""),
+                    thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
                     serde_json::json!({
                         "payload": {
                             "node_id": node_id,
@@ -2500,6 +2501,7 @@ pub fn execute_tool_full(
                             "args": args["args"],
                             "cwd": args["cwd"],
                             "path": args["path"],
+                            "from": args["from"],
                             "query": args["query"],
                             "content": args["content"],
                             "content_base64": args["content_base64"],

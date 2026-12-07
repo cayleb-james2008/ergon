@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { PhasePill, Tag } from "@/parts";
 import { scrubUserText, type PermissionGateCardData, type UiCardActionPayload } from "@/lib/v050";
 
-const STATUS_WORDS: Record<string, string> = { approved: "Approved", denied: "Not now", revised: "Sent back with changes" };
+const STATUS_WORDS: Record<string, string> = { approved: "Approved", denied: "Not now", revised: "Sent back with changes", expired: "No longer needed" };
 
 export function PermissionGateCard({
   card,

@@ -546,6 +546,42 @@ pub fn replace_pending_tool_offers(person_data_dir: &Path, tool_name: &str) {
     })
 }
 
+/// A save on the person's computer that waits for their yes holds the file as it was when the agent asked. When the
+/// run ends, the card gets the finished file, and goes if the agent dropped the file or asked again for the same place.
+pub fn refresh_waiting_saves(cfg: &Config, thread_id: &str) -> Vec<String> {
+    with_records_lock(&cfg.data_dir, || {
+        let mut items = load_decisions(&cfg.data_dir);
+        let mut seen = std::collections::HashSet::new();
+        let (mut replaced, mut changed) = (Vec::new(), false);
+        for d in items.iter_mut().rev() {
+            if d["status"] != "pending" || d["kind"] != "pc_work" || d["thread_id"] != thread_id || d["payload"]["action"] != "put_file" {
+                continue;
+            }
+            let Some(from) = d["payload"]["from"].as_str() else { continue };
+            let newest = seen.insert((d["payload"]["node_id"].to_string(), d["payload"]["path"].to_string()));
+            let file = crate::sandbox_path(&cfg.workspace_dir, from).ok().and_then(|p| std::fs::read(p).ok());
+            match file.filter(|b| newest && b.len() <= crate::desktop_driver::MAX_FILE_BYTES) {
+                Some(bytes) => {
+                    let now = json!(crate::tripwire::base64_encode(&bytes));
+                    changed |= d["payload"]["content_base64"] != now;
+                    d["payload"]["content_base64"] = now;
+                }
+                None => {
+                    d["status"] = json!("expired");
+                    d["resolved_ts"] = json!(now_millis());
+                    d["outcome"] = json!("Replaced by a newer version. Nothing was saved.");
+                    replaced.extend(d["id"].as_str().map(str::to_string));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            save_array(&decisions_path(&cfg.data_dir), "decisions", &items);
+        }
+        replaced
+    })
+}
+
 /// Cards nobody answers are set aside instead of piling up: notes (brief, meeting prep) after two days,
 /// requests after two weeks, and nothing they ask for is done. Security, money and review cards wait
 /// for a real answer. Returns how many were set aside.

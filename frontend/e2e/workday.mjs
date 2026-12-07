@@ -147,6 +147,8 @@ try {
     await row.locator("select").selectOption({ label: "Lena Ortiz" });
     await row.getByRole("button", { name: "Review" }).click();
     await p.getByTestId("people-pending").waitFor({ timeout: 15000 });
+    await p.waitForTimeout(300);
+    const seen = await p.getByRole("button", { name: "Yes, do it" }).evaluate((el) => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight);
     await shot(p, "10-leaver-checklist");
     await p.getByRole("button", { name: "Yes, do it" }).click();
     await row.getByRole("button", { name: "Bring back" }).waitFor({ timeout: 15000 });
@@ -155,7 +157,7 @@ try {
     const before = errs.length;
     const status = await p.evaluate(([u, pw]) => fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: u, password: pw }) }).then((x) => x.status), [rico[1], rico[2]]);
     errs.length = before; // the refused login is the point of the check, not an error
-    return { pass: status === 401 || status === 403, detail: `rico login status ${status}` };
+    return { pass: seen && (status === 401 || status === 403), detail: `rico login status ${status}${seen ? "" : "; the question was off the screen"}` };
   });
   await step("the company and People pages in dark mode on a phone show the team, not computers, with nothing clipped or too small to tap", async () => {
     const { ctx, p: op } = await open({ phone: true, dark: true });
