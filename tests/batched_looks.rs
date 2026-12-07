@@ -1,0 +1,69 @@
+//! Several looks in one reply cost one model call, not one each.
+
+use ergon_rs::{library, run_agent_with_options, sse, AgentLoopOptions, Config, LiveRuns, Store, ToolCtx};
+use serde_json::json;
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[test]
+fn a_reply_with_calls_reads_each_file_with_one_model_call() {
+    let root = std::env::temp_dir().join(format!("ergon-batched-looks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let seen_both = Arc::new(Mutex::new(false));
+    let (asked_bg, seen_bg) = (asked.clone(), seen_both.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let (mut len, mut line) = (0usize, String::new());
+            while reader.read_line(&mut line).is_ok() {
+                let t = line.trim().to_string();
+                if t.is_empty() {
+                    break;
+                }
+                if let Some(v) = t.to_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+                line.clear();
+            }
+            let mut body = vec![0u8; len];
+            let _ = reader.read_exact(&mut body);
+            let n = asked_bg.fetch_add(1, Ordering::SeqCst);
+            let all = String::from_utf8_lossy(&body).to_string();
+            let reply = if n == 0 {
+                json!({"calls": [
+                    {"tool": "read_file", "args": {"path": "a.txt"}},
+                    {"tool": "read_file", "args": {"path": "b.txt"}},
+                    {"tool": "write_file", "args": {"path": "no.txt", "content": "x"}}
+                ]})
+            } else {
+                *seen_bg.lock().unwrap() = all.contains("alpha-fact") && all.contains("bravo-fact");
+                json!({"done": true, "summary": "Both read."})
+            };
+            let payload = json!({"choices": [{"message": {"role": "assistant", "content": reply.to_string()}}]}).to_string();
+            let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+            let _ = reader.into_inner().write_all(resp.as_bytes());
+        }
+    });
+    let (data_dir, workspace_dir) = (root.join("data"), root.join("workspace"));
+    let cfg = Config { memory_path: data_dir.join("memory.md"), data_dir, workspace_dir, model_base_url: format!("http://127.0.0.1:{}/v1", addr.port()), model_id: "mock".into(), api_key: Some("k".into()) };
+    cfg.ensure_dirs().unwrap();
+    std::fs::write(cfg.workspace_dir.join("a.txt"), "alpha-fact").unwrap();
+    std::fs::write(cfg.workspace_dir.join("b.txt"), "bravo-fact").unwrap();
+    let ctx = ToolCtx { library: Arc::new(Mutex::new(library::Library::load(&cfg.data_dir))), root_data_dir: cfg.data_dir.clone(), person_id: "default".into() };
+    let store = Arc::new(Mutex::new(Store::load(&cfg.data_dir)));
+    let tid = store.lock().unwrap().create_thread();
+    let live: LiveRuns = Arc::new(Mutex::new(HashMap::new()));
+    let bus = sse::RunEventBus::new();
+    let out = run_agent_with_options(&cfg, &ctx, &store, &tid, "Read a.txt and b.txt", &[], Some((&live, &bus, "default")), AgentLoopOptions { max_steps: 6, ..AgentLoopOptions::default() }).unwrap();
+    assert!(out.summary.starts_with("Both read."), "{}", out.summary);
+    assert!(out.summary.contains("From: a.txt, b.txt"), "{}", out.summary);
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "one call for the two looks, one for the answer");
+    assert!(*seen_both.lock().unwrap(), "the answer step saw both files");
+    assert!(!cfg.workspace_dir.join("no.txt").exists(), "only looks are batched, never writes");
+}
