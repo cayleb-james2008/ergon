@@ -1807,6 +1807,8 @@ fn mention_matching_edges() {
         &[],
     );
     assert!(missing.is_empty(), "brackets and quotes around a name are not part of it: {missing:?}");
+    let (missing, unwritten) = ergon_rs::check_mentions(r"Copying it to S:\Jobs\26142 Harborview\Punch list.md waits for your yes.", &cfg.workspace_dir, &[], &[]);
+    assert!(missing.is_empty() && unwritten.is_empty(), "a place on the person's computer is not the workspace: {missing:?} {unwritten:?}");
     std::fs::create_dir_all(cfg.workspace_dir.join("From my computer")).unwrap();
     std::fs::write(cfg.workspace_dir.join("From my computer/Price list 2026.xlsx"), "x").unwrap();
     let (missing, unwritten) = ergon_rs::check_mentions("Priced from the current Price list 2026.xlsx.", &cfg.workspace_dir, &[], &[]);

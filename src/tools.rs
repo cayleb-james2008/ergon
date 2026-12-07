@@ -292,14 +292,15 @@ pub fn mention_candidates(text: &str) -> Vec<Vec<String>> {
                     }
                 }
                 let raw_full: String = chars[start..end].iter().collect();
-                // A URL is not a workspace file: the expansion abuts
-                // a scheme colon ("https://…") or begins with "//".
-                let is_url = raw_full.starts_with("//")
+                // Neither a URL nor a path on the person's computer is a
+                // workspace file: the expansion abuts a scheme colon
+                // ("https://…") or a backslash ("S:\\Jobs\\…"), or begins with "//".
+                let is_elsewhere = raw_full.starts_with("//")
                     || raw_full.contains("://")
-                    || (start > 0 && chars[start - 1] == ':');
+                    || (start > 0 && matches!(chars[start - 1], ':' | '\\'));
                 let lead = |s: &str| s.trim_start_matches(['.', '/', '(', '\'', ',', '&', '#', '+', ' ']).to_string();
                 let raw = lead(raw_full.trim());
-                if !raw.is_empty() && !is_url {
+                if !raw.is_empty() && !is_elsewhere {
                     let mut cands = vec![raw.clone()];
                     for (j, ch) in raw.char_indices() {
                         if ch == ' ' {
