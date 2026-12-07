@@ -321,6 +321,9 @@ export function App() {
             serverMode={ergon.serverMode}
             onSignedOut={ergon.reloadAuth}
             onNavigate={navigateFace}
+            threadId={ergon.threadId}
+            onOpenThread={(id) => { navigateFace("chat"); void ergon.openThread(id); }}
+            onNewChat={() => { navigateFace("chat"); void ergon.newChat(); }}
             onAsk={(text) => {
               navigateFace("chat");
               void ergon.sendMessage(text);

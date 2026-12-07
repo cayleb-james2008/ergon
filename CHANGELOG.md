@@ -6,6 +6,11 @@ itself from the newest release (see README, "Versions and updates").
 
 ## 0.51.9 - 2026-12-07
 
+### Added
+- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
+- **Your chats are in the sidebar**: Chat opens a list of them; Pinned and Spaces fold away, and built-in items can be pinned.
+- **A figure the run never saw is flagged**, and a card that carries a warning says so in its summary line.
+
 ### Changed
 - **Today's header** is a city skyline that follows the time of day.
 - **A vague request** gets one short "which one?" question instead of a long search.
