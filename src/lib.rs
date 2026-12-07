@@ -2356,6 +2356,8 @@ fn system_prompt_for_session(
         .collect();
     let send_line = if connectors::work_email_send_ready(&cfg.data_dir) {
         "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
+    } else if mailbox_line.is_empty() {
+        "\nTheir email is not connected, so nothing can be sent from Ergon yet: call an email you write a draft, never \"ready to send\", and say once that connecting their email in Settings, under Connections, lets you send it after their yes."
     } else {
         ""
     };
