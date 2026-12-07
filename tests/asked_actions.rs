@@ -481,6 +481,38 @@ fn a_job_picked_up_after_a_restart_waits_for_the_persons_computer() {
     assert!(first.contains("Desk PC"), "picked up before the computer was back");
 }
 
+#[test]
+fn a_reply_in_prose_is_kept_and_the_job_goes_on() {
+    let data = test_root("prose").join("data");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    std::fs::write(data.join("memory.md"), "# Memory\n\n").unwrap();
+    let (port, asked) = serve_stub(|i| {
+        let reply = match i {
+            0..=2 => format!("Let me work it out first: part {i} comes to $9,979.42."),
+            3 => json!({"tool": "write_file", "args": {"path": "quote.md", "content": "Total $9,979.42"}}).to_string(),
+            _ => json!({"done": true, "summary": "The quote is $9,979.42."}).to_string(),
+        };
+        json!({"choices": [{"message": {"content": reply}}]}).to_string()
+    });
+    let cfg = Config {
+        data_dir: data.clone(),
+        workspace_dir: data.join("workspace"),
+        memory_path: data.join("memory.md"),
+        model_base_url: format!("http://127.0.0.1:{port}/v1"),
+        model_id: "hy4-flash".to_string(),
+        api_key: Some("test-key".to_string()),
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let _ = ergon_rs::serve(listener, cfg);
+    });
+    let (status, body) = http(app, "POST", "/api/chat", Some(&json!({"message": "Write the quote", "thread_id": "main"}).to_string()));
+    assert_eq!(status, 200, "{body}");
+    assert!(data.join("workspace/quote.md").exists());
+    assert!(asked.lock().unwrap()[1].contains("part 0 comes to"), "it forgot what it had worked out");
+}
+
 fn on_pc(args: Value) -> Value {
     json!({"tool": "desktop_action", "args": args})
 }
