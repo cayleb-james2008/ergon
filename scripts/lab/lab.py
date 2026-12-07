@@ -3,11 +3,19 @@
 
   lab.py build NAME [--pcs 2] [--ref main] [--company DIR]   from empty disks, the way a customer does it
   lab.py save NAME                      keep the running lab (disks and memory) as NAME's golden copy
-  lab.py start NAME [--as RUN]          bring the golden copy up in seconds; several runs fit side by side
+  lab.py start NAME [--as RUN] [--company DIR]   bring the golden copy up in seconds, or with another company moved in
   lab.py stop RUN | status [RUN]
-  lab.py box RUN 'COMMAND'              run as root on the box (the hosting provider's console)
-  lab.py pc RUN N 'POWERSHELL'          run on PC N
+  lab.py up SCENARIO.json               a golden copy with the computers, Ergon release and network the file names
+  lab.py reset RUN                      back to how that run started (save/snapshot and stop/down work too)
+  lab.py version RUN REF [--setup EXE]  move the box to a release tag or branch (update or roll back) and offer its setup program
   lab.py shot RUN VM FILE.png           what is on that computer's screen
+  lab.py click RUN VM X Y [--right|--double] | drag RUN VM X Y X2 Y2 | scroll RUN VM X Y NOTCHES
+  lab.py type RUN VM 'TEXT' | key RUN VM ctrl+l enter ...      the mouse and keyboard of that computer
+  lab.py net RUN VM off|ok|'delay 200ms loss 3%'               pull the cable, plug it back, or a bad connection
+  lab.py reboot RUN VM                  pull the power and start again
+  lab.py phone RUN NAME join|goto URL|shot FILE|tap X Y|type TEXT|key K|scroll DY    a phone-sized browser, driven by touch
+  lab.py box RUN 'COMMAND'              run as root on the box (the hosting provider's console; for setting up, not for testing)
+  lab.py pc RUN N 'POWERSHELL'          run on PC N (the same)
   lab.py open RUN VM                    sit down at that computer (needs vncviewer)
   lab.py device RUN NAME COMMAND...     run a program on a phone-like device of its own (made on first use)
   lab.py in RUN COMMAND...              run a program inside the lab's network
@@ -223,17 +231,179 @@ def pc(d, n, script, timeout=120):
     return control(d, f"/run?ip={PC_IP(n)}&timeout={timeout}", script, timeout + 10)
 
 
-def shot(d, vm, out):
-    ppm = os.path.abspath(out) + ".ppm"
+def screen(d, vm):
+    """Width, height and raw pixels of what is on that computer's screen."""
+    ppm = f"{d}/{vm}.ppm"
     mon(d, vm, f"screendump {ppm}")
     raw = open(ppm, "rb").read()
-    _, w, h, _ = re.match(rb"(P6)\s(\d+)\s(\d+)\s(\d+)\s", raw).groups()
-    w, h = int(w), int(h)
-    px = raw[-w * h * 3:]
+    os.remove(ppm)
+    w, h = map(int, re.match(rb"P6\s(\d+)\s(\d+)\s\d+\s", raw).groups())
+    return w, h, raw[-w * h * 3:]
+
+
+def shot(d, vm, out):
+    w, h, px = screen(d, vm)
     rows = b"".join(b"\0" + px[y * w * 3:(y + 1) * w * 3] for y in range(h))
     ch = lambda t, b: struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))
     open(out, "wb").write(b"\x89PNG\r\n\x1a\n" + ch(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + ch(b"IDAT", zlib.compress(rows)) + ch(b"IEND", b""))
-    os.remove(ppm)
+
+
+# ---------------------------------------------------------------- hands: the same mouse and keyboard a person has
+def qmp(d, vm, execute, **args):
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(30)
+    s.connect(f"{d}/{vm}.qmp")
+    f = s.makefile("rwb")
+    f.readline()  # greeting
+    for cmd, a in (("qmp_capabilities", {}), (execute, args)):
+        f.write(json.dumps({"execute": cmd, "arguments": a}).encode())
+        f.flush()
+        while not {"return", "error"} & (r := json.loads(f.readline())).keys():
+            pass  # events in between
+        if "error" in r:
+            raise OSError(r["error"]["desc"])
+    s.close()
+    return r["return"]
+
+
+def send(d, vm, *events, pause=0.08):
+    qmp(d, vm, "input-send-event", events=list(events))
+    time.sleep(pause)
+
+
+_button = lambda b, down: {"type": "btn", "data": {"button": b, "down": down}}
+_key = lambda k, down: {"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": k}}}
+
+
+def move(d, vm, x, y, size=None):
+    w, h = size or screen(d, vm)[:2]
+    if not (0 <= x < w and 0 <= y < h):
+        die(f"{x},{y} is off the {w}x{h} screen")
+    send(d, vm, *({"type": "abs", "data": {"axis": a, "value": round(v * 32767 / (m - 1))}} for a, v, m in (("x", x, w), ("y", y, h))))
+
+
+def click(d, vm, x, y, button="left", times=1):
+    move(d, vm, x, y)
+    for _ in range(times):
+        send(d, vm, _button(button, True), pause=0.06)
+        send(d, vm, _button(button, False))
+
+
+def drag(d, vm, x, y, x2, y2):
+    size = screen(d, vm)[:2]
+    move(d, vm, x, y, size)
+    send(d, vm, _button("left", True))
+    for i in range(1, 11):
+        move(d, vm, x + (x2 - x) * i // 10, y + (y2 - y) * i // 10, size)
+    send(d, vm, _button("left", False))
+
+
+def scroll(d, vm, x, y, notches):
+    move(d, vm, x, y)
+    wheel = "wheel-down" if notches > 0 else "wheel-up"
+    for _ in range(abs(notches)):
+        send(d, vm, _button(wheel, True), pause=0.01)
+        send(d, vm, _button(wheel, False), pause=0.05)
+
+
+NAMES = {" ": "spc", "\n": "ret", "\t": "tab", "-": "minus", "=": "equal", "[": "bracket_left", "]": "bracket_right", "\\": "backslash",
+         ";": "semicolon", "'": "apostrophe", "`": "grave_accent", ",": "comma", ".": "dot", "/": "slash",
+         "enter": "ret", "space": "spc", "win": "meta_l", "del": "delete", "pageup": "pgup", "pagedown": "pgdn", "escape": "esc"}
+SHIFTED = dict(zip('~!@#$%^&*()_+{}|:"<>?', "`1234567890-=[]\\;',./"))
+
+
+def chord(c):
+    """The keys of a US keyboard that give this character, or None."""
+    if c.isascii() and c.isupper():
+        return ["shift", c.lower()]
+    if c in SHIFTED:
+        return ["shift", *chord(SHIFTED[c])]
+    if c in NAMES:
+        return [NAMES[c]]
+    return [c] if c.isascii() and (c.isdigit() or c.islower()) else None
+
+
+def press(d, vm, keys, pause=0.012):
+    send(d, vm, *(_key(k, True) for k in keys), *(_key(k, False) for k in reversed(keys)), pause=pause)
+
+
+def type_text(d, vm, text):
+    if all(chord(c) for c in text):
+        for c in text:
+            press(d, vm, chord(c))
+        return
+    if vm == "box":
+        die("only plain keyboard characters can be typed on the box")
+    # Characters a US keyboard does not have: the person copies them from somewhere and pastes.
+    b64 = base64.b64encode(text.encode()).decode()
+    pc(d, int(vm[2:]), f"Set-Clipboard -Value ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{b64}')))")
+    press(d, vm, ["ctrl", "v"])
+
+
+def net_set(d, vm, how):
+    """off: the cable is out. ok: normal. Anything else is a netem description of a bad connection."""
+    qmp(d, vm, "set_link", name="n0", up=how != "off")
+    if how != "off":
+        shape = ["pfifo"] if how == "ok" else ["netem", *how.split()]
+        sh(*inside(d), "tc", "qdisc", "replace", "dev", f"t-{vm}", "root", *shape, "limit", "20000")
+
+
+# ---------------------------------------------------------------- versions of Ergon
+REPO = "cayleb-james2008/ergon"
+
+
+def version(d, ref, setup=None):
+    """Moves the box to a release or branch through Coolify, the way an update or a rollback reaches a company, and puts that setup program on the download page."""
+    found = subprocess.check_output(["git", "ls-remote", f"https://github.com/{REPO}", f"refs/tags/{ref}", f"refs/tags/{ref}^{{}}", f"refs/heads/{ref}"], text=True).splitlines()
+    if not found:
+        die(f"there is no tag or branch {ref}")
+    sha = next((x for x in found if x.endswith("^{}")), found[0]).split()[0]
+    os.makedirs(f"{d}/files", exist_ok=True)
+    if setup:
+        shutil.copy2(setup, f"{d}/files/Ergon-Setup.exe")
+    elif any("refs/tags/" in x for x in found):
+        sh("gh", "release", "download", ref, "-R", REPO, "-p", "Ergon-Setup.exe", "-p", "SHA256SUMS", "-D", f"{d}/files", "--clobber")
+        sh("sha256sum", "--check", "--ignore-missing", "--quiet", "SHA256SUMS", cwd=f"{d}/files")
+    else:
+        print(f"{ref} is not a release: the setup program on the download page stays as it was (--setup FILE to change it)")
+    t = time.time()
+    box(d, f""". /opt/ergon-box/box.conf
+api() {{ curl -sS --fail-with-body -H "Authorization: Bearer $COOLIFY_TOKEN" -H 'Content-Type: application/json' "$@"; }}
+api -X PATCH http://127.0.0.1:8000/api/v1/applications/$ERGON_APP -d '{{"git_branch":"{ref}"}}' >/dev/null
+api -X POST "http://127.0.0.1:8000/api/v1/deploy?uuid=$ERGON_APP&force=false" >/dev/null""")
+    wanted = lambda: (lambda now: len(now) == 1 and sha in now[0] and "(healthy)" in now[0])(
+        box(d, '. /opt/ergon-box/box.conf; docker ps --filter name=$ERGON_APP --format "{{.Image}} {{.Status}}"').splitlines())
+    end = time.time() + 2400
+    while not wanted():
+        if time.time() > end:
+            die(f"the box never came up on {ref} ({sha[:9]}); see Coolify's deployment log")
+        time.sleep(15)
+    print(f"the box runs {ref} ({sha[:9]}) after {time.time() - t:.0f}s")
+
+
+# ---------------------------------------------------------------- scenarios
+def fits(mb):
+    """A lab must leave this computer usable: stay under 70% of its memory (LAB_MEM_CAP)."""
+    m = dict(line.split(":", 1) for line in open("/proc/meminfo"))
+    total, free = (int(m[k].split()[0]) // 1024 for k in ("MemTotal", "MemAvailable"))
+    cap = float(os.environ.get("LAB_MEM_CAP", "0.7"))
+    if total - free + mb > total * cap:
+        die(f"not enough memory: {total - free} of {total} MB are in use, this needs {mb} MB more and the limit is {cap:.0%}. Stop a run (lab.py status) or start fewer computers.")
+
+
+def up(path):
+    s = json.load(open(path))
+    run = s.get("run") or os.path.splitext(os.path.basename(path))[0]
+    computers = s.get("computers")  # {"box": 6144, "pc1": 4096}: booted from disk with that much memory; left out: the golden copy as it was saved
+    if alive(f"{run_dir(run)}/world.pid", "world.py"):
+        stop(run)
+    fits(sum(computers.values()) if computers is not None else sum(ram for ram, _ in vms(gold_dir(s["gold"])).values()))
+    company = s.get("company") and os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(s["company"]))
+    start(s["gold"], run, company, computers)
+    if s.get("ref"):
+        version(run_dir(run), s["ref"], s.get("setup"))
+    for vm, how in s.get("net", {}).items():
+        net_set(run_dir(run), vm, how)
 
 
 # ---------------------------------------------------------------- phones and other small devices
@@ -293,7 +463,7 @@ def save(name):
     print(f"saved {name} in {time.time() - t:.0f}s")
 
 
-def start(name, run):
+def start(name, run, company=None, computers=None):
     g, d = gold_dir(name), run_dir(run)
     if not os.path.isdir(g):
         die(f"no golden copy called {name}")
@@ -303,6 +473,31 @@ def start(name, run):
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
     sh("cp", "-r", "--reflink=always", g + "/.", d)
+    if company:
+        shutil.copy2(f"{company}/company.json", d)
+        os.makedirs(f"{d}/share", exist_ok=True)
+        shutil.copy2(f"{company}/pc.zip", f"{d}/share")
+    json.dump([name, company, computers], open(f"{d}/from.json", "w"))
+    if computers is not None:
+        spec = vms(d)
+        json.dump({vm: [ram, spec.get(vm, [0, 4])[1]] for vm, ram in computers.items()}, open(f"{d}/vms.json", "w"))
+        new = [vm for vm in computers if not os.path.exists(f"{d}/{vm}.qcow2")]  # a PC the golden copy lacks is a brand-new one
+        resume(run, new)
+    else:
+        saved(d)
+    if company:
+        pc(d, 1, f"""$ProgressPreference = 'SilentlyContinue'; $ErrorActionPreference = 'Stop'
+Invoke-WebRequest -UseBasicParsing {CONTROL}/apps/pc.zip -OutFile C:\\ErgonPoll\\pc.zip
+Expand-Archive C:\\ErgonPoll\\pc.zip C:\\ErgonPoll\\pc -Force
+Remove-Item C:\\Shared\\*, $env:USERPROFILE\\Documents\\*, $env:USERPROFILE\\Downloads\\* -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item C:\\ErgonPoll\\pc\\S\\* C:\\Shared -Recurse -Force
+Copy-Item C:\\ErgonPoll\\pc\\me\\* $env:USERPROFILE -Recurse -Force
+Remove-Item C:\\ErgonPoll\\pc, C:\\ErgonPoll\\pc.zip -Recurse""", 300)
+    print(f"{run} is up in {time.time() - t:.0f}s")
+
+
+def saved(d):
+    """The golden copy's computers carry on from the moment they were saved."""
     world_up(d)
     spec = vms(d)
     for vm, (ram, cpus) in spec.items():
@@ -315,22 +510,29 @@ def start(name, run):
     wait(60, "the box", lambda: box(d, f"date -s @{int(time.time())}", 20))
     for vm in spec:
         if vm != "box":
-            pc(d, int(vm[2:]), f"Set-Date ([DateTimeOffset]::FromUnixTimeSeconds({int(time.time())}).LocalDateTime) | Out-Null", 90)
-    print(f"{run} is up in {time.time() - t:.0f}s")
+            wait(900, vm, lambda: pc(d, int(vm[2:]), f"Set-Date ([DateTimeOffset]::FromUnixTimeSeconds({int(time.time())}).LocalDateTime) | Out-Null; 'set'", 45))
 
 
-def resume(run):
+def resume(run, new=()):
     """Turns a stopped lab on again where its people left it, the way real computers start in the morning."""
     d, t = run_dir(run), time.time()
     if alive(f"{d}/world.pid", "world.py"):
         stop(run)
     world_up(d)
     for vm, (ram, cpus) in (spec := vms(d)).items():
-        vm_start(d, vm, ram, cpus)
-    wait(300, "the box", lambda: box(d, "systemctl is-active docker", 20))
+        if vm in new:
+            import build
+            build.build_pc(d, int(vm[2:]), ram)
+        else:
+            vm_start(d, vm, ram, cpus)
+    if "box" in spec:
+        wait(300, "the box", lambda: box(d, "systemctl is-active docker", 20))
     for vm in spec:
-        if vm != "box":
-            wait(300, vm, lambda: pc(d, int(vm[2:]), "hostname", 30).strip())
+        if vm in new:
+            import build
+            build.ready_pc(d, int(vm[2:]))
+        elif vm != "box":
+            wait(900, vm, lambda: pc(d, int(vm[2:]), "hostname", 30).strip())  # Windows after a power cut on a busy computer
     print(f"{run} is up in {time.time() - t:.0f}s")
 
 
@@ -342,6 +544,8 @@ def stop(run):
             os.kill(p, signal.SIGTERM)
     for f in os.listdir(f"{d}/net") if os.path.isdir(f"{d}/net") else []:
         if f.endswith(".pid") and (p := alive(f"{d}/net/{f}", "tailscaled")):
+            os.kill(p, signal.SIGTERM)
+        elif p := alive(f"{d}/net/{f}/phone.pid", "phone.mjs"):  # that device's browser
             os.kill(p, signal.SIGTERM)
     if pid:
         time.sleep(1)
@@ -358,11 +562,30 @@ def main():
     b.add_argument("--installer", help="a local install-box.sh instead of the published one")
     b.add_argument("--setup", help="Ergon-Setup.exe for the PCs")
     b.add_argument("--company", help="a folder made by company.py: PC 1 becomes that employee's computer as it was before Ergon")
-    for c in ("save", "stop", "resume"):
-        sub.add_parser(c).add_argument("name")
+    for c, other in (("save", ["snapshot"]), ("stop", ["down"]), ("resume", []), ("reset", [])):
+        sub.add_parser(c, aliases=other).add_argument("name")
+    sub.add_parser("up").add_argument("scenario")
+    p = sub.add_parser("version")
+    p.add_argument("name")
+    p.add_argument("ref")
+    p.add_argument("--setup", help="an Ergon-Setup.exe to offer instead of the release's")
+    for c, extra in (("click", ["x", "y"]), ("drag", ["x", "y", "x2", "y2"]), ("scroll", ["x", "y", "notches"]), ("type", ["text"]), ("key", ["keys"]), ("net", ["how"]), ("reboot", [])):
+        p = sub.add_parser(c)
+        p.add_argument("name")
+        p.add_argument("vm")
+        for e in extra:
+            p.add_argument(e, **({"nargs": "+"} if e == "keys" else {} if e in ("text", "how") else {"type": int}))
+        if c == "click":
+            p.add_argument("--right", action="store_true")
+            p.add_argument("--double", action="store_true")
+    p = sub.add_parser("phone")
+    p.add_argument("name")
+    p.add_argument("device")
+    p.add_argument("command", nargs=argparse.REMAINDER)
     s = sub.add_parser("start")
     s.add_argument("name")
     s.add_argument("--as", dest="run")
+    s.add_argument("--company", metavar="DIR", help="a folder made by company.py --like: its people, mail and files replace the golden ones")
     sub.add_parser("status").add_argument("name", nargs="?")
     for c, extra in (("box", ["command"]), ("pc", ["n", "script"]), ("shot", ["vm", "file"])):
         p = sub.add_parser(c)
@@ -385,14 +608,39 @@ def main():
     a = ap.parse_args()
     if a.cmd == "_net":
         return _net(a.dir)
+    a.cmd = {"snapshot": "save", "down": "stop"}.get(a.cmd, a.cmd)
+    if a.cmd == "up":
+        return up(a.scenario)
     d = run_dir(a.name) if a.name else ""
-    if a.cmd == "build":
+    if a.cmd == "reset":
+        was = json.load(open(f"{d}/from.json"))
+        start(was[0], a.name, *was[1:])
+    elif a.cmd == "version":
+        version(d, a.ref, a.setup)
+    elif a.cmd == "click":
+        click(d, a.vm, a.x, a.y, "right" if a.right else "left", 2 if a.double else 1)
+    elif a.cmd == "drag":
+        drag(d, a.vm, a.x, a.y, a.x2, a.y2)
+    elif a.cmd == "scroll":
+        scroll(d, a.vm, a.x, a.y, a.notches)
+    elif a.cmd == "type":
+        type_text(d, a.vm, a.text)
+    elif a.cmd == "key":
+        for combo in a.keys:
+            press(d, a.vm, [NAMES.get(k, k) for k in combo.lower().split("+")], 0.15)
+    elif a.cmd == "net":
+        net_set(d, a.vm, a.how)
+    elif a.cmd == "reboot":
+        mon(d, a.vm, "system_reset")
+    elif a.cmd == "phone":
+        sys.exit(subprocess.run(device(d, a.device) + ["node", f"{HERE}/phone.mjs", *a.command], env={**DEVICE_ENV, "LAB_RUN": d, "LAB_SOCK": f"{d}/net/{a.device}/sock", "LAB_PHONE": f"{d}/net/{a.device}"}).returncode)
+    elif a.cmd == "build":
         import build
         build.build(a)
     elif a.cmd == "save":
         save(a.name)
     elif a.cmd == "start":
-        start(a.name, a.run or a.name)
+        start(a.name, a.run or a.name, a.company)
     elif a.cmd == "resume":
         resume(a.name)
     elif a.cmd == "stop":
@@ -411,8 +659,8 @@ def main():
         sys.exit(subprocess.run(inside(d) + a.command).returncode)
     elif a.cmd == "status":
         for r in [a.name] if a.name else sorted(os.listdir(f"{LAB}/run")) if os.path.isdir(f"{LAB}/run") else []:
-            up = alive(f"{run_dir(r)}/world.pid", "world.py")
-            print(r, "up" if up else "stopped", " ".join(vm for vm in vms(run_dir(r)) if alive(f"{run_dir(r)}/{vm}.pid", f"lab-{r}-{vm}")))
+            on = alive(f"{run_dir(r)}/world.pid", "world.py")
+            print(r, "up" if on else "stopped", " ".join(vm for vm in vms(run_dir(r)) if alive(f"{run_dir(r)}/{vm}.pid", f"lab-{r}-{vm}")))
 
 
 if __name__ == "__main__":

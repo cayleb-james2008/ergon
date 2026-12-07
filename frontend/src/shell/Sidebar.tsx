@@ -1,6 +1,6 @@
 import { PLACES } from "@/shell/PhoneNav";
 import { useEffect, useState } from "react";
-import { Globe, Menu, Users, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
+import { Globe, Menu, Plus, Share2, Users, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -14,6 +14,7 @@ import { DeskSheet } from "@/shell/DeskSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
+import { listSpaces, type SpaceRow } from "@/lib/spaces";
 import { call, type AuthMePayload, type Status, type SupportTicket } from "@/lib/api";
 import { scrubUserText, type AgentIdentity, type SwarmSummary } from "@/lib/v050";
 import type { AppFace, ThemeSetting, UiMode } from "@/state/useErgonState";
@@ -41,6 +42,10 @@ type SidebarProps = {
   /** Teams of helpers the agent has started, newest first. */
   teams: SwarmSummary[];
   onOpenTeam: (swarmId: string) => void;
+  /** The space on screen, if any; opening one, or sharing a new folder. */
+  spaceId: string | null;
+  onOpenSpace: (id: string) => void;
+  onNewSpace: () => void;
   onSaveIdentity: (patch: { name?: string; icon?: string; tone?: string; personality?: string }) => Promise<unknown>;
   onSubmitTicket: (input: {
     summary: string;
@@ -106,6 +111,48 @@ function Teams({ teams, onOpenTeam, close }: { teams: SwarmSummary[]; onOpenTeam
   );
 }
 
+/** Folders shared with you or by you: one tap opens the space; a dot shows an agent is working in it. */
+function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; onOpen: (id: string) => void; onNew: () => void; close?: () => void }) {
+  const [rows, setRows] = useState<SpaceRow[]>([]);
+  useEffect(() => {
+    let stop = false;
+    let timer = 0;
+    const load = async () => {
+      if (!document.hidden) {
+        const r = await listSpaces();
+        if (!stop && r.ok) setRows(r.data.spaces);
+      }
+      if (!stop) timer = window.setTimeout(() => void load(), 8000);
+    };
+    void load();
+    const again = () => void load();
+    window.addEventListener("ergon:spaces-changed", again);
+    return () => { stop = true; window.clearTimeout(timer); window.removeEventListener("ergon:spaces-changed", again); };
+  }, []);
+  return (
+    <section aria-label="Spaces" className="mt-4">
+      <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><Share2 className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Spaces</h2>
+      <ul>
+        {rows.slice(0, 8).map((s) => (
+          <li key={s.id}>
+            <Button variant="ghost" size="sm" aria-current={activeId === s.id ? "page" : undefined} onClick={() => { close?.(); onOpen(s.id); }}
+              className={cn("h-auto min-h-10 w-full justify-start gap-2.5 py-1.5 text-left text-sm font-normal text-ink-2 sm:h-auto", activeId === s.id && "bg-board font-medium text-ink")}>
+              <span className={cn("size-2 shrink-0 rounded-full", s.working.length > 0 ? "bg-blue" : s.here.length > 0 ? "bg-dot-green" : "bg-track")} aria-hidden="true" />
+              <span className="min-w-0">
+                <span className="block truncate text-ink">{s.title}</span>
+                <span className="block truncate text-[13px] text-ink-2">{s.working.length > 0 ? `${s.working[0]}'s agent is working` : s.here.length > 0 ? `${s.here.join(", ")} here` : `Shared by ${s.host_name}`}</span>
+              </span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <Button variant="ghost" size="sm" onClick={() => { close?.(); onNew(); }} className="h-9 w-full justify-start gap-2.5 text-sm font-normal text-ink-2">
+        <Plus className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />Share a folder
+      </Button>
+    </section>
+  );
+}
+
 /** The person's own skills: one tap hands the agent the job. */
 function Skills({ onAsk, close }: { onAsk: (text: string) => void; close?: () => void }) {
   const [skills, setSkills] = useState<{ id: string; name: string }[]>([]);
@@ -150,6 +197,9 @@ function SidebarInner({
   onAsk,
   teams,
   onOpenTeam,
+  spaceId,
+  onOpenSpace,
+  onNewSpace,
   onSubmitTicket,
   onSaveIdentity,
   isMobile,
@@ -213,6 +263,7 @@ function SidebarInner({
           ))}
         </ul>
         <Pinned user={auth?.user?.id} onAsk={onAsk} onNavigate={onNavigate} close={closeMenu} collapsed={collapsed} />
+        {!collapsed && <Spaces activeId={face === "space" ? spaceId : null} onOpen={onOpenSpace} onNew={onNewSpace} close={closeMenu} />}
         {!collapsed && <Teams teams={teams} onOpenTeam={onOpenTeam} close={closeMenu} />}
         {!collapsed && <Skills onAsk={onAsk} close={closeMenu} />}
       </nav>
@@ -281,6 +332,9 @@ export function Sidebar(props: SidebarProps) {
           onAsk={props.onAsk}
           teams={props.teams}
           onOpenTeam={props.onOpenTeam}
+          spaceId={props.spaceId}
+          onOpenSpace={props.onOpenSpace}
+          onNewSpace={props.onNewSpace}
           onSubmitTicket={props.onSubmitTicket}
           onSaveIdentity={props.onSaveIdentity}
         />
@@ -311,6 +365,9 @@ export function Sidebar(props: SidebarProps) {
         onAsk={props.onAsk}
         teams={props.teams}
         onOpenTeam={props.onOpenTeam}
+        spaceId={props.spaceId}
+        onOpenSpace={props.onOpenSpace}
+        onNewSpace={props.onNewSpace}
         onSubmitTicket={props.onSubmitTicket}
         onSaveIdentity={props.onSaveIdentity}
       />

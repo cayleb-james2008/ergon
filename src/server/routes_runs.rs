@@ -1826,6 +1826,9 @@ pub(super) fn try_route_runs_and_chat(
             ) {
                 return Some(respond_err(stream, 400, "unsupported card action"));
             }
+            if card_id.starts_with("space-") {
+                return Some(super::routes_spaces::card_action(stream, state, person, runtime, &card_id, &parsed));
+            }
             let stored = ui_cards::get_card(&runtime.cfg.data_dir, &card_id).or_else(|| {
                 let store = runtime.store.lock().unwrap();
                 for t in &store.threads {
@@ -2057,6 +2060,9 @@ pub(super) fn try_route_runs_and_chat(
                 &stored.card,
             ) {
                 return Some(respond_err(stream, 500, &e));
+            }
+            if stored.thread_id.starts_with("sp-") {
+                spaces::store(&state.cfg.data_dir, &stored.thread_id).lock().unwrap_or_else(|p| p.into_inner()).update_ui_card(&stored.card);
             }
             if let Some((tid, mid)) = runtime.store.lock().unwrap().update_ui_card(&stored.card) {
                 if stored.thread_id.is_empty() {
