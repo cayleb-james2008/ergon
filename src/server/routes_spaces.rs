@@ -6,12 +6,12 @@ static SPACE_RUN_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Starts this person's agent working in a space. It runs in the background; everyone sees its words and changes as
 /// they happen. Looking and proposing only (`suggest`) lets it read but never change anything.
-pub(super) fn start_run(state: &Arc<AppState>, runtime: &Arc<PersonRuntime>, person: &Person, s: &Space, message: &str, suggest: bool) -> Result<String, (u16, String)> {
+pub(super) fn start_run(state: &Arc<AppState>, runtime: &Arc<PersonRuntime>, person: &Person, s: &Space, message: &str, shown: Option<&str>, suggest: bool) -> Result<String, (u16, String)> {
     let root = state.cfg.data_dir.clone();
     let people = state.people.read().unwrap().people.clone();
     let store = spaces::store(&root, &s.id);
     let history = spaces::history(&root, &store, &s.id, &people);
-    store.lock().unwrap_or_else(|p| p.into_inner()).push_by(&s.id, message, &person.id);
+    store.lock().unwrap_or_else(|p| p.into_inner()).push_by(&s.id, shown.unwrap_or(message), &person.id);
     let mut cfg = effective_cfg(state, runtime);
     if !cfg.model_configured() {
         store.lock().unwrap_or_else(|p| p.into_inner()).push(&s.id, "error", NO_KEY_ERROR);
@@ -63,8 +63,8 @@ pub(super) fn card_action(stream: &mut ConnStream, state: &Arc<AppState>, person
         Err(e) => return respond_err(stream, if e.starts_with("only") { 403 } else { 409 }, &e),
     };
     let card = spaces::settle_card(root, space_id, card_id, if accept { "accept" } else { "decline" });
-    if let Some(task) = task {
-        if let Err((code, e)) = start_run(state, runtime, person, &s, &task, false) {
+    if let Some((task, shown)) = task {
+        if let Err((code, e)) = start_run(state, runtime, person, &s, &task, Some(&shown), false) {
             return respond_err(stream, code, &e);
         }
     }
@@ -92,7 +92,12 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
             answer(stream, r)
         }
         // Names only, so anyone can pick a coworker to share with.
-        ("GET", "/people") => respond_json(stream, 200, &json!({"people": people.iter().filter(|p| p.id != person.id).map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>()})),
+        ("GET", "/people") => {
+            // Once accounts exist, only people who can sign in are worth sharing with.
+            let accounts: std::collections::HashSet<String> = state.auth.list_users().into_iter().map(|u| u.person_id).collect();
+            let signed = state.auth.has_users();
+            respond_json(stream, 200, &json!({"people": people.iter().filter(|p| p.id != person.id && (!signed || accounts.contains(&p.id))).map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>()}))
+        }
         ("POST", "/act") => {
             let r = spaces::act(&w, &body);
             answer(stream, r)
@@ -130,7 +135,7 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
             }
             // Comment people's agents only suggest; Drive people can choose to.
             let suggest = level < Access::Drive || body["mode"] == "suggest";
-            match start_run(state, runtime, person, &s, &message, suggest) {
+            match start_run(state, runtime, person, &s, &message, None, suggest) {
                 Ok(run_id) => respond_json(stream, 202, &json!({"ok": true, "run_id": run_id, "queued": true, "suggesting": suggest})),
                 Err((code, e)) => respond_err(stream, code, &e),
             }

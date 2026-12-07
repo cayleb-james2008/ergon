@@ -334,6 +334,10 @@ fn a_comment_agent_only_proposes_and_nothing_changes_until_the_host_accepts() {
     });
     let ch = s["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "dock4.md").unwrap();
     assert_eq!(ch["by"], c.ids[1].as_str(), "accepted work is the host's agent's change");
+    let said: Vec<String> = s["messages"].as_array().unwrap().iter().filter_map(|m| m["content"].as_str().map(str::to_string)).collect();
+    assert!(said.iter().any(|t| t.starts_with("Accepted Bob's suggestion")), "the chat says what was accepted, not the instructions: {said:?}");
+    assert!(!said.iter().any(|t| t.contains("Carry out the proposed change")), "the instructions to the agent stay out of the chat");
+    assert!(!said.iter().any(|t| t.contains("this run did not write")), "a suggestion names files without writing them: no false note");
 }
 
 #[test]

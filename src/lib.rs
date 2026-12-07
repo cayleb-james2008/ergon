@@ -5701,7 +5701,9 @@ fn run_agent_inner(
     let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
         d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started
     });
-    let unwritten_named = if waiting_on_person { Vec::new() } else { unwritten_named };
+    // So does a suggestion in a shared space: it names the file it would change, and writes nothing on purpose.
+    let suggesting = space_files::current().is_some_and(|(_, _, suggest)| suggest);
+    let unwritten_named = if waiting_on_person || suggesting { Vec::new() } else { unwritten_named };
     if !unwritten_named.is_empty() {
         let wrote = if ledger.written.is_empty() {
             "no files".to_string()

@@ -32,6 +32,15 @@ impl Access {
         }
     }
 
+    /// The word people see in the record and on screen.
+    pub fn plain(self) -> &'static str {
+        match self {
+            Access::View => "look",
+            Access::Comment => "suggest",
+            Access::Drive => "edit",
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Access::View => "view",
@@ -292,7 +301,7 @@ pub fn act(w: &Who, args: &Value) -> Result<Value, String> {
                     };
                     Ok(())
                 })?;
-                let line = match access { Some(a) => format!("{} can now {}", p.name, a.as_str()), None => format!("{} no longer has access", p.name) };
+                let line = match access { Some(a) => format!("{} can now {}", p.name, a.plain()), None => format!("{} no longer has access", p.name) };
                 audit(root, &id, me, "access", &line);
                 said.push(line);
             }
@@ -318,7 +327,7 @@ pub fn act(w: &Who, args: &Value) -> Result<Value, String> {
                 s.link = link.clone();
                 Ok(())
             })?;
-            audit(root, &id, me, "link", &link.as_ref().map_or("link turned off".to_string(), |(_, a)| format!("link on: anyone in the company can {}", a.as_str())));
+            audit(root, &id, me, "link", &link.as_ref().map_or("Link turned off".to_string(), |(_, a)| format!("Link on: anyone in the company can {}", a.plain())));
             Ok(json!({"ok": true, "link": link.map(|(t, a)| json!({"role": a.as_str(), "path": format!("#space={id}&t={t}")}))}))
         }
         "leave" => {
@@ -423,7 +432,7 @@ pub fn post(w: &Who, s: &Space, level: Access, text: &str) -> Result<Value, Stri
                         s.members.insert(p.id.clone(), Access::Comment);
                         Ok(())
                     })?;
-                    audit(w.root, &s.id, w.me, "access", &format!("{} can now comment (mentioned)", p.name));
+                    audit(w.root, &s.id, w.me, "access", &format!("{} can now suggest (mentioned)", p.name));
                     brought.push(p.name);
                 }
             }
@@ -481,7 +490,7 @@ fn join(w: &Who, id: &str, token: Option<&str>) -> Result<Value, String> {
             s.members.insert(w.me.to_string(), a);
             Ok(())
         })?;
-        audit(w.root, id, w.me, "joined", &format!("by link, can {}", a.as_str()));
+        audit(w.root, id, w.me, "joined", &format!("by link, can {}", a.plain()));
     }
     let level = load(w.root, id).and_then(|s| s.access(w.me)).ok_or("could not join")?;
     Ok(json!({"ok": true, "space": id, "title": s.title, "host": name_of(w.people, &s.host), "you_can": level.as_str()}))
@@ -515,7 +524,7 @@ pub fn state(w: &Who, id: &str) -> Result<Value, String> {
     let all = files::changes(&sdir);
     let recent: Vec<Value> = all[all.len().saturating_sub(40)..].iter().rev().map(|c| named(c, w.people)).collect();
     let link = s.link.as_ref().map(|(t, a)| if s.host == w.me { json!({"role": a.as_str(), "path": format!("#space={id}&t={t}")}) } else { json!({"role": a.as_str()}) });
-    Ok(json!({"space": {"id": s.id, "title": s.title, "host": s.host, "host_name": name_of(w.people, &s.host), "folder": s.folder, "you_can": level.as_str(), "you_host": s.host == w.me, "link": link},
+    Ok(json!({"space": {"id": s.id, "title": s.title, "host": s.host, "host_name": name_of(w.people, &s.host), "folder": s.folder, "you": w.me, "you_can": level.as_str(), "you_host": s.host == w.me, "link": link},
         "members": members, "messages": messages, "changes": recent, "conflicts": files::conflicts(&sdir), "files": files::files(&folder)}))
 }
 
@@ -629,8 +638,8 @@ pub fn suggest(root: &Path, s: &Space, by: &str, ask: &str, proposal: &str, peop
     audit(root, &s.id, by, "suggested", crate::truncate(ask, 200).as_str());
 }
 
-/// Settles a suggestion: Some(task) when the host accepted and the host's agent should now do it.
-pub fn decide(root: &Path, s: &Space, sid: &str, host: &str, accept: bool, people: &[Person]) -> Result<Option<String>, String> {
+/// Settles a suggestion: Some((task, line for the chat)) when the host accepted and the host's agent should now do it.
+pub fn decide(root: &Path, s: &Space, sid: &str, host: &str, accept: bool, people: &[Person]) -> Result<Option<(String, String)>, String> {
     host_only(s, host)?;
     let path = suggestions_path(root, &s.id);
     let lock = crate::tools::path_lock(&path);
@@ -640,9 +649,10 @@ pub fn decide(root: &Path, s: &Space, sid: &str, host: &str, accept: bool, peopl
     rec["status"] = json!(if accept { "accepted" } else { "declined" });
     let task = format!("{} asked for this: {}\nTheir agent proposed: {}\nCarry out the proposed change in the shared folder now.", name_of(people, rec["by"].as_str().unwrap_or("")), rec["ask"].as_str().unwrap_or(""), rec["proposal"].as_str().unwrap_or(""));
     let by = rec["by"].as_str().unwrap_or("").to_string();
+    let shown = format!("Accepted {}'s suggestion: {}", name_of(people, &by), crate::truncate(rec["ask"].as_str().unwrap_or(""), 200));
     let _ = atomic_write_bytes(&path, all.to_string().as_bytes());
     audit(root, &s.id, host, if accept { "accepted" } else { "declined" }, &format!("suggestion by {}", name_of(people, &by)));
-    Ok(accept.then_some(task))
+    Ok(accept.then_some((task, shown)))
 }
 
 /// Marks a card in the space chat as answered and returns it.
