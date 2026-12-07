@@ -1,4 +1,4 @@
-//! Several looks in one reply cost one model call, not one each.
+//! Several calls in one reply cost one model call, not one each, and all of them run.
 
 use ergon_rs::{library, run_agent_with_options, sse, AgentLoopOptions, Config, LiveRuns, Store, ToolCtx};
 use serde_json::{json, Value};
@@ -61,7 +61,7 @@ fn two_files_one_model_call(name: &str, first: Value) {
     assert!(out.summary.contains("From: a.txt, b.txt"), "{}", out.summary);
     assert_eq!(asked.load(Ordering::SeqCst), 2, "one call for the two looks, one for the answer");
     assert!(*seen_both.lock().unwrap(), "the answer step saw both files");
-    assert!(!cfg.workspace_dir.join("no.txt").exists(), "only looks are batched, never writes");
+    assert!(cfg.workspace_dir.join("no.txt").exists(), "every call in the reply runs, in order");
 }
 
 #[test]
@@ -80,4 +80,47 @@ fn the_parallel_call_other_models_write_works_the_same() {
         {"recipient_name": "functions.read_file", "parameters": {"path": "b.txt"}},
         {"recipient_name": "functions.write_file", "parameters": {"path": "no.txt", "content": "x"}}
     ]}}));
+}
+
+#[test]
+fn a_reply_with_the_path_and_content_but_no_tool_name_still_writes() {
+    let root = std::env::temp_dir().join(format!("ergon-toolless-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let asked_bg = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let (mut len, mut line) = (0usize, String::new());
+            while reader.read_line(&mut line).is_ok() {
+                let t = line.trim().to_string();
+                if t.is_empty() { break; }
+                if let Some(v) = t.to_lowercase().strip_prefix("content-length:") { len = v.trim().parse().unwrap_or(0); }
+                line.clear();
+            }
+            let mut body = vec![0u8; len];
+            let _ = reader.read_exact(&mut body);
+            let reply = if asked_bg.fetch_add(1, Ordering::SeqCst) == 0 {
+                json!({"args": {"path": "quote.md", "content": "hello"}})
+            } else {
+                json!({"done": true, "summary": "Saved quote.md."})
+            };
+            let payload = json!({"choices": [{"message": {"role": "assistant", "content": reply.to_string()}}]}).to_string();
+            let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+            let _ = reader.into_inner().write_all(resp.as_bytes());
+        }
+    });
+    let (data_dir, workspace_dir) = (root.join("data"), root.join("workspace"));
+    let cfg = Config { memory_path: data_dir.join("memory.md"), data_dir, workspace_dir, model_base_url: format!("http://127.0.0.1:{}/v1", addr.port()), model_id: "mock".into(), api_key: Some("k".into()) };
+    cfg.ensure_dirs().unwrap();
+    let ctx = ToolCtx { library: Arc::new(Mutex::new(library::Library::load(&cfg.data_dir))), root_data_dir: cfg.data_dir.clone(), person_id: "default".into() };
+    let store = Arc::new(Mutex::new(Store::load(&cfg.data_dir)));
+    let tid = store.lock().unwrap().create_thread();
+    let live: LiveRuns = Arc::new(Mutex::new(HashMap::new()));
+    let bus = sse::RunEventBus::new();
+    run_agent_with_options(&cfg, &ctx, &store, &tid, "Write quote.md", &[], Some((&live, &bus, "default")), AgentLoopOptions { max_steps: 6, ..AgentLoopOptions::default() }).unwrap();
+    assert_eq!(std::fs::read_to_string(cfg.workspace_dir.join("quote.md")).unwrap(), "hello");
+    assert_eq!(asked.load(Ordering::SeqCst), 2, "no protocol reminder round trip");
 }

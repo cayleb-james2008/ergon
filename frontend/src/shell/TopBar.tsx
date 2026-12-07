@@ -39,7 +39,7 @@ export function TopBar({
         <ErgonLogo size="sm" markOnly className="sm:hidden" />
 
         <span className="truncate text-sm font-medium text-ink">
-          {face === "live" ? "Live View" : face === "library" ? "Library" : face === "chat" ? "Chat" : "Today"}
+          {face === "live" ? "Live View" : face === "library" ? "Library" : face === "chat" ? "Chat" : face === "space" ? "Spaces" : "Today"}
         </span>
         {showManage && (
           <Button variant="ghost" size="sm" onClick={() => onFaceChange("manage")}>Manage</Button>

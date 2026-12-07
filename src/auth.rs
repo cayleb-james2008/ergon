@@ -1143,6 +1143,10 @@ fn role_from_users(users: &[AuthUser], auth_required_env: bool, person_id: &str)
 }
 
 pub fn resolve_person_role(root_data_dir: &Path, person_id: &str) -> Role {
+    // "joint:<role>:<person>": an agent in a shared space acting with only what both people may see.
+    if let Some(r) = person_id.strip_prefix("joint:").and_then(|s| s.split(':').next()).and_then(Role::parse_strict) {
+        return r;
+    }
     let users = AuthStore::load_users_file(&AuthStore::users_path(root_data_dir));
     role_from_users(&users, env_truthy("ERGON_AUTH_REQUIRED"), person_id)
 }

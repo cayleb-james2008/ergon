@@ -112,6 +112,8 @@ pub use server::{
 };
 pub mod skill_catalog;
 pub mod skills;
+pub mod space_files;
+pub mod spaces;
 pub mod sse;
 pub mod tables;
 pub mod team_agents;
@@ -1178,6 +1180,8 @@ pub struct ChatMessage {
     pub typed: bool,
     /// A reply written after reading content from outside.
     pub outside: bool,
+    /// In a shared space: the person who wrote this, or whose agent did.
+    pub by: Option<String>,
 }
 
 impl ChatMessage {
@@ -1192,11 +1196,13 @@ impl ChatMessage {
             swarm_id: None,
             typed: false,
             outside: false,
+            by: None,
         }
     }
 
     pub fn to_json(&self) -> Value {
         json!({
+            "by": self.by,
             "typed": self.typed,
             "outside": self.outside,
             "id": self.id,
@@ -1326,6 +1332,7 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
                     swarm_id,
                     typed: m["typed"].as_bool() == Some(true),
                     outside: m["outside"].as_bool() == Some(true),
+                    by: m["by"].as_str().map(str::to_string),
                 });
             }
         }
@@ -1651,6 +1658,15 @@ impl Store {
         self.save();
     }
 
+    /// Words a person typed in a shared space, kept with who typed them.
+    pub fn push_by(&mut self, thread_id: &str, content: &str, person: &str) {
+        self.push_typed(thread_id, content);
+        if let Some(m) = self.threads.iter_mut().find(|t| t.id == thread_id).and_then(|t| t.messages.last_mut()) {
+            m.by = Some(person.to_string());
+        }
+        self.save();
+    }
+
     /// The person's own recent words in a thread. Text a schedule, an app or
     /// another agent put there as "user" is not theirs and is left out.
     pub fn typed_words(&self, thread_id: &str) -> String {
@@ -1704,6 +1720,7 @@ impl Store {
                 swarm_id,
                 typed: false,
                 outside: role == "assistant" && tripwire::read_outside(),
+                by: space_files::current_person(),
             });
             if t.messages.len() > MAX_LIVE_MESSAGES + 100 {
                 archive_old_messages(self.save_path.as_deref(), t);
@@ -2359,6 +2376,7 @@ fn system_prompt_for_session(
          - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson (for the company) or update_memory (for this person).\n\
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via browse_library (item_id) -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
+         - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
@@ -2593,19 +2611,41 @@ fn names_a_file(r: &str) -> bool {
     file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-/// A summary card already shows its fields: drop answer lines that only say them again (email drafts keep the whole text).
+/// A summary card already shows its fields: keep only the sentences that add something (email drafts keep their whole text).
 fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> String {
     let mut vals: Vec<String> = Vec::new();
     for c in cards {
-        if let crate::contracts::UiCard::SummaryCard { topic, fields, .. } = c {
+        if let crate::contracts::UiCard::SummaryCard { topic, title, fields, .. } = c {
             if topic == "email" {
                 return summary;
             }
-            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).filter(|v| v.len() >= 4).map(str::to_lowercase));
+            vals.push(title.to_lowercase());
+            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).map(str::to_lowercase));
         }
     }
-    let kept: Vec<&str> = summary.lines().filter(|l| { let l = l.to_lowercase(); !vals.iter().any(|v| l.contains(v.as_str())) }).collect();
-    if vals.is_empty() || kept.iter().all(|l| l.trim().is_empty()) { summary } else { kept.join("\n").trim().to_string() }
+    vals.retain(|v| v.len() >= 3);
+    if vals.is_empty() {
+        return summary;
+    }
+    let says_card = |s: &str| { let s = s.to_lowercase(); vals.iter().any(|v| s.contains(v.as_str())) };
+    // A sentence ends at . ! ? followed by a space or the end, so "$5,720.00" and "Quote.docx" stay whole.
+    let sentences = |p: &str| -> Vec<String> {
+        let (mut out, mut cur, mut it) = (Vec::new(), String::new(), p.chars().peekable());
+        while let Some(c) = it.next() {
+            cur.push(c);
+            if matches!(c, '.' | '!' | '?') && it.peek().is_none_or(|n| n.is_whitespace()) {
+                out.push(std::mem::take(&mut cur).trim().to_string());
+            }
+        }
+        out.push(cur.trim().to_string());
+        out.into_iter().filter(|x| !x.is_empty()).collect()
+    };
+    let paras: Vec<String> = summary
+        .split('\n')
+        .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect();
+    if paras.is_empty() { sentences(&summary).into_iter().next().unwrap_or(summary) } else { paras.join("\n") }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -2726,6 +2766,10 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
     }
 }
 
+fn found_nothing(result_text: &str) -> bool {
+    serde_json::from_str::<Value>(result_text).is_ok_and(|v| v["total"] == 0 || ["rows", "files"].iter().any(|k| v[*k].as_array().is_some_and(Vec::is_empty)))
+}
+
 fn credit_writes(
     ledger: &mut WriteLedger,
     cfg: &Config,
@@ -2737,6 +2781,8 @@ fn credit_writes(
     credit_reads(ledger, args);
     let looked_in = match tool {
         "board" => Some("the warehouse board".to_string()),
+        // A lookup that found nothing was looked at, but is nothing the answer came from.
+        "query_company_db" | "tally_imported" | "company_files" if found_nothing(result_text) => None,
         "query_company_db" if args["table"].as_str() == Some("prices") => Some("the price book".to_string()),
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
@@ -2779,6 +2825,13 @@ fn credit_writes(
             }
         }
         "learn_task" => ledger.learning = true,
+        // Putting a change back, or settling a held version, writes the files it names.
+        "space" => {
+            if let Ok(v) = serde_json::from_str::<Value>(result_text) {
+                let put_back = v["put_back"].as_array().into_iter().flatten().filter_map(|d| d["path"].as_str());
+                ledger.written.extend(put_back.chain(v["path"].as_str()).map(str::to_string));
+            }
+        }
         // A tool's try-out saves what it made under tries/.
         "build_tool" => {
             ledger.written.extend(extract_written(result_text, &cfg.workspace_dir).into_iter().filter(|f| f.starts_with("tries/")));
@@ -3828,10 +3881,10 @@ fn run_loop(
             reply = json!({ "calls": calls });
         }
         if let Some(calls) = reply["calls"].as_array() {
-            const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table"];
-            let mut looks = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| LOOKS.contains(&t))).take(4).cloned();
-            if let Some(first) = looks.next() {
-                queued.extend(looks);
+            // All the calls run, in order, one step each with every usual guard; a failed step drops the rest.
+            let mut all = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| !t.is_empty())).take(6).cloned();
+            if let Some(first) = all.next() {
+                queued.extend(all);
                 reply = first;
             }
         }
@@ -3935,6 +3988,7 @@ fn run_loop(
             if thoughts_acc.is_empty() || raw_done_thought.is_some() {
                 thoughts_acc.push(done_step);
             }
+            let summary = if space_files::current().is_some() { spaces::tidy_reply(summary) } else { summary };
             return Ok(LoopOutcome {
                 summary: if live.is_some() && allow_delegate { with_sources(without_card_repeats(summary, ui_cards_acc), ledger) } else { summary },
                 steps,
@@ -3944,6 +3998,17 @@ fn run_loop(
                 thoughts: thoughts_acc.clone(),
                 ui_cards: ui_cards_acc.clone(),
             });
+        }
+        // A reply with no "tool" name still says what it means: the name inside args, or the shape of the args.
+        if reply["tool"].as_str().is_none_or(|t| t.trim().is_empty()) {
+            let a = &reply["args"];
+            let guess = if let Some(t) = a["tool"].as_str() { Some(t.to_string()) }
+                else if a["card"].is_object() || a["kind"].is_string() { Some("emit_ui_card".to_string()) }
+                else if a["path"].is_string() && a["content"].is_string() { Some("write_file".to_string()) }
+                else { None };
+            if let Some(t) = guess {
+                reply["tool"] = json!(t);
+            }
         }
         let tool = match reply["tool"].as_str() {
             Some(t) if !t.trim().is_empty() => {
@@ -4092,7 +4157,11 @@ fn run_loop(
                     tripwire::PreTool::Proceed => {
                         let t_tool = std::time::Instant::now();
                         skills::take_nested(); // left over from a try-out on this thread
-                        let res = execute_tool_full(cfg, ctx, &tool, &args);
+                        let res = match spaces::gate(&tool, &args, ctx) {
+                            spaces::Gate::Allow => execute_tool_full(cfg, ctx, &tool, &args),
+                            spaces::Gate::As(narrowed) => execute_tool_full(cfg, &narrowed, &tool, &args),
+                            spaces::Gate::Deny(why) => Err(why),
+                        };
                         if dynamic_skills.contains(&tool) {
                             for (id, values, worked) in skills::take_nested() {
                                 if !worked {
@@ -4130,6 +4199,9 @@ fn run_loop(
                 }
             }
         };
+        if !ok {
+            queued.clear();
+        }
         if ok && held {
             ledger.ok_steps += 1;
         } else if ok {
@@ -5709,7 +5781,9 @@ fn run_agent_inner(
     let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
         d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started
     });
-    let unwritten_named = if waiting_on_person { Vec::new() } else { unwritten_named };
+    // So does a suggestion in a shared space: it names the file it would change, and writes nothing on purpose.
+    let suggesting = space_files::current().is_some_and(|(_, _, suggest)| suggest);
+    let unwritten_named = if waiting_on_person || suggesting { Vec::new() } else { unwritten_named };
     if !unwritten_named.is_empty() {
         let wrote = if ledger.written.is_empty() {
             "no files".to_string()
@@ -5933,6 +6007,10 @@ mod v010_hardening_tests {
         assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
         assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
         assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
+        let money = "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.".to_string();
+        assert_eq!(without_card_repeats(money, &[card("change")]), "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.");
+        let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
+        assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
     }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
@@ -7537,5 +7615,19 @@ mod answer_source_tests {
         l.read = vec![];
         l.sources = vec!["the price book".into()];
         assert_eq!(with_sources("40 chairs come to $1,820.".into(), &l), "40 chairs come to $1,820.\n\nFrom: the price book");
+    }
+
+    #[test]
+    fn a_lookup_that_found_nothing_is_not_a_source() {
+        let cfg = Config { workspace_dir: std::env::temp_dir(), memory_path: std::env::temp_dir().join("m.md"), data_dir: std::env::temp_dir(), model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let looked = |tool: &str, result: &str| {
+            let mut l = WriteLedger::default();
+            credit_writes(&mut l, &cfg, tool, &json!({"table": "work"}), result, &Default::default());
+            l.sources
+        };
+        assert!(looked("company_files", r#"{"files":[]}"#).is_empty());
+        assert!(looked("query_company_db", r#"{"table":"work","total":0,"limit":50,"rows":[]}"#).is_empty());
+        assert_eq!(looked("company_files", r#"{"files":[{"path":"a.txt"}]}"#), ["company files"]);
+        assert_eq!(looked("query_company_db", r#"{"table":"work","total":2,"rows":[{"id":1},{"id":2}]}"#), ["the company database"]);
     }
 }

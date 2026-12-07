@@ -7,10 +7,13 @@ itself from the newest release (see README, "Versions and updates").
 ## Unreleased
 
 ### Added
+- **Shared spaces**: any agent can share a folder of its workspace, and other people's agents work in it. Share from the sidebar ("Share a folder") or by asking your agent in words ("share my Quotes folder, Marcus can edit it, Lena can only suggest"). A space is that real folder plus its own chat. People join by invite or by a link inside the company, as *Look* (read and watch), *Suggest* (their agent proposes and the person sharing accepts on one card) or *Edit* (their agent changes the files). Several people work at once and see who is here and whose agent is working. Their agents get no accounts or files of yours: they use only what both of you may see, never your mail, connectors or private folders. Every change is named and can be put back with one button or in words; a save over someone's newer version is held beside theirs, side by side, until someone picks; the activity list records who asked for what. The agent does all of it through one `space` tool, the screen is a thin layer over the same actions. Proof: `tests/spaces.rs`, `frontend/e2e/spaces.mjs` (four browsers, a phone), `scripts/spaces_proof.py` (real model).
+- `waiting` table in the company records: mail not yet answered plus jobs on hold, so "what needs an answer today" is one look instead of many.
 - **Memory finds things by meaning with a real model**: a small open-source model (potion-base-8M, MIT, 31 MB) now runs on the Ergon box itself, no paid service. It is fetched once, checked against a fixed fingerprint, and used for what the agent remembers and for the lines in the Agent brain; until it is there, the old built-in method still works. On 49 differently-worded questions asked in the real app, the right memory comes first 39 times instead of 30. The model files are not part of backups.
 
-## 0.51.6 - 2026-12-07
+## 0.51.7 - 2026-12-07
 
+### Added
 - Your agent can now work in the apps on your Windows computer while you keep working: it never takes your mouse, keyboard or focus, shows the app in Live View, and asks before it sends, deletes, pays or submits.
 
 ### Changed

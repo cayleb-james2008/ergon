@@ -156,6 +156,8 @@ pub fn validate_and_emit_from_args(
     thread_id: &str,
     args: &Value,
 ) -> Result<UiCard, String> {
+    // A model sometimes wraps the card once more in "args": take it from there.
+    let args = args.get("args").filter(|a| a.is_object()).unwrap_or(args);
     let mut card_val = if args.get("card").is_some_and(|v| v.is_object()) {
         args["card"].clone()
     } else {
@@ -165,6 +167,10 @@ pub fn validate_and_emit_from_args(
         return Err("emit_ui_card requires a card JSON object".to_string());
     };
     obj.remove("_thread");
+    // A card with no kind is a summary: that is what models forget to name.
+    if !obj.contains_key("kind") && !obj.contains_key("type") {
+        obj.insert("kind".to_string(), json!("SummaryCard"));
+    }
     obj.remove("_person_id");
     let has_id = obj
         .get("id")
