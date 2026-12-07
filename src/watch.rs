@@ -173,6 +173,18 @@ fn ai_line_check() -> Value {
     check("ai_line", "AI line", "ok", &format!("{waiting} waiting"), detail)
 }
 
+/// How the AI's replies went in the last day: amber when one in ten had trouble, red at three in ten.
+fn model_check([fine, unreadable, failed]: [u32; 3]) -> Value {
+    let total = fine + unreadable + failed;
+    if total < 20 {
+        return check("model", "AI replies", "ok", "Quiet", format!("{total} AI replies in the last 24 hours, too few to judge."));
+    }
+    let pct = (unreadable + failed) * 100 / total;
+    let s = if pct >= 30 { "bad" } else if pct >= 10 { "warn" } else { "ok" };
+    let hint = if s == "ok" { "" } else { " Check the model and its key on the AI Keys page." };
+    check("model", "AI replies", s, &format!("{pct}% trouble"), format!("Of {total} AI replies in the last 24 hours, {unreadable} came back unreadable and were asked again, and {failed} failed.{hint}"))
+}
+
 fn update_check(u: &Value) -> Value {
     let cur = u["current"].as_str().unwrap_or("?");
     if let Some(v) = u["undone"].as_str() {
@@ -328,6 +340,7 @@ pub fn collect(i: &Inputs, now: u64) -> Value {
         disk_check(&i.data_dir),
         memory_check(),
         ai_line_check(),
+        model_check(crate::model_gate::replies_last_day()),
         update_check(&i.update),
         signin_check(i.failed_hour, i.throttled_day),
         cert_check(i.cert.as_deref(), now),
@@ -409,6 +422,18 @@ mod tests {
         let r = collect(&inputs(&tmp("readings")), now());
         assert_ne!(status(&r, "disk"), "na");
         assert_ne!(status(&r, "memory"), "na");
+    }
+
+    #[test]
+    fn ai_reply_trouble_turns_the_check_amber_then_red() {
+        let s = |c: Value| (c["status"].as_str().unwrap().to_string(), c["big"].as_str().unwrap().to_string());
+        assert_eq!(s(model_check([5, 10, 4])), ("ok".into(), "Quiet".into()), "too few replies to judge");
+        assert_eq!(s(model_check([95, 3, 2])).0, "ok");
+        assert_eq!(s(model_check([88, 8, 4])), ("warn".into(), "12% trouble".into()));
+        let red = model_check([60, 25, 15]);
+        assert_eq!(red["status"], "bad");
+        assert!(red["detail"].as_str().unwrap().contains("25 came back unreadable"), "{red}");
+        assert!(red["detail"].as_str().unwrap().contains("AI Keys"), "says where to look");
     }
 
     #[test]
