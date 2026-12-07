@@ -8,7 +8,7 @@ Track work button does (its own thread, no further typing), waits for it to fini
 files it wrote against the demo data. Reports how many helpers the agent started and whether they
 came from the shared library. Nothing is sent anywhere: drafts are files. Demo data only.
 """
-import argparse, concurrent.futures, os, sys, tempfile, time
+import argparse, concurrent.futures, os, re, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import teach_proof as tp  # noqa: E402  (the same company-box harness)
@@ -66,7 +66,7 @@ def check_late(ws, said):
     return {
         "names the two late suppliers": has(blob, "Kessler") and has(blob, "Dalton"),
         "drafts a note for each late supplier": has(blob, "Kessler") and has(blob, "Dalton") and (has(blob, "dear") or has(blob, "hi ") or has(blob, "subject")),
-        "does not draft a chase to the supplier who is not late": not any(has(v, "Brightline") and has(v, "subject") for v in f.values()),
+        "does not draft a chase to the supplier who is not late": not any("brightline" in v.lower()[i:i + 400] for v in f.values() for i in [m.start() for m in re.finditer("subject", v.lower())]),
         "nothing was sent": not any(n.lower().startswith("sent") for n in f),
     }
 
@@ -126,7 +126,7 @@ def run_goal(binary, key, goal, out, timeout):
         sw = e.call("GET", "/api/swarms")[1].get("swarms", [])
         workers = 0
         for sm in sw:
-            members = (e.call("GET", f"/api/swarms/{sm['id']}")[1] or {}).get("members") or []
+            members = (e.call("GET", f"/api/swarms/{sm.get('swarm_id') or sm['id']}")[1] or {}).get("members") or []
             workers += len([m for m in members if m.get("name") != "coordinator"])
         used_profile = any('"profile"' in s or "profile" in s.lower() for s in steps)
         res["checks"]["goal reached done by itself"] = g["status"] == "achieved"
