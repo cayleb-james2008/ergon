@@ -2627,13 +2627,15 @@ fn with_sources(summary: String, ledger: &WriteLedger) -> String {
         let words: &[&str] = match n.as_str() {
             "the warehouse board" => &["board"],
             "the company database" => &["database", "company record", "company data"],
+            "the price book" => &["price", "quote", "estimate", "cost"],
             "company files" => &["company file", "shared file"],
             _ => &[],
         };
         low.contains(&n) || (stem.len() >= 4 && low.contains(stem)) || words.iter().any(|w| low.contains(w))
     };
     let used: Vec<&str> = named.iter().copied().filter(|n| spoken(n)).collect();
-    let named = if used.is_empty() { named.into_iter().take(3).collect() } else { used };
+    // An answer that names none of them cites only a lone source: a guess among several would point at the wrong one.
+    let named = if used.is_empty() && named.len() == 1 { named } else { used };
     if named.is_empty() {
         return summary;
     }
@@ -2730,6 +2732,7 @@ fn credit_writes(
     credit_reads(ledger, args);
     let looked_in = match tool {
         "board" => Some("the warehouse board".to_string()),
+        "query_company_db" if args["table"].as_str() == Some("prices") => Some("the price book".to_string()),
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
         "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(str::to_string),
@@ -7520,11 +7523,14 @@ mod answer_source_tests {
         assert_eq!(with_sources("Nothing looked up.".into(), &WriteLedger::default()), "Nothing looked up.");
         let once = with_sources("A.".into(), &l);
         assert_eq!(with_sources(once.clone(), &l), once, "never a second From line");
-        // Only what the answer speaks of; when it names none, the first three opened.
+        // Only what the answer speaks of; when it names none, a lone source or nothing.
         l.read = vec!["orders.csv".into(), "meeting.md".into(), "receiving.md".into()];
         let said = with_sources("Harbor is due 2026-12-15 per orders.csv; the meeting note agrees.".into(), &l);
         assert!(said.ends_with("From: orders.csv, meeting.md"), "{said}");
         l.sources = (1..=7).map(|n| format!("app{n}")).collect();
-        assert!(with_sources("A.".into(), &l).ends_with("From: orders.csv, meeting.md, receiving.md"));
+        assert_eq!(with_sources("A.".into(), &l), "A.", "no guessing among several");
+        l.read = vec![];
+        l.sources = vec!["the price book".into()];
+        assert_eq!(with_sources("40 chairs come to $1,820.".into(), &l), "40 chairs come to $1,820.\n\nFrom: the price book");
     }
 }
