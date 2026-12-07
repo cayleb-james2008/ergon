@@ -132,7 +132,7 @@ export async function checkVoiceTurnComplete(wavBlob: Blob) {
 }
 
 export async function transcribeVoiceWav(wavBlob: Blob) {
-  return jsonReq<{ ok: boolean; text: string; latency_ms: number; model: string }>(
+  return jsonReq<{ ok: boolean; text: string; speech?: boolean; latency_ms: number; model: string }>(
     "/api/voice/stt",
     {
       method: "POST",

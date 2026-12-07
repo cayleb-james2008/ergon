@@ -6,6 +6,15 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Changed
+- **It remembers a dead end:** when one tool keeps failing on a job and the answer says something was left undone, your assistant keeps a short note of it (just for you) and reads it next time. A search or a file that simply was not there does not count. The most repeated notes come first, only two are shown, and a job that hits the same one in three runs is told to leave it at once.
+
+### Fixed
+- **A winner's playbook entry stays about the winner**: only the first sentence of the goal is kept, after a model packed the other ideas' numbers into it.
+
+## 0.51.8 - 2026-12-07
+
+### Highlights
 - The office desk is no longer in everyone's sidebar. It is a company app that a company's preset adds to its Library, so a new company never sees it.
 - Today: the greeting follows the clock, a small sky drawing changes with the hour, finished jobs get a short title instead of the raw request, and a yes asked in your own chat is answered in that chat.
 - The agent's work line is quiet and collapsed: it says what is being done, with the full detail one click away.
@@ -17,7 +26,14 @@ itself from the newest release (see README, "Versions and updates").
 - **Stops going in circles**: when one step keeps giving the same answer (the same failure four times, or the same unchanged look about six times), the agent is told to stop and ask. If it repeats the step anyway, the run ends with what it tried and one question, and a goal, workflow step or routine that ends this way is not marked finished. Waiting on a helper and repeated clicks or key presses do not count.
 - **Long jobs keep your request in view**: the request stays word for word after older turns are summarised, and is repeated when few steps remain.
 - **A job that cannot finish tells you:** when a tracked job runs out of steps or breaks off, the main chat now says so, instead of only the job's own thread.
-- **It remembers a dead end:** when one tool keeps failing on a job and the answer says something was left undone, your assistant keeps a short note of it (just for you) and reads it next time. A search or a file that simply was not there does not count. The most repeated notes come first, only two are shown, and a job that hits the same one in three runs is told to leave it at once.
+
+### Fixed
+- **An idea test's budget now holds when a company spending allowance is set** (before, the allowance replaced the budget and a test spent about three times it). A test also stops when another step the size of the last one would go over. A first step, or one bigger than the one before, can still pass the budget by that step.
+- **One test, one card**: your agent is told the results are final, so it does not start a second test by itself to retry an idea that had nothing to measure.
+- **Only your yes shares an idea**: while ideas are being tested, none of them can put itself in the company playbook.
+- **A colleague hears about a winner**: asking about the same goal, their agent is told what was already tested here, without having to look for it. The winner now carries the goal it was tested for.
+- **A small bug you report reaches the team**: before, your agent filed it and nobody saw it. A small one now opens a ticket with the suggested change; a bigger one goes on the administrator's list.
+- **Better wording gets a fair try**: Ergon's own rewrite now learns the rules its practice cases share, and waits a few days after a failed try instead of trying again at once.
 
 ## 0.51.7 - 2026-12-07
 

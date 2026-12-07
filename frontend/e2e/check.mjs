@@ -6,7 +6,7 @@ import fs from "node:fs";
 const GATE_CHECKS = 69;
 // replay.mjs and probe-graph.mjs targeted screens that no longer exist (Today paper, Work graph) and were removed.
 // gate.mjs declares every check once (see its header), so the count below is exact.
-const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 15, fieldday: 10, officeday: 9, wizard: 2 };
+const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 15, fieldday: 10, officeday: 9, wizard: 2, thinking: 8, flat: 4, catalog: 2 };
 const args = new Set(process.argv.slice(2));
 await stop();
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop().finally(() => process.exit(130)));
@@ -18,6 +18,10 @@ try {
     console.log(`\n== ${step} on ${await start({ fresh: true })}`);
     await import(`./${step}.mjs`);
   }
+  console.log("\n== thinking (what the live line says)");
+  await import("./thinking.mjs");
+  await import("./flat.mjs");
+  await import("./catalog.mjs");
   console.log("\n== wizard (the Windows setup window)");
   await import("./wizard.mjs");
   // accounts.mjs starts its own server with real sign-in enabled (the gate fixture runs without accounts).

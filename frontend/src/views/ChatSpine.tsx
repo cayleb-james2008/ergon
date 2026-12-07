@@ -115,7 +115,8 @@ function summarizeForTitle(text: string): string {
 /** An answer that has a summary card keeps its first sentence up front; the rest is one tap away, never cut. */
 function FoldedAnswer({ text, folded }: { text: string; folded: boolean }) {
   const [more, setMore] = useState(false);
-  const first = folded ? text.match(/^.+?[.!?](?=\s|$)/s)?.[0] ?? "" : "";
+  // The browser's own sentence splitter knows "84 in." and "1." are not sentence ends.
+  const first = folded ? [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(text)][0]?.segment.trim() ?? "" : "";
   if (!folded || more || first.length === 0 || text.length - first.length < 40) return <Prose text={text} />;
   return (
     <>
@@ -541,7 +542,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer text={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard" && c.topic !== "email"))} />}
+                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer text={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
                       </div>
                     )}
 

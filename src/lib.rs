@@ -2225,7 +2225,7 @@ fn system_prompt_for_session(
         harness_steward::render_overlay_for_prompt(&cfg.data_dir, task),
         context_synthesis::render_context_digest_for_prompt(&cfg.data_dir),
         growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
-    );
+    ) + &playbooks::render_for_prompt(&root_dir, task);
     let method_pack_block = library::render_method_pack_for_prompt();
     let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
         Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
@@ -2356,6 +2356,8 @@ fn system_prompt_for_session(
         .collect();
     let send_line = if connectors::work_email_send_ready(&cfg.data_dir) {
         "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
+    } else if mailbox_line.is_empty() {
+        "\nTheir email is not connected, so nothing can be sent from Ergon yet: call an email you write a draft, never \"ready to send\", and say once that connecting their email in Settings, under Connections, lets you send it after their yes."
     } else {
         ""
     };
@@ -2381,7 +2383,7 @@ fn system_prompt_for_session(
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2719,6 +2721,17 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
         ("publish_website", _) => ("Publish the website?".to_string(), None),
+        ("run_plugin_action" | "invoke_connector", _) => {
+            let inner = ["args", "payload"].iter().find_map(|k| args.get(*k).filter(|v| v.is_object()));
+            let mut call = inner.unwrap_or(args).clone();
+            // Without an inner object the call itself is read, minus what only names the route.
+            if let (None, Some(map)) = (inner, call.as_object_mut()) {
+                for k in ["action", "plugin_id", "connector_id", "id", "method"] {
+                    map.remove(k);
+                }
+            }
+            (ui_cards::plain_args(&call), None)
+        }
         // The agent's own words for what it wants a yes on, not the note it was handed back.
         ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
         _ => {
@@ -3715,10 +3728,13 @@ fn run_loop(
     let mut claim_checked = false;
     let mut last_tool = String::new();
     let mut lookups = 0usize;
+    let mut reads = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
     let dead_ends = token_economy::repeated_dead_ends(&cfg.data_dir, task);
     let mut read_cache = token_economy::SessionReadCache::default();
     let mut trouble_since: Option<std::time::Instant> = None;
+    // What the last model call cost: a hard cap stops before a call that size would pass it.
+    let mut next_cost = 0.0_f64;
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -3731,7 +3747,8 @@ fn run_loop(
                 return Err("run stopped early: this experiment is behind the others".to_string());
             }
             let total_spent = gate.prior_spent_usd + run_usage.cost_usd;
-            if gate.hard_cap && total_spent >= gate.retainer_budget_usd {
+            // Calls already lined up are paid for, so only a new model call is held to the estimate.
+            if gate.hard_cap && (total_spent >= gate.retainer_budget_usd || (queued.is_empty() && total_spent + next_cost > gate.retainer_budget_usd + 1e-9)) {
                 return Ok(LoopOutcome {
                     summary: format!(
                         "Stopped at its spend cap (${:.4} of ${:.4}).",
@@ -3858,8 +3875,8 @@ fn run_loop(
             })).collect();
             reply = json!({ "calls": calls });
         }
-        // {"tool": "calls", "args": {"calls": [...]}} is the same list; a call with its settings beside "tool" has them moved into args.
-        if reply["tool"] == json!("calls") {
+        // {"tool": "calls" (or "multi"), "args": {"calls": [...]}} is the same list; a call with its settings beside "tool" has them moved into args.
+        if matches!(reply["tool"].as_str(), Some("calls" | "multi")) {
             if let Some(c) = reply["args"]["calls"].as_array().cloned() {
                 reply = json!({ "calls": c });
             }
@@ -3901,6 +3918,9 @@ fn run_loop(
             call_usage.latency_ms,
             call_cost,
         );
+        if call_cost > 0.0 {
+            next_cost = call_cost;
+        }
         let step_usage_json = call_usage.to_json(call_cost);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -4385,7 +4405,7 @@ fn run_loop(
                 "run_plugin_action" | "invoke_connector" => (
                     "Sends information outside Ergon.".to_string(),
                     "high",
-                    Some(truncate(&args.to_string(), 600)),
+                    None,
                 ),
                 "run_cli_adapter" => (
                     "Runs a program.".to_string(),
@@ -4406,7 +4426,7 @@ fn run_loop(
             let (question, detail) = plain_ask(&tool, &args, &result_text);
             let card = ui_cards::permission_gate_card(
                 &decision_id,
-                &tool,
+                if tool == "run_plugin_action" && args["action"] == "send_mail" { "send_mail" } else { &tool },
                 path_opt,
                 &question,
                 &impact,
@@ -4608,6 +4628,12 @@ fn run_loop(
         lookups = if looked { lookups + 1 } else { 0 };
         if lookups == 6 {
             spotlighted.push_str("\n\nNote: you have looked in 6 places in a row. If it isn't there, stop searching: tell your person what you checked and ask where it is.");
+        }
+        // Finding things and still reading on: with a vague ask only the person can settle it.
+        let reading = looked || matches!(tool.as_str(), "read_file" | "query_table" | "aggregate_vault" | "query_company_db" | "board" | "company_files" | "browse_library");
+        reads = if reading { reads + 1 } else { 0 };
+        if reads == 8 && lookups != 6 {
+            spotlighted.push_str("\n\nNote: 8 looks in a row and nothing made yet. If you have enough, answer or make it now. If the ask could mean more than one thing, ask which in one short question that names the choices, and do not write a summary file first.");
         }
         // Work that stops at the limit gives the person nothing, so the agent hears it coming.
         let steps_left = (step_cap - local_steps).min(total_budget_cap.saturating_sub(*budget));
@@ -5316,7 +5342,12 @@ fn run_agent_inner(
             hard_cap: true,
             stop_early: options.stop_early.clone(),
         });
-    let budget_gate_cfg = allowance_gate.or(cap_gate).or_else(|| active_eng.as_ref().and_then(|(e, _)| {
+    // The tighter limit stops first: a company allowance must not switch off an experiment's own cap.
+    let spend_gate = match (allowance_gate, cap_gate) {
+        (Some(a), Some(c)) if c.retainer_budget_usd <= a.retainer_budget_usd - a.prior_spent_usd => Some(c),
+        (a, c) => a.or(c),
+    };
+    let budget_gate_cfg = spend_gate.or_else(|| active_eng.as_ref().and_then(|(e, _)| {
         if e.retainer_budget_usd <= 0.0 {
             return None;
         }
@@ -7623,6 +7654,15 @@ mod v010_hardening_tests {
 #[cfg(test)]
 mod answer_source_tests {
     use super::*;
+
+    #[test]
+    fn a_send_card_reads_as_words_not_the_raw_call() {
+        let args = json!({"_thread": "main", "action": "send_mail", "plugin_id": "outlook-mail",
+            "args": {"body": "Hello,\nSee you Friday.", "subject": "Delivery", "to": "pat@demo.example"}});
+        let (question, extra) = plain_ask("run_plugin_action", &args, "parked for your person's approval (decision d1-1): x");
+        assert_eq!(question, "To: pat@demo.example\nSubject: Delivery\n\nHello,\nSee you Friday.");
+        assert_eq!(extra, None);
+    }
 
     #[test]
     fn an_answer_ends_with_what_the_run_really_opened() {
