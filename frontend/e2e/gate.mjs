@@ -256,17 +256,26 @@ await reset();
       return { pass: true };
     });
 
-    await step("work tracker starts a background goal the person can watch and stop", async () => {
-      await p.getByRole("button", { name: "Track work" }).first().click();
-      await p.waitForTimeout(400);
-      await p.getByLabel("What would you like help with?").fill("Review the invoice workbook");
+    await step("goal mode turns the composer blue, runs a background goal, and lists it in the tray", async () => {
+      await p.getByRole("button", { name: "Goal mode" }).click();
+      const on = await p.getByRole("button", { name: "Goal mode" }).getAttribute("aria-pressed");
+      await p.locator("#composer-input").fill("Review the invoice workbook");
       await p.getByRole("button", { name: "Start goal" }).click();
       await p.getByText("Your assistant is on it", { exact: false }).first().waitFor({ state: "visible", timeout: 8000 });
+      await p.getByTestId("goal-tray").waitFor({ state: "visible", timeout: 8000 });
       await p.getByRole("button", { name: "Watch" }).first().waitFor({ state: "visible", timeout: 8000 });
       await p.getByRole("button", { name: "Stop", exact: true }).first().click();
-      await p.getByText("Tracking stopped.").first().waitFor({ state: "visible", timeout: 8000 });
-      await p.getByRole("button", { name: "Close work tracker" }).click();
-      return { pass: true };
+      await p.getByText("Goal stopped.").first().waitFor({ state: "visible", timeout: 8000 });
+      return { pass: on === "true" };
+    });
+
+    await step("typing /goal does the same as goal mode", async () => {
+      await p.locator("#composer-input").fill("/goal Check the supplier list");
+      const pressed = await p.getByRole("button", { name: "Goal mode" }).getAttribute("aria-pressed");
+      await p.getByRole("button", { name: "Start goal" }).click();
+      await p.getByText("Your assistant is on it", { exact: false }).first().waitFor({ state: "visible", timeout: 8000 });
+      await p.getByRole("button", { name: "Stop", exact: true }).first().click();
+      return { pass: pressed === "true" };
     });
 
     await step("file selection uploads the actual bytes and attaches the file", async () => {
