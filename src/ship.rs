@@ -35,7 +35,7 @@ const COMMAND_LIMIT: Duration = Duration::from_secs(45 * 60);
 
 /// Parts of the code whose change always needs the operator's yes and a second confirmation:
 /// what keeps people, data and updates safe, what builds and installs, and the checks themselves.
-const GUARDED_WORDS: [&str; 16] = ["auth", "update", "ship", "secur", "approv", "backup", "audit", "improve", "tripwire", "sigstore", "secret", "egress", "tls", "session", "sandbox", "two_step"];
+const GUARDED_WORDS: [&str; 18] = ["service", "main.rs", "auth", "update", "ship", "secur", "approv", "backup", "audit", "improve", "tripwire", "sigstore", "secret", "egress", "tls", "session", "sandbox", "two_step"];
 const GUARDED_PREFIXES: [&str; 9] = ["src/server/", "deploy/", "packaging/", "windows-installer/", ".github/", "scripts/", "tests/", "build.rs", "dockerfile"];
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {

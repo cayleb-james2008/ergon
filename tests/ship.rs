@@ -106,7 +106,7 @@ fn what_is_ergons_travels_and_what_is_the_companys_stays() {
 #[test]
 fn the_rules_never_wave_through_anything_that_guards_ergon() {
     let risk = |f: &str| ship::risk(&[f.to_string()]);
-    for f in ["src/auth.rs", "src/update.rs", "src/ship.rs", "src/improve.rs", "src/server/mod.rs", "src/backup.rs", "tests/e2e.rs", "deploy/box/install-box.sh", "Cargo.toml", "frontend/package.json", ".github/workflows/release.yml", "src/tripwire.rs"] {
+    for f in ["src/auth.rs", "src/update.rs", "src/ship.rs", "src/improve.rs", "src/server/mod.rs", "src/backup.rs", "tests/e2e.rs", "deploy/box/install-box.sh", "Cargo.toml", "frontend/package.json", ".github/workflows/release.yml", "src/tripwire.rs", "src/service.rs", "src/main.rs"] {
         assert_eq!(risk(f), "guarded", "{f}");
     }
     assert_eq!(risk("docs/BOX-INSTALL.md"), "low");
