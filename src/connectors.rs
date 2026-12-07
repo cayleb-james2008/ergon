@@ -4871,6 +4871,8 @@ fn invoke_connector_as(
         let summary = if connector.kind == "smtp_relay" && !to.is_empty() {
             let subject = safe_payload["subject"].as_str().unwrap_or("(no subject)");
             format!("Send the email \"{}\" to {}", crate::truncate(subject, 120), crate::truncate(&to, 120))
+        } else if let Some(t) = safe_payload["approval_summary"].as_str() {
+            crate::truncate(t, 160).to_string()
         } else {
             format!(
                 "Send outbound {} via \"{}\" ({})",
