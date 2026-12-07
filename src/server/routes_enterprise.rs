@@ -447,6 +447,8 @@ pub(super) fn try_route_enterprise(
                             crate::interactive_briefs::LIVE_ARTIFACT_CSP.to_string(),
                         ),
                         ("X-Content-Type-Options", "nosniff".to_string()),
+                        // Ergon shows these pages inside itself, so its own pages may frame them.
+                        ("X-Frame-Options", "SAMEORIGIN".to_string()),
                     ],
                 ),
                 Err((status, msg)) => respond_err(stream, status, &msg),

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Download, ExternalLink, Eye, FileText, Globe, MessageSquarePlus, X } from "lucide-react";
+import { Download, Eye, FileText, Globe, MessageSquarePlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,7 @@ import {
   type InteractiveArtifactPayload,
 } from "@/lib/api";
 import { scrubUserText, type DeliverableCardData } from "@/lib/v050";
+import { PublishedLinks } from "@/cards/PublishedLinks";
 
 export function DeliverableCard({
   card,
@@ -104,28 +105,7 @@ export function DeliverableCard({
       )}
 
       {published && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline bg-board px-3 py-2 text-xs">
-          <span className="font-medium text-ink">Interactive page ready</span>
-          <div className="flex flex-wrap items-center gap-3">
-            <a
-              href={published.live_url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-blue hover:underline"
-            >
-              <span>Open page</span>
-              <ExternalLink className="size-3" strokeWidth={1.5} aria-hidden="true" />
-            </a>
-            <a
-              href={published.markdown_url}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-ink-2 hover:text-ink hover:underline"
-            >
-              <span>Markdown copy</span>
-            </a>
-          </div>
-        </div>
+        <div className="mt-3"><PublishedLinks page={published} /></div>
       )}
 
       {annotations.length > 0 && (
