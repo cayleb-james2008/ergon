@@ -1761,6 +1761,7 @@ pub fn run(default_mode: &str) {
     );
     maybe_open_desktop_window(&opts, &host, port, tls_active);
     ergon_rs::server::install_shutdown_handlers();
+    ergon_rs::embed_model::start(&cfg.data_dir);
     if let Err(e) = ergon_rs::serve_with_tls(listener, cfg, tls_cfg, true) {
         ergon_rs::logging::error("ergon::cli", &format!("ergon: server error: {e}"));
         std::process::exit(1);
