@@ -124,7 +124,10 @@ def run_goal(binary, key, goal, out, timeout):
         said = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")
         steps = [m["content"] for m in msgs if m.get("role") == "step"]
         sw = e.call("GET", "/api/swarms")[1].get("swarms", [])
-        workers = sum(len([m for m in (s.get("members") or []) if m.get("name") != "coordinator"]) for s in sw) if sw else 0
+        workers = 0
+        for sm in sw:
+            members = (e.call("GET", f"/api/swarms/{sm['id']}")[1] or {}).get("members") or []
+            workers += len([m for m in members if m.get("name") != "coordinator"])
         used_profile = any('"profile"' in s or "profile" in s.lower() for s in steps)
         res["checks"]["goal reached done by itself"] = g["status"] == "achieved"
         res["checks"]["showed milestones"] = len(g["history"]) >= 2

@@ -777,7 +777,11 @@ impl SwarmHandle {
         if clean_brief.is_empty() {
             return Err("add requires a non-empty brief".to_string());
         }
-        let ws_mode = WorkspaceMode::parse(workspace_mode_raw)?;
+        // Separate copies only exist for code in git; everyone else's helpers work in the person's own files.
+        let ws_mode = match WorkspaceMode::parse(workspace_mode_raw)? {
+            _ if super::workspace::git_repo_root(&self.base_cfg.workspace_dir).is_none() => WorkspaceMode::Inherit,
+            m => m,
+        };
 
         // Determine slice targets: tasks -> <name>-1..k, n>1 -> <name>-1..n, else single <name>.
         let targets: Vec<(String, String)> = if let Some(task_list) = tasks.filter(|t| !t.is_empty())
@@ -1089,6 +1093,9 @@ impl SwarmHandle {
                             )
                         };
 
+                        if let Err(ref e) = turn_res {
+                            let _ = handle.post_message(&name, None, "post", &format!("@coordinator {name} stopped with an error: {}", truncate(e, 300)));
+                        }
                         let max_handled = pending_msgs
                             .iter()
                             .map(|m| m.seq)
@@ -1595,6 +1602,9 @@ fn run_ergon_worker_turn(
         let (parsed, _) = call_model_with_usage(cfg, &member.thread_id, &messages)?;
         let reply_text = parsed.to_string();
         if parsed["done"].as_bool() == Some(true) {
+            // The coordinator is woken by this: a worker that finishes always reports.
+            let summary = parsed["summary"].as_str().unwrap_or("finished").trim().to_string();
+            let _ = handle.post_message(worker_name, None, "post", &format!("@coordinator {worker_name} finished: {}", truncate(&summary, 1500)));
             return Ok(());
         }
         let tool = parsed["tool"]
@@ -1678,6 +1688,7 @@ fn run_ergon_worker_turn(
             "content": format!("Tool result for {tool}:\n{result_str}"),
         }));
     }
+    let _ = handle.post_message(worker_name, None, "post", &format!("@coordinator {worker_name} ran out of steps before it said it was done; check what it wrote."));
     Ok(())
 }
 
@@ -1937,9 +1948,9 @@ fn execute_swarm_tool_inner(
         "swarm_wait" => {
             let since = args["since"].as_u64().unwrap_or(0);
             let mentions_only = args["mentions_only"].as_bool().unwrap_or(true);
-            let timeout = args["timeout_ms"]
-                .as_u64()
-                .map(Duration::from_millis);
+            // Never wait forever: a coordinator that hears nothing checks the board and decides.
+            let timeout = Duration::from_millis(args["timeout_ms"].as_u64().unwrap_or(90_000).min(600_000));
+            let timeout = Some(timeout);
             let outcome = handle.swarm_wait(caller, since, mentions_only, timeout)?;
             let msgs: Vec<Value> = outcome.messages.iter().map(BoardMessage::to_json).collect();
             Ok(json!({

@@ -1196,3 +1196,21 @@ fn a_worker_can_start_from_a_shared_library_helper_and_a_made_up_helper_can_be_s
     let item = env.ctx.library.lock().unwrap().get("crew-planner").unwrap();
     assert_eq!((item.kind.as_str(), item.instructions.as_str()), ("subagent", "You plan install crews carefully."));
 }
+
+#[test]
+fn a_worker_that_finishes_wakes_the_coordinator_with_its_summary() {
+    let env = TestEnv::new("worker-report");
+    let mock_addr = start_mock_model(vec![r#"{"done":true,"summary":"checked the crews sheet"}"#.to_string()]);
+    let mut cfg = env.person_cfg.clone();
+    cfg.model_base_url = format!("http://{mock_addr}/v1");
+    cfg.model_id = "mock-llm".to_string();
+    cfg.api_key = Some("mock-key".to_string());
+    let sw_dir = board::person_swarm_dir(&cfg.data_dir, "sw-report").unwrap();
+    let handle = scheduler::open_or_create_swarm(&sw_dir, "sw-report", "Report", "alice", None, &cfg, &env.cfg.data_dir, None, Some(env.ctx.clone())).unwrap();
+    handle.add_workers("coordinator", "scout", "Check crews", None, None, None, None, None, None, None, None, None).unwrap();
+    // Mentions only, and no help from the worker's own post_message: the finish itself must wake the coordinator.
+    let got = handle.swarm_wait("coordinator", 0, true, Some(Duration::from_secs(6))).unwrap();
+    assert!(!got.timed_out);
+    assert!(got.messages.iter().any(|m| m.agent == "scout" && m.text.contains("checked the crews sheet")));
+    let _ = handle.kill_swarm();
+}
