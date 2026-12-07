@@ -1776,7 +1776,7 @@ pub fn execute_tool_full(
                     item.name
                 ));
             }
-            let installed_now = library::with_suite_lock(|| {
+            let installed_now = library::with_suite_lock(&cfg.data_dir, || {
                 let mut suite = library::load_suite(&cfg.data_dir);
                 let changed = suite.install(id);
                 if changed {
@@ -1900,6 +1900,10 @@ pub fn execute_tool_full(
                 if let Some(o) = v.as_object_mut() { o.remove("brand"); }
                 v.to_string()
             })
+        }
+        "voice_words" => {
+            let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
+            crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
         }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);

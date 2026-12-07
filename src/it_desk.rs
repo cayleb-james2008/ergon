@@ -509,7 +509,7 @@ fn apply_joiner(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<Strin
         "suite",
         std::fs::create_dir_all(&cfg.workspace_dir).map_err(|e| e.to_string()).map(|_| {
             let ids: Vec<&str> = starter_set(role).iter().copied().filter(|id| ctx.library.get(id).is_some()).collect();
-            library::with_suite_lock(|| {
+            library::with_suite_lock(&cfg.data_dir, || {
                 let mut suite = library::load_suite(&cfg.data_dir);
                 for id in &ids {
                     suite.install(id);

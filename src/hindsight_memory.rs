@@ -12,12 +12,10 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::time::Duration;
 
 const MAX_ITEMS: usize = 1000;
 const EMBED_DIM: usize = 256;
-static HINDSIGHT_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_HM_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn bank_path(person_data_dir: &Path) -> PathBuf {
@@ -294,7 +292,7 @@ pub fn memory_retain(
     };
 
     {
-        let _g = HINDSIGHT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(bank_path(person_data_dir));
         let mut items = load_unlocked(person_data_dir);
         // Contradiction / belief revision for opinions
         if kind == "opinion" {
@@ -338,7 +336,7 @@ pub fn memory_recall(
     kind_filter: Option<&str>,
     top: usize,
 ) -> Vec<HindsightItem> {
-    let _g = HINDSIGHT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(bank_path(person_data_dir));
     let mut items: Vec<HindsightItem> = load_unlocked(person_data_dir)
         .into_iter()
         .filter(|i| i.superseded_by.is_none())
@@ -481,7 +479,7 @@ pub fn memory_recall(
 }
 
 pub fn memory_counts(person_data_dir: &Path) -> Value {
-    let _g = HINDSIGHT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(bank_path(person_data_dir));
     let items = load_unlocked(person_data_dir);
     let mut world = 0usize;
     let mut experience = 0usize;
@@ -631,7 +629,7 @@ pub fn memory_reflect_with_cfg(
         let mut matched = memory_recall(person_data_dir, query, None, 12);
         matched.retain(|i| i.kind != "mental_model");
         if matched.is_empty() {
-            let _g = HINDSIGHT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            lock_file!(bank_path(person_data_dir));
             load_unlocked(person_data_dir)
                 .into_iter()
                 .filter(|i| i.superseded_by.is_none() && i.kind != "mental_model")
@@ -696,7 +694,7 @@ pub fn memory_reflect_with_cfg(
     )?;
 
     let superseded_count = {
-        let _g = HINDSIGHT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(bank_path(person_data_dir));
         load_unlocked(person_data_dir)
             .into_iter()
             .filter(|i| i.kind == "mental_model" && i.superseded_by.as_deref() == Some(model_item.id.as_str()))

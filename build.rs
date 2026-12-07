@@ -71,6 +71,8 @@ fn main() {
         etag_gzip: String,
     }
 
+    // The employee edition (no `management` feature) must not carry the management app at all.
+    let strip_management = env::var_os("CARGO_FEATURE_MANAGEMENT").is_none();
     let mut entries: Vec<Entry> = Vec::new();
     if let Ok(rd) = fs::read_dir(&chunks_dir) {
         for ent in rd.flatten() {
@@ -81,7 +83,7 @@ fn main() {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            if name.starts_with('.') {
+            if name.starts_with('.') || (strip_management && name.starts_with("ManageApp-")) {
                 continue;
             }
             println!("cargo:rerun-if-changed={}", path.display());

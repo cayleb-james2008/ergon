@@ -12,10 +12,8 @@ use crate::{plugin_cloud, plugins, truncate, Config};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 const MAX_CARDS: usize = 500;
-static UI_CARDS_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_CARD_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn ui_cards_path(person_data_dir: &Path) -> PathBuf {
@@ -89,7 +87,7 @@ pub fn upsert_card(
     card: &UiCard,
 ) -> Result<StoredUiCard, String> {
     let now = now_millis();
-    let _g = UI_CARDS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(ui_cards_path(person_data_dir));
     let mut items = load_unlocked(person_data_dir);
     let entry = StoredUiCard {
         thread_id: thread_id.to_string(),
@@ -121,7 +119,7 @@ pub fn upsert_card(
 
 /// After a sign-in, the cards that asked for it say so.
 pub fn mark_signed_in(person_data_dir: &Path, provider: &str) {
-    let _g = UI_CARDS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(ui_cards_path(person_data_dir));
     let mut items = load_unlocked(person_data_dir);
     let mut changed = false;
     for item in &mut items {
@@ -138,14 +136,14 @@ pub fn mark_signed_in(person_data_dir: &Path, provider: &str) {
 }
 
 pub fn get_card(person_data_dir: &Path, card_id: &str) -> Option<StoredUiCard> {
-    let _g = UI_CARDS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(ui_cards_path(person_data_dir));
     load_unlocked(person_data_dir)
         .into_iter()
         .find(|c| c.card.id() == card_id)
 }
 
 pub fn list_cards_for_thread(person_data_dir: &Path, thread_id: &str) -> Vec<StoredUiCard> {
-    let _g = UI_CARDS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(ui_cards_path(person_data_dir));
     load_unlocked(person_data_dir)
         .into_iter()
         .filter(|c| c.thread_id == thread_id)

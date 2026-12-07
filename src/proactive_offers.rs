@@ -12,15 +12,11 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 const MAX_NOTIFICATIONS: usize = 200;
 const WORK_SCAN_LIMIT: usize = 30;
 const MODEL_DIGEST_LIMIT: usize = 15;
 
-static NOTIF_LOCK: Mutex<()> = Mutex::new(());
-static PUSH_SUB_LOCK: Mutex<()> = Mutex::new(());
-static OFFERS_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn next_seq() -> u64 {
@@ -114,7 +110,7 @@ fn save_notifications_unlocked(
 }
 
 pub fn load_notifications(person_data_dir: &Path) -> Vec<NotificationItem> {
-    let _guard = NOTIF_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(notifications_path(person_data_dir));
     load_notifications_unlocked(person_data_dir)
 }
 
@@ -126,7 +122,7 @@ pub fn mark_notification_read(
     if target.is_empty() {
         return Err("notification id is required".to_string());
     }
-    let _guard = NOTIF_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(notifications_path(person_data_dir));
     let mut items = load_notifications_unlocked(person_data_dir);
     let idx = items
         .iter()
@@ -162,7 +158,7 @@ pub fn emit_notification(
     };
 
     let unread_count = {
-        let _guard = NOTIF_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(notifications_path(person_data_dir));
         let mut items = load_notifications_unlocked(person_data_dir);
         items.push(item.clone());
         if items.len() > MAX_NOTIFICATIONS {
@@ -260,7 +256,7 @@ fn save_push_subscriptions_unlocked(
 }
 
 pub fn list_push_subscriptions(person_data_dir: &Path) -> Vec<PushSubscription> {
-    let _guard = PUSH_SUB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(push_subscriptions_path(person_data_dir));
     load_push_subscriptions_unlocked(person_data_dir)
 }
 
@@ -302,7 +298,7 @@ pub fn add_push_subscription(
         _ => unreachable!(),
     }
 
-    let _guard = PUSH_SUB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(push_subscriptions_path(person_data_dir));
     let mut subs = load_push_subscriptions_unlocked(person_data_dir);
     if let Some(existing) = subs
         .iter_mut()
@@ -338,7 +334,7 @@ pub fn remove_push_subscription(person_data_dir: &Path, id: &str) -> Result<bool
     if target.is_empty() {
         return Err("subscription id is required".to_string());
     }
-    let _guard = PUSH_SUB_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(push_subscriptions_path(person_data_dir));
     let mut subs = load_push_subscriptions_unlocked(person_data_dir);
     let before = subs.len();
     subs.retain(|s| s.id != target);
@@ -562,7 +558,7 @@ pub fn analyze_proactive_offers(
 
     // Step 1: Cross-team library tool/skill + high-confidence app setup matching under OFFERS_LOCK.
     let known_after_lib = {
-        let _guard = OFFERS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(offers_path(&cfg.data_dir));
         let mut offers = load_offers(&cfg.data_dir);
         let mut known = known_offer_keys(&offers);
         let mut changed = false;
@@ -756,8 +752,7 @@ pub fn analyze_proactive_offers(
                             if !template.is_empty() {
                                 let mut created: Option<(String, Value)> = None;
                                 {
-                                    let _guard =
-                                        OFFERS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+                                    lock_file!(offers_path(&cfg.data_dir));
                                     let mut offers = load_offers(&cfg.data_dir);
                                     let known = known_offer_keys(&offers);
                                     if !known.contains(&key) {
@@ -808,7 +803,7 @@ pub fn analyze_proactive_offers(
     }
 
     let all_offers = {
-        let _guard = OFFERS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(offers_path(&cfg.data_dir));
         load_offers(&cfg.data_dir)
     };
 
