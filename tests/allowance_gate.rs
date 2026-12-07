@@ -16,8 +16,21 @@ fn mock_model() -> (String, Arc<AtomicUsize>) {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut stream = stream;
+            // Read the whole request: a long system prompt arrives in several reads, and closing early resets the connection.
+            let mut got = Vec::new();
             let mut buf = [0u8; 65536];
-            let _ = stream.read(&mut buf);
+            loop {
+                let n = stream.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got);
+                let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                    if n == 0 { break } else { continue }
+                };
+                let want = head.to_ascii_lowercase().split("content-length:").nth(1).and_then(|v| v.trim().split_whitespace().next()?.parse::<usize>().ok()).unwrap_or(0);
+                if n == 0 || body.len() >= want {
+                    break;
+                }
+            }
             counter.fetch_add(1, Ordering::SeqCst);
             let body = json!({
                 "model": "mock-pro",

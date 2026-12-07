@@ -7,7 +7,7 @@ import { call } from "@/lib/api";
 
 type Status = { connected: boolean; address: string | null; host: string | null; allowed_domains: string[]; guess_host: string | null };
 
-/** Connect your own mailbox. Ergon only reads it and keeps just the mail from your company's domains. */
+/** Connect your own mailbox. Ergon keeps just the mail from your company's domains and sends only after an Approve. */
 export function EmailPanel({ admin }: { admin: boolean }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [address, setAddress] = useState("");
@@ -63,7 +63,7 @@ export function EmailPanel({ admin }: { admin: boolean }) {
           Work email
         </h3>
         <p className="text-sm text-ink-2">
-          Ergon only reads your mail and never sends from it. It keeps just the mail from {kept}; everything else is ignored.
+          Ergon reads just the mail from {kept}; everything else is ignored. It can write emails for you, but only sends one after you press Approve.
         </p>
       </div>
 
