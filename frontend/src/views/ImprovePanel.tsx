@@ -93,7 +93,7 @@ export function ImprovePanel() {
         <p className="whitespace-pre-line text-[15px] leading-[22px] text-ink">{tidy(data.report.text)}</p>
         {data.report.paused && <p className="mt-2 text-sm text-ink-2">Improvements are paused.</p>}
         <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-2">
-          {data.report.auto_propose ? "Ergon looks for improvements by itself. Nothing is used without your yes." : "Ergon is not looking for improvements by itself."}
+          {data.report.auto_propose ? "Ergon looks for improvements by itself. It asks before changing its own wording, and lists what it changed in the shared library." : "Ergon is not looking for improvements by itself."}
           <Button size="sm" variant="outline" onClick={() => void setAutoPropose(!data.report.auto_propose).then(load)}>
             {data.report.auto_propose ? "Turn off" : "Turn on"}
           </Button>

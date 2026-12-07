@@ -37,6 +37,22 @@ Each layer has one **thing that changes**, one **signal that scores it**, and on
 | 7 | **The deploy and update system** | Update timing, health checks, swap-back | Update outcomes, restore tests | Swap-back to the previous build | **Design only** for learning. The update and swap-back machinery itself is owned and proven by the Windows update work, not this loop |
 | 8 | **Across companies** | Shared, anonymous patterns ("this wording works better for follow-ups") | Replay on the receiving company's own cases | The receiving company's admin declines or undoes | **Built, partly proven.** Export strips private detail and is tested for leaks. There is no second company, so the receiving side has only been exercised against a stand-in |
 
+## The shared library looks after itself
+
+`src/upkeep.rs` runs hourly, only on tools, skills and helpers the company's own agents made (never the shipped ones). Unlike prompt proposals, these changes happen without an administrator's yes; each is logged, listed on the Company page and reversible, and the pause switch stops the hourly pass (live undo after real failures still runs).
+
+| What | When | Way back |
+|---|---|---|
+| A failing script gets one rewrite from the company's model | 2 or more failures; the rewrite must pass every stored example the old one passed and at least one more. A failing table is kept as an example with every letter and digit masked below the heading row | Automatic if people then hit errors; manual rollback |
+| Undo | The earlier version does better on the stored examples, or live results are worse | Version history |
+| Set aside | Worked a third of the time or less over 5 uses, or unused for 60 days. A rewrite is tried first | "Bring back" |
+| Offered to peers | 3 good uses at 80% or better: people with the same role get a "Would this help?" card | Not added without a yes |
+| Shared with everyone | Worked for 3 people, 80% or better; taken back below 50% | "Undo" |
+| Repeated team work | 2 people, 3 times: each is offered a one-tap version in their own words | A no stays a no |
+| Routines | A saved routine naming 2 or more shared tools is offered for sharing; steps are scored per tool and the routine as a whole | Not shared without a yes |
+
+Not yet built: rewriting a routine's own wording from failures (its tools are rewritten, the step list changes only when its author saves it again). Proof so far: `tests/library_upkeep.rs` and `scripts/simulate.py --library` (`evidence/self-improvement/library/`), scripted model unless the folder says otherwise.
+
 ## The signals
 
 Everything below is recorded as a plain event: what happened, to what, by whom, when. Events never contain the text of a customer's mail or document, only counts, names of things, and short reasons.
