@@ -3607,6 +3607,7 @@ fn run_loop(
     let mut lookups = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
+    let mut trouble_since: Option<std::time::Instant> = None;
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -3667,8 +3668,34 @@ fn run_loop(
                 }));
                 continue;
             }
+            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
+                // The next step takes this line's place.
+                publish_thought_delta(
+                    live,
+                    thread_id,
+                    &crate::contracts::ThoughtStep {
+                        id: format!("th-{}-{local_steps}", if session_tag.is_empty() { "main" } else { session_tag }),
+                        agent: label.unwrap_or("ergon").to_string(),
+                        stage: "working".to_string(),
+                        text: "The AI service is busy. Trying again".to_string(),
+                        elapsed_ms: run_t0.elapsed().as_millis() as u64,
+                        done: false,
+                        ts_ms: records::now_millis(),
+                    },
+                );
+                for _ in 0..20 {
+                    if is_cancelled(live) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                local_steps -= 1;
+                *budget -= 1;
+                continue;
+            }
             Err(e) => return Err(e),
         };
+        trouble_since = None;
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
