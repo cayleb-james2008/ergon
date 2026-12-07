@@ -990,6 +990,9 @@ fn execute_tool_with_scope(
             }
             let full = sandbox_path(&cfg.workspace_dir, rel)?;
             let mut entries: Vec<String> = Vec::new();
+            if full.is_file() {
+                return Ok(format!("{rel} is a file, not a folder: open it with read_file (a workbook opens the same way, `book.xlsx#Sheet` for one sheet)."));
+            }
             let rd = std::fs::read_dir(&full)
                 .map_err(|e| format!("list_dir {rel}: {e}"))?;
             for e in rd.filter_map(|e| e.ok()) {
@@ -1012,6 +1015,11 @@ fn execute_tool_with_scope(
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, base, false)?;
             }
             let full = sandbox_path(&cfg.workspace_dir, base)?;
+            if full.is_dir() {
+                let mut names: Vec<String> = std::fs::read_dir(&full).map_err(|e| format!("read_file {rel}: {e}"))?.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect();
+                names.sort();
+                return Ok(format!("{rel} is a folder, not a file. Its contents:\n{}", if names.is_empty() { "(empty directory)".to_string() } else { names.join("\n") }));
+            }
             let content = match docs::doc_kind(base) {
                 _ if crate::video::is_video(base) => return Err(format!("{base} is a recording: learn it with learn_task {{\"task\": \"...\", \"video\": \"{base}\"}}, the one way to learn work from a video or a description")),
                 kind if crate::ocr::is_picture(&full) || matches!(kind, Some(docs::DocKind::Pdf)) => match crate::ocr::view(&full, base) {
