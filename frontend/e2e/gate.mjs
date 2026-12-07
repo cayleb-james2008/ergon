@@ -446,7 +446,7 @@ await reset();
       await p.getByRole("tab", { name: "Apps" }).waitFor({ timeout: 8000 });
       const tabs = await p.getByRole("tablist", { name: "Workspace" }).getByRole("tab").allInnerTexts();
       await p.getByRole("tab", { name: "Apps" }).click();
-      await p.getByText("No company apps yet").waitFor({ timeout: 8000 });
+      await p.getByRole("button", { name: /Warehouse board/ }).waitFor({ timeout: 8000 });
       return { pass: tabs.join("|") === "Watching|Files|Apps", detail: `tabs=${tabs.join("|")}` };
     });
 
