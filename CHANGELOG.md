@@ -7,11 +7,13 @@ itself from the newest release (see README, "Versions and updates").
 ## 0.51.9 - 2026-12-07
 
 ### Added
+- **Computer use reaches more apps.** Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
 - **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
 - **Your chats are in the sidebar**: Chat opens a list of them; Pinned and Spaces fold away, and built-in items can be pinned.
-- **A figure the run never saw is flagged**, and a card that carries a warning says so in its summary line.
+- **A figure, invoice number or status the run never saw is flagged**, and a card that carries a warning says so in its summary line.
 
 ### Changed
+- **Website is a Library app** that a company's preset adds, instead of a part of the Workspace panel.
 - **Today's header** is a city skyline that follows the time of day.
 - **A vague request** gets one short "which one?" question instead of a long search.
 
