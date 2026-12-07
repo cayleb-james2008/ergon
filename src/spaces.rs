@@ -612,7 +612,7 @@ pub fn state(w: &Who, id: &str) -> Result<Value, String> {
     Ok(json!({"space": {"id": s.id, "title": s.title, "host": s.host, "host_name": name_of(w.people, &s.host), "folder": s.folder, "you": w.me, "you_can": level.as_str(), "you_host": s.host == w.me, "link": link,
         "computer": s.device.as_ref().map(|h| json!({"name": h.name, "online": crate::space_device::online(&s), "synced_ms": crate::space_device::synced_ms(w.root, id), "path": (s.host == w.me).then_some(&h.path),
             "folder": h.path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next(), "left_out": crate::space_device::left_out(w.root, id)}))},
-        "members": members, "messages": messages, "changes": recent, "conflicts": files::conflicts(&sdir), "files": files::files(&folder)}))
+        "members": members, "messages": messages, "changes": recent, "conflicts": files::conflicts(&sdir, &folder), "files": files::files(&folder)}))
 }
 
 // ---------------------------------------------------------------------------

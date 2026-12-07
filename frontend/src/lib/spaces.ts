@@ -41,7 +41,7 @@ export type SpaceChange = {
   kept?: boolean;
 };
 
-export type HeldVersion = { id: string; ts: number; path: string; by: string; mine_text?: string | null; theirs_text?: string | null };
+export type HeldVersion = { id: string; ts: number; path: string; by: string; mine_text?: string | null; theirs_text?: string | null; changed_since?: boolean };
 
 export type SpaceState = {
   space: { id: string; title: string; host: string; host_name: string; folder: string; you: string; you_can: SpaceRole; you_host: boolean; link?: { role: SpaceRole; path?: string } | null; computer?: { name: string; online: boolean; synced_ms: number; path?: string; folder?: string | null; left_out?: string[] } | null };

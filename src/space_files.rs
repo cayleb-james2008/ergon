@@ -430,7 +430,7 @@ pub fn revert(sdir: &Path, folder: &Path, by: &str, pick: &dyn Fn(&Value) -> boo
 }
 
 /// Held versions waiting for a pick, each with both texts when they are small enough to show.
-pub fn conflicts(sdir: &Path) -> Vec<Value> {
+pub fn conflicts(sdir: &Path, folder: &Path) -> Vec<Value> {
     let mut out: Vec<Value> = std::fs::read_dir(sdir.join("conflicts"))
         .into_iter()
         .flatten()
@@ -440,6 +440,12 @@ pub fn conflicts(sdir: &Path) -> Vec<Value> {
         .map(|mut c| {
             c["mine_text"] = text_of(sdir, c["mine"].as_str());
             c["theirs_text"] = text_of(sdir, c["theirs"].as_str());
+            // Saved again since it was held: show what is there now, and say the held version can no longer be put in place.
+            let now = c["path"].as_str().and_then(|p| std::fs::read(folder.join(p)).ok());
+            if now.as_deref().map(sha256_hex).as_deref() != c["theirs"].as_str() {
+                c["theirs_text"] = now.filter(|b| b.len() <= MAX_SHOWN_TEXT).and_then(|b| String::from_utf8(b).ok()).map_or(Value::Null, |t| json!(t));
+                c["changed_since"] = json!(true);
+            }
             c
         })
         .collect();
@@ -459,6 +465,10 @@ pub fn resolve(sdir: &Path, folder: &Path, id: &str, use_mine: bool, resolver: &
         let bytes = std::fs::read(blob(sdir, rec["mine"].as_str().unwrap_or(""))).map_err(|_| "that version was too large to keep")?;
         let full = folder.join(&rel);
         let before = std::fs::read(&full).ok().map(|b| sha256_hex(&b));
+        // The card shows the file as it was when this was held: if anyone saved since, the held version would wipe their newer work.
+        if before.as_deref() != rec["theirs"].as_str() {
+            return Err(format!("{rel} changed again after this was held, so putting the held version in place would overwrite the newer edit. Keep what is there, or ask an agent to redo the change on the current version"));
+        }
         atomic_write_bytes(&full, &bytes).map_err(|e| format!("could not save {rel}: {e}"))?;
         let sha = sha256_hex(&bytes);
         let _lock = crate::tools::path_lock(&manifest_path(sdir));

@@ -477,12 +477,27 @@ fn a_write_over_someone_elses_newer_version_is_held_beside_theirs_and_the_people
     // The held version shows beside the other one, and either can be picked.
     let s = state(addr, &c.host, &id);
     let conflict = s["conflicts"].as_array().unwrap()[0].clone();
-    assert_eq!((conflict["mine_text"].as_str(), conflict["theirs_text"].as_str()), (Some("qty 11 (bob)"), Some("qty 12 (host)")));
+    // "What is there now" is what is there now: Bob's agent redid its change on top after the hold.
+    assert_eq!((conflict["mine_text"].as_str(), conflict["theirs_text"].as_str(), conflict["changed_since"].as_bool()), (Some("qty 11 (bob)"), Some("qty 13 (bob, on top)"), Some(true)));
+    // The file was saved again after it was held (Bob's agent redid its change on top): the held version would wipe that, so it is refused.
+    let late = act(addr, &c.host, json!({"action": "resolve", "space": id, "conflict": conflict["id"], "use": "mine"}));
+    assert!(late.status == 400 && late.body.contains("changed again after this was held"), "{}: {}", late.status, late.body);
+    assert_eq!(std::fs::read_to_string(folder.join("order.txt")).unwrap(), "qty 13 (bob, on top)", "the newer save is untouched");
+    assert_eq!(act(addr, &c.host, json!({"action": "resolve", "space": id, "conflict": conflict["id"], "use": "theirs"})).status, 200, "keeping what is there is always possible");
+    assert!(state(addr, &c.host, &id)["conflicts"].as_array().unwrap().is_empty());
+
+    // When nothing was saved since, the held version can be put in place, and that pick is a change that can be put back.
+    std::fs::write(folder.join("note.txt"), "v1").unwrap();
+    let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+    execute_tool_full(&shared_cfg, &ctx, "read_file", &json!({"path": "note.txt"})).unwrap();
+    std::fs::write(folder.join("note.txt"), "v2 (host)").unwrap();
+    execute_tool_full(&shared_cfg, &ctx, "write_file", &json!({"path": "note.txt", "content": "v2 (bob)"})).unwrap_err();
+    drop(guard);
+    let conflict = state(addr, &c.host, &id)["conflicts"].as_array().unwrap()[0].clone();
     let pick = act(addr, &c.host, json!({"action": "resolve", "space": id, "conflict": conflict["id"], "use": "mine"}));
     assert_eq!(pick.status, 200, "{}", pick.body);
-    assert_eq!(std::fs::read_to_string(folder.join("order.txt")).unwrap(), "qty 11 (bob)");
+    assert_eq!(std::fs::read_to_string(folder.join("note.txt")).unwrap(), "v2 (bob)");
     assert!(state(addr, &c.host, &id)["conflicts"].as_array().unwrap().is_empty());
-    // And putting that back is possible too, because the pick is a recorded change.
     assert_eq!(act(addr, &c.host, json!({"action": "revert", "space": id, "who": "Bob"})).status, 200);
 }
 

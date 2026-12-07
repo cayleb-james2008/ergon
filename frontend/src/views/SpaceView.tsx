@@ -323,11 +323,11 @@ function Held({ c, st, nameOf, refresh }: { c: HeldVersion; st: SpaceState; name
   );
   return (
     <li className="rounded-lg border border-hairline bg-surface p-3.5">
-      <p className="pb-2.5 text-sm text-ink"><span className="font-medium">{nameOf(c.by)}'s agent</span> tried to save <span className="break-all font-medium">{c.path}</span> over a newer version. It is held until someone picks.</p>
-      <div className="flex flex-col gap-3 sm:flex-row">{box(`Held (${nameOf(c.by)}'s)`, c.mine_text)}{box("What is there now", c.theirs_text)}</div>
+      <p className="pb-2.5 text-sm text-ink"><span className="font-medium">{c.by === st.space.you ? "Your agent" : `${nameOf(c.by)}'s agent`}</span> tried to save <span className="break-all font-medium">{c.path}</span> over a newer version. It is held until someone picks.{c.changed_since ? " The file was saved again after that, so only what is there now can be kept." : ""}</p>
+      <div className="flex flex-col gap-3 sm:flex-row">{box(c.by === st.space.you ? "Held (yours)" : `Held (${nameOf(c.by)}'s)`, c.mine_text)}{box("What is there now", c.theirs_text)}</div>
       {st.space.you_can === "drive" && (
         <div className="flex flex-wrap gap-2 pt-3">
-          <Button size="sm" disabled={st.space.computer?.online === false} title={st.space.computer?.online === false ? `${st.space.computer.name} is off` : undefined} onClick={() => void pick("mine")}>Use the held version</Button>
+          <Button size="sm" disabled={st.space.computer?.online === false || c.changed_since} title={c.changed_since ? "The file was saved again since this was held" : st.space.computer?.online === false ? `${st.space.computer.name} is off` : undefined} onClick={() => void pick("mine")}>Use the held version</Button>
           <Button size="sm" variant="outline" onClick={() => void pick("theirs")}>Keep what is there</Button>
         </div>
       )}
