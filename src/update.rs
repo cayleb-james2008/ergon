@@ -155,6 +155,8 @@ struct State {
     error: Option<String>,
     /// Version staged on disk, waiting for a restart.
     applied: Option<String>,
+    /// How the project's own real-AI check last ended on main (passed, when), if the repository has one.
+    ai_check: Option<(bool, String)>,
 }
 
 pub struct Updater {
@@ -242,6 +244,22 @@ fn host_of(url: &str) -> String {
 pub fn github_host(url: &str) -> bool {
     let h = host_of(url);
     h == "github.com" || h == "githubusercontent.com" || h.ends_with(".github.com") || h.ends_with(".githubusercontent.com")
+}
+
+/// The newest finished run of the project's real-AI check (`real-model.yml` on main): `(passed, when it ended)`.
+/// A run that failed or timed out is red. One that "passed" in under two minutes only skipped itself (the
+/// three-hour limit, no key), so it says nothing; neither does a cancelled one.
+fn parse_ai_check(v: &Value) -> Option<(bool, String)> {
+    v["workflow_runs"].as_array()?.iter().find_map(|r| {
+        let at = |k: &str| r[k].as_str().and_then(crate::sigstore::rfc3339_secs);
+        let long = at("updated_at")?.saturating_sub(at("run_started_at")?) > 120;
+        let passed = match r["conclusion"].as_str()? {
+            "success" if long => true,
+            "failure" | "timed_out" => false,
+            _ => return None,
+        };
+        Some((passed, r["updated_at"].as_str()?.to_string()))
+    })
 }
 
 /// Turns the `releases/latest` JSON into a `Release` for this platform.
@@ -416,6 +434,7 @@ impl Updater {
                 latest: None,
                 error: None,
                 applied: None,
+                ai_check: None,
             }),
             apply_lock: Mutex::new(()),
         }
@@ -457,8 +476,10 @@ impl Updater {
             return self.snapshot();
         }
         let result = self.fetch_latest();
+        let ai_check = self.fetch_ai_check();
         let mut s = self.state.lock().unwrap();
         s.checked_at = Some(now_secs());
+        s.ai_check = ai_check.or(s.ai_check.take());
         match result {
             Ok(rel) => {
                 s.error = None;
@@ -468,6 +489,12 @@ impl Updater {
         }
         drop(s);
         self.snapshot()
+    }
+
+    /// Best effort, from the same public API as the release: any trouble leaves what the box last knew.
+    fn fetch_ai_check(&self) -> Option<(bool, String)> {
+        let url = format!("{}/repos/{}/actions/workflows/real-model.yml/runs?branch=main&status=completed&per_page=10", self.cfg.api, self.cfg.repo);
+        parse_ai_check(&serde_json::from_slice(&http_get(&url, MAX_JSON_BYTES, self.cfg.api == DEFAULT_API).ok()?).ok()?)
     }
 
     fn fetch_latest(&self) -> Result<Release, String> {
@@ -500,6 +527,7 @@ impl Updater {
             "undone": read_record(&self.cfg.exe).undone,
             "can_apply": self.cfg.may_apply && s.mode != Mode::Off && available && s.applied.is_none() && !self.is_dev_build() && !self.would_cross_edition(),
             "dev_build": self.is_dev_build(),
+            "ai_check": s.ai_check.as_ref().map(|(passed, at)| json!({"passed": passed, "at": at})),
         })
     }
 
@@ -527,6 +555,7 @@ impl Updater {
             "can_manage": is_admin,
             "gated": gated,
             "can_apply": is_admin && s.mode != Mode::Off && available && s.applied.is_none() && !dev_build,
+            "ai_check": s.ai_check.as_ref().map(|(passed, at)| json!({"passed": passed, "at": at})),
             "dev_build": dev_build,
         })
     }
@@ -1240,6 +1269,10 @@ mod tests {
                         assets.push(json!({"name": "SHA256SUMS.sigstore.json", "browser_download_url": format!("http://127.0.0.1:{port}/dl/bundle")}));
                     }
                     ("application/json", json!({"tag_name": format!("v{version}"), "body": "What is new", "html_url": "http://x/r", "assets": assets}).to_string().into_bytes())
+                } else if path.contains("/actions/workflows/real-model.yml/runs") {
+                    // Newest first: a run that skipped itself in seconds, then one that really ran and failed.
+                    let run = |c: &str, from: &str, to: &str| json!({"conclusion": c, "run_started_at": from, "updated_at": to});
+                    ("application/json", json!({"workflow_runs": [run("success", "2026-12-08T09:00:00Z", "2026-12-08T09:00:12Z"), run("failure", "2026-12-08T06:23:00Z", "2026-12-08T06:28:30Z")]}).to_string().into_bytes())
                 } else if path == "/dl/asset" {
                     ("application/octet-stream", asset.clone())
                 } else if path == "/dl/sums" {
@@ -1313,6 +1346,29 @@ mod tests {
             drop(writer);
         });
         prove_version(&p, "0.3.0").expect("a busy file is retried, not refused");
+    }
+
+    #[test]
+    fn the_ai_check_is_the_newest_run_that_really_ran() {
+        let run = |c: &str, from: &str, to: &str| json!({"conclusion": c, "run_started_at": from, "updated_at": to});
+        let (skipped, passed, red) = (run("success", "2026-12-08T09:00:00Z", "2026-12-08T09:00:12Z"), run("success", "2026-12-08T06:23:00Z", "2026-12-08T06:27:30Z"), run("timed_out", "2026-12-07T06:23:00Z", "2026-12-07T06:53:00Z"));
+        let cancelled = run("cancelled", "2026-12-08T10:00:00Z", "2026-12-08T10:00:05Z");
+        let got = |runs: Vec<&Value>| parse_ai_check(&json!({"workflow_runs": runs}));
+        assert_eq!(got(vec![&skipped, &passed, &red]), Some((true, "2026-12-08T06:27:30Z".to_string())), "a run that skipped itself says nothing");
+        assert_eq!(got(vec![&cancelled, &skipped, &red, &passed]), Some((false, "2026-12-07T06:53:00Z".to_string())), "a timeout is red; cancelled runs say nothing");
+        assert_eq!(got(vec![&skipped]), None);
+        assert_eq!(parse_ai_check(&json!({"message": "Not Found"})), None, "a repository without the check");
+    }
+
+    #[test]
+    fn a_red_ai_check_shows_in_the_update_page_and_a_repository_without_one_shows_nothing() {
+        let dir = tmp("aicheck");
+        let m = mock("0.2.0", b"x".to_vec(), None, None);
+        let u = updater(&m, &fake_exe(&dir, "0.2.0"), Mode::Notify, false);
+        assert_eq!(u.snapshot()["ai_check"], Value::Null, "not looked up yet");
+        assert_eq!(u.check_now()["ai_check"], json!({"passed": false, "at": "2026-12-08T06:28:30Z"}));
+        let off = updater(&m, &fake_exe(&dir, "0.2.0"), Mode::Off, false);
+        assert_eq!(off.check_now()["ai_check"], Value::Null, "an update mode of off looks nothing up");
     }
 
     #[cfg(unix)]
