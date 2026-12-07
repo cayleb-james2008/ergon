@@ -1,6 +1,6 @@
 import { PLACES } from "@/shell/PhoneNav";
 import { useEffect, useState } from "react";
-import { Globe, Menu, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
+import { Globe, Menu, Users, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -15,7 +15,7 @@ import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { call, type AuthMePayload, type Status, type SupportTicket } from "@/lib/api";
-import { type AgentIdentity } from "@/lib/v050";
+import { scrubUserText, type AgentIdentity, type SwarmSummary } from "@/lib/v050";
 import type { AppFace, ThemeSetting, UiMode } from "@/state/useErgonState";
 import { cn } from "@/lib/utils";
 
@@ -38,6 +38,9 @@ type SidebarProps = {
   onNavigate: (next: AppFace) => void;
   /** Hand the agent a job in chat. */
   onAsk: (text: string) => void;
+  /** Teams of helpers the agent has started, newest first. */
+  teams: SwarmSummary[];
+  onOpenTeam: (swarmId: string) => void;
   onSaveIdentity: (patch: { name?: string; icon?: string; tone?: string; personality?: string }) => Promise<unknown>;
   onSubmitTicket: (input: {
     summary: string;
@@ -71,6 +74,33 @@ function Pinned({ user, onAsk, onNavigate, close, collapsed }: { user?: string; 
             )}
           </li>
         ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Teams of helpers at work or recently done: one click opens the team's live view. */
+function Teams({ teams, onOpenTeam, close }: { teams: SwarmSummary[]; onOpenTeam: (id: string) => void; close?: () => void }) {
+  if (teams.length === 0) return null;
+  return (
+    <section aria-label="Your teams" className="mt-4">
+      <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><Users className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Teams</h2>
+      <ul>
+        {teams.slice(0, 6).map((t) => {
+          const total = t.member_count ?? 0;
+          const busy = t.working_count ?? 0;
+          return (
+            <li key={t.id}>
+              <Button variant="ghost" size="sm" onClick={() => { close?.(); onOpenTeam(t.id); }} className="h-auto min-h-9 w-full justify-start gap-2.5 py-1.5 text-left text-sm font-normal text-ink-2">
+                <span className={cn("size-2 shrink-0 rounded-full", busy > 0 ? "bg-blue" : "bg-track")} aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block truncate text-ink">{scrubUserText(t.title) || "Team"}</span>
+                  <span className="block text-[13px] text-ink-2">{busy > 0 ? `${busy} of ${total} working` : `${total} helpers, done`}</span>
+                </span>
+              </Button>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -118,6 +148,8 @@ function SidebarInner({
   onSignedOut,
   onNavigate,
   onAsk,
+  teams,
+  onOpenTeam,
   onSubmitTicket,
   onSaveIdentity,
   isMobile,
@@ -181,6 +213,7 @@ function SidebarInner({
           ))}
         </ul>
         <Pinned user={auth?.user?.id} onAsk={onAsk} onNavigate={onNavigate} close={closeMenu} collapsed={collapsed} />
+        {!collapsed && <Teams teams={teams} onOpenTeam={onOpenTeam} close={closeMenu} />}
         {!collapsed && <Skills onAsk={onAsk} close={closeMenu} />}
       </nav>
 
@@ -264,6 +297,8 @@ export function Sidebar(props: SidebarProps) {
             props.onNavigate(next);
           }}
           onAsk={props.onAsk}
+          teams={props.teams}
+          onOpenTeam={props.onOpenTeam}
           onSubmitTicket={props.onSubmitTicket}
           onSaveIdentity={props.onSaveIdentity}
         />
@@ -293,6 +328,8 @@ export function Sidebar(props: SidebarProps) {
         onSignedOut={props.onSignedOut}
         onNavigate={props.onNavigate}
         onAsk={props.onAsk}
+        teams={props.teams}
+        onOpenTeam={props.onOpenTeam}
         onSubmitTicket={props.onSubmitTicket}
         onSaveIdentity={props.onSaveIdentity}
       />
