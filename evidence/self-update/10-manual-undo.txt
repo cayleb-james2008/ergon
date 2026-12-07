@@ -1,0 +1,4 @@
+ergon 0.51.12
+Running
+misspelled words back: True
+box is healthy on 98bcdb339169479237fe375e6199765d84f8f26b

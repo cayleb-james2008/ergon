@@ -1,0 +1,9 @@
+{
+ "status": "written",
+ "files": [
+  "src/lib.rs"
+ ],
+ "lines": 2,
+ "risk": "normal",
+ "patch": "diff --git a/src/lib.rs b/src/lib.rs\nindex 932f42abe..78d8bfee1 100644\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -2976,7 +2976,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st\n         }\n         \"flag_decision\" | \"request_checkpoint\" => \"Asking for your decision\".to_string(),\n         \"file_support_ticket\" => \"Opening support ticket with diagnostics\".to_string(),\n-        \"suggest_improvement\" => \"Sugesting an improvment to Ergon\".to_string(),\n+        \"suggest_improvement\" => \"Suggesting an improvement to Ergon\".to_string(),\n         \"publish_website\" => \"Asking to publish the website\".to_string(),\n         \"request_it_change\" => \"Preparing a people change for approval\".to_string(),\n         \"manage_box\" => \"Working on the company box\".to_string(),\n"
+}

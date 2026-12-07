@@ -1,0 +1,24 @@
+{
+    "audit_ok": true,
+    "auto_max_lines": 40,
+    "operator": true,
+    "policy": {
+        "guarded": "ask",
+        "low": "ask",
+        "normal": "ask"
+    },
+    "public_key": "940719fb56be6c0de56fa2e924b8db424db0b56501188809ce81135d8863b17b",
+    "tickets": [
+        {
+            "area": "screen:ergon-work-status-line-shown-while-an-agent-is-workin",
+            "id": "fix-1796600084224-1",
+            "status": "new",
+            "suggestion": "Change the status text to \"Suggesting an improvement to Ergon\".",
+            "times": 1,
+            "title": "Fix typo in status line",
+            "ts": 1796600084225,
+            "why": "The status line sometimes reads \"Sugesting an improvment to Ergon\", which is misspelled and looks sloppy."
+        }
+    ],
+    "version": null
+}

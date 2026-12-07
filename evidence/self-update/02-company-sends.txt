@@ -1,0 +1,10 @@
+{"status":"accepted","error":null}
+[
+  {
+    "area": "screen:ergon-work-status-line-shown-while-an-agent-is-workin",
+    "suggestion": "Change the status text to \"Suggesting an improvement to Ergon\".",
+    "times": 1,
+    "title": "Fix typo in status line",
+    "why": "The status line sometimes reads \"Sugesting an improvment to Ergon\", which is misspelled and looks sloppy."
+  }
+]

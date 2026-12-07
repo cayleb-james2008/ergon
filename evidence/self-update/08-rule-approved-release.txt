@@ -1,0 +1,21 @@
+== PC after the release
+ergon 0.51.11
+corrected words in the program: True
+misspelled words in the program: False
+
+Name                    Length
+----                    ------
+ergon.exe             19298816
+ergon.exe.prev        19298816
+ergon.exe.update.json       28
+ergon.exe.update.lock        0
+
+
+
+== Server after the release
+0.51.11
+rbo7ge4xelqumwvhg8ppk9qs:3a40194e8b7bf569f76dc67ca07ac35ac80370cb Up About a minute (healthy)
+== release downloads
+2026-12-06T19:41:13 release 192.168.50.11 /files/0.51.11/SHA256SUMS ergon-updater
+2026-12-06T19:41:13 release 192.168.50.11 /files/0.51.11/SHA256SUMS.sig ergon-updater
+2026-12-06T19:41:13 release 192.168.50.11 /files/0.51.11/ergon-x86_64-pc-windows-msvc.exe ergon-updater
