@@ -1,37 +1,139 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Warehouse board</title>
 <style>
-:root{color-scheme:light dark;--ink:#1f1f1e;--ink2:#4f5668;--bg:#fff;--line:#e4e2dc;--fill:#f5f4f0;--ok:#2f7d4f;--warn:#b26a00;--mute:#6b7285}
-@media(prefers-color-scheme:dark){:root{--ink:#ececea;--ink2:#b1b7c4;--bg:#1c1c1b;--line:#3a3a38;--fill:#262625;--ok:#6fcf97;--warn:#f2b24c;--mute:#959cad}}
-*{box-sizing:border-box}body{margin:0;padding:20px;font:15px/22px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
-main{max-width:820px;margin:0 auto}h1{font-size:26px;line-height:32px;font-weight:500;margin:0 0 4px}
-.sub{color:var(--ink2);margin:0 0 16px}.tag{display:inline-block;margin-left:8px;padding:0 8px;border:1px solid var(--line);border-radius:999px;font-size:13px;color:var(--ink2)}
-ul{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px}li.row{display:flex;gap:14px;padding:14px 16px;border-top:1px solid var(--line)}li.row:first-child{border-top:0}
-.code{flex:none;width:64px;font-size:16px;font-weight:500}.jobs{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}.none{color:var(--ink2)}
-.job{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.job b{font-weight:500;flex:1 1 220px}.job small{color:var(--ink2);flex:1 1 100%}
-select,input,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;height:34px;padding:0 10px}
-button{cursor:pointer}button:hover{background:var(--fill)}.add{display:flex;gap:8px}.add input{flex:1;min-width:0}
-.s-ready{color:var(--ok)}.s-hold{color:var(--warn)}.s-done{color:var(--mute)}:focus-visible{outline:2px solid var(--ink2);outline-offset:2px}
-#msg{color:var(--warn);min-height:22px;margin:8px 0 0}
-</style></head><body><main>
-<h1>Warehouse board</h1>
-<p class="sub">Each production line and the jobs on it. Changes by you or by your agent show up here within a few seconds.</p>
-<ul id="board"></ul><p id="msg" role="status"></p>
-</main><script>
-const API="/api/desk/board",ST=["open","hold","ready","done"],board=document.getElementById("board"),msg=document.getElementById("msg");
+:root{color-scheme:light dark;--page:#f1f3f7;--panel:#fff;--raised:#e9edf3;--hover:#dfe4ec;--line:#cdd3db;--frame:#7f8a9b;--field:#7b8594;--ink:#12161c;--muted:#465162;--accent:#88ae3f;--on-accent:#10170a;--ring:#46660d;--danger:#a4251c;
+--open:#dae0e9;--open-fg:#1c222b;--hold:#fbe9bf;--hold-fg:#5a3d00;--ready:#d9eab8;--ready-fg:#27400a;--done:#dae0e9;--done-fg:#465162;--blue:#c9dcf5;--pink:#f3cadb;--orange:#f8d3ab;--green:#c4e6cf;--purple:#dccff3;--marker:#1c222b;--marker-fg:#f1f3f7}
+@media(prefers-color-scheme:dark){:root{--page:#181c22;--panel:#1e232a;--raised:#282f38;--hover:#3d4652;--line:#434c59;--frame:#647081;--field:#8f9baa;--ink:#eceff3;--muted:#b2bac6;--ring:#a3c95d;--danger:#ff9d94;
+--open:#323a45;--open-fg:#eceff3;--hold:#4a3a14;--hold-fg:#f6dc9b;--ready:#2f4519;--ready-fg:#d3ea9f;--done:#323a45;--done-fg:#b4bcc8;--blue:#2c4468;--pink:#5a3348;--orange:#5e4020;--green:#1f5238;--purple:#47356b;--marker:#d5dbe3;--marker-fg:#14181d}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;gap:8px;padding:12px 16px;font:15px/22px Geist,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--page)}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;line-height:28px;font-weight:500;margin:0}header img{height:30px;width:auto;max-width:60vw}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.grow{flex:1}#legend{display:flex;gap:4px;margin:0;padding:0;list-style:none}#count{color:var(--muted);font-variant-numeric:tabular-nums}
+input,select,button,textarea{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--field);border-radius:6px;min-height:34px;padding:0 10px}
+button{cursor:pointer;border-color:var(--line)}button:hover{background:var(--hover)}:focus-visible{outline:2px solid var(--ring);outline-offset:1px}
+.primary,.primary:hover{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:500}
+#board{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:4px;margin:0;padding:1px}
+.row{flex:1 0 auto;display:flex;align-items:stretch;gap:6px;min-height:40px;padding:3px;border:1px solid var(--frame);border-radius:12px;background:var(--panel)}
+.mark{flex:none;width:92px;display:flex;align-items:center;justify-content:center;gap:6px;border-radius:8px;color:var(--muted);white-space:nowrap}
+.busy .mark{background:var(--marker);color:var(--marker-fg)}.mark b{font-size:16px;font-weight:600}.mark small{font-size:12px;font-variant-numeric:tabular-nums}
+.jobs{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:4px}
+.job{flex:1 1 300px;min-width:0;display:flex;align-items:center;gap:8px;padding:0 4px 0 2px;border-radius:8px;background:var(--raised)}
+.name{flex:1;min-width:0;display:flex;align-items:baseline;gap:10px;text-align:left;border:0;background:none;white-space:nowrap;overflow:hidden}
+.name b{font-weight:500;font-size:16px;overflow:hidden;text-overflow:ellipsis}.name span{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;flex:1 100 0}
+.ini{font-size:12px;font-weight:600;line-height:18px;padding:0 6px;border-radius:4px;background:var(--hover)}
+.blue{background:var(--blue)}.pink{background:var(--pink)}.orange{background:var(--orange)}.green{background:var(--green)}.purple{background:var(--purple)}
+.st{flex:none;display:flex;align-items:center;gap:4px;padding-left:8px;border-radius:6px;background:var(--open);color:var(--open-fg)}
+.st select{min-height:28px;border:0;background:transparent;color:inherit;font-size:13px;padding:0 4px;cursor:pointer}.st option{background:var(--panel);color:var(--ink)}
+.st svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.hold{background:var(--hold);color:var(--hold-fg)}.ready{background:var(--ready);color:var(--ready-fg)}.done{background:var(--done);color:var(--done-fg)}
+.job.is-done .name b{text-decoration:line-through;color:var(--muted)}
+.add{flex:none;border:0;background:none;color:var(--muted);white-space:nowrap}
+.dim{opacity:.35}
+.cam{flex:none;display:flex;align-items:center;justify-content:center;width:38px;padding:0;border:0;background:none;color:var(--muted)}.cam svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.boxes{flex:none;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}.short{color:var(--hold-fg);background:var(--hold);padding:0 6px;border-radius:4px}
+.found{border-top:1px solid var(--line);padding:10px 0}.found label{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-size:15px;margin:0}.found input[type=checkbox]{width:20px;min-height:20px;margin:1px 0 0;flex:none}
+.found small{display:block;color:var(--muted);font-size:13px}.warn{color:var(--hold-fg)!important}
+ul.items{margin:0 0 10px;padding:0;list-style:none;font-size:13px;color:var(--muted);max-height:30vh;overflow:auto}ul.items b{font-weight:500;color:var(--ink)}
+footer{display:flex;gap:8px;justify-content:center}#q{flex:1;max-width:420px;min-width:0}
+#msg{margin:0;color:var(--danger);text-align:center}#msg:empty{display:none}
+dialog{width:min(440px,calc(100vw - 24px));padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink)}dialog::backdrop{background:rgb(10 13 18/.6)}
+dialog h2{font-size:18px;font-weight:500;margin:0 0 12px}dialog label{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}
+dialog input,dialog select{display:block;width:100%;margin-top:2px;font-size:16px}
+.two{display:grid;grid-template-columns:1fr 1fr 90px;gap:8px}.acts{display:flex;gap:8px;margin-top:6px}#del{color:var(--danger)}#err{color:var(--danger);margin:0 0 8px}
+@media(max-width:699px){body{padding:8px}.cam{width:44px}.job .boxes{display:none}.mark{width:56px;flex-direction:column;gap:0}.mark small{line-height:16px}.row{min-height:56px}
+.jobs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity}.job{flex:0 0 100%;gap:4px;scroll-snap-align:start;flex-wrap:nowrap}.name{flex-direction:column;align-items:flex-start;justify-content:center;gap:0;min-height:48px}.name b,.name span{max-width:100%;flex:none}.ini{display:none}.st{padding-left:2px}.st svg{display:none}.name{padding:0 6px}.two{grid-template-columns:1fr 1fr}
+button,input,select{min-height:44px}.st select{min-height:36px}}
+</style></head><body>
+<header><span id="brand"></span><h1>Warehouse board</h1><span class="grow"></span><ul id="legend" aria-label="Initials"></ul><span id="count"></span></header>
+<main id="board" aria-label="Lines A to S"></main>
+<p id="msg" role="status"></p>
+<footer><input id="q" type="search" placeholder="Search jobs" aria-label="Search jobs"><button class="primary" id="new">Add job</button></footer>
+<dialog id="dlg" aria-labelledby="dh"><form id="f">
+<h2 id="dh"></h2>
+<label>Job<input name="title" required maxlength="120"></label>
+<label>Note<input name="details" maxlength="240"></label>
+<label>Job or PO number<input name="ref" maxlength="40"></label>
+<ul class="items" id="items"></ul>
+<div class="two"><label>Line<select name="line"></select></label><label>Status<select name="status"></select></label><label>Initials<input name="initials" maxlength="6"></label></div>
+<p id="err" role="alert"></p>
+<div class="acts"><button type="button" id="del">Delete</button><span class="grow"></span><button type="button" id="cancel">Cancel</button><button class="primary">Save</button></div>
+</form></dialog>
+<dialog id="scan" aria-labelledby="sh"><h2 id="sh"></h2><div id="found" aria-live="polite"></div><p id="serr" role="alert" class="warn"></p>
+<div class="acts"><button type="button" id="again">Another photo</button><span class="grow"></span><button type="button" id="sclose">Cancel</button><button type="button" class="primary" id="apply">Add</button></div></dialog>
+<input type="file" id="photo" accept="image/*" capture="environment" hidden>
+<script>
+const API="/api/desk/board",ST={open:"Open",hold:"On hold",ready:"Ready",done:"Done"},LINES=[..."ABCDEFGHIJKLMNOPQRS"];
+const ICON={open:'<circle cx="12" cy="12" r="9"/>',hold:'<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',ready:'<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',done:'<path d="M5 12.5 10 17l9-10"/>'};
+const $=id=>document.getElementById(id),board=$("board"),msg=$("msg"),dlg=$("dlg"),f=$("f");
+const CAM='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v13H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
-async function call(body){const r=await fetch(API,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
- const j=await r.json().catch(()=>({}));if(!r.ok){msg.textContent=(j.error||"That did not work.").replace(/^[a-z_]+: /,"");return null}msg.textContent="";return j}
-let last="";function draw(d){const now=JSON.stringify(d);if(now===last)return;last=now;if(board.contains(document.activeElement)&&document.activeElement.tagName=="INPUT"&&document.activeElement.value)return;
- board.replaceChildren(...d.lines.map(l=>{const li=el("li","row"),jobs=el("div","jobs");li.append(el("span","code","Line "+l.line),jobs);
-  if(!l.jobs.length)jobs.append(el("span","none","No jobs"));
-  for(const j of l.jobs){const row=el("div","job"),sel=el("select");sel.setAttribute("aria-label","Status of "+j.title);sel.className="s-"+j.status;
-   for(const s of ST){const o=el("option",null,s[0].toUpperCase()+s.slice(1));o.value=s;sel.append(o)}sel.value=j.status;
-   sel.onchange=async()=>{await call({action:"set_status",id:j.id,status:sel.value,expected_revision:j.revision});load()};
-   const rm=el("button",null,"Remove");rm.setAttribute("aria-label","Remove "+j.title);rm.onclick=async()=>{await call({action:"remove",id:j.id});load()};
-   row.append(el("b",null,j.title),sel,rm);if(j.details)row.append(el("small",null,j.details));jobs.append(row)}
-  const f=el("form","add"),i=el("input");i.placeholder="Add a job to line "+l.line;i.maxLength=120;i.setAttribute("aria-label","New job on line "+l.line);
-  const b=el("button",null,"Add");b.type="submit";f.append(i,b);f.onsubmit=async e=>{e.preventDefault();if(!i.value.trim())return;await call({action:"save",line:l.line,title:i.value});load()};
-  jobs.append(f);return li}))}
-async function load(){const d=await call();if(d)draw(d)}load();setInterval(load,4000);
+let data,last="",editing=null,legend={};
+async function call(body){let r,j={};try{r=await fetch(API,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});j=await r.json()}catch{}
+ if(!r||!r.ok)return {error:(j.error||"The board could not be reached. It will try again.").replace(/^[a-z_]+: /,"")};return j}
+async function load(){const d=await call();if(d.error){msg.textContent=d.error;last="";return}
+ const now=JSON.stringify(d);if(now===last||board.querySelector("select:focus"))return;last=now;data=d;msg.textContent="";draw()}
+const chip=(t,i)=>el(t,"ini "+(["blue","pink","orange","green","purple"].includes(legend[i])?legend[i]:""),i);
+function brand(b){const h=document.querySelector("h1"),src=b.logo||"";if(!src.startsWith("data:image/"))return;
+ const p=el("picture"),img=el("img");if((b.logo_dark||"").startsWith("data:image/")){const s=el("source");s.media="(prefers-color-scheme: dark)";s.srcset=b.logo_dark;p.append(s)}
+ img.src=src;img.alt=b.name||"";p.append(img);$("brand").replaceChildren(p);h.className="sr"}
+function draw(){const b=data.brand||{};legend=b.legend||{};brand(b);
+ $("legend").replaceChildren(...Object.keys(legend).map(i=>chip("li",i)));
+ $("count").textContent=data.job_count+(data.job_count===1?" job":" jobs");
+ const top=board.scrollTop;
+ board.replaceChildren(...data.lines.map(l=>{const row=el("section","row"+(l.jobs.length?" busy":"")),mark=el("div","mark"),jobs=el("div","jobs");
+  row.setAttribute("aria-label","Line "+l.line);mark.append(el("b",null,"Line "+l.line));
+  if(l.jobs.length){const t=el("small",null,l.jobs.filter(j=>j.status==="ready").length+"/"+l.jobs.length);t.title="Ready out of all jobs";mark.append(t)}
+  for(const j of l.jobs){const card=el("div","job is-"+j.status),name=el("button","name");card.dataset.text=(j.title+" "+j.details+" "+j.initials+" line "+l.line).toLowerCase();
+   name.type="button";name.title=j.title+(j.details?": "+j.details:"");name.append(el("b",null,j.title),el("span",null,j.details));name.onclick=()=>open(j,l.line);
+   const st=el("span","st "+j.status),sel=el("select");st.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+(ICON[j.status]||ICON.open)+'</svg>';
+   sel.setAttribute("aria-label","Status of "+j.title);for(const[v,t]of Object.entries(ST))sel.add(new Option(t,v));sel.value=j.status;
+   sel.onchange=async()=>{sel.blur();const r=await call({action:"set_status",id:j.id,status:sel.value,expected_revision:j.revision});last="";await load();if(r.error)msg.textContent=r.error};
+   st.append(sel);card.append(name);if(j.items?.length&&j.boxes?.length){const have=j.items.filter(i=>j.boxes.includes(i.box)).length;card.append(el("span","boxes"+(have<j.items.length?" short":""),have+"/"+j.items.length+" boxes"))}if(j.initials)card.append(chip("span",j.initials));card.append(st);jobs.append(card)}
+  const add=el("button","add","+ Add job");add.type="button";add.setAttribute("aria-label","Add job on line "+l.line);add.onclick=()=>open(null,l.line);
+  const cam=el("button","cam");cam.type="button";cam.innerHTML=CAM;cam.title="Scan packages";cam.setAttribute("aria-label","Scan packages for line "+l.line);cam.onclick=()=>scanFor(l.line);
+  jobs.append(add);row.append(mark,jobs,cam);return row}));
+ board.scrollTop=top;search()}
+function search(){const q=$("q").value.trim().toLowerCase();let first;
+ for(const c of board.querySelectorAll(".job")){const hit=!q||c.dataset.text.includes(q);c.classList.toggle("dim",!hit);if(q&&hit)first??=c}
+ return first}
+$("q").oninput=()=>search()?.scrollIntoView({block:"nearest",inline:"nearest"});
+function open(job,line){editing=job;f.reset();$("err").textContent="";$("del").textContent="Delete";$("del").hidden=!job;$("dh").textContent=job?"Edit job":"Add job";
+ for(const k of["title","details","initials","ref"])f.elements[k].value=job?.[k]||"";
+ $("items").replaceChildren(...(job?.items||[]).map(i=>{const li=el("li"),seen=job.boxes?.includes(i.box);li.append(el("b",null,"Box "+i.box+(job.boxes?.length?(seen?", here":", not scanned"):"")+": "),[i.qty,i.name,i.maker&&"("+i.maker+")"].filter(Boolean).join(" "));return li}));f.elements.line.value=line;f.elements.status.value=job?.status||"open";dlg.showModal();f.elements.title.focus()}
+async function done(body){const r=await call(body);if(r.error){$("err").textContent=r.error;return}dlg.close();last="";load()}
+f.onsubmit=e=>{e.preventDefault();const v=Object.fromEntries(new FormData(f));if(!v.title.trim())return;
+ done({action:"save",...v,...(editing?{id:editing.id,expected_revision:editing.revision}:{})})};
+$("del").onclick=()=>{if($("del").textContent==="Delete")$("del").textContent="Delete for good?";else done({action:"remove",id:editing.id})};
+$("cancel").onclick=()=>dlg.close();$("new").onclick=()=>open(null,"A");
+// Scanning: photograph labels, check what was found, then it goes on the line. Several photos add up.
+let scanLine="A",found=[],busy=false;const sdlg=$("scan"),photo=$("photo");
+function scanFor(line){scanLine=line;found=[];$("serr").textContent="";photo.value="";photo.click()}
+async function shrink(file){const img=await createImageBitmap(file),k=Math.min(1,1800/Math.max(img.width,img.height)),c=document.createElement("canvas");
+ c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+ let q=.9,url=c.toDataURL("image/jpeg",q);while(url.length>1e6&&q>.4)url=c.toDataURL("image/jpeg",q-=.1);return url}
+photo.onchange=async()=>{const file=photo.files[0];if(!file)return;busy=true;$("serr").textContent="";$("sh").textContent="Line "+scanLine;if(!sdlg.open)sdlg.showModal();results("Reading the photo…");
+ let r;try{const res=await fetch(API+"/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({image:await shrink(file)})});r=await res.json();if(!res.ok)throw new Error(r.error)}
+ catch(e){r={found:[]};$("serr").textContent=e.message||"That photo could not be read."}
+ busy=false;for(const n of r.found){const old=n.ref&&found.find(o=>o.ref===n.ref);if(old){old.boxes=[...new Set([...old.boxes,...n.boxes])];old.sure||=n.sure}else found.push({...n,use:!!n.record&&n.sure,title:n.record?.title||[n.read.customer,n.read.item].filter(Boolean).join(", ")})}
+ results()};
+function results(wait){const box=$("found");$("apply").disabled=$("again").disabled=!!wait;if(wait){box.replaceChildren(el("p",null,wait));return}
+ box.replaceChildren(...found.map(n=>{const d=el("div","found"),lab=el("label"),ck=el("input"),body=el("span");body.className="grow";ck.type="checkbox";ck.checked=n.use;ck.onchange=()=>{n.use=ck.checked;count()};
+  if(n.record){body.append(el("b",null,n.record.title),el("small",null,[n.ref,n.record.customer,n.on_board&&(n.on_board.line===scanLine?"already on this line":"will move here from line "+n.on_board.line)].filter(Boolean).join(" · ")));
+   const all=n.record.items||[],have=all.filter(i=>n.boxes.includes(i.box)||n.on_board?.boxes?.includes(i.box)),miss=all.filter(i=>!have.includes(i));
+   if(all.length)body.append(el("small",miss.length?"warn":"",miss.length?have.length+" of "+all.length+" boxes. Missing: "+miss.map(i=>i.box+" "+i.name).join("; "):"All "+all.length+" boxes are here"));
+   if(!n.sure)body.append(el("small","warn","Check this one: the name on the label did not match."))}
+  else{const i=el("input");i.value=n.title;i.maxLength=120;i.setAttribute("aria-label","Job name");i.placeholder="Type the job name";i.oninput=()=>{n.title=i.value;ck.checked=n.use=!!i.value.trim();count()};
+   body.append(el("small","warn","Not in the job records"+(n.ref?" ("+n.ref+")":"")+". Type it in."),i)}
+  lab.append(ck,body);d.append(lab);return d}));
+ if(!found.length)box.append(el("p",null,"No labels found. Move closer, or add the job by hand."));count()}
+function count(){const n=found.filter(x=>x.use&&x.title.trim()).length;$("apply").disabled=!n;$("apply").textContent="Add to line "+scanLine+(n>1?" ("+n+")":"")}
+$("apply").onclick=async()=>{$("apply").disabled=true;for(const n of found.filter(x=>x.use&&x.title.trim())){const j=n.on_board,rec=n.record||{};
+  const r=await call({action:"save",line:scanLine,boxes:n.boxes,...(j?{id:j.id}:{title:n.title,details:rec.details||"",initials:rec.initials||"",ref:n.ref||""})});
+  if(r.error){$("serr").textContent=r.error;$("apply").disabled=false;return}n.use=false}
+ sdlg.close();last="";load()};
+$("again").onclick=()=>{if(!busy){photo.value="";photo.click()}};$("sclose").onclick=()=>sdlg.close();
+for(const l of LINES)f.elements.line.add(new Option("Line "+l,l));for(const[v,t]of Object.entries(ST))f.elements.status.add(new Option(t,v));
+load();setInterval(load,4000);
 </script></body></html>

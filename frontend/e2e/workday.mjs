@@ -209,6 +209,16 @@ try {
       await frame.getByRole("button", { name: "Get a quote" }).click();
       await frame.getByText("Quote ready: $1,240.00").waitFor({ timeout: 5000 });
       await shot(mm, "11-app-in-library");
+      // Pinned to the sidebar, the app is one click away from anywhere.
+      await mm.getByRole("button", { name: "Back to library" }).click();
+      await mm.getByRole("button", { name: /^Pin Furniture estimator/ }).click();
+      await mm.getByRole("searchbox", { name: "Search the library" }).fill("zzzz");
+      await mm.getByText("Nothing matches").waitFor({ timeout: 5000 });
+      await mm.getByRole("searchbox", { name: "Search the library" }).fill("estimator");
+      await mm.getByRole("listitem").filter({ hasText: "Furniture estimator" }).first().waitFor({ timeout: 5000 });
+      await mm.getByRole("button", { name: "Chat", exact: true }).first().click();
+      await mm.getByRole("region", { name: "Pinned" }).getByRole("button", { name: "Furniture estimator" }).click();
+      await mm.frameLocator('iframe[title="Furniture estimator"]').getByRole("heading", { name: "Furniture estimator" }).waitFor({ timeout: 10000 });
       // The same app opens in the desk's right-hand workspace, still without a new tab.
       await mm.getByRole("button", { name: "Chat", exact: true }).first().click();
       await mm.getByRole("button", { name: "Workspace" }).click();

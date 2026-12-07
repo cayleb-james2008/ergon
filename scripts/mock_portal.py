@@ -33,13 +33,29 @@ def match(row, q, fields):
     return bool(q) and any(q in str(row[f]).lower() or str(row[f]).lower() in q for f in fields if row[f])
 
 
+STYLE = """:root{color-scheme:light dark;--page:#f1f3f7;--panel:#fff;--ink:#12161c;--muted:#465162;--line:#d5dae2;--open:#d9eab8;--open-fg:#27400a;--shut:#dae0e9}
+@media(prefers-color-scheme:dark){:root{--page:#181c22;--panel:#1e232a;--ink:#eceff3;--muted:#b2bac6;--line:#37404b;--open:#2f4519;--open-fg:#d3ea9f;--shut:#323a45}}
+body{margin:0;padding:24px 16px;font:15px/22px Geist,ui-sans-serif,system-ui,sans-serif;background:var(--page);color:var(--ink)}main{max-width:780px;margin:0 auto}
+h1{font-size:26px;line-height:32px;font-weight:500;margin:0 0 4px}p{margin:0 0 20px;color:var(--muted)}a{color:inherit}
+ul{list-style:none;margin:0;padding:0;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+li{display:grid;grid-template-columns:1fr auto;gap:2px 16px;padding:14px 16px;border-top:1px solid var(--line)}li:first-child{border:0}
+b{font-size:16px;font-weight:500;overflow-wrap:anywhere}small{font-size:13px;color:var(--muted)}.end{text-align:right;font-variant-numeric:tabular-nums}
+span{justify-self:end;align-self:start;padding:0 8px;border-radius:999px;font-size:13px;background:var(--shut)}span.open{background:var(--open);color:var(--open-fg)}"""
+
+
 def page(title, body):
-    return f"<!doctype html><meta charset=utf-8><title>{title}</title><body style='font:14px Arial;margin:24px;background:#eee'><h2>State Contract Vendor Portal</h2>{body}</body>"
+    return (f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            f"<title>{title}</title><style>{STYLE}</style><main><h1>State Contract Vendor Portal</h1>{body}</main></html>")
 
 
 def tickets_page():
-    rows = "".join(f"<tr><td>{html.escape(t['id'])}</td><td>{html.escape(t['account_id'])}</td><td>{html.escape(t.get('project',''))}</td><td>{html.escape(t['status'])}</td><td>${t['total_cents']/100:,.2f}</td><td>{html.escape(t['filed'])}</td></tr>" for t in reversed(TICKETS))
-    return page("Tickets", f"<p><a href=/new>File a new ticket</a></p><table border=1 cellpadding=6 cellspacing=0 bgcolor=white><tr><th>Ticket</th><th>Account</th><th>Project</th><th>Status</th><th>Quote total</th><th>Filed</th></tr>{rows}</table>")
+    names = {a["id"]: a["org"] for a in ACCOUNTS}
+    e = lambda v: html.escape(str(v))
+    rows = "".join(
+        f"<li><b>{e(t.get('project') or t['id'])}</b><span class='{'open' if t['status'] == 'open' else ''}'>{e(t['status'].capitalize())}</span>"
+        f"<small>{e(t['id'])}, {e(names.get(t['account_id'], t['account_id']))}, filed {e(t['filed'])}</small><div class=end>${t['total_cents']/100:,.2f}</div></li>"
+        for t in reversed(TICKETS))
+    return page("Tickets", f"<p>Quote tickets filed so far. <a href=/new>File a new ticket</a></p><ul>{rows}</ul>")
 
 
 class H(BaseHTTPRequestHandler):
@@ -61,7 +77,7 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/":
             return self.send(200, tickets_page(), "text/html")
         if u.path == "/new":
-            return self.send(200, page("New ticket", "<p>Account, contact, items, ship-to and need-by date are all required. (Filing by hand: look the account up, then each item's price, then type it all in.)</p>"), "text/html")
+            return self.send(200, page("New ticket", "<p><a href=/>Back to tickets</a></p><p>Account, contact, items, ship-to and need-by date are all required. (Filing by hand: look the account up, then each item's price, then type it all in.)</p>"), "text/html")
         if u.path == "/api/accounts":
             e, o = one("email"), one("org")
             hit = [a for a in ACCOUNTS if (e and e.lower().endswith("@" + a["domain"])) or match(a, o, ["org"])]

@@ -470,7 +470,7 @@ pub(super) fn try_route_company_work(
                         if !exists {
                             return Some(respond_err(stream, 404, "library item not found"));
                         }
-                        library::with_suite_lock(|| {
+                        library::with_suite_lock(&runtime.cfg.data_dir, || {
                             let mut suite = library::load_suite(&runtime.cfg.data_dir);
                             if suite.install(item_id) {
                                 library::save_suite(&runtime.cfg.data_dir, &suite);
@@ -606,7 +606,7 @@ pub(super) fn try_route_company_work(
                         ) {
                             Ok(item) => {
                                 lib.save(&root_cfg.data_dir);
-                                library::with_suite_lock(|| {
+                                library::with_suite_lock(&runtime.cfg.data_dir, || {
                                     let mut suite =
                                         library::load_suite(&runtime.cfg.data_dir);
                                     suite.install(&item.id);
@@ -657,6 +657,33 @@ pub(super) fn try_route_company_work(
             match crate::import::forget(&root_cfg.data_dir, &name) {
                 Ok(true) => respond_json(stream, 200, &json!({ "deleted": true })),
                 Ok(false) => respond_err(stream, 404, "no such source"),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        // One-file company preset: GET exports this box's customizations; POST previews
+        // ({"preset": {...}}) or applies ({"preset": {...}, "apply": true}) one. Admins only.
+        (m, "/api/company/preset") if m == "GET" || m == "POST" => {
+            if auth_enforced && !principal.is_some_and(|p| p.role.is_admin()) {
+                return Some(respond_err(stream, 403, "forbidden: only admins can export or apply a company preset"));
+            }
+            if m == "GET" {
+                let name = query_param(&req.query, "name").unwrap_or_else(|| "company".into());
+                return Some(respond_json(stream, 200, &preset::export(&root_cfg.data_dir, &name, records::now_millis())));
+            }
+            let body: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let apply = body["apply"].as_bool() == Some(true);
+            let res = if apply { preset::apply(&root_cfg.data_dir, &body["preset"]) } else { preset::preview(&root_cfg.data_dir, &body["preset"]) };
+            match res {
+                Ok(plan) => {
+                    if apply {
+                        *state.library.lock().unwrap_or_else(|p| p.into_inner()) = library::Library::load(&root_cfg.data_dir);
+                    }
+                    let files: Vec<Value> = plan.iter().map(|(p, s)| json!({"file": p, "state": s})).collect();
+                    respond_json(stream, 200, &json!({"applied": apply, "files": files}))
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }

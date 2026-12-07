@@ -13,9 +13,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
-static EVAL_LOCK: Mutex<()> = Mutex::new(());
 static EVAL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn private_evals_path(root_data_dir: &Path) -> PathBuf {
@@ -242,8 +240,8 @@ impl PrivateEvalSuite {
     }
 }
 
-fn with_eval_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = EVAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_eval_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(private_evals_path(dir));
     f()
 }
 
@@ -290,7 +288,7 @@ fn clean_text(field: &str, raw: &str, max_len: usize) -> Result<String, String> 
 }
 
 pub fn list_evals(root_data_dir: &Path) -> Vec<PrivateEvalSuite> {
-    with_eval_lock(|| load_unlocked(root_data_dir))
+    with_eval_lock(root_data_dir, || load_unlocked(root_data_dir))
 }
 
 pub fn create_eval(root_data_dir: &Path, payload: &Value) -> Result<PrivateEvalSuite, String> {
@@ -359,7 +357,7 @@ pub fn create_eval(root_data_dir: &Path, payload: &Value) -> Result<PrivateEvalS
         last_run_ms: None,
     };
 
-    with_eval_lock(|| {
+    with_eval_lock(root_data_dir, || {
         let mut evals = load_unlocked(root_data_dir);
         evals.push(suite.clone());
         save_unlocked(root_data_dir, &evals)?;
@@ -369,7 +367,7 @@ pub fn create_eval(root_data_dir: &Path, payload: &Value) -> Result<PrivateEvalS
 
 pub fn run_eval(root_data_dir: &Path, eval_id: &str) -> Result<PrivateEvalSuite, String> {
     let eid = eval_id.trim();
-    with_eval_lock(|| {
+    with_eval_lock(root_data_dir, || {
         let mut evals = load_unlocked(root_data_dir);
         let suite = evals
             .iter_mut()
@@ -453,7 +451,7 @@ pub fn reveal_eval(
     winner_override: Option<&str>,
 ) -> Result<PrivateEvalSuite, String> {
     let eid = eval_id.trim();
-    with_eval_lock(|| {
+    with_eval_lock(root_data_dir, || {
         let mut evals = load_unlocked(root_data_dir);
         let suite = evals
             .iter_mut()

@@ -12,9 +12,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
-static CHAMP_LOCK: Mutex<()> = Mutex::new(());
 static CHAMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn champions_path(root_data_dir: &Path) -> PathBuf {
@@ -71,8 +69,8 @@ impl TeamChampion {
     }
 }
 
-fn with_champ_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = CHAMP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_champ_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(champions_path(dir));
     f()
 }
 
@@ -119,7 +117,7 @@ fn clean_field(field: &str, raw: &str, max_len: usize) -> Result<String, String>
 }
 
 pub fn list_champions(root_data_dir: &Path) -> Vec<TeamChampion> {
-    with_champ_lock(|| load_champions_unlocked(root_data_dir))
+    with_champ_lock(root_data_dir, || load_champions_unlocked(root_data_dir))
 }
 
 pub fn upsert_champion(root_data_dir: &Path, payload: &Value) -> Result<TeamChampion, String> {
@@ -161,7 +159,7 @@ pub fn upsert_champion(root_data_dir: &Path, payload: &Value) -> Result<TeamCham
         .unwrap_or_else(|| "Thu 14:00-15:00".to_string());
 
     let now_ms = now_millis();
-    with_champ_lock(|| {
+    with_champ_lock(root_data_dir, || {
         let mut list = load_champions_unlocked(root_data_dir);
         if let Some(existing) = list.iter_mut().find(|c| {
             c.person_id.eq_ignore_ascii_case(&person_id) || c.name.eq_ignore_ascii_case(&name)

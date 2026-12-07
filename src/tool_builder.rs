@@ -11,15 +11,13 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::time::Instant;
 
 static SANDBOX_SEQ: AtomicU64 = AtomicU64::new(0);
 static PKG_SEQ: AtomicU64 = AtomicU64::new(0);
-static TOOL_PKG_LOCK: Mutex<()> = Mutex::new(());
 
-fn with_tool_pkg_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = TOOL_PKG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+fn with_tool_pkg_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(tool_packages_path(dir));
     f()
 }
 
@@ -497,11 +495,11 @@ fn save_unlocked(root_data_dir: &Path, packages: &[ToolPackage]) -> Result<(), S
 }
 
 pub fn load_tool_packages(root_data_dir: &Path) -> Vec<ToolPackage> {
-    with_tool_pkg_lock(|| load_unlocked(root_data_dir))
+    with_tool_pkg_lock(root_data_dir, || load_unlocked(root_data_dir))
 }
 
 pub fn get_tool_package(root_data_dir: &Path, id: &str) -> Option<ToolPackage> {
-    with_tool_pkg_lock(|| {
+    with_tool_pkg_lock(root_data_dir, || {
         load_unlocked(root_data_dir)
             .into_iter()
             .find(|p| p.id == id)
@@ -509,7 +507,7 @@ pub fn get_tool_package(root_data_dir: &Path, id: &str) -> Option<ToolPackage> {
 }
 
 pub fn list_tool_packages(root_data_dir: &Path) -> Vec<ToolPackage> {
-    with_tool_pkg_lock(|| {
+    with_tool_pkg_lock(root_data_dir, || {
         let mut pkgs = load_unlocked(root_data_dir);
         pkgs.sort_by_key(|p| std::cmp::Reverse(p.updated_ms));
         pkgs
@@ -598,7 +596,7 @@ pub fn stage_tool(
         updated_ms: now,
     };
 
-    with_tool_pkg_lock(|| {
+    with_tool_pkg_lock(root_data_dir, || {
         let mut pkgs = load_unlocked(root_data_dir);
         pkgs.push(pkg.clone());
         save_unlocked(root_data_dir, &pkgs)
@@ -651,7 +649,7 @@ pub fn park_tool_offer(
 
     pkg.decision_id = decision_id.clone();
     pkg.updated_ms = now_millis();
-    with_tool_pkg_lock(|| {
+    with_tool_pkg_lock(root_data_dir, || {
         let mut pkgs = load_unlocked(root_data_dir);
         if let Some(existing) = pkgs.iter_mut().find(|p| p.id == pkg.id) {
             existing.decision_id = decision_id;
@@ -686,7 +684,7 @@ pub fn settle_tool_offer_decision(
     };
 
     if !approve {
-        with_tool_pkg_lock(|| {
+        with_tool_pkg_lock(root_data_dir, || {
             let mut pkgs = load_unlocked(root_data_dir);
             if let Some(p) = pkgs.iter_mut().find(|p| p.id == pkg_id) {
                 p.status = "denied".to_string();
@@ -736,12 +734,12 @@ pub fn publish_and_install(
         )
         .map_err(|e| format!("publishing failed: {e}"))?;
     library.save(root_data_dir);
-    with_suite_lock(|| {
+    with_suite_lock(person_data_dir, || {
         let mut suite = load_suite(person_data_dir);
         suite.install(&item.id);
         save_suite(person_data_dir, &suite);
     });
-    with_tool_pkg_lock(|| {
+    with_tool_pkg_lock(root_data_dir, || {
         let mut pkgs = load_unlocked(root_data_dir);
         if let Some(p) = pkgs.iter_mut().find(|p| p.id == pkg.id) {
             p.status = "approved".to_string();

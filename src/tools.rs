@@ -1796,7 +1796,7 @@ pub fn execute_tool_full(
                     item.name
                 ));
             }
-            let installed_now = library::with_suite_lock(|| {
+            let installed_now = library::with_suite_lock(&cfg.data_dir, || {
                 let mut suite = library::load_suite(&cfg.data_dir);
                 let changed = suite.install(id);
                 if changed {
@@ -1915,7 +1915,11 @@ pub fn execute_tool_full(
                 model_id: cfg.model_id.clone(),
                 api_key: cfg.api_key.clone(),
             };
-            crate::desk::board::run(&root, &ctx.person_id, &args).map(|v| v.to_string())
+            crate::desk::board::run(&root, &ctx.person_id, &args).map(|mut v| {
+                // The logo and colours are for the page, not for the model.
+                if let Some(o) = v.as_object_mut() { o.remove("brand"); }
+                v.to_string()
+            })
         }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);

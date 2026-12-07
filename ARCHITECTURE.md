@@ -72,3 +72,11 @@ Ergon compiles into standalone native binaries (Rust server, native desktop WebV
 3. **Raw `TcpListener` + `rustls` over async Tokio/Axum stacks:** Eliminates async runtime overhead, compiles to compact single binaries with fast cold boot, and keeps SSE streaming (`RunEventBus`) and E2EE WebSocket framing straightforward to inspect.
 4. **Embedded JSON/JSONL atomic stores + `.history/` + `.bak` quarantine over Postgres:** Zero external services to install on laptops or office mini-PCs, with 1-file full-instance backup/restore (`ergon backup`) and human-auditable state.
 5. **Deterministic sandboxed execution for math & file structure:** LLMs plan swarms and synthesize prose/tools, while deterministic Rust handles `i128` exact-cent arithmetic, path confinement, and citation verification.
+
+---
+
+## 4. Swappable parts (Dec 2026 cleanup)
+
+- **Company preset (`src/preset.rs`, `GET/POST /api/company/preset`, admin only):** one JSON file carrying a company's library (tools, skills, apps, subagent prompts), tool packages, shared policies, model prices and the desk price book/directory. Export from one box, preview, apply on another; the old copy of every changed file is kept as `<file>.before-preset`. Secrets, logins, people's private memory and live work records are never included; the allow-list is `preset::PORTABLE`.
+- **Tool registry (`src/tool_registry.rs`):** one row per built-in tool (prompt line, main-agent-only, carries-chat, own-result). The system prompt and the agent loop read it, so adding or swapping a tool is one edit.
+- **Per-file locks (`lock_file!`):** state files are guarded by a lock keyed on the file's path, not a process-wide static, so one person's save never waits on another's. Modules still on the old `static Mutex<()>` pattern are listed in `docs/ARCHITECTURE-AUDIT.md`.
