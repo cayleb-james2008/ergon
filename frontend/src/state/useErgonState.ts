@@ -753,7 +753,19 @@ export function useErgonState() {
       if (!res.ok) {
         setBusy(false);
         setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
-        toast.error(res.error || "Could not reach your agent. Check your connection and retry.");
+        const noKey = /no model key/i.test(res.error || "");
+        // A failed send stays in the chat, in plain words, so nobody is left staring at a message with no answer.
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `reply-${Date.now()}`,
+            role: "assistant",
+            content: noKey
+              ? "I can't reach my AI yet, so I can't answer. Ask whoever set up Ergon to add the AI key, then send this again."
+              : "I couldn't reach my AI just now. Check your connection and send that again.",
+            ts_ms: Date.now(),
+          },
+        ]);
         return;
       }
 

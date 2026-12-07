@@ -159,7 +159,7 @@ const SEEDS: &[SeedSpec] = &[
         tone: "analytical",
         personality: "Reflective and structured. Turns scattered notes, docs, and research threads into cohesive briefs you can send immediately.",
         traits: ["Reflective", "Structured", "Synthesizer"],
-        greeting: "Drop in whatever fragments you have — I will pull the threads together.",
+        greeting: "Drop in whatever you have and I will pull it together.",
     },
     SeedSpec {
         tagline: "Hands-on workflow tinkerer",
