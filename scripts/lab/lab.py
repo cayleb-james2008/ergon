@@ -53,6 +53,8 @@ def alive(pidfile, what):
 
 def inside(d):
     pid = alive(f"{d}/world.pid", "world.py") or die(f"{os.path.basename(d)} is not running")
+    if os.stat(f"/proc/{pid}/ns/net").st_ino == os.stat("/proc/self/ns/net").st_ino:
+        return []  # already inside, as the operator's own Ergon is when it checks a computer
     return ["nsenter", "-t", str(pid), "-U", "-n", "--preserve-credentials"]
 
 
