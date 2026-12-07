@@ -23,11 +23,15 @@ await p.route("**/api/voice/stt", (r) => {
   const pcm = (r.request().postDataBuffer() || Buffer.alloc(44)).subarray(44);
   let peak = 0; for (let i = 0; i + 1 < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
   said.push(peak);
-  json(r, { ok: true, text: peak > 500 ? "What kind of jobs are on hold?" : "", latency_ms: 1, model: "stand-in" });
+  // First a clip with no speech in it, then the stray word a quiet room produces: neither was said to anyone.
+  if (said.length === 1) return json(r, { ok: true, text: "", speech: false, latency_ms: 1, model: "stand-in" });
+  if (said.length === 2) return json(r, { ok: true, text: "I'm", speech: true, latency_ms: 1, model: "stand-in" });
+  json(r, { ok: true, text: peak > 500 ? "What kind of jobs are on hold?" : "", speech: true, latency_ms: 1, model: "stand-in" });
 });
 await p.route("**/api/voice/tts", (r) => { tts.push(r.request().postData()); r.fulfill({ status: 200, contentType: "audio/wav", body: silentWav }); });
 
 await p.addInitScript(() => {
+  new MutationObserver(() => { if (document.body?.innerText.includes("didn't catch that")) window.__nudged = true; }).observe(document, { subtree: true, childList: true, characterData: true });
   window.__played = 0;
   const play = HTMLMediaElement.prototype.play;
   HTMLMediaElement.prototype.play = function (...a) { return play.apply(this, a).then((r) => { window.__played++; return r; }); };
@@ -39,7 +43,8 @@ await p.getByRole("button", { name: "Chat", exact: true }).or(p.getByRole("link"
 await p.locator("[data-voice-call-trigger]").first().click();
 await p.locator("[data-voice-call-active]").waitFor({ timeout: 8000 });
 ok("the call starts with no 'permission denied'", true);
-await p.getByText("What kind of jobs are on hold?").first().waitFor({ timeout: 15000 }).then(() => ok("what was said lands in the main chat", true), () => ok("what was said lands in the main chat", false));
+await p.getByText("What kind of jobs are on hold?").first().waitFor({ timeout: 40000 }).then(() => ok("what was said lands in the main chat", true), () => ok("what was said lands in the main chat", false));
+ok("noise and a stray word are left alone", said.length >= 3 && !(await p.evaluate(() => window.__nudged)) && !/^I'm$/m.test(await p.locator("#chat-spine-view").innerText()), `clips heard=${said.length}`);
 await p.getByText("Library", { exact: true }).first().click();
 ok("the pill stays while the rest of the app is used", await p.locator("[data-voice-call-active]").isVisible());
 await p.waitForTimeout(6000);
