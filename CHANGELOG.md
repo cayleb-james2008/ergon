@@ -6,6 +6,8 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+## 0.51.5 - 2026-12-07
+
 ### Added
 - **Company preset carries more**: the warehouse board, the shared drive's files and imported company records now travel in the one preset file too. Set `ERGON_PRESET_FILE` to a preset file and a new box loads it once on its first start.
 - **Agent brain**: a new entry in the left sidebar, just above Office desk. It opens a window with a map of what your agent remembers (people, places and things as rings, memories as dots, lines where they connect, in the same colours as the app). Search it, click anything to read it, filter by kind, and make the agent forget a memory. A switch at the top flips to the company's shared memory as a second, separate map, where people who may manage it can edit, remove or add notes.
