@@ -416,7 +416,7 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
 /// Writes a better wording from the current one and a counts-only summary of what went wrong.
 pub fn rewrite_with_model(cfg: &Config) -> impl Fn(&str, &str) -> Option<String> + '_ {
     move |current, summary| {
-        model_text(cfg, "You improve written instructions for an office assistant. Keep them short and keep every rule they already have.", &format!("Current instructions:\n{current}\n\nWhat went wrong: {summary}\n\nWrite the improved instructions only."))
+        model_text(cfg, "You improve written instructions for an office assistant. Keep them short and keep every rule they already have.", &format!("Current instructions:\n{current}\n\nWhat went wrong: {summary}\n\nA draft with a blank such as [name] or [date] left in it is thrown away, so never ask for placeholders: a missing detail is simply left out.\n\nWrite the improved instructions only."))
     }
 }
 
@@ -458,8 +458,11 @@ pub fn improve_cycle(ctx: &Ctx, now: u64) {
             let id = p["id"].as_str().unwrap_or("");
             if improve::test(root, id, &run).is_ok_and(|t| t["status"] == "ready") {
                 improve::auto_decide(root, id);
-                improve::post_cards(root, id, &admins);
             }
+        }
+        // Whatever waits for a person gets its card, however it arrived (a card is only ever posted once).
+        for p in improve::list(root).iter().filter(|p| p["status"] == "ready") {
+            improve::post_cards(root, p["id"].as_str().unwrap_or(""), &admins);
         }
     }
     improve::expire_old(root, now);

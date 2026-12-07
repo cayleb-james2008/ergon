@@ -184,8 +184,8 @@ pub fn validate_and_emit_from_args(
             .unwrap_or("card");
         obj.insert("id".to_string(), json!(next_card_id(kind_pfx)));
     }
-    // A summary card sent without a title gets one from its topic.
-    if card_val["kind"] == json!("SummaryCard") && card_val["title"].as_str().is_none_or(|t| t.trim().is_empty()) {
+    // A summary card with content but no title gets one from its topic; an empty one still errors, so the model fixes it.
+    if card_val["kind"] == json!("SummaryCard") && (card_val["fields"].as_array().is_some_and(|f| !f.is_empty()) || card_val["summary"].as_str().is_some_and(|t| !t.trim().is_empty())) && card_val["title"].as_str().is_none_or(|t| t.trim().is_empty()) {
         let t = match card_val["topic"].as_str() { Some("job") => "Job status", Some("email") => "Email draft", Some("estimate") => "Estimate", Some("change") => "Change", Some("website") => "Website", _ => "Summary" };
         card_val["title"] = json!(t);
     }

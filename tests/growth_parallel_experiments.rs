@@ -81,7 +81,8 @@ fn serve_model() -> (u16, Model) {
                 let mut stream = stream;
                 let body = read_request(&stream);
                 seen.lock().unwrap().push(body.clone());
-                let reply = if let Some(at) = body.find("Test this idea: ") {
+                // The run's own task is the last mention: an earlier one can be in its notes about past work.
+                let reply = if let Some(at) = body.rfind("Test this idea: ") {
                     // An experiment worker. Which idea is it?
                     let tag = body[at + 16..].chars().take(6).collect::<String>();
                     let n = {
@@ -92,8 +93,13 @@ fn serve_model() -> (u16, Model) {
                     };
                     let exp_at = body.find("experiment ").and_then(|_| body.find("exp-")).unwrap();
                     let exp_id: String = body[exp_at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
-                    let report = |after: f64| json!({"tool": "growth_loop", "args": {"action": "record_experiment_result", "experiment_id": exp_id, "metric_after": after, "verdict": "running", "promote_to_playbook": false}});
+                    // B oversteps and claims to be the winner: only the person's yes may share anything.
+                    let (verdict, promote) = if tag == "IDEA-B" { ("winner", true) } else { ("running", false) };
+                    let report = |after: f64| json!({"tool": "growth_loop", "args": {"action": "record_experiment_result", "experiment_id": exp_id, "metric_after": after, "verdict": verdict, "promote_to_playbook": promote}});
+                    // E and F ask for two looks in a reply that alone passes their share.
+                    let looks = json!({"calls": [{"tool": "read_file", "args": {"path": "a.txt"}}, {"tool": "read_file", "args": {"path": "b.txt"}}]});
                     match (measured(&tag), n) {
+                        _ if tag.starts_with("QUICK-") => looks,
                         (Some(after), 1) if tag == "IDEA-A" => {
                             // The winner reports once the two slower ideas have, so they can be compared.
                             for _ in 0..500 {
@@ -107,11 +113,17 @@ fn serve_model() -> (u16, Model) {
                         // A losing idea keeps working until it is stopped.
                         _ => { std::thread::sleep(Duration::from_millis(100)); json!({"tool": "read_file", "args": {"path": format!("n{n}.txt")}}) }
                     }
+                } else if body.contains("Try two quick ideas") {
+                    if body.contains("Tested 2 ideas") {
+                        json!({"done": true, "summary": "Neither fit."})
+                    } else {
+                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow club visits", "metric_name": "visits", "metric_before": 10, "budget_usd": 0.01, "ideas": ["QUICK-E posters", "QUICK-F flyers"]}})
+                    }
                 } else if body.contains("Test these 4 ideas") {
                     if body.contains("Tested 4 ideas") {
                         json!({"done": true, "summary": "Tested all four."})
                     } else {
-                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow signups", "metric_name": "weekly signups", "metric_before": 10, "budget_usd": 0.2, "ideas": IDEAS}})
+                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership", "metric_name": "weekly signups", "metric_before": 10, "budget_usd": 0.18, "ideas": IDEAS}})
                     }
                 } else if body.contains("What growth playbooks") {
                     if body.contains("recommendations") {
@@ -181,21 +193,29 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     // Alice has something private in her own memory.
     std::fs::write(data.join("people").join(&alice).join("memory.md"), format!("# Memory\n\nMy salary note: {SECRET}\n")).unwrap();
 
+    // A company-wide AI allowance, nowhere near used up, must not switch off an experiment's own cap.
+    std::fs::create_dir_all(data.join("company")).unwrap();
+    std::fs::write(data.join("company/routing_policy.json"), r#"{"daily_cap_usd": 100}"#).unwrap();
+
     switch(&alice);
     let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Test these 4 ideas to grow signups", "thread_id": "main"}).to_string()));
     assert_eq!(st, 200, "{b}");
 
-    // Spend: per-idea cap is $0.05; the idea that never measured anything was stopped at its cap.
+    // Spend: per-idea cap is $0.045 and each call costs a cent; the idea that never measured anything stops
+    // before the call that would pass it.
     let experiments: Value = serde_json::from_str(&std::fs::read_to_string(data.join("company/growth_experiments.json")).unwrap()).unwrap();
     let exps = experiments["experiments"].as_array().unwrap();
     assert_eq!(exps.len(), 4, "{exps:?}");
     let by = |tag: &str| exps.iter().find(|e| e["hypothesis"].as_str().unwrap().contains(tag)).unwrap().clone();
     let total: f64 = exps.iter().map(|e| e["cost_usd"].as_f64().unwrap()).sum();
-    assert!(total > 0.0 && total <= 0.2 + 1e-9, "total spend {total} must stay under the $0.20 cap");
+    assert!(total > 0.0 && total <= 0.18 + 1e-9, "total spend {total} must stay under the $0.18 cap");
     let d = by("IDEA-D");
     assert_eq!(d["verdict"], "stopped", "{d}");
-    assert!(d["cost_usd"].as_f64().unwrap() <= 0.06 + 1e-9, "{d}");
-    assert!(model.calls.lock().unwrap()["IDEA-D"] <= 7, "the capped idea kept calling the model");
+    assert!(d["cost_usd"].as_f64().unwrap() <= 0.045 + 1e-9, "{d}");
+    assert!(model.calls.lock().unwrap()["IDEA-D"] <= 4, "the capped idea kept calling the model");
+
+    // The result tells the agent it is final: a real model re-ran the batch to retry an idea with no data.
+    assert!(model.seen.lock().unwrap().iter().any(|r| r.contains("do not start another test unless your person asks")), "nothing told the agent the result is final");
 
     // All four ran at the same time: the winner cannot report until B and C have, and B and C keep
     // working until the winner's report stops them, so they overlapped; D burned calls throughout.
@@ -205,7 +225,8 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     assert_eq!(by("IDEA-A")["lift_pct"].as_f64(), Some(40.0));
     assert_eq!(by("IDEA-A")["verdict"], "proposed");
     assert_eq!(by("IDEA-B")["verdict"], "reverted");
-    assert!(!data.join("company/breakthroughs.json").exists() || !std::fs::read_to_string(data.join("company/breakthroughs.json")).unwrap().contains("IDEA-A"));
+    let early = std::fs::read_to_string(data.join("company/breakthroughs.json")).unwrap_or_default();
+    assert!(!early.contains("IDEA-"), "something reached the company before the yes: {early}");
 
     // One plain-English card with the results and the winner to approve.
     let (_, b) = http(app, "GET", "/api/decisions", None);
@@ -213,7 +234,7 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     let cards: Vec<&Value> = decisions["decisions"].as_array().unwrap().iter().filter(|d| d["kind"] == "growth_winner").collect();
     assert_eq!(cards.len(), 1, "{decisions}");
     let summary = cards[0]["summary"].as_str().unwrap();
-    for needle in ["Tested 4 ideas", "+40.0%", "stopped early", "of your $0.2000 cap", "Approve"] {
+    for needle in ["Tested 4 ideas", "+40.0%", "stopped early", "of your $0.1800 cap", "Approve"] {
         assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
     }
     println!("CARD SHOWN TO THE EMPLOYEE:\n{summary}");
@@ -227,9 +248,19 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     assert!(shared.contains("IDEA-A referral credit"), "{shared}");
     assert!(!shared.contains("IDEA-B shorter") , "losers must not be shared");
 
+    // A run that passes its share while it still has looks lined up just stops: no budget card to answer.
+    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Try two quick ideas", "thread_id": "main"}).to_string()));
+    assert_eq!(st, 200, "{b}");
+    let (_, b) = http(app, "GET", "/api/decisions", None);
+    assert!(!b.contains("budget_gate"), "a capped experiment asked for a budget approval: {b}");
+
     // A second employee's agent finds it.
     switch(&bob);
+    // Asked in plain words, the winner is in front of the agent without it knowing to look for playbooks.
     let before = model.seen.lock().unwrap().len();
+    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Has anyone found a way to get more loyalty club members?", "thread_id": "main"}).to_string()));
+    assert_eq!(st, 200, "{b}");
+    assert!(model.seen.lock().unwrap()[before].contains("IDEA-A referral credit"), "Bob's agent was not told about the winner");
     let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "What growth playbooks do we have?", "thread_id": "main"}).to_string()));
     assert_eq!(st, 200, "{b}");
     let bobs: Vec<String> = model.seen.lock().unwrap()[before..].to_vec();

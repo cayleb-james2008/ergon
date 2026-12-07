@@ -2225,7 +2225,7 @@ fn system_prompt_for_session(
         harness_steward::render_overlay_for_prompt(&cfg.data_dir, task),
         context_synthesis::render_context_digest_for_prompt(&cfg.data_dir),
         growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
-    );
+    ) + &playbooks::render_for_prompt(&root_dir, task);
     let method_pack_block = library::render_method_pack_for_prompt();
     let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
         Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
@@ -2614,48 +2614,6 @@ pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<
 fn names_a_file(r: &str) -> bool {
     let file = r.split('#').next().unwrap_or("");
     file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
-}
-
-/// A summary card already shows its fields: keep only the sentences that add something (email drafts keep their whole text).
-fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> String {
-    let mut vals: Vec<String> = Vec::new();
-    for c in cards {
-        if let crate::contracts::UiCard::SummaryCard { topic, title, fields, .. } = c {
-            if topic == "email" {
-                return summary;
-            }
-            vals.push(title.to_lowercase());
-            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).map(str::to_lowercase));
-        }
-    }
-    vals.retain(|v| v.len() >= 3);
-    if vals.is_empty() {
-        return summary;
-    }
-    let says_card = |s: &str| { let s = s.to_lowercase(); vals.iter().any(|v| s.contains(v.as_str())) };
-    // A sentence ends at . ! ? followed by a space or the end, so "$5,720.00" and "Quote.docx" stay whole.
-    let sentences = |p: &str| -> Vec<String> {
-        let (mut out, mut cur, mut it) = (Vec::new(), String::new(), p.chars().peekable());
-        while let Some(c) = it.next() {
-            cur.push(c);
-            if matches!(c, '.' | '!' | '?') && it.peek().is_none_or(|n| n.is_whitespace()) {
-                out.push(std::mem::take(&mut cur).trim().to_string());
-            }
-        }
-        out.push(cur.trim().to_string());
-        out.into_iter().filter(|x| !x.is_empty()).collect()
-    };
-    let paras: Vec<String> = summary
-        .split('\n')
-        .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
-        .filter(|l| !l.is_empty())
-        .collect();
-    // Sentences left after the trim: the opening one comes back only when what is left would point at nothing, or is empty.
-    let first = sentences(&summary).into_iter().next().unwrap_or_default();
-    let rest = paras.join("\n");
-    let lead = rest.split_whitespace().next().unwrap_or("").trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
-    let dangling = ["that", "this", "it", "its", "those", "these", "they", "both", "also", "there's", "one", "so", "but", "and", "then"].contains(&lead.as_str());
-    if first.is_empty() || rest.starts_with(&first) { rest } else if rest.is_empty() || dangling { if rest.is_empty() { first } else { format!("{first}\n{rest}") } } else { rest }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -3774,6 +3732,8 @@ fn run_loop(
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
     let mut trouble_since: Option<std::time::Instant> = None;
+    // What the last model call cost: a hard cap stops before a call that size would pass it.
+    let mut next_cost = 0.0_f64;
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -3786,7 +3746,8 @@ fn run_loop(
                 return Err("run stopped early: this experiment is behind the others".to_string());
             }
             let total_spent = gate.prior_spent_usd + run_usage.cost_usd;
-            if gate.hard_cap && total_spent >= gate.retainer_budget_usd {
+            // Calls already lined up are paid for, so only a new model call is held to the estimate.
+            if gate.hard_cap && (total_spent >= gate.retainer_budget_usd || (queued.is_empty() && total_spent + next_cost > gate.retainer_budget_usd + 1e-9)) {
                 return Ok(LoopOutcome {
                     summary: format!(
                         "Stopped at its spend cap (${:.4} of ${:.4}).",
@@ -3956,6 +3917,9 @@ fn run_loop(
             call_usage.latency_ms,
             call_cost,
         );
+        if call_cost > 0.0 {
+            next_cost = call_cost;
+        }
         let step_usage_json = call_usage.to_json(call_cost);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -4037,7 +4001,7 @@ fn run_loop(
             }
             let summary = if space_files::current().is_some() { spaces::tidy_reply(summary) } else { summary };
             return Ok(LoopOutcome {
-                summary: if live.is_some() && allow_delegate { with_sources(without_card_repeats(summary, ui_cards_acc), ledger) } else { summary },
+                summary: if live.is_some() && allow_delegate { with_sources(summary, ledger) } else { summary },
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
@@ -5373,7 +5337,12 @@ fn run_agent_inner(
             hard_cap: true,
             stop_early: options.stop_early.clone(),
         });
-    let budget_gate_cfg = allowance_gate.or(cap_gate).or_else(|| active_eng.as_ref().and_then(|(e, _)| {
+    // The tighter limit stops first: a company allowance must not switch off an experiment's own cap.
+    let spend_gate = match (allowance_gate, cap_gate) {
+        (Some(a), Some(c)) if c.retainer_budget_usd <= a.retainer_budget_usd - a.prior_spent_usd => Some(c),
+        (a, c) => a.or(c),
+    };
+    let budget_gate_cfg = spend_gate.or_else(|| active_eng.as_ref().and_then(|(e, _)| {
         if e.retainer_budget_usd <= 0.0 {
             return None;
         }
@@ -6093,19 +6062,6 @@ fn run_agent_inner(
 mod v010_hardening_tests {
     use super::*;
 
-    #[test]
-    fn answer_lines_repeating_the_card_are_dropped() {
-        let card = |topic: &str| crate::contracts::UiCard::SummaryCard { id: "c".into(), topic: topic.into(), title: "T".into(), status: None, summary: None, fields: vec![json!({"label": "Price", "value": "$410"})], link_url: None, link_label: None };
-        let text = "Price is now $410.\nConfirm the old list first.".to_string();
-        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
-        assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
-        assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
-        let money = "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.".to_string();
-        assert_eq!(without_card_repeats(money, &[card("change")]), "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.");
-        assert_eq!(without_card_repeats("It is $410 now. That is up from before.".into(), &[card("change")]), "It is $410 now.\nThat is up from before.");
-        let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
-        assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
-    }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;

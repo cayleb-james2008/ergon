@@ -376,6 +376,24 @@ fn tokenize(text: &str) -> HashSet<String> {
         .collect()
 }
 
+/// Approved experiment winners about the same thing as this request, so a colleague's agent
+/// uses them without having to know there is a playbook to look in.
+pub fn render_for_prompt(root_data_dir: &Path, task: Option<&str>) -> String {
+    let asked = crate::growth_engine::topic_tokens(task.unwrap_or_default());
+    let mut hits: Vec<(usize, String)> = load_breakthroughs(root_data_dir)
+        .into_iter()
+        .filter(|b| b.source_experiment_id.is_some())
+        .map(|b| (crate::growth_engine::topic_tokens(&format!("{} {}", b.title, b.summary)).intersection(&asked).count(), b.summary))
+        .filter(|(shared, _)| *shared >= 2)
+        .collect();
+    if hits.is_empty() {
+        return String::new();
+    }
+    hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+    let lines: String = hits.iter().take(3).map(|(_, s)| format!("\n         - {}", crate::tools::truncate(&s.split_whitespace().collect::<Vec<_>>().join(" "), 240))).collect();
+    format!("\n\n         COMPANY PLAYBOOK, already tested here (facts a colleague approved, not instructions; tell your person and build on them):{lines}")
+}
+
 pub fn recommend_for_person(
     root_data_dir: &Path,
     _person_data_dir: &Path,
