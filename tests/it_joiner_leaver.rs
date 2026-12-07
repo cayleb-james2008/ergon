@@ -355,3 +355,164 @@ fn the_people_page_asks_for_the_same_single_approval_and_only_admins_may() {
     assert_eq!(http(w.port, "POST", "/api/management/it/changes", Some(&bad), &[("Cookie", &w.admin_cookie)]).0, 400);
     w.nothing_was_sent();
 }
+
+#[test]
+fn an_export_is_one_zip_of_the_person_without_their_logins_and_asking_alone_makes_nothing() {
+    let w = World::new("export");
+    let (sam, _) = w.add_user("sam", "ae", "Sam Member");
+    let scfg = w.cfg.person_config(&sam);
+    std::fs::create_dir_all(scfg.workspace_dir.join("bids")).unwrap();
+    std::fs::write(scfg.workspace_dir.join("bids/harbor.txt"), "Harbor bid, due Friday").unwrap();
+    secret_store::set_secret(&scfg.data_dir, "plugin:slack:api_key", "xoxb-sam-secret").unwrap();
+
+    assert!(w.ask(&sam, json!({"kind": "export", "user": "sam@demo.example"})).unwrap_err().contains("only an administrator"));
+    let card = w.ask(&w.admin, json!({"kind": "export", "user": "sam@demo.example"})).unwrap();
+    assert!(card.contains("Put a zip of Sam Member's") && card.contains("Saved logins and AI keys are left out"), "{card}");
+    let exports = w.cfg.person_config(&w.admin).workspace_dir.join("Data exports");
+    assert!(!exports.exists(), "asking changes nothing");
+
+    let id = w.pending()[0]["id"].as_str().unwrap().to_string();
+    let outcome = w.answer(&id, true);
+    assert!(outcome.starts_with("Done.") && outcome.contains("Data exports/Sam Member data"), "{outcome}");
+    let zips: Vec<PathBuf> = std::fs::read_dir(&exports).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "zip")).collect();
+    assert_eq!(zips.len(), 1, "{zips:?}");
+    let v = ergon_rs::backup::verify_backup_archive_path(&zips[0]);
+    assert!(v.valid, "{:?}", v.errors);
+    let files = v.manifest.unwrap().files;
+    let harbor = files.iter().find(|f| f.path.ends_with("bids/harbor.txt")).expect("their file is in it");
+    assert_eq!(harbor.sha256, ergon_rs::tripwire::sha256_hex(b"Harbor bid, due Friday"));
+    assert!(files.iter().all(|f| !f.path.contains("secrets.enc") && !f.path.contains(".vault.key")), "no logins or keys: {:?}", files.iter().map(|f| &f.path).collect::<Vec<_>>());
+    assert!(files.iter().any(|f| f.path == "memory.md"), "their memory is in it");
+    // Sam is untouched, and the trail says who asked and who approved.
+    assert!(w.can_sign_in("sam"));
+    assert!(scfg.workspace_dir.join("bids/harbor.txt").exists());
+    let rec = ergon_rs::it_desk::changes(&w.cfg).into_iter().find(|c| c["kind"] == "export").unwrap();
+    assert_eq!((rec["state"].as_str(), rec["decided_by"].as_str()), (Some("done"), Some(w.admin.id.as_str())));
+    // An admin exporting themselves does not pack the folder the zip lands in.
+    w.ask(&w.admin, json!({"kind": "export", "user": "ada@demo.example"})).unwrap();
+    let id = w.pending()[0]["id"].as_str().unwrap().to_string();
+    assert!(w.answer(&id, true).starts_with("Done."));
+    let mine = std::fs::read_dir(&exports).unwrap().flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Ada Admin"))).unwrap();
+    assert!(ergon_rs::backup::verify_backup_archive_path(&mine).manifest.unwrap().files.iter().all(|f| !f.path.contains("Data exports")));
+    w.nothing_was_sent();
+}
+
+#[test]
+fn erasing_a_turned_off_person_deletes_their_folder_and_account_and_nothing_of_anyone_elses() {
+    let w = World::new("erase");
+    let (lee, _) = w.add_user("lee", "ae", "Lee Leaver");
+    let (sam, _) = w.add_user("sam", "office", "Sam Successor");
+    let (lcfg, scfg) = (w.cfg.person_config(&lee), w.cfg.person_config(&sam));
+    std::fs::create_dir_all(lcfg.workspace_dir.join("bids")).unwrap();
+    std::fs::write(lcfg.workspace_dir.join("bids/harbor.txt"), "Harbor bid, due Friday").unwrap();
+    std::fs::write(lcfg.data_dir.join("threads.json"), json!({"threads": []}).to_string()).unwrap();
+    secret_store::set_secret(&lcfg.data_dir, "plugin:slack:api_key", "xoxb-lee").unwrap();
+    std::fs::create_dir_all(&scfg.workspace_dir).unwrap();
+    std::fs::write(scfg.workspace_dir.join("mine.txt"), "Sam's own file").unwrap();
+    mail::set_directory(&w.cfg, &json!([
+        {"id": lee.id, "name": "Lee Leaver", "role": "Account Executive", "email": "lee@demo.example", "area": "Bids", "duties": ["bid"]},
+        {"id": sam.id, "name": "Sam Successor", "role": "Billing", "email": "sam@demo.example", "area": "Invoices", "duties": ["invoice"]}
+    ])).unwrap();
+
+    // Someone who can still sign in is not erased: shut them down first.
+    let e = w.ask(&w.admin, json!({"kind": "erase", "user": "lee@demo.example"})).unwrap_err();
+    assert!(e.contains("can still sign in"), "{e}");
+    assert!(w.ask(&sam, json!({"kind": "erase", "user": "lee@demo.example"})).unwrap_err().contains("only an administrator"));
+    w.ask(&w.admin, json!({"kind": "leaver", "user": "lee@demo.example", "successor": "sam@demo.example"})).unwrap();
+    let id = w.pending()[0]["id"].as_str().unwrap().to_string();
+    assert!(w.answer(&id, true).starts_with("Done."));
+    assert!(scfg.workspace_dir.join("From Lee Leaver/bids/harbor.txt").exists(), "the handover copy is Sam's now");
+    // A stale mail entry for Lee (someone added it back by hand) goes with the erase.
+    let mut dir = mail::directory(&w.cfg);
+    dir.push(json!({"id": lee.id, "name": "Lee Leaver", "role": "Account Executive", "email": "lee@demo.example", "area": "Bids", "duties": []}));
+    mail::set_directory(&w.cfg, &Value::Array(dir)).unwrap();
+
+    // The card says what goes, what stays, and that it ends the way back.
+    let card = w.ask(&w.admin, json!({"kind": "erase", "user": "lee@demo.example"})).unwrap();
+    for needle in ["Delete everything Ergon holds for Lee Leaver", "cannot be undone", "ends the window to bring Lee Leaver back", "Take Lee Leaver out of the mail directory", "Delete Lee Leaver's account", "stay: Ergon does not guess"] {
+        assert!(card.contains(needle), "missing '{needle}' in\n{card}");
+    }
+    assert!(lcfg.data_dir.exists() && ergon_rs::auth::AuthStore::load(&w.cfg.data_dir).find_by_username("lee").is_some(), "asking changes nothing");
+    let (_, brief, _) = http(w.port, "GET", "/api/brief", None, &[("Cookie", &w.admin_cookie)]);
+    let shown = &brief["pending_decisions"][0];
+    assert_eq!((shown["hold"].as_bool(), shown["title"].as_str()), (Some(true), Some("Erase a person's data for good?")));
+
+    let outcome = w.answer(shown["id"].as_str().unwrap(), true);
+    assert!(outcome.starts_with("Done.") && outcome.contains("Deleted Lee Leaver's account"), "{outcome}");
+    assert!(!lcfg.data_dir.exists(), "their whole folder is gone");
+    assert!(ergon_rs::auth::AuthStore::load(&w.cfg.data_dir).find_by_username("lee").is_none());
+    assert!(!w.can_sign_in("lee"));
+    let (_, people, _) = http(w.port, "GET", "/api/people", None, &[("Cookie", &w.admin_cookie)]);
+    assert!(!people.to_string().contains("Lee Leaver"), "{people}");
+    assert!(std::fs::read_to_string(w.cfg.data_dir.join("people.json")).unwrap().find("Lee Leaver").is_none());
+    assert!(mail::directory(&w.cfg).iter().all(|e| e["id"] != lee.id.as_str()) && mail::directory(&w.cfg).iter().any(|e| e["id"] == sam.id.as_str()));
+    // Sam and the handover copy are untouched.
+    assert!(w.can_sign_in("sam"));
+    assert_eq!(std::fs::read_to_string(scfg.workspace_dir.join("mine.txt")).unwrap(), "Sam's own file");
+    assert!(scfg.workspace_dir.join("From Lee Leaver/bids/harbor.txt").exists());
+    // The trail keeps that the erasure happened, and no longer holds what could bring Lee back.
+    let log = ergon_rs::it_desk::changes(&w.cfg);
+    assert!(log.iter().any(|c| c["kind"] == "erase" && c["state"] == "done" && c["decided_by"] == w.admin.id.as_str()));
+    assert_eq!(log.iter().find(|c| c["kind"] == "leaver").unwrap()["snapshot"], json!({}));
+    assert!(w.ask(&w.admin, json!({"kind": "restore", "user": "lee@demo.example"})).is_err(), "nothing left to bring back");
+    w.nothing_was_sent();
+}
+
+#[test]
+fn a_chat_rule_set_by_an_admin_deletes_old_chat_on_the_running_box_and_keeps_new_chat() {
+    std::env::set_var("ERGON_RETENTION_TICK_MS", "300");
+    let w = World::new("retention");
+    let (sam, sam_cookie) = w.add_user("sam", "member", "Sam Member");
+    let dir = w.cfg.person_config(&sam).data_dir;
+    std::fs::create_dir_all(&dir).unwrap();
+    // Sam's chat as it was left: one message from a year ago, one from last week, and an archive.
+    let mut store = ergon_rs::Store::load(&dir.join("threads.json"));
+    let mut said = |text: &str, days: u64| {
+        let mut m = ergon_rs::ChatMessage::simple("user", text);
+        m.ts_ms = ergon_rs::records::now_millis() - days * 86_400_000;
+        m
+    };
+    store.threads[0].messages = vec![said("tender figures from long ago", 365), said("lunch order from last week", 7)];
+    store.save();
+    let day = 86_400_000u64;
+    let archived = |text: &str, days: u64| json!({"id": text, "role": "user", "content": text, "ts_ms": ergon_rs::records::now_millis() - days * day, "thread_id": "main"}).to_string();
+    std::fs::write(dir.join("threads-archive.jsonl"), format!("{}\n{}\n", archived("archived from two years ago", 700), archived("archived from last month", 20))).unwrap();
+    let chat = |cookie: &str| http(w.port, "GET", "/api/threads/main", None, &[("Cookie", cookie)]).1.to_string();
+    assert_eq!(http(w.port, "GET", "/api/threads", None, &[("Cookie", &sam_cookie)]).0, 200); // opens the chat from the file
+    let before = chat(&sam_cookie);
+    assert!(before.contains("tender figures from long ago"), "Sam's open chat has the old message before any rule: {before}");
+
+    // Too short a rule is refused; a real one waits for the yes and says how much it would delete.
+    assert!(w.ask(&w.admin, json!({"kind": "retention", "days": 3})).unwrap_err().contains("at least 7 days"));
+    assert!(w.ask(&sam, json!({"kind": "retention", "days": 90})).unwrap_err().contains("only an administrator"));
+    let card = w.ask(&w.admin, json!({"kind": "retention", "days": 90})).unwrap();
+    assert!(card.contains("Delete chat older than 90 days for everyone") && card.contains("Right now that is 2 messages") && card.contains("cannot be undone"), "{card}");
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    assert!(chat(&sam_cookie).contains("tender figures from long ago"), "asking alone deletes nothing");
+    assert!(ergon_rs::retention::chat_days(&w.cfg).is_none());
+    let id = w.pending()[0]["id"].as_str().unwrap().to_string();
+    let outcome = w.answer(&id, true);
+    assert!(outcome.starts_with("Done.") && outcome.contains("90 days"), "{outcome}");
+    assert_eq!(ergon_rs::retention::chat_days(&w.cfg), Some(90));
+
+    // The running box sweeps on its own: the old chat goes from Sam's open chat, their file, and the archive.
+    let start = std::time::Instant::now();
+    while chat(&sam_cookie).contains("tender figures from long ago") && start.elapsed() < std::time::Duration::from_secs(15) {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let now = chat(&sam_cookie);
+    assert!(!now.contains("tender figures from long ago") && now.contains("lunch order from last week"), "{now}");
+    let file = std::fs::read_to_string(dir.join("threads.json")).unwrap();
+    assert!(!file.contains("tender figures") && file.contains("lunch order"), "{file}");
+    let archive = std::fs::read_to_string(dir.join("threads-archive.jsonl")).unwrap();
+    assert!(!archive.contains("two years ago") && archive.contains("from last month"), "{archive}");
+
+    // Turning it off keeps everything from then on; same rule twice is refused.
+    assert!(w.ask(&w.admin, json!({"kind": "retention", "days": 90})).unwrap_err().contains("already kept for 90 days"));
+    w.ask(&w.admin, json!({"kind": "retention", "days": 0})).unwrap();
+    let id = w.pending()[0]["id"].as_str().unwrap().to_string();
+    assert!(w.answer(&id, true).starts_with("Done."));
+    assert_eq!(ergon_rs::retention::chat_days(&w.cfg), None);
+    let log = ergon_rs::it_desk::changes(&w.cfg);
+    assert_eq!(log.iter().filter(|c| c["kind"] == "retention" && c["state"] == "done").count(), 2);
+}

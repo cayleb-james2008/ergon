@@ -85,6 +85,7 @@ pub mod quality_bar;
 pub mod readiness;
 pub mod receipts;
 pub mod records;
+pub mod retention;
 pub mod remote_tunnel;
 pub mod routines;
 pub mod scheduler;
@@ -1466,6 +1467,7 @@ fn archive_old_messages(save_path: Option<&Path>, t: &mut Thread) {
             moved.push(i);
         }
     }
+    lock_file!(dir.join("threads-archive.jsonl")); // the retention sweep rewrites this file
     let appended = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -2304,7 +2306,7 @@ fn system_prompt_for_session(
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"leaver email\", \"successor\": \"who takes over, by email\", \"window_days\": 30} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), or bring a recent leaver back (restore: user). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), or set how many days chat is kept for everyone (retention: days, 0 keeps all). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
