@@ -1,0 +1,59 @@
+name: json-mode-trial
+
+# One-off trial, removed before this branch merges: the chat agent with and without strict JSON replies
+# (ERGON_JSON_MODE=chat), same build, same six everyday tasks, same model, run side by side. Only a push to the
+# trial branch starts it, never a pull request, so a copy of this repo cannot read the key.
+on:
+  push:
+    branches: [claude/project-thread-mqs6q1]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: ${{ matrix.arm.name }}
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        arm:
+          - { name: as-is, json: "" }
+          - { name: json-chat, json: chat }
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build Ergon
+        run: cargo build --locked --bin ergon
+      - name: Six everyday tasks, six times, on the real AI
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          ERGON_JSON_MODE: ${{ matrix.arm.json }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 6 --out eval.json "${{ matrix.arm.name }}=target/debug/ergon" | tee eval.txt
+      - name: Show the result
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/model-key"
+          { echo '```'; tail -n 1 eval.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
