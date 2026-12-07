@@ -78,7 +78,17 @@ fn view(root: &Config, b: &Value) -> Value {
         let code = c.to_string();
         json!({"line": code, "jobs": jobs.iter().filter(|j| s(j, "line") == code).collect::<Vec<_>>()})
     }).collect();
-    json!({"ok": true, "sample_data": jobs.iter().any(|j| s(j, "id").starts_with("sample-")), "job_count": jobs.len(), "lines": lines, "brand": b["brand"]})
+    json!({"ok": true, "sample_data": jobs.iter().any(|j| s(j, "id").starts_with("sample-")), "job_count": jobs.len(), "by_status": by_status(&jobs), "lines": lines, "brand": b["brand"]})
+}
+
+/// How many jobs are in each state, counted here so nobody has to count the cards.
+fn by_status<'a>(jobs: impl IntoIterator<Item = &'a Value>) -> Value {
+    let mut n = serde_json::Map::new();
+    for j in jobs {
+        let c = n.entry(s(j, "status").to_string()).or_insert(json!(0));
+        *c = json!(c.as_u64().unwrap_or(0) + 1);
+    }
+    Value::Object(n)
 }
 
 /// One board action: get, find, save, set_status or remove. Writes name who made them.
@@ -95,7 +105,7 @@ pub fn run(root: &Config, who: &str, args: &Value) -> Result<Value, String> {
                 && (line.is_empty() || s(j, "line") == line)
                 && (status.is_empty() || s(j, "status") == status)
         }).collect();
-        return Ok(json!({"ok": true, "count": hits.len(), "matches": hits}));
+        return Ok(json!({"ok": true, "count": hits.len(), "by_status": by_status(hits.iter().copied()), "matches": hits}));
     }
     if !["save", "set_status", "remove"].contains(&action) {
         return Err("action must be get, find, save, set_status or remove".to_string());

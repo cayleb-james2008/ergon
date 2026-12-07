@@ -44,6 +44,10 @@ fn agent_and_people_share_one_board() {
     let board = tool(json!({"action": "get"})).unwrap();
     assert_eq!(board["lines"].as_array().unwrap().len(), 19);
     assert_eq!(board["sample_data"], json!(true));
+    // Counts come from the tool, so an answer never has to add up cards.
+    let by = board["by_status"].as_object().unwrap();
+    assert_eq!(by.values().map(|n| n.as_u64().unwrap()).sum::<u64>(), board["job_count"].as_u64().unwrap());
+    assert_eq!(by["open"], json!(4));
     assert!(board["brand"].is_null(), "logo and colours are for the page, not the model");
     let hit = tool(json!({"action": "find", "text": "harbor"})).unwrap();
     assert_eq!(hit["count"], json!(1));
