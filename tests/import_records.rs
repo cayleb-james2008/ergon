@@ -328,9 +328,18 @@ fn messy_exports_old_encodings_title_lines_and_odd_separators_still_read_right()
     // Excel's "Unicode Text": UTF-16 with a byte-order mark and tabs.
     let mut u: Vec<u8> = vec![0xFF, 0xFE];
     for unit in "id\tnote\n1\tcaf\u{e9} order\n2\tplain\n".encode_utf16() { u.extend_from_slice(&unit.to_le_bytes()); }
-    std::fs::write(ws.join("excel.txt.csv"), u).unwrap();
-    assert_eq!(run(json!({ "source": "excel", "file": "excel.txt.csv" })).unwrap()["rows"], 2);
+    std::fs::write(ws.join("excel.txt"), u).unwrap();
+    assert_eq!(run(json!({ "source": "excel", "file": "excel.txt" })).unwrap()["rows"], 2);
     assert_eq!(found("caf%C3%A9")["total"], 1);
+
+    // Counting and totalling is done by the tool, never by hand: European and US number styles both add up.
+    run(json!({ "source": "pay", "columns": ["Vendor", "Status", "Paid"], "rows": [["Kessler", "Offen", "1.234,50"], ["kessler ", "Erledigt", "10,25"], ["Kessler", "Offen", "$ 1,000.00"], ["Dalton", "Offen", "99"]] })).unwrap();
+    let wrong = execute_tool_full(&cfg, &ctx, "tally_imported", &json!({ "source": "pay", "where": { "vendor": "KESSLER" } })).unwrap_err();
+    assert!(wrong.contains("Columns: Vendor, Status, Paid"), "{wrong}");
+    let t: Value = serde_json::from_str(&execute_tool_full(&cfg, &ctx, "tally_imported", &json!({ "source": "pay", "where": { "Vendor": "KESSLER" }, "sum": "Paid" })).unwrap()).unwrap();
+    assert_eq!((t["rows"].clone(), t["sum"].clone()), (json!(3), json!(2244.75)), "{t}");
+    let g: Value = serde_json::from_str(&execute_tool_full(&cfg, &ctx, "tally_imported", &json!({ "source": "pay", "group_by": "Status" })).unwrap()).unwrap();
+    assert_eq!(g["groups"][0], json!({ "value": "Offen", "rows": 3, "sum": 0.0 }));
 }
 
 #[test]
