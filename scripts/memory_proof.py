@@ -9,7 +9,8 @@ worded differently from the memories, twice over:
 
   python3 scripts/memory_proof.py target/release/ergon --real-model URL,MODEL,KEYFILE --model-dir DIR [--only N]
 
-DIR holds tokenizer.json, model.safetensors and config.json. Needs the real model's key (never printed).
+DIR holds tokenizer.json, model.safetensors and config.json; left out, the box fetches the pinned files itself.
+Needs the real model's key (never printed).
 """
 import argparse, json, os, shutil, sys, tempfile, time
 
@@ -19,7 +20,7 @@ import loadtest as lt  # noqa: E402
 ap = argparse.ArgumentParser()
 ap.add_argument("binary")
 ap.add_argument("--real-model", required=True, help="URL,MODEL,KEYFILE")
-ap.add_argument("--model-dir", required=True)
+ap.add_argument("--model-dir", help="folder with the three model files; left out, the box downloads the pinned model itself, which proves that path too")
 ap.add_argument("--only", type=int, default=0, help="ask just the first N questions")
 args = ap.parse_args()
 url, model, keyfile = args.real_model.split(",")
@@ -32,7 +33,7 @@ questions = bench["questions"][: args.only or None]
 def run(variant):
     tmp = tempfile.mkdtemp(prefix=f"memory-proof-{variant}-")
     data = os.path.join(tmp, "data")
-    if variant == "local model":
+    if variant == "local model" and args.model_dir:
         os.makedirs(os.path.join(data, "models", "embed"))
         for name in ("tokenizer.json", "model.safetensors", "config.json"):
             shutil.copy(os.path.join(args.model_dir, name), os.path.join(data, "models", "embed", name))
@@ -47,7 +48,7 @@ def run(variant):
         for m in bench["memories"]:
             st, js = c.req("POST", "/api/memory/hindsight/retain", {"kind": m["kind"], "content": m["content"], "entities": m["entities"]})
             assert st == 201, (st, js)
-        for _ in range(120):  # the model loads in the background after start
+        for _ in range(600):  # the model loads (and, with no --model-dir, downloads) in the background after start
             st, js = c.req("GET", "/api/memory/hindsight?all=1")
             if js.get("embedder") == ("local model" if variant == "local model" else "built-in"):
                 break

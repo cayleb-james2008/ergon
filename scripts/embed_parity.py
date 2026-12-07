@@ -17,8 +17,13 @@ edge = [
     "price ($5,000) — USD/EUR; co-op's #1 pick, 12-foot lengths",
     "日本語のテキスト and English mixed together",
     "tab\tseparated\nand\nnewlines",
-    "word " * 800,  # longer than 512 pieces
+    "pasted\u00adword with a soft hyphen, a zero\u200bwidth space and a \ufeffbyte-order mark",
+    "全角の句読点、これはテスト。「引用」！ price，list：ok？",
+    "emoji 🚚 arrows → currency € £ ¥ and symbols ± × ÷",
 ]
+# Longer than 512 pieces, and not one repeated word, so a different length limit shows up.
+longest = " ".join(m["content"] for m in bench["memories"]) * 3
+edge.append(longest)
 texts = [m["content"] for m in bench["memories"]] + [q["q"] for q in bench["questions"] + bench["timed"]] + bench["unrelated"] + edge
 vectors = StaticModel.from_pretrained(sys.argv[1]).encode(texts)
 json.dump({"texts": texts, "vectors": [[float(x) for x in v] for v in vectors]}, open(os.path.join(sys.argv[1], "parity.json"), "w"))

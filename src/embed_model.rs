@@ -1,6 +1,6 @@
 //! A small open-source embedding model that runs on the box: no paid API, no GPU, about 30 MB.
 //!
-//! It is a Model2Vec "static" model (minishlab/blink-8M): the text is cut into BERT word pieces, every
+//! It is a Model2Vec "static" model (minishlab/potion-base-8M, MIT): the text is cut into BERT word pieces, every
 //! piece has one learned vector, and the text's vector is their average. Memory recall uses it once its
 //! files are on the box and falls back to the built-in hashed vectors until then (or when the policy
 //! forbids the one-time download).
@@ -13,8 +13,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use unicode_normalization::UnicodeNormalization;
 
-/// Model2Vec cuts a text to its first 512 pieces.
-const MAX_TOKENS: usize = 512;
+/// Model2Vec cuts a text to its first 512 pieces unless the model's config says otherwise.
+const DEFAULT_MAX_TOKENS: usize = 512;
 
 /// Where a similarity starts to count as "about the same thing". Hashed and neural vectors sit on different scales.
 #[derive(Clone, Copy, Debug)]
@@ -32,11 +32,14 @@ pub(crate) struct Cut {
 /// can collide to 0.38 in 256 hashed slots, so the link floor sits at 0.5.
 const HASHED_CUT: Cut = Cut { semantic: 0.3, temporal: 0.1, link: 0.5 };
 /// Hindsight's own floors for neural embeddings (0.3, 0.1 and 0.7) moved to where this model's scores sit.
-const STATIC_CUT: Cut = Cut { semantic: 0.3, temporal: 0.1, link: 0.5 };
+const STATIC_CUT: Cut = Cut { semantic: 0.22, temporal: 0.1, link: 0.45 };
 
 /// The embedder memory uses right now: the local model when loaded, the hashed stand-in otherwise.
 #[derive(Clone)]
-pub(crate) struct Embedder(Option<Arc<StaticModel>>);
+pub(crate) struct Embedder {
+    model: Option<Arc<StaticModel>>,
+    cut: Cut,
+}
 
 static LOADED: Mutex<Option<Arc<StaticModel>>> = Mutex::new(None);
 
@@ -45,22 +48,29 @@ pub fn current_name() -> &'static str {
 }
 
 pub(crate) fn current() -> Embedder {
-    Embedder(LOADED.lock().ok().and_then(|g| g.clone()))
+    match LOADED.lock().ok().and_then(|g| g.clone()) {
+        Some(model) => Embedder { model: Some(model), cut: STATIC_CUT },
+        None => Embedder::hashed(),
+    }
 }
 
 impl Embedder {
-    #[cfg(test)]
     pub(crate) fn hashed() -> Self {
-        Embedder(None)
+        Embedder { model: None, cut: HASHED_CUT }
     }
 
     #[cfg(test)]
     pub(crate) fn of(model: StaticModel) -> Self {
-        Embedder(Some(Arc::new(model)))
+        Embedder { model: Some(Arc::new(model)), cut: STATIC_CUT }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_cut(self, cut: Cut) -> Self {
+        Embedder { cut, ..self }
     }
 
     pub(crate) fn vec(&self, text: &str) -> Vec<f32> {
-        match &self.0 {
+        match &self.model {
             Some(m) => m.encode(text),
             None => embed_256d(text).to_vec(),
         }
@@ -68,11 +78,11 @@ impl Embedder {
 
     /// Which kind of vectors memory is using, as the memory screen and the proof scripts report it.
     pub(crate) fn name(&self) -> &'static str {
-        if self.0.is_some() { "local model" } else { "built-in" }
+        if self.model.is_some() { "local model" } else { "built-in" }
     }
 
     pub(crate) fn cut(&self) -> Cut {
-        if self.0.is_some() { STATIC_CUT } else { HASHED_CUT }
+        self.cut
     }
 }
 
@@ -96,6 +106,7 @@ pub(crate) struct StaticModel {
     mapping: Option<Vec<u32>>,
     weights: Option<Vec<f32>>,
     normalize: bool,
+    max_tokens: Option<usize>,
 }
 
 impl StaticModel {
@@ -115,6 +126,12 @@ impl StaticModel {
             .collect();
         let ids = vocab.values().max().map_or(0, |&m| m as usize + 1);
         let lowercase = n["lowercase"].as_bool().unwrap_or(true);
+
+        let max_tokens = match &cfg["max_length"] {
+            Value::Null if cfg.get("max_length").is_none() => Some(DEFAULT_MAX_TOKENS),
+            Value::Null => None,
+            v => Some(v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("bad max_length in config.json")?),
+        };
 
         let tensors = read_safetensors(safetensors)?;
         let emb = ["embeddings", "0", "embedding.weight"].iter().find_map(|k| tensors.get(*k)).ok_or("no embeddings tensor")?;
@@ -146,6 +163,7 @@ impl StaticModel {
             mapping,
             weights,
             normalize: cfg["normalize"].as_bool().unwrap_or(true),
+            max_tokens,
         })
     }
 
@@ -153,7 +171,7 @@ impl StaticModel {
     pub(crate) fn encode(&self, text: &str) -> Vec<f32> {
         let mut sum = vec![0.0_f32; self.dim];
         let mut used = 0_usize;
-        for tok in self.token_ids(text).into_iter().take(MAX_TOKENS).filter(|&t| Some(t) != self.unk) {
+        for tok in self.token_ids(text).into_iter().take(self.max_tokens.unwrap_or(usize::MAX)).filter(|&t| Some(t) != self.unk) {
             let row = self.mapping.as_ref().and_then(|m| m.get(tok as usize)).map_or(tok as usize, |&r| r as usize);
             let Some(vec) = self.table.get(row * self.dim..(row + 1) * self.dim) else { continue };
             let scale = self.weights.as_ref().and_then(|w| w.get(tok as usize)).copied().unwrap_or(1.0);
@@ -204,7 +222,7 @@ impl StaticModel {
         let text: String = if self.strip_accents { text.nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect() } else { text.to_string() };
         let (mut words, mut cur) = (Vec::new(), String::new());
         for c in text.chars() {
-            if self.clean_text && (c == '\0' || c == '\u{fffd}' || (c.is_control() && !c.is_whitespace())) {
+            if self.clean_text && (c == '\0' || c == '\u{fffd}' || (c.is_control() && !c.is_whitespace()) || is_invisible(c)) {
                 continue;
             }
             if c.is_whitespace() || is_punctuation(c) || (self.chinese_spaced && is_cjk(c)) {
@@ -227,10 +245,21 @@ impl StaticModel {
     }
 }
 
-// shortcut: Rust has no general-category lookup, so non-ASCII punctuation is the Latin-1, General Punctuation
-// and CJK marks BERT's vocabularies actually contain; upgrade if a model needs more.
+// shortcut: Rust has no general-category lookup, so the non-ASCII punctuation and invisible format marks are the
+// common ones (Latin-1, General Punctuation, CJK and full-width forms, soft hyphens, zero-width spaces, byte-order
+// marks) written out; upgrade if a model needs more.
 fn is_punctuation(c: char) -> bool {
-    c.is_ascii_punctuation() || matches!(c, '\u{a1}' | '\u{a7}' | '\u{ab}' | '\u{b6}' | '\u{b7}' | '\u{bb}' | '\u{bf}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205e}' | '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{3011}')
+    c.is_ascii_punctuation()
+        || matches!(c, '\u{a1}' | '\u{a7}' | '\u{ab}' | '\u{b6}' | '\u{b7}' | '\u{bb}' | '\u{bf}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205e}')
+        || matches!(c, '\u{3001}'..='\u{3003}' | '\u{3008}'..='\u{3011}' | '\u{3014}'..='\u{301f}' | '\u{30fb}' | '\u{fe10}'..='\u{fe19}' | '\u{fe30}'..='\u{fe52}' | '\u{fe54}'..='\u{fe61}')
+        // Full-width forms: only the punctuation among them (not the full-width $ + < = > ^ ` | ~).
+        || matches!(c, '\u{ff01}'..='\u{ff03}' | '\u{ff05}'..='\u{ff0a}' | '\u{ff0c}'..='\u{ff0f}' | '\u{ff1a}' | '\u{ff1b}' | '\u{ff1f}' | '\u{ff20}' | '\u{ff3b}'..='\u{ff3d}' | '\u{ff3f}' | '\u{ff5b}' | '\u{ff5d}' | '\u{ff5f}'..='\u{ff65}')
+}
+
+/// Format and private-use characters BERT's cleaner drops: soft hyphen, zero-width spaces and joiners,
+/// direction marks, word joiners, the byte-order mark.
+fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{e000}'..='\u{f8ff}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
 }
 
 fn is_cjk(c: char) -> bool {
@@ -346,6 +375,10 @@ mod tests {
 
     /// A model with nine pieces and four dimensions: price and estimate lean the same way, invoice and pdf do not.
     fn tiny(extra: &[(&str, &str, &[usize], Vec<u8>)], normalize: bool) -> Result<StaticModel, String> {
+        tiny_with(extra, &format!(r#"{{"normalize": {normalize}}}"#))
+    }
+
+    fn tiny_with(extra: &[(&str, &str, &[usize], Vec<u8>)], config: &str) -> Result<StaticModel, String> {
         let tok = r###"{"normalizer":{"type":"BertNormalizer","clean_text":true,"handle_chinese_chars":true,"strip_accents":null,"lowercase":true},
             "model":{"type":"WordPiece","unk_token":"[UNK]","continuing_subword_prefix":"##","max_input_chars_per_word":100,
             "vocab":{"[UNK]":0,"estimate":1,"price":2,"##s":3,"pdf":4,"cafe":5,",":6,"invoice":7,"##d":8}}}"###;
@@ -359,7 +392,7 @@ mod tests {
         }
         let head = serde_json::to_vec(&header).unwrap();
         let file: Vec<u8> = [(head.len() as u64).to_le_bytes().to_vec(), head, data].concat();
-        StaticModel::from_files(tok.as_bytes(), &file, format!(r#"{{"normalize": {normalize}}}"#).as_bytes())
+        StaticModel::from_files(tok.as_bytes(), &file, config.as_bytes())
     }
 
     #[test]
@@ -396,6 +429,26 @@ mod tests {
     }
 
     #[test]
+    fn invisible_marks_and_full_width_punctuation_are_handled_like_the_reference_library() {
+        let m = tiny(&[], true).unwrap();
+        assert_eq!(m.token_ids("estimate\u{200b}s"), vec![1, 3], "a zero-width space vanishes, it does not split the word");
+        assert_eq!(m.token_ids("\u{feff}price inv\u{ad}oice"), vec![2, 7], "a byte-order mark and a soft hyphen vanish");
+        assert_eq!(m.token_ids("price\u{ff0c}pdf"), vec![2, 0, 4], "a full-width comma stands alone");
+        assert_eq!(m.token_ids("price\u{ff04}pdf"), vec![0], "a full-width dollar sign is a symbol, not punctuation");
+    }
+
+    #[test]
+    fn the_models_own_length_limit_is_used() {
+        let long = "price invoice pdf cafe";
+        assert_eq!(tiny(&[], false).unwrap().encode(long), tiny_with(&[], r#"{"normalize": false, "max_length": 8192}"#).unwrap().encode(long));
+        let cut = tiny_with(&[], r#"{"normalize": false, "max_length": 2}"#).unwrap();
+        assert_eq!(cut.encode(long), cut.encode("price invoice"), "only the first two pieces count");
+        let none = tiny_with(&[], r#"{"normalize": false, "max_length": null}"#).unwrap();
+        assert_eq!(none.encode(long), tiny(&[], false).unwrap().encode(long), "null means no limit");
+        assert!(tiny_with(&[], r#"{"max_length": "a lot"}"#).is_err());
+    }
+
+    #[test]
     fn half_precision_numbers_are_read_correctly() {
         assert_eq!((half(0x3c00), half(0xc000), half(0x0000)), (1.0, -2.0, 0.0));
         assert_eq!(half(0x0001), 2f32.powi(-24));
@@ -418,7 +471,7 @@ mod tests {
     fn the_embedder_falls_back_to_hashed_vectors_with_their_own_floors() {
         let h = Embedder::hashed();
         assert_eq!(h.vec("estimate price").len(), 256);
-        assert!(h.cut().semantic < Embedder::of(tiny(&[], true).unwrap()).cut().semantic);
+        assert_ne!(h.cut().semantic, Embedder::of(tiny(&[], true).unwrap()).cut().semantic, "each kind of vector has its own floor");
         assert!(prepare(Path::new("/nonexistent/embed"), &[], false).is_err(), "no files, no model, no crash");
     }
 
@@ -527,10 +580,18 @@ mod tests {
         println!("question vs other memories : median {:.2}  p90 {:.2}  p99 {:.2}  max {:.2}", at(&other, 0.5), at(&other, 0.9), at(&other, 0.99), other[other.len() - 1]);
         println!("unrelated question, best   : median {:.2}  max {:.2}", at(&strays, 0.5), strays[strays.len() - 1]);
 
-        let (hashed, real) = (score(&Embedder::hashed(), &b, now), score(&Embedder::of(model), &b, now));
+        let model = Embedder::of(model);
+        let (hashed, real) = (score(&Embedder::hashed(), &b, now), score(&model, &b, now));
         println!("{:>14} {:>6} {:>6} {:>6} {:>6} {:>10}", "", "@1", "@3", "@5", "MRR", "unrelated answered");
         for (name, s) in [("hashed", hashed), ("local model", real)] {
             println!("{name:>14} {:>6.2} {:>6.2} {:>6.2} {:>6.2} {:>4}/{}", s[0], s[1], s[2], s[3], s[4], s[5]);
+        }
+        // Where the floors should sit: the meaning floor with the link floor held, then the link floor with the meaning floor held.
+        println!("{:>20} {:>6} {:>6} {:>6} {:>6} {:>10}", "meaning / link", "@1", "@3", "@5", "MRR", "unrelated answered");
+        let held = STATIC_CUT;
+        for (semantic, link) in [(0.15, held.link), (0.18, held.link), (0.2, held.link), (0.22, held.link), (0.25, held.link), (0.3, held.link), (0.35, held.link), (held.semantic, 0.3), (held.semantic, 0.35), (held.semantic, 0.55), (held.semantic, 0.65)] {
+            let s = score(&model.clone().with_cut(Cut { semantic, link, ..held }), &b, now);
+            println!("{:>13.2} / {:<4.2} {:>6.2} {:>6.2} {:>6.2} {:>6.2} {:>4}/{}", semantic, link, s[0], s[1], s[2], s[3], s[4], s[5]);
         }
         assert!(real[3] > hashed[3] && real[1] >= hashed[1] && real[4] <= hashed[4], "the model must find more without answering more unrelated questions");
     }
