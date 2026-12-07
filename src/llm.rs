@@ -740,6 +740,19 @@ pub fn think_next_step(on: bool) {
     THINK.with(|t| t.set(on));
 }
 
+/// Whether a failed call is the service's passing trouble (overloaded, rate limited, unreachable).
+pub fn may_pass(friendly: &str) -> bool {
+    ["The AI model service is busy", "The AI model service is having trouble", "Ergon could not reach the AI model"]
+        .iter()
+        .any(|p| friendly.starts_with(p))
+}
+
+/// How long a task waits for a service in trouble before it gives up. A model on this computer is down, not busy.
+pub fn patience(cfg: &Config) -> std::time::Duration {
+    let secs = std::env::var("ERGON_MODEL_PATIENCE_SECS").ok().and_then(|v| v.trim().parse().ok());
+    std::time::Duration::from_secs(secs.unwrap_or(if crate::is_loopback_url(&cfg.model_base_url) { 0 } else { 120 }))
+}
+
 pub fn call_model_with_usage_streaming(
     cfg: &Config,
     session: &str,
