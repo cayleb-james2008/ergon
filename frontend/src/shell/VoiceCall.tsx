@@ -173,15 +173,28 @@ export function VoiceCall({
         setErrorMsg(stt.error);
         return listening();
       }
-      const text = stt.data.text.trim();
-      if (!text) return listening();
+      const text = (stt.data.text || "").trim();
+      if (!text) {
+        setErrorMsg("I didn't catch that. Say it again, a little closer to the microphone.");
+        return listening();
+      }
       const lastAssistant = [...messagesRef.current].reverse().find((m) => m.role === "assistant");
       waitingRef.current = lastAssistant?.id ?? "";
       onSpeechRef.current(text);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Voice hit a problem. Try again.");
+      listening();
     } finally {
       flushingRef.current = false;
     }
   }, []);
+
+  // A note about the call fades on its own, so it never sits over the page.
+  useEffect(() => {
+    if (!errorMsg || setupOpen) return;
+    const t = window.setTimeout(() => setErrorMsg(""), 8000);
+    return () => window.clearTimeout(t);
+  }, [errorMsg, setupOpen]);
 
   const beginCall = useCallback(async () => {
     setErrorMsg("");
