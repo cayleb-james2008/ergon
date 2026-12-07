@@ -150,6 +150,10 @@ pub const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36
 pub const NO_KEY_ERROR: &str =
     "no model key configured: ask your administrator to add an AI key for you (Manage, then People). Ergon will not make up an answer without one.";
 pub const STEP_CAP: usize = 48;
+/// Starts the reply of a run ended for going round in circles, so goals, routines and workflows do not count it as done.
+pub const STUCK_PREFIX: &str = "I got stuck, so I stopped.";
+/// Starts the copy of the request that survives compaction.
+const ASK_AGAIN: &str = "The ask, word for word:\n";
 pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
 
@@ -2644,10 +2648,12 @@ fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> 
         .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
         .filter(|l| !l.is_empty())
         .collect();
-    // The opening sentence is the answer in words; the card only shows the facts.
+    // Sentences left after the trim: the opening one comes back only when what is left would point at nothing, or is empty.
     let first = sentences(&summary).into_iter().next().unwrap_or_default();
     let rest = paras.join("\n");
-    if rest.starts_with(&first) || first.is_empty() || (first.len() > 110 && !rest.is_empty()) { rest } else if rest.is_empty() { first } else { format!("{first}\n{rest}") }
+    let lead = rest.split_whitespace().next().unwrap_or("").trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
+    let dangling = ["that", "this", "it", "its", "those", "these", "they", "both", "also", "there's", "one", "so", "but", "and", "then"].contains(&lead.as_str());
+    if first.is_empty() || rest.starts_with(&first) { rest } else if rest.is_empty() || dangling { if rest.is_empty() { first } else { format!("{first}\n{rest}") } } else { rest }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -3398,6 +3404,7 @@ fn clamp_oversized_tail_messages(
 fn compact_messages_if_needed(
     messages: &mut Vec<Value>,
     ledger: &WriteLedger,
+    ask: &str,
     context_budget_chars: usize,
     live: Option<LiveStreamCtx<'_>>,
     thread_id: &str,
@@ -3448,6 +3455,10 @@ fn compact_messages_if_needed(
     for m in older {
         let role = m["role"].as_str().unwrap_or("");
         let content = m["content"].as_str().unwrap_or("");
+        // The request is kept whole below, not squeezed into a digest line.
+        if content == ask || content.starts_with(ASK_AGAIN) {
+            continue;
+        }
         if content.starts_with("[CONTEXT_DIGEST") {
             for line in content.lines() {
                 let tr = line.trim();
@@ -3496,8 +3507,11 @@ fn compact_messages_if_needed(
         .map(|m| m.to_string().len())
         .sum();
     let sys_chars = messages[0].to_string().len();
+    let ask_msg = (!tail_msgs.iter().any(|m| m["content"].as_str() == Some(ask)))
+        .then(|| json!({"role": "user", "content": format!("{ASK_AGAIN}{}", truncate(ask, max_single_msg))}));
+    let ask_chars = ask_msg.as_ref().map_or(0, |m| m.to_string().len());
     let max_digest_chars = context_budget_chars
-        .saturating_sub(sys_chars + tail_chars + 128)
+        .saturating_sub(sys_chars + tail_chars + ask_chars + 128)
         .clamp(256, 4096);
 
     if prior_digest_lines.len() > 14 {
@@ -3531,6 +3545,7 @@ fn compact_messages_if_needed(
     let system_msg = messages[0].clone();
     messages.clear();
     messages.push(system_msg);
+    messages.extend(ask_msg);
     messages.push(json!({
         "role": "user",
         "content": digest,
@@ -3797,11 +3812,13 @@ fn run_loop(
         let folded_chars = token_economy::compact_history_tool_outputs(&mut messages, 6, context_budget_chars / 4 * 3);
         if folded_chars > 0 {
             read_cache.forget();
+            loop_guard.forget_looks();
             run_trace.chars_saved = run_trace.chars_saved.saturating_add(folded_chars);
             run_trace.est_tokens_saved = run_trace.est_tokens_saved.saturating_add(folded_chars / 4);
         }
-        if compact_messages_if_needed(&mut messages, ledger, context_budget_chars, live, thread_id) {
+        if compact_messages_if_needed(&mut messages, ledger, task, context_budget_chars, live, thread_id) {
             read_cache.forget();
+            loop_guard.forget_looks();
         }
         // A helper's report is for the agent, so only the main answer streams into the chat.
         let stream_target = live.filter(|_| label.is_none()).map(|lctx| ModelStreamTarget {
@@ -4597,6 +4614,7 @@ fn run_loop(
             .est_tokens_saved
             .saturating_add(comp.est_tokens_saved);
         let loop_nudge = loop_guard.observe(&tool, &args, ok, &result_text);
+        let stuck = loop_guard.stuck(&tool, &args, ok, &result_text);
         if let Some(ref nudge) = loop_nudge {
             run_trace.loop_redirects = run_trace.loop_redirects.saturating_add(1);
             if let Some(lctx) = live {
@@ -4623,6 +4641,10 @@ fn run_loop(
             spotlighted.push_str("\n\n");
             spotlighted.push_str(&nudge);
         }
+        if let Some(token_economy::Stuck::Warn(times)) = stuck {
+            spotlighted.push_str(&format!("\n\nStop repeating this: it has given the same answer {times} times and will not change. Reply done now: say what you tried and what came back, and ask your person one short question or offer the next thing you can do."));
+            queued.clear();
+        }
         // Searching store after store for something that isn't there is the slowest way to say so.
         let looked = matches!(tool.as_str(), "search_files" | "search_vault" | "recall_lessons" | "memory_recall" | "list_dir")
             || (!ok && matches!(tool.as_str(), "read_file" | "query_table"));
@@ -4633,7 +4655,7 @@ fn run_loop(
         // Work that stops at the limit gives the person nothing, so the agent hears it coming.
         let steps_left = (step_cap - local_steps).min(total_budget_cap.saturating_sub(*budget));
         if steps_left == 8 || steps_left == 2 {
-            spotlighted.push_str(&format!("\n\nNote: {steps_left} steps left. Make what was asked from what you have, then reply done and say plainly what is finished and what is missing."));
+            spotlighted.push_str(&format!("\n\nNote: {steps_left} steps left. Make what was asked from what you have, then reply done and say plainly what is finished and what is missing. {ASK_AGAIN}{}", truncate(task, 1500)));
         }
         messages.push(json!({
             "role": "user",
@@ -4656,11 +4678,34 @@ fn run_loop(
             };
             let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
+        if let Some(token_economy::Stuck::Stop(times)) = stuck {
+            return Ok(LoopOutcome {
+                summary: stuck_reply(&tool, &args, ok, &result_text, times, &ledger.written),
+                steps,
+                paused_checkpoint: None,
+                budget_gate_decision_id: None,
+                snapshot: None,
+                thoughts: thoughts_acc.clone(),
+                ui_cards: ui_cards_acc.clone(),
+            });
+        }
     }
     Err(format!(
         "I worked on this for {} steps without finishing. What I have so far is saved. Ask me to carry on, or give me one part of it at a time.",
         if *budget >= total_budget_cap { total_budget_cap } else { step_cap }
     ))
+}
+
+/// What the person reads when a run is ended for repeating itself: what was tried, what came back, and a question.
+fn stuck_reply(tool: &str, args: &Value, ok: bool, result_text: &str, times: usize, written: &[String]) -> String {
+    let step = build_friendly_thought_text(tool, args, None);
+    let saved = if written.is_empty() { String::new() } else { format!(" Saved so far: {}.", written.join(", ")) };
+    if ok {
+        return format!("{STUCK_PREFIX} {step} gave the same answer {times} times.{saved} Can you tell me where else to look, or should I check again later?");
+    }
+    let first = result_text.lines().next().unwrap_or("").trim_start_matches("error: ").trim_start_matches(tool).trim_start_matches([':', ' ']);
+    let why = short(&contracts::scrub_user_text(first.split(" (os error").next().unwrap_or(first)), 160);
+    format!("{STUCK_PREFIX} {step} failed {times} times the same way: {}.{saved} Can you check that, or tell me another way to do this?", why.trim_end_matches('.'))
 }
 
 /// The delegate tool: run one suite subagent on a focused sub-task.
@@ -5803,7 +5848,9 @@ fn run_agent_inner(
         .into_iter()
         .filter(|n| !shared.iter().any(|f| f["path"].as_str().is_some_and(|p| p.ends_with(n.as_str()))))
         .collect();
-    if !missing_named.is_empty() && !ledger.learning {
+    // A run that stopped because something is not there is not claiming it is.
+    let stuck = summary.starts_with(STUCK_PREFIX);
+    if !missing_named.is_empty() && !ledger.learning && !stuck {
         store.lock().unwrap().push(
             thread_id,
             "step",
@@ -5867,7 +5914,7 @@ fn run_agent_inner(
             engagement_id.as_deref(),
             Some(&run_usage),
         );
-    } else if ledger.ok_steps == 0 && ledger.written.is_empty() {
+    } else if ledger.written.is_empty() && (ledger.ok_steps == 0 || stuck) {
         run_usage.finalize_attribution(true, true, 0, 0, hourly_rate_usd);
         record_ledger(&run_usage, true, true);
         records::append_answer_with_usage(
@@ -6041,13 +6088,14 @@ mod v010_hardening_tests {
     fn answer_lines_repeating_the_card_are_dropped() {
         let card = |topic: &str| crate::contracts::UiCard::SummaryCard { id: "c".into(), topic: topic.into(), title: "T".into(), status: None, summary: None, fields: vec![json!({"label": "Price", "value": "$410"})], link_url: None, link_label: None };
         let text = "Price is now $410.\nConfirm the old list first.".to_string();
-        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Price is now $410.\nConfirm the old list first.");
+        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
         assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
         assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
         let money = "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.".to_string();
         assert_eq!(without_card_repeats(money, &[card("change")]), "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.");
+        assert_eq!(without_card_repeats("It is $410 now. That is up from before.".into(), &[card("change")]), "It is $410 now.\nThat is up from before.");
         let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
-        assert_eq!(without_card_repeats(mixed, &[card("change")]), "It is $410 now.\nCost stays the same, but check the sheet.");
+        assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
     }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
@@ -7666,5 +7714,25 @@ mod answer_source_tests {
         assert!(looked("query_company_db", r#"{"table":"work","total":0,"limit":50,"rows":[]}"#).is_empty());
         assert_eq!(looked("company_files", r#"{"files":[{"path":"a.txt"}]}"#), ["company files"]);
         assert_eq!(looked("query_company_db", r#"{"table":"work","total":2,"rows":[{"id":1},{"id":2}]}"#), ["the company database"]);
+    }
+}
+
+#[cfg(test)]
+mod ask_survives_compaction_tests {
+    use super::*;
+
+    #[test]
+    fn compaction_keeps_the_request_word_for_word() {
+        let ask = "Total jan.csv and feb.csv, summarise the meeting notes, then compare with q3-vendors.csv.\nSave all three.";
+        let mut messages = vec![json!({"role": "system", "content": "sys"}), json!({"role": "user", "content": ask})];
+        // Twice: the copy made by the first pass has to survive the second.
+        for round in 0..2 {
+            for i in 0..8 {
+                messages.push(json!({"role": "user", "content": format!("result {round}.{i} {}", "x".repeat(300))}));
+            }
+            assert!(compact_messages_if_needed(&mut messages, &WriteLedger::default(), ask, 2000, None, "t"));
+            let kept: Vec<&str> = messages.iter().filter_map(|m| m["content"].as_str()).filter(|c| c.contains(ask)).collect();
+            assert_eq!(kept, [format!("{ASK_AGAIN}{ask}")], "round {round}");
+        }
     }
 }

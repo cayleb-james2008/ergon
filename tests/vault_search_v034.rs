@@ -490,3 +490,13 @@ fn aggregate_vault_and_http_endpoints_enforce_exact_decimals_and_security() {
     assert!(task_requires_workspace_tool("Use search_vault to check renewal terms"));
     assert!(task_requires_workspace_tool("Run aggregate_vault across invoices"));
 }
+
+#[test]
+fn a_hit_from_the_middle_of_an_email_still_names_the_sender() {
+    let td = TestDir::new("sender");
+    let filler = "The chairs are for the second floor and we need them soon. ".repeat(20);
+    let mail = format!("# Pricing for our new space\n\nFrom: Yusuf Aziz <yusuf@juniperpediatrics.example>\nDate: 12-03\n\n---\n\n{filler}\nPlease quote 18 x zephyr_linden guest chairs.\n");
+    td.write_ws("mail/pricing.md", mail.as_bytes());
+    let res = execute_tool(&td.cfg, "search_vault", &json!({ "query": "zephyr_linden", "limit": 3 })).unwrap();
+    assert!(res.contains("From: Yusuf Aziz"), "{res}");
+}

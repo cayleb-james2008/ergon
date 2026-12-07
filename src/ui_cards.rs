@@ -184,6 +184,11 @@ pub fn validate_and_emit_from_args(
             .unwrap_or("card");
         obj.insert("id".to_string(), json!(next_card_id(kind_pfx)));
     }
+    // A summary card sent without a title gets one from its topic.
+    if card_val["kind"] == json!("SummaryCard") && card_val["title"].as_str().is_none_or(|t| t.trim().is_empty()) {
+        let t = match card_val["topic"].as_str() { Some("job") => "Job status", Some("email") => "Email draft", Some("estimate") => "Estimate", Some("change") => "Change", Some("website") => "Website", _ => "Summary" };
+        card_val["title"] = json!(t);
+    }
     // One email draft, one card: a second email card within two minutes revises the first instead of sitting beside it.
     if card_val["topic"] == json!("email") && card_val["kind"] == json!("SummaryCard") {
         let now = now_millis();
