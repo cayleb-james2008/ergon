@@ -784,11 +784,77 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
+/// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
     session: &str,
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    let out = call_in_line(cfg, session, messages, stream_target);
+    let Err(e) = &out else { return out };
+    if !(looks_like_quota_text(e) || e.contains("HTTP 402")) {
+        return out;
+    }
+    let own = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
+    crate::model_gate::mark_out_of_quota(&own);
+    match crate::model_gate::fallback_for(&own) {
+        Some((base, id, key)) => {
+            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's model instead");
+            let company = Config { model_base_url: base, model_id: id, api_key: key, ..cfg.clone() };
+            call_in_line(&company, session, messages, stream_target)
+        }
+        _ => out,
+    }
+}
+
+/// Waits its turn in the shared line for this key (fair per person: each person's data folder is their own), tells the person if it has to wait, then calls the model.
+fn call_in_line(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    let lane = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
+    let note = |done: bool, ahead: usize| {
+        if let Some(t) = stream_target {
+            t.events.publish(
+                "thought_delta",
+                t.person_id,
+                t.run_id,
+                t.thread_id,
+                json!({
+                    "run_id": t.run_id, "thread_id": t.thread_id, "agent": "ergon", "id": format!("{}-line", t.run_id),
+                    "stage": "Waiting for the AI",
+                    "text": if done { "Your turn came up.".to_string() } else {
+                        format!("Many people are using the AI right now. Yours is in line ({ahead} ahead) and will start by itself.") },
+                    "elapsed_ms": 0, "done": done, "ts_ms": crate::records::now_millis(),
+                }),
+            );
+        }
+    };
+    let mut waited = false;
+    let permit = crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
+        waited = true;
+        note(false, ahead);
+    })?;
+    if waited {
+        note(true, 0);
+    }
+    let out = call_model_inner(cfg, session, messages, stream_target, &lane);
+    if out.is_ok() {
+        crate::model_gate::calm(&lane);
+    }
+    drop(permit);
+    out
+}
+
+fn call_model_inner(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+    lane: &str,
 ) -> Result<(Value, ModelCallUsage), String> {
     if !cfg.model_configured() {
         return Err(NO_KEY_ERROR.to_string());
@@ -870,11 +936,13 @@ fn call_model_with_usage_streaming_raw(
             r
         };
         let can_retry = attempt < MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
+        // "Slow down" answers get more tries: the shared line already paces everyone.
+        let can_retry_busy = attempt < 3 * MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
         match req.send_json(payload.clone()) {
             Ok(r) => break r,
             // A 429 that says the plan is out of quota will not clear in a few
             // seconds: report it now instead of waiting through the retries.
-            Err(ureq::Error::Status(429, r)) if can_retry => {
+            Err(ureq::Error::Status(429, r)) if can_retry_busy => {
                 let retry_after = r.header("retry-after").map(str::to_string);
                 let body = r.into_string().unwrap_or_default();
                 if looks_like_quota_text(&body) {
@@ -883,8 +951,10 @@ fn call_model_with_usage_streaming_raw(
                         truncate(&body, 400)
                     ));
                 }
-                // A per-minute limit needs longer than a blip: 6 s, 16 s, 36 s unless the service says.
+                // A per-minute limit needs longer than a blip: 6 s, 16 s, 36 s unless the service says. The
+                // whole key pauses for it together.
                 let wait = retry_after.as_deref().map_or(retry_delay(attempt, None) * 4, |v| retry_delay(attempt, Some(v)));
+                crate::model_gate::slow_down(lane, Some(wait));
                 crate::logging::warn(
                     "ergon::model",
                     &format!(

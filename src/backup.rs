@@ -27,7 +27,8 @@ pub const DEFAULT_RETENTION_COUNT: usize = 14;
 pub const DEFAULT_S3_REGION: &str = "us-east-1";
 pub const DEFAULT_S3_PREFIX: &str = "ergon-backups";
 
-const MAX_BACKUP_ENTRIES: usize = 100_000;
+// 100 people with a long history keep about 20,000 files; this leaves room for a thousand.
+const MAX_BACKUP_ENTRIES: usize = 1_000_000;
 const MAX_BACKUP_ENTRY_BYTES: usize = 128 * 1024 * 1024;
 /// Restore-side zip-bomb guard on total inflated bytes. Backups themselves are
 /// streamed and have no size cap beyond free disk (ZIP64 past 4 GiB).
