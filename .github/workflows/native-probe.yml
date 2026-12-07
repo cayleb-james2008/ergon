@@ -1,0 +1,20 @@
+name: native-probe
+# One-off look at the real model's tool-call replies for the "native tool calls" trial. Runs only when this file or the probe changes.
+on:
+  push:
+    branches: [claude/project-thread-s5g3cw]
+    paths: [".github/workflows/native-probe.yml", "scripts/native_probe.py"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: python3 scripts/native_probe.py
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
