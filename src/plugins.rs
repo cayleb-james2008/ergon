@@ -171,7 +171,7 @@ impl PluginsStore {
 
 /// The MCP server id of an installed catalog plugin, if this person's box has it on.
 pub fn installed_mcp_server(person_data_dir: &Path, plugin_id: &str) -> Option<String> {
-    with_plugins_lock(|| PluginsStore::load_unlocked(person_data_dir).installed.get(plugin_id).map(|r| r.mcp_server_id.clone()))
+    with_plugins_lock(person_data_dir, || PluginsStore::load_unlocked(person_data_dir).installed.get(plugin_id).map(|r| r.mcp_server_id.clone()))
 }
 
 pub fn catalog_for_person(person_data_dir: &Path) -> Vec<DynamicPluginSpec> {
