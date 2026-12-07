@@ -2768,7 +2768,10 @@ fn credit_writes(
         "query_company_db" if args["table"].as_str() == Some("prices") => Some("the price book".to_string()),
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
-        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(str::to_string),
+        // The app's name, not its id: this line is read by the person.
+        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| {
+            plugin_registry::find_in_catalog(&plugin_registry::embedded_baseline(), id).map_or_else(|| id.to_string(), |p| p.name)
+        }),
         _ => None,
     };
     if let Some(name) = looked_in.filter(|n| !ledger.sources.contains(n)) {
@@ -7677,6 +7680,14 @@ mod answer_source_tests {
         l.read = vec![];
         l.sources = vec!["the price book".into()];
         assert_eq!(with_sources("40 chairs come to $1,820.".into(), &l), "40 chairs come to $1,820.\n\nFrom: the price book");
+    }
+
+    #[test]
+    fn a_connected_app_is_named_the_way_the_person_knows_it() {
+        let cfg = Config { workspace_dir: std::env::temp_dir(), memory_path: std::env::temp_dir().join("m.md"), data_dir: std::env::temp_dir(), model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let mut l = WriteLedger::default();
+        credit_writes(&mut l, &cfg, "run_plugin_action", &json!({"plugin_id": "outlook-mail", "action": "read_inbox"}), "{}", &Default::default());
+        assert_eq!(l.sources, ["Outlook Mail"]);
     }
 
     #[test]
