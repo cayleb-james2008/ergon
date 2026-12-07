@@ -60,7 +60,7 @@ impl Plan {
 
 pub fn role_label(role: Role) -> &'static str {
     match role {
-        Role::Admin => "Administrator",
+        Role::Admin => "AI & IT Lead",
         Role::Pm => "Project manager",
         Role::Ae => "Account executive",
         Role::Office => "Office and billing",

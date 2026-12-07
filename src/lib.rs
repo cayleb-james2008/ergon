@@ -342,7 +342,9 @@ pub fn redact_host_paths(input: &str) -> String {
 // ---------------------------------------------------------------------------
 
 pub const DEFAULT_MODEL_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
-pub const DEFAULT_MODEL_ID: &str = "hy4-flash";
+pub const DEFAULT_MODEL_ID: &str = "deepseek-v4.1-flash";
+/// Takes over for a minute when the default model is rate limited.
+pub const FALLBACK_MODEL_ID: &str = "hy4-flash";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 pub const DEFAULT_ANTHROPIC_MODEL_ID: &str = "claude-sonnet-4-20250514";
 
@@ -2329,7 +2331,8 @@ fn system_prompt_for_session(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read right in the summary (a draft email, a list, a status), not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
+         - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the summary holds the message itself, and the card holds only To and Subject.\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
          {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
@@ -2473,6 +2476,11 @@ pub struct AgentLoopOptions {
     /// What the person typed or said, for a run they started themself. Left
     /// empty by schedules, webhooks, pipelines and resumed runs.
     pub asked: Option<String>,
+    /// A hard dollar ceiling for this one run (an experiment's share of a growth budget):
+    /// the run ends at the next step once it has spent that much, with no approval card.
+    pub spend_cap_usd: Option<f64>,
+    /// Set by a coordinator to end this run early (a losing experiment).
+    pub stop_early: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for AgentLoopOptions {
@@ -2484,6 +2492,8 @@ impl Default for AgentLoopOptions {
             external_cancel: None,
             preassigned_run_id: None,
             asked: None,
+            spend_cap_usd: None,
+            stop_early: None,
         }
     }
 }
@@ -2927,6 +2937,9 @@ struct BudgetGateCfg {
     client_id: String,
     retainer_budget_usd: f64,
     prior_spent_usd: f64,
+    /// A growth-experiment cap: stop quietly instead of asking for approval.
+    hard_cap: bool,
+    stop_early: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 struct LoopOutcome {
@@ -3055,6 +3068,8 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             _ => "Looking through the company files".to_string(),
         },
         "board" => "Checking the warehouse board".to_string(),
+        "query_company_db" => "Looking through the company records".to_string(),
+        "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")
@@ -3591,7 +3606,24 @@ fn run_loop(
             return Err(format!("{}{reason}", tripwire::HALT_PREFIX));
         }
         if let Some(gate) = budget_gate {
+            if gate.stop_early.as_ref().is_some_and(|f| f.load(Ordering::SeqCst)) {
+                return Err("run stopped early: this experiment is behind the others".to_string());
+            }
             let total_spent = gate.prior_spent_usd + run_usage.cost_usd;
+            if gate.hard_cap && total_spent >= gate.retainer_budget_usd {
+                return Ok(LoopOutcome {
+                    summary: format!(
+                        "Stopped at its spend cap (${:.4} of ${:.4}).",
+                        total_spent, gate.retainer_budget_usd
+                    ),
+                    steps,
+                    paused_checkpoint: None,
+                    budget_gate_decision_id: None,
+                    snapshot: None,
+                    thoughts: thoughts_acc.clone(),
+                    ui_cards: ui_cards_acc.clone(),
+                });
+            }
             if gate.retainer_budget_usd > 0.0 && total_spent >= gate.retainer_budget_usd {
                 let (did, msg, card) =
                     park_budget_gate_decision(cfg, thread_id, gate, total_spent, live);
@@ -4415,7 +4447,7 @@ fn run_delegation(
             None,
         );
     };
-    let delegated_line = format!("Delegated to {}: {}", profile.name, truncate(task, 300));
+    let delegated_line = format!("Delegated to {}", profile.name);
     push_live_step(live, delegated_line.clone());
     store.lock().unwrap().push(thread_id, "step", &delegated_line);
     if !profile.builtin && !ledger.used_artifacts.iter().any(|a| a == &profile.id) {
@@ -4966,8 +4998,22 @@ fn run_agent_inner(
         client_id: String::new(),
         retainer_budget_usd: w.limit_usd,
         prior_spent_usd: w.spent_usd,
+        hard_cap: false,
+        stop_early: options.stop_early.clone(),
     });
-    let budget_gate_cfg = allowance_gate.or_else(|| active_eng.as_ref().and_then(|(e, _)| {
+    let cap_gate = options
+        .spend_cap_usd
+        .filter(|c| *c > 0.0)
+        .map(|c| BudgetGateCfg {
+            engagement_id: "growth-cap".to_string(),
+            engagement_name: "this experiment's spend cap".to_string(),
+            client_id: String::new(),
+            retainer_budget_usd: c,
+            prior_spent_usd: 0.0,
+            hard_cap: true,
+            stop_early: options.stop_early.clone(),
+        });
+    let budget_gate_cfg = allowance_gate.or(cap_gate).or_else(|| active_eng.as_ref().and_then(|(e, _)| {
         if e.retainer_budget_usd <= 0.0 {
             return None;
         }
@@ -4982,6 +5028,8 @@ fn run_agent_inner(
             client_id: e.client_id.clone(),
             retainer_budget_usd: e.retainer_budget_usd,
             prior_spent_usd,
+            hard_cap: false,
+            stop_early: options.stop_early.clone(),
         })
     }));
 

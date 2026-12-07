@@ -9,7 +9,7 @@ import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
-import { scrubUserText, type SwarmSummary } from "@/lib/v050";
+import { flatTables, scrubUserText, type SwarmSummary } from "@/lib/v050";
 
 type ChangeStep = { id: string; text: string; later: boolean };
 type Decision = {
@@ -42,6 +42,9 @@ type Brief = {
   pending_offers: Offer[];
   learned_recently: string[];
 };
+
+// Setup notes written for the agent (tool names, folders, "helpers") are not something a person learned about themselves.
+const agentNote = (l: string) => /\b[a-z]+_[a-z_]+\b|[\w-]+\/|\bhelpers?\b|\bconnector\b|\bworkspace\b/i.test(l);
 
 const EMPTY: Brief = { finished: [], pending_decisions: [], pending_offers: [], learned_recently: [] };
 
@@ -310,7 +313,7 @@ export function Today({
                           <CircleCheck className="mt-0.5 size-[18px] shrink-0 text-pill-active-fg" strokeWidth={1.75} aria-hidden="true" />
                           <div className="min-w-0 flex-1">
                             <h3 className="line-clamp-1 text-ui font-medium text-ink">{scrubUserText(d.task)}</h3>
-                            <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{scrubUserText(d.summary)}</p>
+                            <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{flatTables(scrubUserText(d.summary))}</p>
                             {d.quality_bar?.status === "accepted_good_enough" && (
                               <p className="mt-1 text-xs text-ink-2">Meets the standard you accepted</p>
                             )}
@@ -327,10 +330,10 @@ export function Today({
                 )}
               </Section>
 
-              {data.learned_recently.length > 0 && (
+              {data.learned_recently.filter((l) => !agentNote(l)).length > 0 && (
                 <Section icon={Brain} title={`What ${agentName} learned about you`}>
                   <ul className={`${row} flex flex-col gap-2 text-sm text-ink`}>
-                    {data.learned_recently.slice(0, 3).map((line) => {
+                    {data.learned_recently.filter((l) => !agentNote(l)).slice(0, 3).map((line) => {
                       const { label, text } = learnedParts(line);
                       return (
                         <li key={line} className="flex items-start gap-2.5">

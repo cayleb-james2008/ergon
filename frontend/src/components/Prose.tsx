@@ -17,12 +17,34 @@ export function Prose({ text }: { text: string }) {
     );
     list = null;
   };
+  let table: string[][] = [];
+  const endTable = () => {
+    if (!table.length) return;
+    const [head, ...body] = table;
+    blocks.push(
+      <div key={blocks.length} className="max-w-full overflow-x-auto rounded-lg border border-hairline">
+        <table className="w-full border-collapse text-left text-sm">
+          <thead className="bg-board"><tr>{head.map((c, i) => <th key={i} className="px-3 py-1.5 font-medium">{bold(c)}</th>)}</tr></thead>
+          <tbody>{body.map((r, i) => <tr key={i} className="border-t border-hairline">{r.map((c, j) => <td key={j} className="px-3 py-1.5 align-top">{bold(c)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>,
+    );
+    table = [];
+  };
   let para: string[] = [];
   const endPara = () => {
     if (para.length) blocks.push(<p key={blocks.length} className="whitespace-pre-wrap">{bold(para.join("\n"))}</p>);
     para = [];
   };
   for (const line of text.split("\n")) {
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      flush();
+      endPara();
+      const cells = line.trim().slice(1, -1).split("|").map((c) => c.trim());
+      if (!cells.every((c) => /^:?-{2,}:?$/.test(c))) table.push(cells);
+      continue;
+    }
+    endTable();
     const m = line.match(/^\s*(?:([-*•])|(\d+)[.)])\s+(.*)$/);
     if (m) {
       endPara();
@@ -40,5 +62,6 @@ export function Prose({ text }: { text: string }) {
   }
   flush();
   endPara();
+  endTable();
   return <div className="flex flex-col gap-3">{blocks}</div>;
 }

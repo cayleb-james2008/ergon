@@ -5,6 +5,7 @@
 
 use crate::{parse_url_host_port, truncate, Config, BROWSER_UA, NO_KEY_ERROR};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::io::BufRead as _;
 
@@ -784,6 +785,16 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
+static MAIN_MODEL_BUSY_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+fn has_fallback_model(cfg: &Config) -> bool {
+    cfg.model_id == crate::DEFAULT_MODEL_ID && cfg.model_base_url == crate::DEFAULT_MODEL_BASE_URL && std::env::var_os("ERGON_NO_MODEL_FALLBACK").is_none()
+}
+
+fn fallback_model(cfg: &Config) -> Config {
+    Config { model_id: crate::FALLBACK_MODEL_ID.to_string(), ..cfg.clone() }
+}
+
 /// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
@@ -791,6 +802,23 @@ fn call_model_with_usage_streaming_raw(
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
 ) -> Result<(Value, ModelCallUsage), String> {
+    // The default model is fast to answer but strict about rate limits: when it is busy, the smaller one takes the work for a minute.
+    if has_fallback_model(cfg) {
+        if crate::records::now_millis() < MAIN_MODEL_BUSY_UNTIL.load(Ordering::Relaxed) {
+            return call_in_line(&fallback_model(cfg), session, messages, stream_target);
+        }
+        let out = call_in_line(cfg, session, messages, stream_target);
+        return match &out {
+            Err(e) if e.contains("HTTP 429") && !looks_like_quota_text(e) => {
+                MAIN_MODEL_BUSY_UNTIL.store(crate::records::now_millis() + 60_000, Ordering::Relaxed);
+                crate::logging::warn("ergon::model", "ergon: the main model is rate limited; using the smaller one for a minute");
+                call_in_line(&fallback_model(cfg), session, messages, stream_target)
+            }
+            // Markup nobody can read: the smaller model answers this one step, so the person never sees it.
+            Err(e) if e.starts_with(NOT_JSON) => call_in_line(&fallback_model(cfg), session, messages, stream_target),
+            _ => out,
+        };
+    }
     let out = call_in_line(cfg, session, messages, stream_target);
     let Err(e) = &out else { return out };
     if !(looks_like_quota_text(e) || e.contains("HTTP 402")) {
@@ -945,7 +973,7 @@ fn call_model_inner(
             Err(ureq::Error::Status(429, r)) if can_retry_busy => {
                 let retry_after = r.header("retry-after").map(str::to_string);
                 let body = r.into_string().unwrap_or_default();
-                if looks_like_quota_text(&body) {
+                if looks_like_quota_text(&body) || has_fallback_model(cfg) {
                     return Err(format!(
                         "model endpoint returned HTTP 429: {}",
                         truncate(&body, 400)
@@ -1235,6 +1263,30 @@ fn extract_first_json_object(s: &str) -> Option<Value> {
 
 /// Some models write calls in their own tags now and then: `<tool_call:id>write_file{"path": ...}`. The first one counts.
 fn tagged_tool_call(s: &str) -> Option<Value> {
+    arg_pair_call(s).or_else(|| json_tagged_call(s))
+}
+
+/// `<tool_call>name<arg_key>path</arg_key><arg_value>a.md</arg_value>...`: every key/value pair is one argument.
+fn arg_pair_call(s: &str) -> Option<Value> {
+    let call = &s[s.find("<tool_call")?..];
+    let call = &call[call.find('>')? + 1..];
+    let name: String = call.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect();
+    let tag = |t: &str, from: &str| -> Option<(String, usize)> {
+        let a = from.find(&format!("<{t}"))?;
+        let open_end = a + from[a..].find('>')? + 1;
+        let close = open_end + from[open_end..].find(&format!("</{t}"))?;
+        Some((from[open_end..close].trim().to_string(), close + from[close..].find('>')? + 1))
+    };
+    let (mut args, mut rest) = (serde_json::Map::new(), call);
+    while let Some((k, used)) = tag("arg_key", rest) {
+        let (v, used2) = tag("arg_value", &rest[used..])?;
+        args.insert(k, serde_json::from_str(&v).ok().filter(|j: &Value| !j.is_string()).unwrap_or(json!(v)));
+        rest = &rest[used + used2..];
+    }
+    (!name.is_empty() && !args.is_empty()).then(|| json!({ "tool": name, "args": args }))
+}
+
+fn json_tagged_call(s: &str) -> Option<Value> {
     let before_json = &s[..s.find('{')?];
     let call = &s[before_json.rfind("<tool_call")?..];
     let call = &call[call.find('>')? + 1..];
@@ -1280,6 +1332,14 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::{parse_model_reply, ran_on, stuck};
+
+    #[test]
+    fn a_call_written_as_key_value_tags_is_read() {
+        let v = parse_model_reply("Writing it.<tool_call>write_file<arg_key>path</arg_key><arg_value>a.md</arg_value><arg_key>content</arg_key><arg_value>hello {x}</arg_value></tool_call>").unwrap();
+        assert_eq!(v["tool"], "write_file");
+        assert_eq!(v["args"]["path"], "a.md");
+        assert_eq!(v["args"]["content"], "hello {x}");
+    }
 
     #[test]
     fn a_reply_stuck_on_one_piece_is_noticed() {
