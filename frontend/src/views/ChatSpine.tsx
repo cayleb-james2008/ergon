@@ -15,6 +15,7 @@ import {
 import { ScrollProgress } from "@/components/ui/scroll-progress";
 import { Textarea } from "@/components/ui/textarea";
 import { Pill, PillButton } from "@/components/kibo-ui/pill";
+import { InlineAsks } from "@/views/InlineAsks";
 import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
 import { UiCardRenderer } from "@/cards/UiCardRenderer";
 import { McpAppFrame } from "@/cards/McpAppFrame";
@@ -508,6 +509,16 @@ export function ChatSpine({
                       isUser ? "items-end" : "items-start"
                     )}
                   >
+                    {msg.thoughts && msg.thoughts.length > 0 && (
+                      <div className="w-full min-w-0 max-w-full">
+                        <WorkingThoughtStrip
+                          thoughts={msg.thoughts}
+                          busy={false}
+                          startedMs={0}
+                        />
+                      </div>
+                    )}
+
                     {msg.content && (
                       <div
                         className={cn(
@@ -518,16 +529,6 @@ export function ChatSpine({
                         )}
                       >
                         {isUser ? scrubUserText(msg.content) : <Prose text={scrubUserText(msg.content)} />}
-                      </div>
-                    )}
-
-                    {msg.thoughts && msg.thoughts.length > 0 && (
-                      <div className="w-full min-w-0 max-w-full">
-                        <WorkingThoughtStrip
-                          thoughts={msg.thoughts}
-                          busy={false}
-                          startedMs={0}
-                        />
                       </div>
                     )}
 
@@ -730,6 +731,8 @@ export function ChatSpine({
                   </article>
                 );
               })}
+
+              <InlineAsks threadId={threadId} agentName={identity.name} busy={busy} shown={messages.flatMap((m) => (m.cards ?? []).map((c) => c.id.replace(/^perm-/, "")))} />
 
               {busy && (
                 <div className="w-full min-w-0 max-w-full" data-answers="2">

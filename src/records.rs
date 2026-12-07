@@ -529,6 +529,11 @@ pub fn add_decision_with(
     id
 }
 
+/// Whether this chat still has a "Would this help?" tool card nobody has answered.
+pub fn has_pending_tool_offer(person_data_dir: &Path, thread_id: &str) -> bool {
+    !thread_id.is_empty() && load_decisions(person_data_dir).iter().any(|d| d["status"] == "pending" && d["kind"] == "tool_offer" && d["thread_id"] == thread_id)
+}
+
 /// A newer try of the same tool replaces its earlier card, so the person sees one question per tool.
 pub fn replace_pending_tool_offers(person_data_dir: &Path, tool_name: &str) {
     with_records_lock(person_data_dir, || {
@@ -1053,7 +1058,7 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     let pending_decisions: Vec<Value> = decisions
         .iter()
         .filter(|d| d["status"].as_str() == Some("pending"))
-        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"], "steps": d["steps"], "title": d["title"], "yes": d["yes"], "no": d["no"], "hold": d["hold"], "draft": d["payload"]["body"], "detail": d["detail"], "path": d["path"], "input_mode": d["input_mode"], "choices": d["choices"]}))
+        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"], "steps": d["steps"], "title": d["title"], "yes": d["yes"], "no": d["no"], "hold": d["hold"], "draft": d["payload"]["body"], "detail": d["detail"], "path": d["path"], "thread_id": d["thread_id"], "input_mode": d["input_mode"], "choices": d["choices"]}))
         .collect();
     let offers = load_offers(&cfg.data_dir);
     let pending_offers: Vec<Value> = offers
