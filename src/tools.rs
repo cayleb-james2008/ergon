@@ -1747,7 +1747,7 @@ pub fn execute_tool_full(
                     item.name
                 ));
             }
-            let installed_now = library::with_suite_lock(|| {
+            let installed_now = library::with_suite_lock(&cfg.data_dir, || {
                 let mut suite = library::load_suite(&cfg.data_dir);
                 let changed = suite.install(id);
                 if changed {

@@ -478,7 +478,7 @@ pub(super) fn try_route_company_work(
                         if !exists {
                             return Some(respond_err(stream, 404, "library item not found"));
                         }
-                        library::with_suite_lock(|| {
+                        library::with_suite_lock(&runtime.cfg.data_dir, || {
                             let mut suite = library::load_suite(&runtime.cfg.data_dir);
                             if suite.install(item_id) {
                                 library::save_suite(&runtime.cfg.data_dir, &suite);
@@ -614,7 +614,7 @@ pub(super) fn try_route_company_work(
                         ) {
                             Ok(item) => {
                                 lib.save(&root_cfg.data_dir);
-                                library::with_suite_lock(|| {
+                                library::with_suite_lock(&runtime.cfg.data_dir, || {
                                     let mut suite =
                                         library::load_suite(&runtime.cfg.data_dir);
                                     suite.install(&item.id);

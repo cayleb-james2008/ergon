@@ -906,10 +906,8 @@ pub fn suite_path(person_data_dir: &Path) -> std::path::PathBuf {
 /// silently drop each other. Callers wrap ONLY the outermost
 /// sequence; load_suite/save_suite themselves never lock (the lock
 /// is not reentrant).
-static SUITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-pub fn with_suite_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = SUITE_LOCK.lock().unwrap();
+pub fn with_suite_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(suite_path(person_data_dir));
     f()
 }
 
