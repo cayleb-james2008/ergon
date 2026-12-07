@@ -364,13 +364,16 @@ fn a_file_someone_gave_the_agent_is_never_written_over() {
         assert!(tool(name, args).unwrap_err().contains("never written over"), "{name}");
     }
     std::fs::write(ws.join("given.csv"), "a,b\n1,2\n").unwrap();
-    assert!(tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "given.xlsx" })).unwrap_err().contains("never written over"));
     assert_eq!(std::fs::read(ws.join("given.xlsx")).unwrap(), b"PK-original");
 
     // A plain file is the agent's to edit until an import is read from it; after that it is a source.
     assert!(tool("write_file", json!({ "path": "given.csv", "content": "a,b\n1,2\n3,4\n" })).is_ok());
     tool("import_records", json!({ "source": "given", "file": "given.csv" })).unwrap();
     assert!(tool("write_file", json!({ "path": "given.csv", "content": "x" })).unwrap_err().contains("never written over"));
+    assert!(tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "given.csv" })).unwrap_err().contains("never written over"));
+    // Reports the agent regenerates are its own: exporting over an earlier export is fine.
+    assert!(tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "report.xlsx" })).is_ok());
+    assert!(tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "report.xlsx" })).is_ok());
     assert!(tool("write_file", json!({ "path": "given-clean.csv", "content": "x" })).is_ok(), "a new name is fine");
 }
 
