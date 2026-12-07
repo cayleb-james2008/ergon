@@ -45,6 +45,7 @@ pub mod goal_loops;
 pub mod growth_engine;
 pub mod harness_memory;
 pub mod harness_steward;
+pub mod hindsight_dates;
 pub mod hindsight_memory;
 pub mod hindsight_recall;
 pub mod hindsight_retain;
