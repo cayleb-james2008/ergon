@@ -53,6 +53,7 @@ Memory meaning-search uses `minishlab/potion-base-8M` once its three files (31 M
 - Licence: MIT. Distilled from BAAI/bge-base-en-v1.5 (MIT) on C4 (ODC-BY, and Common Crawl's terms of use apply to its content). Not checked: Common Crawl's terms in full, and what the teacher itself was trained on (its card does not list the English pairs). The other candidate, blink-8M, is also MIT but was tuned afterwards on pairs that include MS MARCO, which is licensed for non-commercial research, so it was not chosen; it scored within noise of this one.
 - Files are fetched once from one fixed commit and kept only if their size and SHA-256 match (`PINS` in `embed_model.rs`).
 - Measured on 52 invented company questions worded differently from the memories (`tests/fixtures/memory_recall_bench.json`, `cargo test real_model -- --ignored`): the right memory first 79% of the time (hashed vectors: 62%), in the top three 85% (79%), top five 88% (81%).
+- Real run in the app (`scripts/memory_proof.py`, two fresh boxes, the model fetched by the box itself, a real chat model): the memory search put the right memory first 39 of 49 times with the model and 30 without, in the top five 44 and 39, and never lost one the built-in method found. The chat was asked only on the 5 questions where the top five differed (same memories in the prompt, same answer): read by hand, 4 right with the model and 2 without. Small, but the same direction.
 
 ## Open
 

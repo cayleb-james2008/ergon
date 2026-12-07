@@ -1403,8 +1403,8 @@ pub fn build_backup_archive(
     let now_ms = records::now_millis();
     let created_at_utc = format_utc_iso(now_ms);
 
-    // The voice folder holds downloaded models and a Python runtime (over 1 GB), all re-downloadable.
-    let mut excluded: Vec<PathBuf> = vec![canonical_or_normalized(&data_dir.join("backups")), canonical_or_normalized(&data_dir.join("voice"))];
+    // The voice folder holds downloaded models and a Python runtime (over 1 GB), the memory model 30 MB: all re-downloadable.
+    let mut excluded: Vec<PathBuf> = [data_dir.join("backups"), data_dir.join("voice"), crate::embed_model::model_dir(data_dir)].iter().map(|p| canonical_or_normalized(p)).collect();
     for p in extra_excludes {
         excluded.push(canonical_or_normalized(p));
     }
@@ -3218,6 +3218,20 @@ mod tests {
         assert!(live.exists(), "a fresh temp may belong to a running backup");
         assert_eq!(list_backups(&out).len(), 1);
         assert!(verify_backup_archive_path(&dest).valid);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn downloaded_models_are_not_backed_up_but_company_files_are() {
+        let root = scratch("models");
+        let data = root.join("data");
+        for (dir, name) in [("models/embed", "model.safetensors"), ("voice/models", "model.onnx"), ("company", "notes.md")] {
+            std::fs::create_dir_all(data.join(dir)).unwrap();
+            std::fs::write(data.join(dir).join(name), "x").unwrap();
+        }
+        let built = build_backup_archive(&data, &[], &root.join("ergon-backup-20260101-000000-000Z.zip")).unwrap();
+        let paths: Vec<&str> = built.manifest.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.iter().any(|p| p.ends_with("notes.md")) && !paths.iter().any(|p| p.contains("models")), "{paths:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -16,7 +16,7 @@ chat costly. --all asks every question. Each question is asked once; a slow answ
 DIR holds tokenizer.json, model.safetensors and config.json; left out, the box fetches the pinned files itself.
 Needs the real model's key (never printed).
 """
-import argparse, json, os, shutil, sys, tempfile, time, urllib.parse
+import argparse, json, os, re, shutil, sys, tempfile, time, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import loadtest as lt  # noqa: E402
@@ -106,7 +106,7 @@ try:
         q = questions[i]
         for v in VARIANTS:
             reply = ask(clients[v], q["q"])
-            ok = any(w in reply.lower() for w in q["expect"])
+            ok = any(re.search(r"\b" + re.escape(w), reply.lower()) for w in q["expect"])  # a word start: "noon" is not in "afternoon"
             right[v] += ok
             silent[v] += not reply
             print(f"[{v}] {'ok ' if ok else 'MISS'} found@{place[v][i] or '-'}  {q['q']}  ->  {reply.replace(chr(10), ' ')[:160] or '(no answer)'}", flush=True)
