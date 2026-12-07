@@ -814,6 +814,8 @@ fn execute_tool_with_scope(
     let isolation = active_isolation_scope(root_data_dir, &cfg.data_dir, person_id);
     let iso_prefix = isolation.as_ref().map(|(_, p)| p.as_str());
     let iso_eng_id = isolation.as_ref().map(|(e, _)| e.id.as_str());
+    // One table tool: a "glob" is the many-files rollup that aggregate_vault still answers to by name.
+    let name = if name == "query_table" && args["glob"].is_string() { "aggregate_vault" } else { name };
 
     match name {
         "list_dir" => {
@@ -862,7 +864,7 @@ fn execute_tool_with_scope(
             }
             let full = sandbox_path(&cfg.workspace_dir, base)?;
             let content = match docs::doc_kind(base) {
-                _ if crate::video::is_video(base) => crate::video::watch(cfg, &full, "")?,
+                _ if crate::video::is_video(base) => return Err(format!("{base} is a recording: learn it with learn_task {{\"task\": \"...\", \"video\": \"{base}\"}}, the one way to learn work from a video or a description")),
                 kind if crate::ocr::is_picture(&full) || matches!(kind, Some(docs::DocKind::Pdf)) => match crate::ocr::view(&full, base) {
                     Some(read) => read?,
                     None => docs::agent_view(&full, base, docs::DocKind::Pdf, sheet)?,
@@ -1733,6 +1735,10 @@ pub fn execute_tool_full(
             Ok(out)
         }
         "browse_library" => {
+            // One library tool: an item_id is the look inside that inspect_library_item still answers to by name.
+            if args["item_id"].is_string() {
+                return execute_tool_full(cfg, ctx, "inspect_library_item", args);
+            }
             let query = args["query"].as_str().unwrap_or("");
             let lib = ctx.library.lock().unwrap();
             let suite = library::load_suite(&cfg.data_dir);
