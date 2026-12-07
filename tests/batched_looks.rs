@@ -183,6 +183,7 @@ fn a_second_email_card_in_one_run_replaces_the_first() {
 fn a_summary_card_without_a_title_gets_one_from_its_topic() {
     let dir = std::env::temp_dir().join(format!("ergon-untitled-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let card = ergon_rs::ui_cards::validate_and_emit_from_args(&dir, "t1", &json!({"card": {"kind": "SummaryCard", "topic": "job", "status": "Ready", "fields": []}})).unwrap();
+    let card = ergon_rs::ui_cards::validate_and_emit_from_args(&dir, "t1", &json!({"card": {"kind": "SummaryCard", "topic": "job", "status": "Ready", "fields": [{"label": "Line", "value": "C"}]}})).unwrap();
     assert!(card.to_json().to_string().contains("Job status"));
+    assert!(ergon_rs::ui_cards::validate_and_emit_from_args(&dir, "t1", &json!({"card": {"kind": "SummaryCard", "topic": "job", "fields": []}})).is_err(), "an empty card is still an error");
 }
