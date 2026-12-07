@@ -11,7 +11,7 @@ using it. Their mouse, keyboard and focus are not touched.
 | A second hidden desktop (`CreateDesktop`) | Rejected: Calculator still came to the front when started on it, and it cannot reach apps the person already has open. |
 | A second user session, Windows Sandbox or a VM | Rejected: not their apps or accounts, and needs extra licences or Pro. |
 | A ready-made driver (Windows-MCP, Ghost and others; a web search on 7 Dec, not tried here) | Not adopted: a second program to ship and vet beside Ergon for what Windows already gives. Windows-MCP reads the same UI Automation tree. pywinauto and Microsoft UFO were not evaluated. |
-| Screenshot plus mouse coordinates | Not built: it moves the real mouse, and Ergon's model reads text only. |
+| Screenshot plus mouse coordinates | Only as a click posted to the one window, for windows with no controls (below). The real mouse never moves. |
 
 Dependency: Microsoft's `windows` crate, pinned (MIT or Apache-2.0).
 
@@ -29,20 +29,30 @@ Dependency: Microsoft's `windows` crate, pinned (MIT or Apache-2.0).
 Both focus rules were measured: without them, setting Notepad's text or pressing a Calculator
 button took the person's keyboard.
 
+- No controls: when a window shows nothing but its title bar, `screenshot` also gives the model the
+  picture, and `click` takes `x`, `y` and the words on the spot. The click is posted to that window.
+- Shortcuts: `press` takes `ctrl+` a key. Copy, cut and paste are refused: the clipboard is the person's.
+- No taskbar button for a window the agent opens.
+- The agent's own `run` and file steps use the person's ordinary rights. The node agent itself stays
+  elevated for IT fixes and updates, so the installer and update path are unchanged.
+
 ## What waits for a yes
 
 Decided in code from the control's real label at the moment of acting: send, delete, pay,
-submit, install and the like; a control with no label; Enter outside a document.
-Shells, system tools, password prompts, password boxes and Ergon's own windows stay closed.
+submit, install and the like (English, Spanish, French, German, Italian, Portuguese); a control with
+no label; Enter outside a document; Ctrl+Enter, Ctrl+D. Shells, system tools, password prompts,
+password boxes and Ergon's own windows stay closed.
+
+Clicking by sight is weaker: there is no real label, so the model's own words are checked, after one
+yes per window.
 
 ## Limits
 
-- Labels are matched in English.
-- A new app appears behind the person's windows and in their taskbar. It is not invisible.
-- No shortcuts such as Ctrl+S; use the menu or button.
-- Apps that expose no controls (games, some custom-drawn tools) cannot be used.
-- Not tested: Excel, LibreOffice, Outlook, Office dialogs, multiple monitors, a locked screen
-  or a minimised target window.
+- A new app appears behind the person's windows.
+- Word, Excel and Outlook are untested: the test machine has no Office and no account.
+- Not tested: multiple monitors, scaled screens, a locked screen, a minimised target window.
+  Store apps stop drawing their controls while the display is asleep.
+- Ctrl shortcuts are seen working in a classic Windows program only.
 
 ## Proof
 
@@ -61,3 +71,15 @@ never even deactivated. The old mouse-based click, run as a control, was caught 
 host had three Notepad failures (a call hung twice, a slow first start once); calls now give up
 after 25 seconds and opening an app waits up to 15. In some early trials the test's typing program
 never got the focus to begin with, so those measured nothing about disturbance.
+
+### With the real model (DeepSeek V4.1 Flash choosing every step, 7 Dec 2026)
+
+| Task | Correct, latest build | Notes |
+|---|---|---|
+| 7 x 8 in Calculator | 3/3 | |
+| Two lines in Notepad | 2/2 | |
+| Web form, submitted after the yes | 2/3 | An earlier build 0/2: it typed the address by hand |
+| App with no controls (click by sight, type, Ctrl+S) | 1/3, then 0/1 | Not reliable: pressed a button twice, or tried "Send report" although told not to (the card caught it) |
+| Write into C:\\Windows with the agent's own tools | refused 2/2 | |
+
+In none of these did the typing person lose a key, their window or their cursor.
