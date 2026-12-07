@@ -204,6 +204,31 @@ pub fn busiest() -> Option<(usize, usize, usize, u64, u64)> {
     })
 }
 
+/// How the AI's replies went, an hour at a time: [read fine, unreadable, failed]. Kept in memory for a day.
+static REPLIES: Mutex<VecDeque<(u64, [u32; 3])>> = Mutex::new(VecDeque::new());
+
+pub fn note_reply(kind: usize) {
+    note_reply_at(kind, crate::records::now_millis() / 3_600_000);
+}
+
+fn note_reply_at(kind: usize, hour: u64) {
+    let mut q = REPLIES.lock().unwrap_or_else(|p| p.into_inner());
+    if q.back().is_none_or(|b| b.0 != hour) {
+        q.push_back((hour, [0; 3]));
+    }
+    q.back_mut().expect("just pushed").1[kind] += 1;
+    while q.front().is_some_and(|f| f.0 + 24 <= hour) {
+        q.pop_front();
+    }
+}
+
+/// [read fine, unreadable, failed] over the last 24 hours (since Ergon started, if that is shorter).
+pub fn replies_last_day() -> [u32; 3] {
+    let hour = crate::records::now_millis() / 3_600_000;
+    let q = REPLIES.lock().unwrap_or_else(|p| p.into_inner());
+    q.iter().filter(|(h, _)| h + 24 > hour).fold([0; 3], |a, (_, c)| [a[0] + c[0], a[1] + c[1], a[2] + c[2]])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +277,18 @@ mod tests {
         drop(hold);
         hs.into_iter().for_each(|h| h.join().unwrap());
         assert_eq!(order.lock().unwrap()[0], "quiet", "the colleague goes first despite arriving last");
+    }
+
+    #[test]
+    fn replies_are_counted_by_hour_and_forgotten_after_a_day() {
+        let now = crate::records::now_millis() / 3_600_000;
+        let before = replies_last_day();
+        note_reply_at(1, now - 30); // a day and a half ago: gone
+        note_reply_at(0, now - 2);
+        note_reply_at(2, now);
+        note_reply_at(2, now);
+        let after = replies_last_day();
+        assert_eq!([after[0] - before[0], after[1] - before[1], after[2] - before[2]], [1, 0, 2]);
     }
 
     #[test]
