@@ -489,7 +489,7 @@ pub const LEARN_EXAMPLE_ROWS: &str = r#"pub fn main(slip_file) {
 }"#;
 
 /// What a failed build tells the model: retry by copying the working example, not by rewriting from scratch.
-const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example script learn_task showed (the sheet-to-rows one if the job turns a sheet into rows to type) and change only the file names, columns and the rule. Keep tests to one or two simple cases whose sheet is a .csv. Do not tell your person it failed until you have tried that.";
+const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example script learn_task showed (the sheet-to-rows one if the job turns a sheet into rows to type) and change only the file names, columns and the rule. Keep tests to one or two simple cases whose sheet is a .csv. For the try-out give try_on (the person's files) and try_args (the values to pass, usually the same file names). Do not tell your person it failed until you have tried that.";
 
 pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
 1. browse_library once. If a tool already does this, use it and stop here.
@@ -1986,7 +1986,11 @@ pub fn execute_tool_full(
             let tests = parse_tool_tests(&args["tests"])?;
             let thread_id = args["_thread"].as_str().unwrap_or("");
             let try_on = string_list(&args["try_on"]);
-            let try_args = string_list(&args["try_args"]);
+            let mut try_args = string_list(&args["try_args"]);
+            // A try-out on the person's files that forgot to say what to pass: pass the files themselves, in order.
+            if try_args.is_empty() {
+                try_args = try_on.iter().take(params.len()).cloned().collect();
+            }
             // A try-out on copies of the person's real files, so they see the result before any yes.
             let tried = if try_on.is_empty() && try_args.is_empty() {
                 // On a company box the person's yes is only worth something once they have seen what it makes.

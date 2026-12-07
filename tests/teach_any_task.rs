@@ -109,7 +109,7 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     std::fs::write(workspace.join("orders.csv"), orders).unwrap();
     std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
 
-    let build = |skip: bool, expect: &str| json!({"tool": "build_tool", "args": {"name": "Weekly order total", "description": "Adds up the week's orders", "params": ["path"], "source": tool_source(skip), "tests": tests_for(expect), "try_on": ["orders.csv"], "try_args": ["orders.csv"]}});
+    let build = |skip: bool, expect: &str| json!({"tool": "build_tool", "args": {"name": "Weekly order total", "description": "Adds up the week's orders", "params": ["path"], "source": tool_source(skip), "tests": tests_for(expect), "try_on": ["orders.csv"]}});
     let replies = vec![
         json!({"tool": "learn_task", "args": {"task": "the weekly order total", "video": "how-i-do-it.mp4"}}),
         json!({"steps": "1. Open orders.csv\n2. Add up the amount column\n3. Write the total in weekly-summary.md", "questions": "Which rows count?"}),
