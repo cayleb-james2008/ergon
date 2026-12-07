@@ -197,6 +197,8 @@ export function useErgonState() {
 
   // Main persistent thread state
   const [threadId, setThreadId] = useState("main");
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
   const [messages, setMessages] = useState<ChatMessageEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
@@ -430,9 +432,13 @@ export function useErgonState() {
       }
     };
 
+    // Goals run in threads of their own: only this chat's runs drive its spinner and text.
+    const elsewhere = (d: Record<string, unknown>) =>
+      typeof d.thread_id === "string" && d.thread_id !== "" && d.thread_id !== threadIdRef.current;
+
     const handleRunStarted = (ev: MessageEvent) => {
       const d = parseData(ev);
-      if (!d) return;
+      if (!d || elsewhere(d)) return;
       setBusy(true);
       setActiveRunId(String(d.run_id || ""));
       setRunStartedMs(typeof d.ts_ms === "number" ? d.ts_ms : Date.now());
@@ -440,7 +446,7 @@ export function useErgonState() {
 
     const handleThoughtDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
-      if (!d) return;
+      if (!d || elsewhere(d)) return;
       const step: ThoughtStep = {
         run_id: typeof d.run_id === "string" ? d.run_id : undefined,
         thread_id: typeof d.thread_id === "string" ? d.thread_id : undefined,
@@ -469,7 +475,7 @@ export function useErgonState() {
 
     const handleTokenDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
-      if (!d) return;
+      if (!d || elsewhere(d)) return;
       const runId = String(d.run_id || "stream");
       // Server streams carry step_index and are raw protocol text; the browser demo streams plain words.
       const step = typeof d.step_index === "number" ? d.step_index : null;
@@ -621,6 +627,7 @@ export function useErgonState() {
 
     const handleRunFinished = (ev: MessageEvent) => {
       const d = parseData(ev);
+      if (d && elsewhere(d)) return;
       setBusy(false);
       setActiveRunId(null);
       setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
