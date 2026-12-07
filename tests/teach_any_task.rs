@@ -133,7 +133,7 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     let asked = seen.lock().unwrap();
     assert!(asked[0].contains("(Attached files: how-i-do-it.mp4)"), "the agent is told what was attached");
     let watch = asked.iter().find(|b| b.contains("image_url")).expect("frames were sent to the model");
-    assert!(asked.iter().any(|b| b.contains("Learn how an app works")), "learning points at the reverse-engineering connector when it is off");
+    assert!(asked.iter().any(|b| b.contains("call learn_task again with")), "learning points at the site reader");
     assert!(watch.contains("data:image/jpeg;base64,"), "pictures, not a file name");
     assert!(watch.matches("image_url").count() >= 6, "one picture per second of a 6 s clip");
     assert!(asked.iter().any(|b| b.contains("Open orders.csv") && b.contains("Ask before you build")), "the agent got the steps it saw and how to learn");

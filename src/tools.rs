@@ -494,7 +494,7 @@ const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example s
 pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
 1. browse_library once. If a tool already does this, use it and stop here.
 2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. Do not build in that reply.
-3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text) (pass text.clone() if you use text again); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
+3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text) (pass text.clone() if you use text again); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
 4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. Save the confirmed steps with record_workflow so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which).
 6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
@@ -579,6 +579,91 @@ pub fn html_to_text(html: &str) -> String {
 /// tripwire egress guard: URL-level checks (secrets, bait keys, blocked
 /// and metadata hosts) and then an SSRF-safe resolver that vets the
 /// RESOLVED address of every hop, redirects included.
+fn html_attr(tag: &str, name: &str) -> Option<String> {
+    let low = tag.to_ascii_lowercase();
+    let at = low.find(&format!("{name}="))? + name.len() + 1;
+    let q = tag[at..].chars().next().filter(|c| *c == '"' || *c == '\'')?;
+    let rest = &tag[at + 1..];
+    Some(rest[..rest.find(q)?].to_string())
+}
+
+/// The first quoted string in `s`.
+fn first_quoted(s: &str) -> Option<String> {
+    let i = s.find(['"', '\'', '`'])?;
+    let q = s[i..].chars().next()?;
+    let rest = &s[i + 1..];
+    Some(rest[..rest.find(q)?].to_string())
+}
+
+/// What a page's own forms and scripts show about how the app talks to its server: the direct route a tool can use
+/// instead of clicks. Read only (GET). shortcut: plain text scanning, not a JS parser; upgrade if sites hide calls in bundles.
+pub fn inspect_site(cfg: &Config, url: &str) -> String {
+    let policy = crate::load_workspace_policy(&cfg.data_dir);
+    if policy.block_outbound_fetch || policy.profile == "air_gapped" {
+        return "blocked by Air-Gapped workspace policy: outbound network fetches are disabled for this workspace".to_string();
+    }
+    let get = |u: &str| -> Result<String, String> {
+        tripwire::check_egress(u, "fetch")?;
+        let resp = tripwire::guarded_agent(std::time::Duration::from_secs(20)).get(u).set("User-Agent", BROWSER_UA).call().map_err(|e| tripwire::explain_fetch_error(u, &e))?;
+        let mut body = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(resp.into_reader(), 300_000), &mut body).map_err(|e| format!("read {u} failed: {e}"))?;
+        Ok(body)
+    };
+    let html = match get(url) {
+        Ok(h) => h,
+        Err(e) => return format!("Could not read {url}: {e}. Ask your person for the app's own API or an export instead."),
+    };
+    let origin = url.split_once("://").map(|(sch, rest)| format!("{sch}://{}", rest.split('/').next().unwrap_or(""))).unwrap_or_default();
+    let base = url.rsplit_once('/').filter(|(h, _)| h.contains("://")).map(|(h, _)| h.to_string()).unwrap_or_else(|| url.to_string());
+    let mut out = Vec::new();
+    let low = html.to_ascii_lowercase();
+    // Forms: where they send and which fields they hold.
+    for (i, _) in low.match_indices("<form") {
+        let end = low[i..].find("</form>").map_or(low.len(), |e| i + e);
+        let tag = &html[i..html[i..].find('>').map_or(end, |t| i + t)];
+        let names: Vec<String> = low[i..end].match_indices("name=").filter_map(|(k, _)| first_quoted(&html[i + k + 5..end]).filter(|n| !n.is_empty())).collect();
+        out.push(format!("form: {} {} fields: {}", html_attr(tag, "method").unwrap_or_else(|| "GET".into()).to_uppercase(), html_attr(tag, "action").unwrap_or_else(|| "(this page)".into()), names.join(", ")));
+    }
+    // Scripts on the same site, then every call they make.
+    let mut js = html.clone();
+    for (i, _) in low.match_indices("<script") {
+        let tag = &html[i..html[i..].find('>').map_or(html.len(), |t| i + t)];
+        let Some(src) = html_attr(tag, "src") else { continue };
+        let full = if src.starts_with("http") { src } else if src.starts_with('/') { format!("{origin}{src}") } else { format!("{base}/{src}") };
+        if full.starts_with(&origin) && js.len() < 900_000 {
+            if let Ok(t) = get(&full) {
+                js.push('\n');
+                js.push_str(&t);
+            }
+        }
+    }
+    let mut calls: Vec<String> = Vec::new();
+    for (i, _) in js.match_indices("fetch(") {
+        let w = &js[i..js.len().min(i + 400)];
+        let Some(path) = first_quoted(&w[6..]) else { continue };
+        let method = w.find("method").and_then(|m| first_quoted(&w[m + 6..])).unwrap_or_else(|| "GET".into()).to_uppercase();
+        let keys = w.find("JSON.stringify({").map(|k| {
+            let body = &w[k + 16..];
+            body[..body.find('}').unwrap_or(body.len())].split(',').filter_map(|p| p.split(':').next().map(|n| n.trim().to_string())).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(", ")
+        });
+        calls.push(format!("call: {method} {path}{}", keys.map(|k| format!(" JSON fields: {k}")).unwrap_or_default()));
+    }
+    for (i, _) in js.match_indices(".open(") {
+        let w = &js[i..js.len().min(i + 160)];
+        let mut q = w.split(['"', '\'']).skip(1).step_by(2);
+        if let (Some(m), Some(p)) = (q.next(), q.next()) {
+            calls.push(format!("call: {} {p}", m.to_uppercase()));
+        }
+    }
+    calls.sort();
+    calls.dedup();
+    out.extend(calls);
+    if out.is_empty() {
+        out.push("no forms or calls found in the page or its scripts (the app may build them in a bundle or load them later): ask your person for the app's API, an export or a screen recording".into());
+    }
+    truncate(&out.join("\n"), 3000)
+}
+
 pub fn fetch_url_text(url: &str) -> Result<String, String> {
     tripwire::check_egress(url, "fetch")?;
     let agent = tripwire::guarded_agent(std::time::Duration::from_secs(20));
@@ -1975,9 +2060,10 @@ pub fn execute_tool_full(
                 Some(rel) => format!("\n\n{}", crate::video::watch(cfg, &sandbox_path(&cfg.workspace_dir, rel)?, task)?),
                 None => String::new(),
             };
-            let direct = match crate::plugins::installed_mcp_server(&cfg.data_dir, "reverse-engineer").or_else(|| crate::plugins::installed_mcp_server(&ctx.root_data_dir, "reverse-engineer")) {
-                Some(id) => format!("Find the direct route (this is how you learn from the app itself, so it comes before building): if the work happens in an app, site or program, inspect it first with your read-only tools named mcp.{id}.* to see how it really talks (its own calls, files, scripts), and build the tool on that direct route instead of copying clicks. Say in one line what you found.\n\n"),
-                None => "If the work happens in an app, site or program, the \"Learn how an app works\" connector (Connections, admin turns it on) would let you find its direct route; mention that in one short line when it matters, and carry on with the video and the questions.\n\n".to_string(),
+            // An app or site the work happens in: read how it really talks, so the tool can use that route instead of clicks.
+            let direct = match args["url"].as_str().map(str::trim).filter(|u| !u.is_empty()) {
+                Some(u) => format!("What the site itself shows (read straight from its page and scripts; build on this direct route, not on clicks):\n{}\n\n", inspect_site(cfg, u)),
+                None => "If the work happens in a web app or site, call learn_task again with \"url\" set to its address: it reads the page and its scripts and shows the direct route (forms, calls and fields) to build on instead of copying clicks.\n\n".to_string(),
             };
             Ok(format!("Learning a new task: {task}{seen}\n\n{direct}{LEARN_STEPS}{LEARN_EXAMPLE}\n\nAnother example, when the job is turning a sheet's lines into rows to type somewhere (a rule per line, one output file):\n{LEARN_EXAMPLE_ROWS}"))
         }

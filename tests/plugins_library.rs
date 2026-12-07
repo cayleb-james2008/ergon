@@ -107,8 +107,8 @@ fn plugins_catalog_routes_and_0600_persistence() {
     let (st, body, raw) = http_req(addr, "GET", "/api/plugins", "");
     assert_eq!(st, 200, "{raw}");
     let items = body["plugins"].as_array().expect("plugins array");
-    assert_eq!(items.len(), 38, "expected 38 default plugins: {items:?}");
-    assert_eq!(body["summary"]["total"], json!(38));
+    assert_eq!(items.len(), 37, "expected 37 default plugins: {items:?}");
+    assert_eq!(body["summary"]["total"], json!(37));
     assert_eq!(body["summary"]["enabled_count"], json!(5));
     assert!(body["registry"]["auto_update"].is_string(), "missing registry block: {body}");
 
@@ -121,7 +121,7 @@ fn plugins_catalog_routes_and_0600_persistence() {
     assert_eq!(count_suite("google"), 7);
     assert_eq!(count_suite("microsoft"), 6);
     assert_eq!(count_suite("business"), 22);
-    assert_eq!(count_suite("local"), 3);
+    assert_eq!(count_suite("local"), 2);
 
     for id in [
         "google-gmail",
