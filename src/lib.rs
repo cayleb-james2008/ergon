@@ -12,6 +12,7 @@ pub mod agent_identity;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
+pub mod trust;
 pub mod app_relay;
 mod asked;
 pub mod audit_bundle;
