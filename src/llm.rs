@@ -814,6 +814,8 @@ fn call_model_with_usage_streaming_raw(
                 crate::logging::warn("ergon::model", "ergon: the main model is rate limited; using the smaller one for a minute");
                 call_in_line(&fallback_model(cfg), session, messages, stream_target)
             }
+            // Markup nobody can read: the smaller model answers this one step, so the person never sees it.
+            Err(e) if e.starts_with(NOT_JSON) => call_in_line(&fallback_model(cfg), session, messages, stream_target),
             _ => out,
         };
     }
@@ -1261,6 +1263,30 @@ fn extract_first_json_object(s: &str) -> Option<Value> {
 
 /// Some models write calls in their own tags now and then: `<tool_call:id>write_file{"path": ...}`. The first one counts.
 fn tagged_tool_call(s: &str) -> Option<Value> {
+    arg_pair_call(s).or_else(|| json_tagged_call(s))
+}
+
+/// `<tool_call>name<arg_key>path</arg_key><arg_value>a.md</arg_value>...`: every key/value pair is one argument.
+fn arg_pair_call(s: &str) -> Option<Value> {
+    let call = &s[s.find("<tool_call")?..];
+    let call = &call[call.find('>')? + 1..];
+    let name: String = call.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect();
+    let tag = |t: &str, from: &str| -> Option<(String, usize)> {
+        let a = from.find(&format!("<{t}"))?;
+        let open_end = a + from[a..].find('>')? + 1;
+        let close = open_end + from[open_end..].find(&format!("</{t}"))?;
+        Some((from[open_end..close].trim().to_string(), close + from[close..].find('>')? + 1))
+    };
+    let (mut args, mut rest) = (serde_json::Map::new(), call);
+    while let Some((k, used)) = tag("arg_key", rest) {
+        let (v, used2) = tag("arg_value", &rest[used..])?;
+        args.insert(k, serde_json::from_str(&v).ok().filter(|j: &Value| !j.is_string()).unwrap_or(json!(v)));
+        rest = &rest[used + used2..];
+    }
+    (!name.is_empty() && !args.is_empty()).then(|| json!({ "tool": name, "args": args }))
+}
+
+fn json_tagged_call(s: &str) -> Option<Value> {
     let before_json = &s[..s.find('{')?];
     let call = &s[before_json.rfind("<tool_call")?..];
     let call = &call[call.find('>')? + 1..];
@@ -1306,6 +1332,14 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::{parse_model_reply, ran_on, stuck};
+
+    #[test]
+    fn a_call_written_as_key_value_tags_is_read() {
+        let v = parse_model_reply("Writing it.<tool_call>write_file<arg_key>path</arg_key><arg_value>a.md</arg_value><arg_key>content</arg_key><arg_value>hello {x}</arg_value></tool_call>").unwrap();
+        assert_eq!(v["tool"], "write_file");
+        assert_eq!(v["args"]["path"], "a.md");
+        assert_eq!(v["args"]["content"], "hello {x}");
+    }
 
     #[test]
     fn a_reply_stuck_on_one_piece_is_noticed() {
