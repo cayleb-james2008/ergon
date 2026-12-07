@@ -348,6 +348,33 @@ fn messy_exports_old_encodings_title_lines_and_odd_separators_still_read_right()
 }
 
 #[test]
+fn a_file_someone_gave_the_agent_is_never_written_over() {
+    let env = TestEnv::new("import-guard");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, _pm, _inst) = setup_multi_user(addr);
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let ctx = ToolCtx { library: lib, root_data_dir: env.cfg.data_dir.clone(), person_id: person_id_for(addr, &admin_cookie) };
+    let cfg = find_person_cfg(&env.cfg, &ctx.person_id);
+    let ws = &cfg.workspace_dir;
+    let tool = |name: &str, args: Value| execute_tool_full(&cfg, &ctx, name, &args);
+
+    // A real document is never overwritten, by writing, patching or exporting.
+    std::fs::write(ws.join("given.xlsx"), b"PK-original").unwrap();
+    for (name, args) in [("write_file", json!({ "path": "given.xlsx", "content": "mine" })), ("patch_file", json!({ "path": "given.xlsx", "find": "PK", "replace": "XX" }))] {
+        assert!(tool(name, args).unwrap_err().contains("never written over"), "{name}");
+    }
+    std::fs::write(ws.join("given.csv"), "a,b\n1,2\n").unwrap();
+    assert!(tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "given.xlsx" })).unwrap_err().contains("never written over"));
+    assert_eq!(std::fs::read(ws.join("given.xlsx")).unwrap(), b"PK-original");
+
+    // A plain file is the agent's to edit until an import is read from it; after that it is a source.
+    assert!(tool("write_file", json!({ "path": "given.csv", "content": "a,b\n1,2\n3,4\n" })).is_ok());
+    tool("import_records", json!({ "source": "given", "file": "given.csv" })).unwrap();
+    assert!(tool("write_file", json!({ "path": "given.csv", "content": "x" })).unwrap_err().contains("never written over"));
+    assert!(tool("write_file", json!({ "path": "given-clean.csv", "content": "x" })).is_ok(), "a new name is fine");
+}
+
+#[test]
 fn documents_come_in_as_text_a_row_per_pdf_page_or_run_of_paragraphs() {
     let env = TestEnv::new("import-docs");
     let addr = spawn_server(env.cfg.clone());

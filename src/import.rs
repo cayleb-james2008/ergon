@@ -332,6 +332,12 @@ fn finish(root: &Path, role: Role, author: &str, source: &str, origin: &str, t: 
     Ok(json!({ "ok": true, "source": source, "rows": rows, "columns": columns }).to_string())
 }
 
+/// True when an import was read from this workspace file: the original an agent must never write over.
+pub fn is_import_source(root: &Path, rel: &str) -> bool {
+    let rel = rel.trim().trim_start_matches("./");
+    all_meta(root).iter().any(|d| d["file"].as_str() == Some(rel))
+}
+
 fn meta(root: &Path, source: &str) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(dir(root).join(format!("{source}.json"))).ok()?).ok()
 }
@@ -354,6 +360,10 @@ pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args:
             let table = open_file(cfg, f, args["sheet"].as_str())?;
             let key = args["key"].as_str().map(str::trim).filter(|k| !k.is_empty());
             let mut out = finish(root, role, author, &source, origin, table, key)?;
+            if let Some(mut m) = meta(root, &source) {
+                m["file"] = json!(f.trim_start_matches("./"));
+                let _ = atomic_write_bytes_with_mode(&dir(root).join(format!("{source}.json")), m.to_string().as_bytes(), Some(0o600));
+            }
             if args["sheet"].as_str().is_none() && f.to_ascii_lowercase().ends_with(".xlsx") {
                 let names: Vec<String> = tables::validate_workspace_rel_path(f).ok().and_then(|r| std::fs::read(cfg.workspace_dir.join(r)).ok())
                     .and_then(|b| crate::docs::xlsx_sheets(&b).ok()).map(|s| s.into_iter().map(|s| s.name).collect()).unwrap_or_default();
