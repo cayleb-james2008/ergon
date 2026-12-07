@@ -2441,6 +2441,7 @@ const EGRESS_TOOLS: &[&str] = &[
     "run_cli_adapter",
     "desktop_action",
     "file_support_ticket",
+    "growth_loop",
     "improve_library_item",
     "record_lesson",
 ];

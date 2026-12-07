@@ -113,7 +113,8 @@ fn baseline_items_are_shared_and_marked_by_origin() {
     for id in ["invoice-follow-ups", "inbox-triager", "reply-drafter", "estimator", "scheduler", "collections-clerk", "meeting-briefer",
                "triage-inbox", "draft-reply", "summarize-thread", "build-estimate", "find-meeting-time", "chase-unpaid-invoices", "meeting-brief",
                "it-onboarder", "access-reviewer", "help-desk", "mail-security-reviewer", "onboard-employee", "offboard-employee",
-               "review-access", "check-backups-and-updates", "triage-help-request", "review-suspicious-email"] {
+               "review-access", "check-backups-and-updates", "triage-help-request", "review-suspicious-email",
+               "competitor-analyst", "watch-competitors"] {
         let it = lib.get(id).unwrap_or_else(|| panic!("missing baseline item {id}"));
         assert_eq!(it.origin(), "baseline");
     }

@@ -29,6 +29,7 @@ pub mod backup;
 pub mod baseline;
 pub mod cli_anything;
 pub mod company_db;
+pub mod competitors;
 pub mod connections;
 pub mod connectors;
 pub mod context_synthesis;

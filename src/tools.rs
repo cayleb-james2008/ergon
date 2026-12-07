@@ -538,9 +538,17 @@ pub fn truncate(s: &str, max_chars: usize) -> String {
 /// Very small HTML-to-text extraction: drop tags and script/style bodies,
 /// collapse whitespace. Good enough for the fetch_url tool.
 pub fn html_to_text(html: &str) -> String {
-    let lower = html.to_lowercase();
+    html_text(html, false).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Tags that start a new line of text when `html_text` is asked to keep the page's lines.
+const LINE_TAGS: [&str; 17] = ["p", "div", "li", "br", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "section", "article", "header", "footer", "ul", "ol"];
+
+fn html_text(html: &str, lines: bool) -> String {
+    let lower = html.to_ascii_lowercase(); // same byte offsets as `html`, which `to_lowercase` breaks for letters like İ
     let mut out = String::with_capacity(html.len());
     let mut in_tag = false;
+    let mut tag_start = 0;
     let mut skip_until: Option<&str> = None;
     for (i, c) in html.char_indices() {
         if let Some(close) = skip_until {
@@ -553,6 +561,7 @@ pub fn html_to_text(html: &str) -> String {
         match c {
             '<' => {
                 in_tag = true;
+                tag_start = i + 1;
                 let rest = &lower[i..];
                 if rest.starts_with("<script") {
                     skip_until = Some("</script");
@@ -561,8 +570,9 @@ pub fn html_to_text(html: &str) -> String {
                 }
             }
             '>' => {
+                let name = html[tag_start..i].trim_start_matches('/').split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("").to_ascii_lowercase();
+                out.push(if lines && in_tag && LINE_TAGS.contains(&name.as_str()) { '\n' } else { ' ' });
                 in_tag = false;
-                out.push(' ');
             }
             _ => {
                 if !in_tag {
@@ -571,7 +581,26 @@ pub fn html_to_text(html: &str) -> String {
             }
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    out
+}
+
+/// A page as separate lines (a paragraph, list item, heading or table row each), so one visit can be compared with the next.
+pub fn fetch_page_lines(url: &str) -> Result<Vec<String>, String> {
+    tripwire::check_egress(url, "fetch")?;
+    let resp = tripwire::guarded_agent(std::time::Duration::from_secs(20))
+        .get(url)
+        .set("User-Agent", BROWSER_UA)
+        .call()
+        .map_err(|e| tripwire::explain_fetch_error(url, &e))?;
+    let kind = resp.content_type().to_ascii_lowercase();
+    if !["text", "html", "json", "xml"].iter().any(|k| kind.contains(k)) {
+        return Err(format!("{url} is not a page of text ({kind})"));
+    }
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::Read::take(resp.into_reader(), 2_000_000), &mut bytes).map_err(|e| format!("read {url} failed: {e}"))?;
+    let body = String::from_utf8_lossy(&bytes);
+    let text = if body.trim_start().starts_with('<') { html_text(&body, true) } else { body.into_owned() };
+    Ok(text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect())
 }
 
 /// Every outbound page fetch — the `fetch_url` tool, the research
@@ -2624,6 +2653,23 @@ pub fn execute_tool_full(
                     )?;
                     json!({ "ok": true, "breakthrough": item.to_json() })
                 }
+                "list_competitors" => return Ok(crate::competitors::list(&ctx.root_data_dir)),
+                "add_competitor" => {
+                    let mut urls: Vec<String> = args["urls"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                    urls.extend(args["url"].as_str().map(str::to_string));
+                    for u in &urls {
+                        tripwire::check_egress(u, "fetch")?;
+                    }
+                    return crate::competitors::add(&ctx.root_data_dir, args["name"].as_str().ok_or("add_competitor needs the competitor's name")?, &urls, args["note"].as_str().unwrap_or(""));
+                }
+                "remove_competitor" => return crate::competitors::remove(&ctx.root_data_dir, args["name"].as_str().ok_or("remove_competitor needs the competitor's name")?),
+                "check_competitors" => {
+                    let policy = crate::load_workspace_policy(&cfg.data_dir);
+                    if policy.block_outbound_fetch || policy.profile == "air_gapped" {
+                        return Err("blocked by Air-Gapped workspace policy: outbound network fetches are disabled for this workspace".to_string());
+                    }
+                    return crate::competitors::check(&ctx.root_data_dir, args["name"].as_str(), &fetch_page_lines);
+                }
                 other => return Err(format!("unknown growth_loop action: {other}")),
             };
             Ok(out.to_string())
@@ -3364,6 +3410,14 @@ mod tests {
     fn a_nameless_test_is_named_by_its_place() {
         let tests = super::parse_tool_tests(&serde_json::json!([{"args": ["a.csv"], "expect_output_contains": "x"}])).unwrap();
         assert_eq!(tests[0].name, "test 1");
+    }
+
+    #[test]
+    fn a_page_keeps_its_lines_for_comparing_and_reads_the_same_as_before_for_the_agent() {
+        let page = "<body><h1>İstanbul Floors</h1><ul><li>Install from $95</li><li>Free quote</li></ul><SCRIPT>var x = '<p>no</p>';</SCRIPT><p>Call us</p></body>";
+        let lines: Vec<String> = super::html_text(page, true).lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, ["İstanbul Floors", "Install from $95", "Free quote", "Call us"]);
+        assert_eq!(super::html_to_text(page), "İstanbul Floors Install from $95 Free quote Call us");
     }
 
     #[test]

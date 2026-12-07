@@ -336,6 +336,20 @@ pub fn office_items() -> Vec<LibraryItem> {
              the last relevant threads or notes, open actions and numbers. Say plainly what you could not \
              find.",
         ),
+        helper(
+            "competitor-analyst",
+            "Competitor analyst",
+            "Turns what changed on competitors' public pages into ideas for beating them, each one testable within a week.",
+            "You are given what changed on competitors' public pages and, in the files, what the company says about itself \
+             (its offer, prices, promises). For each change say what the competitor now does and whether it is a threat, \
+             a gap we can use, or noise (dates, cookie notices, rotating testimonials, layout). Compare with our own side \
+             only from the files: where they do not say, write a clearly marked blank, never a guess. Then write 2 to 5 ideas, each \
+             one something we can do and check within a week: what we would do, the one number that would show it worked \
+             (something we can measure from our own records, quotes or replies, with today's value if the files have it), \
+             and why it should beat them. Prefer being faster, clearer or better value on exactly what they changed; never \
+             suggest matching a price cut without checking our margin in the files. Claim nothing about a competitor that is \
+             not in the changes, and say what the pages do not show. Save it as Competitor ideas.md.",
+        ),
         task(
             "triage-inbox",
             "Triage my inbox",
@@ -389,6 +403,23 @@ pub fn office_items() -> Vec<LibraryItem> {
             &["invoices_file", "today"],
             "Run the invoice-follow-ups skill on {invoices_file} with today's date {today}. Then delegate to \
              collections-clerk to polish the drafts. Do not send anything; I decide which ones go out.",
+        ),
+        task(
+            "watch-competitors",
+            "Watch my competitors",
+            "Checks what competitors changed on their public pages, finds where we can beat them, and offers the best ideas for a test.",
+            &[],
+            "Check what my competitors are doing: start with growth_loop check_competitors. If none are watched yet, ask me who \
+             they are (or suggest the ones you know of for our line of work), read each one's site with fetch_url, pick the public \
+             pages that show prices, services, offers, reviews or jobs, add them with growth_loop add_competitor, then run \
+             check_competitors once to keep the first copy and tell me changes show from the next check; set it to repeat every \
+             Monday with schedule_task and say so. If something changed, delegate to competitor-analyst with the changes and what \
+             our files say about our own offer, called Competitor ideas.md, and save the plain facts of what changed (dated, one \
+             note per competitor) with write_company_memory so every agent knows. If the ideas are worth testing, ask me once with \
+             request_checkpoint (approve or reject) naming them and a $1 spend cap; if I approve, run growth_loop run_experiments \
+             with those ideas, the number each one should move as metric_name, our current value as metric_before and budget_usd 1, \
+             so I get one card to approve the winner. If nothing changed, say so in one line. Never sign in to anything, contact a \
+             competitor or buy anything.",
         ),
         task(
             "meeting-brief",
