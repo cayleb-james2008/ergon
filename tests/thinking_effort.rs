@@ -1,4 +1,4 @@
-//! Speed habits of the agent loop. Hy4 models (and any model with ERGON_REASONING_EFFORT=auto) think while planning and right after reading data,
+//! Habits of the agent loop: think only when it helps, stop fruitless searches, and never report app data no tool returned. Hy4 models (and any model with ERGON_REASONING_EFFORT=auto) think while planning and right after reading data,
 //! and answers straight away otherwise. Its own test binary: the setting is process-wide.
 
 use ergon_rs::Config;
@@ -80,4 +80,14 @@ fn a_long_fruitless_search_is_told_to_stop_and_ask() {
     let bodies = run(vec![search; 7], "Find my time log for Okafor");
     let told = bodies.iter().position(|b| b["messages"].to_string().contains("looked in 6 places")).expect("told to stop");
     assert_eq!(told, 6, "after the sixth search in a row, once");
+}
+
+#[test]
+fn an_app_answer_with_no_tool_behind_it_is_questioned_once() {
+    let made_up = json!({"done": true, "summary": "Pulled last week's orders through Shopify. Top 5: mugs (41), tea (33)..."});
+    let honest = json!({"done": true, "summary": "Shopify isn't connected, so I can't pull those orders yet."});
+    let bodies = run(vec![made_up, honest.clone()], "Pull last week's Shopify orders and show the top 5 products");
+    assert_eq!(bodies.len(), 2, "asked once more");
+    assert!(bodies[1]["messages"].to_string().contains("no tool"), "told it used no tool");
+    assert_eq!(run(vec![honest], "Pull this week's Shopify orders and show the top 5 products").len(), 1, "an honest 'not connected' goes straight through");
 }

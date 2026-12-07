@@ -3640,6 +3640,20 @@ fn run_loop(
             // A file the run already tried ("I could not find ghost.txt") is an honest report, not a claim.
             let (mut missing, _) = check_mentions(&summary, &cfg.workspace_dir, &ledger.written, &ledger.consumed);
             missing.retain(|f| !messages.iter().any(|m| m["role"] == "assistant" && m["content"].as_str().is_some_and(|c| c.contains(f.as_str()))));
+            // An answer about an app's data with no tool call behind it was made up (it happened with Shopify).
+            if steps.is_empty() && missing.is_empty() && !claim_checked {
+                let low = summary.to_lowercase();
+                let honest = ["not connected", "isn't connected", "can't", "cannot", "no way", "don't have"].iter().any(|w| low.contains(w));
+                if let Some(app) = plugins::catalog_for_person(&cfg.data_dir).into_iter().find(|p| low.contains(&p.name.to_lowercase())).filter(|_| !honest) {
+                    claim_checked = true;
+                    messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
+                    messages.push(json!({
+                        "role": "user",
+                        "content": format!("You called no tool, yet your summary speaks of {}. Only report what a tool returned: check it with a tool now, or say plainly that it isn't connected.", app.name)
+                    }));
+                    continue;
+                }
+            }
             if !missing.is_empty() && !claim_checked {
                 claim_checked = true;
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
@@ -3680,10 +3694,7 @@ fn run_loop(
             });
         }
         let tool = match reply["tool"].as_str() {
-            // A good reply earns the next slip its own reminders: a weaker model that forgets the
-            // wrapper twice in a long task should be nudged again, not have the task fail.
             Some(t) if !t.trim().is_empty() => {
-                json_retries = 0;
                 last_tool = t.to_string();
                 t.to_string()
             }

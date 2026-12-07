@@ -6,6 +6,7 @@
 
 pub mod estimating;
 pub mod inbox;
+pub mod leads;
 pub mod mail;
 pub mod orders;
 
@@ -112,6 +113,11 @@ pub fn inbound(root: &Config, mail: &Mail) -> Result<Value, String> {
     if let Ok(est) = &est_cfg {
         if estimating::is_case_reply(root, mail) {
             return Ok(json!({"kind": "estimate_reply", "case": estimating::handle_reply(root, est, mail)?}));
+        }
+    }
+    if let Ok(est) = &est_cfg {
+        if leads::is_lead(root, mail) {
+            return Ok(json!({"kind": "lead", "case": leads::handle(root, est, mail)?}));
         }
     }
     let entry = mail::route(root, mail, 0)?;

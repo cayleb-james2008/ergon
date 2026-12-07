@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Stand-in for the separate website an estimator files lead tickets on (demo data only).
+
+Run:  python3 scripts/mock_portal.py [port]      (default 18490)
+Pages: /  tickets filed so far, /new  the form a person fills by hand.
+API:   GET /api/accounts?q=  /api/catalog?q=  /api/history?account=   POST /api/tickets
+"""
+import html, json, sys, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+ACCOUNTS = [
+    {"id": "A-1042", "org": "Maple Grove Regional High School", "domain": "maplegrove-schools.example", "district": "Maple Grove Regional", "price_list": "STATE-2026", "tax_exempt": True, "ship_to": "200 School St, Maple Grove, CT", "terms": "Net 30", "rep": "Joe Marino"},
+    {"id": "A-0877", "org": "Westbrook Athletic Boosters", "domain": "westbrook-athletics.example", "district": "Westbrook Public Schools", "price_list": "STATE-2026", "tax_exempt": True, "ship_to": "15 Field Rd, Westbrook, CT", "terms": "Net 30", "rep": "Joe Marino"},
+    {"id": "A-1190", "org": "Cedar Hill Public Library", "domain": "cedarhill-library.example", "district": "Cedar Hill", "price_list": "MUNI-2026", "tax_exempt": True, "ship_to": "4 Library Ln, Cedar Hill, MA", "terms": "Net 45", "rep": "Joe Marino"},
+]
+CATALOG = [  # price_cents is each, per price list; install_cents is per unit
+    {"sku": "CH-STK", "desc": "Stackable classroom chair", "tags": "chair chairs seating classroom", "price_cents": {"STATE-2026": 6800, "MUNI-2026": 7400}, "install_cents": 0, "lead_days": 21},
+    {"sku": "DK-ADJ", "desc": "Adjustable student desk", "tags": "desk desks student classroom", "price_cents": {"STATE-2026": 14200, "MUNI-2026": 15500}, "install_cents": 1800, "lead_days": 28},
+    {"sku": "SH-LIB", "desc": "Library shelving unit (7 ft, double-faced)", "tags": "shelving shelf shelves library", "price_cents": {"STATE-2026": 48500, "MUNI-2026": 52000}, "install_cents": 9500, "lead_days": 35},
+    {"sku": "BL-15", "desc": "Telescopic bleacher section (15 row)", "tags": "bleacher bleachers gym athletic seating", "price_cents": {"STATE-2026": 1425000, "MUNI-2026": 1510000}, "install_cents": 210000, "lead_days": 70},
+    {"sku": "AU-SEAT", "desc": "Upholstered auditorium seat", "tags": "auditorium seat seats theater", "price_cents": {"STATE-2026": 23500, "MUNI-2026": 25500}, "install_cents": 4500, "lead_days": 56},
+    {"sku": "WB-48", "desc": "Whiteboard 4x8 ft", "tags": "whiteboard whiteboards board", "price_cents": {"STATE-2026": 31000, "MUNI-2026": 33500}, "install_cents": 6000, "lead_days": 14},
+]
+TICKETS = [
+    {"id": "TKT-1000", "account_id": "A-1042", "project": "Library and classroom refresh", "status": "closed", "total_cents": 2108000, "filed": "2026-09-14"},
+]
+REQUIRED = ["account_id", "contact", "email", "lines", "ship_to", "need_by"]
+
+
+def match(row, q, fields):
+    q = q.lower().strip()
+    return bool(q) and any(q in str(row[f]).lower() or str(row[f]).lower() in q for f in fields if row[f])
+
+
+def page(title, body):
+    return f"<!doctype html><meta charset=utf-8><title>{title}</title><body style='font:14px Arial;margin:24px;background:#eee'><h2>State Contract Vendor Portal</h2>{body}</body>"
+
+
+def tickets_page():
+    rows = "".join(f"<tr><td>{html.escape(t['id'])}</td><td>{html.escape(t['account_id'])}</td><td>{html.escape(t.get('project',''))}</td><td>{html.escape(t['status'])}</td><td>${t['total_cents']/100:,.2f}</td><td>{html.escape(t['filed'])}</td></tr>" for t in reversed(TICKETS))
+    return page("Tickets", f"<p><a href=/new>File a new ticket</a></p><table border=1 cellpadding=6 cellspacing=0 bgcolor=white><tr><th>Ticket</th><th>Account</th><th>Project</th><th>Status</th><th>Quote total</th><th>Filed</th></tr>{rows}</table>")
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body, ctype="application/json"):
+        data = (body if isinstance(body, str) else json.dumps(body)).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        one = lambda k: q.get(k, [""])[0]
+        if u.path == "/":
+            return self.send(200, tickets_page(), "text/html")
+        if u.path == "/new":
+            return self.send(200, page("New ticket", "<p>Account, contact, items, ship-to and need-by date are all required. (Filing by hand: look the account up, then each item's price, then type it all in.)</p>"), "text/html")
+        if u.path == "/api/accounts":
+            e, o = one("email"), one("org")
+            hit = [a for a in ACCOUNTS if (e and e.lower().endswith("@" + a["domain"])) or match(a, o, ["org"])]
+            return self.send(200, {"accounts": hit})
+        if u.path == "/api/catalog":
+            return self.send(200, {"items": [i for i in CATALOG if match(i, one("q"), ["tags", "desc"]) or any(w in i["tags"].split() for w in one("q").lower().split())]})
+        if u.path == "/api/history":
+            return self.send(200, {"tickets": [t for t in TICKETS if t["account_id"] == one("account")]})
+        if u.path == "/api/tickets":
+            return self.send(200, {"tickets": TICKETS})
+        self.send(404, {"error": "not found"})
+
+    def do_POST(self):
+        if urlparse(self.path).path != "/api/tickets":
+            return self.send(404, {"error": "not found"})
+        try:
+            t = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        except ValueError:
+            return self.send(400, {"error": "bad json"})
+        missing = [k for k in REQUIRED if not t.get(k)]
+        if missing:
+            return self.send(422, {"error": "missing fields", "missing": missing})
+        t = {**t, "id": f"TKT-{1001 + len(TICKETS) - 1}", "status": "open", "filed": time.strftime("%Y-%m-%d"), "total_cents": int(t.get("quote_total_cents", 0))}
+        TICKETS.append(t)
+        self.send(201, {"ticket_id": t["id"], "status": "open"})
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 18490
+    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
