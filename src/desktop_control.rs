@@ -327,6 +327,19 @@ pub fn has_paired_node(root_data_dir: &Path, person_id: &str) -> bool {
     NodesStore::load(root_data_dir).nodes.iter().any(|n| n.owner_person_id == person_id)
 }
 
+/// After a restart, computers take a few seconds to connect again. Waits for this
+/// person's, up to `patience`; returns at once when they have none.
+pub fn wait_for_computer(root_data_dir: &Path, person_id: &str, patience: std::time::Duration) {
+    let nodes = list_nodes_for(root_data_dir, person_id, false);
+    let until = std::time::Instant::now() + patience;
+    while !nodes.is_empty()
+        && !nodes.iter().any(|n| crate::remote_tunnel::is_node_connected(&n.id))
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 #[derive(Default)]
 struct NodesStore {
     nodes: Vec<DesktopNode>,

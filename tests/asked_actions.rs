@@ -378,15 +378,27 @@ fn a_tool_that_can_read_files_and_send_them_is_still_offered() {
 /// Connect this machine as the person's own paired computer, over the real
 /// tunnel, running real programs.
 fn pair_own_computer(o: &Office, owner: &str) -> String {
+    let id = pair_computer(&o.data, owner, std::time::Duration::ZERO);
+    for _ in 0..200 {
+        if ergon_rs::remote_tunnel::is_node_connected(&id) {
+            return id;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("the computer never connected");
+}
+
+/// Pairs a computer that connects after `delay`.
+fn pair_computer(data: &std::path::Path, owner: &str, delay: std::time::Duration) -> String {
     use ergon_rs::{desktop_control, records, remote_tunnel};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let hub_url = format!("ws://{}", listener.local_addr().unwrap());
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    std::mem::forget(remote_tunnel::start_standalone_tunnel_listener(listener, o.data.clone(), None, stop));
-    let token = desktop_control::mint_pair_token(&o.data, owner, owner, "Desk PC", None).unwrap();
+    std::mem::forget(remote_tunnel::start_standalone_tunnel_listener(listener, data.to_path_buf(), None, stop));
+    let token = desktop_control::mint_pair_token(data, owner, owner, "Desk PC", None).unwrap();
     let (pkcs8, public, cert) = remote_tunnel::generate_ed25519_and_cert("Desk PC").unwrap();
     let node = desktop_control::pair_node_with_keys(
-        &o.data,
+        data,
         token["token"].as_str().unwrap(),
         "Desk PC",
         std::env::consts::OS,
@@ -410,17 +422,63 @@ fn pair_own_computer(o: &Office, owner: &str) -> String {
     let node_dir = test_root(&format!("pc-node-{owner}"));
     identity.save(&node_dir).unwrap();
     std::thread::spawn(move || {
+        std::thread::sleep(delay);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let tracker = ergon_rs::desktop_driver::ActiveChildTracker::new();
         let _ = remote_tunnel::connect_and_serve_node_once(&node_dir, &identity, false, stop, tracker);
     });
-    for _ in 0..200 {
-        if remote_tunnel::is_node_connected(&node.id) {
-            return node.id;
+    node.id
+}
+
+#[test]
+fn a_job_picked_up_after_a_restart_waits_for_the_persons_computer() {
+    use ergon_rs::live_runs;
+    let data = test_root("restart-pc").join("data");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    std::fs::write(data.join("memory.md"), "# Memory\n\n").unwrap();
+    let (port, asked) = serve_stub(|_| {
+        let done = json!({"done": true, "summary": "Finished."}).to_string();
+        json!({"choices": [{"message": {"content": done}}]}).to_string()
+    });
+    let now = ergon_rs::records::now_millis();
+    let run = live_runs::PersistedLiveRun {
+        run_id: "run-cut-off".into(),
+        thread_id: "main".into(),
+        person_id: "default".into(),
+        task: "Which jobs are late?".into(),
+        started_ms: now,
+        updated_ms: now,
+        finished_ms: None,
+        steps: vec![],
+        written_files: vec![],
+        status: "running".into(),
+        error: None,
+        summary: None,
+        resume_count: 0,
+        snapshot: None,
+    };
+    live_runs::record_started(&data, run).unwrap();
+    pair_computer(&data, "default", std::time::Duration::from_secs(2));
+    let cfg = Config {
+        data_dir: data.clone(),
+        workspace_dir: data.join("workspace"),
+        memory_path: data.join("memory.md"),
+        model_base_url: format!("http://127.0.0.1:{port}/v1"),
+        model_id: "hy4-flash".to_string(),
+        api_key: Some("test-key".to_string()),
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    std::thread::spawn(move || {
+        let _ = ergon_rs::serve(listener, cfg);
+    });
+    for _ in 0..500 {
+        if !asked.lock().unwrap().is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    panic!("the computer never connected");
+    let first = asked.lock().unwrap().first().cloned().expect("the job was picked up again");
+    assert!(first.contains("Desk PC"), "picked up before the computer was back");
 }
 
 fn on_pc(args: Value) -> Value {
