@@ -2247,7 +2247,7 @@ fn system_prompt_for_session(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what was accomplished>\"}}\n\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words, and only what the tool results show was done>\"}}\n\n\
          TOOLS:\n\
          - list_dir {{\"path\": \".\"}} — list files in the workspace (paths are relative to the workspace root).\n\
          - read_file {{\"path\": \"notes.txt\"}} — read a workspace file. It also reads PDF, Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; \"book.xlsx#Sheet2\" for another). Long files arrive in windows: pass \"offset\" as the result says to read on.\n\
@@ -2280,6 +2280,7 @@ fn system_prompt_for_session(
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
          - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
          - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it, or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
+         - tally_imported {{\"source\": \"gl-2024\", \"where\": {{\"Vendor\": \"Kessler\"}}, \"sum\": \"Paid\", \"group_by\": \"Status\"}} — count, total or group the rows of an imported source exactly (where, sum, group_by are all optional). Use it for every count or total over imported data; never add rows up yourself or by reading them. To bring in a file, import_records the file itself first; never retype its rows into a new file, and never write over a file you were given (use a new name).\n\
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
          - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
@@ -3009,6 +3010,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
         "import_records" => "Importing older company data".to_string(),
+        "tally_imported" => "Adding up imported data".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")
@@ -3641,6 +3643,20 @@ fn run_loop(
             // A file the run already tried ("I could not find ghost.txt") is an honest report, not a claim.
             let (mut missing, _) = check_mentions(&summary, &cfg.workspace_dir, &ledger.written, &ledger.consumed);
             missing.retain(|f| !messages.iter().any(|m| m["role"] == "assistant" && m["content"].as_str().is_some_and(|c| c.contains(f.as_str()))));
+            // An answer about an app's data with no tool call behind it was made up (it happened with Shopify).
+            if steps.is_empty() && missing.is_empty() && !claim_checked {
+                let low = summary.to_lowercase();
+                let honest = ["not connected", "isn't connected", "can't", "cannot", "no way", "don't have"].iter().any(|w| low.contains(w));
+                if let Some(app) = plugins::catalog_for_person(&cfg.data_dir).into_iter().find(|p| low.contains(&p.name.to_lowercase())).filter(|_| !honest) {
+                    claim_checked = true;
+                    messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
+                    messages.push(json!({
+                        "role": "user",
+                        "content": format!("You called no tool, yet your summary speaks of {}. Only report what a tool returned: check it with a tool now, or say plainly that it isn't connected.", app.name)
+                    }));
+                    continue;
+                }
+            }
             if !missing.is_empty() && !claim_checked {
                 claim_checked = true;
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
@@ -3681,10 +3697,7 @@ fn run_loop(
             });
         }
         let tool = match reply["tool"].as_str() {
-            // A good reply earns the next slip its own reminders: a weaker model that forgets the
-            // wrapper twice in a long task should be nudged again, not have the task fail.
             Some(t) if !t.trim().is_empty() => {
-                json_retries = 0;
                 last_tool = t.to_string();
                 t.to_string()
             }

@@ -141,6 +141,18 @@ pub(crate) fn check_agent_write_path(rel: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// write_file and patch_file only write text, so over a real document (spreadsheet, PDF, Word, database) they only ever
+/// corrupt it; and a file an import was read from is the original. Neither is written over. The agent writes its work under a new name.
+fn check_not_a_given_file(cfg: &Config, root_data_dir: &Path, rel: &str) -> Result<(), String> {
+    const DOCS: &[&str] = &["xlsx", "xlsm", "xls", "pdf", "docx", "doc", "pptx", "mdb", "accdb", "sqlite", "db"];
+    let Ok(full) = sandbox_path(&cfg.workspace_dir, rel) else { return Ok(()) };
+    let ext = rel.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    if full.is_file() && (DOCS.contains(&ext.as_str()) || crate::import::is_import_source(root_data_dir, rel)) {
+        return Err(format!("{rel} is a file you were given, not one you made, so it is never written over. Save your work under a new name."));
+    }
+    Ok(())
+}
+
 pub fn sandbox_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     sandbox_path_resolving(root, rel, true)
 }
@@ -859,6 +871,7 @@ fn execute_tool_with_scope(
             let rel = args["path"].as_str().ok_or("write_file needs args.path")?;
             let content = args["content"].as_str().ok_or("write_file needs args.content")?;
             check_agent_write_path(rel)?;
+            check_not_a_given_file(cfg, root_data_dir, rel)?;
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, rel, false)?;
             }
@@ -870,6 +883,7 @@ fn execute_tool_with_scope(
         "patch_file" => {
             let raw_rel = args["path"].as_str().ok_or("patch_file needs args.path")?;
             check_agent_write_path(raw_rel)?;
+            check_not_a_given_file(cfg, root_data_dir, raw_rel)?;
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, raw_rel, false)?;
             }
@@ -1368,6 +1382,10 @@ fn execute_tool_with_scope(
                 .ok_or("export_file needs args.path (a .md, .txt, .csv or .tsv workspace file)")?;
             if let Some(out) = args["output"].as_str() {
                 check_agent_write_path(out)?;
+                // Agents regenerate their own reports; only a file an import was read from is protected here.
+                if crate::import::is_import_source(root_data_dir, out) {
+                    return Err(format!("{out} is a file you were given, not one you made, so it is never written over. Save your work under a new name."));
+                }
             }
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, rel, false)?;
@@ -1831,6 +1849,10 @@ pub fn execute_tool_full(
         "import_records" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::import_records(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
+        }
+        "tally_imported" => {
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            crate::import::tally(&ctx.root_data_dir, role, &args).map(|v| v.to_string())
         }
         "query_company_db" => {
             let table = args["table"].as_str().unwrap_or("summary");

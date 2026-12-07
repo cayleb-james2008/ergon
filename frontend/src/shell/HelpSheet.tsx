@@ -137,8 +137,8 @@ export function HelpSheet({
             </fieldset>
 
             <div className="pt-1">
-              <Button type="submit" size="sm" loading={submitting}>
-                <Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <Button type="submit" className="w-full sm:w-auto" loading={submitting}>
+                <Send className="size-4" strokeWidth={1.5} aria-hidden="true" />
                 Send request
               </Button>
             </div>

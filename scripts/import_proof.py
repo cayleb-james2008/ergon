@@ -8,7 +8,7 @@ known. A case passes when the data landed in the shared database, the real file 
 answer holds the right number. Demo data only. The key is read from the file and handed to the server in
 memory; it is never printed or written. Needs the real model service, so run it where that is reachable.
 """
-import argparse, csv, os, re, shutil, sys, tempfile, time
+import argparse, csv, os, random, re, shutil, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import teach_proof as tp  # the same company-box harness the teaching proof uses
 
@@ -27,6 +27,63 @@ CASES = [
      "answer": "7500"},
 ]
 
+CUSTOMERS = ["Maple Grove High", "Belmont Library", "Harbor Schools", "Cedar Ridge Academy", "Summit Hall", "Oakwood Library", "Müller Bau, GmbH", "Café Röntgen"]
+
+
+def big_orders(ws, rnd):
+    """5,000 rows: Windows-1252 accents, two title lines, a blank line, ; separators, comma decimals."""
+    rows = [[str(5000 + i), rnd.choice(CUSTOMERS), rnd.choice(["Offen", "Erledigt", "Storniert"]), f"{rnd.randint(10, 9999)},{rnd.randint(0, 99):02d}"] for i in range(5000)]
+    text = "Auftragsliste Dezember;;;\nErstellt von Buchhaltung;;;\n\nNr;Kunde;Status;Betrag\n" + "".join(";".join(r[:1] + ['"%s"' % r[1]] + r[2:]) + "\n" for r in rows)
+    open(os.path.join(ws, "auftragsliste.csv"), "wb").write(text.encode("cp1252"))
+    n = sum(1 for r in rows if r[1] == "Müller Bau, GmbH" and r[2] == "Offen")
+    return {"ask": "auftragsliste.csv is from our old accounting program. Bring it in and tell me how many open orders (Status Offen) Müller Bau, GmbH has.", "answer": str(n), "rows": [5000]}
+
+
+def utf16_ledger(ws, rnd):
+    """3,000 rows saved by Excel as Unicode Text: UTF-16, tabs."""
+    rows = [[str(i), rnd.choice(["Kessler Steel", "Brightline Fabrics", "Northway Freight"]), str(rnd.randint(100, 9000))] for i in range(3000)]
+    text = "Entry\tVendor\tPaid\n" + "".join("\t".join(r) + "\n" for r in rows)
+    open(os.path.join(ws, "vendor-payments.txt"), "wb").write(b"\xff\xfe" + text.encode("utf-16-le"))
+    return {"ask": "vendor-payments.txt is a Unicode Text save from Excel with our vendor payments. Bring it in and tell me the total paid to Brightline Fabrics.", "answer": str(sum(int(r[2]) for r in rows if r[1] == "Brightline Fabrics")), "rows": [3000]}
+
+
+def multi_sheet(ws, rnd):
+    """One workbook, three sheets: a summary, last year's orders, this year's orders."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.active.title = "Summary"
+    wb.active.append(["Year", "Orders"])
+    wb.active.append([2023, 800])
+    wb.active.append([2024, 1200])
+    for year, n in (("Orders 2023", 800), ("Orders 2024", 1200)):
+        sh = wb.create_sheet(year)
+        sh.append(["Order", "Customer", "Total"])
+        for i in range(n):
+            sh.append([f"{year[-4:]}-{i}", rnd.choice(CUSTOMERS), rnd.randint(50, 5000)])
+    wb.save(os.path.join(ws, "orders-history.xlsx"))
+    sh = wb["Orders 2024"]
+    n = sum(1 for r in list(sh.iter_rows(values_only=True))[1:] if r[1] == "Summit Hall")
+    return {"ask": "orders-history.xlsx has our order history, one sheet per year. Bring in the 2024 orders and tell me how many are for Summit Hall.", "answer": str(n), "rows": [1200]}
+
+
+def title_block(ws, rnd):
+    """A report-style sheet: merged title across the top, blank row, then the real headers."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    sh = wb.active
+    sh.append(["Open purchase orders as of 2026-11-30"])
+    sh.merge_cells("A1:D1")
+    sh.append([])
+    sh.append(["PO", "Vendor", "Item", "Amount"])
+    rows = [[f"PO-{9000 + i}", rnd.choice(["Kessler Steel", "Dalton Plastics", "Northway Freight"]), "stuff", rnd.randint(100, 5000)] for i in range(400)]
+    for r in rows:
+        sh.append(r)
+    wb.save(os.path.join(ws, "open-pos.xlsx"))
+    return {"ask": "open-pos.xlsx is a report from our purchasing system. Bring it in and tell me the total amount for Dalton Plastics.", "answer": str(sum(r[3] for r in rows if r[1] == "Dalton Plastics")), "rows": [400, 401, 402, 403]}
+
+
+MESSY = [big_orders, utf16_ledger, multi_sheet, title_block]
+
 
 def run_case(binary, key, case, out):
     root = tempfile.mkdtemp(prefix=f"import-{case['name']}-")
@@ -34,12 +91,17 @@ def run_case(binary, key, case, out):
     os.makedirs(data)
     e = tp.Ergon(binary, data, key)
     os.makedirs(e.workspace, exist_ok=True)
-    path = os.path.join(e.workspace, case["file"])
-    with open(path, "w", newline="") as f:
-        w = csv.writer(f, delimiter=case["sep"])
-        w.writerow(case["header"])
-        w.writerows(case["rows"])
-    before = open(path, "rb").read()
+    if "make" in case:
+        case = {**case, **case["make"](e.workspace, random.Random(case["seed"]))}
+        path = None
+    else:
+        path = os.path.join(e.workspace, case["file"])
+        with open(path, "w", newline="") as f:
+            w = csv.writer(f, delimiter=case["sep"])
+            w.writerow(case["header"])
+            w.writerows(case["rows"])
+        case["rows"] = [len(case["rows"])]
+    before = {f: open(os.path.join(e.workspace, f), "rb").read() for f in os.listdir(e.workspace)}
     checks, said = {}, ""
     try:
         st, reply = e.call("POST", "/api/chat", {"message": case["ask"], "thread_id": "main"})
@@ -47,14 +109,14 @@ def run_case(binary, key, case, out):
         said = next((m["content"] for m in reversed(msgs) if m.get("role") == "assistant"), "")
         st, db = e.call("GET", "/api/company/db?table=imports")
         checks["landed in the shared database"] = isinstance(db, dict) and db.get("total", 0) >= 1
-        st, rows = e.call("GET", "/api/company/db?table=imported&limit=100")
-        checks["every row came in"] = isinstance(rows, dict) and rows.get("total") == len(case["rows"])
-        checks["real file untouched"] = open(path, "rb").read() == before
-        checks["answer has the right number"] = case["answer"] in re.sub(r"[,\s]", "", said)
+        st, rows = e.call("GET", "/api/company/db?table=imported&limit=1")
+        checks["right rows came in"] = isinstance(rows, dict) and rows.get("total") in case["rows"]
+        checks["real files untouched"] = all(open(os.path.join(e.workspace, f), "rb").read() == b for f, b in before.items())
+        checks["answer has the right number"] = case["answer"] in re.sub(r"[,.\s]", "", said) or case["answer"] in said
     finally:
         e.stop()
-        with open(os.path.join(out, case["name"] + ".md"), "w") as f:
-            f.write(f"# {case['name']}\n\n{case['ask']}\n\n{said}\n")
+        with open(os.path.join(out, case["name"] + ".md"), "a") as f:
+            f.write(f"# {case['name']}\n\n{case['ask']}\n\nexpected {case['answer']}\n\n{said}\n\n")
         shutil.rmtree(root, ignore_errors=True)
     return {"case": case["name"], "checks": checks, "passed": all(checks.values())}
 
@@ -64,16 +126,18 @@ def main():
     ap.add_argument("binary")
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--out", default=os.path.join(tp.HERE, "..", "evidence", "import"))
+    ap.add_argument("--repeats", type=int, default=1, help="runs of each messy case, each on fresh random data")
     a = ap.parse_args()
     key = open(a.key_file).read().strip()
     os.makedirs(a.out, exist_ok=True)
+    cases = CASES + [{"name": f.__name__.replace("_", "-") + f"-{i + 1}", "make": f, "seed": 100 * i + n} for i in range(a.repeats) for n, f in enumerate(MESSY)]
     results = []
-    for c in CASES:
+    for c in cases:
         try:
             results.append(run_case(a.binary, key, c, a.out))
         except Exception as ex:  # noqa: BLE001 - one case crashing must not hide the others
             results.append({"case": c["name"], "checks": {"ran to the end": False}, "passed": False, "error": repr(ex)[:300]})
-    lines = ["# Import an unfamiliar export: real-model run", "", f"Model {tp.MODEL}. {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}.", ""]
+    lines = ["# Import unfamiliar and messy exports: real-model run", "", f"Model {tp.MODEL}. {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Passed {sum(r['passed'] for r in results)} of {len(results)}.", ""]
     for r in results:
         lines.append(f"## {r['case']}: {'PASS' if r['passed'] else 'FAIL'}")
         lines += [f"- {k}: {'yes' if v else 'NO'}" for k, v in r["checks"].items()] + [""]
