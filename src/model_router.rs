@@ -109,6 +109,10 @@ impl TaskComplexity {
 pub struct RoutingPolicy {
     pub sovereignty_policy: String,
     pub soft_budget_usd: f64,
+    /// What one seat's AI plan is worth a month, in dollars (0 = no plan limits to protect).
+    pub allowance_monthly_usd: f64,
+    /// A hard dollar cap per day for pay-per-token keys (0 = none).
+    pub daily_cap_usd: f64,
     pub fast_model: String,
     pub balanced_model: String,
     pub deep_model: String,
@@ -122,6 +126,8 @@ impl Default for RoutingPolicy {
         Self {
             sovereignty_policy: "standard".to_string(),
             soft_budget_usd: 25.0,
+            allowance_monthly_usd: 0.0,
+            daily_cap_usd: 0.0,
             fast_model: "tier-fast".to_string(),
             balanced_model: "tier-balanced".to_string(),
             deep_model: "tier-deep".to_string(),
@@ -137,6 +143,8 @@ impl RoutingPolicy {
         json!({
             "sovereignty_policy": self.sovereignty_policy,
             "soft_budget_usd": self.soft_budget_usd,
+            "allowance_monthly_usd": self.allowance_monthly_usd,
+            "daily_cap_usd": self.daily_cap_usd,
             "fast_model": self.fast_model,
             "balanced_model": self.balanced_model,
             "deep_model": self.deep_model,
@@ -156,6 +164,14 @@ impl RoutingPolicy {
         if let Some(b) = v["soft_budget_usd"].as_f64() {
             if b.is_finite() && b > 0.0 {
                 d.soft_budget_usd = (b * 100.0).round() / 100.0;
+            }
+        }
+        for (field, target) in [
+            ("allowance_monthly_usd", &mut d.allowance_monthly_usd),
+            ("daily_cap_usd", &mut d.daily_cap_usd),
+        ] {
+            if let Some(n) = v[field].as_f64().filter(|n| n.is_finite() && *n >= 0.0) {
+                *target = (n * 100.0).round() / 100.0;
             }
         }
         for (field, target) in [
@@ -212,6 +228,17 @@ pub fn update_routing_policy(
             return Err("soft_budget_usd must be a positive number".to_string());
         }
         current.soft_budget_usd = (budget * 100.0).round() / 100.0;
+    }
+    for (field, target) in [
+        ("allowance_monthly_usd", &mut current.allowance_monthly_usd),
+        ("daily_cap_usd", &mut current.daily_cap_usd),
+    ] {
+        if let Some(n) = patch[field].as_f64() {
+            if !n.is_finite() || !(0.0..=1_000_000.0).contains(&n) {
+                return Err(format!("{field} must be 0 (off) or a positive number"));
+            }
+            *target = (n * 100.0).round() / 100.0;
+        }
     }
     for (field, target) in [
         ("fast_model", &mut current.fast_model),

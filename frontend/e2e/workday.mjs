@@ -92,6 +92,18 @@ try {
     await shot(m, "04-marcus-asks-for-a-quote");
     return true;
   });
+  await step("when Marcus asks again, the whole new answer comes into view by itself", async () => {
+    const answers = m.getByText(/^Every open job:/);
+    for (const n of [0, 1]) {
+      await m.locator("#composer-input").fill("List every open job");
+      await m.locator("#composer-input").press("Enter");
+      await answers.nth(n).waitFor({ timeout: 30000 });
+    }
+    await m.waitForTimeout(1000);
+    const box = await answers.last().boundingBox();
+    const composer = await m.locator("#composer-input").boundingBox();
+    return { pass: box.y > 0 && box.y + box.height < composer.y, detail: `answer ${Math.round(box.y)} to ${Math.round(box.y + box.height)}, composer at ${Math.round(composer.y)}` };
+  });
   await mctx.close();
 
   // ---- Marcus on his phone at a job site, dark mode ----

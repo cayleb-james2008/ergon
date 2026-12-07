@@ -863,6 +863,10 @@ fn execute_tool_with_scope(
             let full = sandbox_path(&cfg.workspace_dir, base)?;
             let content = match docs::doc_kind(base) {
                 _ if crate::video::is_video(base) => crate::video::watch(cfg, &full, "")?,
+                kind if crate::ocr::is_picture(&full) || matches!(kind, Some(docs::DocKind::Pdf)) => match crate::ocr::view(&full, base) {
+                    Some(read) => read?,
+                    None => docs::agent_view(&full, base, docs::DocKind::Pdf, sheet)?,
+                },
                 Some(kind) => docs::agent_view(&full, base, kind, sheet)?,
                 None => std::fs::read_to_string(&full).map_err(|e| {
                     if e.kind() == std::io::ErrorKind::InvalidData {

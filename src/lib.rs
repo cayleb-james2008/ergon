@@ -56,6 +56,7 @@ pub use llm::{
 };
 pub mod logging;
 pub mod mcp;
+pub mod allowance;
 pub mod model_gate;
 pub mod model_router;
 pub mod pipelines;
@@ -103,6 +104,7 @@ pub mod tools;
 pub mod tripwire;
 pub mod two_step;
 pub mod video;
+pub mod ocr;
 pub use tools::{
     check_mentions, execute_tool, execute_tool_full, export_workspace_file,
     export_workspace_file_with_options, extract_written,
@@ -2301,7 +2303,7 @@ fn system_prompt_for_session(
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words, and only what the tool results show was done. If something you made is wrong, correct it first>\"}}\n\n\
          TOOLS:\n\
          - list_dir {{\"path\": \".\"}} — list files in the workspace (paths are relative to the workspace root).\n\
-         - read_file {{\"path\": \"notes.txt\"}} — read a workspace file. It also reads PDF, Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; \"book.xlsx#Sheet2\" for another). Long files arrive in windows: pass \"offset\" as the result says to read on.\n\
+         - read_file {{\"path\": \"notes.txt\"}} — read a workspace file. It also reads PDF (scans and page photos too, if the document-reading add-on is installed), Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; \"book.xlsx#Sheet2\" for another). Long files arrive in windows: pass \"offset\" as the result says to read on.\n\
          - write_file {{\"path\": \"out.txt\", \"content\": \"...\"}} — write a workspace file.\n\
          - patch_file {{\"path\": \"brief.md\", \"find\": \"...\", \"replace\": \"...\"}} — surgically replace a unique substring in an existing workspace text file (pass \"replace_all\": true to replace all occurrences; snapshots prior version to history).\n\
          - query_table {{\"path\": \"expenses.xlsx#Q4\", \"where\": [{{\"col\": \"vendor\", \"op\": \"eq\", \"value\": \"Acme\"}}], \"group_by\": [\"vendor\"], \"aggregates\": [{{\"col\": \"amount\", \"fn\": \"sum\", \"as\": \"total\"}}], \"sort\": {{\"col\": \"total\", \"dir\": \"desc\"}}, \"limit\": 50, \"save_as\": \"totals.csv\"}} — run fast deterministic exact-decimal filtering, grouping, and aggregation over workspace .csv, .tsv, .xlsx#Sheet, or .json tables.\n\
@@ -2330,7 +2332,7 @@ fn system_prompt_for_session(
          - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
          - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|mail|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role. mail holds the office desk emails, quotes and website leads: look there first when asked what a customer wrote or where a quote stands.\n\
-         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
+         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, a scanned PDF or photo of a table with \"sheet\": \"table\", or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
          - board {{\"action\": \"get|find|save|set_status|remove\", \"line\": \"A\", \"title\": \"...\", \"details\": \"...\", \"status\": \"open|hold|ready|done\", \"id\": \"...\", \"text\": \"...\"}} — read or change the warehouse board (production lines A to S, each holding jobs). get shows every line; find filters by text, line or status; save adds a job (line and title) or edits one (id); set_status moves a job between open, hold, ready and done; remove deletes a job and only when asked to. Read before you change, and pass expected_revision from what you read when editing so you never overwrite someone else's change. Say \"line\", never \"bay\".\n\
          - tally_imported {{\"source\": \"gl-2024\", \"where\": {{\"Vendor\": \"Kessler\"}}, \"sum\": \"Paid\", \"group_by\": \"Status\"}} — count, total or group the rows of an imported source exactly (where, sum, group_by are all optional). Use it for every count or total over imported data; never add rows up yourself or by reading them. To bring in a file, import_records the file itself first; never retype its rows into a new file, and never write over a file you were given (use a new name).\n\
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
@@ -3469,7 +3471,7 @@ fn park_budget_gate_decision(
         .unwrap_or_else(|| {
             created = true;
             let summary = format!(
-                "Retainer budget gate reached for '{}' (${:.4} spent of ${:.2} budget)",
+                "Budget limit reached for {} (${:.4} spent of ${:.2} limit)",
                 gate.engagement_name, spent_usd, gate.retainer_budget_usd
             );
             records::add_decision_with(
@@ -3488,11 +3490,11 @@ fn park_budget_gate_decision(
             )
         });
     let msg = format!(
-        "Paused at retainer budget gate for '{}' (${:.4} spent of ${:.2} budget) — approve decision {} in Decisions to continue.",
+        "Paused at the budget limit for {} (${:.4} spent of ${:.2} limit) — approve decision {} in Decisions to continue.",
         gate.engagement_name, spent_usd, gate.retainer_budget_usd, did
     );
     let impact = format!(
-        "Retainer budget threshold reached (${:.2} limit).",
+        "Budget limit reached (${:.2}).",
         gate.retainer_budget_usd
     );
     let card = ui_cards::permission_gate_card(
@@ -5005,7 +5007,20 @@ fn run_agent_inner(
         })
         .unwrap_or(0.0);
 
-    let budget_gate_cfg = active_eng.as_ref().and_then(|(e, _)| {
+    let allowance_gate = allowance::tightest(
+        &model_router::load_routing_policy(&ctx.root_data_dir),
+        &records::load_usage_ledger(&cfg.data_dir),
+        records::now_millis(),
+    )
+    .filter(|w| !(w.reached() && records::consume_approved_budget_gate(&cfg.data_dir, "allowance").is_some()))
+    .map(|w| BudgetGateCfg {
+        engagement_id: "allowance".to_string(),
+        engagement_name: format!("your {}", w.label),
+        client_id: String::new(),
+        retainer_budget_usd: w.limit_usd,
+        prior_spent_usd: w.spent_usd,
+    });
+    let budget_gate_cfg = allowance_gate.or_else(|| active_eng.as_ref().and_then(|(e, _)| {
         if e.retainer_budget_usd <= 0.0 {
             return None;
         }
@@ -5021,7 +5036,7 @@ fn run_agent_inner(
             retainer_budget_usd: e.retainer_budget_usd,
             prior_spent_usd,
         })
-    });
+    }));
 
     let mut run_usage = records::RunUsage {
         model_id: cfg.model_id.clone(),
