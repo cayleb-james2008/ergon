@@ -75,7 +75,6 @@ export function VoiceDrawer({
 
   const [transcript, setTranscript] = useState("");
   const [reply, setReply] = useState("");
-  const [lastEngine, setLastEngine] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
   const [sending, setSending] = useState(false);
 
@@ -180,7 +179,6 @@ export function VoiceDrawer({
             signal
           );
           if (!r.ok) return null;
-          setLastEngine(r.engine);
           return r.blob;
         },
         () => {
@@ -423,8 +421,8 @@ export function VoiceDrawer({
             </Drawer.Title>
             <Drawer.Description className="mt-0.5 text-sm text-ink-2">
               {isInstalledReady && !useBrowserFallback
-                ? "Local frontier voice: Parakeet v3 STT, Smart Turn v3, and Kokoro-82M."
-                : "Hands-free local neural voice running privately on your computer."}
+                ? "Voice runs privately on this computer."
+                : "Talk to your agent out loud. Voice runs privately on this computer."}
             </Drawer.Description>
           </div>
           <Drawer.Close asChild>
@@ -457,13 +455,9 @@ export function VoiceDrawer({
             {typeof hardwareCpuCores === "number" && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-board px-3 py-2 text-xs text-ink-2">
                 <span>
-                  Detected: <strong className="font-medium text-ink">{hardwareCpuCores} cores · {hardwareRamGb ?? 16} GB RAM</strong>
+                  This computer: <strong className="font-medium text-ink">{hardwareCpuCores} cores, {hardwareRamGb ?? 16} GB memory</strong>
                 </span>
-                <span className="font-mono text-ink-3">
-                  {status?.hardware?.cuda_available && status?.hardware?.gpu_name
-                    ? status.hardware.gpu_name
-                    : "CPU ONNX fast path"}
-                </span>
+
               </div>
             )}
 
@@ -473,8 +467,8 @@ export function VoiceDrawer({
                 : [
                     {
                       id: "standard" as VoiceProfileId,
-                      name: "Frontier Standard",
-                      subtitle: "Parakeet TDT v3 + Silero VAD + Smart Turn v3 + Kokoro-82M",
+                      name: "Standard voice",
+                      subtitle: "Natural voice, works on any computer",
                       size_mb: 620,
                       recommended: true,
                       requires_gpu: false,
@@ -482,8 +476,8 @@ export function VoiceDrawer({
                     },
                     {
                       id: "studio" as VoiceProfileId,
-                      name: "Frontier Studio Pro",
-                      subtitle: "Standard stack + Qwen3-TTS 0.6B CUDA GPU",
+                      name: "Better voice",
+                      subtitle: "Even more natural, needs a graphics card",
                       size_mb: 1950,
                       recommended: false,
                       requires_gpu: true,
@@ -508,7 +502,7 @@ export function VoiceDrawer({
                     <span className="text-xs font-normal opacity-85">{prof.subtitle}</span>
                     {gpuMissing && (
                       <span className="text-xs font-normal opacity-75">
-                        Requires CUDA GPU for Qwen3-TTS (falls back to Kokoro)
+                        No graphics card found, so this uses the standard voice
                       </span>
                     )}
                   </Button>
@@ -566,7 +560,7 @@ export function VoiceDrawer({
           </div>
         )}
 
-        {/* State 3: Installed Frontier Live Call Experience */}
+        {/* State 3: Installed live call Experience */}
         {(isInstalledReady || useBrowserFallback) &&
           installState !== "installing" &&
           installState !== "starting" && (
@@ -576,9 +570,6 @@ export function VoiceDrawer({
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-board px-3 py-2.5">
                     <div className="flex items-center gap-2">
                       <PhasePill phase={phaseBadge().label} tone={phaseBadge().tone} />
-                      {lastEngine && (
-                        <span className="font-mono text-xs text-ink-3">{lastEngine}</span>
-                      )}
                     </div>
 
                     <div className="inline-flex rounded-lg bg-track p-0.5">
