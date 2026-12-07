@@ -2727,7 +2727,8 @@ fn credit_writes(
     let looked_in = match tool {
         "board" => Some("the warehouse board".to_string()),
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
-        "company_files" => Some("company files".to_string()),
+        // An empty shelf was looked at but is nothing the answer came from.
+        "company_files" if !result_text.contains("\"files\":[]") => Some("company files".to_string()),
         "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(str::to_string),
         _ => None,
     };
@@ -2767,6 +2768,13 @@ fn credit_writes(
             }
         }
         "learn_task" => ledger.learning = true,
+        // Putting a change back, or settling a held version, writes the files it names.
+        "space" => {
+            if let Ok(v) = serde_json::from_str::<Value>(result_text) {
+                let put_back = v["put_back"].as_array().into_iter().flatten().filter_map(|d| d["path"].as_str());
+                ledger.written.extend(put_back.chain(v["path"].as_str()).map(str::to_string));
+            }
+        }
         // A tool's try-out saves what it made under tries/.
         "build_tool" => {
             ledger.written.extend(extract_written(result_text, &cfg.workspace_dir).into_iter().filter(|f| f.starts_with("tries/")));

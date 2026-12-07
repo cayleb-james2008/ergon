@@ -538,6 +538,8 @@ const LOOK_ONLY: &[&str] = &["read_file", "list_dir", "query_table", "search_vau
 const PERSONAL: &[&str] = &["run_plugin_action", "list_plugins", "invoke_connector", "desktop_action", "add_my_phone", "run_cli_adapter", "request_it_change", "manage_box", "publish_website", "update_identity", "schedule_task", "record_workflow"];
 /// Company data is limited by who is asking.
 const COMPANY: &[&str] = &["company_files", "read_company_memory", "write_company_memory", "query_company_db", "tally_imported", "import_records"];
+/// Company data is read here, never changed: a space tracks and can put back what happens in its own folder, nothing else.
+const COMPANY_WRITES: &[&str] = &["write_company_memory", "import_records"];
 
 pub enum Gate {
     Allow,
@@ -554,6 +556,10 @@ pub fn gate(tool: &str, args: &Value, ctx: &ToolCtx) -> Gate {
     }
     if tool == "delete_file" && person != host {
         return Gate::Deny("ask the person sharing this space to remove files; every change here can be put back".into());
+    }
+    let company_write = COMPANY_WRITES.contains(&tool) || (tool == "company_files" && !matches!(args["action"].as_str().unwrap_or("list"), "list" | "read" | "get"));
+    if company_write {
+        return Gate::Deny("the company's files and memory are not changed from a shared space: keep the work in this folder, and your person can save it to the company files from their own chat".into());
     }
     let reads_only = match tool {
         "company_files" => matches!(args["action"].as_str().unwrap_or("list"), "list" | "read"),
@@ -588,7 +594,9 @@ pub fn history(root: &Path, store: &SharedStore, id: &str, people: &[Person]) ->
     let _ = root;
     let st = store.lock().unwrap_or_else(|p| p.into_inner());
     let Some(t) = st.threads.iter().find(|t| t.id == id) else { return vec![] };
-    let turns: Vec<&crate::ChatMessage> = t.messages.iter().filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error")).collect();
+    // What people did to the files (put back, settled) is part of the story: without it an agent offers to redo what was undone.
+    let noted = |m: &crate::ChatMessage| m.role == "step" && !m.content.starts_with("Tool: ") && !m.content.starts_with("Note: ") && m.content != "Stopped.";
+    let turns: Vec<&crate::ChatMessage> = t.messages.iter().filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error") || noted(m)).collect();
     turns
         .iter()
         .skip(turns.len().saturating_sub(12))
@@ -597,6 +605,7 @@ pub fn history(root: &Path, store: &SharedStore, id: &str, people: &[Person]) ->
             let content = match (m.role.as_str(), who) {
                 ("user", Some(n)) => format!("[{n}] {}", crate::truncate(&m.content, 1500)),
                 ("assistant", Some(n)) => format!("[{n}'s agent] {}", crate::truncate(&m.content, 1500)),
+                ("step", _) => format!("[Space note] {}", crate::truncate(&m.content, 300)),
                 _ => crate::truncate(&m.content, 1500),
             };
             json!({"role": if m.role == "user" { "user" } else { "assistant" }, "content": content})

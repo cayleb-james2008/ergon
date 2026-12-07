@@ -84,6 +84,12 @@ fn script(ask: &str, task: &str, after: &str) -> Value {
         ("mail", false) => done(if after.contains("not in a shared space") { "denied".into() } else { format!("UNEXPECTED {after}") }),
         ("company", true) => call("company_files", json!({"action": "list"})),
         ("company", false) => done(format!("company:{after}")),
+        ("company-write", true) => call("company_files", json!({"action": "write", "path": "from-space.txt", "content": "x"})),
+        ("company-write", false) => done(if after.contains("not changed from a shared space") { "denied".into() } else { format!("UNEXPECTED {after}") }),
+        ("company-memory", true) => call("write_company_memory", json!({"note": "from a space"})),
+        ("company-memory", false) => done(if after.contains("not changed from a shared space") { "denied".into() } else { format!("UNEXPECTED {after}") }),
+        ("undo", true) => call("space", json!({"action": "revert", "who": "Bob"})),
+        ("undo", false) => done("Put back plan.md.".into()),
         _ => done(format!("no script for {ask}")),
     }
 }
@@ -277,6 +283,20 @@ fn a_guests_own_agent_works_in_the_hosts_folder_and_each_change_is_named_and_can
     assert_eq!(say(addr, &c.guest, &id, "ASK:edit-plan").status, 202);
     wait("the edit", || (std::fs::read_to_string(folder.join("plan.md")).unwrap() == "load plan v2 by bob").then_some(()));
     wait("the edit to be recorded", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().any(|ch| ch["op"] == "edit").then_some(()));
+    // Bob's agent can put its own edit back too; it wrote nothing new, and the chat does not claim it should have.
+    assert_eq!(say(addr, &c.guest, &id, "ASK:undo").status, 202);
+    wait("the undo", || (std::fs::read_to_string(folder.join("plan.md")).unwrap() == "load plan v1").then_some(()));
+    wait("the undo answer", || state(addr, &c.host, &id)["messages"].as_array().unwrap().iter().any(|m| m["content"].as_str().unwrap_or("").contains("Put back plan.md")).then_some(()));
+    let chat = state(addr, &c.host, &id)["messages"].to_string();
+    assert!(!chat.contains("this run wrote"), "putting a file back is not a file the run failed to write: {chat}");
+    // The next agent in the space is told what was put back, so it does not offer to redo it.
+    let team = [Person { id: c.ids[1].clone(), name: "Carol".into(), role: "pm".into() }, Person { id: c.ids[2].clone(), name: "Bob".into(), role: "installer".into() }];
+    let told = ergon_rs::spaces::history(&env.cfg.data_dir, &ergon_rs::spaces::store(&env.cfg.data_dir, &id), &id, &team);
+    assert!(told.iter().any(|m| m["content"].as_str().unwrap_or("").starts_with("[Space note] Bob put back plan.md")), "{told:?}");
+    // Redo Bob's edit so the rest of this test still has two things to put back.
+    assert_eq!(say(addr, &c.guest, &id, "ASK:edit-plan").status, 202);
+    wait("the second edit", || (std::fs::read_to_string(folder.join("plan.md")).unwrap() == "load plan v2 by bob").then_some(()));
+    wait("the second edit to be recorded", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().filter(|ch| ch["op"] == "edit" && ch["undone_by"].is_null()).count().ge(&1).then_some(()));
     // Only the host (or the person who made a change) can put it back.
     let back = act(addr, &c.admin, json!({"action": "revert", "space": id, "who": "Bob"}));
     assert_eq!(back.status, 404, "an outsider is not in the space: {}", back.body);
@@ -360,6 +380,10 @@ fn a_guests_agent_never_reaches_private_files_accounts_or_company_data_the_host_
     assert_eq!(reply_of("peek-own"), "blocked", "so are the guest's own files: the space is its own world");
     assert_eq!(reply_of("mail"), "denied", "nobody's mail or accounts are reachable from a space");
 
+    // An empty company drive was looked at, but nothing came from it, so the answer does not cite it.
+    let empty = reply_of("company");
+    assert!(empty.starts_with("company:") && !empty.contains("From:"), "{empty}");
+
     // Company data: an installer and a PM see different parts, so a space between them gets none of the restricted part.
     let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
     let write = |who: &str, path: &str, roles: Value| {
@@ -370,6 +394,13 @@ fn a_guests_agent_never_reaches_private_files_accounts_or_company_data_the_host_
     write(&c.ids[0], "pm-only.txt", json!(["pm"]));
     let answer = reply_of("company");
     assert!(answer.starts_with("company:") && answer.contains("company data is not available"), "an installer and a PM can see different parts: {answer}");
+
+    // Reading the company's files is fine; changing them or its memory from a space is not: the work stays in the folder.
+    assert_eq!(reply_of("company-write"), "denied");
+    assert_eq!(reply_of("company-memory"), "denied");
+    let ctx = ToolCtx { library: lib.clone(), root_data_dir: env.cfg.data_dir.clone(), person_id: c.ids[0].clone() };
+    let listed = execute_tool_full(&person_cfg(&env, &c.ids[0]), &ctx, "company_files", &json!({"action": "list"})).unwrap();
+    assert!(!listed.contains("from-space.txt"), "nothing was saved to the company files: {listed}");
 
     // An admin guest in a PM's space sees only what the PM may see too.
     act(addr, &c.host, json!({"action": "invite", "space": id, "who": "Alice", "role": "drive"}));
