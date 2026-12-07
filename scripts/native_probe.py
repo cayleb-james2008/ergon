@@ -38,7 +38,7 @@ def run_tool(name, args):
 
 
 def post(payload, stream):
-    req = urllib.request.Request(BASE, json.dumps(payload).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + KEY, "User-Agent": "Mozilla/5.0"})
+    req = urllib.request.Request(BASE, json.dumps(payload).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + KEY, "User-Agent": "Mozilla/5.0", "x-opencode-session": "native-probe"})
     t0 = time.time()
     try:
         resp = urllib.request.urlopen(req, timeout=240)
