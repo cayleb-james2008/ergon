@@ -297,12 +297,13 @@ pub fn mention_candidates(text: &str) -> Vec<Vec<String>> {
                 let is_url = raw_full.starts_with("//")
                     || raw_full.contains("://")
                     || (start > 0 && chars[start - 1] == ':');
-                let raw = raw_full.trim().trim_start_matches(['.', '/']).to_string();
+                let lead = |s: &str| s.trim_start_matches(['.', '/', '(', '\'', ',', '&', '#', '+', ' ']).to_string();
+                let raw = lead(raw_full.trim());
                 if !raw.is_empty() && !is_url {
                     let mut cands = vec![raw.clone()];
                     for (j, ch) in raw.char_indices() {
                         if ch == ' ' {
-                            let suffix = raw[j + 1..].trim_start().to_string();
+                            let suffix = lead(&raw[j + 1..]);
                             if !suffix.is_empty() {
                                 cands.push(suffix);
                             }

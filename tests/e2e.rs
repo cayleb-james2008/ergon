@@ -1800,6 +1800,13 @@ fn mention_matching_edges() {
         &[],
     );
     assert!(missing.is_empty(), "names with & and commas resolve: {missing:?}");
+    let (missing, _) = ergon_rs::check_mentions(
+        "Done (Report.md), see 'Report.md' and #Report.md.",
+        &cfg.workspace_dir,
+        &["Report.md".to_string()],
+        &[],
+    );
+    assert!(missing.is_empty(), "brackets and quotes around a name are not part of it: {missing:?}");
 }
 
 // ---------------------------------------------------------------------------
