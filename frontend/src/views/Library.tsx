@@ -7,6 +7,7 @@ import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
 import { ToolFrame } from "@/views/ToolFrame";
+import { CompanyFiles } from "@/views/CompanyFiles";
 
 type Item = {
   id: string;
@@ -27,7 +28,7 @@ const ORIGIN_LABEL = { baseline: null, improved: "Improved by agents", learned: 
 const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench, subagent: Bot };
 
 /** `files` undefined: only the shared tools (the manager page). `children` sits under the heading. */
-export function Library({ files, title = "Library", intro = "Tools your company shares. One tap to use any of them.", children }: {
+export function Library({ files, title = "Library", intro = "Tools and files your company shares.", children }: {
   files?: WorkspaceFile[]; title?: string; intro?: string; children?: ReactNode;
 }) {
   const [items, setItems] = useState<Item[] | null>(null);
@@ -125,6 +126,8 @@ export function Library({ files, title = "Library", intro = "Tools your company 
             {grid(apps)}
           </section>
         )}
+
+        <CompanyFiles />
 
         <section aria-label="Shared by your company" className="flex flex-col gap-2.5">
           <SectionTitle icon={Users} title="Shared by your company" />

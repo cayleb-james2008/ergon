@@ -4,6 +4,14 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## Unreleased
+
+### Added
+- **Company files**: a fourth shared library next to skills, tools and subagents. One shared drive hosted on the Ergon box that every person and every agent can use. Agents list, read, save and fetch files with the `company_files` tool; people add, open, download and remove them on the Library screen. A file can be limited to certain roles; saving over a file keeps the old copy, and a removed file's last copy is kept too.
+
+### Changed
+- "Share as a page" is replaced by "Save to company files" on replies and finished work.
+
 ## 0.51.4 - 2026-12-06
 
 ### Added
