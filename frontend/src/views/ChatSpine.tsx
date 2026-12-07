@@ -145,7 +145,7 @@ export function ChatSpine({
   onCardAction: (cardId: string, payload: UiCardActionPayload) => Promise<boolean>;
   onOpenLiveView: (swarmId: string) => void;
 }) {
-  const agentName = identity.name?.trim() || "Companion";
+  const agentName = identity.name?.trim() || "Agent";
   const scrollRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);

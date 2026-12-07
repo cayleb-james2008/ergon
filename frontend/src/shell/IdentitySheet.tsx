@@ -67,7 +67,7 @@ export function IdentitySheet({
 
   const validateNameValue = (raw: string): string => {
     const trimmed = raw.trim();
-    if (!trimmed) return "Give your companion a name (1–32 characters).";
+    if (!trimmed) return "Give your agent a name (1–32 characters).";
     const low = trimmed.toLowerCase();
     if (low === "rune") {
       return `The name "${trimmed}" is reserved.`;
@@ -122,7 +122,7 @@ export function IdentitySheet({
       ? "Named by you"
       : identity.named_by === "agent"
         ? "Self-named in chat"
-        : "Starter companion";
+        : "Starter personality";
 
   return (
     <VaulSideDrawer open={open} onOpenChange={onOpenChange} side="right">
@@ -136,7 +136,7 @@ export function IdentitySheet({
               <Pill className="h-5 px-2 text-xs text-ink-2">{sourceLabel}</Pill>
             </div>
             <Drawer.Description className="mt-1 text-sm text-ink-2">
-              Name your long-running companion and tune their vibe, or let them evolve naturally in chat.
+              Name your agent and tune its vibe, or let them evolve naturally in chat.
             </Drawer.Description>
           </div>
           <Drawer.Close asChild>
@@ -310,7 +310,7 @@ export function IdentitySheet({
                 Cancel
               </Button>
               <Button type="submit" size="sm" disabled={saving || rerolling}>
-                {saving ? "Saving…" : "Save companion"}
+                {saving ? "Saving…" : "Save agent"}
               </Button>
             </div>
           </div>

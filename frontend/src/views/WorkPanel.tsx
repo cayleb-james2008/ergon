@@ -6,6 +6,7 @@ import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { ToolFrame } from "@/views/ToolFrame";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
+import { purposeOf } from "@/lib/purpose";
 import { cn } from "@/lib/utils";
 
 type CompanyApp = { id: string; name: string; description?: string; url?: string };
@@ -65,17 +66,22 @@ export function WorkPanel({ watch, files }: { watch: ReactNode; files: Workspace
               <Empty icon={Globe} title="No company apps yet" description="Apps your company shares, like a board or a mailbox, open right here." />
             ) : (
               <ul className="flex flex-col gap-2">
-                {(apps ?? []).map((a) => (
-                  <li key={a.id}>
-                    <Button variant="outline" className="h-auto w-full justify-start gap-3 whitespace-normal p-3 text-left" onClick={() => setOpen(a)}>
-                      <Globe className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
-                      <span className="min-w-0">
-                        <span className="block text-[15px] font-medium text-ink">{scrubUserText(a.name)}</span>
-                        {a.description && <span className="line-clamp-2 block text-sm font-normal text-ink-2">{scrubUserText(a.description)}</span>}
-                      </span>
-                    </Button>
-                  </li>
-                ))}
+                {(apps ?? []).map((a) => {
+                  const { Icon, tone } = purposeOf({ kind: "app", name: a.name, description: a.description ?? "" });
+                  return (
+                    <li key={a.id}>
+                      <button type="button" onClick={() => setOpen(a)} className="focus-ring flex w-full min-w-0 items-start gap-3 rounded-xl border border-hairline bg-surface p-3 text-left transition-colors hover:bg-board">
+                        <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${tone}`}>
+                          <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
+                        </span>
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="break-words text-[15px] font-medium leading-[22px] text-ink [overflow-wrap:anywhere]">{scrubUserText(a.name)}</span>
+                          {a.description && <span className="line-clamp-2 text-sm text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(a.description)}</span>}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

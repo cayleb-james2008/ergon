@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, BarChart3, Bot, Check, FileText, Globe, LayoutGrid, Mail, Package, Receipt, Search, Share2, Sparkles, Users, Wrench, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Check, FileText, Globe, Package, Search, Share2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +8,7 @@ import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
 import { ToolFrame } from "@/views/ToolFrame";
+import { purposeOf } from "@/lib/purpose";
 import { PinButton } from "@/components/PinButton";
 import { takeOpenApp } from "@/lib/pins";
 import { CompanyFiles } from "@/views/CompanyFiles";
@@ -28,20 +29,6 @@ type Item = {
 
 const ORIGIN_LABEL = { baseline: null, improved: "Improved by agents", learned: "Learned by agents" } as const;
 
-const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench, subagent: Bot };
-
-// What an item is for, read from its words, so the library scans by colour and shape instead of by reading.
-const PURPOSES: { re: RegExp; Icon: LucideIcon; tone: string }[] = [
-  { re: /mail|inbox|outlook|reply|draft/i, Icon: Mail, tone: "bg-tag-sky-bg text-tag-sky-fg" },
-  { re: /estimat|quote|price|pricing|invoice|order|payment|cost/i, Icon: Receipt, tone: "bg-tag-mint-bg text-tag-mint-fg" },
-  { re: /board|warehouse|production|schedule|job|line\b|kanban/i, Icon: LayoutGrid, tone: "bg-tag-plan-bg text-tag-plan-fg" },
-  { re: /report|data|analytic|dashboard|chart|metric/i, Icon: BarChart3, tone: "bg-tag-research-bg text-tag-research-fg" },
-  { re: /web ?site|web ?page|\bsite\b|landing/i, Icon: Globe, tone: "bg-tag-design-bg text-tag-design-fg" },
-  { re: /people|onboard|leaver|employee|team|hr\b/i, Icon: Users, tone: "bg-tag-ops-bg text-tag-ops-fg" },
-];
-const KIND_TONE: Record<string, string> = { app: "bg-tag-neutral-bg text-tag-neutral-fg", skill: "bg-tag-dev-bg text-tag-dev-fg", tool: "bg-tag-ops-bg text-tag-ops-fg", subagent: "bg-tag-design-bg text-tag-design-fg" };
-const purposeOf = (i: { kind: string; name: string; description: string }) =>
-  PURPOSES.find((p) => p.re.test(`${i.name} ${i.description}`)) ?? { Icon: ICONS[i.kind] ?? Sparkles, tone: KIND_TONE[i.kind] ?? KIND_TONE.tool! };
 
 /** `files` undefined: only the shared tools (the manager page). `children` sits under the heading. */
 export function Library({ files, user, title = "Library", intro = "Tools and files your company shares.", children }: {

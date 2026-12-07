@@ -86,8 +86,9 @@ try {
   await step("Theo reads his weekly brief, asks for a quote (the chat asks in plain words) and approves it at his desk", async () => {
     await signIn(theo, theoUser, theoPass);
     await theo.waitForSelector("#today-view h1", { timeout: 15000 });
-    await theo.getByLabel(/^Ask /).fill("Give me my brief for this week");
-    await theo.getByRole("button", { name: "Send", exact: true }).click();
+    await theo.getByRole("button", { name: "Chat", exact: true }).first().click();
+    await theo.locator("#composer-input").fill("Give me my brief for this week");
+    await theo.locator("#composer-input").press("Enter");
     await theo.getByText(/Three installs this week/).waitFor({ timeout: 30000 });
     // The follow-up goes in the chat he is already in.
     await theo.getByPlaceholder(/for anything/).fill("Put together the quote for Harbor Dental, 12 task chairs");

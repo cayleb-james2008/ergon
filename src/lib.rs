@@ -343,8 +343,6 @@ pub fn redact_host_paths(input: &str) -> String {
 
 pub const DEFAULT_MODEL_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
 pub const DEFAULT_MODEL_ID: &str = "deepseek-v4.1-flash";
-/// Takes over for a minute when the default model is rate limited.
-pub const FALLBACK_MODEL_ID: &str = "hy4-flash";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 pub const DEFAULT_ANTHROPIC_MODEL_ID: &str = "claude-sonnet-4-20250514";
 
@@ -2331,7 +2329,8 @@ fn system_prompt_for_session(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read right in the summary (a draft email, a list, a status), not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
+         - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word, even when you also saved it to a file.\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
          {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
@@ -2341,10 +2340,10 @@ fn system_prompt_for_session(
          - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
          - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson and memory_retain.\n\
-         - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
+         - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -3056,6 +3055,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "learn_task" => "Learning how you do this".to_string(),
         "import_records" => "Importing older company data".to_string(),
         "tally_imported" => "Adding up imported data".to_string(),
+        "date_math" => "Checking the dates".to_string(),
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
@@ -3077,7 +3077,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "add_my_phone" => "Adding your phone to the company network".to_string(),
         "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
-        "update_identity" => "Updating companion name and personality".to_string(),
+        "update_identity" => "Updating agent name and personality".to_string(),
         "memory_reflect" => "Consolidating workspace insights".to_string(),
         "emit_ui_card" => "Preparing interactive card".to_string(),
         "harness_steward" => "Updating personal workspace skills".to_string(),
@@ -3665,7 +3665,8 @@ fn run_loop(
                 json_retries += 1;
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
-                if !said.is_empty() {
+                // Tag soup is dropped, not kept: replaying it teaches the model to write more of it.
+                if !said.is_empty() && !said.contains("</") && !said.contains("<tool_call") && !said.contains("DSML") {
                     messages.push(json!({ "role": "assistant", "content": said }));
                 }
                 messages.push(json!({
@@ -4420,26 +4421,54 @@ fn run_delegation(
     ui_cards_acc: &mut Vec<crate::contracts::UiCard>,
     run_t0: std::time::Instant,
 ) -> (String, bool, Option<String>) {
-    let sub_id = args["subagent"].as_str().unwrap_or("");
+    let sub_id = args["subagent"].as_str().unwrap_or("").trim();
     let task = args["task"].as_str().unwrap_or("");
-    if sub_id.is_empty() || task.is_empty() {
+    // A helper the agent writes on the spot: no fixed team, any job can get its own specialist.
+    let made_now = args["instructions"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    if (sub_id.is_empty() && made_now.is_none()) || task.is_empty() {
         return (
-            "error: delegate needs args.subagent and args.task".to_string(),
+            "error: delegate needs args.task and either args.subagent (a library helper) or args.instructions (a new helper)".to_string(),
             false,
             None,
         );
     }
-    let is_it = |i: &&library::LibraryItem| i.id == sub_id && i.kind == "subagent";
-    // Or one installed a moment ago, in this same run.
-    let now = || library::load_suite(&cfg.data_dir).resolved(&ctx.library.lock().unwrap());
-    let Some(profile) = suite_items.iter().find(is_it).cloned().or_else(|| now().iter().find(is_it).cloned()) else {
-        return (
-            format!(
-                "error: no subagent '{sub_id}' in this person's suite — delegate only to a subagent the suite carries"
-            ),
-            false,
-            None,
-        );
+    let profile = if let Some(instructions) = made_now {
+        let name = if sub_id.is_empty() { "helper" } else { sub_id };
+        library::LibraryItem {
+            id: format!("adhoc-{}", name.to_lowercase().replace(' ', "-")),
+            kind: "subagent".to_string(),
+            name: name.to_string(),
+            description: "Made by the agent for this task".to_string(),
+            author: "agent".to_string(),
+            version: 1,
+            builtin: true, // not a shared library item, so it earns no library credit
+            params: vec![],
+            source: String::new(),
+            instructions: crate::truncate(instructions, 2000),
+            template: String::new(),
+            fields: vec![],
+            url: String::new(),
+            agent_tools_url: String::new(),
+            auto_install: false,
+            tests: vec![],
+            test_report: None,
+        }
+    } else {
+        let is_it = |i: &&library::LibraryItem| i.id == sub_id && i.kind == "subagent";
+        // Installed in this person's suite, one installed a moment ago, or anything the company shares.
+        let now = || library::load_suite(&cfg.data_dir).resolved(&ctx.library.lock().unwrap());
+        let shared = || {
+            let lib = ctx.library.lock().unwrap();
+            lib.get(sub_id).filter(|i| i.kind == "subagent").or_else(|| lib.search(sub_id).into_iter().find(|i| i.kind == "subagent"))
+        };
+        let Some(profile) = suite_items.iter().find(is_it).cloned().or_else(|| now().iter().find(is_it).cloned()).or_else(shared) else {
+            return (
+                format!("error: no helper '{sub_id}' in the company library. Pass args.instructions to make one for this task."),
+                false,
+                None,
+            );
+        };
+        profile
     };
     let delegated_line = format!("Delegated to {}", profile.name);
     push_live_step(live, delegated_line.clone());

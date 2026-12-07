@@ -12,6 +12,7 @@ itself from the newest release (see README, "Versions and updates").
 - **Company files**: a fourth shared library next to skills, tools and subagents. One shared drive hosted on the Ergon box that every person and every agent can use. Agents list, read, save and fetch files with the `company_files` tool; people add, open, download and remove them on the Library screen. A file can be limited to certain roles; saving over a file keeps the old copy, and a removed file's last copy is kept too.
 
 ### Changed
+- **Steadier answers**: an answer the model wrote with real line breaks inside it no longer fails the whole turn (the person got no reply). A new `date_math` tool counts days between dates and names weekdays, so the agent no longer counts days itself. Two records count as the same job only when an id or full name matches.
 - **Warehouse board**: the lines are a grid of boxes with job cards, status filters and drag to move a job, colour-coded initials, a ready count, search, and a details window to edit, move or delete a job. A company can put its own logo on it.
 - **First asks no longer stall**: an ask that names Outlook, Gmail or email shows its sign-in button in the chat before the agent starts (one per app) and the agent carries on with everything else; coming back from the sign-in picks the task up again. The agent looks tables, files and apps up before asking and asks one short question with likely choices. The step list stays open while it works.
 - "Share as a page" is replaced by "Save to company files" on replies and finished work.
