@@ -1273,7 +1273,15 @@ fn execute_tool_with_scope(
                         meta.push(hd.clone());
                     }
                     meta.push(format!("score {:.4}", h.score));
-                    let snippet = h.excerpt.replace('\n', " ");
+                    let mut snippet = h.excerpt.replace('\n', " ");
+                    // A slice from the middle of an email loses who sent it: say so, or the model guesses.
+                    if !snippet.contains("From:") {
+                        if let Ok(head) = std::fs::read(cfg.workspace_dir.join(&h.path)).map(|b| String::from_utf8_lossy(&b[..b.len().min(1500)]).into_owned()) {
+                            if let Some(from) = head.lines().take(12).find(|l| l.starts_with("From:")) {
+                                snippet = format!("({from}) {snippet}");
+                            }
+                        }
+                    }
                     lines.push(format!(
                         "{}. [{}:L{}-L{}] ({})\n   {}",
                         i + 1,
