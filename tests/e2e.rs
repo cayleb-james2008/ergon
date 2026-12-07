@@ -2079,21 +2079,24 @@ fn agent_publishes_a_skill_and_another_persons_agent_runs_it() {
 }
 
 #[test]
-fn delegate_runs_a_suite_subagent_and_refuses_others() {
+fn delegate_runs_library_helpers_or_ones_made_on_the_spot() {
     let root = test_root("delegate");
     let replies = vec![
         json!({"tool": "delegate", "args": {"subagent": "researcher", "task": "Find the launch date in the notes"}}).to_string(),
         json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string(),
         json!({"done": true, "summary": "The launch date is March 3."}).to_string(),
         json!({"done": true, "summary": "The Researcher found it: the launch date is March 3."}).to_string(),
-        // Second task: delegate to a subagent NOT in the suite.
-        json!({"tool": "delegate", "args": {"subagent": "editor", "task": "Polish this"}}).to_string(),
-        json!({"done": true, "summary": "I could not delegate that; the Editor is not in my suite."}).to_string(),
-        // Third task: install it and use it at once, as the install result says it can.
-        json!({"tool": "install_item", "args": {"item_id": "editor"}}).to_string(),
+        // Second task: a helper the company shares but this suite does not carry yet.
         json!({"tool": "delegate", "args": {"subagent": "editor", "task": "Polish this"}}).to_string(),
         json!({"done": true, "summary": "Polished."}).to_string(),
         json!({"done": true, "summary": "The Editor polished it."}).to_string(),
+        // Third task: a helper that exists nowhere is refused in the open.
+        json!({"tool": "delegate", "args": {"subagent": "ghost", "task": "Haunt this"}}).to_string(),
+        json!({"done": true, "summary": "There is no such helper."}).to_string(),
+        // Fourth task: a helper written on the spot.
+        json!({"tool": "delegate", "args": {"subagent": "Invoice checker", "task": "Check the invoice", "instructions": "You compare an invoice to its order and list every mismatch."}}).to_string(),
+        json!({"done": true, "summary": "Invoice matches."}).to_string(),
+        json!({"done": true, "summary": "The Invoice checker found no mismatch."}).to_string(),
     ];
     let stub = start_stub_model(replies);
     let cfg = test_config(
@@ -2112,14 +2115,18 @@ fn delegate_runs_a_suite_subagent_and_refuses_others() {
 
     let (status, body) = chat(port, "Get the Editor to polish this");
     assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Delegated to Editor"), "any helper the company shares can be used: {body}");
+
+    let (status, body) = chat(port, "Get the ghost to haunt this");
+    assert_eq!(status, 200, "{body}");
     assert!(
-        body.contains("no subagent 'editor' in this person's suite"),
-        "delegating outside the suite is refused in the open: {body}"
+        body.contains("no helper 'ghost' in the company library"),
+        "a helper that exists nowhere is refused in the open: {body}"
     );
 
-    let (status, body) = chat(port, "Install the Editor and have it polish this");
+    let (status, body) = chat(port, "Check this invoice");
     assert_eq!(status, 200, "{body}");
-    assert!(body.contains("Delegated to Editor"), "{body}");
+    assert!(body.contains("Delegated to Invoice checker"), "a helper made on the spot runs: {body}");
 }
 
 /// A strict workspace still asks before every delete; the tests of the

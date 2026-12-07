@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ArrowUp, Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
@@ -158,7 +157,6 @@ export function Today({
   busy,
   tasks,
   files,
-  onAsk,
   onWatch,
 }: {
   personName: string;
@@ -166,12 +164,10 @@ export function Today({
   busy: boolean;
   tasks: SwarmSummary[];
   files: WorkspaceFile[];
-  onAsk: (text: string) => void;
   onWatch: (swarmId: string) => void;
 }) {
   const [brief, setBrief] = useState<Brief | null>(null);
   const [failed, setFailed] = useState(false);
-  const [ask, setAsk] = useState("");
 
   const load = useCallback(async () => {
     const r = await call<Partial<Brief>>("/api/brief");
@@ -196,14 +192,6 @@ export function Today({
   const working = tasks.filter((t) => t.status === "running");
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const text = ask.trim();
-    if (!text || busy) return;
-    setAsk("");
-    onAsk(text);
-  };
 
   return (
     <section id="today-view" aria-label="Today" className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-canvas">
@@ -354,23 +342,6 @@ export function Today({
           </div>
         </div>
       </div>
-
-      <form onSubmit={submit} className="shrink-0 px-4 pb-3 pt-1 sm:px-8 sm:pb-5">
-        <div className="mx-auto flex w-full max-w-[760px] items-center gap-2">
-          <Input
-            id="today-ask"
-            value={ask}
-            onChange={(e) => setAsk(e.target.value)}
-            aria-label={`Ask ${agentName}`}
-            placeholder={`Ask ${agentName} for anything…`}
-            className="h-11 flex-1"
-            size="lg"
-          />
-          <Button type="submit" size="icon-xl" aria-label="Send" disabled={!ask.trim() || busy}>
-            <ArrowUp aria-hidden="true" />
-          </Button>
-        </div>
-      </form>
     </section>
   );
 }
