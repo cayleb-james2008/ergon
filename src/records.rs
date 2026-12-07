@@ -587,7 +587,7 @@ pub fn refresh_waiting_saves(cfg: &Config, thread_id: &str) -> Vec<String> {
 /// for a real answer. Returns how many were set aside.
 pub fn set_aside_unanswered(person_data_dir: &Path, now: u64) -> usize {
     const DAY: u64 = 86_400_000;
-    const STAY: [&str; 9] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "needs_review"];
+    const STAY: [&str; 10] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "needs_review", "growth_winner"];
     with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let (mut n, mut changed) = (0, false);
@@ -769,6 +769,16 @@ pub fn resolve_decision(
         } else {
             crate::connectors::record_denied_delivery(cfg, &decision);
         }
+    }
+    if kind == "growth_winner" && approve {
+        let root = infer_root_data_dir(&cfg.data_dir);
+        let who = infer_person_id(&cfg.data_dir);
+        let done = match crate::growth_engine::approve_winner(&root, decision["experiment_id"].as_str().unwrap_or(""), &who) {
+            Ok(e) => format!("Approved: \"{}\" is now in the company playbook.", e.title),
+            Err(e) => format!("Approved, but it could not be added to the playbook: {e}"),
+        };
+        let updated = set_decision_outcome(&cfg.data_dir, id, &done).unwrap_or(decision);
+        return Ok((updated, done));
     }
     Ok((decision, outcome))
 }

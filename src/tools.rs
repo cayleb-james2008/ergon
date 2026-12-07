@@ -814,6 +814,8 @@ fn execute_tool_with_scope(
     let isolation = active_isolation_scope(root_data_dir, &cfg.data_dir, person_id);
     let iso_prefix = isolation.as_ref().map(|(_, p)| p.as_str());
     let iso_eng_id = isolation.as_ref().map(|(e, _)| e.id.as_str());
+    // One table tool: a "glob" is the many-files rollup that aggregate_vault still answers to by name.
+    let name = if name == "query_table" && args["glob"].is_string() { "aggregate_vault" } else { name };
 
     match name {
         "list_dir" => {
@@ -862,7 +864,7 @@ fn execute_tool_with_scope(
             }
             let full = sandbox_path(&cfg.workspace_dir, base)?;
             let content = match docs::doc_kind(base) {
-                _ if crate::video::is_video(base) => crate::video::watch(cfg, &full, "")?,
+                _ if crate::video::is_video(base) => return Err(format!("{base} is a recording: learn it with learn_task {{\"task\": \"...\", \"video\": \"{base}\"}}, the one way to learn work from a video or a description")),
                 kind if crate::ocr::is_picture(&full) || matches!(kind, Some(docs::DocKind::Pdf)) => match crate::ocr::view(&full, base) {
                     Some(read) => read?,
                     None => docs::agent_view(&full, base, docs::DocKind::Pdf, sheet)?,
@@ -1733,6 +1735,10 @@ pub fn execute_tool_full(
             Ok(out)
         }
         "browse_library" => {
+            // One library tool: an item_id is the look inside that inspect_library_item still answers to by name.
+            if args["item_id"].is_string() {
+                return execute_tool_full(cfg, ctx, "inspect_library_item", args);
+            }
             let query = args["query"].as_str().unwrap_or("");
             let lib = ctx.library.lock().unwrap();
             let suite = library::load_suite(&cfg.data_dir);
@@ -1776,7 +1782,7 @@ pub fn execute_tool_full(
                     item.name
                 ));
             }
-            let installed_now = library::with_suite_lock(|| {
+            let installed_now = library::with_suite_lock(&cfg.data_dir, || {
                 let mut suite = library::load_suite(&cfg.data_dir);
                 let changed = suite.install(id);
                 if changed {
@@ -1886,6 +1892,7 @@ pub fn execute_tool_full(
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::import_records(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
         }
+        "date_math" => date_math(&args),
         "board" => {
             let root = Config {
                 data_dir: ctx.root_data_dir.clone(),
@@ -1895,7 +1902,15 @@ pub fn execute_tool_full(
                 model_id: cfg.model_id.clone(),
                 api_key: cfg.api_key.clone(),
             };
-            crate::desk::board::run(&root, &ctx.person_id, &args).map(|v| v.to_string())
+            crate::desk::board::run(&root, &ctx.person_id, &args).map(|mut v| {
+                // The logo and colours are for the page, not for the model.
+                if let Some(o) = v.as_object_mut() { o.remove("brand"); }
+                v.to_string()
+            })
+        }
+        "voice_words" => {
+            let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
+            crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
         }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
@@ -2419,11 +2434,26 @@ pub fn execute_tool_full(
                         args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
                         args["verdict"].as_str().unwrap_or("winner"),
                         deliverables,
-                        args["promote_to_playbook"].as_bool().unwrap_or(true),
+                        args["promote_to_playbook"].as_bool().unwrap_or(false),
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
                     json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "run_experiments" => {
+                    let ideas: Vec<String> = args["ideas"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    crate::growth_engine::run_batch(
+                        cfg,
+                        ctx,
+                        args["goal"].as_str().ok_or("run_experiments needs goal")?,
+                        args["metric_name"].as_str().ok_or("run_experiments needs metric_name")?,
+                        args["metric_before"].as_f64().unwrap_or(0.0),
+                        ideas,
+                        args["budget_usd"].as_f64().unwrap_or(0.0),
+                    )?
                 }
                 "list_playbooks" => {
                     let people = crate::PeopleState::load(cfg);
@@ -3214,5 +3244,48 @@ mod tests {
     fn rune_slips_with_one_right_answer_are_tidied() {
         let src = "import host_workspace_read;\npub fn main(p) {\n    let mut x = host_workspace_read(p);\n    x\n}";
         assert_eq!(super::tidy_rune(src), "pub fn main(p) {\n    let x = host_workspace_read(p);\n    x\n}");
+    }
+}
+
+/// Calendar maths done in code: models miscount days between dates.
+fn date_math(args: &Value) -> Result<String, String> {
+    const DAY_MS: i64 = 86_400_000;
+    let days_of = |v: &Value, name: &str| -> Result<i64, String> {
+        // A missing date means today.
+        let text = v.as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| records::date_string_local(records::now_millis()));
+        let p: Vec<i64> = text.split('-').filter_map(|x| x.parse().ok()).collect();
+        match p[..] {
+            [y, m, d] if (1..=12).contains(&m) && (1..=31).contains(&d) => Ok(scheduler::days_from_civil(y, m as u32, d as u32)),
+            _ => Err(format!("date_math: {name} must be a date like 2026-12-15, got \"{text}\"")),
+        }
+    };
+    let name = |days: i64| {
+        let day = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"][days.rem_euclid(7) as usize];
+        format!("{day} {}", records::date_string((days.max(0) * DAY_MS) as u64))
+    };
+    let from = days_of(&args["from"], "from")?;
+    if let Some(n) = args["add_days"].as_i64() {
+        return Ok(format!("{} days after {} is {}.", n, name(from), name(from + n)));
+    }
+    let to = days_of(&args["to"], "to")?;
+    let n = to - from;
+    let (count, word) = (n.abs(), if n < 0 { "before" } else { "after" });
+    Ok(format!("{} is {count} day{} {word} {}.", name(to), if count == 1 { "" } else { "s" }, name(from)))
+}
+
+#[cfg(test)]
+mod date_math_tests {
+    use super::date_math;
+    use serde_json::json;
+
+    #[test]
+    fn counts_days_and_names_weekdays() {
+        let r = date_math(&json!({"from": "2026-12-07", "to": "2026-12-15"})).unwrap();
+        assert_eq!(r, "Tuesday 2026-12-15 is 8 days after Monday 2026-12-07.");
+        let r = date_math(&json!({"from": "2026-12-30", "add_days": 5})).unwrap();
+        assert_eq!(r, "5 days after Wednesday 2026-12-30 is Monday 2027-01-04.");
+        let r = date_math(&json!({"from": "2026-12-15", "to": "2026-12-14"})).unwrap();
+        assert_eq!(r, "Monday 2026-12-14 is 1 day before Tuesday 2026-12-15.");
+        assert!(date_math(&json!({"from": "soon", "to": "2026-12-14"})).is_err());
     }
 }

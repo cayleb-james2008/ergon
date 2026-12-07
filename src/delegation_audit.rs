@@ -13,9 +13,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
-static AUDIT_LOCK: Mutex<()> = Mutex::new(());
 static AUDIT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn delegation_audit_path(person_data_dir: &Path) -> PathBuf {
@@ -136,8 +134,8 @@ impl DelegationAuditRecord {
     }
 }
 
-fn with_audit_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = AUDIT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_audit_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(delegation_audit_path(dir));
     f()
 }
 
@@ -175,7 +173,7 @@ fn save_audits_unlocked(
 }
 
 pub fn list_audits(person_data_dir: &Path) -> Vec<DelegationAuditRecord> {
-    with_audit_lock(|| load_audits_unlocked(person_data_dir))
+    with_audit_lock(person_data_dir, || load_audits_unlocked(person_data_dir))
 }
 
 pub fn compute_tier_and_blockers(
@@ -260,7 +258,7 @@ pub fn create_audit(
         created_ms: now_ms,
     };
 
-    with_audit_lock(|| {
+    with_audit_lock(person_data_dir, || {
         let mut audits = load_audits_unlocked(person_data_dir);
         audits.push(rec.clone());
         if audits.len() > 100 {
@@ -278,7 +276,7 @@ pub fn convert_audit(
     target_kind: Option<&str>,
 ) -> Result<(DelegationAuditRecord, Value), String> {
     let aid = audit_id.trim();
-    let rec = with_audit_lock(|| {
+    let rec = with_audit_lock(person_data_dir, || {
         load_audits_unlocked(person_data_dir)
             .into_iter()
             .find(|a| a.id == aid)
@@ -322,7 +320,7 @@ pub fn convert_audit(
         (gid, json!({ "kind": "goal", "goal": goal.to_json() }))
     };
 
-    let updated = with_audit_lock(|| {
+    let updated = with_audit_lock(person_data_dir, || {
         let mut audits = load_audits_unlocked(person_data_dir);
         let entry = audits
             .iter_mut()

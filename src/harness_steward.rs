@@ -897,7 +897,7 @@ impl HarnessSteward {
                 }
             }
         }
-        library::with_suite_lock(|| {
+        library::with_suite_lock(&person_cfg.data_dir, || {
             let mut suite = library::load_suite(&person_cfg.data_dir);
             let mut changed = false;
             for item in &library.items {

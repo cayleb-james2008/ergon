@@ -1,10 +1,14 @@
 import { PLACES } from "@/shell/PhoneNav";
 import { useEffect, useState } from "react";
-import { Menu, PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
+import { Globe, Menu, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { AgentMenu } from "@/shell/AgentMenu";
+import { AgentIcon } from "@/components/AgentIcon";
 import { ErgonLogo } from "@/shell/ErgonLogo";
+import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
+import { usePins, requestOpenApp } from "@/lib/pins";
 import { DeskSheet } from "@/shell/DeskSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
@@ -33,6 +37,7 @@ type SidebarProps = {
   onNavigate: (next: AppFace) => void;
   /** Hand the agent a job in chat. */
   onAsk: (text: string) => void;
+  onSaveIdentity: (patch: { name?: string; icon?: string; tone?: string; personality?: string }) => Promise<unknown>;
   onSubmitTicket: (input: {
     summary: string;
     details: string;
@@ -40,6 +45,35 @@ type SidebarProps = {
     includeScreen: boolean;
   }) => Promise<SupportTicket | null>;
 };
+
+/** What the person pinned: one click opens it. */
+function Pinned({ user, onAsk, onNavigate, close, collapsed }: { user?: string; onAsk: (text: string) => void; onNavigate: (next: AppFace) => void; close?: () => void; collapsed?: boolean }) {
+  const { pins } = usePins(user);
+  if (pins.length === 0) return null;
+  const row = "h-9 w-full justify-start gap-2.5 text-sm font-normal text-ink-2";
+  return (
+    <section aria-label="Pinned" className="mt-4">
+      {!collapsed && <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><PinIcon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Pinned</h2>}
+      <ul>
+        {pins.map((p) => (
+          <li key={`${p.kind}-${p.id}`}>
+            {p.kind === "file" && p.path ? (
+              <FilePreviewTrigger company collapsed={collapsed} file={{ path: p.path, name: p.name, size: 0, mtime_ms: 0, ext: p.ext ?? "" }} />
+            ) : (
+              <Button variant="ghost" size="sm" aria-label={p.name} className={cn(row, collapsed && "justify-center px-0")} onClick={() => {
+                close?.();
+                if (p.kind === "app") { onNavigate("library"); requestOpenApp(p); } else onAsk(`Use ${p.name}.`);
+              }}>
+                {p.kind === "app" ? <Globe className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /> : <Wrench className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />}
+                {!collapsed && <span className="min-w-0 truncate">{p.name}</span>}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 /** The person's own skills: one tap hands the agent the job. */
 function Skills({ onAsk, close }: { onAsk: (text: string) => void; close?: () => void }) {
@@ -84,6 +118,7 @@ function SidebarInner({
   onNavigate,
   onAsk,
   onSubmitTicket,
+  onSaveIdentity,
   isMobile,
   closeMenu,
 }: Omit<SidebarProps, "expanded" | "onToggleExpanded" | "mobileOpen" | "onMobileOpenChange"> & {
@@ -92,8 +127,10 @@ function SidebarInner({
   onToggleCollapse?: () => void;
   isMobile?: boolean;
 }) {
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface text-ink">
+      {menuAt && <AgentMenu at={menuAt} identity={identity} onSave={onSaveIdentity} onClose={() => setMenuAt(null)} />}
       <div className={cn("flex h-12 shrink-0 items-center border-b border-hairline px-3", collapsed ? "justify-center" : "justify-between")}>
         {!collapsed && <ErgonLogo size="sm" />}
         {!isMobile && onToggleCollapse && (
@@ -129,18 +166,20 @@ function SidebarInner({
                 aria-label={label}
                 aria-current={face === id ? "page" : undefined}
                 onClick={() => onNavigate(id)}
+                onContextMenu={id === "chat" ? (e) => { e.preventDefault(); setMenuAt({ x: e.clientX, y: e.clientY }); } : undefined}
                 className={cn(
                   "h-10 w-full justify-start gap-2.5 text-sm font-normal text-ink-2 sm:h-10",
                   collapsed && "justify-center px-0",
                   face === id && "bg-board font-medium text-ink"
                 )}
               >
-                <Icon className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                {id === "chat" ? <AgentIcon name={identity.icon} className="size-4 shrink-0 text-icon" /> : <Icon className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />}
                 {!collapsed && label}
               </Button>
             </li>
           ))}
         </ul>
+        <Pinned user={auth?.user?.id} onAsk={onAsk} onNavigate={onNavigate} close={closeMenu} collapsed={collapsed} />
         {!collapsed && <Skills onAsk={onAsk} close={closeMenu} />}
       </nav>
 
@@ -173,8 +212,26 @@ function SidebarInner({
   );
 }
 
+const WIDTH_KEY = "ergon.sidebar.width";
+const MIN_W = 200;
+const MAX_W = 420;
+
 export function Sidebar(props: SidebarProps) {
   const isPhone = useMediaQuery("(max-width: 639px)");
+  const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(localStorage.getItem(WIDTH_KEY)) || 236)));
+  const resize = (w: number) => {
+    const next = Math.min(MAX_W, Math.max(MIN_W, Math.round(w)));
+    setWidth(next);
+    localStorage.setItem(WIDTH_KEY, String(next));
+  };
+  const drag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const move = (m: PointerEvent) => resize(m.clientX);
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
 
   if (isPhone) {
     return (
@@ -206,6 +263,7 @@ export function Sidebar(props: SidebarProps) {
           }}
           onAsk={props.onAsk}
           onSubmitTicket={props.onSubmitTicket}
+          onSaveIdentity={props.onSaveIdentity}
         />
       </VaulSideDrawer>
     );
@@ -214,10 +272,8 @@ export function Sidebar(props: SidebarProps) {
   return (
     <aside
       aria-label="Workspace sidebar"
-      className={cn(
-        "hidden shrink-0 border-r border-hairline bg-surface sm:block",
-        props.expanded ? "w-[236px]" : "w-[56px]"
-      )}
+      style={props.expanded ? { width } : undefined}
+      className={cn("relative hidden shrink-0 border-r border-hairline bg-surface sm:block", !props.expanded && "w-[56px]")}
     >
       <SidebarInner
         collapsed={!props.expanded}
@@ -236,7 +292,14 @@ export function Sidebar(props: SidebarProps) {
         onNavigate={props.onNavigate}
         onAsk={props.onAsk}
         onSubmitTicket={props.onSubmitTicket}
+        onSaveIdentity={props.onSaveIdentity}
       />
+      {props.expanded && (
+        <div role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin={MIN_W} aria-valuemax={MAX_W} aria-valuenow={width} tabIndex={0}
+          onPointerDown={drag}
+          onKeyDown={(e) => { if (e.key === "ArrowLeft") resize(width - 16); if (e.key === "ArrowRight") resize(width + 16); }}
+          className="absolute inset-y-0 -right-3 z-10 w-6 cursor-col-resize transition-colors hover:bg-hairline focus-visible:bg-hairline focus-visible:outline-none" />
+      )}
     </aside>
   );
 }

@@ -524,7 +524,7 @@ export function extractCitations(text: string): TextCitation[] {
 
 /** What a sign-in role is called on screen. */
 const ROLE_LABEL: Record<string, string> = {
-  admin: "Administrator",
+  admin: "AI & IT Lead",
   member: "Employee",
   pm: "Project manager",
   ae: "Account executive",

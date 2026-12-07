@@ -457,6 +457,7 @@ pub fn improve_cycle(ctx: &Ctx, now: u64) {
         for p in improve::list(root).iter().filter(|p| p["status"] == "proposed") {
             let id = p["id"].as_str().unwrap_or("");
             if improve::test(root, id, &run).is_ok_and(|t| t["status"] == "ready") {
+                improve::auto_decide(root, id);
                 improve::post_cards(root, id, &admins);
             }
         }

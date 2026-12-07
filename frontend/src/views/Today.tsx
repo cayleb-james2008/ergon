@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ArrowUp, Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
-import { scrubUserText, type SwarmSummary } from "@/lib/v050";
+import { flatTables, scrubUserText, type SwarmSummary } from "@/lib/v050";
 
 type ChangeStep = { id: string; text: string; later: boolean };
 type Decision = {
@@ -42,6 +41,9 @@ type Brief = {
   pending_offers: Offer[];
   learned_recently: string[];
 };
+
+// Setup notes written for the agent (tool names, folders, "helpers") are not something a person learned about themselves.
+const agentNote = (l: string) => /\b[a-z]+_[a-z_]+\b|[\w-]+\/|\bhelpers?\b|\bconnector\b|\bworkspace\b/i.test(l);
 
 const EMPTY: Brief = { finished: [], pending_decisions: [], pending_offers: [], learned_recently: [] };
 
@@ -156,7 +158,6 @@ export function Today({
   busy,
   tasks,
   files,
-  onAsk,
   onWatch,
 }: {
   personName: string;
@@ -164,12 +165,10 @@ export function Today({
   busy: boolean;
   tasks: SwarmSummary[];
   files: WorkspaceFile[];
-  onAsk: (text: string) => void;
   onWatch: (swarmId: string) => void;
 }) {
   const [brief, setBrief] = useState<Brief | null>(null);
   const [failed, setFailed] = useState(false);
-  const [ask, setAsk] = useState("");
 
   const load = useCallback(async () => {
     const r = await call<Partial<Brief>>("/api/brief");
@@ -198,14 +197,6 @@ export function Today({
   const working = tasks.filter((t) => t.status === "running");
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const text = ask.trim();
-    if (!text || busy) return;
-    setAsk("");
-    onAsk(text);
-  };
 
   const card = (d: Decision) => {
     const look = decisionLook(d, agentName);
@@ -322,7 +313,7 @@ export function Today({
                           <CircleCheck className="mt-0.5 size-[18px] shrink-0 text-pill-active-fg" strokeWidth={1.75} aria-hidden="true" />
                           <div className="min-w-0 flex-1">
                             <h3 className="line-clamp-1 text-ui font-medium text-ink">{scrubUserText(d.task)}</h3>
-                            <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{scrubUserText(d.summary)}</p>
+                            <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{flatTables(scrubUserText(d.summary))}</p>
                             {d.quality_bar?.status === "accepted_good_enough" && (
                               <p className="mt-1 text-xs text-ink-2">Meets the standard you accepted</p>
                             )}
@@ -339,10 +330,10 @@ export function Today({
                 )}
               </Section>
 
-              {data.learned_recently.length > 0 && (
+              {data.learned_recently.filter((l) => !agentNote(l)).length > 0 && (
                 <Section icon={Brain} title={`What ${agentName} learned about you`}>
                   <ul className={`${row} flex flex-col gap-2 text-sm text-ink`}>
-                    {data.learned_recently.slice(0, 3).map((line) => {
+                    {data.learned_recently.filter((l) => !agentNote(l)).slice(0, 3).map((line) => {
                       const { label, text } = learnedParts(line);
                       return (
                         <li key={line} className="flex items-start gap-2.5">
@@ -363,23 +354,6 @@ export function Today({
           </div>
         </div>
       </div>
-
-      <form onSubmit={submit} className="shrink-0 px-4 pb-3 pt-1 sm:px-8 sm:pb-5">
-        <div className="mx-auto flex w-full max-w-[760px] items-center gap-2">
-          <Input
-            id="today-ask"
-            value={ask}
-            onChange={(e) => setAsk(e.target.value)}
-            aria-label={`Ask ${agentName}`}
-            placeholder={`Ask ${agentName} for anything…`}
-            className="h-11 flex-1"
-            size="lg"
-          />
-          <Button type="submit" size="icon-xl" aria-label="Send" disabled={!ask.trim() || busy}>
-            <ArrowUp aria-hidden="true" />
-          </Button>
-        </div>
-      </form>
     </section>
   );
 }

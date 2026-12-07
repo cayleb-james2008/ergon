@@ -10,7 +10,6 @@ use crate::{backup_corrupt, records};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 pub const DEFAULT_SCHEDULER_TICK_SECS: u64 = 15;
 pub const MIN_INTERVAL_SECS: u64 = 1;
@@ -18,12 +17,9 @@ pub const MAX_INTERVAL_SECS: u64 = 365 * 86_400;
 pub const MAX_RUN_HISTORY: usize = 500;
 
 static RUN_SEQ: AtomicU64 = AtomicU64::new(0);
-static HISTORY_LOCK: Mutex<()> = Mutex::new(());
 
-fn with_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = HISTORY_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+fn with_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(history_path(dir));
     f()
 }
 
@@ -638,7 +634,7 @@ pub fn parse_cadence_or_interval_with_tz(
 }
 
 /// Howard Hinnant's exact civil date -> days since 1970-01-01 (UTC).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = (y - era * 400) as u64;
@@ -1148,7 +1144,7 @@ pub fn record_run_history(
     person_data_dir: &Path,
     record: RoutineRunRecord,
 ) -> Result<RoutineRunRecord, String> {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let path = history_path(person_data_dir);
         let mut runs = load_history_unlocked(&path);
         runs.push(record.clone());
@@ -1167,7 +1163,7 @@ pub fn list_run_history(
     routine_id: Option<&str>,
     limit: usize,
 ) -> Vec<RoutineRunRecord> {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let mut runs = load_history_unlocked(&history_path(person_data_dir));
         runs.reverse();
         if let Some(rid) = routine_id {

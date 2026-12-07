@@ -1,6 +1,15 @@
 import { call, type Person, type Res, type SupportTicket, type WorkspaceFile } from "@/lib/api";
 
 // Scrub internal engine jargon (#155) before rendering any user-facing text.
+/** One line of plain text for a small card: a pipe table reads "a · b" per row instead of raw bars. */
+export function flatTables(text: string): string {
+  return text
+    .split("\n")
+    .filter((l) => !/^\s*\|[\s:|-]+\|\s*$/.test(l))
+    .map((l) => (/^\s*\|.*\|\s*$/.test(l) ? l.trim().slice(1, -1).split("|").map((c) => c.trim()).join(" · ") : l))
+    .join("\n");
+}
+
 export function scrubUserText(raw: unknown): string {
   if (raw === null || raw === undefined) return "";
   const text = typeof raw === "string" ? raw : String(raw);
@@ -8,6 +17,8 @@ export function scrubUserText(raw: unknown): string {
   return text
     .replace(/^Paused at human checkpoint:\s*/i, "")
     .replace(/\s*[—-]\s*answer the checkpoint card to resume automatically\.?/i, "")
+    .replace(/\s*\(?RFC[- ]?4180\)?/gi, "")
+    .replace(/<title>\.csv/gi, "a spreadsheet file")
     .replace(/Rune script/gi, "workflow script")
     .replace(/Rune skill/gi, "workflow")
     .replace(/Rune VM/gi, "workflow engine")
@@ -486,6 +497,7 @@ export type PromotionItem = {
 
 export type AgentIdentity = {
   name: string;
+  icon?: string;
   tagline: string;
   personality: string;
   traits: string[];
@@ -499,7 +511,8 @@ export type AgentIdentity = {
 };
 
 export const DEFAULT_IDENTITY: AgentIdentity = {
-  name: "Wren",
+  name: "Agent",
+  icon: "bot",
   tagline: "Sharp, calm systems partner",
   personality:
     "Steady and observant. Prefers clear next steps, clean tables, and quiet execution.",
@@ -526,6 +539,7 @@ export function normalizeIdentity(raw: unknown): AgentIdentity {
     : DEFAULT_IDENTITY.traits;
   return {
     name: str("name", DEFAULT_IDENTITY.name),
+    icon: str("icon", "bot"),
     tagline: str("tagline", DEFAULT_IDENTITY.tagline),
     personality: typeof r.personality === "string" ? r.personality.trim() : DEFAULT_IDENTITY.personality,
     traits,
@@ -568,6 +582,7 @@ export async function fetchAgentIdentity(): Promise<Res<{ ok?: boolean; identity
 
 export async function updateAgentIdentity(patch: {
   name?: string;
+  icon?: string;
   tagline?: string;
   personality?: string;
   traits?: string[];

@@ -87,8 +87,9 @@ try {
   await step("Marcus signs in with the sheet and asks his agent for a quote; it waits for his yes", async () => {
     await signIn(m, marcus[1], marcus[2]);
     await m.waitForSelector("#today-view h1", { timeout: 15000 });
-    await m.getByLabel(/^Ask /).fill("Put together the quote for Harbor Dental, 12 task chairs");
-    await m.getByRole("button", { name: "Send", exact: true }).click();
+    await m.getByRole("button", { name: "Chat", exact: true }).first().click();
+    await m.locator("#composer-input").fill("Put together the quote for Harbor Dental, 12 task chairs");
+    await m.locator("#composer-input").press("Enter");
     await m.waitForSelector("#chat-spine-view", { timeout: 10000 });
     await m.getByText(/left it for your yes/).waitFor({ timeout: 30000 });
     await shot(m, "04-marcus-asks-for-a-quote");
@@ -210,6 +211,16 @@ try {
       await frame.getByRole("button", { name: "Get a quote" }).click();
       await frame.getByText("Quote ready: $1,240.00").waitFor({ timeout: 5000 });
       await shot(mm, "11-app-in-library");
+      // Pinned to the sidebar, the app is one click away from anywhere.
+      await mm.getByRole("button", { name: "Back to library" }).click();
+      await mm.getByRole("button", { name: /^Pin Furniture estimator/ }).click();
+      await mm.getByRole("searchbox", { name: "Search the library" }).fill("zzzz");
+      await mm.getByText("Nothing matches").waitFor({ timeout: 5000 });
+      await mm.getByRole("searchbox", { name: "Search the library" }).fill("estimator");
+      await mm.getByRole("listitem").filter({ hasText: "Furniture estimator" }).first().waitFor({ timeout: 5000 });
+      await mm.getByRole("button", { name: "Chat", exact: true }).first().click();
+      await mm.getByRole("region", { name: "Pinned" }).getByRole("button", { name: "Furniture estimator" }).click();
+      await mm.frameLocator('iframe[title="Furniture estimator"]').getByRole("heading", { name: "Furniture estimator" }).waitFor({ timeout: 10000 });
       // The same app opens in the desk's right-hand workspace, still without a new tab.
       await mm.getByRole("button", { name: "Chat", exact: true }).first().click();
       await mm.getByRole("button", { name: "Workspace" }).click();

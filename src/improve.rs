@@ -33,6 +33,15 @@ const PROTECTED: [&str; 8] = ["approval", "auth", "security", "backup", "audit",
 const KINDS: [&str; 6] = ["prompt", "skill", "subagent", "setting", "connector", "app_change"];
 /// Kinds that have nothing to replay: a person reads them.
 const REVIEW_ONLY: [&str; 2] = ["connector", "app_change"];
+/// Targets that are Ergon itself (screens, the app, the harness, connection recipes); everything else is this company's own.
+const ERGON_TARGETS: [&str; 5] = ["screen:", "app:", "harness:", "connector:", "builtin:"];
+/// What an automatic rule may switch on: wording only (prompts and tool descriptions), never code or recipes.
+const AUTO_TARGETS: [&str; 2] = ["prompt:", "tool:"];
+/// A change request this small (text length and lines) is a "small fix": a bug patch or a tweak, not a rework.
+const SMALL_CHARS: usize = 1500;
+const SMALL_LINES: usize = 40;
+/// Replay cases a company-level change needs behind it before a rule may approve it.
+const MIN_AUTO_CASES: u64 = 8;
 const SIGNALS: [&str; 11] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved", "abandoned"];
 
 fn dir(root: &Config) -> PathBuf {
@@ -298,6 +307,21 @@ fn score(value: &str, cs: &[Value], run: Runner) -> Value {
 // Proposals
 // ---------------------------------------------------------------------------
 
+/// "small" (a bug patch or tweak) or "large" (a rework), from the size of the proposed text alone. The agent cannot
+/// choose it. Only small ones may be accepted by a rule; large ones always wait for an administrator.
+pub fn tier_of(after: &str) -> &'static str {
+    if after.chars().count() <= SMALL_CHARS && after.lines().count() <= SMALL_LINES { "small" } else { "large" }
+}
+
+/// Where a change belongs: "ergon" (the product, for every company) or "company" (this company's wording and settings).
+pub fn scope_of(kind: &str, target: &str) -> &'static str {
+    if REVIEW_ONLY.contains(&kind) || ERGON_TARGETS.iter().any(|p| target.to_lowercase().starts_with(p)) {
+        "ergon"
+    } else {
+        "company"
+    }
+}
+
 fn proposals(root: &Config) -> Vec<Value> {
     read(root, "proposals.json", json!([])).as_array().cloned().unwrap_or_default()
 }
@@ -363,11 +387,12 @@ pub fn propose(root: &Config, source: &str, kind: &str, target: &str, title: &st
             return Err("that target was undone recently; wait before proposing again".into());
         }
         let id = format!("imp-{now}-{}", all.len() + 1);
+        let scope = scope_of(kind, target);
         let p = json!({
-            "id": id, "ts": now, "source": clip(source, 80), "kind": kind, "target": clip(target, 80),
+            "id": id, "scope": scope, "tier": tier_of(after), "ts": now, "source": clip(source, 80), "kind": kind, "target": clip(target, 80),
             "title": clip(title, 120), "why": why, "after": after, "before": active_value(root, target).unwrap_or_default(),
             "evidence": evidence.iter().take(10).map(|e| clip(e, 160)).collect::<Vec<_>>(),
-            "replayable": !REVIEW_ONLY.contains(&kind), "status": "proposed", "result": Value::Null,
+            "replayable": scope == "company", "status": "proposed", "result": Value::Null,
         });
         all.push(p.clone());
         save_proposals(root, &all);
@@ -612,6 +637,48 @@ pub fn undo(root: &Config, id: &str, admin: &str, reason: &str) -> Result<Value,
     Ok(out)
 }
 
+/// The rule that lets low-risk company changes through without a person: wording on the allow-list that beat
+/// the current version on enough recorded cases, broke nothing and failed no guard. Anything else waits for a
+/// person (a large Ergon-level change has no replay to pass, so it always waits). Returns the new state if it acted.
+pub fn auto_decide(root: &Config, id: &str) -> Option<Value> {
+    let p = get(root, id).filter(|p| s(p, "status") == "ready")?;
+    if p["replayable"] != true {
+        // A small change request about Ergon itself (a bug patch, a recipe or screen fix): accepted as a request with
+        // no card, so it reaches the team at once. It changes nothing on this box; it ships in the next signed release.
+        let small = s(&p, "scope") == "ergon" && s(&p, "tier") == "small" && auto_approve_on(root, "ergon");
+        return if small { approve(root, id, "auto-rule").ok() } else { None };
+    }
+    let r = &p["result"];
+    let ok = auto_approve_on(root, s(&p, "scope"))
+        && AUTO_TARGETS.iter().any(|t| s(&p, "target").starts_with(t))
+        && r["passed"] == true
+        && r["regressions"] == 0
+        && r["guard_failures"] == 0
+        && r["cases"].as_u64().unwrap_or(0) >= MIN_AUTO_CASES;
+    if ok { approve(root, id, "auto-rule").ok() } else { None }
+}
+
+pub fn auto_approve_on(root: &Config, scope: &str) -> bool {
+    read(root, "state.json", json!({}))["auto_approve_off"].as_array().is_none_or(|a| !a.iter().any(|x| x == scope))
+}
+
+pub fn set_auto_approve(root: &Config, scope: &str, on: bool, actor: &str) -> Result<(), String> {
+    if !matches!(scope, "company" | "ergon") {
+        return Err("scope must be company or ergon".into());
+    }
+    locked(|| {
+        let mut st = read(root, "state.json", json!({}));
+        let mut off: Vec<Value> = st["auto_approve_off"].as_array().cloned().unwrap_or_default().into_iter().filter(|x| x != scope).collect();
+        if !on {
+            off.push(json!(scope));
+        }
+        st["auto_approve_off"] = json!(off);
+        write(root, "state.json", &st);
+    });
+    audit(root, if on { "auto_approve_on" } else { "auto_approve_off" }, "", actor, json!({"scope": scope}));
+    Ok(())
+}
+
 /// Proposals nobody decided in 30 days stop waiting.
 pub fn expire_old(root: &Config, now: u64) -> usize {
     let stale: Vec<String> = proposals(root).iter().filter(|p| matches!(s(p, "status"), "proposed" | "ready" | "failed") && now.saturating_sub(p["ts"].as_u64().unwrap_or(now)) > 30 * DAY_MS).map(|p| s(p, "id").to_string()).collect();
@@ -659,7 +726,7 @@ pub fn post_cards(root: &Config, id: &str, admin_dirs: &[PathBuf]) -> usize {
 
 /// A yes to a change request about Ergon itself becomes a support ticket for the team. Safe to call twice.
 pub fn open_ticket(root: &Config, person_dir: &std::path::Path, person: &crate::Person, id: &str) {
-    let Some(p) = get(root, id).filter(|p| s(p, "kind") == "app_change" && s(p, "status") == "accepted") else { return };
+    let Some(p) = get(root, id).filter(|p| s(p, "scope") == "ergon" && s(p, "status") == "accepted") else { return };
     let args = json!({"title": s(&p, "title"), "description": format!("{}\n\nSignals: {}", s(&p, "why"), p["evidence"]), "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
     let _ = crate::support_tickets::create_ticket(&root.data_dir, person_dir, &person.id, &person.name, &args);
 }
@@ -853,13 +920,13 @@ fn looks_private(text: &str, own_terms: &[String]) -> bool {
 /// are the names (clients, people, the company) to look for. One leak refuses the whole export.
 pub fn export_patterns(root: &Config, own_terms: &[String]) -> Result<Value, String> {
     let mut out = Vec::new();
-    for p in proposals(root).iter().filter(|p| s(p, "status") == "adopted" && s(p, "kind") == "prompt") {
+    for p in proposals(root).iter().filter(|p| (s(p, "status") == "adopted" && s(p, "kind") == "prompt") || (s(p, "status") == "accepted" && s(p, "scope") == "ergon")) {
         for text in [s(p, "after"), s(p, "title"), s(p, "why")] {
             if looks_private(text, own_terms) {
                 return Err(format!("refused: '{}' could identify this company", s(p, "target")));
             }
         }
-        out.push(json!({"kind": "prompt", "target": s(p, "target"), "title": s(p, "title"), "after": s(p, "after"), "gain": p["result"]["gain"]}));
+        out.push(json!({"kind": s(p, "kind"), "scope": s(p, "scope"), "target": s(p, "target"), "title": s(p, "title"), "after": s(p, "after"), "gain": p["result"]["gain"]}));
     }
     audit(root, "exported", "", "administrator", json!({"patterns": out.len()}));
     Ok(json!({"patterns": out}))
@@ -937,5 +1004,5 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
 pub fn overview(root: &Config, now: u64) -> Value {
     let mut q: Vec<Value> = proposals(root);
     q.reverse();
-    json!({"proposals": q.into_iter().take(50).map(|p| json!({"id": s(&p, "id"), "title": s(&p, "title"), "kind": s(&p, "kind"), "target": s(&p, "target"), "status": s(&p, "status"), "why": s(&p, "why"), "result": p["result"], "source": s(&p, "source"), "live": p["live"]})).collect::<Vec<_>>(), "report": weekly_report(root, now)})
+    json!({"proposals": q.into_iter().take(50).map(|p| json!({"id": s(&p, "id"), "title": s(&p, "title"), "kind": s(&p, "kind"), "scope": s(&p, "scope"), "target": s(&p, "target"), "status": s(&p, "status"), "why": s(&p, "why"), "result": p["result"], "source": s(&p, "source"), "live": p["live"]})).collect::<Vec<_>>(), "auto_approve": {"company": auto_approve_on(root, "company"), "ergon": auto_approve_on(root, "ergon")}, "report": weekly_report(root, now)})
 }

@@ -362,7 +362,7 @@ export function SettingsSheet({
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Role</span>
-                <PhasePill phase={isManagerConsole ? "Administrator" : roleLabel(auth?.user?.role || "member")} tone="info" />
+                <PhasePill phase={isManagerConsole ? "AI & IT Lead" : roleLabel(auth?.user?.role || "member")} tone="info" />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Model</span>

@@ -112,8 +112,9 @@ try {
   await step("Sam, an installer, logs the day's install from his phone", async () => {
     await signIn(sam, samUser, samPass);
     await sam.waitForSelector("#today-view h1", { timeout: 15000 });
-    await sam.getByLabel(/^Ask /).fill("Log today's install at Harbor Dental: 12 chairs in, one arrived damaged");
-    await sam.getByRole("button", { name: "Send", exact: true }).click();
+    await sam.getByRole("button", { name: "Chat", exact: true }).first().click();
+    await sam.locator("#composer-input").fill("Log today's install at Harbor Dental: 12 chairs in, one arrived damaged");
+    await sam.locator("#composer-input").press("Enter");
     await sam.getByText(/saved the notes/).waitFor({ timeout: 30000 });
     await shot(sam, "06-installer-logs-install");
     const m = await tidy(sam);

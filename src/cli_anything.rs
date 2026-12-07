@@ -14,7 +14,6 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const MAX_TIMEOUT_SECS: u64 = 30;
@@ -22,7 +21,6 @@ const DISCOVER_TIMEOUT_SECS: u64 = 5;
 const MAX_OUTPUT_CHARS: usize = 8192;
 const MAX_HELP_CHARS: usize = 3000;
 
-static WORKFLOW_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_WF_SEQ: AtomicU64 = AtomicU64::new(1);
 
 const BLOCKED_BINARIES: &[&str] = &[
@@ -196,7 +194,7 @@ fn save_unlocked(person_data_dir: &Path, items: &[RecordedWorkflow]) -> Result<(
 }
 
 pub fn list_recorded_workflows(person_data_dir: &Path) -> Vec<RecordedWorkflow> {
-    let _g = WORKFLOW_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(recorded_workflows_path(person_data_dir));
     load_unlocked(person_data_dir)
 }
 
@@ -234,7 +232,7 @@ pub fn record_workflow_entry(person_data_dir: &Path, args: &Value) -> Result<Val
     let increment = args["increment_confirmation"].as_bool().unwrap_or(true);
     let now = now_millis();
 
-    let _g = WORKFLOW_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(recorded_workflows_path(person_data_dir));
     let mut items = load_unlocked(person_data_dir);
     let title_low = title.to_ascii_lowercase();
     let trig_low = trigger_pattern.to_ascii_lowercase();
@@ -324,7 +322,7 @@ pub fn toggle_recorded_workflow(
     if id.is_empty() {
         return Err("workflow id is required".to_string());
     }
-    let _g = WORKFLOW_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(recorded_workflows_path(person_data_dir));
     let mut items = load_unlocked(person_data_dir);
     let Some(wf) = items.iter_mut().find(|w| w.id == id) else {
         return Ok(None);
@@ -351,7 +349,7 @@ pub fn toggle_recorded_workflow(
 }
 
 pub fn is_command_preapproved(person_data_dir: &Path, program: &str, args: &[String]) -> bool {
-    let _g = WORKFLOW_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(recorded_workflows_path(person_data_dir));
     let items = load_unlocked(person_data_dir);
     let full_cmd = if args.is_empty() {
         program.to_string()
