@@ -22,6 +22,9 @@ import { withViewTransition } from "@/lib/viewTransition";
 
 // Loaded on first use so a phone opening Today downloads less.
 const LiveAgentView = lazy(() => import("@/views/LiveAgentView").then((m) => ({ default: m.LiveAgentView })));
+// Warm the Live View chunk once the app is idle so opening Workspace never blanks the page.
+const warmLive = () => void import("@/views/LiveAgentView");
+if (typeof window !== "undefined") setTimeout(warmLive, 1500);
 const ManageApp = lazy(() => import("@/views/ManageApp").then((m) => ({ default: m.ManageApp })));
 import {
   useErgonState,
@@ -29,6 +32,10 @@ import {
   useUiModeSetting,
   type AppFace,
 } from "@/state/useErgonState";
+
+const PANEL_KEY = "ergon.panel.width";
+const PANEL_MIN = 320;
+const PANEL_MAX = 960;
 
 export function App() {
   const [theme, setTheme] = useThemeSetting();
@@ -41,6 +48,19 @@ export function App() {
   );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [panelW, setPanelW] = useState(() => Math.min(PANEL_MAX, Math.max(PANEL_MIN, Number(localStorage.getItem(PANEL_KEY)) || 400)));
+  const resizePanel = (w: number) => {
+    const next = Math.min(PANEL_MAX, Math.max(PANEL_MIN, Math.round(w)));
+    setPanelW(next);
+    localStorage.setItem(PANEL_KEY, String(next));
+  };
+  const dragPanel = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const move = (m: PointerEvent) => resizePanel(window.innerWidth - m.clientX);
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const [identityOpen, setIdentityOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [mgmtSection, setMgmtSection] = useState<ManagementSection>("command");
@@ -322,7 +342,11 @@ export function App() {
                 <>
                   <div className="flex min-h-0 min-w-0 flex-1 flex-col">{chatEl}</div>
                   {panelOpen && wide && (
-                    <aside aria-label="Workspace panel" className="hidden min-h-0 w-[400px] shrink-0 border-l border-hairline xl:flex xl:flex-col">
+                    <aside aria-label="Workspace panel" style={{ width: panelW }} className="relative hidden min-h-0 shrink-0 border-l border-hairline xl:flex xl:flex-col">
+                      <div role="separator" aria-orientation="vertical" aria-label="Resize workspace panel" aria-valuemin={PANEL_MIN} aria-valuemax={PANEL_MAX} aria-valuenow={panelW} tabIndex={0}
+                        onPointerDown={dragPanel}
+                        onKeyDown={(e) => { if (e.key === "ArrowLeft") resizePanel(panelW + 24); if (e.key === "ArrowRight") resizePanel(panelW - 24); }}
+                        className="absolute inset-y-0 -left-3 z-10 w-6 cursor-col-resize transition-colors hover:bg-hairline focus-visible:bg-hairline focus-visible:outline-none" />
                       <WorkPanel watch={liveEl} files={ergon.files} />
                     </aside>
                   )}
