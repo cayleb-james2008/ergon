@@ -3736,7 +3736,7 @@ pub const BASE_HEADERS: &[(&str, &str)] = &[
     ("Referrer-Policy", "no-referrer"),
     ("Cross-Origin-Opener-Policy", "same-origin"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
-    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()"),
+    ("Permissions-Policy", "camera=(), microphone=(self), geolocation=(), payment=(), usb=()"),
 ];
 
 pub const BASE_HEADERS_BLOCK: &str = "\
@@ -3745,7 +3745,7 @@ X-Frame-Options: DENY\r\n\
 Referrer-Policy: no-referrer\r\n\
 Cross-Origin-Opener-Policy: same-origin\r\n\
 Cross-Origin-Resource-Policy: same-origin\r\n\
-Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\r\n";
+Permissions-Policy: camera=(), microphone=(self), geolocation=(), payment=(), usb=()\r\n";
 
 // ---------------------------------------------------------------------------
 // Status for Settings, Today and the audit bundle
@@ -3794,6 +3794,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn microphone_stays_allowed_for_the_apps_own_page() {
+        // microphone=(self) blocked voice calls with an instant denial and no prompt.
+        assert!(BASE_HEADERS.iter().any(|(k, v)| *k == "Permissions-Policy" && v.contains("microphone=(self)")));
+        assert!(BASE_HEADERS_BLOCK.contains("microphone=(self)"));
     }
 
     #[test]
