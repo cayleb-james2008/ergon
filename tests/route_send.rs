@@ -18,9 +18,16 @@ fn a_web_apps_route_gets_the_row_only_after_approve() {
     let g = got.clone();
     std::thread::spawn(move || {
         for mut st in l.incoming().flatten() {
+            let mut req = Vec::new();
             let mut buf = [0u8; 4096];
-            let n = st.read(&mut buf).unwrap_or(0);
-            g.lock().unwrap().push(String::from_utf8_lossy(&buf[..n]).to_string());
+            loop {
+                let n = st.read(&mut buf).unwrap_or(0);
+                req.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&req).to_string();
+                let want = text.split("Content-Length: ").nth(1).and_then(|r| r.split("\r\n").next()?.parse::<usize>().ok()).unwrap_or(0);
+                if n == 0 || text.split("\r\n\r\n").nth(1).is_some_and(|b| b.len() >= want) { break; }
+            }
+            g.lock().unwrap().push(String::from_utf8_lossy(&req).to_string());
             let _ = write!(st, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
         }
     });
