@@ -79,7 +79,7 @@ def main():
     threading.Thread(target=mb.serve_forever, daemon=True).start()
     portal = subprocess.Popen([sys.executable, os.path.join(HERE, "mock_portal.py"), str(pport)])
     env = dict(os.environ, ERGON_DATA_DIR=tmp, ERGON_MODEL_BASE_URL=a.base, ERGON_MODEL_ID=a.model, ERGON_MODEL_API_KEY=key,
-               ERGON_NO_AUTO_MODEL="1", ERGON_LOG_STDERR="0", ERGON_DISABLE_SCHEDULER="1", ERGON_DEMO_MODE="1", ERGON_MAIL_SEND="on")
+               ERGON_NO_AUTO_MODEL="1", ERGON_LOG_STDERR="0", ERGON_DISABLE_SCHEDULER="1", ERGON_DEMO_MODE="1", ERGON_MAIL_SEND="on", ERGON_ALLOW_LOCAL_CONNECTORS="1")
     srv = subprocess.Popen([a.binary, "--no-open", "--host", "127.0.0.1", "--port", str(app), "--data", tmp], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     results, ok = [], True
     try:
@@ -90,7 +90,7 @@ def main():
                 time.sleep(0.2)
         portal_url = f"http://127.0.0.1:{pport}"
         st, _ = call(app, "POST", "/api/desk/demo/seed", {"portal_url": portal_url, "smtp": {"host": "127.0.0.1", "port": mport, "security": "plain_loopback_test", "username": "u", "password": "p", "from": "estimating@demo-furnishings.example"}})
-        assert st == 201, st
+        assert st == 201, (st, _)
         call(app, "POST", "/api/active-person", {"id": "dana-whitfield"})
         for label, frm, subj, body, want, total in LEADS:
             before_tickets = len(call(pport, "GET", "/api/tickets")[1]["tickets"]); before_mail = len(SENT)
