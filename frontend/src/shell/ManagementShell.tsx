@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import {
-  Command as CommandIcon,
   Copy,
   Download,
   Inbox,
@@ -492,9 +491,8 @@ export function ManagementShell({
               onClick={onOpenCommandMenu}
               className="gap-1.5"
             >
-              <Search className="size-3.5 text-icon sm:hidden" strokeWidth={1.5} aria-hidden="true" />
-              <CommandIcon className="hidden size-3.5 text-icon sm:inline" strokeWidth={1.5} aria-hidden="true" />
-              <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
+              <Search className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
+              <Kbd className="hidden sm:inline-flex">Ctrl K</Kbd>
             </Button>
           </div>
         </header>

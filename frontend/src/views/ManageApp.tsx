@@ -506,7 +506,7 @@ export function ManageApp({
 
       <section aria-label="Needs your yes" className="flex min-w-0 flex-col gap-2.5">
         <SectionTitle icon={Inbox} title="Needs your yes" count={needsCount} />
-        {needsCount === 0 && <Empty icon={CheckCheck} title="You're all caught up" description="Shared tools to approve and help requests from your team wait here." />}
+        {needsCount === 0 && <Empty icon={CheckCheck} title="You're all caught up" description="Tool approvals and help requests from your team show up here." />}
         {pendingPromos.map((p) => (
           <ApprovalCard
             key={p.id}
