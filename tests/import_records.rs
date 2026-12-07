@@ -369,6 +369,9 @@ fn a_file_someone_gave_the_agent_is_never_written_over() {
     // With no name asked for, the export takes the next free one (a weekly re-export keeps working).
     tool("export_file", json!({ "path": "given.csv", "format": "xlsx" })).unwrap();
     assert!(ws.join("given-2.xlsx").is_file());
+    // Ergon's own export can be refreshed in place (a weekly report), a given document still cannot.
+    tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "given-2.xlsx" })).unwrap();
+    assert!(!ws.join("given-3.xlsx").exists());
     assert_eq!(std::fs::read(ws.join("given.xlsx")).unwrap(), b"PK-original");
 
     // A plain file is the agent's to edit until an import is read from it; after that it is a source.

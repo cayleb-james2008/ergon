@@ -143,9 +143,16 @@ pub(crate) fn check_agent_write_path(rel: &str) -> Result<(), String> {
 
 /// A file someone gave the agent must stay as it is: real documents (spreadsheets, PDFs, Word, databases)
 /// and anything an import was read from. The agent writes its work under a new name.
+fn made_list(cfg: &Config) -> PathBuf {
+    cfg.data_dir.join("made-documents.txt")
+}
+
 fn check_not_a_given_file(cfg: &Config, root_data_dir: Option<&Path>, rel: &str) -> Result<(), String> {
     const DOCS: &[&str] = &["xlsx", "xlsm", "xls", "pdf", "docx", "doc", "pptx", "mdb", "accdb", "sqlite", "db"];
     let Ok(full) = sandbox_path(&cfg.workspace_dir, rel) else { return Ok(()) };
+    if std::fs::read_to_string(made_list(cfg)).is_ok_and(|l| l.lines().any(|m| m == rel)) {
+        return Ok(()); // Ergon's own earlier export: refreshing it is fine
+    }
     let ext = rel.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     if full.is_file() && (DOCS.contains(&ext.as_str()) || root_data_dir.is_some_and(|r| crate::import::is_import_source(r, rel))) {
         return Err(format!("{rel} is a file you were given, not one you made, so it is never written over. Save your work under a new name."));
@@ -1610,7 +1617,12 @@ pub fn export_workspace_file_with_options(
     };
 
     let _ = file_history::record_revision(&cfg.data_dir, &cfg.workspace_dir, &out, "export");
+    let new_file = !out_full.exists();
     atomic_write_bytes(&out_full, &bytes).map_err(|e| format!("export_file {out}: {e}"))?;
+    if new_file {
+        use std::io::Write;
+        let _ = std::fs::OpenOptions::new().create(true).append(true).open(made_list(cfg)).and_then(|mut f| writeln!(f, "{out}"));
+    }
     Ok((out, bytes.len() as u64, label))
 }
 
