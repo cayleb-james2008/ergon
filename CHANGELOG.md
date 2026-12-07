@@ -6,6 +6,9 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Changed
+- **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
+
 ### Fixed
 - **A winner's playbook entry stays about the winner**: only the first sentence of the goal is kept, after a model packed the other ideas' numbers into it.
 
