@@ -329,6 +329,36 @@ pub fn add_company_memory(
     })
 }
 
+/// Correct an entry in place: new wording, category or audience (`admin | pm | ae | office` only).
+pub fn update_company_memory(
+    root_data_dir: &Path,
+    role: Role,
+    id: &str,
+    category: Option<&str>,
+    scope: Option<&str>,
+    content: Option<&str>,
+) -> Result<Option<CompanyMemoryEntry>, (u16, String)> {
+    if !role.can_manage_clients() {
+        return Err((403, format!("forbidden: role '{}' cannot edit company memory", role.as_str())));
+    }
+    let category = category.map(normalize_category).transpose()?;
+    let scope = scope.map(normalize_scope).transpose()?;
+    let content = content.map(validate_memory_content).transpose()?;
+    with_company_lock(root_data_dir, || {
+        let mut entries = load_company_memory_unlocked(root_data_dir, true);
+        let Some(e) = entries.iter_mut().find(|e| e.id == id.trim()) else {
+            return Ok(None);
+        };
+        if let Some(c) = category { e.category = c; }
+        if let Some(s) = scope { e.scope = s; }
+        if let Some(c) = content { e.content = c; }
+        e.updated_ms = now_millis();
+        let out = e.clone();
+        save_company_memory_unlocked(root_data_dir, &entries)?;
+        Ok(Some(out))
+    })
+}
+
 /// Delete a company memory entry by `id` (`admin | pm | ae | office` only).
 pub fn delete_company_memory(
     root_data_dir: &Path,
@@ -987,6 +1017,13 @@ mod tests {
         // Admin sees all entries regardless of role or client filter.
         let admin_entries = list_company_memory_for(&root, Role::Admin, &["other".to_string()]);
         assert_eq!(admin_entries.len(), 3);
+
+        // Edit enforcement: same people may change an entry, secrets still bounce, other fields stay.
+        assert_eq!(update_company_memory(&root, Role::Member, &e_company.id, None, None, Some("x")).unwrap_err().0, 403);
+        assert_eq!(update_company_memory(&root, Role::Pm, &e_company.id, None, None, Some("key sk-abc123")).unwrap_err().0, 400);
+        let edited = update_company_memory(&root, Role::Pm, &e_company.id, Some("policy"), None, Some("  Shop closes at 5.  ")).unwrap().unwrap();
+        assert_eq!((edited.category.as_str(), edited.content.as_str(), edited.scope.as_str()), ("policy", "Shop closes at 5.", e_company.scope.as_str()));
+        assert!(update_company_memory(&root, Role::Pm, "cmem-missing", None, None, Some("y")).unwrap().is_none());
 
         // Delete enforcement.
         assert_eq!(
