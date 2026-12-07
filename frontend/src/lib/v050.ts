@@ -497,6 +497,7 @@ export type PromotionItem = {
 
 export type AgentIdentity = {
   name: string;
+  icon?: string;
   tagline: string;
   personality: string;
   traits: string[];
@@ -510,7 +511,8 @@ export type AgentIdentity = {
 };
 
 export const DEFAULT_IDENTITY: AgentIdentity = {
-  name: "Wren",
+  name: "Agent",
+  icon: "bot",
   tagline: "Sharp, calm systems partner",
   personality:
     "Steady and observant. Prefers clear next steps, clean tables, and quiet execution.",
@@ -537,6 +539,7 @@ export function normalizeIdentity(raw: unknown): AgentIdentity {
     : DEFAULT_IDENTITY.traits;
   return {
     name: str("name", DEFAULT_IDENTITY.name),
+    icon: str("icon", "bot"),
     tagline: str("tagline", DEFAULT_IDENTITY.tagline),
     personality: typeof r.personality === "string" ? r.personality.trim() : DEFAULT_IDENTITY.personality,
     traits,
@@ -579,6 +582,7 @@ export async function fetchAgentIdentity(): Promise<Res<{ ok?: boolean; identity
 
 export async function updateAgentIdentity(patch: {
   name?: string;
+  icon?: string;
   tagline?: string;
   personality?: string;
   traits?: string[];

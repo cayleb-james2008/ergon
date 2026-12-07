@@ -31,7 +31,7 @@ import type { AppFace, UiMode } from "@/state/useErgonState";
 export function CommandMenu({
   open,
   onOpenChange,
-  agentName = "Companion",
+  agentName = "Agent",
   uiMode,
   showManage,
   inManagement = false,
