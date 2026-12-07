@@ -16,6 +16,8 @@ services:
       ERGON_PORT: "8787"
       ERGON_DATA_DIR: "/data"
       ERGON_NO_OPEN: "1"
+      # The company's time zone, for example America/New_York: the morning brief is posted from 6 there.
+      TZ: "${TZ:-UTC}"
       ERGON_TRUST_PROXY: "1"
       ERGON_DISABLE_HOST_APP_SCAN: "1"
       # A container is updated by redeploying a newer image, never by replacing its own binary.

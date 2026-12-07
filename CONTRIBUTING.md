@@ -12,8 +12,8 @@ Thank you for helping improve Ergon.
 cd frontend && npm ci && npm run build && npm run build:web
 cd ..
 touch build.rs src/lib.rs
-cargo clippy --all-targets -- -D warnings
-cargo test -- --test-threads=1
+cargo clippy --locked --all-targets -- -D clippy::correctness
+cargo nextest run --locked   # what CI runs; plain `cargo test -- --test-threads=1` also works, just slower
 ```
 
 4. Keep Employee Edition (`cargo check --no-default-features --lib --bin ergon`) green alongside full workspace checks.

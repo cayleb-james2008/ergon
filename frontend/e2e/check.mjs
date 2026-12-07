@@ -3,10 +3,10 @@ import { build, start, stop, results, BASE, E2E, OUT } from "./fixture.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 
-const GATE_CHECKS = 60;
+const GATE_CHECKS = 68;
 // replay.mjs and probe-graph.mjs targeted screens that no longer exist (Today paper, Work graph) and were removed.
 // gate.mjs declares every check once (see its header), so the count below is exact.
-const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 14, fieldday: 10, officeday: 9 };
+const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 15, fieldday: 10, officeday: 9 };
 const args = new Set(process.argv.slice(2));
 await stop();
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop().finally(() => process.exit(130)));

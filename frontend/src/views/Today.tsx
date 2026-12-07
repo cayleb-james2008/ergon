@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ArrowUp, Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
-import { Empty, SectionTitle, WorkFlow } from "@/parts";
+import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
-import { scrubUserText, type SwarmSummary } from "@/lib/v050";
+import { flatTables, scrubUserText, type SwarmSummary } from "@/lib/v050";
 
 type ChangeStep = { id: string; text: string; later: boolean };
 type Decision = {
@@ -43,9 +42,13 @@ type Brief = {
   learned_recently: string[];
 };
 
+// Setup notes written for the agent (tool names, folders, "helpers") are not something a person learned about themselves.
+const agentNote = (l: string) => /\b[a-z]+_[a-z_]+\b|[\w-]+\/|\bhelpers?\b|\bconnector\b|\bworkspace\b/i.test(l);
+
 const EMPTY: Brief = { finished: [], pending_decisions: [], pending_offers: [], learned_recently: [] };
 
 function decisionLook(d: Decision, agent: string) {
+  if (d.kind === "trust_offer") return { icon: MailCheck, title: d.title ?? "Stop asking?", yes: d.yes ?? "Yes", no: d.no ?? "Keep asking me", hold: false };
   if (d.kind === "it_change") {
     const icon = d.hold ? UserMinus : /back/i.test(d.title ?? "") ? UserCheck : UserPlus;
     return { icon, title: d.title ?? "Make this change?", yes: d.yes ?? "Yes", no: "Not now", hold: !!d.hold };
@@ -83,6 +86,24 @@ function DraftEditor({ id, text, onSaved }: { id: string; text: string; onSaved:
       <Button variant="outline" size="sm" className="mt-2" disabled={!value.trim() || value === text} onClick={() => void save()}>Save my changes</Button>
     </details>
   );
+}
+
+const LEARNED_TAGS = ["plan", "ops", "design", "research", "mint", "sky"] as const;
+
+/** A learned note can arrive as raw JSON or a quoted string: show it as plain words with an optional label. */
+function learnedParts(line: string): { label?: string; text: string } {
+  const raw = scrubUserText(line).trim();
+  let obj: unknown = null;
+  try { obj = JSON.parse(raw); } catch { /* plain text */ }
+  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+    const v = Object.entries(obj as Record<string, unknown>).filter(([, x]) => typeof x === "string" || typeof x === "number");
+    const label = v.find(([k]) => /^(kind|type|category|topic|area)$/i.test(k))?.[1];
+    const rest = v.filter(([, x]) => x !== label).map(([, x]) => String(x));
+    return { label: label ? String(label) : undefined, text: rest.join(". ") || raw };
+  }
+  const plain = raw.replace(/^["'\u201c\u2018{[]+|["'\u201d\u2019}\]]+$/g, "").replace(/\\"/g, '"').trim();
+  const m = /^([A-Za-z][\w ]{1,20}):\s+(.+)$/.exec(plain);
+  return m ? { label: m[1], text: m[2]! } : { text: plain };
 }
 
 function Section({ icon, title, count, children }: { icon: LucideIcon; title: string; count?: number; children: ReactNode }) {
@@ -137,7 +158,6 @@ export function Today({
   busy,
   tasks,
   files,
-  onAsk,
   onWatch,
 }: {
   personName: string;
@@ -145,12 +165,10 @@ export function Today({
   busy: boolean;
   tasks: SwarmSummary[];
   files: WorkspaceFile[];
-  onAsk: (text: string) => void;
   onWatch: (swarmId: string) => void;
 }) {
   const [brief, setBrief] = useState<Brief | null>(null);
   const [failed, setFailed] = useState(false);
-  const [ask, setAsk] = useState("");
 
   const load = useCallback(async () => {
     const r = await call<Partial<Brief>>("/api/brief");
@@ -171,17 +189,46 @@ export function Today({
   };
 
   const data = brief ?? EMPTY;
-  const needs = data.pending_decisions.length + data.pending_offers.length;
+  // The morning brief and meeting notes are news, not questions: they never count as waiting on you.
+  const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep";
+  const notes = data.pending_decisions.filter(isNote);
+  const asks = data.pending_decisions.filter((d) => !isNote(d));
+  const needs = asks.length + data.pending_offers.length;
   const working = tasks.filter((t) => t.status === "running");
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const text = ask.trim();
-    if (!text || busy) return;
-    setAsk("");
-    onAsk(text);
+  const card = (d: Decision) => {
+    const look = decisionLook(d, agentName);
+    const path = `/api/decisions/${encodeURIComponent(d.id)}`;
+    const offer = d.kind === "tool_offer";
+    const tried = offer ? files.find((f) => f.path === d.path) : undefined;
+    return (
+      <ApprovalCard
+        key={d.id}
+        {...look}
+        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.summary)}
+        onYes={() => answer(`${path}/approve`)}
+        onNo={() => answer(`${path}/deny`)}
+      >
+        {tried && (
+          <div className="-mx-2 mt-1">
+            <FilePreviewTrigger file={tried} />
+          </div>
+        )}
+        {d.draft && <DraftEditor key={d.draft} id={d.id} text={d.draft} onSaved={load} />}
+        {d.steps && d.steps.length > 0 && (
+          <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
+            {d.steps.map((step) => (
+              <li key={step.id} className="flex gap-2">
+                <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Then" : "•"}</span>
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </ApprovalCard>
+    );
   };
 
   return (
@@ -217,40 +264,14 @@ export function Today({
           )}
 
           <div className="flex min-w-0 flex-col gap-8">
+            {notes.length > 0 && (
+              <Section icon={Sun} title="Your day">
+                {notes.map(card)}
+              </Section>
+            )}
             <Section icon={Inbox} title="Needs your yes" count={needs}>
               {brief && needs === 0 && <Empty icon={CheckCheck} title="You're all caught up" description={`When ${agentName} needs a yes from you, it waits here.`} />}
-              {data.pending_decisions.map((d) => {
-                const look = decisionLook(d, agentName);
-                const path = `/api/decisions/${encodeURIComponent(d.id)}`;
-                const offer = d.kind === "tool_offer";
-                const tried = offer ? files.find((f) => f.path === d.path) : undefined;
-                return (
-                  <ApprovalCard
-                    key={d.id}
-                    {...look}
-                    detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.summary)}
-                    onYes={() => answer(`${path}/approve`)}
-                    onNo={() => answer(`${path}/deny`)}
-                  >
-                    {tried && (
-                      <div className="-mx-2 mt-1">
-                        <FilePreviewTrigger file={tried} />
-                      </div>
-                    )}
-                    {d.draft && <DraftEditor key={d.draft} id={d.id} text={d.draft} onSaved={load} />}
-                    {d.steps && d.steps.length > 0 && (
-                      <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
-                        {d.steps.map((step) => (
-                          <li key={step.id} className="flex gap-2">
-                            <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Then" : "•"}</span>
-                            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </ApprovalCard>
-                );
-              })}
+              {asks.map(card)}
               {data.pending_offers.map((o) => {
                 const path = `/api/offers/${encodeURIComponent(o.id)}`;
                 return (
@@ -292,7 +313,7 @@ export function Today({
                           <CircleCheck className="mt-0.5 size-[18px] shrink-0 text-pill-active-fg" strokeWidth={1.75} aria-hidden="true" />
                           <div className="min-w-0 flex-1">
                             <h3 className="line-clamp-1 text-ui font-medium text-ink">{scrubUserText(d.task)}</h3>
-                            <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{scrubUserText(d.summary)}</p>
+                            <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{flatTables(scrubUserText(d.summary))}</p>
                             {d.quality_bar?.status === "accepted_good_enough" && (
                               <p className="mt-1 text-xs text-ink-2">Meets the standard you accepted</p>
                             )}
@@ -309,12 +330,23 @@ export function Today({
                 )}
               </Section>
 
-              {data.learned_recently.length > 0 && (
+              {data.learned_recently.filter((l) => !agentNote(l)).length > 0 && (
                 <Section icon={Brain} title={`What ${agentName} learned about you`}>
-                  <ul className={`${row} flex flex-col gap-1 text-sm text-ink`}>
-                    {data.learned_recently.slice(0, 3).map((line) => (
-                      <li key={line}>{scrubUserText(line)}</li>
-                    ))}
+                  <ul className={`${row} flex flex-col gap-2 text-sm text-ink`}>
+                    {data.learned_recently.filter((l) => !agentNote(l)).slice(0, 3).map((line) => {
+                      const { label, text } = learnedParts(line);
+                      return (
+                        <li key={line} className="flex items-start gap-2.5">
+                          <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-av-sky-bg text-av-sky-fg">
+                            <Bot className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            {label && <span className="mr-2 inline-block align-middle"><Tag k={LEARNED_TAGS[[...label].reduce((a, c) => a + c.charCodeAt(0), 0) % LEARNED_TAGS.length]!}>{label}</Tag></span>}
+                            {text}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </Section>
               )}
@@ -322,23 +354,6 @@ export function Today({
           </div>
         </div>
       </div>
-
-      <form onSubmit={submit} className="shrink-0 px-4 pb-3 pt-1 sm:px-8 sm:pb-5">
-        <div className="mx-auto flex w-full max-w-[760px] items-center gap-2">
-          <Input
-            id="today-ask"
-            value={ask}
-            onChange={(e) => setAsk(e.target.value)}
-            aria-label={`Ask ${agentName}`}
-            placeholder={`Ask ${agentName} for anything…`}
-            className="h-11 flex-1"
-            size="lg"
-          />
-          <Button type="submit" size="icon-xl" aria-label="Send" disabled={!ask.trim() || busy}>
-            <ArrowUp aria-hidden="true" />
-          </Button>
-        </div>
-      </form>
     </section>
   );
 }

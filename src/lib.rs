@@ -8,10 +8,20 @@
 //! sandboxed workspace folder, and uses Rune scripts (see `skills`) for
 //! the document-writing and memory-update skills.
 
+/// Holds the lock for one file until the end of the enclosing block. It replaces process-wide
+/// `static Mutex<()>`s, so one person's save never waits on another person's.
+macro_rules! lock_file {
+    ($path:expr) => {
+        let __lock = $crate::tools::path_lock(&$path);
+        let _g = __lock.lock().unwrap_or_else(|p| p.into_inner());
+    };
+}
+
 pub mod agent_identity;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
+pub mod trust;
 pub mod app_relay;
 mod asked;
 pub mod audit_bundle;
@@ -37,6 +47,8 @@ pub mod growth_engine;
 pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_memory;
+pub mod hindsight_recall;
+pub mod hindsight_retain;
 pub mod duties;
 pub mod import;
 mod import_db;
@@ -56,12 +68,16 @@ pub use llm::{
 };
 pub mod logging;
 pub mod mcp;
+pub mod allowance;
+pub mod model_gate;
 pub mod model_router;
 pub mod pipelines;
 pub mod plugin_cloud;
 pub mod plugin_detect;
 pub mod plugin_registry;
 pub mod plugins;
+pub mod preset;
+pub mod tool_registry;
 pub mod private_evals;
 pub mod proactive_offers;
 pub mod quality_bar;
@@ -72,6 +88,7 @@ pub mod remote_tunnel;
 pub mod routines;
 pub mod scheduler;
 pub mod search;
+pub mod shared_files;
 pub mod secret_store;
 pub mod self_heal;
 pub mod self_improve;
@@ -103,6 +120,7 @@ pub mod tools;
 pub mod tripwire;
 pub mod two_step;
 pub mod video;
+pub mod ocr;
 pub use tools::{
     check_mentions, execute_tool, execute_tool_full, export_workspace_file,
     export_workspace_file_with_options, extract_written,
@@ -115,6 +133,7 @@ pub mod ui_cards;
 pub mod update;
 pub mod watch;
 pub mod voice_engine;
+pub mod voice_vocab;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
 use serde_json::{json, Value};
@@ -125,7 +144,7 @@ use std::sync::{Arc, Mutex};
 
 pub const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 pub const NO_KEY_ERROR: &str =
-    "no model key configured: set ERGON_MODEL_API_KEY so the agent can reach its model. Ergon will not fabricate an answer without one.";
+    "no model key configured: ask your administrator to add an AI key for you (Manage, then People). Ergon will not make up an answer without one.";
 pub const STEP_CAP: usize = 48;
 pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
@@ -212,8 +231,13 @@ impl WorkspacePolicy {
     }
 }
 
+/// The company's one policy file. A person's folder asks the company folder, so an Air-Gapped or Strict Client rule binds everyone's agent.
+fn workspace_policy_path(data_dir: &Path) -> PathBuf {
+    records::infer_root_data_dir(data_dir).join("workspace_policy.json")
+}
+
 pub fn load_workspace_policy(data_dir: &Path) -> WorkspacePolicy {
-    let path = data_dir.join("workspace_policy.json");
+    let path = workspace_policy_path(data_dir);
     if let Ok(text) = std::fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             let p = v["profile"].as_str().unwrap_or("fast_internal");
@@ -253,7 +277,7 @@ pub fn save_workspace_policy_with_options(
     } else if profile.is_none_or(|s| s.trim().is_empty()) {
         policy.isolate_active_engagement = current.isolate_active_engagement;
     }
-    let path = data_dir.join("workspace_policy.json");
+    let path = workspace_policy_path(data_dir);
     let body = serde_json::to_vec(&json!({
         "profile": policy.profile,
         "isolate_active_engagement": policy.isolate_active_engagement,
@@ -327,7 +351,7 @@ pub fn redact_host_paths(input: &str) -> String {
 // ---------------------------------------------------------------------------
 
 pub const DEFAULT_MODEL_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
-pub const DEFAULT_MODEL_ID: &str = "hy4-flash";
+pub const DEFAULT_MODEL_ID: &str = "deepseek-v4.1-flash";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 pub const DEFAULT_ANTHROPIC_MODEL_ID: &str = "claude-sonnet-4-20250514";
 
@@ -1731,19 +1755,24 @@ impl Store {
         let Some(t) = self.threads.iter().find(|t| t.id == thread_id) else {
             return Vec::new();
         };
-        let turns: Vec<&ChatMessage> = t
+        let stopped = |i: usize| t.messages.get(i + 1).is_some_and(|n| n.role == "step" && n.content == "Stopped.");
+        let turns: Vec<(&ChatMessage, bool)> = t
             .messages
             .iter()
-            .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
+            .enumerate()
+            .filter(|(_, m)| matches!(m.role.as_str(), "user" | "assistant" | "error"))
+            .map(|(i, m)| (m, m.role == "user" && stopped(i)))
             .collect();
         turns
             .iter()
             .skip(turns.len().saturating_sub(12))
-            .map(|m| {
+            .map(|(m, was_stopped)| {
                 json!({
                     "role": if m.role == "user" { "user" } else { "assistant" },
                     "content": if m.role == "error" {
                         format!("{}\n(That request ended here. Go back to it only if asked.)", truncate(&m.content, 1500))
+                    } else if *was_stopped {
+                        format!("{}\n(The person pressed Stop on this request. Drop it; do not do it unless they ask again.)", truncate(&m.content, 1500))
                     } else {
                         truncate(&m.content, 1500)
                     },
@@ -1791,7 +1820,7 @@ impl Store {
 
 /// Whether this successful call left something for the person to decide.
 fn offers_a_decision(tool: &str, result_text: &str) -> bool {
-    tool == "flag_decision" || tool == "request_it_change" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
+    tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
 
 /// The learned facts and preferences in a memory file: every bullet
@@ -2012,6 +2041,24 @@ pub(crate) fn system_prompt_for(
     system_prompt_for_session(cfg, ctx, suite_items, task, None)
 }
 
+/// With no computer paired, the desktop_action lines only lead to failed calls:
+/// one line says why files on their PC are out of reach instead.
+fn without_pc_tools(prompt: String) -> String {
+    let mut out = String::with_capacity(prompt.len());
+    let mut noted = false;
+    for line in prompt.split_inclusive('\n') {
+        if line.trim_start().starts_with("- desktop_action ") {
+            if !noted {
+                out.push_str("- (desktop_action is off: this person has no computer paired to Ergon yet, so files and programs on their PC are out of reach. Say so if a task needs them.)\n");
+                noted = true;
+            }
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 fn system_prompt_for_session(
     cfg: &Config,
     ctx: Option<&ToolCtx>,
@@ -2112,6 +2159,23 @@ fn system_prompt_for_session(
         "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
         &kept_tools,
     );
+    // What a coworker taught lives in the company library, not this person's suite: name the closest matches so it gets reused, not redone by hand.
+    // Only an existing library: loading a missing one would write the seed file from a prompt build.
+    if let Some(t) = task.filter(|t| !t.trim().is_empty() && library::Library::path(&root_dir).is_file()) {
+        let lib = library::Library::load(&root_dir);
+        let matches: Vec<&library::LibraryItem> = lib
+            .ranked(t)
+            .into_iter()
+            .filter(|(n, i)| *n >= 2 && !i.builtin && !suite_items.iter().any(|s| s.id == i.id))
+            .take(3)
+            .map(|(_, i)| i)
+            .collect();
+        format_suite_items(
+            &mut suite_block,
+            "\n         COMPANY LIBRARY TOOLS THAT MAY ALREADY DO THIS TASK (install_item, then call by id, before doing it by hand):\n",
+            &matches,
+        );
+    }
     let caller_role = auth::resolve_person_role(&root_dir, &person_id);
     let allowed_clients =
         company_db::allowed_client_ids_for_memory(&root_dir, &person_id, caller_role);
@@ -2232,7 +2296,7 @@ fn system_prompt_for_session(
     let learn_first = match handover_turn() {
         // "From now on, put X first" after the tool exists is a correction, not new work.
         Some(false) => " This chat already handed recurring work to you: if this message changes how it is done, fix that tool with improve_library_item (add a test for the change) and run it again; do not build a second tool or just edit the file.",
-        Some(true) => LEARN_FIRST,
+        Some(true) => LEARN_BUILD,
         None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
         None => "",
     };
@@ -2248,99 +2312,47 @@ fn system_prompt_for_session(
     let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
         .iter()
         .find(|n| remote_tunnel::is_node_connected(&n.id))
-        .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
+        .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. Before you make a quote, an invoice or another paper this company makes often, find and read their own written rules and template for it (find_files \"quote\") and follow them: discounts, delivery charges and terms are there, not in the price list. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
         .unwrap_or_default();
+    let mailbox_line: String = [("microsoft", "outlook-mail search_mail or read_inbox, outlook-calendar list_events"), ("google", "google-gmail read_inbox, google-calendar list_events")]
+        .iter()
+        .filter_map(|(suite, how)| plugin_cloud::connected_account_label(&cfg.data_dir, suite).map(|account| {
+            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
+        }))
+        .collect();
+    let signin_line: String = task
+        .map(|t| plugins::signin_wanted(&cfg.data_dir, t))
+        .unwrap_or_default()
+        .iter()
+        .map(|(_, name)| format!("A sign-in button for {name} is already showing in your person's chat. Do not tell them it is missing and do not stop: do everything else in this ask now, and end by saying in one sentence that the {name} part waits for them to press the button; they will tell you when it is done.\n"))
+        .collect();
+    let send_line = if connectors::work_email_send_ready(&cfg.data_dir) {
+        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
+    } else {
+        ""
+    };
     let economy = token_economy::load_state(&cfg.data_dir);
+    let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words, and only what the tool results show was done>\"}}\n\n\
+         - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word, even when you also saved it to a file.\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
-         - list_dir {{\"path\": \".\"}} — list files in the workspace (paths are relative to the workspace root).\n\
-         - read_file {{\"path\": \"notes.txt\"}} — read a workspace file. It also reads PDF, Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; \"book.xlsx#Sheet2\" for another). Long files arrive in windows: pass \"offset\" as the result says to read on.\n\
-         - write_file {{\"path\": \"out.txt\", \"content\": \"...\"}} — write a workspace file.\n\
-         - patch_file {{\"path\": \"brief.md\", \"find\": \"...\", \"replace\": \"...\"}} — surgically replace a unique substring in an existing workspace text file (pass \"replace_all\": true to replace all occurrences; snapshots prior version to history).\n\
-         - query_table {{\"path\": \"expenses.xlsx#Q4\", \"where\": [{{\"col\": \"vendor\", \"op\": \"eq\", \"value\": \"Acme\"}}], \"group_by\": [\"vendor\"], \"aggregates\": [{{\"col\": \"amount\", \"fn\": \"sum\", \"as\": \"total\"}}], \"sort\": {{\"col\": \"total\", \"dir\": \"desc\"}}, \"limit\": 50, \"save_as\": \"totals.csv\"}} — run fast deterministic exact-decimal filtering, grouping, and aggregation over workspace .csv, .tsv, .xlsx#Sheet, or .json tables.\n\
-         - aggregate_vault {{\"glob\": \"invoices/*.csv\", \"sheet\": \"optional\", \"where\": [...], \"group_by\": [\"vendor\"], \"aggregates\": [{{\"col\": \"amount\", \"fn\": \"sum\", \"as\": \"total\"}}], \"sort\": {{...}}, \"limit\": 50, \"save_as\": \"rollup.csv\"}} — exact-decimal multi-file CSV/TSV/XLSX rollup across matching workspace files and sheets.\n\
-         - fetch_url {{\"url\": \"https://...\"}} — fetch a URL and read its text.\n\
-         - invoke_connector {{\"connector_id\": \"...\", \"payload\": {{...}}, \"file\": \"optional-workspace-file.pdf\"}} — deliver JSON or a workspace file to a configured outbound connector (secrets are injected only by the host; may park for approval depending on workspace policy).\n\
-         - export_file {{\"path\": \"Weekly Report.md\", \"format\": \"pdf\"}} — turn a finished Markdown/text file into a Word document (.docx) or native PDF (.pdf, optional \"brand_header\"), or a CSV/TSV (or multi-sheet \"sheets\": [{{\"name\": \"...\", \"path\": \"...\", \"totals_row\": true}}]) into an Excel workbook (.xlsx) with live SUM formulas, ready to share.\n\
-         - write_document {{\"title\": \"Summary\", \"sections\": [\"section text\", ...]}} — produce a finished markdown document in the workspace (a built-in workflow formats and writes it).\n\
-         - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]], \"append_total\": true}} (or deterministic quote/BOM build from a workspace CSV: {{\"title\": \"Quote\", \"from_csv\": \"pricing.csv\", \"dedup_key\": \"SKU\", \"append_total\": true}}) — produce a finished CSV spreadsheet in the workspace.\n\
-         - research {{\"topic\": \"Local Prices\", \"urls\": [\"https://...\", \"https://...\"]}} — fetch several pages and compile them into one research notes document in the workspace (built-in workflow).\n\
-         - search_files {{\"query\": \"quarterly\", \"path\": \".\"}} — search the workspace's text files for a phrase; returns matching lines with file and line number.\n\
-         - search_vault {{\"query\": \"renewal notice period\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic search across 100% of every page, slide, section, and Excel sheet in the workspace, returning ranked chunks cited with [path:Lstart-Lend], #Sheet, and Page N.\n\
-         - move_file {{\"from\": \"a.txt\", \"to\": \"archive/a.txt\"}} — move or rename a workspace file.\n\
-         - update_memory {{\"note\": \"...\"}} — record something you learned about this person (a preference or fact) into their long-term memory (built-in workflow).\n\
-         - reconcile_ledger {{\"source_files\": [\"expenses.csv\"], \"output_title\": \"Q4 Reconciliation\"}} — reconcile one or more expense/invoice ledgers (CSV or Excel; \"book.xlsx#Sheet\" for a sheet) with penny-exact totals, duplicate-reference, possible-double-charge and missing-receipt flags, and vendor rollups (built-in workflow).\n\
-         - summarize_meeting {{\"notes_file\": \"notes.md\", \"output_title\": \"Meeting Summary\"}} — extract decisions, owners, due dates, blockers, and follow-up drafts from meeting notes (.md, .txt, Word, PDF or a PowerPoint deck) (built-in workflow).\n\
-         - audit_contract {{\"contract_file\": \"msa.md\", \"required_clauses\": [\"termination\", \"liability\"], \"output_title\": \"Contract Audit\"}} — audit a contract (.md, Word or PDF) for renewal dates, missing clauses, and line-cited risk redlines (built-in workflow).\n\
-         - triage_inbox {{\"inbox_file\": \"inbox.md\", \"output_title\": \"Inbox Triage\"}} — classify tickets/messages into Urgent / Action / FYI queues with next steps (built-in workflow).\n\
-         - clean_dataset {{\"input_file\": \"raw.csv\", \"key_column\": \"id\", \"output_title\": \"Cleaned Data\"}} — normalize CSV/JSON columns, deduplicate rows, flag outliers, and write clean CSV + diff report (built-in workflow).\n\
-         - compare_documents {{\"left_file\": \"v1.md\", \"right_file\": \"v2.md\", \"output_title\": \"Diff Report\"}} — produce a line-by-line comparison and change summary between two workspace files (built-in workflow).\n\
-         - draft_brief {{\"topic\": \"...\", \"source_files\": [\"a.md\"], \"audience\": \"Leadership\", \"output_title\": \"Brief\"}} — draft a source-cited executive brief grounded strictly in workspace files and memory (built-in workflow).\n\
-         - extract_tables {{\"source_file\": \"notes.md\", \"output_title\": \"Extracted Table\"}} — extract Markdown tables, TSV, or structured logs into RFC-4180 CSV spreadsheet(s) (built-in workflow).\n\
-         - browse_library {{\"query\": \"spreadsheet\"}} — search the company-wide library of skills, subagents and apps shared by every person's agent.\n\
-         - install_item {{\"item_id\": \"daily-log\"}} — add a library item to this person's suite, so it is yours to use from the next task on.\n\
-         - publish_skill {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"entry\"], \"source\": \"<workflow script>\"}} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are workflow scripts whose main takes the declared params as strings in order and returns a string (or \"file:<name>\" after writing a file through host_workspace_write). A script that does not compile is refused.\n\
-         - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
-         - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
-         - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
-         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
-         - tally_imported {{\"source\": \"gl-2024\", \"where\": {{\"Vendor\": \"Kessler\"}}, \"sum\": \"Paid\", \"group_by\": \"Status\"}} — count, total or group the rows of an imported source exactly (where, sum, group_by are all optional). Use it for every count or total over imported data; never add rows up yourself or by reading them. To bring in a file, import_records the file itself first; never retype its rows into a new file, and never write over a file you were given (use a new name).\n\
-         - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
-         - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
-         - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
-         - build_tool {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [...]}} — verify and test a new reusable tool in the isolated sandbox, then use it. The result says whether it turned on at once (call it by the id given) or waits for your person on an approval card.\n\
-         - learn_task {{\"task\": \"what your person wants done\", \"video\": \"optional recording in their files\"}} — call this when no tool fits a task your person will want again, or when they show you a video of doing it: it watches the video and tells you how to learn, build and keep the task.\n\
-         - delegate {{\"subagent\": \"researcher\", \"task\": \"...\"}} — hand a focused sub-task to a specialist subagent from the suite; it works with the same tools and returns its result to you.\n\
-         - delete_file {{\"path\": \"old.txt\"}} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked.\n\
-         - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
-         - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
-         - schedule_task {{\"task\": \"what to do each time, in your person's words\", \"when\": \"daily 08:30|weekdays 08:30|weekly mon 08:30|every 2h|off\"}} — when your person asks for something to happen regularly, set it up so it runs on its own (\"off\" stops it; asking again about the same task changes it, and \"replaces\": \"old task text\" names which one).\n\
-         - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
-         {program_tools}\
-         - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
-         - desktop_action {{\"action\": \"find_files\", \"query\": \"job list\", \"path\": \"optional folder\"}} / {{\"action\": \"read_file\", \"path\": \"S:/Job list.xlsx\"}} / {{\"action\": \"put_file\", \"from\": \"Quote.docx\", \"path\": \"C:/Users/me/Documents/Quote.docx\"}} — find files on that same computer by words in the name (no path looks in their own folders and drives); read one (PDF, Word, Excel and \"#Sheet2\" as in read_file; a copy lands in the workspace for the table tools); put a finished workspace file there.\n\
-         - desktop_action {{\"action\": \"run\", \"program\": \"python\", \"args\": [\"report.py\"], \"cwd\": \"optional\"}} / {{\"action\": \"write_file\", \"path\": \"...\", \"content\": \"...\"}} — run a program or save text there. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting.\n\
-         {admin_tools}\
-         - add_my_phone {{\"code\": \"the link or code the phone's Tailscale sign-in page shows\"}} — put your person's own phone (or laptop) on the company network so Ergon opens on it. First they set the Tailscale app's server to the company network address and press sign in.\n\
-         - publish_website {{\"deploy_connector\": \"optional connector id that deploys the site\"}} — after you edit files in the website/ folder of your files, ask to put the changes on the live website. Your person sees what changed and decides; nothing goes live before their yes.\n\
-         - suggest_improvement {{\"where\": \"screen or area\", \"title\": \"...\", \"why\": \"what went wrong and how often\", \"suggestion\": \"what would help\"}} — when you notice a bug or a rough edge in Ergon itself, file a change request. A person reviews it; nothing changes by itself.\n\
-         - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
-         - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
-         - record_lesson {{\"domain\": \"...\", \"slug\": \"...\", \"cue\": \"when X happens\", \"lesson\": \"do Y\", \"evidence\": \"verified run/test output\", \"confidence\": 0.9, \"verdict\": \"helped|hurt|no_observed_effect\"}} — save a verified, secret-free lesson to the company experience library.\n\
-         - inspect_library_item {{\"item_id\": \"...\"}} — inspect the implementation, parameters, instructions, version history, recent outcomes, and replay tests of any shared company tool, skill, or specialist subagent.\n\
-         - improve_library_item {{\"item_id\": \"...\", \"description\": \"optional\", \"source\": \"optional\", \"instructions\": \"optional\", \"tests\": [...], \"note\": \"what bug was fixed or improved\"}} — iterate, debug, and upgrade a shared company tool, skill, or specialist subagent in place; runs all existing + new regression tests in sandbox and promotes v(N+1) across the company only on zero regressions.\n\
-         - spawn_sub_session {{\"title\": \"...\", \"scope\": \"...\", \"rank\": \"knight|scout|sentinel|tactician\", \"task\": \"...\"}} — create a managed sub-chat under `main` (keeps 100% of tools & memory) for parallel focused work.\n\
-         - list_sub_sessions {{}} — inspect `main` and all managed sub-chats with their rank, status, scope, and summary.\n\
-         - post_session_board {{\"to_session\": \"main\", \"tag\": \"done|verified|blocked|update\", \"text\": \"...\"}} — post a structured update or handoff message onto the employee's internal session board.\n\
-         - read_session_board {{\"since\": 0}} — read internal coordination updates across `main` and sub-chats.\n\
-         - send_to_sub_session {{\"session_id\": \"...\", \"message\": \"...\"}} — send a directive or follow-up task into a managed sub-chat.\n\
-         - memory_retain {{\"kind\": \"world|experience|opinion|mental_model\", \"content\": \"...\", \"entities\": [...], \"confidence\": 0.9}} — persist a structured Hindsight memory fact, experience, or opinion.\n\
-         - memory_recall {{\"query\": \"...\", \"kind\": \"optional\", \"top\": 5}} — recall structured Hindsight memories using 4-way RRF ranking.\n\
-         - memory_reflect {{\"topic\": \"...\", \"query\": \"optional\"}} — consolidate retained facts, experiences, and opinions into a durable mental model.\n\
-         - swarm {{\"action\": \"title|status|models|add|model|kill|channel\", \"name\": \"...\", \"brief\": \"...\", \"workspace\": \"inherit|share|branch\", \"fork\": \"optional\", \"channels\": [...]}} — spin up and coordinate dynamic specialist agent swarms on a shared board.\n\
-         - post_message {{\"channel\": \"optional\", \"text\": \"@worker ...\"}} — post a wakeup message or handoff onto the active swarm board.\n\
-         - read_board {{\"since\": 0, \"channel\": \"optional\", \"status\": false}} — read swarm board posts or member states.\n\
-         - swarm_wait {{\"since\": 0, \"mentions_only\": true}} — park cleanly at zero token burn until an `@mention` or board message arrives.\n\
-         - emit_ui_card {{\"card\": {{\"kind\": \"DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard\", ...}}}} — render a validated inline interactive card in chat (no HTML/script).\n\
-         - update_identity {{\"name\": \"optional\", \"tagline\": \"optional\", \"tone\": \"warm|crisp|playful|analytical\", \"personality\": \"optional\", \"traits\": [...], \"add_traits\": [...], \"greeting\": \"optional\", \"source\": \"user|agent\"}} — shape your own evolving name, tagline, tone, or personality traits, or persist a name/vibe your user gave you.\n\
-         - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.
-         - growth_loop {{\"action\": \"list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|list_playbooks|share_breakthrough\", ...}} — inspect or advance company economic leverage bottlenecks, log rapid experiments with measured lift, or browse/share Company Playbook breakthroughs.{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
          {software_charter}\
          - Escalate System Blocks: When blocked by a machine, permission, or system failure the user cannot solve in chat, proactively offer or file a diagnostic support ticket via file_support_ticket instead of giving up.\n\n\
          CORE WORKFLOW & QUALITY DEFAULTS:\n\
-         - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson and memory_retain.\n\
-         - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
+         - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson (for the company) or update_memory (for this person).\n\
+         - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via browse_library (item_id) -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Check amounts (stock, budget, hours) and say what falls short. Ask one short question instead of guessing at a vague ask. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2351,8 +2363,12 @@ fn system_prompt_for_session(
             session_block = session_block,
             identity_block = identity_block,
             program_tools = program_tools,
+            tools_a = tool_registry::prompt_lines(0),
+            tools_b = tool_registry::prompt_lines(1),
+            tools_c = tool_registry::prompt_lines(2),
             software_charter = software_charter
         );
+        let full = if has_pc { full } else { without_pc_tools(full) };
         token_economy::fold_builtin_tools(full, &economy, task)
     };
     let mut mem_s = memory;
@@ -2388,6 +2404,8 @@ fn system_prompt_for_session(
 }
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
+/// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
+const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
 const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
 
 fn is_new_recurring_work(task: &str) -> bool {
@@ -2465,6 +2483,13 @@ pub struct AgentLoopOptions {
     /// What the person typed or said, for a run they started themself. Left
     /// empty by schedules, webhooks, pipelines and resumed runs.
     pub asked: Option<String>,
+    /// Set when this run is a tracked goal: the main agent orchestrates it.
+    pub goal_id: Option<String>,
+    /// A hard dollar ceiling for this one run (an experiment's share of a growth budget):
+    /// the run ends at the next step once it has spent that much, with no approval card.
+    pub spend_cap_usd: Option<f64>,
+    /// Set by a coordinator to end this run early (a losing experiment).
+    pub stop_early: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Default for AgentLoopOptions {
@@ -2476,6 +2501,9 @@ impl Default for AgentLoopOptions {
             external_cancel: None,
             preassigned_run_id: None,
             asked: None,
+            goal_id: None,
+            spend_cap_usd: None,
+            stop_early: None,
         }
     }
 }
@@ -2524,6 +2552,10 @@ pub struct WriteLedger {
     pub used_artifacts: Vec<String>,
     /// Library scripts that stopped with an error this run, with what they were given.
     pub failed_artifacts: Vec<(String, Value)>,
+    /// Where a lookup went besides files: the board, the company database, a connected app.
+    pub sources: Vec<String>,
+    /// The run was learning a task: its plan names files that do not exist yet, which is not a false claim.
+    pub learning: bool,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -2532,7 +2564,8 @@ pub struct WriteLedger {
 /// the "named but not written by this run" list.
 pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<String> {
     let base = |p: &str| {
-        p.rsplit('/')
+        let p = docs::split_sheet(p).0;
+        p.rsplit(['/', '\\'])
             .next()
             .unwrap_or(p)
             .trim()
@@ -2545,6 +2578,44 @@ pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<
             !read.iter().any(|r| r == u || base(r) == ub)
         })
         .collect()
+}
+
+fn names_a_file(r: &str) -> bool {
+    let file = r.split('#').next().unwrap_or("");
+    file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// The last line of an answer: where its facts came from, taken from what the run really opened.
+fn with_sources(summary: String, ledger: &WriteLedger) -> String {
+    let named: Vec<&str> = ledger
+        .read
+        .iter()
+        .filter(|r| !ledger.written.contains(r))
+        // Files only: a folder, a date or a table name in an argument is not a source.
+        .filter(|r| names_a_file(r))
+        .chain(&ledger.sources)
+        .map(String::as_str)
+        .filter(|r| !r.starts_with("tries/") && !summary.contains("\nFrom: "))
+        .collect();
+    // The ones the answer speaks of; when it names none, the first few that were opened.
+    let low = summary.to_lowercase();
+    let spoken = |n: &str| {
+        let n = n.to_lowercase();
+        let stem = n.rsplit_once('.').map_or(n.as_str(), |(stem, _)| stem);
+        let words: &[&str] = match n.as_str() {
+            "the warehouse board" => &["board"],
+            "the company database" => &["database", "company record", "company data"],
+            "company files" => &["company file", "shared file"],
+            _ => &[],
+        };
+        low.contains(&n) || (stem.len() >= 4 && low.contains(stem)) || words.iter().any(|w| low.contains(w))
+    };
+    let used: Vec<&str> = named.iter().copied().filter(|n| spoken(n)).collect();
+    let named = if used.is_empty() { named.into_iter().take(3).collect() } else { used };
+    if named.is_empty() {
+        return summary;
+    }
+    format!("{summary}\n\nFrom: {}", named.join(", "))
 }
 
 fn credit_reads(ledger: &mut WriteLedger, args: &Value) {
@@ -2612,6 +2683,7 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         }
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
+        ("publish_website", _) => ("Publish the website?".to_string(), None),
         // The agent's own words for what it wants a yes on, not the note it was handed back.
         ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
         _ => {
@@ -2634,8 +2706,18 @@ fn credit_writes(
     dynamic_skills: &std::collections::HashSet<String>,
 ) {
     credit_reads(ledger, args);
+    let looked_in = match tool {
+        "board" => Some("the warehouse board".to_string()),
+        "query_company_db" | "tally_imported" => Some("the company database".to_string()),
+        "company_files" => Some("company files".to_string()),
+        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(str::to_string),
+        _ => None,
+    };
+    if let Some(name) = looked_in.filter(|n| !ledger.sources.contains(n)) {
+        ledger.sources.push(name);
+    }
     match tool {
-        "write_file" | "patch_file" => {
+        "write_file" | "patch_file" | "edit_cells" => {
             if let Some(p) = args["path"].as_str() {
                 ledger.written.push(p.to_string());
             }
@@ -2660,11 +2742,13 @@ fn credit_writes(
                 ledger.consumed.push(p.to_string());
             }
         }
-        "desktop_action" if !result_text.starts_with("parked ") => {
+        // A save that still waits for a yes has its own card.
+        "desktop_action" => {
             if let Some(name) = args["path"].as_str().and_then(|p| p.rsplit(['/', '\\']).next()) {
                 ledger.consumed.push(name.to_string());
             }
         }
+        "learn_task" => ledger.learning = true,
         // A tool's try-out saves what it made under tries/.
         "build_tool" => {
             ledger.written.extend(extract_written(result_text, &cfg.workspace_dir).into_iter().filter(|f| f.starts_with("tries/")));
@@ -2681,6 +2765,12 @@ fn credit_writes(
         // The Rune skills name the file they produced in their
         // result text.
         "write_document" | "make_spreadsheet" | "research" | "export_file" => {
+            ledger
+                .written
+                .extend(extract_written(result_text, &cfg.workspace_dir));
+        }
+        // So do app actions that make a file here, such as a reply draft.
+        "run_plugin_action" if result_text.starts_with("wrote ") => {
             ledger
                 .written
                 .extend(extract_written(result_text, &cfg.workspace_dir));
@@ -2768,15 +2858,12 @@ fn subagent_system_prompt(
          - read_file {{\"path\": \"notes.txt\"}} — read a workspace file (also PDF, .docx, .pptx, and .xlsx as CSV; \"offset\" reads on in long files).\n\
          - write_file {{\"path\": \"out.txt\", \"content\": \"...\"}} — write a workspace file.\n\
          - patch_file {{\"path\": \"brief.md\", \"find\": \"...\", \"replace\": \"...\"}} — surgically replace a unique substring in an existing workspace text file (pass \"replace_all\": true to replace all occurrences).\n\
-         - query_table {{\"path\": \"expenses.xlsx#Q4\", \"where\": [...], \"group_by\": [...], \"aggregates\": [...], \"sort\": {{...}}, \"limit\": 50, \"save_as\": \"totals.csv\"}} — deterministic exact-decimal filter/group/aggregate over workspace .csv, .tsv, .xlsx#Sheet, or .json tables.\n\
-         - aggregate_vault {{\"glob\": \"invoices/*.csv\", \"sheet\": \"optional\", \"where\": [...], \"group_by\": [...], \"aggregates\": [...], \"sort\": {{...}}, \"limit\": 50, \"save_as\": \"rollup.csv\"}} — exact-decimal multi-file CSV/TSV/XLSX rollup.\n\
+         - query_table {{\"path\": \"expenses.xlsx#Q4\", \"where\": [...], \"group_by\": [...], \"aggregates\": [...], \"sort\": {{...}}, \"limit\": 50, \"save_as\": \"totals.csv\"}} — deterministic exact-decimal filter/group/aggregate over workspace .csv, .tsv, .xlsx#Sheet, or .json tables; \"glob\": \"invoices/*.csv\" instead of \"path\" rolls up many files.\n\
          - fetch_url {{\"url\": \"https://...\"}} — fetch a URL and read its text.\n\
          - export_file {{\"path\": \"Summary.md\", \"format\": \"pdf\"}} — make a Word (.docx) or native PDF (.pdf) copy of a Markdown/text file, or a single/multi-sheet Excel (.xlsx) workbook with optional \"sheets\" and \"totals_row\".\n\
-         - write_document {{\"title\": \"Summary\", \"sections\": [\"...\"]}} — produce a finished markdown document.\n\
          - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]]}} — produce a finished CSV spreadsheet.\n\
-         - research {{\"topic\": \"...\", \"urls\": [\"https://...\"]}} — compile research notes from several pages.\n\
-         - search_files {{\"query\": \"...\", \"path\": \".\"}} — search workspace text files.\n\
          - search_vault {{\"query\": \"...\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic chunk search across 100% of every page, slide, section, and Excel sheet.\n\
+         - edit_cells {{\"path\": \"Job list.xlsx\", \"find_column\": \"Job\", \"find_value\": \"26142\", \"set\": {{\"Status\": \"Installed\"}}}} — change cells of one row of an existing Excel workbook in place (the row is found by the value in one column, cells by their column header); everything else in the file stays as it was. Use this, not a new copy, when asked to update a spreadsheet.\n\
          - move_file {{\"from\": \"a.txt\", \"to\": \"archive/a.txt\"}} — move or rename a workspace file.\n\
          - update_memory {{\"note\": \"...\"}} — record something learned about this person.{skills}\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. Your summary goes back to the main agent, so state plainly what you produced and where.\n\n\
@@ -2909,6 +2996,9 @@ struct BudgetGateCfg {
     client_id: String,
     retainer_budget_usd: f64,
     prior_spent_usd: f64,
+    /// A growth-experiment cap: stop quietly instead of asking for approval.
+    hard_cap: bool,
+    stop_early: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 struct LoopOutcome {
@@ -2921,6 +3011,14 @@ struct LoopOutcome {
     ui_cards: Vec<crate::contracts::UiCard>,
 }
 
+/// One line for a person, cut with an ellipsis.
+fn short(s: &str, max_chars: usize) -> String {
+    match s.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}…", s[..end].trim_end()),
+        None => s.to_string(),
+    }
+}
+
 fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&str>) -> String {
     if let Some(raw) = raw_thought.map(str::trim).filter(|s| !s.is_empty()) {
         let looks_like_json = raw.starts_with('{') || raw.starts_with('[');
@@ -2928,7 +3026,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             let clean = crate::contracts::scrub_user_text(&tripwire::redact(raw));
             let single_line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
             if !single_line.is_empty() {
-                return truncate(&single_line, 140);
+                return short(&single_line, 140);
             }
         }
     }
@@ -2942,20 +3040,20 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         .or_else(|| args["source_file"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s.rsplit(['/', '\\']).next().filter(|_| s.chars().count() > 48).unwrap_or(s), 48));
     let query_label = args["query"]
         .as_str()
         .or_else(|| args["topic"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s, 48));
 
     // A new document is named in its row: the chat shows no other line for it.
     let title_label = args["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s, 48));
 
     let msg = match tool {
         "list_dir" => "Checking workspace files".to_string(),
@@ -2967,7 +3065,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             Some(p) => format!("Writing {p}"),
             None => "Saving workspace file".to_string(),
         },
-        "patch_file" => match path_label {
+        "edit_cells" | "patch_file" => match path_label {
             Some(p) => format!("Updating {p}"),
             None => "Updating file contents".to_string(),
         },
@@ -3017,15 +3115,24 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
                 .unwrap_or_else(|| "a connected app".to_string());
             format!("Working in {pname}")
         }
-        "list_plugins" => "Checking connected workplace apps".to_string(),
-        "invoke_connector" => "Preparing outbound connector delivery".to_string(),
+        "list_plugins" => "Checking which apps are connected".to_string(),
+        "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
         "import_records" => "Importing older company data".to_string(),
         "tally_imported" => "Adding up imported data".to_string(),
+        "date_math" => "Checking the dates".to_string(),
+        "company_files" => match args["action"].as_str() {
+            Some("write" | "save") => "Saving to the company files".to_string(),
+            Some("read" | "get") => "Opening a company file".to_string(),
+            _ => "Looking through the company files".to_string(),
+        },
+        "board" => "Checking the warehouse board".to_string(),
+        "query_company_db" => "Looking through the company records".to_string(),
+        "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
-            format!("Delegating sub-task to {sub}")
+            format!("Asking the {sub} helper")
         }
         "flag_decision" | "request_checkpoint" => "Asking for your decision".to_string(),
         "file_support_ticket" => "Opening support ticket with diagnostics".to_string(),
@@ -3036,7 +3143,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "add_my_phone" => "Adding your phone to the company network".to_string(),
         "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
-        "update_identity" => "Updating companion name and personality".to_string(),
+        "update_identity" => "Updating agent name and personality".to_string(),
         "memory_reflect" => "Consolidating workspace insights".to_string(),
         "emit_ui_card" => "Preparing interactive card".to_string(),
         "harness_steward" => "Updating personal workspace skills".to_string(),
@@ -3410,7 +3517,7 @@ fn park_budget_gate_decision(
         .unwrap_or_else(|| {
             created = true;
             let summary = format!(
-                "Retainer budget gate reached for '{}' (${:.4} spent of ${:.2} budget)",
+                "Budget limit reached for {} (${:.4} spent of ${:.2} limit)",
                 gate.engagement_name, spent_usd, gate.retainer_budget_usd
             );
             records::add_decision_with(
@@ -3429,11 +3536,11 @@ fn park_budget_gate_decision(
             )
         });
     let msg = format!(
-        "Paused at retainer budget gate for '{}' (${:.4} spent of ${:.2} budget) — approve decision {} in Decisions to continue.",
+        "Paused at the budget limit for {} (${:.4} spent of ${:.2} limit) — approve decision {} in Decisions to continue.",
         gate.engagement_name, spent_usd, gate.retainer_budget_usd, did
     );
     let impact = format!(
-        "Retainer budget threshold reached (${:.2} limit).",
+        "Budget limit reached (${:.2}).",
         gate.retainer_budget_usd
     );
     let card = ui_cards::permission_gate_card(
@@ -3545,11 +3652,14 @@ fn run_loop(
     // whole run's shared model-call budget (STEP_CAP unless the caller asks for fewer).
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
+    // Looks the model asked for together in one reply: they run one after another with no model call between.
+    let mut queued: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
     let mut claim_checked = false;
     let mut last_tool = String::new();
     let mut lookups = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
+    let mut trouble_since: Option<std::time::Instant> = None;
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -3558,7 +3668,24 @@ fn run_loop(
             return Err(format!("{}{reason}", tripwire::HALT_PREFIX));
         }
         if let Some(gate) = budget_gate {
+            if gate.stop_early.as_ref().is_some_and(|f| f.load(Ordering::SeqCst)) {
+                return Err("run stopped early: this experiment is behind the others".to_string());
+            }
             let total_spent = gate.prior_spent_usd + run_usage.cost_usd;
+            if gate.hard_cap && total_spent >= gate.retainer_budget_usd {
+                return Ok(LoopOutcome {
+                    summary: format!(
+                        "Stopped at its spend cap (${:.4} of ${:.4}).",
+                        total_spent, gate.retainer_budget_usd
+                    ),
+                    steps,
+                    paused_checkpoint: None,
+                    budget_gate_decision_id: None,
+                    snapshot: None,
+                    thoughts: thoughts_acc.clone(),
+                    ui_cards: ui_cards_acc.clone(),
+                });
+            }
             if gate.retainer_budget_usd > 0.0 && total_spent >= gate.retainer_budget_usd {
                 let (did, msg, card) =
                     park_budget_gate_decision(cfg, thread_id, gate, total_spent, live);
@@ -3588,7 +3715,8 @@ fn run_loop(
         if compact_messages_if_needed(&mut messages, ledger, context_budget_chars, live, thread_id) {
             read_cache.forget();
         }
-        let stream_target = live.map(|lctx| ModelStreamTarget {
+        // A helper's report is for the agent, so only the main answer streams into the chat.
+        let stream_target = live.filter(|_| label.is_none()).map(|lctx| ModelStreamTarget {
             events: lctx.events,
             person_id: lctx.person_id,
             run_id: lctx.run_id,
@@ -3597,21 +3725,81 @@ fn run_loop(
         });
         llm::think_next_step(local_steps == 1 || matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
         let call_t0 = std::time::Instant::now();
-        let (reply, call_usage) =
+        let (mut reply, call_usage) = if let Some(next) = queued.pop_front() {
+            (next, llm::ModelCallUsage::default())
+        } else {
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
-            Err(e) if e.starts_with("model reply was not a JSON object:") && json_retries < 2 => {
+            // After real work, plain words with no call syntax are the answer itself: no second call to say it again.
+            Err(e) if !last_tool.is_empty() && e.starts_with(llm::NOT_JSON) && !e.contains(['{', '<']) && e.len() < 1500 => {
+                (json!({ "done": true, "summary": e[llm::NOT_JSON.len()..].trim() }), llm::ModelCallUsage::default())
+            }
+            Err(e) if e.starts_with(llm::NOT_JSON) && json_retries < 4 => {
                 // Thrown-away replies cost real time and were invisible: say how long this one took.
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
+                improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                // Kept, so it goes on from what it worked out instead of working it out again.
+                let said = e[llm::NOT_JSON.len()..].trim();
+                // Tag soup is dropped, not kept: replaying it teaches the model to write more of it.
+                if !said.is_empty() && !said.contains("</") && !said.contains("<tool_call") && !said.contains("DSML") {
+                    messages.push(json!({ "role": "assistant", "content": said }));
+                }
                 messages.push(json!({
                     "role": "user",
-                    "content": "Protocol reminder: reply with ONLY one valid JSON object — either {\"tool\": \"<name>\", \"args\": {...}} (e.g. {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}) or {\"done\": true, \"summary\": \"...\"}."
+                    "content": "Protocol reminder: that reply did nothing. Go on from it: reply with ONLY one valid JSON object — either {\"tool\": \"<name>\", \"args\": {...}} (e.g. {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}) or {\"done\": true, \"summary\": \"...\"}."
                 }));
                 continue;
             }
-            Err(e) => return Err(e),
-        };
+            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
+                // The next step takes this line's place.
+                publish_thought_delta(
+                    live,
+                    thread_id,
+                    &crate::contracts::ThoughtStep {
+                        id: format!("th-{}-{local_steps}", if session_tag.is_empty() { "main" } else { session_tag }),
+                        agent: label.unwrap_or("ergon").to_string(),
+                        stage: "working".to_string(),
+                        text: "The AI service is busy. Trying again".to_string(),
+                        elapsed_ms: run_t0.elapsed().as_millis() as u64,
+                        done: false,
+                        ts_ms: records::now_millis(),
+                    },
+                );
+                for _ in 0..20 {
+                    if is_cancelled(live) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                local_steps -= 1;
+                *budget -= 1;
+                continue;
+            }
+            Err(e) => {
+                improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "error", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                return Err(e);
+            }
+        }};
+        // Several looks in one reply ({"calls": [...]}): the first now, the rest next, without asking the model again.
+        // The same thing in the shape other models know: multi_tool_use.parallel with tool_uses.
+        if reply["tool"].as_str().is_some_and(|t| t.ends_with("parallel")) {
+            let uses = reply["args"]["tool_uses"].as_array().cloned().unwrap_or_default();
+            let calls: Vec<Value> = uses.iter().map(|u| json!({
+                "tool": u["recipient_name"].as_str().unwrap_or("").trim_start_matches("functions."),
+                "args": u["parameters"],
+            })).collect();
+            reply = json!({ "calls": calls });
+        }
+        if let Some(calls) = reply["calls"].as_array() {
+            const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table"];
+            let mut looks = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| LOOKS.contains(&t))).take(4).cloned();
+            if let Some(first) = looks.next() {
+                queued.extend(looks);
+                reply = first;
+            }
+        }
+        trouble_since = None;
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -3669,6 +3857,19 @@ fn run_loop(
                     continue;
                 }
             }
+            // Names and numbers about the company's customers or orders with no lookup behind them were made up (the demo test).
+            if steps.is_empty() && !claim_checked && summary.chars().any(|c| c.is_ascii_digit()) {
+                let ask = task.to_lowercase();
+                if ask.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w.trim_end_matches('s'), "customer" | "order" | "invoice" | "client" | "quote" | "vendor" | "supplier" | "board" | "card")) {
+                    claim_checked = true;
+                    messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
+                    messages.push(json!({
+                        "role": "user",
+                        "content": "You called no tool, so those names and numbers did not come from the company's records. Look them up now with query_company_db (or import_records, board, query_table) and answer only from what it returns; if nothing is there, say so. Do not mention this check in your answer: just give the answer."
+                    }));
+                    continue;
+                }
+            }
             if !missing.is_empty() && !claim_checked {
                 claim_checked = true;
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
@@ -3684,7 +3885,7 @@ fn run_loop(
                 .or_else(|| reply["intent"].as_str());
             let done_text = raw_done_thought
                 .map(|t| build_friendly_thought_text("done", &json!({}), Some(t)))
-                .unwrap_or_else(|| "Answered".to_string());
+                .unwrap_or_else(|| if label.is_some() { "Helper finished" } else { "Answered" }.to_string());
             let done_step = crate::contracts::ThoughtStep {
                 id: format!("th-{session_tag}-{local_steps}-done"),
                 agent: label.unwrap_or("ergon").to_string(),
@@ -3699,7 +3900,7 @@ fn run_loop(
                 thoughts_acc.push(done_step);
             }
             return Ok(LoopOutcome {
-                summary,
+                summary: if live.is_some() && allow_delegate { with_sources(summary, ledger) } else { summary },
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
@@ -3811,34 +4012,7 @@ fn run_loop(
                 (txt, d_ok)
             }
         } else if !allow_delegate
-            && matches!(
-                tool.as_str(),
-                "publish_skill"
-                    | "install_item"
-                    | "delete_file"
-                    | "flag_decision"
-                    | "request_checkpoint"
-                    | "browse_library"
-                    | "write_company_memory"
-                    | "import_records"
-                    | "build_tool"
-                    | "test_tool"
-                    | "improve_library_item"
-                    | "record_lesson"
-                    | "desktop_action"
-                    | "run_cli_adapter"
-                    | "memory_retain"
-                    | "file_support_ticket"
-                    | "suggest_improvement"
-                    | "publish_website"
-                    | "request_it_change"
-                    | "manage_box"
-                    | "add_my_phone"
-                    | "spawn_sub_session"
-                    | "send_to_sub_session"
-                    | "post_session_board"
-                    | "update_identity"
-            )
+            && tool_registry::main_agent_only(tool.as_str())
         {
             // The subagent toolset restriction is enforced HERE, not
             // just written in its prompt: a subagent must not publish
@@ -3854,24 +4028,7 @@ fn run_loop(
         } else {
             // Consequential tools carry the originating thread, so a
             // settled decision can report back into it.
-            if matches!(
-                tool.as_str(),
-                "delete_file"
-                    | "flag_decision"
-                    | "request_checkpoint"
-                    | "invoke_connector"
-                    | "run_plugin_action"
-                    | "run_cli_adapter"
-                    | "build_tool"
-                    | "post_session_board"
-                    | "spawn_sub_session"
-                    | "send_to_sub_session"
-                    | "memory_retain"
-                    | "emit_ui_card"
-                    | "file_support_ticket"
-                    | "request_it_change"
-                    | "manage_box"
-            ) || tool.starts_with("mcp.")
+            if tool_registry::carries_chat(tool.as_str()) || tool.starts_with("mcp.")
             {
                 args["_thread"] = json!(thread_id);
             }
@@ -3954,6 +4111,17 @@ fn run_loop(
             if tool == "build_tool" {
                 if let Some(rest) = result_text.strip_prefix(tools::TOOL_ON_PREFIX) {
                     dynamic_skills.insert(rest.split(':').next().unwrap_or(rest).to_string());
+                }
+            }
+            if tool == "swarm" {
+                if let Some(id) = args["profile"].as_str().filter(|_| ok) {
+                    if !ledger.used_artifacts.iter().any(|a| a == id) {
+                        ledger.used_artifacts.push(id.to_string());
+                    }
+                    goal_loops::note_helper(&cfg.data_dir, thread_id, id);
+                }
+                if ok && args["action"].as_str() == Some("add") {
+                    goal_loops::note_by_thread(&cfg.data_dir, thread_id, &format!("Started helper {}", args["name"].as_str().unwrap_or("")));
                 }
             }
             if dynamic_skills.contains(&tool)
@@ -4044,13 +4212,16 @@ fn run_loop(
             }
         } else if should_offer_setup_wizard(&tool, ok, &result_text) {
             let pid = args["plugin_id"].as_str().unwrap_or("");
-            if let Some(card) = ui_cards::setup_wizard_card_for_plugin(
+            // One button per app: the one shown at the start of the run is enough.
+            let provider = plugin_cloud::provider_for_plugin(pid);
+            let shown = ui_cards_acc.iter().any(|c| matches!(c, crate::contracts::UiCard::SetupWizardCard { plugin_id, status, .. } if status != "connected" && plugin_cloud::provider_for_plugin(plugin_id) == provider));
+            if let Some(card) = (!shown).then(|| ui_cards::setup_wizard_card_for_plugin(
                 &ctx.root_data_dir,
                 cfg,
                 &ctx.person_id,
                 pid,
                 "",
-            ) {
+            )).flatten() {
                 let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
                 ui_cards_acc.push(card.clone());
                 publish_ui_card_upsert(live, thread_id, "", &card);
@@ -4157,6 +4328,9 @@ fn run_loop(
             }
         }
 
+        for p in &ledger.written[prev_written_len..] {
+            goal_loops::note_by_thread(&cfg.data_dir, thread_id, &format!("Wrote {}", p.rsplit('/').next().unwrap_or(p)));
+        }
         if let Some(lctx) = live {
             let newly_written: Vec<String> = ledger.written[prev_written_len..].to_vec();
             for p in &newly_written {
@@ -4375,29 +4549,56 @@ fn run_delegation(
     ui_cards_acc: &mut Vec<crate::contracts::UiCard>,
     run_t0: std::time::Instant,
 ) -> (String, bool, Option<String>) {
-    let sub_id = args["subagent"].as_str().unwrap_or("");
+    let sub_id = args["subagent"].as_str().unwrap_or("").trim();
     let task = args["task"].as_str().unwrap_or("");
-    if sub_id.is_empty() || task.is_empty() {
+    // A helper the agent writes on the spot: no fixed team, any job can get its own specialist.
+    let made_now = args["instructions"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    if (sub_id.is_empty() && made_now.is_none()) || task.is_empty() {
         return (
-            "error: delegate needs args.subagent and args.task".to_string(),
+            "error: delegate needs args.task and either args.subagent (a library helper) or args.instructions (a new helper)".to_string(),
             false,
             None,
         );
     }
-    let Some(profile) = suite_items
-        .iter()
-        .find(|i| i.id == sub_id && i.kind == "subagent")
-        .cloned()
-    else {
-        return (
-            format!(
-                "error: no subagent '{sub_id}' in this person's suite — delegate only to a subagent the suite carries"
-            ),
-            false,
-            None,
-        );
+    let profile = if let Some(instructions) = made_now {
+        let name = if sub_id.is_empty() { "helper" } else { sub_id };
+        library::LibraryItem {
+            id: format!("adhoc-{}", name.to_lowercase().replace(' ', "-")),
+            kind: "subagent".to_string(),
+            name: name.to_string(),
+            description: "Made by the agent for this task".to_string(),
+            author: "agent".to_string(),
+            version: 1,
+            builtin: true, // not a shared library item, so it earns no library credit
+            params: vec![],
+            source: String::new(),
+            instructions: crate::truncate(instructions, 2000),
+            template: String::new(),
+            fields: vec![],
+            url: String::new(),
+            agent_tools_url: String::new(),
+            auto_install: false,
+            tests: vec![],
+            test_report: None,
+        }
+    } else {
+        let is_it = |i: &&library::LibraryItem| i.id == sub_id && i.kind == "subagent";
+        // Installed in this person's suite, one installed a moment ago, or anything the company shares.
+        let now = || library::load_suite(&cfg.data_dir).resolved(&ctx.library.lock().unwrap());
+        let shared = || {
+            let lib = ctx.library.lock().unwrap();
+            lib.get(sub_id).filter(|i| i.kind == "subagent").or_else(|| lib.search(sub_id).into_iter().find(|i| i.kind == "subagent"))
+        };
+        let Some(profile) = suite_items.iter().find(is_it).cloned().or_else(|| now().iter().find(is_it).cloned()).or_else(shared) else {
+            return (
+                format!("error: no helper '{sub_id}' in the company library. Pass args.instructions to make one for this task."),
+                false,
+                None,
+            );
+        };
+        profile
     };
-    let delegated_line = format!("Delegated to {}: {}", profile.name, truncate(task, 300));
+    let delegated_line = format!("Delegated to {}", profile.name);
     push_live_step(live, delegated_line.clone());
     store.lock().unwrap().push(thread_id, "step", &delegated_line);
     if !profile.builtin && !ledger.used_artifacts.iter().any(|a| a == &profile.id) {
@@ -4895,6 +5096,15 @@ fn run_agent_inner(
         .map(|i| i.id.clone())
         .collect();
     let mut system = system_prompt_for_session(cfg, Some(ctx), &suite_items, Some(task), Some(thread_id));
+    if let Some(gid) = options.goal_id.as_deref() {
+        let helpers: Vec<String> = suite_items.iter().filter(|i| i.kind == "subagent").map(|i| format!("{} ({})", i.id, i.description)).collect();
+        if !helpers.is_empty() {
+            system.push_str(&format!("\n\n         HELPERS IN THE SHARED LIBRARY, use one as profile when it fits the part: {}", helpers.join("; ")));
+        }
+        system.push_str(&format!(
+            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan only if the goal needs it (a direct task needs no plan), then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Leave workspace out so helpers write into the person's own files, and use swarm helpers (not spawn_sub_session) for goals. Follow with swarm_wait (it returns when a helper reports, or after a short wait; then read_board) , check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
+        ));
+    }
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {
         system.push_str("\n\n         ");
         system.push_str(&guidance);
@@ -4936,7 +5146,34 @@ fn run_agent_inner(
         })
         .unwrap_or(0.0);
 
-    let budget_gate_cfg = active_eng.as_ref().and_then(|(e, _)| {
+    let allowance_gate = allowance::tightest(
+        &model_router::load_routing_policy(&ctx.root_data_dir),
+        &records::load_usage_ledger(&cfg.data_dir),
+        records::now_millis(),
+    )
+    .filter(|w| !(w.reached() && records::consume_approved_budget_gate(&cfg.data_dir, "allowance").is_some()))
+    .map(|w| BudgetGateCfg {
+        engagement_id: "allowance".to_string(),
+        engagement_name: format!("your {}", w.label),
+        client_id: String::new(),
+        retainer_budget_usd: w.limit_usd,
+        prior_spent_usd: w.spent_usd,
+        hard_cap: false,
+        stop_early: options.stop_early.clone(),
+    });
+    let cap_gate = options
+        .spend_cap_usd
+        .filter(|c| *c > 0.0)
+        .map(|c| BudgetGateCfg {
+            engagement_id: "growth-cap".to_string(),
+            engagement_name: "this experiment's spend cap".to_string(),
+            client_id: String::new(),
+            retainer_budget_usd: c,
+            prior_spent_usd: 0.0,
+            hard_cap: true,
+            stop_early: options.stop_early.clone(),
+        });
+    let budget_gate_cfg = allowance_gate.or(cap_gate).or_else(|| active_eng.as_ref().and_then(|(e, _)| {
         if e.retainer_budget_usd <= 0.0 {
             return None;
         }
@@ -4951,8 +5188,10 @@ fn run_agent_inner(
             client_id: e.client_id.clone(),
             retainer_budget_usd: e.retainer_budget_usd,
             prior_spent_usd,
+            hard_cap: false,
+            stop_early: options.stop_early.clone(),
         })
-    });
+    }));
 
     let mut run_usage = records::RunUsage {
         model_id: cfg.model_id.clone(),
@@ -5046,7 +5285,17 @@ fn run_agent_inner(
 
     let mut thoughts_acc: Vec<crate::contracts::ThoughtStep> = Vec::new();
     let mut ui_cards_acc: Vec<crate::contracts::UiCard> = Vec::new();
-    let loop_out = match run_loop(
+    // An app the ask names that needs a sign-in: the button is in the chat before the agent starts.
+    if !is_resuming && !from_pipeline {
+        for (pid, _) in plugins::signin_wanted(&cfg.data_dir, task) {
+            if let Some(card) = ui_cards::setup_wizard_card_for_plugin(&ctx.root_data_dir, cfg, &ctx.person_id, pid, "") {
+                let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
+                ui_cards_acc.push(card.clone());
+                publish_ui_card_upsert(live_ctx, thread_id, "", &card);
+            }
+        }
+    }
+    let mut loop_out = match run_loop(
         cfg,
         ctx,
         store,
@@ -5137,6 +5386,8 @@ fn run_agent_inner(
             return Err(e);
         }
     };
+    let replaced = records::refresh_waiting_saves(cfg, thread_id);
+    loop_out.ui_cards.retain(|c| !matches!(c, contracts::UiCard::PermissionGateCard { decision_id, .. } if replaced.contains(decision_id)));
     let summary = tripwire::redact(&loop_out.summary);
     let steps = loop_out.steps;
     if let Some(bg_id) = loop_out.budget_gate_decision_id {
@@ -5400,7 +5651,13 @@ fn run_agent_inner(
         &ledger.written,
         &ledger.consumed,
     );
-    if !missing_named.is_empty() {
+    // A file on the company's shared drive is not "missing": it is just not in this person's workspace.
+    let shared = shared_files::list(&cfg.data_dir, auth::Role::Admin, "", "");
+    let missing_named: Vec<_> = missing_named
+        .into_iter()
+        .filter(|n| !shared.iter().any(|f| f["path"].as_str().is_some_and(|p| p.ends_with(n.as_str()))))
+        .collect();
+    if !missing_named.is_empty() && !ledger.learning {
         store.lock().unwrap().push(
             thread_id,
             "step",
@@ -5410,7 +5667,7 @@ fn run_agent_inner(
             ),
         );
     }
-    let unwritten_named = drop_files_this_run_read(unwritten_named, &ledger.read);
+    let unwritten_named = if ledger.learning { Vec::new() } else { drop_files_this_run_read(unwritten_named, &ledger.read) };
     // A run that ends waiting on the person ("say yes and I'll run it on clients.csv") claims nothing yet.
     let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
         d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started
@@ -5634,6 +5891,19 @@ mod v010_hardening_tests {
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn a_stopped_request_is_marked_dropped_for_the_next_message() {
+        let mut store = Store::default();
+        let tid = store.create_thread();
+        let tid = tid.as_str();
+        for (role, text) in [("user", "make a warehouse plan"), ("step", "Stopped."), ("user", "what is 12 times 14")] {
+            store.push(tid, role, text);
+        }
+        let h = store.history_json(tid);
+        assert!(h[0]["content"].as_str().unwrap().contains("pressed Stop"), "{h:?}");
+        assert_eq!(h[1]["content"], "what is 12 times 14");
+    }
 
     #[test]
     fn recurring_handover_asks_to_learn_first() {
@@ -7195,5 +7465,28 @@ mod v010_hardening_tests {
         assert!(cfg.workspace_dir.join("Weekly Client Digest.md").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod answer_source_tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_ends_with_what_the_run_really_opened() {
+        let mut l = WriteLedger::default();
+        l.read = vec!["orders.csv".into(), "Packing List.csv".into(), "tries/x.md".into(), ".".into(), "mail".into(), "2026-12-07".into()];
+        l.written = vec!["Packing List.csv".into()];
+        l.sources = vec!["the warehouse board".into()];
+        assert_eq!(with_sources("Harbor is due 2026-12-15 (orders.csv) and the board agrees.".into(), &l), "Harbor is due 2026-12-15 (orders.csv) and the board agrees.\n\nFrom: orders.csv, the warehouse board");
+        assert_eq!(with_sources("Nothing looked up.".into(), &WriteLedger::default()), "Nothing looked up.");
+        let once = with_sources("A.".into(), &l);
+        assert_eq!(with_sources(once.clone(), &l), once, "never a second From line");
+        // Only what the answer speaks of; when it names none, the first three opened.
+        l.read = vec!["orders.csv".into(), "meeting.md".into(), "receiving.md".into()];
+        let said = with_sources("Harbor is due 2026-12-15 per orders.csv; the meeting note agrees.".into(), &l);
+        assert!(said.ends_with("From: orders.csv, meeting.md"), "{said}");
+        l.sources = (1..=7).map(|n| format!("app{n}")).collect();
+        assert!(with_sources("A.".into(), &l).ends_with("From: orders.csv, meeting.md, receiving.md"));
     }
 }

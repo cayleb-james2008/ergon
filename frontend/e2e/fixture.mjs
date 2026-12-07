@@ -99,6 +99,18 @@ function shiftTimes(dir) {
   }
 }
 
+// The brain seeds are written as "milliseconds ago"; make them real times so the map says "Learned 26 hours ago".
+function seedBrain(dir) {
+  const now = Date.now()
+  for (const [f, key] of [['hindsight_bank.json', 'items'], ['company/company_memory.json', 'entries']]) {
+    const file = path.join(dir, f)
+    if (!fs.existsSync(file)) continue
+    const doc = JSON.parse(fs.readFileSync(file, 'utf8'))
+    for (const x of doc[key]) for (const k of ['created_ms', 'updated_ms']) x[k] = now - x[k]
+    fs.writeFileSync(file, JSON.stringify(doc))
+  }
+}
+
 export async function start({ fresh = false } = {}) {
   fs.mkdirSync(RUN, { recursive: true })
   if (!st) { const app = await pickPort([]); st = { app, stub: await pickPort([app]) }; fs.writeFileSync(STATE, JSON.stringify(st)) }
@@ -110,6 +122,7 @@ export async function start({ fresh = false } = {}) {
     fs.rmSync(path.join(RUN, 'data'), { recursive: true, force: true })
     fs.cpSync(path.join(FIX, 'data'), path.join(RUN, 'data'), { recursive: true })
     shiftTimes(path.join(RUN, 'data'))
+    seedBrain(path.join(RUN, 'data'))
     await kill('stub', RUN) // the stub walks its replies in order: a fresh run starts it again
   }
   for (const d of ['home', 'tmp']) fs.mkdirSync(path.join(RUN, d), { recursive: true })

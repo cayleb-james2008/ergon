@@ -294,6 +294,22 @@ fn triage_inbox_prioritizes_urgent_action_and_fyi_across_formats() {
 }
 
 #[test]
+fn triage_inbox_reads_markdown_mail_senders_and_just_fyi_notes() {
+    let env = TestEnv::new("triage-md");
+    env.write_ws(
+        "inbox.md",
+        "# Inbox\n\n## From: Garza Family <garza@mail.example>\nSubject: Re: schedule\n\nHi, just fyi about the patio set. Thanks.\n\n\
+         ## From: Brandt Fund <brandt@mail.example>\nSubject: Question about the invoice\n\nHi, can you check on the invoice? Thanks.\n\n\
+         ## From: Oak Guild <news@oakguild.example>\nSubject: Guild newsletter, December\n\nMembers: please confirm your booth for the fair by Friday.\n",
+    );
+    skills::triage_inbox(&env.cfg, "inbox.md", "Triage").unwrap();
+    let md = env.read_ws("Triage.md");
+    assert!(!md.contains("Unknown"), "{md}");
+    assert!(md.contains("Garza Family") && md.contains("Brandt Fund"), "{md}");
+    assert!(md.contains("| **FYI** | 1 |") && md.contains("| **Action** | 2 |"), "{md}");
+}
+
+#[test]
 fn clean_dataset_normalizes_json_and_csv_dedupes_flags_nulls_and_outliers() {
     let env = TestEnv::new("clean-json");
     env.write_ws(

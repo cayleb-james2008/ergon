@@ -573,22 +573,35 @@ impl Library {
         self.items.iter().find(|i| i.id == id).cloned()
     }
 
+    /// Items sharing words with `query`, most shared words first: people ask in their own words, not by tool name.
     pub fn search(&self, query: &str) -> Vec<LibraryItem> {
-        let q = query.trim().to_lowercase();
-        if q.is_empty() {
+        if query.trim().is_empty() {
             return self.items.iter().filter(|i| !i.retired).cloned().collect();
         }
-        self.items
+        self.ranked(query).into_iter().map(|(_, i)| i.clone()).collect()
+    }
+
+    pub fn ranked(&self, query: &str) -> Vec<(usize, &LibraryItem)> {
+        let whole = query.trim().to_lowercase();
+        let words: Vec<String> = query
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 4)
+            .map(|w| w.trim_end_matches('s').to_string())
+            .collect();
+        let mut hits: Vec<(usize, &LibraryItem)> = self
+            .items
             .iter()
             .filter(|i| !i.retired)
-            .filter(|i| {
-                i.name.to_lowercase().contains(&q)
-                    || i.description.to_lowercase().contains(&q)
-                    || i.kind.contains(&q)
-                    || i.id.contains(&q)
+            .map(|i| {
+                let text = format!("{} {} {} {}", i.name, i.description, i.kind, i.id).to_lowercase();
+                let exact = usize::from(!whole.is_empty() && text.contains(&whole));
+                (exact + words.iter().filter(|w| text.contains(w.as_str())).count(), i)
             })
-            .cloned()
-            .collect()
+            .filter(|(n, _)| *n > 0)
+            .collect();
+        hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+        hits
     }
 
     fn clean_text(s: &str, cap: usize) -> String {
@@ -687,6 +700,16 @@ impl Library {
             None,
             author,
         )
+    }
+
+    /// Share a helper the agent made on the fly: just instructions, no code.
+    pub fn publish_subagent(&mut self, name: &str, description: &str, instructions: &str, author: &str) -> Result<LibraryItem, String> {
+        let mut it = self.publish_code_item("subagent", "publish_helper", name, description, Vec::new(), String::new(), Vec::new(), None, author)?;
+        it.instructions = Self::clean_text(instructions, 4000);
+        if let Some(slot) = self.items.iter_mut().find(|i| i.id == it.id) {
+            slot.instructions = it.instructions.clone();
+        }
+        Ok(it)
     }
 
     /// Publish a verified tool into the shared library with its test suite
@@ -894,7 +917,9 @@ pub struct Suite {
 /// person's correction supersedes the example it corrects.
 pub fn merge_tests(old: &[Value], new: &[Value]) -> Vec<Value> {
     let named = |t: &Value| t.get("name").and_then(Value::as_str).map(str::to_string);
-    let mut out: Vec<Value> = old.iter().filter(|o| named(o).is_none_or(|n| !new.iter().any(|t| named(t).as_deref() == Some(n.as_str())))).cloned().collect();
+    // The same input checked again is the same example with a new answer, whatever the test is called.
+    let same_input = |a: &Value, b: &Value| a.get("args").is_some_and(|x| !x.is_null()) && a.get("args") == b.get("args") && a.get("setup_files") == b.get("setup_files");
+    let mut out: Vec<Value> = old.iter().filter(|o| named(o).is_none_or(|n| !new.iter().any(|t| named(t).as_deref() == Some(n.as_str()))) && !new.iter().any(|t| same_input(o, t))).cloned().collect();
     for t in new {
         if !out.contains(t) {
             out.push(t.clone());
@@ -913,10 +938,8 @@ pub fn suite_path(person_data_dir: &Path) -> std::path::PathBuf {
 /// silently drop each other. Callers wrap ONLY the outermost
 /// sequence; load_suite/save_suite themselves never lock (the lock
 /// is not reentrant).
-static SUITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-pub fn with_suite_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = SUITE_LOCK.lock().unwrap();
+pub fn with_suite_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(suite_path(person_data_dir));
     f()
 }
 
@@ -1212,6 +1235,15 @@ pub fn render_method_pack_for_prompt() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_new_answer_for_the_same_input_replaces_the_old_test() {
+        let old = vec![json!({"name": "a", "args": ["s.csv"], "expect_output_contains": ["OK,PO-1"]}), json!({"name": "b", "args": ["t.csv"], "expect_output_contains": ["x"]})];
+        let new = vec![json!({"name": "renamed", "args": ["s.csv"], "expect_output_contains": ["PO-1,OK"]})];
+        let merged = merge_tests(&old, &new);
+        assert_eq!(merged.len(), 2);
+        assert!(merged.iter().any(|t| t["name"] == "renamed") && merged.iter().any(|t| t["name"] == "b") && !merged.iter().any(|t| t["name"] == "a"));
+    }
+
     use super::*;
 
     #[test]

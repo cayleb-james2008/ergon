@@ -395,6 +395,17 @@ fn a_busy_model_costs_a_retry_not_the_task() {
 }
 
 #[test]
+fn an_overloaded_model_service_is_waited_out() {
+    std::env::set_var("ERGON_MODEL_PATIENCE_SECS", "30");
+    let stub = flaky_model(6, 503, vec![json!({"done": true, "summary": "Answered after the outage."}).to_string()]);
+    let root = test_root("outage");
+    let port = start_app(cfg_at(&root, &format!("http://127.0.0.1:{}/v1", stub.port), Some("k")));
+    let (st, b) = http(port, "POST", "/api/chat", Some(r#"{"thread_id":"","message":"what's on today?"}"#));
+    assert_eq!(st, 200, "{}", String::from_utf8_lossy(&b));
+    assert!(String::from_utf8_lossy(&b).contains("Answered after the outage."));
+}
+
+#[test]
 fn a_bad_request_is_not_retried() {
     let stub = flaky_model(5, 400, vec![]);
     let root = test_root("noretry");

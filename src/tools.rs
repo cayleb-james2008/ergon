@@ -258,7 +258,7 @@ pub fn sandbox_path_resolving(
 /// is "Research - <topic>.md"), so a whitespace tokenizer cannot
 /// represent them — instead each extension occurrence expands
 /// leftwards over filename characters (letters, digits, spaces, and
-/// `. _ - /`), and every word-boundary suffix is a candidate, longest
+/// `. _ - / & , ( ) ' # +`, as in "Garza & Sons.md"), and every word-boundary suffix is a candidate, longest
 /// first: "wrote Weekly Report.md" yields ["wrote Weekly Report.md",
 /// "Weekly Report.md", "Report.md"]. Callers resolve candidates
 /// against the files that actually exist / were written; the longest
@@ -285,24 +285,26 @@ pub fn mention_candidates(text: &str) -> Vec<Vec<String>> {
                 let mut start = i;
                 while start > 0 {
                     let c = chars[start - 1];
-                    if c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '/') {
+                    if c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '/' | '&' | ',' | '(' | ')' | '\'' | '#' | '+') {
                         start -= 1;
                     } else {
                         break;
                     }
                 }
                 let raw_full: String = chars[start..end].iter().collect();
-                // A URL is not a workspace file: the expansion abuts
-                // a scheme colon ("https://…") or begins with "//".
-                let is_url = raw_full.starts_with("//")
+                // Neither a URL nor a path on the person's computer is a
+                // workspace file: the expansion abuts a scheme colon
+                // ("https://…") or a backslash ("S:\\Jobs\\…"), or begins with "//".
+                let is_elsewhere = raw_full.starts_with("//")
                     || raw_full.contains("://")
-                    || (start > 0 && chars[start - 1] == ':');
-                let raw = raw_full.trim().trim_start_matches(['.', '/']).to_string();
-                if !raw.is_empty() && !is_url {
+                    || (start > 0 && matches!(chars[start - 1], ':' | '\\'));
+                let lead = |s: &str| s.trim_start_matches(['.', '/', '(', '\'', ',', '&', '#', '+', ' ']).to_string();
+                let raw = lead(raw_full.trim());
+                if !raw.is_empty() && !is_elsewhere {
                     let mut cands = vec![raw.clone()];
                     for (j, ch) in raw.char_indices() {
                         if ch == ' ' {
-                            let suffix = raw[j + 1..].trim_start().to_string();
+                            let suffix = lead(&raw[j + 1..]);
                             if !suffix.is_empty() {
                                 cands.push(suffix);
                             }
@@ -382,10 +384,9 @@ pub fn check_mentions(
         }
         // Basename presence anywhere in the workspace also counts as
         // present (a summary naming "Report.md" for docs/Report.md).
-        let base_present = workspace_has_basename(workspace, &basename(&shortest), 0);
-        if base_present {
-            if !unwritten.contains(&shortest) {
-                unwritten.push(shortest);
+        if let Some(found) = cands.iter().find(|c| workspace_has_basename(workspace, &basename(c), 0)) {
+            if !unwritten.contains(found) {
+                unwritten.push(found.clone());
             }
             continue;
         }
@@ -470,14 +471,34 @@ pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
     `Wrote weekly-sales.md\n${report}`
 }"#;
 
+/// The other common shape: a sheet's lines turned into rows to type into another program, with one rule per line.
+pub const LEARN_EXAMPLE_ROWS: &str = r#"pub fn main(slip_file) {
+    let rows = host_parse_csv(host_query_table(`{"path": "${slip_file}", "limit": 1000}`));
+    let out = "Condition,PO number,Item,Qty received\n";
+    let n = 0;
+    for r in rows {
+        if r[0] == "PO" || r.len() < 4 { continue; }
+        let note = r[3].to_lowercase();
+        let cond = "OK";
+        if note.contains("crushed") || note.contains("damaged") { cond = "Damaged"; }
+        out += `${cond},${r[0]},${r[1]},${r[2]}\n`;
+        n += 1;
+    }
+    host_workspace_write("receiving-to-enter.csv", out.clone());
+    `Wrote receiving-to-enter.csv (${n} lines)\n${out}`
+}"#;
+
+/// What a failed build tells the model: retry by copying the working example, not by rewriting from scratch.
+const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example script learn_task showed (the sheet-to-rows one if the job turns a sheet into rows to type) and change only the file names, columns and the rule. Keep tests to one or two simple cases whose sheet is a .csv. For the try-out give try_on (the person's files) and try_args (the values to pass, usually the same file names). Do not tell your person it failed until you have tried that.";
+
 pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
-1. browse_library once. If a tool already does this, use it and stop here.
-2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 5 short numbered questions in plain words: which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files. Do not build in that reply.
-3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join with `text ${x}`; host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text) (pass text.clone() if you use text again); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
+1. browse_library once, and check list_plugins and the connectors named in your instructions. If a tool, connector or plugin already does this, use it and stop here; learn only what nothing covers.
+2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. Do not build in that reply.
+3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text) (pass text.clone() if you use text again); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
 4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. Save the confirmed steps with record_workflow so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which).
 6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
-7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction, then improve_library_item with the fixed source, and update_memory with the preference.
+7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction and carries the SAME name as the older test it replaces (a new name is added beside the old test, which then fails on the new result), then improve_library_item with the fixed source, and update_memory with the preference.
 
 Example script (weekly sales by rep from a spreadsheet path):
 ";
@@ -558,6 +579,102 @@ pub fn html_to_text(html: &str) -> String {
 /// tripwire egress guard: URL-level checks (secrets, bait keys, blocked
 /// and metadata hosts) and then an SSRF-safe resolver that vets the
 /// RESOLVED address of every hop, redirects included.
+fn html_attr(tag: &str, name: &str) -> Option<String> {
+    let low = tag.to_ascii_lowercase();
+    let at = low.find(&format!("{name}="))? + name.len() + 1;
+    let rest = &tag[at..];
+    match rest.chars().next()? {
+        q @ ('"' | '\'') => Some(rest[1..][..rest[1..].find(q)?].to_string()),
+        _ => Some(rest[..rest.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(rest.len())].to_string()),
+    }
+}
+
+/// The first quoted string in `s`.
+fn first_quoted(s: &str) -> Option<String> {
+    let i = s.find(['"', '\'', '`'])?;
+    let q = s[i..].chars().next()?;
+    let rest = &s[i + 1..];
+    Some(rest[..rest.find(q)?].to_string())
+}
+
+/// What a page's own forms and scripts show about how the app talks to its server: the direct route a tool can use
+/// instead of clicks. Read only (GET). shortcut: plain text scanning, not a JS parser; upgrade if sites hide calls in bundles.
+pub fn inspect_site(cfg: &Config, url: &str) -> String {
+    let policy = crate::load_workspace_policy(&cfg.data_dir);
+    if policy.block_outbound_fetch || policy.profile == "air_gapped" {
+        return "blocked by Air-Gapped workspace policy: outbound network fetches are disabled for this workspace".to_string();
+    }
+    let get = |u: &str| -> Result<String, String> {
+        tripwire::check_egress(u, "fetch")?;
+        let resp = tripwire::guarded_agent(std::time::Duration::from_secs(20)).get(u).set("User-Agent", BROWSER_UA).call().map_err(|e| tripwire::explain_fetch_error(u, &e))?;
+        let mut body = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(resp.into_reader(), 300_000), &mut body).map_err(|e| format!("read {u} failed: {e}"))?;
+        Ok(body)
+    };
+    let html = match get(url) {
+        Ok(h) => h,
+        Err(e) => return format!("Could not read {url}: {e}. Ask your person for the app's own API or an export instead."),
+    };
+    let origin = url.split_once("://").map(|(sch, rest)| format!("{sch}://{}", rest.split('/').next().unwrap_or(""))).unwrap_or_default();
+    let base = url.rsplit_once('/').filter(|(h, _)| h.contains("://")).map(|(h, _)| h.to_string()).unwrap_or_else(|| url.to_string());
+    let mut out = Vec::new();
+    let low = html.to_ascii_lowercase();
+    // Forms: where they send and which fields they hold.
+    for (i, _) in low.match_indices("<form") {
+        let end = low[i..].find("</form>").map_or(low.len(), |e| i + e);
+        let tag = &html[i..html[i..].find('>').map_or(end, |t| i + t)];
+        let names: Vec<String> = low[i..end].match_indices("name=").filter_map(|(k, _)| first_quoted(&html[i + k + 5..end]).filter(|n| !n.is_empty())).collect();
+        out.push(format!("form: {} {} fields: {}", html_attr(tag, "method").unwrap_or_else(|| "GET".into()).to_uppercase(), html_attr(tag, "action").unwrap_or_else(|| "(this page)".into()), names.join(", ")));
+    }
+    // Scripts on the same site, then every call they make.
+    let mut js = html.clone();
+    for (i, _) in low.match_indices("<script") {
+        let tag = &html[i..html[i..].find('>').map_or(html.len(), |t| i + t)];
+        let Some(src) = html_attr(tag, "src") else { continue };
+        let full = if src.starts_with("http") { src } else if src.starts_with('/') { format!("{origin}{src}") } else { format!("{base}/{src}") };
+        if full.starts_with(&origin) && js.len() < 900_000 {
+            if let Ok(t) = get(&full) {
+                js.push('\n');
+                js.push_str(&t);
+            }
+        }
+    }
+    let mut calls: Vec<String> = Vec::new();
+    for (i, _) in js.match_indices("fetch(") {
+        let w = &js[i..js.len().min(i + 400)];
+        let Some(path) = first_quoted(&w[6..]) else { continue };
+        let method = w.find("method").and_then(|m| first_quoted(&w[m + 6..])).unwrap_or_else(|| "GET".into()).to_uppercase();
+        // The body is an object written in place, or a variable that was set to one earlier.
+        let object_keys = |body: &str| body[..body.find('}').unwrap_or(body.len())].split(',').filter_map(|p| p.split(':').next().map(|n| n.trim().to_string())).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(", ");
+        let keys = w.find("JSON.stringify(").and_then(|k| {
+            let arg = &w[k + 15..];
+            match arg.strip_prefix('{') {
+                Some(body) => Some(object_keys(body)),
+                None => {
+                    let var: String = arg.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    let def = js[..i].rfind(&format!("{var} = {{")).or_else(|| js[..i].rfind(&format!("{var}={{")))?;
+                    Some(object_keys(&js[def..][js[def..].find('{')? + 1..]))
+                }
+            }
+        });
+        calls.push(format!("call: {method} {path}{}", keys.map(|k| format!(" JSON fields: {k}")).unwrap_or_default()));
+    }
+    for (i, _) in js.match_indices(".open(") {
+        let w = &js[i..js.len().min(i + 160)];
+        let mut q = w.split(['"', '\'']).skip(1).step_by(2);
+        if let (Some(m), Some(p)) = (q.next(), q.next()) {
+            calls.push(format!("call: {} {p}", m.to_uppercase()));
+        }
+    }
+    calls.sort();
+    calls.dedup();
+    out.extend(calls);
+    if out.is_empty() {
+        out.push("no forms or calls found in the page or its scripts (the app may build them in a bundle or load them later): ask your person for the app's API, an export or a screen recording".into());
+    }
+    truncate(&out.join("\n"), 3000)
+}
+
 pub fn fetch_url_text(url: &str) -> Result<String, String> {
     tripwire::check_egress(url, "fetch")?;
     let agent = tripwire::guarded_agent(std::time::Duration::from_secs(20));
@@ -813,6 +930,8 @@ fn execute_tool_with_scope(
     let isolation = active_isolation_scope(root_data_dir, &cfg.data_dir, person_id);
     let iso_prefix = isolation.as_ref().map(|(_, p)| p.as_str());
     let iso_eng_id = isolation.as_ref().map(|(e, _)| e.id.as_str());
+    // One table tool: a "glob" is the many-files rollup that aggregate_vault still answers to by name.
+    let name = if name == "query_table" && args["glob"].is_string() { "aggregate_vault" } else { name };
 
     match name {
         "list_dir" => {
@@ -861,7 +980,11 @@ fn execute_tool_with_scope(
             }
             let full = sandbox_path(&cfg.workspace_dir, base)?;
             let content = match docs::doc_kind(base) {
-                _ if crate::video::is_video(base) => crate::video::watch(cfg, &full, "")?,
+                _ if crate::video::is_video(base) => return Err(format!("{base} is a recording: learn it with learn_task {{\"task\": \"...\", \"video\": \"{base}\"}}, the one way to learn work from a video or a description")),
+                kind if crate::ocr::is_picture(&full) || matches!(kind, Some(docs::DocKind::Pdf)) => match crate::ocr::view(&full, base) {
+                    Some(read) => read?,
+                    None => docs::agent_view(&full, base, docs::DocKind::Pdf, sheet)?,
+                },
                 Some(kind) => docs::agent_view(&full, base, kind, sheet)?,
                 None => std::fs::read_to_string(&full).map_err(|e| {
                     if e.kind() == std::io::ErrorKind::InvalidData {
@@ -885,7 +1008,30 @@ fn execute_tool_with_scope(
             let full = sandbox_path(&cfg.workspace_dir, rel)?;
             let _ = file_history::record_revision(&cfg.data_dir, &cfg.workspace_dir, rel, "write_file");
             atomic_write_bytes(&full, content.as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;
-            Ok(format!("wrote {rel} ({} bytes)", content.len()))
+            Ok(format!("wrote {rel} ({} bytes){}", content.len(), crate::tables::check_sums(content)))
+        }
+        "edit_cells" => {
+            let rel = args["path"].as_str().ok_or("edit_cells needs args.path")?;
+            check_agent_write_path(rel)?;
+            if let Some(pfx) = iso_prefix {
+                check_engagement_path_allowed(&cfg.workspace_dir, pfx, rel, false)?;
+            }
+            if !rel.to_ascii_lowercase().ends_with(".xlsx") {
+                return Err("edit_cells changes an .xlsx workbook; use patch_file for text files".to_string());
+            }
+            let full = sandbox_path(&cfg.workspace_dir, rel)?;
+            let set: Vec<(String, String)> = args["set"]
+                .as_object()
+                .ok_or("edit_cells needs args.set, an object of column header to new value")?
+                .iter()
+                .map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_string)))
+                .collect();
+            let (find_col, find_val) = (args["find_column"].as_str().ok_or("edit_cells needs args.find_column")?, args["find_value"].as_str().ok_or("edit_cells needs args.find_value")?);
+            let bytes = std::fs::read(&full).map_err(|e| format!("edit_cells {rel}: {e}"))?;
+            let (out, said) = crate::docs::xlsx_edit_row(&bytes, args["sheet"].as_str(), find_col, find_val, &set).map_err(|e| format!("edit_cells {rel}: {e}"))?;
+            let _ = file_history::record_revision(&cfg.data_dir, &cfg.workspace_dir, rel, "edit_cells");
+            atomic_write_bytes(&full, &out).map_err(|e| format!("edit_cells {rel}: {e}"))?;
+            Ok(format!("{said} in {rel}"))
         }
         "patch_file" => {
             let raw_rel = args["path"].as_str().ok_or("patch_file needs args.path")?;
@@ -942,11 +1088,12 @@ fn execute_tool_with_scope(
                 file_history::CheckedWriteErr::Conflict { message, .. } => message,
             })?;
             Ok(format!(
-                "patched {} ({} replacement{}, {} bytes)",
+                "patched {} ({} replacement{}, {} bytes){}",
                 outcome.rel,
                 outcome.applied,
                 if outcome.applied == 1 { "" } else { "s" },
-                outcome.new_text.len()
+                outcome.new_text.len(),
+                crate::tables::check_sums(&outcome.new_text)
             ))
         }
         "query_table" => {
@@ -1442,7 +1589,7 @@ fn execute_tool_with_scope(
             if let Some(res) = skills::dispatch_builtin_skill(cfg, other, args) {
                 res
             } else {
-                Err(format!("unknown tool: {other}"))
+                Err(format!("unknown tool: {other}. A tool name is one from your TOOLS list or a tool id from your library; a test name or a sentence is not a tool, so do not call it again."))
             }
         }
     }
@@ -1704,6 +1851,10 @@ pub fn execute_tool_full(
             Ok(out)
         }
         "browse_library" => {
+            // One library tool: an item_id is the look inside that inspect_library_item still answers to by name.
+            if args["item_id"].is_string() {
+                return execute_tool_full(cfg, ctx, "inspect_library_item", args);
+            }
             let query = args["query"].as_str().unwrap_or("");
             let lib = ctx.library.lock().unwrap();
             let suite = library::load_suite(&cfg.data_dir);
@@ -1747,7 +1898,7 @@ pub fn execute_tool_full(
                     item.name
                 ));
             }
-            let installed_now = library::with_suite_lock(|| {
+            let installed_now = library::with_suite_lock(&cfg.data_dir, || {
                 let mut suite = library::load_suite(&cfg.data_dir);
                 let changed = suite.install(id);
                 if changed {
@@ -1797,6 +1948,22 @@ pub fn execute_tool_full(
                 "published skill '{}' (id {}, v{}) to the company library — every person's agent can now install it",
                 item.name, item.id, item.version
             ))
+        }
+        "publish_helper" => {
+            let name = args["name"].as_str().ok_or("publish_helper needs args.name")?;
+            let instructions = args["instructions"].as_str().ok_or("publish_helper needs args.instructions")?;
+            if crate::harness_memory::contains_secret_pattern(instructions) {
+                return Err("those instructions contain something that looks like a secret".to_string());
+            }
+            let mut lib = ctx.library.lock().unwrap();
+            let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
+            lib.save(&ctx.root_data_dir);
+            Ok(format!("shared helper '{}' (id {}, v{}) with the company library — every agent can now draw on it", item.name, item.id, item.version))
+        }
+        "goal_progress" => {
+            let id = args["goal_id"].as_str().ok_or("goal_progress needs args.goal_id")?;
+            let g = crate::goal_loops::note_goal(&cfg.data_dir, id, args["note"].as_str().unwrap_or(""), args["done"].as_bool() == Some(true))?;
+            Ok(format!("goal is now {}", g.status))
         }
         "read_company_memory" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
@@ -1857,6 +2024,30 @@ pub fn execute_tool_full(
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::import_records(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
         }
+        "date_math" => date_math(&args),
+        "board" => {
+            let root = Config {
+                data_dir: ctx.root_data_dir.clone(),
+                workspace_dir: ctx.root_data_dir.join("workspace"),
+                memory_path: ctx.root_data_dir.join("memory.md"),
+                model_base_url: cfg.model_base_url.clone(),
+                model_id: cfg.model_id.clone(),
+                api_key: cfg.api_key.clone(),
+            };
+            crate::desk::board::run(&root, &ctx.person_id, &args).map(|mut v| {
+                // The logo and colours are for the page, not for the model.
+                if let Some(o) = v.as_object_mut() { o.remove("brand"); }
+                v.to_string()
+            })
+        }
+        "voice_words" => {
+            let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
+            crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
+        }
+        "company_files" => {
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
+        }
         "tally_imported" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::tally(&ctx.root_data_dir, role, &args).map(|v| v.to_string())
@@ -1907,7 +2098,12 @@ pub fn execute_tool_full(
                 Some(rel) => format!("\n\n{}", crate::video::watch(cfg, &sandbox_path(&cfg.workspace_dir, rel)?, task)?),
                 None => String::new(),
             };
-            Ok(format!("Learning a new task: {task}{seen}\n\n{LEARN_STEPS}{LEARN_EXAMPLE}"))
+            // An app or site the work happens in: read how it really talks, so the tool can use that route instead of clicks.
+            let direct = match args["url"].as_str().map(str::trim).filter(|u| !u.is_empty()) {
+                Some(u) => format!("What the site itself shows (read straight from its page and scripts; build on this direct route, not on clicks):\n{}\n\n", inspect_site(cfg, u)),
+                None => "If the work happens in a web app or site, call learn_task again with \"url\" set to its address: it reads the page and its scripts and shows the direct route (forms, calls and fields) to build on instead of copying clicks.\n\n".to_string(),
+            };
+            Ok(format!("Learning a new task: {task}{seen}\n\n{direct}{LEARN_STEPS}{LEARN_EXAMPLE}\n\nAnother example, when the job is turning a sheet's lines into rows to type somewhere (a rule per line, one output file):\n{LEARN_EXAMPLE_ROWS}"))
         }
         "build_tool" => {
             let name = args["name"]
@@ -1922,7 +2118,11 @@ pub fn execute_tool_full(
             let tests = parse_tool_tests(&args["tests"])?;
             let thread_id = args["_thread"].as_str().unwrap_or("");
             let try_on = string_list(&args["try_on"]);
-            let try_args = string_list(&args["try_args"]);
+            let mut try_args = string_list(&args["try_args"]);
+            // A try-out on the person's files that forgot to say what to pass: pass the files themselves, in order.
+            if try_args.is_empty() {
+                try_args = try_on.iter().take(params.len()).cloned().collect();
+            }
             // A try-out on copies of the person's real files, so they see the result before any yes.
             let tried = if try_on.is_empty() && try_args.is_empty() {
                 // On a company box the person's yes is only worth something once they have seen what it makes.
@@ -1931,7 +2131,7 @@ pub fn execute_tool_full(
                 }
                 None
             } else {
-                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on)?;
+                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}"))?;
                 let out = truncate(out.trim(), 300);
                 // The card names what the try-out made and opens it; the agent also sees the tool's answer.
                 let (card, agent) = match made.first() {
@@ -1952,7 +2152,8 @@ pub fn execute_tool_full(
                 params,
                 source,
                 tests,
-            )?;
+            )
+            .map_err(|e| format!("{e}{BUILD_RETRY}"))?;
             let tried_note = tried.as_ref().map(|(n, _, a)| format!(" {n}.{a}")).unwrap_or_default();
             // On one person's own computer, a tool the task needed turns on
             // as soon as its tests pass. Anyone else's would reach colleagues,
@@ -2138,6 +2339,7 @@ pub fn execute_tool_full(
         "tool_help" => {
             let name = args["name"].as_str().unwrap_or("").trim();
             crate::token_economy::builtin_tool_help(name)
+                .map(|h| format!("{h}\nYou can call {name} right now, exactly like any other tool."))
                 .ok_or_else(|| format!("no built-in tool named '{name}' to describe"))
         }
         "recall_lessons" => {
@@ -2376,11 +2578,26 @@ pub fn execute_tool_full(
                         args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
                         args["verdict"].as_str().unwrap_or("winner"),
                         deliverables,
-                        args["promote_to_playbook"].as_bool().unwrap_or(true),
+                        args["promote_to_playbook"].as_bool().unwrap_or(false),
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
                     json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "run_experiments" => {
+                    let ideas: Vec<String> = args["ideas"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    crate::growth_engine::run_batch(
+                        cfg,
+                        ctx,
+                        args["goal"].as_str().ok_or("run_experiments needs goal")?,
+                        args["metric_name"].as_str().ok_or("run_experiments needs metric_name")?,
+                        args["metric_before"].as_f64().unwrap_or(0.0),
+                        ideas,
+                        args["budget_usd"].as_f64().unwrap_or(0.0),
+                    )?
                 }
                 "list_playbooks" => {
                     let people = crate::PeopleState::load(cfg);
@@ -2456,6 +2673,7 @@ pub fn execute_tool_full(
                 .ok_or("desktop_action needs args.action")?;
             let node_id = args["node_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
             let mut args = args.clone();
+            let thread = args.as_object_mut().and_then(|o| o.remove("_thread"));
             if action == "put_file" {
                 let from = args["from"].as_str().ok_or("put_file needs args.from, a workspace file")?;
                 let bytes = std::fs::read(sandbox_path(&cfg.workspace_dir, from)?).map_err(|e| format!("put_file {from}: {e}"))?;
@@ -2481,7 +2699,7 @@ pub fn execute_tool_full(
                     "pc_work",
                     &format!("{verb} on your computer: {}", truncate(&what, 120)),
                     None,
-                    args["_thread"].as_str().unwrap_or(""),
+                    thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
                     serde_json::json!({
                         "payload": {
                             "node_id": node_id,
@@ -2490,6 +2708,7 @@ pub fn execute_tool_full(
                             "args": args["args"],
                             "cwd": args["cwd"],
                             "path": args["path"],
+                            "from": args["from"],
                             "query": args["query"],
                             "content": args["content"],
                             "content_base64": args["content_base64"],
@@ -2564,7 +2783,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             ))
         }
-        "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), ""),
+        "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), args["_thread"].as_str().unwrap_or("")),
         "manage_box" => {
             let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
             crate::box_api::request(cfg, admin, args, args["_thread"].as_str().unwrap_or(""))
@@ -2726,8 +2945,13 @@ pub(crate) fn parse_tool_tests(v: &Value) -> Result<Vec<tool_builder::ToolTestCa
     }
     let mut out = Vec::with_capacity(arr.len());
     for (idx, item) in arr.iter().enumerate() {
-        let tc = tool_builder::ToolTestCase::from_json(item)
-            .ok_or_else(|| format!("tests[{idx}] must be an object with a string 'name'"))?;
+        // A nameless test is still a test: name it by its place.
+        let mut item = item.clone();
+        if let Some(o) = item.as_object_mut().filter(|o| !o.get("name").is_some_and(Value::is_string)) {
+            o.insert("name".into(), Value::String(format!("test {}", idx + 1)));
+        }
+        let tc = tool_builder::ToolTestCase::from_json(&item)
+            .ok_or_else(|| format!("tests[{idx}] must be an object like {{\"name\": \"...\", \"args\": [...], \"expect_output_contains\": \"...\"}}"))?;
         out.push(tc);
     }
     Ok(out)
@@ -3155,8 +3379,57 @@ pub fn verify_text_citations(workspace_dir: &Path, text: &str) -> CitationReport
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_nameless_test_is_named_by_its_place() {
+        let tests = super::parse_tool_tests(&serde_json::json!([{"args": ["a.csv"], "expect_output_contains": "x"}])).unwrap();
+        assert_eq!(tests[0].name, "test 1");
+    }
+
+    #[test]
     fn rune_slips_with_one_right_answer_are_tidied() {
         let src = "import host_workspace_read;\npub fn main(p) {\n    let mut x = host_workspace_read(p);\n    x\n}";
         assert_eq!(super::tidy_rune(src), "pub fn main(p) {\n    let x = host_workspace_read(p);\n    x\n}");
+    }
+}
+
+/// Calendar maths done in code: models miscount days between dates.
+fn date_math(args: &Value) -> Result<String, String> {
+    const DAY_MS: i64 = 86_400_000;
+    let days_of = |v: &Value, name: &str| -> Result<i64, String> {
+        // A missing date means today.
+        let text = v.as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| records::date_string_local(records::now_millis()));
+        let p: Vec<i64> = text.split('-').filter_map(|x| x.parse().ok()).collect();
+        match p[..] {
+            [y, m, d] if (1..=12).contains(&m) && (1..=31).contains(&d) => Ok(scheduler::days_from_civil(y, m as u32, d as u32)),
+            _ => Err(format!("date_math: {name} must be a date like 2026-12-15, got \"{text}\"")),
+        }
+    };
+    let name = |days: i64| {
+        let day = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"][days.rem_euclid(7) as usize];
+        format!("{day} {}", records::date_string((days.max(0) * DAY_MS) as u64))
+    };
+    let from = days_of(&args["from"], "from")?;
+    if let Some(n) = args["add_days"].as_i64() {
+        return Ok(format!("{} days after {} is {}.", n, name(from), name(from + n)));
+    }
+    let to = days_of(&args["to"], "to")?;
+    let n = to - from;
+    let (count, word) = (n.abs(), if n < 0 { "before" } else { "after" });
+    Ok(format!("{} is {count} day{} {word} {}.", name(to), if count == 1 { "" } else { "s" }, name(from)))
+}
+
+#[cfg(test)]
+mod date_math_tests {
+    use super::date_math;
+    use serde_json::json;
+
+    #[test]
+    fn counts_days_and_names_weekdays() {
+        let r = date_math(&json!({"from": "2026-12-07", "to": "2026-12-15"})).unwrap();
+        assert_eq!(r, "Tuesday 2026-12-15 is 8 days after Monday 2026-12-07.");
+        let r = date_math(&json!({"from": "2026-12-30", "add_days": 5})).unwrap();
+        assert_eq!(r, "5 days after Wednesday 2026-12-30 is Monday 2027-01-04.");
+        let r = date_math(&json!({"from": "2026-12-15", "to": "2026-12-14"})).unwrap();
+        assert_eq!(r, "Monday 2026-12-14 is 1 day before Tuesday 2026-12-15.");
+        assert!(date_math(&json!({"from": "soon", "to": "2026-12-14"})).is_err());
     }
 }

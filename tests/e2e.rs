@@ -183,7 +183,7 @@ fn shell_has_sidebar_thread_and_composer() {
     assert!(body.contains("Chat") && body.contains("Live View"), "top-bar face tabs missing");
     assert!(body.contains("data-composer-input"), "composer input must be labelled");
     assert!(body.contains("Send task"), "send task button missing");
-    assert!(body.contains("Not set up yet"), "unconfigured model indicator missing in Settings");
+    assert!(body.contains("Pending setup"), "unconfigured model indicator missing in Settings");
 }
 
 #[test]
@@ -642,7 +642,7 @@ fn shell_has_themes_settings_people_and_memory_view() {
     assert!(body.contains("[data-theme=\"dark\"]") || body.contains("[data-theme=dark]"), "a dark theme must be defined");
     assert!(bundle_text.contains("Make your workspace feel right for you.") && bundle_text.contains("Theme"), "theme toggle missing from settings");
     assert!(bundle_text.contains("ergon-theme"), "theme choice must persist via localStorage");
-    assert!(bundle_text.contains("Chat with your assistant") && bundle_text.contains("Adds the work board and extra pages"), "workspace mode toggle missing from settings");
+    assert!(bundle_text.contains("Chat with your assistant") && bundle_text.contains("Add the work board and extra views"), "workspace mode toggle missing from settings");
     assert!(bundle_text.contains("Need help"), "help/support ticket trigger missing");
     assert!(bundle_text.contains("Active tasks appear here.") || bundle_text.contains("Tasks"), "tasks section missing");
     assert!(body.contains(":focus-visible"), "keyboard focus must be visible");
@@ -1792,6 +1792,31 @@ fn mention_matching_edges() {
         &[],
     );
     assert_eq!(missing, vec!["Report.md".to_string()], "a trailing colon cannot hide a name");
+    std::fs::write(cfg.workspace_dir.join("Note to Garza & Sons, Dec 7.md"), "x").unwrap();
+    let (missing, _) = ergon_rs::check_mentions(
+        "Saved Note to Garza & Sons, Dec 7.md for you.",
+        &cfg.workspace_dir,
+        &["Note to Garza & Sons, Dec 7.md".to_string()],
+        &[],
+    );
+    assert!(missing.is_empty(), "names with & and commas resolve: {missing:?}");
+    let (missing, _) = ergon_rs::check_mentions(
+        "Done (Report.md), see 'Report.md' and #Report.md.",
+        &cfg.workspace_dir,
+        &["Report.md".to_string()],
+        &[],
+    );
+    assert!(missing.is_empty(), "brackets and quotes around a name are not part of it: {missing:?}");
+    let (missing, unwritten) = ergon_rs::check_mentions(r"Copying it to S:\Jobs\26142 Harborview\Punch list.md waits for your yes.", &cfg.workspace_dir, &[], &[]);
+    assert!(missing.is_empty() && unwritten.is_empty(), "a place on the person's computer is not the workspace: {missing:?} {unwritten:?}");
+    std::fs::create_dir_all(cfg.workspace_dir.join("From my computer")).unwrap();
+    std::fs::write(cfg.workspace_dir.join("From my computer/Price list 2026.xlsx"), "x").unwrap();
+    let (missing, unwritten) = ergon_rs::check_mentions("Priced from the current Price list 2026.xlsx.", &cfg.workspace_dir, &[], &[]);
+    assert!(missing.is_empty(), "a name with spaces is found in a folder: {missing:?}");
+    for read in ["S:\\Price list 2026.xlsx", "From my computer/Price list 2026.xlsx#Sheet1"] {
+        let left = ergon_rs::drop_files_this_run_read(unwritten.clone(), &[read.to_string()]);
+        assert!(left.is_empty(), "{read} is a source, not a claim: {left:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2054,16 +2079,24 @@ fn agent_publishes_a_skill_and_another_persons_agent_runs_it() {
 }
 
 #[test]
-fn delegate_runs_a_suite_subagent_and_refuses_others() {
+fn delegate_runs_library_helpers_or_ones_made_on_the_spot() {
     let root = test_root("delegate");
     let replies = vec![
         json!({"tool": "delegate", "args": {"subagent": "researcher", "task": "Find the launch date in the notes"}}).to_string(),
         json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string(),
         json!({"done": true, "summary": "The launch date is March 3."}).to_string(),
         json!({"done": true, "summary": "The Researcher found it: the launch date is March 3."}).to_string(),
-        // Second task: delegate to a subagent NOT in the suite.
+        // Second task: a helper the company shares but this suite does not carry yet.
         json!({"tool": "delegate", "args": {"subagent": "editor", "task": "Polish this"}}).to_string(),
-        json!({"done": true, "summary": "I could not delegate that; the Editor is not in my suite."}).to_string(),
+        json!({"done": true, "summary": "Polished."}).to_string(),
+        json!({"done": true, "summary": "The Editor polished it."}).to_string(),
+        // Third task: a helper that exists nowhere is refused in the open.
+        json!({"tool": "delegate", "args": {"subagent": "ghost", "task": "Haunt this"}}).to_string(),
+        json!({"done": true, "summary": "There is no such helper."}).to_string(),
+        // Fourth task: a helper written on the spot.
+        json!({"tool": "delegate", "args": {"subagent": "Invoice checker", "task": "Check the invoice", "instructions": "You compare an invoice to its order and list every mismatch."}}).to_string(),
+        json!({"done": true, "summary": "Invoice matches."}).to_string(),
+        json!({"done": true, "summary": "The Invoice checker found no mismatch."}).to_string(),
     ];
     let stub = start_stub_model(replies);
     let cfg = test_config(
@@ -2082,10 +2115,44 @@ fn delegate_runs_a_suite_subagent_and_refuses_others() {
 
     let (status, body) = chat(port, "Get the Editor to polish this");
     assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Delegated to Editor"), "any helper the company shares can be used: {body}");
+
+    let (status, body) = chat(port, "Get the ghost to haunt this");
+    assert_eq!(status, 200, "{body}");
     assert!(
-        body.contains("no subagent 'editor' in this person's suite"),
-        "delegating outside the suite is refused in the open: {body}"
+        body.contains("no helper 'ghost' in the company library"),
+        "a helper that exists nowhere is refused in the open: {body}"
     );
+
+    let (status, body) = chat(port, "Check this invoice");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Delegated to Invoice checker"), "a helper made on the spot runs: {body}");
+}
+
+#[test]
+fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
+    let root = test_root("site_preview");
+    let cfg = test_config(&root, None, "http://127.0.0.1:9/v1".to_string());
+    let site = cfg.workspace_dir.join("website");
+    std::fs::create_dir_all(site.join("css")).unwrap();
+    std::fs::write(site.join("index.html"), "<h1>Hello RHL</h1>").unwrap();
+    std::fs::write(site.join("css").join("a.css"), "h1{color:red}").unwrap();
+    std::fs::write(cfg.workspace_dir.join("secret.txt"), "private").unwrap();
+    let port = start_app(cfg);
+
+    let (status, body) = http(port, "GET", "/api/site/status", None);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"exists\":true"), "{body}");
+    let (status, body) = http(port, "GET", "/api/site/preview/index.html", None);
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello RHL</h1>"));
+    let (status, body) = http(port, "GET", "/api/site/preview/", None);
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello RHL</h1>"), "a folder shows its index page");
+    assert_eq!(http(port, "GET", "/api/site/preview/css/a.css", None).0, 200);
+    for evil in ["../secret.txt", "..%2Fsecret.txt", "css/../../secret.txt", ".git/config"] {
+        let (status, body) = http(port, "GET", &format!("/api/site/preview/{evil}"), None);
+        assert!(status == 403 || status == 404, "{evil} must not be served: {status} {body}");
+        assert!(!body.contains("private"), "{evil}");
+    }
 }
 
 /// A strict workspace still asks before every delete; the tests of the
@@ -3128,6 +3195,23 @@ fn install_then_call_in_one_run_is_credited() {
         !text.contains("did not write"),
         "no false ledger note on an honest run: {text}"
     );
+}
+
+/// A draft made through an app action is this run's work too.
+#[test]
+fn a_reply_draft_is_credited_to_the_run() {
+    let root = test_root("draft-credited");
+    let stub = start_stub_model(vec![
+        json!({"tool": "run_plugin_action", "args": {"plugin_id": "outlook-mail", "action": "draft_reply",
+            "args": {"to": "wendy@example.com", "subject": "Re: Monday", "body": "Hi Wendy"}}}).to_string(),
+        json!({"done": true, "summary": "The reply is ready for you in Reply Re Monday.md."}).to_string(),
+    ]);
+    let cfg = test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port));
+    let ws = cfg.workspace_dir.clone();
+    let (status, body) = chat(start_app(cfg), "Write Wendy a reply");
+    assert_eq!(status, 200, "{body}");
+    assert!(ws.join("Reply Re Monday.md").exists(), "{body}");
+    assert!(!body.contains("did not write"), "{body}");
 }
 
 /// F11: "today" is the person's local day, read from the host's zone

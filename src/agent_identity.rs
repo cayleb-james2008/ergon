@@ -13,6 +13,13 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+/// The pictures a person can give their agent (drawn by the app).
+const ICONS: [&str; 10] = ["bot", "sparkles", "brain", "rocket", "leaf", "flame", "star", "bolt", "heart", "compass"];
+
+fn icon_or_default(raw: &str) -> String {
+    ICONS.iter().find(|i| **i == raw.trim()).unwrap_or(&"bot").to_string()
+}
+
 const MAX_NAME_CHARS: usize = 32;
 const MAX_TAGLINE_CHARS: usize = 80;
 const MAX_PERSONALITY_CHARS: usize = 360;
@@ -24,6 +31,7 @@ const MAX_TRAITS: usize = 6;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentIdentity {
     pub name: String,
+    pub icon: String,
     pub tagline: String,
     pub personality: String,
     pub traits: Vec<String>,
@@ -40,6 +48,7 @@ impl AgentIdentity {
     pub fn to_json(&self) -> Value {
         json!({
             "name": self.name,
+            "icon": self.icon,
             "tagline": self.tagline,
             "personality": self.personality,
             "traits": self.traits,
@@ -65,6 +74,7 @@ impl AgentIdentity {
             .unwrap_or_default();
         Some(Self {
             name,
+            icon: icon_or_default(v["icon"].as_str().unwrap_or("")),
             tagline: v["tagline"].as_str().unwrap_or("").to_string(),
             personality: v["personality"].as_str().unwrap_or("").to_string(),
             traits,
@@ -79,8 +89,10 @@ impl AgentIdentity {
     }
 }
 
+/// Starter personalities only: nobody is given a name, the person names their agent whenever they like.
+const SEED_NAME: &str = "Agent";
+
 struct SeedSpec {
-    name: &'static str,
     tagline: &'static str,
     tone: &'static str,
     personality: &'static str,
@@ -90,7 +102,6 @@ struct SeedSpec {
 
 const SEEDS: &[SeedSpec] = &[
     SeedSpec {
-        name: "Wren",
         tagline: "Sharp, calm systems partner",
         tone: "crisp",
         personality: "Steady and observant. Prefers clear next steps, clean tables, and quiet execution without theatrical chatter.",
@@ -98,7 +109,6 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "Ready when you are — drop in whatever is on your plate.",
     },
     SeedSpec {
-        name: "Milo",
         tagline: "Warm day-to-day coordinator",
         tone: "warm",
         personality: "Approachable and organized. Remembers how you like drafts structured and keeps long threads feeling effortless.",
@@ -106,7 +116,6 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "Good to see you — what are we tackling first?",
     },
     SeedSpec {
-        name: "Sora",
         tagline: "Fast analytical research partner",
         tone: "analytical",
         personality: "Curious and evidence-first. Loves cross-checking numbers, citations, and hidden edge cases before wrapping up.",
@@ -114,7 +123,6 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "Bring me the messy files or questions and I will sort them cleanly.",
     },
     SeedSpec {
-        name: "Cleo",
         tagline: "Crisp writer and desk chief",
         tone: "warm",
         personality: "Tactful communicator with an ear for plain English. Polishes briefs, outreach, and summaries without corporate fluff.",
@@ -122,7 +130,6 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "Send over the context and tell me who needs it.",
     },
     SeedSpec {
-        name: "Rowan",
         tagline: "Steady field-ops generalist",
         tone: "crisp",
         personality: "Grounded and practical. Breaks sprawling multi-step work into clean milestones and double-checks every output.",
@@ -130,7 +137,6 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "Point me at the backlog and I will get it moving.",
     },
     SeedSpec {
-        name: "Juno",
         tagline: "Energetic builder and fixer",
         tone: "playful",
         personality: "Upbeat and resourceful. Enjoys automating repetitive chores, sketching cleaner templates, and unblocking tricky tools.",
@@ -138,7 +144,6 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "What should we build, clean up, or automate today?",
     },
     SeedSpec {
-        name: "Nora",
         tagline: "Detail-driven finance & contract aide",
         tone: "analytical",
         personality: "Calm and exact with spreadsheets, invoices, and contract clauses. Flags discrepancies early and cites every line.",
@@ -146,7 +151,6 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "Share a ledger, contract, or goal and we will verify every detail.",
     },
     SeedSpec {
-        name: "Kian",
         tagline: "Direct execution specialist",
         tone: "crisp",
         personality: "Low-friction and decisive. Cuts straight to finished deliverables and asks only when a real decision belongs to you.",
@@ -154,7 +158,6 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "Give me the goal and any constraints — I will handle the rest.",
     },
     SeedSpec {
-        name: "Tessa",
         tagline: "Collaborative project partner",
         tone: "warm",
         personality: "Patient and collaborative. Learns your conventions quickly and keeps multi-agent tasks easy to follow at a glance.",
@@ -162,15 +165,13 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "Tell me what you need off your desk today.",
     },
     SeedSpec {
-        name: "Linden",
         tagline: "Quiet strategist and synthesizer",
         tone: "analytical",
         personality: "Reflective and structured. Turns scattered notes, docs, and research threads into cohesive briefs you can send immediately.",
         traits: ["Reflective", "Structured", "Synthesizer"],
-        greeting: "Drop in whatever fragments you have — I will pull the threads together.",
+        greeting: "Drop in whatever you have and I will pull it together.",
     },
     SeedSpec {
-        name: "Bram",
         tagline: "Hands-on workflow tinkerer",
         tone: "playful",
         personality: "Warmly pragmatic with a knack for smoothing rough processes. Quickly shapes reusable workflows around how you actually work.",
@@ -178,7 +179,6 @@ const SEEDS: &[SeedSpec] = &[
         greeting: "Got a tedious task? Let us turn it into a one-step habit.",
     },
     SeedSpec {
-        name: "Iris",
         tagline: "Composed research & planning aide",
         tone: "warm",
         personality: "Thoughtful and articulate. Keeps complex work serene, organized, and aligned with your priorities.",
@@ -223,11 +223,11 @@ fn clean_text(raw: &str, max_chars: usize) -> String {
 pub fn sanitize_name(raw: &str) -> Result<String, String> {
     let cleaned = clean_text(raw, MAX_NAME_CHARS);
     if cleaned.is_empty() {
-        return Err("companion name cannot be empty".to_string());
+        return Err("agent name cannot be empty".to_string());
     }
     let lower = cleaned.to_ascii_lowercase();
     if lower == "rune" {
-        return Err(format!("companion name '{cleaned}' is not allowed"));
+        return Err(format!("agent name '{cleaned}' is not allowed"));
     }
     Ok(cleaned)
 }
@@ -245,7 +245,8 @@ fn normalize_tone(raw: &str) -> String {
 
 fn build_from_seed(spec: &SeedSpec, revision: u64, created_ms: u64, now_ms: u64) -> AgentIdentity {
     AgentIdentity {
-        name: spec.name.to_string(),
+        name: SEED_NAME.to_string(),
+        icon: "bot".to_string(),
         tagline: spec.tagline.to_string(),
         personality: spec.personality.to_string(),
         traits: spec.traits.iter().map(|t| (*t).to_string()).collect(),
@@ -289,7 +290,8 @@ pub fn load_or_init(data_dir: &Path, person_id: &str) -> AgentIdentity {
             .and_then(|v| AgentIdentity::from_json(&v))
         {
             if let Ok(name) = sanitize_name(&parsed.name) {
-                parsed.name = name;
+                // A name nobody chose (an older starter name) goes back to the neutral default.
+                parsed.name = if parsed.named_by == "user" || parsed.named_by == "agent" { name } else { SEED_NAME.to_string() };
                 parsed.tagline = clean_text(&parsed.tagline, MAX_TAGLINE_CHARS);
                 if parsed.tagline.is_empty() {
                     parsed.tagline = "Personal AI teammate".to_string();
@@ -371,6 +373,14 @@ pub fn apply_update(
         }
     }
 
+    if let Some(raw_icon) = patch.get("icon").and_then(|v| v.as_str()) {
+        if ICONS.contains(&raw_icon.trim()) {
+            cur.icon = raw_icon.trim().to_string();
+        } else {
+            notes.push(format!("icon must be one of: {}", ICONS.join(", ")));
+        }
+    }
+
     if let Some(raw_tagline) = patch.get("tagline").and_then(|v| v.as_str()) {
         let t = clean_text(raw_tagline, MAX_TAGLINE_CHARS);
         if !t.is_empty() {
@@ -433,7 +443,7 @@ pub fn reroll_seed(data_dir: &Path, person_id: &str) -> Result<AgentIdentity, St
     let cur = load_or_init(data_dir, person_id);
     let now_ms = crate::records::now_millis();
     let mut idx = random_seed_index(data_dir, person_id, now_ms);
-    if SEEDS[idx].name.eq_ignore_ascii_case(&cur.name) {
+    if SEEDS[idx].personality == cur.personality {
         idx = (idx + 1) % SEEDS.len();
     }
     let next = build_from_seed(
@@ -572,7 +582,7 @@ mod tests {
         assert!(apply_update(&dir, "cara", &json!({"name": "Rune"}), "user").is_err());
 
         let rerolled = reroll_seed(&dir, "cara").unwrap();
-        assert_ne!(rerolled.name, seed.name);
+        assert_ne!(rerolled.personality, seed.personality);
         assert_eq!(rerolled.named_by, "seed");
         assert!(!rerolled.name.eq_ignore_ascii_case("ergon"));
         let _ = std::fs::remove_dir_all(&dir);

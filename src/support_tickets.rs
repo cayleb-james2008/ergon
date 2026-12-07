@@ -21,7 +21,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-static TICKET_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_TKT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn tickets_path(root_data_dir: &Path) -> PathBuf {
@@ -675,7 +674,7 @@ pub fn create_ticket(
 
     // Pre-side-effect idempotency persistence BEFORE any upstream hub relay.
     let (ticket, already_existed, already_relayed) = {
-        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(tickets_path(root_data_dir));
         let mut store = TicketsStore::load(root_data_dir);
         if let Some(ref key) = provided_idem {
             if let Some(existing_id) = store.idempotency_keys.get(key).cloned() {
@@ -802,7 +801,7 @@ pub fn create_ticket(
             .ok()
             .is_some_and(|u| !u.trim().is_empty());
         if has_hub_url && relay_ticket_to_hub(&ticket).is_ok() {
-            let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+            lock_file!(tickets_path(root_data_dir));
             let mut store = TicketsStore::load(root_data_dir);
             if let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket.id) {
                 t.relayed_to_hub = true;
@@ -846,7 +845,7 @@ pub fn ingest_ticket(root_data_dir: &Path, payload: &Value) -> Result<(SupportTi
     t.title = sanitize_diagnostics_text(&t.title);
     t.description = sanitize_diagnostics_text(&t.description);
 
-    let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(tickets_path(root_data_dir));
     let mut store = TicketsStore::load(root_data_dir);
     if let Some(existing_id) = store.idempotency_keys.get(&idem_key).cloned() {
         if let Some(existing) = store.tickets.iter().find(|x| x.id == existing_id).cloned() {
@@ -865,7 +864,7 @@ pub fn ingest_ticket(root_data_dir: &Path, payload: &Value) -> Result<(SupportTi
 }
 
 pub fn get_ticket(root_data_dir: &Path, ticket_id: &str) -> Option<SupportTicket> {
-    let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(tickets_path(root_data_dir));
     TicketsStore::load(root_data_dir)
         .tickets
         .into_iter()
@@ -873,7 +872,7 @@ pub fn get_ticket(root_data_dir: &Path, ticket_id: &str) -> Option<SupportTicket
 }
 
 pub fn list_tickets(root_data_dir: &Path, person_id: &str, is_admin: bool) -> Vec<SupportTicket> {
-    let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(tickets_path(root_data_dir));
     let mut items = TicketsStore::load(root_data_dir).tickets;
     if !is_admin {
         items.retain(|t| t.person_id == person_id);
@@ -951,7 +950,7 @@ pub fn update_ticket_lifecycle(
     events: Option<&RunEventBus>,
 ) -> Result<SupportTicket, (u16, String)> {
     let updated = {
-        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(tickets_path(root_data_dir));
         let mut store = TicketsStore::load(root_data_dir);
         let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket_id) else {
             return Err((404, format!("ticket '{ticket_id}' not found")));
@@ -1010,7 +1009,7 @@ pub fn apply_hub_ticket_sync(
     }
 
     let (saved, should_notify_thread) = {
-        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(tickets_path(data_dir));
         let mut store = TicketsStore::load(data_dir);
         let mut newly_resolved = false;
         if let Some(existing) = store.tickets.iter_mut().find(|t| t.id == incoming.id) {
@@ -1082,7 +1081,7 @@ pub fn add_comment(
     if body.is_empty() {
         return Err((400, "comment body is required".to_string()));
     }
-    let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(tickets_path(root_data_dir));
     let mut store = TicketsStore::load(root_data_dir);
     let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket_id) else {
         return Err((404, format!("ticket '{ticket_id}' not found")));
@@ -1118,7 +1117,7 @@ pub fn resolve_ticket(
     resolution: &str,
 ) -> Result<SupportTicket, (u16, String)> {
     let updated = {
-        let _g = TICKET_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(tickets_path(root_data_dir));
         let mut store = TicketsStore::load(root_data_dir);
         let Some(t) = store.tickets.iter_mut().find(|t| t.id == ticket_id) else {
             return Err((404, format!("ticket '{ticket_id}' not found")));

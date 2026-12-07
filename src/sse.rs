@@ -7,7 +7,7 @@
 //! in real time with periodic heartbeats and zero thread leaks on disconnect.
 
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -24,7 +24,8 @@ impl SseSocket for std::net::TcpStream {
     }
 }
 
-const MAX_BUFFERED_EVENTS: usize = 1024;
+// Room for a few seconds of a busy company, so a window that reconnects still finds what it missed.
+const MAX_BUFFERED_EVENTS: usize = 8192;
 
 #[derive(Clone, Debug)]
 pub struct RunEvent {
@@ -39,6 +40,8 @@ pub struct RunEvent {
 struct BusInner {
     next_seq: u64,
     events: VecDeque<RunEvent>,
+    /// One wake-up per person: an event wakes only that person's open windows, not every window on the box.
+    waiters: HashMap<String, Arc<Condvar>>,
 }
 
 #[derive(Clone)]
@@ -59,6 +62,7 @@ impl RunEventBus {
                 Mutex::new(BusInner {
                     next_seq: 1,
                     events: VecDeque::with_capacity(MAX_BUFFERED_EVENTS),
+                    waiters: HashMap::new(),
                 }),
                 Condvar::new(),
             )),
@@ -89,6 +93,9 @@ impl RunEventBus {
         }
         if guard.events.len() >= MAX_BUFFERED_EVENTS {
             guard.events.pop_front();
+        }
+        if let Some(cv) = guard.waiters.get(person_id) {
+            cv.notify_all();
         }
         guard.events.push_back(RunEvent {
             seq,
@@ -123,6 +130,11 @@ impl RunEventBus {
         )
     }
 
+    /// What a reasoning model is thinking, as it thinks, so a slow first step is never silent.
+    pub fn publish_reasoning_delta(&self, person_id: &str, run_id: &str, thread_id: &str, delta: &str, step_index: usize) -> u64 {
+        self.publish("reasoning_delta", person_id, run_id, thread_id, json!({ "delta": delta, "step_index": step_index }))
+    }
+
     pub fn head_seq(&self) -> u64 {
         let (lock, _) = &*self.inner;
         let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
@@ -131,8 +143,30 @@ impl RunEventBus {
 
     pub fn wake_all(&self) {
         let (lock, cvar) = &*self.inner;
-        let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let guard = lock.lock().unwrap_or_else(|p| p.into_inner());
         cvar.notify_all();
+        guard.waiters.values().for_each(|cv| cv.notify_all());
+    }
+
+    /// Wait up to `timeout` for events of `person_id` after `after_seq`. Returns them and the
+    /// position everything up to which has been looked at, so the next call skips other people's events.
+    pub fn wait_for(&self, person_id: &str, after_seq: u64, timeout: Duration) -> (Vec<RunEvent>, u64) {
+        let (lock, _) = &*self.inner;
+        let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        let cv = guard.waiters.entry(person_id.to_string()).or_insert_with(|| Arc::new(Condvar::new())).clone();
+        let look = |g: &BusInner| {
+            // The newest events are at the back: walk back only as far as this window has not seen.
+            let mut mine: Vec<RunEvent> =
+                g.events.iter().rev().take_while(|e| e.seq > after_seq).filter(|e| e.person_id == person_id).cloned().collect();
+            mine.reverse();
+            (mine, g.next_seq.saturating_sub(1).max(after_seq))
+        };
+        let seen = look(&guard);
+        if !seen.0.is_empty() {
+            return seen;
+        }
+        guard = cv.wait_timeout(guard, timeout).unwrap_or_else(|p| p.into_inner()).0;
+        look(&guard)
     }
 
     pub fn wait_since(&self, after_seq: u64, timeout: Duration) -> Vec<RunEvent> {
@@ -255,16 +289,13 @@ pub fn stream_sse_from<S: SseSocket>(
         if crate::server::shutdown_requested() {
             return Ok(());
         }
-        let batch = bus.wait_since(cursor, Duration::from_secs(5));
+        let (batch, seen_to) = bus.wait_for(person_id, cursor, Duration::from_secs(5));
         if crate::server::shutdown_requested() {
             return Ok(());
         }
+        cursor = seen_to;
         let mut out = String::new();
         for ev in batch {
-            cursor = cursor.max(ev.seq);
-            if ev.person_id != person_id {
-                continue;
-            }
             if let Some(tf) = thread_filter {
                 if !tf.is_empty() && ev.thread_id != tf {
                     continue;
@@ -287,5 +318,31 @@ pub fn stream_sse_from<S: SseSocket>(
             return Ok(());
         }
         last_write = std::time::Instant::now();
+    }
+}
+
+#[cfg(test)]
+mod person_wake_tests {
+    use super::*;
+
+    #[test]
+    fn an_event_wakes_only_its_person_and_others_are_skipped() {
+        let bus = RunEventBus::new();
+        let b2 = bus.clone();
+        let waiter = std::thread::spawn(move || b2.wait_for("ann", 0, Duration::from_secs(5)));
+        std::thread::sleep(Duration::from_millis(100));
+        bus.publish("a", "bob", "r", "t", json!({}));
+        bus.publish("b", "bob", "r", "t", json!({}));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiter.is_finished(), "bob's events must not wake ann");
+        let seq = bus.publish("c", "ann", "r", "t", json!({}));
+        let (got, seen_to) = waiter.join().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].event, "c");
+        assert_eq!(seen_to, seq);
+        // Next look starts after everything already seen, so nothing comes back twice.
+        assert!(bus.wait_for("ann", seen_to, Duration::from_millis(10)).0.is_empty());
+        // A window that missed events replays only its own.
+        assert_eq!(bus.wait_for("bob", 0, Duration::ZERO).0.len(), 2);
     }
 }

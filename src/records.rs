@@ -546,12 +546,48 @@ pub fn replace_pending_tool_offers(person_data_dir: &Path, tool_name: &str) {
     })
 }
 
+/// A save on the person's computer that waits for their yes holds the file as it was when the agent asked. When the
+/// run ends, the card gets the finished file, and goes if the agent dropped the file or asked again for the same place.
+pub fn refresh_waiting_saves(cfg: &Config, thread_id: &str) -> Vec<String> {
+    with_records_lock(&cfg.data_dir, || {
+        let mut items = load_decisions(&cfg.data_dir);
+        let mut seen = std::collections::HashSet::new();
+        let (mut replaced, mut changed) = (Vec::new(), false);
+        for d in items.iter_mut().rev() {
+            if d["status"] != "pending" || d["kind"] != "pc_work" || d["thread_id"] != thread_id || d["payload"]["action"] != "put_file" {
+                continue;
+            }
+            let Some(from) = d["payload"]["from"].as_str() else { continue };
+            let newest = seen.insert((d["payload"]["node_id"].to_string(), d["payload"]["path"].to_string()));
+            let file = crate::sandbox_path(&cfg.workspace_dir, from).ok().and_then(|p| std::fs::read(p).ok());
+            match file.filter(|b| newest && b.len() <= crate::desktop_driver::MAX_FILE_BYTES) {
+                Some(bytes) => {
+                    let now = json!(crate::tripwire::base64_encode(&bytes));
+                    changed |= d["payload"]["content_base64"] != now;
+                    d["payload"]["content_base64"] = now;
+                }
+                None => {
+                    d["status"] = json!("expired");
+                    d["resolved_ts"] = json!(now_millis());
+                    d["outcome"] = json!("Replaced by a newer version. Nothing was saved.");
+                    replaced.extend(d["id"].as_str().map(str::to_string));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            save_array(&decisions_path(&cfg.data_dir), "decisions", &items);
+        }
+        replaced
+    })
+}
+
 /// Cards nobody answers are set aside instead of piling up: notes (brief, meeting prep) after two days,
 /// requests after two weeks, and nothing they ask for is done. Security, money and review cards wait
 /// for a real answer. Returns how many were set aside.
 pub fn set_aside_unanswered(person_data_dir: &Path, now: u64) -> usize {
     const DAY: u64 = 86_400_000;
-    const STAY: [&str; 9] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "needs_review"];
+    const STAY: [&str; 10] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "needs_review", "growth_winner"];
     with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let (mut n, mut changed) = (0, false);
@@ -599,6 +635,7 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
             return Err("only a message still waiting for your yes can be changed".to_string());
         }
         d["payload"]["body"] = json!(new_body);
+        d["edited"] = json!(true);
         let text = d["payload"].to_string();
         let sha = crate::tripwire::sha256_hex(text.as_bytes());
         let old_sha = d["payload_sha256"].as_str().unwrap_or("").to_string();
@@ -609,8 +646,26 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
                 d["detail"] = json!(detail.replace(&old_sha, &sha));
             }
         }
+        let edited = d.clone();
         save_array(&decisions_path(person_data_dir), "decisions", &items);
-        Ok(old)
+        Ok((old, edited))
+    })
+    .map(|(old, edited)| {
+        // Outside the records lock: forgetting may close a waiting question.
+        crate::trust::forget_recipients(person_data_dir, &edited);
+        old
+    })
+}
+
+pub fn expire_decision(person_data_dir: &Path, id: &str, why: &str) {
+    with_records_lock(person_data_dir, || {
+        let mut items = load_decisions(person_data_dir);
+        if let Some(d) = items.iter_mut().find(|d| d["id"] == id && d["status"] == "pending") {
+            d["status"] = json!("expired");
+            d["resolved_ts"] = json!(now_millis());
+            d["outcome"] = json!(why);
+            save_array(&decisions_path(person_data_dir), "decisions", &items);
+        }
     })
 }
 
@@ -645,7 +700,7 @@ pub fn resolve_decision(
             if kind == "connector_delivery" {
                 "You said no — outbound delivery was cancelled.".to_string()
             } else if kind == "budget_gate" {
-                "You said no — retainer budget gate remains active.".to_string()
+                "You said no — the budget limit stays in place.".to_string()
             } else {
                 "You said no — nothing was done.".to_string()
             }
@@ -686,7 +741,7 @@ pub fn resolve_decision(
         } else if kind == "connector_delivery" {
             "Approved — executing outbound delivery...".to_string()
         } else if kind == "budget_gate" {
-            "Approved — retainer budget gate lifted for the next run on this engagement."
+            "Approved — the budget limit is lifted for the next run."
                 .to_string()
         } else {
             "Approved.".to_string()
@@ -702,6 +757,9 @@ pub fn resolve_decision(
         Ok((decision, outcome, kind))
     })?;
 
+    // Every yes and no passes through here, so this is where trust is earned and lost.
+    crate::trust::note(&cfg.data_dir, &decision, approve);
+
     if kind == "connector_delivery" {
         if approve {
             let final_outcome = crate::connectors::settle_delivery_decision(cfg, &decision);
@@ -711,6 +769,16 @@ pub fn resolve_decision(
         } else {
             crate::connectors::record_denied_delivery(cfg, &decision);
         }
+    }
+    if kind == "growth_winner" && approve {
+        let root = infer_root_data_dir(&cfg.data_dir);
+        let who = infer_person_id(&cfg.data_dir);
+        let done = match crate::growth_engine::approve_winner(&root, decision["experiment_id"].as_str().unwrap_or(""), &who) {
+            Ok(e) => format!("Approved: \"{}\" is now in the company playbook.", e.title),
+            Err(e) => format!("Approved, but it could not be added to the playbook: {e}"),
+        };
+        let updated = set_decision_outcome(&cfg.data_dir, id, &done).unwrap_or(decision);
+        return Ok((updated, done));
     }
     Ok((decision, outcome))
 }
@@ -1046,7 +1114,7 @@ pub fn build_today(cfg: &Config) -> Value {
                 "allow_host" => "an address to allow",
                 "memory_note" => "a memory note",
                 "publish_skill" => "a library skill",
-                "budget_gate" => "a retainer budget gate",
+                "budget_gate" => "a budget limit",
                 _ => "a decision",
             };
             events.push(json!({

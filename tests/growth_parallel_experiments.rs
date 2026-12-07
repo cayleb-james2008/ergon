@@ -1,0 +1,244 @@
+//! "Test these 4 ideas to grow signups": four ideas run at once under a spend cap, the best one by
+//! measured lift becomes one approval card, a yes puts it in the company playbook, and a second
+//! employee's agent finds it. Real server, real agent loop, real tools; only the model is a script
+//! (stub-model proof). Nothing private from the first employee reaches the company or the second.
+
+use ergon_rs::Config;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+fn read_request(stream: &TcpStream) -> String {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut length = 0usize;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" || line == "\n" {
+            break;
+        }
+        if let Some(v) = line.to_lowercase().strip_prefix("content-length:") {
+            length = v.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body).unwrap();
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> (u16, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let body = body.unwrap_or("");
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let status = raw.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    let start = raw.find("\r\n\r\n").map(|i| i + 4).unwrap_or(raw.len());
+    (status, raw[start..].to_string())
+}
+
+const IDEAS: [&str; 4] = [
+    "IDEA-A referral credit for friends",
+    "IDEA-B shorter signup form",
+    "IDEA-C weekly email nudge",
+    "IDEA-D paid ads burst",
+];
+const SECRET: &str = "PRIVATE-MARKER-9137";
+
+/// What each idea measures. D never measures anything and just burns calls until its cap stops it.
+fn measured(tag: &str) -> Option<f64> {
+    match tag {
+        "IDEA-A" => Some(14.0), // baseline 10: +40%
+        "IDEA-B" => Some(10.5), // +5%
+        "IDEA-C" => Some(10.1), // +1%
+        _ => None,
+    }
+}
+
+struct Model {
+    seen: Arc<Mutex<Vec<String>>>,
+    calls: Arc<Mutex<std::collections::HashMap<String, usize>>>,
+}
+
+fn serve_model() -> (u16, Model) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let calls = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let reported = Arc::new(AtomicUsize::new(0));
+    let (s2, c2) = (seen.clone(), calls.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (seen, calls, reported) = (s2.clone(), c2.clone(), reported.clone());
+            std::thread::spawn(move || {
+                let mut stream = stream;
+                let body = read_request(&stream);
+                seen.lock().unwrap().push(body.clone());
+                let reply = if let Some(at) = body.find("Test this idea: ") {
+                    // An experiment worker. Which idea is it?
+                    let tag = body[at + 16..].chars().take(6).collect::<String>();
+                    let n = {
+                        let mut c = calls.lock().unwrap();
+                        let n = c.entry(tag.clone()).or_insert(0);
+                        *n += 1;
+                        *n
+                    };
+                    let exp_at = body.find("experiment ").and_then(|_| body.find("exp-")).unwrap();
+                    let exp_id: String = body[exp_at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+                    let report = |after: f64| json!({"tool": "growth_loop", "args": {"action": "record_experiment_result", "experiment_id": exp_id, "metric_after": after, "verdict": "running", "promote_to_playbook": false}});
+                    match (measured(&tag), n) {
+                        (Some(after), 1) if tag == "IDEA-A" => {
+                            // The winner reports once the two slower ideas have, so they can be compared.
+                            for _ in 0..500 {
+                                if reported.load(Ordering::SeqCst) >= 2 { break }
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                            report(after)
+                        }
+                        (Some(after), 1) => { reported.fetch_add(1, Ordering::SeqCst); report(after) }
+                        (Some(_), _) if tag == "IDEA-A" => json!({"done": true, "summary": "Measured."}),
+                        // A losing idea keeps working until it is stopped.
+                        _ => { std::thread::sleep(Duration::from_millis(100)); json!({"tool": "read_file", "args": {"path": format!("n{n}.txt")}}) }
+                    }
+                } else if body.contains("Test these 4 ideas") {
+                    if body.contains("Tested 4 ideas") {
+                        json!({"done": true, "summary": "Tested all four."})
+                    } else {
+                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow signups", "metric_name": "weekly signups", "metric_before": 10, "budget_usd": 0.2, "ideas": IDEAS}})
+                    }
+                } else if body.contains("What growth playbooks") {
+                    if body.contains("recommendations") {
+                        json!({"done": true, "summary": "Found it."})
+                    } else {
+                        json!({"tool": "growth_loop", "args": {"action": "list_playbooks"}})
+                    }
+                } else {
+                    json!({"done": true, "summary": "ok"})
+                };
+                let payload = json!({
+                    "model": "growth-stub",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": reply.to_string()}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 0, "total_tokens": 1000}
+                })
+                .to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+            });
+        }
+    });
+    (port, Model { seen, calls })
+}
+
+#[test]
+fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
+    std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
+    let root = std::env::temp_dir().join(format!("ergon-growth-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let data = root.join("data");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    std::fs::write(data.join("memory.md"), "# Memory\n\n").unwrap();
+    let (model_port, model) = serve_model();
+    let cfg = Config {
+        data_dir: data.clone(),
+        workspace_dir: data.join("workspace"),
+        memory_path: data.join("memory.md"),
+        model_base_url: format!("http://127.0.0.1:{model_port}/v1"),
+        model_id: "growth-stub".into(),
+        api_key: Some("test-key".into()),
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = listener.local_addr().unwrap().port();
+    let server_cfg = cfg.clone();
+    std::thread::spawn(move || {
+        let _ = ergon_rs::serve(listener, server_cfg);
+    });
+    std::thread::sleep(Duration::from_millis(200));
+
+    // Each model call costs exactly one cent.
+    let (st, b) = http(app, "PUT", "/api/config", Some(&json!({"model_pricing": {"growth-stub": {"input_per_1m_usd": 10.0, "output_per_1m_usd": 0.0}}}).to_string()));
+    assert!(st < 300, "{st} {b}");
+
+    let person = |name: &str| -> String {
+        let (st, b) = http(app, "POST", "/api/people", Some(&json!({"name": name, "role": "marketing"}).to_string()));
+        assert_eq!(st, 201, "{b}");
+        serde_json::from_str::<Value>(&b).unwrap()["id"].as_str().unwrap().to_string()
+    };
+    let switch = |id: &str| {
+        let (st, b) = http(app, "POST", "/api/people/switch", Some(&json!({"id": id}).to_string()));
+        assert!(st < 300, "{st} {b}");
+    };
+    let (alice, bob) = (person("Alice"), person("Bob"));
+    // Alice has something private in her own memory.
+    std::fs::write(data.join("people").join(&alice).join("memory.md"), format!("# Memory\n\nMy salary note: {SECRET}\n")).unwrap();
+
+    switch(&alice);
+    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Test these 4 ideas to grow signups", "thread_id": "main"}).to_string()));
+    assert_eq!(st, 200, "{b}");
+
+    // Spend: per-idea cap is $0.05; the idea that never measured anything was stopped at its cap.
+    let experiments: Value = serde_json::from_str(&std::fs::read_to_string(data.join("company/growth_experiments.json")).unwrap()).unwrap();
+    let exps = experiments["experiments"].as_array().unwrap();
+    assert_eq!(exps.len(), 4, "{exps:?}");
+    let by = |tag: &str| exps.iter().find(|e| e["hypothesis"].as_str().unwrap().contains(tag)).unwrap().clone();
+    let total: f64 = exps.iter().map(|e| e["cost_usd"].as_f64().unwrap()).sum();
+    assert!(total > 0.0 && total <= 0.2 + 1e-9, "total spend {total} must stay under the $0.20 cap");
+    let d = by("IDEA-D");
+    assert_eq!(d["verdict"], "stopped", "{d}");
+    assert!(d["cost_usd"].as_f64().unwrap() <= 0.06 + 1e-9, "{d}");
+    assert!(model.calls.lock().unwrap()["IDEA-D"] <= 7, "the capped idea kept calling the model");
+
+    // All four ran at the same time: the winner cannot report until B and C have, and B and C keep
+    // working until the winner's report stops them, so they overlapped; D burned calls throughout.
+    assert_eq!(model.calls.lock().unwrap().len(), 4);
+
+    // Lift is measured per idea; A wins and is only proposed, not yet shared.
+    assert_eq!(by("IDEA-A")["lift_pct"].as_f64(), Some(40.0));
+    assert_eq!(by("IDEA-A")["verdict"], "proposed");
+    assert_eq!(by("IDEA-B")["verdict"], "reverted");
+    assert!(!data.join("company/breakthroughs.json").exists() || !std::fs::read_to_string(data.join("company/breakthroughs.json")).unwrap().contains("IDEA-A"));
+
+    // One plain-English card with the results and the winner to approve.
+    let (_, b) = http(app, "GET", "/api/decisions", None);
+    let decisions: Value = serde_json::from_str(&b).unwrap();
+    let cards: Vec<&Value> = decisions["decisions"].as_array().unwrap().iter().filter(|d| d["kind"] == "growth_winner").collect();
+    assert_eq!(cards.len(), 1, "{decisions}");
+    let summary = cards[0]["summary"].as_str().unwrap();
+    for needle in ["Tested 4 ideas", "+40.0%", "stopped early", "of your $0.2000 cap", "Approve"] {
+        assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
+    }
+    println!("CARD SHOWN TO THE EMPLOYEE:\n{summary}");
+
+    // One yes puts the winner in the company playbook.
+    let id = cards[0]["id"].as_str().unwrap();
+    let (st, b) = http(app, "POST", &format!("/api/decisions/{id}/approve"), Some("{}"));
+    assert_eq!(st, 200, "{b}");
+    assert!(b.contains("company playbook"), "{b}");
+    let shared = std::fs::read_to_string(data.join("company").join("breakthroughs.json")).unwrap_or_default();
+    assert!(shared.contains("IDEA-A referral credit"), "{shared}");
+    assert!(!shared.contains("IDEA-B shorter") , "losers must not be shared");
+
+    // A second employee's agent finds it.
+    switch(&bob);
+    let before = model.seen.lock().unwrap().len();
+    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "What growth playbooks do we have?", "thread_id": "main"}).to_string()));
+    assert_eq!(st, 200, "{b}");
+    let bobs: Vec<String> = model.seen.lock().unwrap()[before..].to_vec();
+    assert!(bobs.iter().any(|r| r.contains("IDEA-A referral credit")), "Bob's agent never saw the winning playbook");
+
+    // Nothing private leaked: not into the company files, not into the second employee's requests.
+    for f in ["company/breakthroughs.json", "company/growth_experiments.json"] {
+        assert!(!std::fs::read_to_string(data.join(f)).unwrap_or_default().contains(SECRET), "{f} leaked");
+    }
+    assert!(bobs.iter().all(|r| !r.contains(SECRET)), "Bob's agent saw Alice's private note");
+    let _ = std::fs::remove_dir_all(&root);
+}

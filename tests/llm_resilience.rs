@@ -501,8 +501,15 @@ fn mid_run_sigkill_crash_auto_resumes_on_restart_and_completes() {
     assert_eq!(status_v["recoverable_runs"], json!([]));
 
     // Verify SSE replay (`?once=1&since=0`) surfaces `run_recovered`, `run_resumed`, `step_done`, `run_finished`.
-    let (st_sse, sse_body, _) =
-        http_req_headers(restarted_addr, "GET", "/api/runs/stream?once=1&since=0", "", &[]);
+    // The run file says "completed" a moment before the last event is published, so wait for it.
+    let sse_deadline = Instant::now() + Duration::from_secs(10);
+    let (st_sse, sse_body) = loop {
+        let (st, body, _) = http_req_headers(restarted_addr, "GET", "/api/runs/stream?once=1&since=0", "", &[]);
+        if body.contains("event: run_finished") || Instant::now() >= sse_deadline {
+            break (st, body);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert_eq!(st_sse, 200);
     assert!(sse_body.contains("event: status"), "{sse_body}");
     assert!(sse_body.contains("event: run_recovered"), "{sse_body}");

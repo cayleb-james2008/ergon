@@ -1,6 +1,7 @@
 // officeday.mjs: a third simulated day at a made-up dealer (Cedar & Row), all on desktop computers, with
 // account execs and an office manager doing most of the work: quotes, a weekly brief, customer mail landing in
 // the wrong inbox, change requests priced for the office manager, and new customer jobs. Screenshots: .out/officeday.
+import { signIns } from "./sheet.mjs";
 import { report } from "./fixture.mjs";
 import { company, JARGON } from "./company.mjs";
 import { MEASURE } from "./measure.mjs";
@@ -40,7 +41,7 @@ try {
     await setUp("Ruth Kim, ruth@cedarrow.example", "Office");
     await setUp("Lena Ortiz, lena@cedarrow.example", "Project manager");
     await p.getByTestId("people-created").waitFor({ timeout: 15000 });
-    sheet = await p.getByTestId("people-created").locator("tbody tr").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.innerText.trim())));
+    sheet = await signIns(p);
     await shot(p, "01-people-set-up");
     return { pass: sheet.length === 5, detail: `sheet ${sheet.length}` };
   });
@@ -86,8 +87,9 @@ try {
   await step("Theo reads his weekly brief, asks for a quote (the chat asks in plain words) and approves it at his desk", async () => {
     await signIn(theo, theoUser, theoPass);
     await theo.waitForSelector("#today-view h1", { timeout: 15000 });
-    await theo.getByLabel(/^Ask /).fill("Give me my brief for this week");
-    await theo.getByRole("button", { name: "Send", exact: true }).click();
+    await theo.getByRole("button", { name: "Chat", exact: true }).first().click();
+    await theo.locator("#composer-input").fill("Give me my brief for this week");
+    await theo.locator("#composer-input").press("Enter");
     await theo.getByText(/Three installs this week/).waitFor({ timeout: 30000 });
     // The follow-up goes in the chat he is already in.
     await theo.getByPlaceholder(/for anything/).fill("Put together the quote for Harbor Dental, 12 task chairs");

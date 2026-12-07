@@ -875,6 +875,86 @@ fn clean_number(v: &str) -> String {
     }
 }
 
+/// Set cells in one row of an existing workbook, in place: the row is found by the value in one column, cells by
+/// their header, and every other part of the file (styles, other sheets, formulas) stays exactly as it was.
+pub fn xlsx_edit_row(bytes: &[u8], sheet: Option<&str>, find_col: &str, find_val: &str, set: &[(String, String)]) -> Result<(Vec<u8>, String), String> {
+    let sheets = xlsx_sheets(bytes)?;
+    let zip = ZipReader::open(bytes)?;
+    let wb = zip.read_string("xl/workbook.xml").map_err(|_| "not an Excel workbook".to_string())?;
+    let rels = rels_map(&zip, "xl/_rels/workbook.xml.rels", "xl");
+    let paths: Vec<(String, String)> = xml_events(&wb)
+        .into_iter()
+        .filter_map(|ev| match ev {
+            Xml::Open { name, attrs, .. } if local(name) == "sheet" => Some((attr(attrs, "name")?, rels.get(&rid(attrs)?)?.0.clone())),
+            _ => None,
+        })
+        .collect();
+    let sh = match sheet {
+        Some(n) => sheets.iter().find(|x| x.name.eq_ignore_ascii_case(n.trim())).ok_or_else(|| format!("no sheet named {n}; the sheets are {}", sheets.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")))?,
+        None => sheets.first().ok_or("the workbook has no sheets")?,
+    };
+    let path = &paths.iter().find(|(n, _)| *n == sh.name).ok_or("could not find that sheet's data")?.1;
+    let head_row = sh.rows.iter().position(|r| r.iter().any(|c| !c.trim().is_empty())).ok_or("the sheet is empty")?;
+    let headers = &sh.rows[head_row];
+    let col_of = |name: &str| headers.iter().position(|h| h.trim().eq_ignore_ascii_case(name.trim())).ok_or_else(|| format!("no column headed \"{name}\"; the columns are {}", headers.iter().filter(|h| !h.trim().is_empty()).cloned().collect::<Vec<_>>().join(", ")));
+    let fc = col_of(find_col)?;
+    let hits: Vec<usize> = (head_row + 1..sh.rows.len()).filter(|&r| sh.rows[r].get(fc).is_some_and(|c| c.trim().eq_ignore_ascii_case(find_val.trim()))).collect();
+    let row = match hits.as_slice() {
+        [r] => *r,
+        [] => return Err(format!("no row has {find_col} = {find_val}")),
+        many => return Err(format!("{} rows have {find_col} = {find_val}; name one more column to tell them apart", many.len())),
+    };
+    let mut xml = zip.read_string(path)?;
+    let mut done = Vec::new();
+    for (name, value) in set {
+        let col = col_of(name)?;
+        xml = set_cell(&xml, row + 1, col, value)?;
+        done.push(format!("{name} = {value}"));
+    }
+    let files: Vec<(&str, Vec<u8>)> = zip
+        .names()
+        .into_iter()
+        .map(|n| Ok((n, if n == path { xml.clone().into_bytes() } else { zip.read(n)? })))
+        .collect::<Result<_, String>>()?;
+    Ok((zip_write(&files), format!("set {} on row {} of {}", done.join(", "), row + 1, sh.name)))
+}
+
+/// Put `value` in cell (row, col) of a sheet's XML, keeping the cell's style; the cell or its row part is added when missing.
+fn set_cell(xml: &str, row: usize, col: usize, value: &str) -> Result<String, String> {
+    let at = format!("{}{row}", col_name(col));
+    let open = format!("<row r=\"{row}\"");
+    let rs = xml.find(&open).ok_or_else(|| format!("row {row} has no cells to edit in the file"))?;
+    let row_tag_end = xml[rs..].find('>').map(|i| rs + i).ok_or("damaged sheet")?;
+    if xml[..row_tag_end].ends_with('/') {
+        return Err(format!("row {row} is empty in the file"));
+    }
+    let re = xml[row_tag_end..].find("</row>").map(|i| row_tag_end + i).ok_or("damaged sheet")?;
+    let cells = &xml[row_tag_end + 1..re];
+    let numeric = value.parse::<f64>().is_ok_and(|n| n.is_finite()) && !(value.len() > 1 && value.starts_with('0') && !value.starts_with("0."));
+    let build = |style: &str| if numeric {
+        format!("<c r=\"{at}\"{style}><v>{value}</v></c>")
+    } else {
+        format!("<c r=\"{at}\"{style} t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>", xml_escape(value))
+    };
+    let mut pos = 0;
+    let mut insert_at = cells.len();
+    while let Some(i) = cells[pos..].find("<c ").map(|i| pos + i) {
+        let tag_end = cells[i..].find('>').map(|j| i + j).ok_or("damaged sheet")?;
+        let tag = &cells[i..tag_end];
+        let this = attr(tag, "r").unwrap_or_default();
+        let end = if tag.ends_with('/') { tag_end + 1 } else { cells[tag_end..].find("</c>").map(|j| tag_end + j + 4).ok_or("damaged sheet")? };
+        if this == at {
+            let style = attr(tag, "s").map(|v| format!(" s=\"{v}\"")).unwrap_or_default();
+            return Ok(format!("{}{}{}{}", &xml[..row_tag_end + 1], &cells[..i], build(&style), &format!("{}{}", &cells[end..], &xml[re..])));
+        }
+        if col_index(&this).is_some_and(|c| c > col) && insert_at == cells.len() {
+            insert_at = i;
+        }
+        pos = end;
+    }
+    Ok(format!("{}{}{}{}{}", &xml[..row_tag_end + 1], &cells[..insert_at], build(""), &cells[insert_at..], &xml[re..]))
+}
+
 pub fn xlsx_sheets(bytes: &[u8]) -> Result<Vec<Sheet>, String> {
     let zip = ZipReader::open(bytes)?;
     let wb = zip.read_string("xl/workbook.xml").map_err(|_| "not an Excel workbook (no xl/workbook.xml)".to_string())?;
@@ -1148,7 +1228,7 @@ fn format_pdf_error(e: &str) -> String {
 }
 
 #[cfg(not(panic = "abort"))]
-fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
+pub(crate) fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
     install_quiet_panic_hook();
     let (tx, rx) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -1169,7 +1249,7 @@ fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
 }
 
 #[cfg(panic = "abort")]
-fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
+pub(crate) fn extract_pdf_pages_isolated(bytes: Vec<u8>) -> Result<Vec<String>, String> {
     use std::io::Read as _;
     use std::process::{Command, Stdio};
     let exe = std::env::current_exe().map_err(|_| "could not start the PDF reader".to_string())?;
@@ -1241,7 +1321,7 @@ pub fn pdf_to_text(bytes: Vec<u8>) -> Result<(String, usize), String> {
         out.push('\n');
     }
     if out.trim().is_empty() {
-        return Err("this PDF has no text layer (it is probably a scan or photo); Ergon cannot read text from images yet".into());
+        return Err("this PDF has no text layer (it is probably a scan or photo); reading it needs the document-reading add-on, which an administrator can install".into());
     }
     Ok((tidy_lines(&out), n))
 }
@@ -3429,5 +3509,21 @@ mod tests {
         assert_eq!(parsed[0].name, "Q4 Spend");
         assert_eq!(parsed[1].name, "Summary");
         assert_eq!(parsed[0].rows[3], vec!["Total", "150"]);
+    }
+
+    #[test]
+    fn a_row_is_edited_in_place_and_the_rest_of_the_workbook_is_untouched() {
+        let rows = |r: &[&[&str]]| r.iter().map(|x| x.iter().map(|c| c.to_string()).collect()).collect::<Vec<Vec<String>>>();
+        let jobs = ExportSheet { name: "Jobs".into(), rows: rows(&[&["Job", "Customer", "Status"], &["26141", "Acme", "Open"], &["26142", "Brewing", "Open"]]), totals_row: false };
+        let other = ExportSheet { name: "Notes".into(), rows: rows(&[&["Note"], &["keep me"]]), totals_row: false };
+        let bytes = sheets_to_xlsx(&[jobs, other], "Book");
+        let (out, said) = xlsx_edit_row(&bytes, None, "job", "26142", &[("Status".into(), "Installed".into())]).unwrap();
+        assert!(said.contains("row 3"), "{said}");
+        let back = xlsx_sheets(&out).unwrap();
+        assert_eq!(back[0].rows[2], vec!["26142", "Brewing", "Installed"]);
+        assert_eq!(back[0].rows[1], vec!["26141", "Acme", "Open"]);
+        assert_eq!(back[1].rows[1], vec!["keep me"]);
+        assert!(xlsx_edit_row(&bytes, None, "Job", "99999", &[("Status".into(), "x".into())]).is_err());
+        assert!(xlsx_edit_row(&bytes, None, "Job", "26142", &[("Nope".into(), "x".into())]).is_err());
     }
 }

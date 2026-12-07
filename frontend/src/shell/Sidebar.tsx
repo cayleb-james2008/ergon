@@ -1,16 +1,21 @@
 import { PLACES } from "@/shell/PhoneNav";
 import { useEffect, useState } from "react";
-import { Menu, PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
+import { Globe, Menu, Users, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { AgentMenu } from "@/shell/AgentMenu";
+import { AgentIcon } from "@/components/AgentIcon";
 import { ErgonLogo } from "@/shell/ErgonLogo";
+import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
+import { usePins, requestOpenApp } from "@/lib/pins";
+import { BrainSheet } from "@/shell/BrainSheet";
 import { DeskSheet } from "@/shell/DeskSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { call, type AuthMePayload, type Status, type SupportTicket } from "@/lib/api";
-import { type AgentIdentity } from "@/lib/v050";
+import { scrubUserText, type AgentIdentity, type SwarmSummary } from "@/lib/v050";
 import type { AppFace, ThemeSetting, UiMode } from "@/state/useErgonState";
 import { cn } from "@/lib/utils";
 
@@ -33,6 +38,10 @@ type SidebarProps = {
   onNavigate: (next: AppFace) => void;
   /** Hand the agent a job in chat. */
   onAsk: (text: string) => void;
+  /** Teams of helpers the agent has started, newest first. */
+  teams: SwarmSummary[];
+  onOpenTeam: (swarmId: string) => void;
+  onSaveIdentity: (patch: { name?: string; icon?: string; tone?: string; personality?: string }) => Promise<unknown>;
   onSubmitTicket: (input: {
     summary: string;
     details: string;
@@ -40,6 +49,62 @@ type SidebarProps = {
     includeScreen: boolean;
   }) => Promise<SupportTicket | null>;
 };
+
+/** What the person pinned: one click opens it. */
+function Pinned({ user, onAsk, onNavigate, close, collapsed }: { user?: string; onAsk: (text: string) => void; onNavigate: (next: AppFace) => void; close?: () => void; collapsed?: boolean }) {
+  const { pins } = usePins(user);
+  if (pins.length === 0) return null;
+  const row = "h-9 w-full justify-start gap-2.5 text-sm font-normal text-ink-2";
+  return (
+    <section aria-label="Pinned" className="mt-4">
+      {!collapsed && <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><PinIcon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Pinned</h2>}
+      <ul>
+        {pins.map((p) => (
+          <li key={`${p.kind}-${p.id}`}>
+            {p.kind === "file" && p.path ? (
+              <FilePreviewTrigger company collapsed={collapsed} file={{ path: p.path, name: p.name, size: 0, mtime_ms: 0, ext: p.ext ?? "" }} />
+            ) : (
+              <Button variant="ghost" size="sm" aria-label={p.name} className={cn(row, collapsed && "justify-center px-0")} onClick={() => {
+                close?.();
+                if (p.kind === "app") { onNavigate("library"); requestOpenApp(p); } else onAsk(`Use ${p.name}.`);
+              }}>
+                {p.kind === "app" ? <Globe className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /> : <Wrench className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />}
+                {!collapsed && <span className="min-w-0 truncate">{p.name}</span>}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Teams of helpers at work or recently done: one click opens the team's live view. */
+function Teams({ teams, onOpenTeam, close }: { teams: SwarmSummary[]; onOpenTeam: (id: string) => void; close?: () => void }) {
+  if (teams.length === 0) return null;
+  return (
+    <section aria-label="Your teams" className="mt-4">
+      <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><Users className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Teams</h2>
+      <ul>
+        {teams.slice(0, 6).map((t) => {
+          const total = t.member_count ?? 0;
+          const busy = t.working_count ?? 0;
+          return (
+            <li key={t.id}>
+              <Button variant="ghost" size="sm" onClick={() => { close?.(); onOpenTeam(t.id); }} className="h-auto min-h-9 w-full justify-start gap-2.5 py-1.5 text-left text-sm font-normal text-ink-2">
+                <span className={cn("size-2 shrink-0 rounded-full", busy > 0 ? "bg-blue" : "bg-track")} aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block truncate text-ink">{scrubUserText(t.title) || "Team"}</span>
+                  <span className="block text-[13px] text-ink-2">{busy > 0 ? `${busy} of ${total} working` : `${total} helpers, done`}</span>
+                </span>
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 
 /** The person's own skills: one tap hands the agent the job. */
 function Skills({ onAsk, close }: { onAsk: (text: string) => void; close?: () => void }) {
@@ -83,7 +148,10 @@ function SidebarInner({
   onSignedOut,
   onNavigate,
   onAsk,
+  teams,
+  onOpenTeam,
   onSubmitTicket,
+  onSaveIdentity,
   isMobile,
   closeMenu,
 }: Omit<SidebarProps, "expanded" | "onToggleExpanded" | "mobileOpen" | "onMobileOpenChange"> & {
@@ -92,8 +160,10 @@ function SidebarInner({
   onToggleCollapse?: () => void;
   isMobile?: boolean;
 }) {
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface text-ink">
+      {menuAt && <AgentMenu at={menuAt} identity={identity} onSave={onSaveIdentity} onClose={() => setMenuAt(null)} />}
       <div className={cn("flex h-12 shrink-0 items-center border-b border-hairline px-3", collapsed ? "justify-center" : "justify-between")}>
         {!collapsed && <ErgonLogo size="sm" />}
         {!isMobile && onToggleCollapse && (
@@ -129,24 +199,28 @@ function SidebarInner({
                 aria-label={label}
                 aria-current={face === id ? "page" : undefined}
                 onClick={() => onNavigate(id)}
+                onContextMenu={id === "chat" ? (e) => { e.preventDefault(); setMenuAt({ x: e.clientX, y: e.clientY }); } : undefined}
                 className={cn(
                   "h-10 w-full justify-start gap-2.5 text-sm font-normal text-ink-2 sm:h-10",
                   collapsed && "justify-center px-0",
                   face === id && "bg-board font-medium text-ink"
                 )}
               >
-                <Icon className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                {id === "chat" ? <AgentIcon name={identity.icon} className="size-4 shrink-0 text-icon" /> : <Icon className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />}
                 {!collapsed && label}
               </Button>
             </li>
           ))}
         </ul>
+        <Pinned user={auth?.user?.id} onAsk={onAsk} onNavigate={onNavigate} close={closeMenu} collapsed={collapsed} />
+        {!collapsed && <Teams teams={teams} onOpenTeam={onOpenTeam} close={closeMenu} />}
         {!collapsed && <Skills onAsk={onAsk} close={closeMenu} />}
       </nav>
 
       {/* Bottom footer: Need Help + Settings */}
       <div className="shrink-0 border-t border-hairline p-2">
         <div className="flex flex-col gap-1">
+          <BrainSheet collapsed={collapsed} agentName={identity.name?.trim() || "Companion"} closeMenu={closeMenu} />
           <DeskSheet collapsed={collapsed} isAdmin={auth?.user?.role === "admin"} closeMenu={closeMenu} />
           <HelpSheet
             tickets={tickets}
@@ -173,8 +247,26 @@ function SidebarInner({
   );
 }
 
+const WIDTH_KEY = "ergon.sidebar.width";
+const MIN_W = 200;
+const MAX_W = 420;
+
 export function Sidebar(props: SidebarProps) {
   const isPhone = useMediaQuery("(max-width: 639px)");
+  const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(localStorage.getItem(WIDTH_KEY)) || 236)));
+  const resize = (w: number) => {
+    const next = Math.min(MAX_W, Math.max(MIN_W, Math.round(w)));
+    setWidth(next);
+    localStorage.setItem(WIDTH_KEY, String(next));
+  };
+  const drag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const move = (m: PointerEvent) => resize(m.clientX);
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
 
   if (isPhone) {
     return (
@@ -205,7 +297,10 @@ export function Sidebar(props: SidebarProps) {
             props.onNavigate(next);
           }}
           onAsk={props.onAsk}
+          teams={props.teams}
+          onOpenTeam={props.onOpenTeam}
           onSubmitTicket={props.onSubmitTicket}
+          onSaveIdentity={props.onSaveIdentity}
         />
       </VaulSideDrawer>
     );
@@ -214,10 +309,8 @@ export function Sidebar(props: SidebarProps) {
   return (
     <aside
       aria-label="Workspace sidebar"
-      className={cn(
-        "hidden shrink-0 border-r border-hairline bg-surface sm:block",
-        props.expanded ? "w-[236px]" : "w-[56px]"
-      )}
+      style={props.expanded ? { width } : undefined}
+      className={cn("relative hidden shrink-0 border-r border-hairline bg-surface sm:block", !props.expanded && "w-[56px]")}
     >
       <SidebarInner
         collapsed={!props.expanded}
@@ -235,8 +328,17 @@ export function Sidebar(props: SidebarProps) {
         onSignedOut={props.onSignedOut}
         onNavigate={props.onNavigate}
         onAsk={props.onAsk}
+        teams={props.teams}
+        onOpenTeam={props.onOpenTeam}
         onSubmitTicket={props.onSubmitTicket}
+        onSaveIdentity={props.onSaveIdentity}
       />
+      {props.expanded && (
+        <div role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin={MIN_W} aria-valuemax={MAX_W} aria-valuenow={width} tabIndex={0}
+          onPointerDown={drag}
+          onKeyDown={(e) => { if (e.key === "ArrowLeft") resize(width - 16); if (e.key === "ArrowRight") resize(width + 16); }}
+          className="absolute inset-y-0 -right-3 z-10 w-6 cursor-col-resize transition-colors hover:bg-hairline focus-visible:bg-hairline focus-visible:outline-none" />
+      )}
     </aside>
   );
 }

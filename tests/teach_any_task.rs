@@ -109,7 +109,7 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     std::fs::write(workspace.join("orders.csv"), orders).unwrap();
     std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
 
-    let build = |skip: bool, expect: &str| json!({"tool": "build_tool", "args": {"name": "Weekly order total", "description": "Adds up the week's orders", "params": ["path"], "source": tool_source(skip), "tests": tests_for(expect), "try_on": ["orders.csv"], "try_args": ["orders.csv"]}});
+    let build = |skip: bool, expect: &str| json!({"tool": "build_tool", "args": {"name": "Weekly order total", "description": "Adds up the week's orders", "params": ["path"], "source": tool_source(skip), "tests": tests_for(expect), "try_on": ["orders.csv"]}});
     let replies = vec![
         json!({"tool": "learn_task", "args": {"task": "the weekly order total", "video": "how-i-do-it.mp4"}}),
         json!({"steps": "1. Open orders.csv\n2. Add up the amount column\n3. Write the total in weekly-summary.md", "questions": "Which rows count?"}),
@@ -133,6 +133,7 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     let asked = seen.lock().unwrap();
     assert!(asked[0].contains("(Attached files: how-i-do-it.mp4)"), "the agent is told what was attached");
     let watch = asked.iter().find(|b| b.contains("image_url")).expect("frames were sent to the model");
+    assert!(asked.iter().any(|b| b.contains("call learn_task again with")), "learning points at the site reader");
     assert!(watch.contains("data:image/jpeg;base64,"), "pictures, not a file name");
     assert!(watch.matches("image_url").count() >= 6, "one picture per second of a 6 s clip");
     assert!(asked.iter().any(|b| b.contains("Open orders.csv") && b.contains("Ask before you build")), "the agent got the steps it saw and how to learn");
@@ -142,7 +143,7 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     // 2. The answer: it builds, tests on their example, tries it on copies of their real file, then asks.
     let before = seen.lock().unwrap().len();
     let reply = say(app, "Yes, that's it. Refunds count too for now; this sample should come to 47.50.");
-    const LEARN: &str = "call learn_task first";
+    const LEARN: &str = "call build_tool now";
     assert!(seen.lock().unwrap()[before].contains(LEARN), "the answer to its questions still counts as learning");
     assert!(reply.contains("waiting for your yes"), "{reply}");
     assert_eq!(std::fs::read_to_string(workspace.join("orders.csv")).unwrap(), orders, "their file is untouched");

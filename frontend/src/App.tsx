@@ -3,7 +3,7 @@ import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar } from "@/shell/Sidebar";
 import { TopBar } from "@/shell/TopBar";
-import { VoiceDrawer } from "@/shell/VoiceDrawer";
+import { VoiceCall } from "@/shell/VoiceCall";
 import { ManagementShell, type ManagementSection } from "@/shell/ManagementShell";
 import { CommandMenu } from "@/shell/CommandMenu";
 import { AuthGate } from "@/shell/AuthGate";
@@ -101,7 +101,7 @@ export function App() {
         : "light"
       : theme;
 
-  const agentName = ergon.identity.name?.trim() || "Companion";
+  const agentName = ergon.identity.name?.trim() || "Agent";
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -165,6 +165,8 @@ export function App() {
       onCancel={ergon.cancelRun}
       onUploadFiles={ergon.uploadFiles}
       onCardAction={ergon.handleCardAction}
+      onGoalFinished={ergon.reloadAuth}
+      files={ergon.files}
       onOpenLiveView={(swarmId) => {
         void ergon.loadSwarm(swarmId);
         navigateFace("live");
@@ -267,7 +269,13 @@ export function App() {
               navigateFace("chat");
               void ergon.sendMessage(text);
             }}
+            teams={ergon.tasks.filter((t) => (t.member_count ?? 0) > 0)}
+            onOpenTeam={(id) => {
+              void ergon.loadSwarm(id);
+              navigateFace("live");
+            }}
             onSubmitTicket={ergon.fileSupportTicket}
+            onSaveIdentity={ergon.saveIdentity}
           />
 
           <div className="flex min-w-0 max-w-full flex-1 flex-col overflow-hidden">
@@ -282,10 +290,11 @@ export function App() {
               onOpenCommandMenu={() => setCommandOpen(true)}
               onOpenInspector={() => setInspectorOpen(true)}
               callButton={
-                <VoiceDrawer
-                  threadId={ergon.threadId}
+                <VoiceCall
                   agentName={agentName}
-                  onTranscriptSent={() => void ergon.reloadAuth()}
+                  messages={ergon.messages}
+                  busy={ergon.busy}
+                  onSpeech={(text) => void ergon.sendMessage(text)}
                 />
               }
             />
@@ -295,7 +304,7 @@ export function App() {
               {ergon.face === "live" ? (
                 liveEl
               ) : ergon.face === "library" ? (
-                <Library files={ergon.files} />
+                <Library files={ergon.files} user={ergon.auth?.user?.id} />
               ) : ergon.face === "today" ? (
                 <Today
                   personName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || "You"}
@@ -303,10 +312,6 @@ export function App() {
                   busy={ergon.busy}
                   tasks={ergon.tasks}
                   files={ergon.files}
-                  onAsk={(text) => {
-                    navigateFace("chat");
-                    void ergon.sendMessage(text);
-                  }}
                   onWatch={(swarmId) => {
                     void ergon.loadSwarm(swarmId);
                     navigateFace("live");

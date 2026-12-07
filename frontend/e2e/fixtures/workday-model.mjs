@@ -11,6 +11,7 @@ const reply = (messages) => {
   if (/quote|estimate/.test(last)) {
     return JSON.stringify({ tool: 'flag_decision', args: { summary: 'Send Harbor Dental the quote for 12 task chairs ($4,680)?' } })
   }
+  if (/every open job/.test(last)) return done(['Every open job:', ...Array.from({ length: 12 }, (_, i) => `Job ${i + 1}, on time`)].join('\n'))
   if (/brief|week/.test(last)) return done('Three installs this week, two quotes waiting on you, and Northwind Seating is 4 days late.')
   return done('Done. I saved the notes to your workspace.')
 }

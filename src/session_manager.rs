@@ -7,11 +7,9 @@ use crate::tools::{atomic_write_bytes_with_mode, truncate};
 use crate::{Config, Store};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 const MAX_BOARD_MESSAGES: usize = 300;
 const LEGACY_SWARM_ID: &str = "legacy-sessions";
-static LEGACY_SHIM_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn board_path(person_data_dir: &Path) -> PathBuf {
     person_data_dir.join("session_board.json")
@@ -163,7 +161,7 @@ fn save_legacy_file_unlocked(person_data_dir: &Path, board: &SessionBoard) -> Re
 }
 
 pub fn load_board(person_data_dir: &Path) -> SessionBoard {
-    let _g = LEGACY_SHIM_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(board_path(person_data_dir));
     let sw_dir = legacy_swarm_dir(person_data_dir);
     let sw_msgs = board::load_board(&sw_dir);
     if !sw_msgs.is_empty() {
@@ -228,7 +226,7 @@ pub fn post_board_message(
         }
     };
 
-    let _g = LEGACY_SHIM_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(board_path(person_data_dir));
     let sw_dir = legacy_swarm_dir(person_data_dir);
     let io_lock = board::swarm_io_lock(&sw_dir);
     let _io = io_lock.lock().unwrap_or_else(|p| p.into_inner());

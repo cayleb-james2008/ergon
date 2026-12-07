@@ -47,6 +47,30 @@ pub(super) fn try_route_company_work(
             let brief = records::build_brief(&runtime.cfg, &person.name, &suite, &lib);
             respond_json(stream, 200, &brief)
         }
+        // Messages that go without asking: the list, the one-tap off, and the administrator's switch.
+        ("GET", "/api/trust") => {
+            let mut v = crate::trust::status(&runtime.cfg.data_dir);
+            v["can_switch"] = json!(!auth_enforced || principal.is_some_and(|p| p.role.is_admin()));
+            respond_json(stream, 200, &v)
+        }
+        ("POST", "/api/trust/revoke") => {
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            crate::trust::forget(&runtime.cfg.data_dir, body["key"].as_str().unwrap_or(""));
+            respond_json(stream, 200, &json!({"ok": true}))
+        }
+        ("POST", "/api/trust/switch") => {
+            if auth_enforced && !principal.is_some_and(|p| p.role.is_admin()) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let Some(on) = body["enabled"].as_bool() else {
+                return Some(respond_err(stream, 400, "enabled must be true or false"));
+            };
+            match crate::trust::set_enabled(&root_cfg.data_dir, on) {
+                Ok(()) => respond_json(stream, 200, &json!({"ok": true})),
+                Err(e) => respond_err(stream, 500, &e),
+            }
+        }
         ("GET", "/api/today") => {
             let mut today = records::build_today(&runtime.cfg);
             // Tripwire events from today join the stream — warnings and
@@ -117,6 +141,20 @@ pub(super) fn try_route_company_work(
                 Some((i, a)) => (i.to_string(), a.to_string()),
                 None => {
                     return Some(respond_err(stream, 404, "not found"))}
+            };
+            // Estimates wait in the estimator's own list; an administrator or project manager settles them from the Office desk.
+            let estimator_rt;
+            let runtime = {
+                let own = records::load_decisions(&runtime.cfg.data_dir).iter().any(|d| d["id"].as_str() == Some(id.as_str()));
+                let estimator = crate::desk::estimator_id(root_cfg);
+                let who = state.people.read().unwrap().people.iter().find(|p| p.id == estimator).cloned();
+                match who {
+                    Some(who) if !own && principal.is_some_and(|p| p.role.is_admin() || p.role == auth::Role::Pm) => {
+                        estimator_rt = runtime_for(state, &who);
+                        &estimator_rt
+                    }
+                    _ => runtime,
+                }
             };
             if action == "edit" {
                 let body = serde_json::from_slice::<Value>(&req.body).ok().and_then(|v| v["body"].as_str().map(str::to_string)).unwrap_or_default();
@@ -274,15 +312,7 @@ pub(super) fn try_route_company_work(
                     let tid = decision["thread_id"].as_str().unwrap_or("");
                     if !tid.is_empty() {
                         let mut store = runtime.store.lock().unwrap();
-                        store.push(
-                            tid,
-                            "step",
-                            &format!(
-                                "Decision settled — {}: {}",
-                                decision["summary"].as_str().unwrap_or(""),
-                                outcome
-                            ),
-                        );
+                        store.push(tid, "step", &settled_line(&decision, &outcome));
                         // The parked-delete note says the file is still
                         // there; once settled it must say what happened (ER1).
                         if let Some(path) = decision["path"].as_str().filter(|_| decision["kind"] == "delete") {
@@ -431,7 +461,7 @@ pub(super) fn try_route_company_work(
                             lib.get(item_id).map(|i| crate::upkeep::named_tools(&lib, &i.instructions)).unwrap_or_default()
                         };
                         ids.push(item_id.to_string());
-                        library::with_suite_lock(|| {
+                        library::with_suite_lock(&runtime.cfg.data_dir, || {
                             let mut suite = library::load_suite(&runtime.cfg.data_dir);
                             for id in &ids {
                                 suite.install(id);
@@ -559,7 +589,7 @@ pub(super) fn try_route_company_work(
                         match crate::upkeep::publish_workflow(&mut lib, &offer, &person.id) {
                             Ok(item) => {
                                 lib.save(&root_cfg.data_dir);
-                                library::with_suite_lock(|| {
+                                library::with_suite_lock(&runtime.cfg.data_dir, || {
                                     let mut suite = library::load_suite(&runtime.cfg.data_dir);
                                     suite.install(&item.id);
                                     library::save_suite(&runtime.cfg.data_dir, &suite);
@@ -583,7 +613,7 @@ pub(super) fn try_route_company_work(
                         )) {
                             Ok(item) => {
                                 lib.save(&root_cfg.data_dir);
-                                library::with_suite_lock(|| {
+                                library::with_suite_lock(&runtime.cfg.data_dir, || {
                                     let mut suite =
                                         library::load_suite(&runtime.cfg.data_dir);
                                     suite.install(&item.id);
@@ -634,6 +664,33 @@ pub(super) fn try_route_company_work(
             match crate::import::forget(&root_cfg.data_dir, &name) {
                 Ok(true) => respond_json(stream, 200, &json!({ "deleted": true })),
                 Ok(false) => respond_err(stream, 404, "no such source"),
+                Err(e) => respond_err(stream, 400, &e),
+            }
+        }
+        // One-file company preset: GET exports this box's customizations; POST previews
+        // ({"preset": {...}}) or applies ({"preset": {...}, "apply": true}) one. Admins only.
+        (m, "/api/company/preset") if m == "GET" || m == "POST" => {
+            if auth_enforced && !principal.is_some_and(|p| p.role.is_admin()) {
+                return Some(respond_err(stream, 403, "forbidden: only admins can export or apply a company preset"));
+            }
+            if m == "GET" {
+                let name = query_param(&req.query, "name").unwrap_or_else(|| "company".into());
+                return Some(respond_json(stream, 200, &preset::export(&root_cfg.data_dir, &name, records::now_millis())));
+            }
+            let body: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let apply = body["apply"].as_bool() == Some(true);
+            let res = if apply { preset::apply(&root_cfg.data_dir, &body["preset"]) } else { preset::preview(&root_cfg.data_dir, &body["preset"]) };
+            match res {
+                Ok(plan) => {
+                    if apply {
+                        *state.library.lock().unwrap_or_else(|p| p.into_inner()) = library::Library::load(&root_cfg.data_dir);
+                    }
+                    let files: Vec<Value> = plan.iter().map(|(p, s)| json!({"file": p, "state": s})).collect();
+                    respond_json(stream, 200, &json!({"applied": apply, "files": files}))
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
@@ -700,6 +757,30 @@ pub(super) fn try_route_company_work(
             match company_db::delete_company_memory(&root_cfg.data_dir, caller_role, &id) {
                 Ok(true) => respond_json(stream, 200, &json!({ "deleted": true, "id": id })),
                 Ok(false) => respond_err(stream, 404, "company memory entry not found"),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("PATCH", path) if path.starts_with("/api/company/memory/") => {
+            let id = percent_decode(path.trim_start_matches("/api/company/memory/"));
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            match company_db::update_company_memory(
+                &root_cfg.data_dir,
+                caller_role,
+                &id,
+                parsed["category"].as_str(),
+                parsed["scope"].as_str(),
+                parsed["content"].as_str(),
+            ) {
+                Ok(Some(entry)) => respond_json(stream, 200, &json!({ "entry": entry.to_json() })),
+                Ok(None) => respond_err(stream, 404, "company memory entry not found"),
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
@@ -1415,15 +1496,14 @@ pub(super) fn try_route_company_work(
             let top = query_param(&req.query, "top")
                 .and_then(|s| s.trim().parse::<usize>().ok())
                 .unwrap_or(20);
-            let items: Vec<Value> = hindsight_memory::memory_recall(
-                &runtime.cfg.data_dir,
-                &query,
-                kind.as_deref(),
-                top,
-            )
-            .into_iter()
-            .map(|i| i.to_json())
-            .collect();
+            let all = query_param(&req.query, "all").is_some();
+            let found = if all {
+                hindsight_memory::memory_all(&runtime.cfg.data_dir)
+            } else {
+                hindsight_memory::memory_recall(&runtime.cfg.data_dir, &query, kind.as_deref(), top)
+            };
+            let links = if all { hindsight_memory::memory_links(&found, 3) } else { Vec::new() };
+            let items: Vec<Value> = found.into_iter().map(|i| i.to_json()).collect();
             let counts = hindsight_memory::memory_counts(&runtime.cfg.data_dir);
             respond_json(
                 stream,
@@ -1431,9 +1511,18 @@ pub(super) fn try_route_company_work(
                 &json!({
                     "ok": true,
                     "items": items,
+                    "links": links,
                     "counts": counts,
                 }),
             )
+        }
+        ("DELETE", path) if path.starts_with("/api/memory/hindsight/") => {
+            let id = percent_decode(path.trim_start_matches("/api/memory/hindsight/"));
+            match hindsight_memory::memory_forget(&runtime.cfg.data_dir, &id) {
+                Ok(true) => respond_json(stream, 200, &json!({ "ok": true, "id": id })),
+                Ok(false) => respond_err(stream, 404, "memory not found"),
+                Err(e) => respond_err(stream, 500, &e),
+            }
         }
         ("POST", "/api/memory/hindsight/retain") => {
             let parsed: Value = match serde_json::from_slice(&req.body) {

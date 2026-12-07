@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarClock, Check, Clock, Globe, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, Clock, FolderOpen, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
+import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
+import type { WorkspaceFile } from "@/lib/api";
+import { Prose } from "@/components/Prose";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,16 +22,16 @@ import { PhasePill, Tag } from "@/parts";
 import { announce } from "@/lib/announce";
 import {
   adoptBreakthrough,
+  call,
   createGoal,
   getGoals,
   getPlaybookRecommendations,
-  publishInteractiveArtifact,
   quickScheduleRoutine,
   shareBreakthrough,
+  startGoalRun,
   stopGoal,
   tickGoal,
   type GoalLoop,
-  type InteractiveArtifactPayload,
   type PlaybookRecommendation,
 } from "@/lib/api";
 import {
@@ -39,7 +42,6 @@ import {
   type UiCardActionPayload,
 } from "@/lib/v050";
 import { cn } from "@/lib/utils";
-import { PublishedLinks } from "@/cards/PublishedLinks";
 
 const FALLBACK_STARTERS: PlaybookRecommendation[] = [
   {
@@ -125,7 +127,10 @@ export function ChatSpine({
   onUploadFiles,
   onCardAction,
   onOpenLiveView,
+  onGoalFinished,
+  files = [],
 }: {
+  files?: WorkspaceFile[];
   threadId: string;
   identity: AgentIdentity;
   messages: ChatMessageEntry[];
@@ -141,8 +146,10 @@ export function ChatSpine({
   onUploadFiles: (files: FileList | File[]) => Promise<number>;
   onCardAction: (cardId: string, payload: UiCardActionPayload) => Promise<boolean>;
   onOpenLiveView: (swarmId: string) => void;
+  /** A background goal ended: its message is waiting in this chat. */
+  onGoalFinished?: () => void;
 }) {
-  const agentName = identity.name?.trim() || "Companion";
+  const agentName = identity.name?.trim() || "Agent";
   const scrollRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -150,6 +157,12 @@ export function ChatSpine({
   const initialScrolledRef = useRef(false);
   const [attachHint, setAttachHint] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [companyFiles, setCompanyFiles] = useState<WorkspaceFile[]>([]);
+  // Company files can be named in an answer too, so they get cards like the person's own.
+  useEffect(() => {
+    if (busy) return;
+    void call<{ files?: WorkspaceFile[] }>("/api/company/files").then((r) => r.ok && setCompanyFiles(r.data.files ?? []));
+  }, [busy, messages.length]);
 
   const [suggestions, setSuggestions] = useState<PlaybookRecommendation[]>(FALLBACK_STARTERS);
   const [activeAction, setActiveAction] = useState<{
@@ -165,8 +178,8 @@ export function ChatSpine({
   const [scheduleName, setScheduleName] = useState("");
   const [scheduling, setScheduling] = useState(false);
   const [scheduledIds, setScheduledIds] = useState<Record<string, string>>({});
-  const [publishingMsgId, setPublishingMsgId] = useState<string | null>(null);
-  const [publishedByMsg, setPublishedByMsg] = useState<Record<string, InteractiveArtifactPayload>>({});
+  const [savingMsgId, setSavingMsgId] = useState<string | null>(null);
+  const [savedMsgs, setSavedMsgs] = useState<Set<string>>(new Set());
 
   const [goalPanelOpen, setGoalPanelOpen] = useState(false);
   const [goals, setGoals] = useState<GoalLoop[]>([]);
@@ -200,6 +213,25 @@ export function ChatSpine({
     };
   }, [threadId]);
 
+  // While a goal runs, its milestones appear here on their own.
+  const anyGoalActive = goals.some((g) => g.status === "active");
+  useEffect(() => {
+    if (!anyGoalActive) return;
+    const t = window.setInterval(
+      () =>
+        void getGoals().then((r) => {
+          if (!r.ok) return;
+          setGoals((prev) => {
+            const ended = r.data.goals.some((g) => g.status !== "active" && prev.find((p) => p.id === g.id)?.status === "active");
+            if (ended) onGoalFinished?.();
+            return r.data.goals;
+          });
+        }),
+      5000
+    );
+    return () => window.clearInterval(t);
+  }, [anyGoalActive, onGoalFinished]);
+
   const handleCreateGoal = async (e: FormEvent) => {
     e.preventDefault();
     const objective = goalObjective.trim();
@@ -214,9 +246,11 @@ export function ChatSpine({
     if (res.ok) {
       setGoals((prev) => [res.data.goal, ...prev]);
       setGoalObjective("");
-      setGoalPanelOpen(false);
-      toast.success("Work added to your tracker. Review the result before marking it done.");
-      await onSend(objective);
+      const run = await startGoalRun(res.data.goal.id, objective);
+      if (run.ok) {
+        void getGoals().then((r) => r.ok && setGoals(r.data.goals));
+        toast.success("Your assistant is on it in the background. Keep chatting.");
+      } else toast.error(run.error || "Could not start this work.");
     } else {
       toast.error(res.error || "Could not track this work.");
     }
@@ -245,15 +279,20 @@ export function ChatSpine({
     }
   }, [busy, thoughts.length]);
 
+  // A new answer or card: show it from the question down, so a long one starts at its first line.
+  useEffect(() => {
+    const asked = scrollRef.current?.querySelectorAll("[data-asked]");
+    asked?.[asked.length - 1]?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [messages.length, busy]);
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (e.nativeEvent.isComposing || e.keyCode === 229) {
         return;
       }
-      if (!busy && !uploading && draft.trim()) {
-        void onSend();
-      }
+      if (busy && draft.trim()) toast.info("Still working on your last ask. Press Stop to cancel it, or wait for the answer.");
+      else if (!busy && !uploading && draft.trim()) void onSend();
     }
   };
 
@@ -329,7 +368,7 @@ export function ChatSpine({
                           >
                             <div className="flex w-full min-w-0 flex-col gap-1">
                               <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                                <span className="truncate text-ui font-medium text-ink">
+                                <span className="line-clamp-2 min-w-0 text-ui font-medium text-ink">
                                   {scrubUserText(item.title)}
                                 </span>
                                 <Play
@@ -403,19 +442,16 @@ export function ChatSpine({
                   setActiveAction({ msgId: msg.id, mode: "schedule" });
                 };
 
-                const handlePublishInteractiveReply = async () => {
-                  setPublishingMsgId(msg.id);
-                  const res = await publishInteractiveArtifact({
-                    title: summarizeForTitle(prevUserPrompt),
-                    summary: summarizeForTitle(msg.content),
-                    markdown: msg.content,
-                  });
-                  setPublishingMsgId(null);
+                const saveReplyToCompanyFiles = async () => {
+                  setSavingMsgId(msg.id);
+                  const name = summarizeForTitle(prevUserPrompt).replace(/[^\w ()-]+/g, "").trim().slice(0, 80) || "Reply";
+                  const res = await call("/api/company/files", { method: "POST", body: { path: `${name}.md`, content: msg.content } });
+                  setSavingMsgId(null);
                   if (res.ok) {
-                    setPublishedByMsg((prev) => ({ ...prev, [msg.id]: res.data }));
-                    toast.success("Shared as a page.");
+                    setSavedMsgs((prev) => new Set(prev).add(msg.id));
+                    toast.success("Saved to the company files.");
                   } else {
-                    toast.error(res.error || "Could not share it as a page.");
+                    toast.error(res.error || "Could not save it to the company files.");
                   }
                 };
 
@@ -460,6 +496,7 @@ export function ChatSpine({
                 return (
                   <article
                     key={msg.id}
+                    data-asked={isUser || undefined}
                     className={cn(
                       "flex w-full min-w-0 max-w-full flex-col gap-2.5",
                       isUser ? "items-end" : "items-start"
@@ -474,7 +511,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {scrubUserText(msg.content)}
+                        {isUser ? scrubUserText(msg.content) : <Prose text={scrubUserText(msg.content)} />}
                       </div>
                     )}
 
@@ -501,6 +538,22 @@ export function ChatSpine({
                         ))}
                       </div>
                     )}
+
+                    {isCompletedAssistant && (() => {
+                      // Files the answer names ride along as small cards, so they open in one tap.
+                      const text = msg.content.toLowerCase();
+                      const named = [...files.map((f) => ({ f, company: false })), ...companyFiles.filter((c) => !files.some((f) => f.name === c.name)).map((f) => ({ f, company: true }))]
+                        .filter(({ f }) => f.name && text.includes(f.name.toLowerCase())).slice(0, 4);
+                      return named.length > 0 && (
+                        <ul className="flex w-full min-w-0 flex-wrap gap-2" aria-label="Files in this answer">
+                          {named.map(({ f, company }) => (
+                            <li key={`${company}-${f.path}`} className="min-w-0 max-w-full rounded-xl border border-hairline bg-surface p-1">
+                              <FilePreviewTrigger file={f} company={company} />
+                            </li>
+                          ))}
+                        </ul>
+                      );
+                    })()}
 
                     {msg.mcp_app_url && (
                       <div className="w-full min-w-0 max-w-full">
@@ -546,20 +599,15 @@ export function ChatSpine({
                           <Button
                             variant="ghost"
                             size="xs"
-                            loading={publishingMsgId === msg.id}
-                            onClick={() => void handlePublishInteractiveReply()}
+                            loading={savingMsgId === msg.id}
+                            onClick={() => void saveReplyToCompanyFiles()}
                             className="h-7 gap-1.5 px-2 text-xs text-ink-2 hover:text-ink"
                           >
-                            <Globe className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                            <span>
-                              {publishedByMsg[msg.id] ? "Update shared page" : "Share as a page"}
-                            </span>
+                            <FolderOpen className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                            <span>{savedMsgs.has(msg.id) ? "Saved to company files" : "Save to company files"}</span>
                           </Button>
                         </div>
 
-                        {publishedByMsg[msg.id] && (
-                          <PublishedLinks page={publishedByMsg[msg.id]} />
-                        )}
 
                         {isSharing && (
                           <form
@@ -634,7 +682,7 @@ export function ChatSpine({
                           <div className="flex w-full min-w-0 flex-col gap-2.5 rounded-lg border border-hairline bg-surface p-3 shadow-card">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-medium text-ink">
-                                Pick a recurring cadence
+                                How often?
                               </span>
                               <Button
                                 variant="ghost"
@@ -717,13 +765,13 @@ export function ChatSpine({
 
             <form onSubmit={(e) => void handleCreateGoal(e)} className="flex flex-col gap-2">
               <label htmlFor="tracked-work" className="text-sm font-medium text-ink">What would you like help with?</label>
-              <p className="text-xs text-ink-2">Your assistant will work on this in chat. Review the result and mark it done yourself.</p>
+              <p className="text-xs text-ink-2">Your assistant plans it, brings in helpers where that is faster, and keeps working in the background. You can keep chatting, and it asks you before anything that sends or changes something.</p>
               <Input id="tracked-work" value={goalObjective} onChange={(e) => setGoalObjective(e.target.value)}
                 placeholder="For example, prepare a quote for the cabinet repair" maxLength={400} />
               <div className="flex justify-end">
                 <Button type="submit" size="sm" loading={savingGoal} disabled={!goalObjective.trim() || busy || uploading}>
                   <Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  Send and track
+                  Start goal
                 </Button>
               </div>
             </form>
@@ -743,11 +791,16 @@ export function ChatSpine({
                           tone={g.status === "achieved" ? "active" : g.status === "active" ? "info" : "inactive"}
                         />
                       </div>
-                      {g.objective !== g.title && <p className="mt-0.5 text-ink-2">{scrubUserText(g.objective)}</p>}
+                      <p className="mt-0.5 text-ink-2">
+                        {scrubUserText(g.history?.at(-1)?.note || (g.status === "active" ? "Getting started…" : g.objective))}
+                      </p>
                     </div>
                     {g.status === "active" && (
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {g.finish_criteria.length === 1 && g.finish_criteria[0].metric === "Completed" && (
+                        {g.thread_id && (
+                          <Button variant="outline" size="xs" onClick={() => onOpenLiveView(g.thread_id!)}>Watch</Button>
+                        )}
+                        {!g.thread_id && g.finish_criteria.length === 1 && g.finish_criteria[0].metric === "Completed" && (
                           <Button variant="outline" size="xs" onClick={async () => {
                             const r = await tickGoal(g.id, { current_values: { Completed: 1 }, cost_usd: 0, note: "Marked done after review." });
                             if (r.ok) {

@@ -15,12 +15,10 @@ use crate::{connectors, mcp, parse_url_host_port, plugin_cloud, records, Config}
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static PLUGINS_LOCK: Mutex<()> = Mutex::new(());
 
-fn with_plugins_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = PLUGINS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_plugins_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(plugins_path(dir));
     f()
 }
 
@@ -175,7 +173,7 @@ pub fn catalog_for_person(person_data_dir: &Path) -> Vec<DynamicPluginSpec> {
     let root = records::infer_root_data_dir(person_data_dir);
     let mut list = plugin_registry::merged_catalog(&root);
     let mut seen: HashSet<String> = list.iter().map(|p| p.id.clone()).collect();
-    let store = with_plugins_lock(|| {
+    let store = with_plugins_lock(person_data_dir, || {
         let path = plugins_path(person_data_dir);
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return BTreeMap::new();
@@ -433,7 +431,7 @@ fn list_plugins_with_scan(person_data_dir: &Path, rescan_host: bool) -> Value {
     let ms_label = plugin_cloud::connected_account_label(person_data_dir, "microsoft");
 
     let catalog = catalog_for_person(person_data_dir);
-    let store = with_plugins_lock(|| PluginsStore::load_unlocked(person_data_dir));
+    let store = with_plugins_lock(person_data_dir, || PluginsStore::load_unlocked(person_data_dir));
     let mut plugins = Vec::with_capacity(catalog.len());
     let mut enabled_count = 0usize;
     let mut local_active = 0usize;
@@ -507,7 +505,7 @@ fn list_plugins_with_scan(person_data_dir: &Path, rescan_host: bool) -> Value {
 
 pub fn recommendations_json(person_data_dir: &Path, rescan_host: bool) -> Value {
     let full = list_plugins_with_scan(person_data_dir, rescan_host);
-    let dismissed_count = with_plugins_lock(|| {
+    let dismissed_count = with_plugins_lock(person_data_dir, || {
         PluginsStore::load_unlocked(person_data_dir)
             .dismissed_recommendations
             .len()
@@ -525,7 +523,7 @@ pub fn dismiss_recommendation(person_data_dir: &Path, plugin_id: &str) -> Result
     if key.is_empty() {
         return Err("plugin_id is required".to_string());
     }
-    with_plugins_lock(|| {
+    with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         if !store.dismissed_recommendations.iter().any(|x| x == &key) {
             store.dismissed_recommendations.push(key);
@@ -536,7 +534,7 @@ pub fn dismiss_recommendation(person_data_dir: &Path, plugin_id: &str) -> Result
 }
 
 pub fn reset_dismissed_recommendations(person_data_dir: &Path) -> Result<Value, String> {
-    with_plugins_lock(|| {
+    with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         store.dismissed_recommendations.clear();
         store.save_unlocked(person_data_dir)
@@ -558,7 +556,7 @@ pub fn toggle_plugin(
         }
     }
 
-    with_plugins_lock(|| {
+    with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         let cur = store
             .settings
@@ -627,7 +625,7 @@ pub fn install_registry_plugin(
         plugin_registry::build_mcp_server_from_plugin(person_data_dir, &spec, credentials)?;
 
     let now = records::now_millis();
-    with_plugins_lock(|| {
+    with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         store.installed.insert(
             spec.id.clone(),
@@ -671,7 +669,7 @@ pub fn uninstall_registry_plugin(
     if key.is_empty() {
         return Err((400, "plugin_id is required".to_string()));
     }
-    let removed_mcp_id = with_plugins_lock(|| {
+    let removed_mcp_id = with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         let rec = store.installed.remove(key);
         if let Some(s) = store.settings.get_mut(key) {
@@ -715,15 +713,35 @@ pub fn prompt_summary(person_data_dir: &Path) -> String {
             ("microsoft", "Microsoft 365 mail, calendar and files", "outlook-mail"),
             ("google", "Gmail, Google Calendar and Drive", "google-gmail"),
         ] {
-            let signed_in = arr.iter().any(|p| p["oauth_provider"] == provider && p["oauth_connected"] == true);
-            if !signed_in && plugin_cloud::is_provider_configured(&root, provider) {
+            if !oauth_signed_in(arr, provider) && plugin_cloud::is_provider_configured(&root, provider) {
                 lines.push(format!(
-                    "         - {label}: your person has NOT signed in yet. When a task needs it, call {call} read_inbox once (that shows them a sign-in button), then finish and say so."
+                    "         - {label}: your person has NOT signed in yet. When a task needs it, call {call} read_inbox once (that shows them a sign-in button), do the rest of the ask, and say in one sentence that this part waits for the button."
                 ));
             }
         }
     }
     lines.join("\n")
+}
+
+fn oauth_signed_in(plugins: &[Value], provider: &str) -> bool {
+    plugins.iter().any(|p| p["oauth_provider"] == provider && p["oauth_connected"] == true)
+}
+
+/// Apps the task names that the company has set up and this person has not signed in to yet:
+/// `(plugin id, plain name)`. The chat shows their sign-in button before the agent starts.
+pub fn signin_wanted(person_data_dir: &Path, task: &str) -> Vec<(&'static str, &'static str)> {
+    let data = list_plugins_json(person_data_dir);
+    let Some(arr) = data["plugins"].as_array() else { return Vec::new() };
+    let root = records::infer_root_data_dir(person_data_dir);
+    let low = task.to_ascii_lowercase();
+    let apps = [
+        ("microsoft", "outlook-mail", "Outlook", &["outlook", "microsoft", "m365", "office 365", "onedrive", "sharepoint", "hotmail"][..]),
+        ("google", "google-gmail", "Gmail", &["gmail", "google", "gdrive", "g suite"][..]),
+    ];
+    let set_up: Vec<_> = apps.iter().filter(|a| plugin_cloud::is_provider_configured(&root, a.0) && !oauth_signed_in(arr, a.0)).collect();
+    // "my email" with both suites open is ambiguous: wait for the person to say which.
+    let generic = set_up.len() == 1 && low.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "email" | "emails" | "mail" | "inbox" | "calendar"));
+    set_up.into_iter().filter(|a| generic || a.3.iter().any(|w| low.contains(w))).map(|a| (a.1, a.2)).collect()
 }
 
 /// The actions of one listed plugin, with what each takes.
@@ -871,7 +889,18 @@ pub fn execute_plugin_action(
             args,
             configured: &[],
         });
-    if act_spec.requires_approval && !asked {
+    // Plain mail to someone the person chose to stop being asked about goes straight out (see `trust`).
+    let profile = crate::load_workspace_policy(&cfg.data_dir).profile;
+    let trust_key = (act_spec.name == "send_mail" && resolved_mode == "cloud" && profile != "strict_client" && profile != "air_gapped"
+        // Only a real send through the signed-in account: never a linked webhook, never a switched-off send.
+        && crate::connectors::mail_send_enabled() && plugin_cloud::signed_in(cfg, &spec.id))
+        .then(|| crate::trust::key(&spec.id, args, false))
+        .flatten();
+    let trusted = trust_key.as_deref().is_some_and(|k| {
+        let summary = format!("\"{}\" to {}", crate::truncate(args["subject"].as_str().unwrap_or("(no subject)"), 120), k.split_once(':').map_or(k, |(_, to)| to));
+        crate::trust::take(&cfg.data_dir, k, &summary)
+    });
+    if act_spec.requires_approval && !asked && !trusted {
         let preview = crate::truncate(&serde_json::to_string(args).unwrap_or_default(), 320);
         let summary = format!(
             "{} · {} ({})",
@@ -898,6 +927,7 @@ pub fn execute_plugin_action(
                 "linked_connector_id": current["linked_connector_id"].clone(),
                 "linked_mcp_server_id": current["linked_mcp_server_id"].clone(),
                 "args": args.clone(),
+                "trust_key": trust_key,
             }),
         );
         return Ok((
@@ -968,7 +998,7 @@ pub fn execute_plugin_action(
         }
         return Err(match plugin_cloud::provider_for_plugin(&spec.id) {
             Some(p) if plugin_cloud::is_provider_configured(&records::infer_root_data_dir(&cfg.data_dir), p) => format!(
-                "{} is not signed in yet. Your person now sees a sign-in button in this chat: finish, and tell them in one sentence to press it and ask again.",
+                "{} is not signed in yet. Your person now sees a sign-in button in this chat: do every other part of the ask, then say in one sentence that this part waits for the button.",
                 spec.name
             ),
             _ => format!("{} is not connected, and an administrator has to set it up for the company first. Do not retry it in this task: tell your person and do the rest from their files.", spec.name),

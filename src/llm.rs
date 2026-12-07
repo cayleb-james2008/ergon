@@ -306,6 +306,12 @@ fn consume_openai_sse_data_line(
     else {
         return false;
     };
+    if let (Some(think), Some(target)) = (
+        delta.get("reasoning_content").or_else(|| delta.get("reasoning")).and_then(|c| c.as_str()).filter(|t| !t.is_empty()),
+        stream_target,
+    ) {
+        target.events.publish_reasoning_delta(target.person_id, target.run_id, target.thread_id, think, target.step_index);
+    }
     if let Some(text) = delta.get("content").and_then(|c| c.as_str()) {
         if !text.is_empty() && content_buf.len() < MAX_SSE_STREAM_BYTES {
             content_buf.push_str(text);
@@ -435,7 +441,11 @@ fn consume_anthropic_sse_data_line(
                 return false;
             };
             let dtype = delta.get("type").and_then(|t| t.as_str()).unwrap_or("");
-            if dtype == "text_delta" {
+            if dtype == "thinking_delta" {
+                if let (Some(think), Some(target)) = (delta.get("thinking").and_then(|t| t.as_str()).filter(|t| !t.is_empty()), stream_target) {
+                    target.events.publish_reasoning_delta(target.person_id, target.run_id, target.thread_id, think, target.step_index);
+                }
+            } else if dtype == "text_delta" {
                 if let Some(text) = delta.get("text").and_then(|t| t.as_str()) {
                     if !text.is_empty() && content_buf.len() < MAX_SSE_STREAM_BYTES {
                         content_buf.push_str(text);
@@ -491,6 +501,14 @@ fn ran_on(text: &str, len_before: usize) -> bool {
     let mut objects = serde_json::Deserializer::from_str(text).into_iter::<Value>();
     matches!(objects.next(), Some(Ok(v)) if v.get("tool").is_some() || v.get("done").is_some())
         && !text[objects.byte_offset()..].trim().is_empty()
+}
+
+/// Whether a streamed reply is stuck on one short piece, over and over. Seen with a real model: 200 KB of the same
+/// tag, three minutes of waiting. What came before it is judged like any other reply.
+fn stuck(text: &str) -> bool {
+    let b = text.as_bytes();
+    let Some(tail) = b.len().checked_sub(3000).map(|from| &b[from..]) else { return false };
+    (1..=100).any(|p| tail[p..] == tail[..tail.len() - p])
 }
 
 fn finalize_sse_reply(
@@ -732,6 +750,19 @@ pub fn think_next_step(on: bool) {
     THINK.with(|t| t.set(on));
 }
 
+/// Whether a failed call is the service's passing trouble (overloaded, rate limited, unreachable).
+pub fn may_pass(friendly: &str) -> bool {
+    ["The AI model service is busy", "The AI model service is having trouble", "Ergon could not reach the AI model"]
+        .iter()
+        .any(|p| friendly.starts_with(p))
+}
+
+/// How long a task waits for a service in trouble before it gives up. A model on this computer is down, not busy.
+pub fn patience(cfg: &Config) -> std::time::Duration {
+    let secs = std::env::var("ERGON_MODEL_PATIENCE_SECS").ok().and_then(|v| v.trim().parse().ok());
+    std::time::Duration::from_secs(secs.unwrap_or(if crate::is_loopback_url(&cfg.model_base_url) { 0 } else { 120 }))
+}
+
 pub fn call_model_with_usage_streaming(
     cfg: &Config,
     session: &str,
@@ -763,11 +794,80 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
+/// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
     session: &str,
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    let out = call_in_line(cfg, session, messages, stream_target);
+    let Err(e) = &out else { return out };
+    if !(looks_like_quota_text(e) || e.contains("HTTP 402")) {
+        return out;
+    }
+    let own = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
+    crate::model_gate::mark_out_of_quota(&own);
+    match crate::model_gate::fallback_for(&own) {
+        Some((base, id, key)) => {
+            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's model instead");
+            let company = Config { model_base_url: base, model_id: id, api_key: key, ..cfg.clone() };
+            call_in_line(&company, session, messages, stream_target)
+        }
+        _ => out,
+    }
+}
+
+/// Waits its turn in the shared line for this key (fair per person: each person's data folder is their own), tells the person if it has to wait, then calls the model.
+fn call_in_line(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    if let Some(no) = crate::model_router::local_only_refusal(cfg) {
+        return Err(no.to_string());
+    }
+    let lane = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
+    let note = |done: bool, ahead: usize| {
+        if let Some(t) = stream_target {
+            t.events.publish(
+                "thought_delta",
+                t.person_id,
+                t.run_id,
+                t.thread_id,
+                json!({
+                    "run_id": t.run_id, "thread_id": t.thread_id, "agent": "ergon", "id": format!("{}-line", t.run_id),
+                    "stage": "Waiting for the AI",
+                    "text": if done { "Your turn came up.".to_string() } else {
+                        format!("Many people are using the AI right now. Yours is in line ({ahead} ahead) and will start by itself.") },
+                    "elapsed_ms": 0, "done": done, "ts_ms": crate::records::now_millis(),
+                }),
+            );
+        }
+    };
+    let mut waited = false;
+    let permit = crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
+        waited = true;
+        note(false, ahead);
+    })?;
+    if waited {
+        note(true, 0);
+    }
+    let out = call_model_inner(cfg, session, messages, stream_target, &lane);
+    if out.is_ok() {
+        crate::model_gate::calm(&lane);
+    }
+    drop(permit);
+    out
+}
+
+fn call_model_inner(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+    lane: &str,
 ) -> Result<(Value, ModelCallUsage), String> {
     if !cfg.model_configured() {
         return Err(NO_KEY_ERROR.to_string());
@@ -849,11 +949,13 @@ fn call_model_with_usage_streaming_raw(
             r
         };
         let can_retry = attempt < MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
+        // "Slow down" answers get more tries: the shared line already paces everyone.
+        let can_retry_busy = attempt < 3 * MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
         match req.send_json(payload.clone()) {
             Ok(r) => break r,
             // A 429 that says the plan is out of quota will not clear in a few
             // seconds: report it now instead of waiting through the retries.
-            Err(ureq::Error::Status(429, r)) if can_retry => {
+            Err(ureq::Error::Status(429, r)) if can_retry_busy => {
                 let retry_after = r.header("retry-after").map(str::to_string);
                 let body = r.into_string().unwrap_or_default();
                 if looks_like_quota_text(&body) {
@@ -862,8 +964,10 @@ fn call_model_with_usage_streaming_raw(
                         truncate(&body, 400)
                     ));
                 }
-                // A per-minute limit needs longer than a blip: 6 s, 16 s, 36 s unless the service says.
+                // A per-minute limit needs longer than a blip: 6 s, 16 s, 36 s unless the service says. The
+                // whole key pauses for it together.
                 let wait = retry_after.as_deref().map_or(retry_delay(attempt, None) * 4, |v| retry_delay(attempt, Some(v)));
+                crate::model_gate::slow_down(lane, Some(wait));
                 crate::logging::warn(
                     "ergon::model",
                     &format!(
@@ -968,7 +1072,7 @@ fn call_model_with_usage_streaming_raw(
                     stream_target,
                 )
             };
-            if done || ran_on(&content_buf, len_before) {
+            if done || ran_on(&content_buf, len_before) || (content_buf.len() > len_before && stuck(&content_buf)) {
                 break;
             }
         }
@@ -1064,6 +1168,12 @@ fn normalize_model_reply(mut v: Value) -> Value {
                 }
             }
         }
+        // Finishing sometimes arrives dressed as a tool call.
+        if obj.get("tool").and_then(Value::as_str) == Some("done") {
+            if let Some(summary) = obj.get("args").and_then(|x| x.get("summary")).or_else(|| obj.get("summary")).cloned() {
+                return serde_json::json!({"done": true, "summary": summary});
+            }
+        }
         if obj.contains_key("tool") && !obj.get("args").is_some_and(|a| a.is_object()) {
             let mut extra = serde_json::Map::new();
             let keys: Vec<String> = obj
@@ -1144,12 +1254,90 @@ fn extract_first_json_object(s: &str) -> Option<Value> {
 
 /// Some models write calls in their own tags now and then: `<tool_call:id>write_file{"path": ...}`. The first one counts.
 fn tagged_tool_call(s: &str) -> Option<Value> {
+    arg_pair_call(s).or_else(|| dsml_call(s)).or_else(|| json_tagged_call(s))
+}
+
+/// DeepSeek's own call format: `<｜DSML｜invoke name="x"><｜DSML｜parameter name="k" string="true">v</｜DSML｜parameter>`.
+fn dsml_call(s: &str) -> Option<Value> {
+    let a = s.find("invoke name=\"")? + 13;
+    let name = &s[a..a + s[a..].find('"')?];
+    let (mut args, mut rest) = (serde_json::Map::new(), &s[a..]);
+    while let Some(p) = rest.find("parameter name=\"") {
+        rest = &rest[p + 16..];
+        let key = &rest[..rest.find('"')?];
+        let open = rest.find('>')? + 1;
+        let close = open + rest[open..].find("</")?;
+        let (head, v) = (&rest[..open], rest[open..close].trim());
+        let plain = head.contains("string=\"true\"");
+        args.insert(key.to_string(), if plain { json!(v) } else { serde_json::from_str(v).unwrap_or(json!(v)) });
+        rest = &rest[close..];
+    }
+    (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
+}
+
+/// `<tool_call>name<arg_key>path</arg_key><arg_value>a.md</arg_value>...`: every key/value pair is one argument.
+fn arg_pair_call(s: &str) -> Option<Value> {
+    let call = &s[s.find("<tool_call")?..];
+    let call = &call[call.find('>')? + 1..];
+    let name: String = call.trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect();
+    let tag = |t: &str, from: &str| -> Option<(String, usize)> {
+        let a = from.find(&format!("<{t}"))?;
+        let open_end = a + from[a..].find('>')? + 1;
+        let close = open_end + from[open_end..].find(&format!("</{t}"))?;
+        Some((from[open_end..close].trim().to_string(), close + from[close..].find('>')? + 1))
+    };
+    let (mut args, mut rest) = (serde_json::Map::new(), call);
+    while let Some((k, used)) = tag("arg_key", rest) {
+        let (v, used2) = tag("arg_value", &rest[used..])?;
+        args.insert(k, serde_json::from_str(&v).ok().filter(|j: &Value| !j.is_string()).unwrap_or(json!(v)));
+        rest = &rest[used + used2..];
+    }
+    (!name.is_empty() && !args.is_empty()).then(|| json!({ "tool": name, "args": args }))
+}
+
+fn json_tagged_call(s: &str) -> Option<Value> {
     let before_json = &s[..s.find('{')?];
     let call = &s[before_json.rfind("<tool_call")?..];
     let call = &call[call.find('>')? + 1..];
     let name: String = call.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')).collect();
     let args = extract_first_json_object(call)?;
     (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
+}
+
+/// How the error for a reply in prose starts; what the model said follows.
+pub const NOT_JSON: &str = "model reply was not a JSON object:";
+
+/// The one JSON object in `text`: all of it, a tagged call, the first balanced object, or first `{` to last `}`.
+fn object_in(text: &str) -> Option<Value> {
+    if let Ok(v) = serde_json::from_str::<Value>(text) {
+        if v.is_object() {
+            return Some(v);
+        }
+    }
+    if let Some(v) = tagged_tool_call(text).or_else(|| extract_first_json_object(text)) {
+        return Some(v);
+    }
+    let (a, b) = (text.find('{')?, text.rfind('}')?);
+    serde_json::from_str::<Value>(text.get(a..=b)?).ok().filter(Value::is_object)
+}
+
+/// Line breaks and tabs typed inside a quoted string, written as the escapes JSON wants.
+fn escape_breaks_in_strings(text: &str) -> String {
+    let (mut out, mut in_str, mut esc) = (String::with_capacity(text.len()), false, false);
+    for c in text.chars() {
+        match (in_str, esc, c) {
+            (true, true, _) => esc = false,
+            (true, false, '\\') => esc = true,
+            (true, false, '"') => in_str = false,
+            (true, false, '\n') => { out.push_str("\\n"); continue; }
+            (true, false, '\r') => { out.push_str("\\r"); continue; }
+            (true, false, '\t') => { out.push_str("\\t"); continue; }
+            (false, _, '"') => in_str = true,
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Parse one model reply: exactly one JSON object, either a tool call or
@@ -1162,30 +1350,65 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
         .map(|s| s.strip_suffix("```").unwrap_or(s))
         .unwrap_or(trimmed)
         .trim();
-    if let Ok(v) = serde_json::from_str::<Value>(unfenced) {
-        if v.is_object() {
-            return Ok(normalize_model_reply(v));
-        }
-    }
-    if let Some(v) = tagged_tool_call(unfenced).or_else(|| extract_first_json_object(unfenced)) {
+    // Models often write real line breaks inside the answer text: JSON refuses them, people do not.
+    if let Some(v) = object_in(unfenced).or_else(|| object_in(&escape_breaks_in_strings(unfenced))) {
         return Ok(normalize_model_reply(v));
     }
-    // Last resort: first { .. last } slice.
-    if let (Some(a), Some(b)) = (unfenced.find('{'), unfenced.rfind('}')) {
-        if a < b {
-            if let Ok(v) = serde_json::from_str::<Value>(&unfenced[a..=b]) {
-                if v.is_object() {
-                    return Ok(normalize_model_reply(v));
-                }
-            }
-        }
-    }
-    Err(format!("model reply was not a JSON object: {}", truncate(raw, 300)))
+    Err(format!("{NOT_JSON} {}", truncate(raw, 1500)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_model_reply, ran_on};
+    #[test]
+    fn a_reasoning_models_thinking_is_published_as_it_arrives() {
+        let bus = crate::sse::RunEventBus::new();
+        let target = super::ModelStreamTarget { events: &bus, person_id: "ann", run_id: "r1", thread_id: "t1", step_index: 0 };
+        let (mut content, mut calls, mut model, mut usage, mut err) = (String::new(), std::collections::BTreeMap::new(), None, None, None);
+        let line = r#"data: {"choices":[{"delta":{"reasoning_content":"Checking the price list"}}]}"#;
+        super::consume_openai_sse_data_line(line, &mut content, &mut calls, &mut model, &mut usage, &mut err, Some(target));
+        let (events, _) = bus.wait_for("ann", 0, std::time::Duration::from_millis(50));
+        assert!(events.iter().any(|e| e.event == "reasoning_delta" && e.data["delta"] == "Checking the price list"));
+        assert!(content.is_empty(), "thinking is not part of the answer");
+    }
+
+    use super::{parse_model_reply, ran_on, stuck};
+
+    #[test]
+    fn line_breaks_inside_the_answer_text_are_fine() {
+        let raw = "{\"done\":true,\"summary\":\"At risk.\n\n- Board: open\n- Orders: due 12-15\"}";
+        let v = parse_model_reply(raw).expect("a reply with real line breaks in its text");
+        assert_eq!(v["summary"], "At risk.\n\n- Board: open\n- Orders: due 12-15");
+    }
+
+    #[test]
+    fn done_sent_as_a_tool_call_finishes() {
+        let v = parse_model_reply(r#"{"tool":"done","args":{"summary":"All set."}}"#).unwrap();
+        assert_eq!((v["done"].as_bool(), v["summary"].as_str()), (Some(true), Some("All set.")));
+    }
+
+    #[test]
+    fn a_call_in_deepseeks_own_markup_is_read() {
+        let v = parse_model_reply("<｜DSML｜function_calls><｜DSML｜invoke name=\"read_file\"><｜DSML｜parameter name=\"path\" string=\"true\">a.md</｜DSML｜parameter><｜DSML｜parameter name=\"offset\" string=\"false\">40</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>").unwrap();
+        assert_eq!((v["tool"].as_str(), v["args"]["path"].as_str(), v["args"]["offset"].as_i64()), (Some("read_file"), Some("a.md"), Some(40)));
+    }
+
+    #[test]
+    fn a_call_written_as_key_value_tags_is_read() {
+        let v = parse_model_reply("Writing it.<tool_call>write_file<arg_key>path</arg_key><arg_value>a.md</arg_value><arg_key>content</arg_key><arg_value>hello {x}</arg_value></tool_call>").unwrap();
+        assert_eq!(v["tool"], "write_file");
+        assert_eq!(v["args"]["path"], "a.md");
+        assert_eq!(v["args"]["content"], "hello {x}");
+    }
+
+    #[test]
+    fn a_reply_stuck_on_one_piece_is_noticed() {
+        let call = "I will fix the quote.<tool_call>patch_file<arg_key>path";
+        assert!(stuck(&format!("{call}{}", "</arg_key:6124c78e>".repeat(200))));
+        assert!(!stuck(&format!("{call}{}", "</arg_key:6124c78e>".repeat(20))), "a short repeat is still a reply");
+        let table: String = (0..400).map(|n| format!("| KS-{n} | chair | {} |\n", n * 3)).collect();
+        assert!(!stuck(&table), "rows that differ are work, not a loop");
+    }
+
     use serde_json::json;
 
     #[test]

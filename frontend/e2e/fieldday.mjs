@@ -1,6 +1,7 @@
 // fieldday.mjs: a second simulated day at a made-up furniture dealer (Birch & Co.), with a different mix:
 // the owner never touches a computer (everything from a phone), the crew is mostly installers, and the
 // office desk is set up from scratch with no demo data. Screenshots: .out/fieldday.
+import { signIns } from "./sheet.mjs";
 import { report } from "./fixture.mjs";
 import { company, JARGON } from "./company.mjs";
 import { MEASURE } from "./measure.mjs";
@@ -58,7 +59,7 @@ try {
     await setUp("Sam Okafor, sam@birch.example\nRico Vance, rico@birch.example\nJun Park, jun@birch.example\nTess Lund, tess@birch.example", "Installer");
     await setUp("Ana Cruz, ana@birch.example", "Office");
     await p.getByTestId("people-created").waitFor({ timeout: 15000 });
-    sheet = await p.getByTestId("people-created").locator("tbody tr").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.innerText.trim())));
+    sheet = await signIns(p);
     await shot(p, "02-owner-phone-sign-in-sheet");
     const m = await tidy(p);
     return { pass: sheet.length === 5 && m.fine, detail: `sheet ${sheet.length} ${m.detail}` };
@@ -111,8 +112,9 @@ try {
   await step("Sam, an installer, logs the day's install from his phone", async () => {
     await signIn(sam, samUser, samPass);
     await sam.waitForSelector("#today-view h1", { timeout: 15000 });
-    await sam.getByLabel(/^Ask /).fill("Log today's install at Harbor Dental: 12 chairs in, one arrived damaged");
-    await sam.getByRole("button", { name: "Send", exact: true }).click();
+    await sam.getByRole("button", { name: "Chat", exact: true }).first().click();
+    await sam.locator("#composer-input").fill("Log today's install at Harbor Dental: 12 chairs in, one arrived damaged");
+    await sam.locator("#composer-input").press("Enter");
     await sam.getByText(/saved the notes/).waitFor({ timeout: 30000 });
     await shot(sam, "06-installer-logs-install");
     const m = await tidy(sam);
@@ -155,7 +157,7 @@ try {
     await rico.waitForSelector("#today-view h1", { timeout: 15000 });
     await rico.getByRole("button", { name: /menu|navigation/i }).first().click();
     await rico.getByText("Settings", { exact: true }).first().click();
-    await rico.getByText("You and this device").first().waitFor({ timeout: 10000 });
+    await rico.getByText("Account & device").first().waitFor({ timeout: 10000 });
     await shot(rico, "10-installer-settings");
     const role = await rico.getByText("Installer", { exact: true }).count();
     await rico.keyboard.press("Escape");

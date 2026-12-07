@@ -21,18 +21,16 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 const MAX_MEMORY_CONTENT_CHARS: usize = 2000;
 const MAX_PROMPT_MEMORY_ENTRIES: usize = 25;
 const DEFAULT_QUERY_LIMIT: usize = 50;
 const MAX_QUERY_LIMIT: usize = 200;
 
-static COMPANY_LOCK: Mutex<()> = Mutex::new(());
 static MEMORY_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn with_company_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = COMPANY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+fn with_company_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(company_memory_path(dir));
     f()
 }
 
@@ -245,7 +243,7 @@ fn save_company_memory_unlocked(
 
 /// Load all persisted company memory entries without role filtering.
 pub fn load_company_memory(root_data_dir: &Path) -> Vec<CompanyMemoryEntry> {
-    with_company_lock(|| load_company_memory_unlocked(root_data_dir, false))
+    with_company_lock(root_data_dir, || load_company_memory_unlocked(root_data_dir, false))
 }
 
 /// Determine whether a principal with `role` and `allowed_client_ids` may read `entry`.
@@ -307,7 +305,7 @@ pub fn add_company_memory(
     let scope = normalize_scope(scope)?;
     let content = validate_memory_content(content)?;
 
-    with_company_lock(|| {
+    with_company_lock(root_data_dir, || {
         let mut entries = load_company_memory_unlocked(root_data_dir, true);
         let now = now_millis();
         let seq = MEMORY_SEQ.fetch_add(1, Ordering::SeqCst);
@@ -331,6 +329,36 @@ pub fn add_company_memory(
     })
 }
 
+/// Correct an entry in place: new wording, category or audience (`admin | pm | ae | office` only).
+pub fn update_company_memory(
+    root_data_dir: &Path,
+    role: Role,
+    id: &str,
+    category: Option<&str>,
+    scope: Option<&str>,
+    content: Option<&str>,
+) -> Result<Option<CompanyMemoryEntry>, (u16, String)> {
+    if !role.can_manage_clients() {
+        return Err((403, format!("forbidden: role '{}' cannot edit company memory", role.as_str())));
+    }
+    let category = category.map(normalize_category).transpose()?;
+    let scope = scope.map(normalize_scope).transpose()?;
+    let content = content.map(validate_memory_content).transpose()?;
+    with_company_lock(root_data_dir, || {
+        let mut entries = load_company_memory_unlocked(root_data_dir, true);
+        let Some(e) = entries.iter_mut().find(|e| e.id == id.trim()) else {
+            return Ok(None);
+        };
+        if let Some(c) = category { e.category = c; }
+        if let Some(s) = scope { e.scope = s; }
+        if let Some(c) = content { e.content = c; }
+        e.updated_ms = now_millis();
+        let out = e.clone();
+        save_company_memory_unlocked(root_data_dir, &entries)?;
+        Ok(Some(out))
+    })
+}
+
 /// Delete a company memory entry by `id` (`admin | pm | ae | office` only).
 pub fn delete_company_memory(
     root_data_dir: &Path,
@@ -350,7 +378,7 @@ pub fn delete_company_memory(
     if !valid_entity_id(id) {
         return Ok(false);
     }
-    with_company_lock(|| {
+    with_company_lock(root_data_dir, || {
         let mut entries = load_company_memory_unlocked(root_data_dir, true);
         let before = entries.len();
         entries.retain(|e| e.id != id);
@@ -806,6 +834,32 @@ pub fn query_company_db(
             let (total, rows) = crate::import::query(root_data_dir, role, &table_norm, q, limit)?;
             Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
         }
+        // The office desk: the same mail and quote cases this person sees on screen.
+        "mail" => {
+            let mut rows = crate::desk::mail::view_for(root_cfg, principal_person_id, false);
+            if role.is_admin() || role == Role::Pm || principal_person_id == crate::desk::estimator_id(root_cfg) {
+                if let Ok(est) = crate::desk::estimator_cfg(root_cfg) {
+                    if let Value::Array(cases) = crate::desk::estimating::list(root_cfg, &est)["cases"].take() {
+                        rows.extend(cases);
+                    }
+                    rows.extend(crate::desk::leads::cases(root_cfg));
+                }
+            }
+            // Say what each state means in words, so answers never repeat internal codes or guess.
+            for r in rows.iter_mut() {
+                let plain = match r["status"].as_str() {
+                    Some("reply_sent") => "reply sent",
+                    Some("reply_held") => "reply written, waiting for the estimator's approval",
+                    Some("reply_ready") => "reply written, to be sent by a person",
+                    Some("reply_denied") => "reply not sent, the estimator said no",
+                    Some("needs_review") => "needs the estimator to look",
+                    _ => continue,
+                };
+                r["status_plain"] = json!(plain);
+            }
+            let (total, rows) = filter_and_cap(rows, q, limit);
+            Ok(json!({ "table": "mail", "total": total, "limit": limit, "rows": rows }))
+        }
         "summary" => {
             let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
             let memory_count = list_company_memory_for(root_data_dir, role, &allowed_clients).len();
@@ -844,7 +898,7 @@ pub fn query_company_db(
         _ => Err((
             400,
             format!(
-                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, imports, imported, or summary"
+                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, mail, imports, imported, or summary"
             ),
         )),
     }
@@ -963,6 +1017,13 @@ mod tests {
         // Admin sees all entries regardless of role or client filter.
         let admin_entries = list_company_memory_for(&root, Role::Admin, &["other".to_string()]);
         assert_eq!(admin_entries.len(), 3);
+
+        // Edit enforcement: same people may change an entry, secrets still bounce, other fields stay.
+        assert_eq!(update_company_memory(&root, Role::Member, &e_company.id, None, None, Some("x")).unwrap_err().0, 403);
+        assert_eq!(update_company_memory(&root, Role::Pm, &e_company.id, None, None, Some("key sk-abc123")).unwrap_err().0, 400);
+        let edited = update_company_memory(&root, Role::Pm, &e_company.id, Some("policy"), None, Some("  Shop closes at 5.  ")).unwrap().unwrap();
+        assert_eq!((edited.category.as_str(), edited.content.as_str(), edited.scope.as_str()), ("policy", "Shop closes at 5.", e_company.scope.as_str()));
+        assert!(update_company_memory(&root, Role::Pm, "cmem-missing", None, None, Some("y")).unwrap().is_none());
 
         // Delete enforcement.
         assert_eq!(
@@ -1091,6 +1152,20 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mail_table_shows_only_your_own_mail() {
+        let root = temp_root("desk-mail");
+        let cfg = test_config(&root);
+        let desk = crate::desk::desk_dir(&cfg);
+        std::fs::create_dir_all(&desk).unwrap();
+        std::fs::write(desk.join("mail.json"), r#"[{"id":"m1","owner":"alice","recipient":"alice","subject":"Library change"}]"#).unwrap();
+        let people = PeopleState { people: vec![], active: "default".into(), recovered: Vec::new() };
+        let library = Library::load(&root);
+        let ask = |who: &str| query_company_db(&root, &cfg, &people, &library, who, Role::Installer, "mail", Some("library"), 10).unwrap()["total"].as_u64();
+        assert_eq!(ask("alice"), Some(1));
+        assert_eq!(ask("bob"), Some(0));
     }
 
     #[test]

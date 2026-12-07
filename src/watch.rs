@@ -161,6 +161,18 @@ fn memory_check() -> Value {
     check("memory", "Memory", level(pct, 15.0, 7.0), &format!("{pct:.0}% free"), format!("{:.1} GB available of {:.1} GB.", gb(avail), gb(total)))
 }
 
+/// How the shared line for AI calls is doing: amber only while the AI service is telling Ergon to slow down.
+fn ai_line_check() -> Value {
+    let Some((running, waiting, limit, paused, slowed)) = crate::model_gate::busiest() else {
+        return check("ai_line", "AI line", "ok", "Quiet", "No AI calls yet since Ergon started.");
+    };
+    let detail = format!("{running} answering, {waiting} waiting, room for {limit}. The AI service asked Ergon to slow down {slowed} time(s) since start.");
+    if paused > 0 {
+        return check("ai_line", "AI line", "warn", "Slowed down", format!("The AI service is limiting requests, so work is paced for {paused}s. Nothing is lost; tasks wait their turn. {detail}"));
+    }
+    check("ai_line", "AI line", "ok", &format!("{waiting} waiting"), detail)
+}
+
 fn update_check(u: &Value) -> Value {
     let cur = u["current"].as_str().unwrap_or("?");
     if let Some(v) = u["undone"].as_str() {
@@ -169,8 +181,8 @@ fn update_check(u: &Value) -> Value {
     if u["dev_build"] == true {
         return check("update", "Updates", "na", "Dev build", "This is a development build, so updates are not applied.");
     }
-    if let Some(e) = u["error"].as_str() {
-        return check("update", "Updates", "warn", "Check failed", format!("The last check for updates failed: {e}"));
+    if u["error"].as_str().is_some() {
+        return check("update", "Updates", "warn", "Check failed", "Ergon could not look for updates just now. It tries again on its own.");
     }
     if let Some(v) = u["staged"].as_str() {
         return check("update", "Updates", "warn", "Restart needed", format!("Version {v} is installed and starts on the next restart. Running {cur}."));
@@ -315,6 +327,7 @@ pub fn collect(i: &Inputs, now: u64) -> Value {
         restore_check(&i.data_dir, now),
         disk_check(&i.data_dir),
         memory_check(),
+        ai_line_check(),
         update_check(&i.update),
         signin_check(i.failed_hour, i.throttled_day),
         cert_check(i.cert.as_deref(), now),

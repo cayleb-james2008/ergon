@@ -3,6 +3,7 @@ import { SetupWizardCard } from "@/cards/SetupWizardCard";
 import { SwarmProgressCard } from "@/cards/SwarmProgressCard";
 import { DeliverableCard } from "@/cards/DeliverableCard";
 import { DataOutputCard } from "@/cards/DataOutputCard";
+import { SummaryCard } from "@/cards/SummaryCard";
 import { SupportTicketCard } from "@/cards/SupportTicketCard";
 import { QuickChoiceCard } from "@/cards/QuickChoiceCard";
 import type { UiCard, UiCardActionPayload } from "@/lib/v050";
@@ -29,6 +30,8 @@ export function UiCardRenderer({
       return <DeliverableCard card={card} onOpenFile={onOpenFile} />;
     case "DataOutputCard":
       return <DataOutputCard card={card} />;
+    case "SummaryCard":
+      return <SummaryCard card={card} />;
     case "SupportTicketCard":
       return <SupportTicketCard card={card} />;
     case "QuickChoiceCard":

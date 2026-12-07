@@ -2,6 +2,7 @@
 // through the shipped UI against the shipped binary and a scripted model (fixtures/workday-model.mjs).
 // The owner sets the box up, sets the team up, hands out an AI key; an account exec asks for a quote, approves
 // it on the phone, asks IT for help; the owner solves it and sees an installer out. Screenshots: .out/workday.
+import { signIns } from "./sheet.mjs";
 import { report } from "./fixture.mjs";
 import { company, JARGON } from "./company.mjs";
 import { MEASURE } from "./measure.mjs";
@@ -30,7 +31,8 @@ try {
     await p.waitForTimeout(1500);
     await p.getByRole("button", { name: "Check now" }).click();
     await p.waitForTimeout(1200);
-    await p.getByRole("button", { name: "See details" }).click();
+    const more = p.getByRole("button", { name: "See details" }); // already open when a check is not fine
+    if (await more.count()) await more.click();
     await shot(p, "02-company-day-one");
     const t = await p.locator("#manage-app-view").innerText();
     const top = await p.locator("header").first().innerText();
@@ -53,7 +55,7 @@ try {
     await setUp("Lena Ortiz, lena@oakline.example", "Project manager");
     await setUp("Sam Okafor, sam@oakline.example\nRico Vance, rico@oakline.example", "Installer");
     await p.getByTestId("people-created").waitFor({ timeout: 15000 });
-    sheet = await p.getByTestId("people-created").locator("tbody tr").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.innerText.trim())));
+    sheet = await signIns(p);
     await shot(p, "03-people-set-up");
     const where = (await p.getByTestId("people-created").innerText()).includes(BASE.slice(0, -1));
     const t = await words(p);
@@ -85,12 +87,25 @@ try {
   await step("Marcus signs in with the sheet and asks his agent for a quote; it waits for his yes", async () => {
     await signIn(m, marcus[1], marcus[2]);
     await m.waitForSelector("#today-view h1", { timeout: 15000 });
-    await m.getByLabel(/^Ask /).fill("Put together the quote for Harbor Dental, 12 task chairs");
-    await m.getByRole("button", { name: "Send", exact: true }).click();
+    await m.getByRole("button", { name: "Chat", exact: true }).first().click();
+    await m.locator("#composer-input").fill("Put together the quote for Harbor Dental, 12 task chairs");
+    await m.locator("#composer-input").press("Enter");
     await m.waitForSelector("#chat-spine-view", { timeout: 10000 });
     await m.getByText(/left it for your yes/).waitFor({ timeout: 30000 });
     await shot(m, "04-marcus-asks-for-a-quote");
     return true;
+  });
+  await step("when Marcus asks again, the whole new answer comes into view by itself", async () => {
+    const answers = m.getByText(/^Every open job:/);
+    for (const n of [0, 1]) {
+      await m.locator("#composer-input").fill("List every open job");
+      await m.locator("#composer-input").press("Enter");
+      await answers.nth(n).waitFor({ timeout: 30000 });
+    }
+    await m.waitForTimeout(1000);
+    const box = await answers.last().boundingBox();
+    const composer = await m.locator("#composer-input").boundingBox();
+    return { pass: box.y > 0 && box.y + box.height < composer.y, detail: `answer ${Math.round(box.y)} to ${Math.round(box.y + box.height)}, composer at ${Math.round(composer.y)}` };
   });
   await mctx.close();
 
@@ -147,6 +162,8 @@ try {
     await row.locator("select").selectOption({ label: "Lena Ortiz" });
     await row.getByRole("button", { name: "Review" }).click();
     await p.getByTestId("people-pending").waitFor({ timeout: 15000 });
+    await p.waitForTimeout(300);
+    const seen = await p.getByRole("button", { name: "Yes, do it" }).evaluate((el) => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight);
     await shot(p, "10-leaver-checklist");
     await p.getByRole("button", { name: "Yes, do it" }).click();
     await row.getByRole("button", { name: "Bring back" }).waitFor({ timeout: 15000 });
@@ -155,7 +172,7 @@ try {
     const before = errs.length;
     const status = await p.evaluate(([u, pw]) => fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: u, password: pw }) }).then((x) => x.status), [rico[1], rico[2]]);
     errs.length = before; // the refused login is the point of the check, not an error
-    return { pass: status === 401 || status === 403, detail: `rico login status ${status}` };
+    return { pass: seen && (status === 401 || status === 403), detail: `rico login status ${status}${seen ? "" : "; the question was off the screen"}` };
   });
   await step("the company and People pages in dark mode on a phone show the team, not computers, with nothing clipped or too small to tap", async () => {
     const { ctx, p: op } = await open({ phone: true, dark: true });
@@ -188,12 +205,22 @@ try {
       await mm.waitForSelector("#today-view h1", { timeout: 15000 });
       await mm.getByRole("button", { name: /menu|navigation/i }).first().click().catch(() => {});
       await mm.getByRole("button", { name: "Library", exact: true }).first().click();
-      await mm.getByRole("button", { name: "Open", exact: true }).first().click();
+      await mm.getByRole("listitem").filter({ hasText: "Furniture estimator" }).getByRole("button", { name: "Open", exact: true }).click();
       const frame = mm.frameLocator('iframe[title="Furniture estimator"]');
       await frame.getByRole("heading", { name: "Furniture estimator" }).waitFor({ timeout: 10000 });
       await frame.getByRole("button", { name: "Get a quote" }).click();
       await frame.getByText("Quote ready: $1,240.00").waitFor({ timeout: 5000 });
       await shot(mm, "11-app-in-library");
+      // Pinned to the sidebar, the app is one click away from anywhere.
+      await mm.getByRole("button", { name: "Back to library" }).click();
+      await mm.getByRole("button", { name: /^Pin Furniture estimator/ }).click();
+      await mm.getByRole("searchbox", { name: "Search the library" }).fill("zzzz");
+      await mm.getByText("Nothing matches").waitFor({ timeout: 5000 });
+      await mm.getByRole("searchbox", { name: "Search the library" }).fill("estimator");
+      await mm.getByRole("listitem").filter({ hasText: "Furniture estimator" }).first().waitFor({ timeout: 5000 });
+      await mm.getByRole("button", { name: "Chat", exact: true }).first().click();
+      await mm.getByRole("region", { name: "Pinned" }).getByRole("button", { name: "Furniture estimator" }).click();
+      await mm.frameLocator('iframe[title="Furniture estimator"]').getByRole("heading", { name: "Furniture estimator" }).waitFor({ timeout: 10000 });
       // The same app opens in the desk's right-hand workspace, still without a new tab.
       await mm.getByRole("button", { name: "Chat", exact: true }).first().click();
       await mm.getByRole("button", { name: "Workspace" }).click();

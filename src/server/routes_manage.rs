@@ -680,6 +680,21 @@ pub fn try_route_manage(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
+        // One-tap sign-in: for a new person, or one who has no password and signs in by link. Never into an administrator,
+        // a company (SSO) account or a working password account.
+        ("POST", "/api/management/people/invite") => {
+            if !is_manage_admin(state, req, person, principal, auth_enforced) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let Some(user) = state.auth.list_users().into_iter().find(|u| body["user_id"] == u.id.as_str() && !u.disabled && !u.role.is_admin() && u.oidc_sub.is_none() && (u.password_hash.is_none() || u.last_login_ms.is_none())) else {
+                return Some(respond_err(stream, 400, "this person signs in another way, so no link was made"));
+            };
+            match state.auth.mint_invite(&user.id, 7 * 86_400_000) {
+                Ok((token, expires_at_ms)) => respond_json(stream, 200, &json!({"token": token, "expires_at_ms": expires_at_ms, "public_url": state.public_url})),
+                Err(e) => respond_err(stream, 500, &e),
+            }
+        }
         // A phone-only employee cannot open Ergon until the phone is on the company network, so an admin adds it.
         ("POST", "/api/management/people/phone") => {
             if !is_manage_admin(state, req, person, principal, auth_enforced) {

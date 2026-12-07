@@ -1,6 +1,7 @@
 // accounts.mjs: the real per-person sign-in flow on a real server with accounts, as an owner would use it on day one.
 // Admin signs in, adds three people from Settings, sets a personal model key, runs a backup; one of the new people
 // signs in and sees only their own workspace. Everything here is the shipped UI against the shipped binary.
+import { signIns } from "./sheet.mjs";
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -103,7 +104,7 @@ try {
     await p.locator('[data-thing="settings"]').first().click();
     await p.waitForSelector('[role="dialog"]', { timeout: 8000 });
     await p.waitForTimeout(700);
-    const more = p.getByTestId("advanced-settings").getByRole("button", { name: /Advanced/ });
+    const more = p.getByTestId("advanced-settings").getByRole("button", { name: /More settings/ });
     await more.click();
     await p.waitForSelector('[data-testid="advanced-settings"] [role="button"][aria-expanded="true"]', { timeout: 4000 });
   };
@@ -139,7 +140,7 @@ try {
   });
 
   let sheet = [];
-  await step("People: the administrator sets three people up, approves the checklist and gets a one-time sign-in sheet", async () => {
+  await step("People: the administrator sets three people up, approves the checklist and gets a one-time sign-in link for each", async () => {
     await p.getByRole("button", { name: "People", exact: true }).first().click();
     await p.getByTestId("people-panel").waitFor({ timeout: 8000 });
     await p.fill("#people-lines", "Janis Stewart, janis@example.com\nSasha Petrova, sasha@example.com\nJoe Alvarez, joe@example.com");
@@ -147,14 +148,12 @@ try {
     await p.getByTestId("people-pending").waitFor({ timeout: 15000 });
     await p.getByRole("button", { name: "Yes, do it" }).click();
     await p.getByTestId("people-created").waitFor({ timeout: 30000 });
-    sheet = await p.getByTestId("people-created").locator("tbody tr").evaluateAll((rows) =>
-      rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.innerText.trim()))
-    );
+    sheet = await signIns(p);
     const usernames = sheet.map((r) => r[1]).join(",");
-    const strong = sheet.every((r) => r[2].length === 14);
+    const linked = (await p.getByTestId("people-created").getByRole("button", { name: /^Copy the link for/ }).count()) === sheet.length;
     const where = (await p.getByTestId("people-created").innerText()).includes(new URL(BASE).origin);
     const listed = await p.getByTestId("people-panel").locator("li").count();
-    return { pass: sheet.length === 3 && usernames === "janis@example.com,sasha@example.com,joe@example.com" && strong && where && listed >= 4, detail: `${usernames} where=${where} listed=${listed}` };
+    return { pass: sheet.length === 3 && usernames === "janis@example.com,sasha@example.com,joe@example.com" && linked && where && listed >= 4, detail: `${usernames} where=${where} listed=${listed}` };
   });
   await step("Settings → Backups: daily backups are already on, and Back up now produces a downloadable copy", async () => {
     await openSettings(p);
@@ -194,7 +193,7 @@ try {
 
   const emp = sheet[0] || ["", "janis@example.com", ""];
   const { ctx: ectx, p: ep } = await open();
-  await step("a new employee signs in with the generated password and sees only their own workspace", async () => {
+  await step("a new employee signs in with a password and sees only their own workspace", async () => {
     await signIn(ep, emp[1], emp[2]);
     await ep.waitForSelector("#today-view h1", { timeout: 15000 });
     await ep.waitForTimeout(800);

@@ -8,9 +8,7 @@ use crate::records::now_millis;
 use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static ROUTING_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn routing_policy_path(root_data_dir: &Path) -> PathBuf {
     crate::company_db::company_dir(root_data_dir).join("routing_policy.json")
@@ -109,6 +107,10 @@ impl TaskComplexity {
 pub struct RoutingPolicy {
     pub sovereignty_policy: String,
     pub soft_budget_usd: f64,
+    /// What one seat's AI plan is worth a month, in dollars (0 = no plan limits to protect).
+    pub allowance_monthly_usd: f64,
+    /// A hard dollar cap per day for pay-per-token keys (0 = none).
+    pub daily_cap_usd: f64,
     pub fast_model: String,
     pub balanced_model: String,
     pub deep_model: String,
@@ -122,6 +124,8 @@ impl Default for RoutingPolicy {
         Self {
             sovereignty_policy: "standard".to_string(),
             soft_budget_usd: 25.0,
+            allowance_monthly_usd: 0.0,
+            daily_cap_usd: 0.0,
             fast_model: "tier-fast".to_string(),
             balanced_model: "tier-balanced".to_string(),
             deep_model: "tier-deep".to_string(),
@@ -137,6 +141,8 @@ impl RoutingPolicy {
         json!({
             "sovereignty_policy": self.sovereignty_policy,
             "soft_budget_usd": self.soft_budget_usd,
+            "allowance_monthly_usd": self.allowance_monthly_usd,
+            "daily_cap_usd": self.daily_cap_usd,
             "fast_model": self.fast_model,
             "balanced_model": self.balanced_model,
             "deep_model": self.deep_model,
@@ -159,6 +165,14 @@ impl RoutingPolicy {
             }
         }
         for (field, target) in [
+            ("allowance_monthly_usd", &mut d.allowance_monthly_usd),
+            ("daily_cap_usd", &mut d.daily_cap_usd),
+        ] {
+            if let Some(n) = v[field].as_f64().filter(|n| n.is_finite() && *n >= 0.0) {
+                *target = (n * 100.0).round() / 100.0;
+            }
+        }
+        for (field, target) in [
             ("fast_model", &mut d.fast_model),
             ("balanced_model", &mut d.balanced_model),
             ("deep_model", &mut d.deep_model),
@@ -177,7 +191,7 @@ impl RoutingPolicy {
 }
 
 pub fn load_routing_policy(root_data_dir: &Path) -> RoutingPolicy {
-    let _guard = ROUTING_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(routing_policy_path(root_data_dir));
     let Ok(raw) = std::fs::read_to_string(routing_policy_path(root_data_dir)) else {
         return RoutingPolicy::default();
     };
@@ -190,7 +204,7 @@ pub fn update_routing_policy(
     root_data_dir: &Path,
     patch: &Value,
 ) -> Result<RoutingPolicy, String> {
-    let _guard = ROUTING_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(routing_policy_path(root_data_dir));
     let mut current = std::fs::read_to_string(routing_policy_path(root_data_dir))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -212,6 +226,17 @@ pub fn update_routing_policy(
             return Err("soft_budget_usd must be a positive number".to_string());
         }
         current.soft_budget_usd = (budget * 100.0).round() / 100.0;
+    }
+    for (field, target) in [
+        ("allowance_monthly_usd", &mut current.allowance_monthly_usd),
+        ("daily_cap_usd", &mut current.daily_cap_usd),
+    ] {
+        if let Some(n) = patch[field].as_f64() {
+            if !n.is_finite() || !(0.0..=1_000_000.0).contains(&n) {
+                return Err(format!("{field} must be 0 (off) or a positive number"));
+            }
+            *target = (n * 100.0).round() / 100.0;
+        }
     }
     for (field, target) in [
         ("fast_model", &mut current.fast_model),
@@ -279,6 +304,15 @@ fn is_loopback_endpoint(url: &str) -> bool {
         || low.starts_with("http://[::1]")
         || low.starts_with("https://127.0.0.1")
         || low.starts_with("https://localhost")
+}
+
+/// Why a model call must not go out: the company is set to "Local only" and this model lives somewhere else.
+pub fn local_only_refusal(cfg: &crate::Config) -> Option<&'static str> {
+    let root = crate::records::infer_root_data_dir(&cfg.data_dir);
+    let local_only = load_routing_policy(&root).sovereignty_policy == DataSovereigntyPolicy::LocalOnly.as_str();
+    (local_only && !crate::is_loopback_url(&cfg.model_base_url)).then_some(
+        "This company is set to Local only, so Ergon will not send anything to an AI model that lives somewhere else. Ask your administrator to switch AI spending back to Standard, or to point Ergon at a model on this computer.",
+    )
 }
 
 pub fn select_model_route(

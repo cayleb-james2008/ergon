@@ -1,5 +1,6 @@
 use super::*;
 
+const GOAL_GRADE_PREFIX: &str = "goal-grade-";
 static ASYNC_CHAT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn request_origin_from(req: &Request) -> String {
@@ -149,15 +150,7 @@ fn settle_decision_for_card_action(
     let tid = decision["thread_id"].as_str().unwrap_or("");
     if !tid.is_empty() {
         let mut store = runtime.store.lock().unwrap();
-        store.push(
-            tid,
-            "step",
-            &format!(
-                "Decision settled — {}: {}",
-                decision["summary"].as_str().unwrap_or(""),
-                outcome
-            ),
-        );
+        store.push(tid, "step", &settled_line(&decision, &outcome));
         if let Some(path) = decision["path"]
             .as_str()
             .filter(|_| decision["kind"] == "delete")
@@ -1194,9 +1187,11 @@ pub(super) fn try_route_runs_and_chat(
             if by_person {
                 crate::improve::note_request(&state.cfg, &person.id, &message);
             }
+            // A tracked goal runs in a thread of its own, so the person keeps chatting meanwhile.
+            let goal_id = parsed["goal_id"].as_str().map(str::to_string);
             let (thread_id, history, asked) = {
                 let mut store = runtime.store.lock().unwrap();
-                let requested = parsed["thread_id"].as_str().unwrap_or("");
+                let requested = if goal_id.is_some() { "" } else { parsed["thread_id"].as_str().unwrap_or("") };
                 // A named thread must exist: opening a new one silently
                 // would put the message somewhere the person never asked (EB3).
                 if !requested.is_empty() && store.thread_json(requested).is_none() {
@@ -1224,7 +1219,12 @@ pub(super) fn try_route_runs_and_chat(
                     &json!({"error": NO_KEY_ERROR, "thread_id": thread_id}),
                 ));
             }
-            let async_mode = parsed["async"].as_bool().unwrap_or(false);
+            if let Some(gid) = &goal_id {
+                if let Err(e) = crate::goal_loops::set_goal_thread(&runtime.cfg.data_dir, gid, &thread_id) {
+                    return Some(respond_err(stream, 404, &e));
+                }
+            }
+            let async_mode = goal_id.is_some() || parsed["async"].as_bool().unwrap_or(false);
             if async_mode {
                 let run_id = format!(
                     "run-{}-{}",
@@ -1236,9 +1236,15 @@ pub(super) fn try_route_runs_and_chat(
                 let rt_bg = runtime.clone();
                 let ctx_bg = ctx.clone();
                 let tid_bg = thread_id.clone();
-                let msg_bg = message.clone();
+                // The goal's rules ride with the request, where the model reads them first.
+                let msg_bg = match &goal_id {
+                    Some(gid) => format!("{message}\n\n(Tracked goal {gid}, running in the background. Plan only if it needs one. Report each real milestone with goal_progress, and start helpers with swarm add for parts that can run side by side. Finish with goal_progress done:true.)"),
+                    None => message.clone(),
+                };
                 let hist_bg = history.clone();
                 let rid_bg = run_id.clone();
+                let goal_bg = goal_id.clone();
+                let goal_stop = goal_id.clone();
                 let _ = std::thread::Builder::new()
                     .name("ergon-chat-run".to_string())
                     .stack_size(2 * 1024 * 1024)
@@ -1246,6 +1252,7 @@ pub(super) fn try_route_runs_and_chat(
                         let opts = AgentLoopOptions {
                             preassigned_run_id: Some(rid_bg),
                             asked,
+                            goal_id: goal_bg,
                             ..AgentLoopOptions::default()
                         };
                         let res = run_agent_with_options(
@@ -1260,7 +1267,11 @@ pub(super) fn try_route_runs_and_chat(
                         );
                         st_bg.search_cache.invalidate(&person_bg.id);
                         match res {
-                            Ok(_) => {}
+                            Ok(outcome) => {
+                                if let (Some(gid), None) = (&goal_stop, &outcome.paused_checkpoint) {
+                                    finish_goal(&rt_bg.cfg.data_dir, &rt_bg.store, gid, &outcome.summary, &outcome.written_files);
+                                }
+                            }
                             Err(e) if e == "run cancelled by user" => {
                                 rt_bg.store.lock().unwrap().push(
                                     &tid_bg,
@@ -1270,6 +1281,9 @@ pub(super) fn try_route_runs_and_chat(
                             }
                             Err(e) => {
                                 rt_bg.store.lock().unwrap().push(&tid_bg, "error", &e);
+                                if let Some(gid) = &goal_stop {
+                                    let _ = crate::goal_loops::stop_goal(&rt_bg.cfg.data_dir, gid, Some("the run stopped before it finished"));
+                                }
                             }
                         }
                     });
@@ -1404,7 +1418,18 @@ pub(super) fn try_route_runs_and_chat(
                 return Some(respond_err(stream, 400, "WAV audio body (up to 16 MB) is required"));
             }
             match state.voice.transcribe(&req.body) {
-                Ok(v) => respond_json(stream, 200, &v),
+                Ok(mut v) => {
+                    // Names the speech model has never heard are snapped back to the company's own word list.
+                    let heard = v["text"].as_str().unwrap_or("").to_string();
+                    let terms = crate::voice_vocab::terms(&state.cfg, &state.people.read().unwrap());
+                    let said = crate::voice_vocab::apply_learned(&heard, &crate::voice_vocab::learned(&state.cfg.data_dir));
+                    let fixed = crate::voice_vocab::correct(&said, &terms);
+                    if fixed != heard {
+                        v["raw_text"] = json!(heard);
+                        v["text"] = json!(fixed);
+                    }
+                    respond_json(stream, 200, &v)
+                }
                 Err(e) => respond_json(stream, 503, &json!({ "ok": false, "error": e })),
             }
         }
@@ -1970,6 +1995,9 @@ pub(super) fn try_route_runs_and_chat(
                             return Some(respond_err(stream, 400, "valid choice_id is required"));
                         }
                         outcome_msg = Some(format!("Selected {cid}"));
+                        if let Some(gid) = id.strip_prefix(GOAL_GRADE_PREFIX) {
+                            grade_goal(state, &runtime.cfg.data_dir, &person.id, gid, cid == "good");
+                        }
                         if let Some(rev) = id.strip_prefix(ui_cards::UNDO_DELETE_PREFIX) {
                             if selected_id.is_some() {
                                 return Some(respond_err(stream, 409, "already put back"));
@@ -1983,6 +2011,26 @@ pub(super) fn try_route_runs_and_chat(
                                     outcome_msg = Some(format!("Put back {}", restored.path));
                                 }
                                 Err(e) => return Some(respond_err(stream, 409, &e)),
+                            }
+                        }
+                        // A question the agent paused on: the chosen answer lets its run carry on.
+                        if let Some(label) = id.strip_prefix("choice-").and_then(|dec| {
+                            let label = choices.iter().find(|c| c.id == cid)?.label.clone();
+                            let run = pipelines::find_run_by_checkpoint_id(&runtime.cfg.data_dir, dec)?;
+                            Some((label, run.run_id))
+                        }) {
+                            let env = pipeline_exec_env(
+                                state,
+                                person,
+                                runtime,
+                                &ToolCtx {
+                                    library: state.library.clone(),
+                                    root_data_dir: state.cfg.data_dir.clone(),
+                                    person_id: person.id.clone(),
+                                },
+                            );
+                            if let Err((code, msg)) = pipelines::resume_pipeline(env, &label.1, &json!({"action": "answer", "choice": label.0}), true) {
+                                return Some(respond_err(stream, code, &msg));
                             }
                         }
                         *selected_id = Some(cid.to_string());
@@ -2174,4 +2222,41 @@ fn from_a_person(req: &Request) -> bool {
     req.api_key_header.is_none()
         && !auth::extract_bearer_token(req.authorization.as_deref())
             .is_some_and(|token| token.starts_with(auth::API_KEY_PREFIX))
+}
+
+/// A goal's run ended: tell the person in the main chat, with the output, and ask how it did.
+fn finish_goal(person_dir: &std::path::Path, store: &SharedStore, goal_id: &str, summary: &str, files: &[String]) {
+    let Some(goal) = crate::goal_loops::get_goal(person_dir, goal_id) else { return };
+    if goal.status == "stopped" {
+        return;
+    }
+    let _ = crate::goal_loops::set_goal_status(person_dir, goal_id, "achieved", Some("Finished, ready for your review".to_string()));
+    let mut text = format!("Finished: {}\n\n{}", goal.title, summary.trim());
+    if !files.is_empty() {
+        text.push_str(&format!("\n\nFiles: {}", files.iter().take(8).cloned().collect::<Vec<_>>().join(", ")));
+    }
+    let choice = |id: &str, label: &str, d: &str| crate::contracts::UiChoice { id: id.to_string(), label: label.to_string(), description: Some(d.to_string()) };
+    let card = crate::contracts::UiCard::QuickChoiceCard {
+        id: format!("{GOAL_GRADE_PREFIX}{goal_id}"),
+        prompt: "How did it do?".to_string(),
+        choices: vec![choice("good", "Good", "Keep working this way"), choice("fix", "Needs a fix", "Your assistant and its helpers learn from this")],
+        selected_id: None,
+    };
+    store.lock().unwrap().push_message_with_meta("main", "assistant", &text, Vec::new(), vec![card], None);
+}
+
+/// The person graded a finished goal: the helpers it drew on learn from it.
+fn grade_goal(state: &AppState, person_dir: &std::path::Path, person_id: &str, goal_id: &str, good: bool) {
+    let Some(goal) = crate::goal_loops::get_goal(person_dir, goal_id) else { return };
+    let mut lib = state.library.lock().unwrap();
+    for h in &goal.helpers {
+        let Some(item) = lib.get(h) else { continue };
+        let rec = crate::self_improve::OutcomeRecord {
+            id: String::new(), ts_ms: records::now_millis(), person_id: person_id.to_string(), artifact_kind: item.kind.clone(),
+            artifact_id: item.id.clone(), artifact_version: item.version.max(1), run_id: goal.thread_id.clone(), task: goal.objective.clone(),
+            approved: Some(good), edits_needed: u32::from(!good), reruns: 0, time_saved_mins: 0.0, explicit_score: None, quality_score: 0.0,
+            feedback: (!good).then(|| "the person said the finished goal needed a fix".to_string()),
+        };
+        crate::self_improve::record_outcome(&state.cfg.data_dir, Some(&mut lib), rec);
+    }
 }

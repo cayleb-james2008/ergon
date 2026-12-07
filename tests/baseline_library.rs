@@ -193,6 +193,15 @@ fn learn_example_tool_runs_as_shown() {
 }
 
 #[test]
+fn learn_rows_example_turns_a_sheet_into_rows_to_type() {
+    let (root, cfg) = config("learn-rows");
+    std::fs::write(cfg.workspace_dir.join("slip.csv"), "PO,Item,Shipped,Notes\nPO-1,Chair FC-20,120,\nPO-2,Table ST-60,24,2 cartons crushed\n").unwrap();
+    let out = skills::run_library_skill(&cfg, ergon_rs::tools::LEARN_EXAMPLE_ROWS, &["slip.csv".into()]).unwrap();
+    assert!(out.contains("OK,PO-1,Chair FC-20,120") && out.contains("Damaged,PO-2,Table ST-60,24"), "{out}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn string_methods_named_in_the_missing_method_hint_exist() {
     let (root, cfg) = config("rune-hint");
     let src = r#"pub fn main() {
@@ -210,6 +219,8 @@ fn string_methods_named_in_the_missing_method_hint_exist() {
     assert!(err.contains(".clone()"), "{err}");
     let err = skills::run_library_skill(&cfg, "pub fn main() {\n    let x = 1 2\n}", &[]).unwrap_err();
     assert!(err.contains("line 2") && err.contains("in `let x = 1 2`"), "{err}");
+    let err = skills::run_library_skill(&cfg, "pub fn main() { let n = \"2\".parse::<f64>() * 2.0; `${n}` }", &[]).unwrap_err();
+    assert!(err.contains(".unwrap_or(0.0)"), "{err}");
     let err = skills::run_library_skill(&cfg, "fn run() { `x` }", &[]).unwrap_err();
     assert!(err.contains("pub fn main("), "{err}");
     let _ = std::fs::remove_dir_all(root);
@@ -236,5 +247,19 @@ fn a_tool_runs_other_library_tools_so_steps_compose_into_a_workflow() {
     assert!(std::fs::read_to_string(cfg.workspace_dir.join("weekly-sales.md")).unwrap().contains("Total: 125.35"));
     let err = skills::run_library_skill(&cfg, r#"pub fn main() { host_run_tool("nope", []) }"#, &[]).unwrap_err();
     assert!(err.contains("no library tool with id 'nope'"), "{err}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_coworker_is_pointed_at_the_tool_a_colleague_taught() {
+    let (root, cfg) = config("coworker-finds");
+    let mut lib = Library::load(&cfg.data_dir);
+    lib.publish_tool("month-end-billable-invoices", "Totals billable hours per client and drafts an invoice per client", vec!["path".into()], "pub fn main(path) { path }".into(), vec![], Value::Null, "pat").unwrap();
+    lib.save(&cfg.data_dir);
+    assert_eq!(lib.search("billable hours invoices")[0].name, "month-end-billable-invoices", "searched in the person's own words");
+    let prompt = ergon_rs::system_prompt_for_thread(&cfg, &[], "t1", Some("Can you do the month end invoices from the billable hours sheet?"));
+    assert!(prompt.contains("MAY ALREADY DO THIS TASK") && prompt.contains("month-end-billable-invoices"), "the coworker's prompt names it");
+    let unrelated = ergon_rs::system_prompt_for_thread(&cfg, &[], "t2", Some("Book a flight to Denver for Thursday"));
+    assert!(!unrelated.contains("MAY ALREADY DO THIS TASK"));
     let _ = std::fs::remove_dir_all(root);
 }

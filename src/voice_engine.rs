@@ -45,21 +45,21 @@ const UV_FILES: &[(&str, &str, PinnedFile)] = &[
         sha256: "b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a",
         size: 15_732_878,
         path: "uv.zip",
-        label: "Downloading standalone uv",
+        label: "Downloading voice files",
     }),
     ("linux", "x86_64", PinnedFile {
         url: "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz",
         sha256: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9",
         size: 17_316_400,
         path: "uv.tar.gz",
-        label: "Downloading standalone uv",
+        label: "Downloading voice files",
     }),
     ("linux", "aarch64", PinnedFile {
         url: "https://github.com/astral-sh/uv/releases/download/0.13.13/uv-aarch64-unknown-linux-gnu.tar.gz",
         sha256: "0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e",
         size: 16_264_870,
         path: "uv.tar.gz",
-        label: "Downloading standalone uv",
+        label: "Downloading voice files",
     }),
 ];
 
@@ -70,63 +70,63 @@ const MODEL_FILES: &[PinnedFile] = &[
         sha256: "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
         size: 325_532_387,
         path: "kokoro-v1.0.onnx",
-        label: "Downloading Kokoro-82M neural TTS model (~326 MB)",
+        label: "Downloading voice files",
     },
     PinnedFile {
         url: "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
         sha256: "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
         size: 28_214_398,
         path: "voices-v1.0.bin",
-        label: "Downloading Kokoro speaker voice pack (~28 MB)",
+        label: "Downloading voice files",
     },
     PinnedFile {
         url: "https://huggingface.co/pipecat-ai/smart-turn-v3/resolve/f766f81d3cfdf7737ac64aad813d91bbfd56bf93/smart-turn-v3.2-cpu.onnx",
         sha256: "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f",
         size: 8_679_182,
         path: "smart-turn-v3.2-cpu.onnx",
-        label: "Downloading Pipecat Smart Turn v3.2 turn detector (~8 MB)",
+        label: "Downloading voice files",
     },
     PinnedFile {
         url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/config.json",
         sha256: "666903c76b9798caf2c210afd4f6cd60b08a8dbf9800ec8d7a3bc0d2148ac466",
         size: 97,
         path: "parakeet-tdt-0.6b-v3-int8/config.json",
-        label: "Downloading Parakeet TDT v3 speech model",
+        label: "Downloading voice files",
     },
     PinnedFile {
         url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/decoder_joint-model.int8.onnx",
         sha256: "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
         size: 18_202_004,
         path: "parakeet-tdt-0.6b-v3-int8/decoder_joint-model.int8.onnx",
-        label: "Downloading Parakeet TDT v3 decoder (~18 MB)",
+        label: "Downloading voice files",
     },
     PinnedFile {
         url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/encoder-model.int8.onnx",
         sha256: "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
         size: 652_183_999,
         path: "parakeet-tdt-0.6b-v3-int8/encoder-model.int8.onnx",
-        label: "Downloading Parakeet TDT v3 encoder (~652 MB)",
+        label: "Downloading voice files",
     },
     PinnedFile {
         url: "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce/vocab.txt",
         sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
         size: 93_939,
         path: "parakeet-tdt-0.6b-v3-int8/vocab.txt",
-        label: "Downloading Parakeet TDT v3 vocabulary",
+        label: "Downloading voice files",
     },
     PinnedFile {
         url: "https://huggingface.co/istupakov/silero-vad-onnx/resolve/b3e3ee3cce4c11ceb63b1a0b229d916069c1ddf6/config.json",
         sha256: "1094039d370c82889582ba739a3d1caac5754c8b3a17a66a534200c9f72086e2",
         size: 30,
         path: "silero-vad/config.json",
-        label: "Downloading Silero VAD v5",
+        label: "Downloading voice files",
     },
     PinnedFile {
         url: "https://huggingface.co/istupakov/silero-vad-onnx/resolve/b3e3ee3cce4c11ceb63b1a0b229d916069c1ddf6/silero_vad.onnx",
         sha256: "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
         size: 2_327_524,
         path: "silero-vad/silero_vad.onnx",
-        label: "Downloading Silero VAD v5 (~2 MB)",
+        label: "Downloading voice files",
     },
 ];
 
@@ -203,9 +203,25 @@ impl Drop for VoiceManager {
     }
 }
 
+/// A voice folder copied from another computer (a preinstalled pack) has a Python link pointing at the old
+/// place. Pointing it at the Python that travelled in the folder needs no network.
+fn repair_moved_pack(voice_dir: &Path) {
+    let venv = voice_dir.join(".venv");
+    let uv = voice_dir.join("bin").join(if cfg!(windows) { "uv.exe" } else { "uv" });
+    if venv_python_path(&venv).exists() || !voice_dir.join("python").is_dir() || !uv.is_file() || load_manifest(voice_dir)["version"].as_u64().is_none() {
+        return;
+    }
+    let _ = run_hidden_cmd(
+        &uv,
+        &["venv", "--allow-existing", "--managed-python", "--python", VOICE_PYTHON_VERSION, "--offline", "--no-python-downloads", ".venv"],
+        voice_dir,
+    );
+}
+
 impl VoiceManager {
     pub fn new(data_dir: &Path) -> Arc<Self> {
         let voice_dir = data_dir.join("voice");
+        repair_moved_pack(&voice_dir);
         let hardware = detect_hardware();
         let manifest = load_manifest(&voice_dir);
         let settings = load_settings(&voice_dir, &hardware);
@@ -269,7 +285,7 @@ impl VoiceManager {
         p.state = "ready".to_string();
         p.profile = normalize_profile(profile);
         p.stage = "Voice ready".to_string();
-        p.detail = "Local frontier voice stack active".to_string();
+        p.detail = "Voice is on this computer".to_string();
         p.percent = 100;
         p.error = None;
         Ok(())
@@ -487,7 +503,7 @@ impl VoiceManager {
         let uv_bin = self.ensure_uv_binary()?;
         self.check_cancelled()?;
 
-        self.set_progress("installing", "Creating isolated Python 3.12 runtime", "Zero changes to system Python", 16);
+        self.set_progress("installing", "Setting up voice", "Nothing else on this computer is changed", 16);
         let venv_dir = self.voice_dir.join(".venv");
         if !venv_python_path(&venv_dir).exists() {
             run_hidden_cmd(
@@ -508,8 +524,8 @@ impl VoiceManager {
         let venv_py = venv_python_path(&venv_dir);
         self.set_progress(
             "installing",
-            "Installing ONNX voice inference packages",
-            "Parakeet TDT v3, Silero VAD, Kokoro-82M, Smart Turn runtime",
+            "Installing voice components",
+            "This takes a few minutes",
             20,
         );
         let py_str = venv_py.to_str().ok_or("invalid venv python path")?;
@@ -545,8 +561,8 @@ impl VoiceManager {
         // Pre-warm Parakeet TDT v3 INT8 + Silero VAD + Kokoro-82M inside the sidecar so first call is instant.
         self.set_progress(
             "starting",
-            "Warming up local speech models",
-            "Preparing live low-latency call session",
+            "Getting the voice ready",
+            "Almost there",
             92,
         );
         self.spawn_sidecar(profile)?;
@@ -573,7 +589,7 @@ impl VoiceManager {
         p.state = "ready".to_string();
         p.profile = profile.to_string();
         p.stage = "Voice chat ready".to_string();
-        p.detail = "Local frontier speech & voice ready".to_string();
+        p.detail = "Voice is on this computer".to_string();
         p.percent = 100;
         p.error = None;
         Ok(())
@@ -589,8 +605,8 @@ impl VoiceManager {
 
         self.set_progress(
             "installing",
-            "Fetching standalone uv runtime manager",
-            "Installing isolated Python toolchain",
+            "Setting up voice",
+            "Getting the tools it needs",
             8,
         );
 
@@ -961,8 +977,8 @@ pub fn catalog_json(hw: &HardwareProfile) -> Value {
         "profiles": [
             {
                 "id": PROFILE_STANDARD,
-                "name": "Frontier Standard",
-                "subtitle": "Parakeet TDT v3 + Silero VAD + Smart Turn v3 + Kokoro-82M",
+                "name": "Standard voice",
+                "subtitle": "Natural voice, works on any computer",
                 "size_mb": 620,
                 "recommended": hw.recommended_profile == PROFILE_STANDARD,
                 "requires_gpu": false,
@@ -978,19 +994,19 @@ pub fn catalog_json(hw: &HardwareProfile) -> Value {
             },
             {
                 "id": PROFILE_STUDIO,
-                "name": "Frontier Studio Pro",
-                "subtitle": "Standard stack + Qwen3-TTS 0.6B GPU CustomVoice",
+                "name": "Better voice",
+                "subtitle": "Even more natural, needs a graphics card",
                 "size_mb": 1950,
                 "recommended": hw.recommended_profile == PROFILE_STUDIO,
                 "requires_gpu": true,
                 "gpu_supported": hw.cuda_available,
                 "voices": [
-                    { "id": "af_heart", "label": "Heart (Kokoro Fast)", "engine": "kokoro" },
-                    { "id": "Vivian", "label": "Vivian (Qwen3 Studio)", "engine": "qwen3_tts" },
-                    { "id": "Ryan", "label": "Ryan (Qwen3 Studio)", "engine": "qwen3_tts" },
-                    { "id": "Serena", "label": "Serena (Qwen3 Studio)", "engine": "qwen3_tts" },
-                    { "id": "af_nova", "label": "Nova (Kokoro Fast)", "engine": "kokoro" },
-                    { "id": "am_michael", "label": "Michael (Kokoro Fast)", "engine": "kokoro" }
+                    { "id": "af_heart", "label": "Heart (Fast)", "engine": "kokoro" },
+                    { "id": "Vivian", "label": "Vivian (Studio)", "engine": "qwen3_tts" },
+                    { "id": "Ryan", "label": "Ryan (Studio)", "engine": "qwen3_tts" },
+                    { "id": "Serena", "label": "Serena (Studio)", "engine": "qwen3_tts" },
+                    { "id": "af_nova", "label": "Nova (Fast)", "engine": "kokoro" },
+                    { "id": "am_michael", "label": "Michael (Fast)", "engine": "kokoro" }
                 ]
             }
         ],
@@ -1237,8 +1253,10 @@ fn find_zip_entry_bytes(data: &[u8], target_basename: &str) -> Result<Vec<u8>, S
 
 fn run_hidden_cmd(bin: &Path, args: &[&str], cwd: &Path) -> Result<(), String> {
     let mut cmd = Command::new(bin);
+    // uv keeps its Python inside the voice folder, so the whole folder can be copied to another computer.
     cmd.args(args)
         .current_dir(cwd)
+        .env("UV_PYTHON_INSTALL_DIR", cwd.join("python"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1413,6 +1431,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         (VoiceManager::new(&dir), dir.join("models").join("model.onnx"))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_voice_pack_copied_from_another_computer_gets_its_python_link_repaired() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ergon-voice-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let voice = dir.join("voice");
+        std::fs::create_dir_all(voice.join("bin")).unwrap();
+        std::fs::create_dir_all(voice.join("python")).unwrap();
+        std::fs::create_dir_all(voice.join(".venv/bin")).unwrap();
+        std::fs::write(voice.join("manifest.json"), r#"{"version":1}"#).unwrap();
+        // A stand-in uv that records its arguments and, like the real one, relinks .venv/bin/python.
+        let uv = voice.join("bin/uv");
+        std::fs::write(&uv, "#!/bin/sh\necho \"$@\" > ../uv-called\nrm -f .venv/bin/python\nln -s /bin/sh .venv/bin/python\n").unwrap();
+        std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("/nowhere/python3.12", voice.join(".venv/bin/python")).unwrap();
+        repair_moved_pack(&voice);
+        let called = std::fs::read_to_string(dir.join("uv-called")).unwrap();
+        assert!(called.contains("--allow-existing") && called.contains("--offline") && called.contains("--no-python-downloads"), "{called}");
+        assert!(venv_python_path(&voice.join(".venv")).exists());
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { Command as CommandIcon, PanelRight, PanelRightOpen, Search } from "lucide-react";
+import { PanelRight, PanelRightOpen, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -86,18 +86,17 @@ export function TopBar({
                     aria-label="Open command menu"
                     onClick={onOpenCommandMenu}
                   >
-                    <Search className="size-3.5 text-icon sm:hidden" strokeWidth={1.5} aria-hidden="true" />
-                    <CommandIcon className="hidden size-3.5 text-icon sm:inline" strokeWidth={1.5} aria-hidden="true" />
-                    <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
+                    <Search className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                    <Kbd className="hidden sm:inline-flex">Ctrl K</Kbd>
                   </Button>
                 }
               />
-              <TooltipContent>Search tasks and commands (Cmd+K)</TooltipContent>
+              <TooltipContent>Search tasks and commands (Ctrl+K)</TooltipContent>
             </Tooltip>
           </>
         )}
 
-        {callButton}
+        {face === "chat" && callButton}
       </div>
     </header>
   );

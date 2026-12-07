@@ -83,9 +83,6 @@ fn access_findings(ctx: &Ctx, now: u64) -> Vec<Finding> {
     if admins > MAX_ADMINS {
         out.push(Finding { key: format!("admins:{admins}"), line: format!("{admins} people are administrators; fewer is safer") });
     }
-    if admins == 1 && active.len() > 1 {
-        out.push(Finding { key: "oneadmin".into(), line: "Only one administrator exists. If they are away or leave, no one can approve changes".into() });
-    }
     for u in users.iter().filter(|u| u.disabled) {
         let held = keys.iter().filter(|k| k.person_id == u.person_id).count();
         let person = ctx.people.read().unwrap_or_else(|p| p.into_inner()).people.iter().find(|p| p.id == u.person_id).cloned();

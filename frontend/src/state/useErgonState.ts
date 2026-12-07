@@ -197,6 +197,8 @@ export function useErgonState() {
 
   // Main persistent thread state
   const [threadId, setThreadId] = useState("main");
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
   const [messages, setMessages] = useState<ChatMessageEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
@@ -266,11 +268,14 @@ export function useErgonState() {
   }, []);
 
   // Back from Microsoft's or Google's sign-in page.
+  const [signedBack, setSignedBack] = useState(false);
+  const [booted, setBooted] = useState(false);
   useEffect(() => {
     const url = new URL(window.location.href);
     const connected = url.searchParams.get("plugin_connected");
     const error = url.searchParams.get("plugin_oauth_error");
     if (!connected && !error) return;
+    if (connected && url.searchParams.get("face") === "chat") setSignedBack(true);
     if (connected) toast.success(`${connected === "google" ? "Google" : "Microsoft"} is connected. Your agent can use your mail and calendar now.`);
     else toast.error("The sign-in did not finish. Please try again.", { description: scrubUserText(error ?? "") });
     url.searchParams.delete("plugin_connected");
@@ -317,10 +322,12 @@ export function useErgonState() {
         setFace((cur) => (cur === "manage" ? "today" : cur));
       }
       landedRef.current = true;
+      setBooted(true);
       if (b.main_thread) {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
-          setMessages(savedChatMessages(b.main_thread.messages));
+          // Keep each message's id when the saved copy lands, so the streamed answer settles in place instead of remounting.
+          setMessages((prev) => savedChatMessages(b.main_thread!.messages).map((m, i) => (prev[i]?.role === m.role ? { ...m, id: prev[i]!.id } : m)));
         }
       }
       if (Array.isArray(b.tasks)) setTasks(b.tasks);
@@ -425,9 +432,13 @@ export function useErgonState() {
       }
     };
 
+    // Goals run in threads of their own: only this chat's runs drive its spinner and text.
+    const elsewhere = (d: Record<string, unknown>) =>
+      typeof d.thread_id === "string" && d.thread_id !== "" && d.thread_id !== threadIdRef.current;
+
     const handleRunStarted = (ev: MessageEvent) => {
       const d = parseData(ev);
-      if (!d) return;
+      if (!d || elsewhere(d)) return;
       setBusy(true);
       setActiveRunId(String(d.run_id || ""));
       setRunStartedMs(typeof d.ts_ms === "number" ? d.ts_ms : Date.now());
@@ -435,7 +446,7 @@ export function useErgonState() {
 
     const handleThoughtDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
-      if (!d) return;
+      if (!d || elsewhere(d)) return;
       const step: ThoughtStep = {
         run_id: typeof d.run_id === "string" ? d.run_id : undefined,
         thread_id: typeof d.thread_id === "string" ? d.thread_id : undefined,
@@ -464,7 +475,7 @@ export function useErgonState() {
 
     const handleTokenDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
-      if (!d) return;
+      if (!d || elsewhere(d)) return;
       const runId = String(d.run_id || "stream");
       // Server streams carry step_index and are raw protocol text; the browser demo streams plain words.
       const step = typeof d.step_index === "number" ? d.step_index : null;
@@ -490,6 +501,32 @@ export function useErgonState() {
           ...prev,
           { id: `run-${runId}`, role: "assistant", content: delta, ts_ms: Date.now() },
         ];
+      });
+    };
+
+    // What a reasoning model is thinking, as it thinks: the live line under the thought strip.
+    const thinking = new Map<string, string>();
+    const handleReasoningDelta = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d || typeof d.delta !== "string") return;
+      const key = `${String(d.run_id || "stream")}-${Number(d.step_index ?? 0)}`;
+      const text = (thinking.get(key) ?? "") + d.delta;
+      thinking.set(key, text.slice(-600));
+      const tail = scrubUserText(text.replace(/\s+/g, " ").trim().slice(-140));
+      if (!tail) return;
+      const step: ThoughtStep = {
+        id: `thinking-${key}`,
+        agent: "ergon",
+        stage: "Thinking",
+        text: `Thinking: …${tail}`,
+        elapsed_ms: 0,
+        done: false,
+        ts_ms: Date.now(),
+      };
+      setThoughts((prev) => {
+        const i = prev.findIndex((t) => t.id === step.id);
+        if (i >= 0) { const next = [...prev]; next[i] = step; return next; }
+        return [...prev.slice(-24), step];
       });
     };
 
@@ -611,11 +648,12 @@ export function useErgonState() {
       if (!d || !d.identity) return;
       const next = normalizeIdentity(d.identity);
       setIdentity(next);
-      announce(`Companion updated to ${next.name}`);
+      announce(`Agent updated to ${next.name}`);
     };
 
     const handleRunFinished = (ev: MessageEvent) => {
       const d = parseData(ev);
+      if (d && elsewhere(d)) return;
       setBusy(false);
       setActiveRunId(null);
       setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
@@ -657,6 +695,7 @@ export function useErgonState() {
           run_started: handleRunStarted,
           thought_delta: handleThoughtDelta,
           token_delta: handleTokenDelta,
+          reasoning_delta: handleReasoningDelta,
           agent_tool_activity: handleAgentToolActivity,
           file_written: handleFileWritten,
           ui_card_upsert: handleUiCard,
@@ -753,7 +792,16 @@ export function useErgonState() {
       if (!res.ok) {
         setBusy(false);
         setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
-        toast.error(res.error || "Could not reach your agent. Check your connection and retry.");
+        const noKey = /no model key/i.test(res.error || "");
+        // Nothing typed is lost: it goes back in the box, ready to send again.
+        setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+        if (!textOverride) setDraft((cur) => cur || text);
+        setAttachments((cur) => (cur.length ? cur : sentAttachments));
+        toast.error(
+          noKey
+            ? "I can't reach my AI yet. Ask whoever set up Ergon to add the AI key, then send this again."
+            : "I couldn't reach my AI just now. Check your connection and send that again.",
+        );
         return;
       }
 
@@ -776,6 +824,13 @@ export function useErgonState() {
     },
     [attachments, draft, threadId]
   );
+
+  // Signed in from a chat card: pick the task back up, no need to ask again.
+  useEffect(() => {
+    if (!signedBack || !booted) return;
+    setSignedBack(false);
+    void sendMessage("I'm signed in now. Please carry on with what I asked.");
+  }, [signedBack, booted, sendMessage]);
 
   const cancelRun = useCallback(async () => {
     if (!activeRunId) {
@@ -1058,6 +1113,7 @@ export function useErgonState() {
   const saveIdentity = useCallback(
     async (patch: {
       name?: string;
+      icon?: string;
       tagline?: string;
       personality?: string;
       traits?: string[];
@@ -1069,10 +1125,10 @@ export function useErgonState() {
         const next = normalizeIdentity(r.data.identity);
         setIdentity(next);
         toast.success(`Saved ${next.name}.`);
-        announce(`Saved companion ${next.name}`);
+        announce(`Saved agent ${next.name}`);
         return next;
       }
-      toast.error(r.error || "Could not update companion settings.");
+      toast.error(r.error || "Could not update agent settings.");
       return null;
     },
     []
@@ -1083,8 +1139,8 @@ export function useErgonState() {
     if (r.ok) {
       const next = normalizeIdentity(r.data.identity);
       setIdentity(next);
-      toast.success(`Switched starter companion to ${next.name}.`);
-      announce(`Switched starter companion to ${next.name}`);
+      toast.success(`Switched to a new starting personality.`);
+      announce(`Switched to a new starting personality`);
       return next;
     }
     toast.error(r.error || "Could not switch starter personality.");
