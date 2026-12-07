@@ -167,6 +167,10 @@ pub fn validate_and_emit_from_args(
         return Err("emit_ui_card requires a card JSON object".to_string());
     };
     obj.remove("_thread");
+    // A card with no kind is a summary: that is what models forget to name.
+    if !obj.contains_key("kind") && !obj.contains_key("type") {
+        obj.insert("kind".to_string(), json!("SummaryCard"));
+    }
     obj.remove("_person_id");
     let has_id = obj
         .get("id")
@@ -179,6 +183,14 @@ pub fn validate_and_emit_from_args(
             .and_then(|v| v.as_str())
             .unwrap_or("card");
         obj.insert("id".to_string(), json!(next_card_id(kind_pfx)));
+    }
+    // One email draft, one card: a second email card within two minutes revises the first instead of sitting beside it.
+    if card_val["topic"] == json!("email") && card_val["kind"] == json!("SummaryCard") {
+        let now = now_millis();
+        let recent = list_cards_for_thread(person_data_dir, thread_id).into_iter().rev().find(|c| matches!(&c.card, UiCard::SummaryCard { topic, .. } if topic == "email") && now.saturating_sub(c.updated_ms) < 120_000);
+        if let Some(prev) = recent {
+            card_val["id"] = json!(prev.card.id());
+        }
     }
     let card = UiCard::from_json(&card_val)?;
     let _ = upsert_card(person_data_dir, thread_id, "", &card)?;

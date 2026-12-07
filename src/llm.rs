@@ -745,6 +745,35 @@ thread_local! {
     static THINK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
+thread_local! {
+    static AGENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// One step of the chat agent's loop. It is the only caller that marks its call as the agent's, so
+/// `ERGON_JSON_MODE=chat` can ask for a strict JSON answer there and leave every other AI feature alone.
+pub fn agent_step(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    AGENT.with(|a| a.set(true));
+    let out = call_model_with_usage_streaming(cfg, session, messages, stream_target);
+    AGENT.with(|a| a.set(false));
+    out
+}
+
+/// Whether the model is asked to answer in strict JSON: always for a model on this computer, for every call with
+/// `ERGON_JSON_MODE=1`, for the chat agent's steps only with `ERGON_JSON_MODE=chat`.
+fn wants_json_mode(cfg: &Config) -> bool {
+    cfg.model_base_url.contains(":11434")
+        || match std::env::var("ERGON_JSON_MODE").as_deref() {
+            Ok("1") => true,
+            Ok("chat") => AGENT.with(|a| a.get()),
+            _ => false,
+        }
+}
+
 /// Whether this thread's next model call is worth thinking through (used by `ERGON_REASONING_EFFORT=auto`).
 pub fn think_next_step(on: bool) {
     THINK.with(|t| t.set(on));
@@ -891,7 +920,7 @@ fn call_model_inner(
         if stream_target.is_some() {
             p["stream"] = json!(true);
         }
-        if cfg.model_base_url.contains(":11434") || std::env::var("ERGON_JSON_MODE").is_ok_and(|v| v == "1") {
+        if wants_json_mode(cfg) {
             p["response_format"] = json!({"type": "json_object"});
         }
         // How long a thinking model thinks before each step ("none" answers far faster). "auto" thinks only
@@ -1254,7 +1283,18 @@ fn extract_first_json_object(s: &str) -> Option<Value> {
 
 /// Some models write calls in their own tags now and then: `<tool_call:id>write_file{"path": ...}`. The first one counts.
 fn tagged_tool_call(s: &str) -> Option<Value> {
-    arg_pair_call(s).or_else(|| dsml_call(s)).or_else(|| json_tagged_call(s))
+    arg_pair_call(s).or_else(|| dsml_calls(s)).or_else(|| json_tagged_call(s))
+}
+
+/// Every call in a DeepSeek reply, in order: one call as itself, several as {"calls": [...]}.
+fn dsml_calls(s: &str) -> Option<Value> {
+    let marks: Vec<usize> = s.match_indices("invoke name=\"").map(|(i, _)| i).collect();
+    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| dsml_call(&s[a..*marks.get(n + 1).unwrap_or(&s.len())])).collect();
+    match calls.len() {
+        0 => None,
+        1 => calls.into_iter().next(),
+        _ => Some(json!({ "calls": calls })),
+    }
 }
 
 /// DeepSeek's own call format: `<｜DSML｜invoke name="x"><｜DSML｜parameter name="k" string="true">v</｜DSML｜parameter>`.
@@ -1271,6 +1311,12 @@ fn dsml_call(s: &str) -> Option<Value> {
         let plain = head.contains("string=\"true\"");
         args.insert(key.to_string(), if plain { json!(v) } else { serde_json::from_str(v).unwrap_or(json!(v)) });
         rest = &rest[close..];
+    }
+    // parameter name="args" holding the whole argument object: those are the arguments.
+    if args.len() == 1 {
+        if let Some(inner) = args.get("args").and_then(|v| v.as_object()).cloned() {
+            args = inner;
+        }
     }
     (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
 }
@@ -1314,7 +1360,17 @@ fn object_in(text: &str) -> Option<Value> {
             return Some(v);
         }
     }
-    if let Some(v) = tagged_tool_call(text).or_else(|| extract_first_json_object(text)) {
+    if let Some(v) = tagged_tool_call(text) {
+        return Some(v);
+    }
+    // Two calls written back to back: both count, in order.
+    if let Some(a) = text.find('{') {
+        let calls: Vec<Value> = serde_json::Deserializer::from_str(&text[a..]).into_iter::<Value>().map_while(Result::ok).take_while(|v| v["tool"].is_string()).collect();
+        if calls.len() >= 2 {
+            return Some(json!({ "calls": calls }));
+        }
+    }
+    if let Some(v) = extract_first_json_object(text) {
         return Some(v);
     }
     let (a, b) = (text.find('{')?, text.rfind('}')?);
@@ -1384,6 +1440,26 @@ mod tests {
     fn done_sent_as_a_tool_call_finishes() {
         let v = parse_model_reply(r#"{"tool":"done","args":{"summary":"All set."}}"#).unwrap();
         assert_eq!((v["done"].as_bool(), v["summary"].as_str()), (Some(true), Some("All set.")));
+    }
+
+    #[test]
+    fn several_calls_in_deepseeks_markup_all_come_through_in_order() {
+        let v = parse_model_reply("<｜DSML｜invoke name=\"read_file\"><｜DSML｜parameter name=\"path\" string=\"true\">a.md</｜DSML｜parameter></｜DSML｜invoke><｜DSML｜invoke name=\"date_math\"><｜DSML｜parameter name=\"op\" string=\"true\">add</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        let calls = v["calls"].as_array().unwrap();
+        assert_eq!((calls[0]["tool"].as_str(), calls[0]["args"]["path"].as_str(), calls[1]["tool"].as_str()), (Some("read_file"), Some("a.md"), Some("date_math")));
+    }
+
+    #[test]
+    fn two_json_calls_back_to_back_both_come_through() {
+        let v = parse_model_reply(r#"{"tool":"read_file","args":{"path":"a"}}
+{"tool":"read_file","args":{"path":"b"}}"#).unwrap();
+        assert_eq!(v["calls"].as_array().map(|c| c.len()), Some(2));
+    }
+
+    #[test]
+    fn a_dsml_args_parameter_holding_the_whole_object_is_flattened() {
+        let v = parse_model_reply("<｜DSML｜invoke name=\"query_table\"><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!(v["args"]["path"].as_str(), Some("a.xlsx"));
     }
 
     #[test]

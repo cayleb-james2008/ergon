@@ -199,6 +199,11 @@ fn update_check(u: &Value) -> Value {
     if let Some(v) = u["staged"].as_str() {
         return check("update", "Updates", "warn", "Restart needed", format!("Version {v} is installed and starts on the next restart. Running {cur}."));
     }
+    if u["ai_check"]["passed"] == false {
+        let on = u["ai_check"]["at"].as_str().and_then(|a| a.get(..10)).unwrap_or("?");
+        let wait = if u["available"] == true { " Hold off on updating until a newer version passes." } else { "" };
+        return check("update", "Updates", "warn", "AI check red", format!("Ergon's own AI check failed on {on}, so its newest changes are not proven yet.{wait} Running {cur}."));
+    }
     if u["available"] == true {
         return check("update", "Updates", "warn", "Available", format!("Version {} is out. Running {cur}.", u["latest"].as_str().unwrap_or("?")));
     }
@@ -450,6 +455,17 @@ mod tests {
         assert_eq!(update_check(&json!({"current": "1", "undone": "2"}))["status"], "warn");
         assert_eq!(update_check(&json!({"current": "1", "available": true, "latest": "2"}))["big"], "Available");
         assert_eq!(update_check(&json!({"current": "1"}))["status"], "ok");
+    }
+
+    #[test]
+    fn a_red_ergon_ai_check_turns_updates_amber_and_says_to_wait_only_when_an_update_is_out() {
+        let red = json!({"passed": false, "at": "2026-12-08T06:31:02Z"});
+        let c = update_check(&json!({"current": "1", "ai_check": red}));
+        assert_eq!((c["status"].as_str(), c["big"].as_str()), (Some("warn"), Some("AI check red")));
+        assert!(c["detail"].as_str().unwrap().contains("2026-12-08") && !c["detail"].as_str().unwrap().contains("Hold off"));
+        let c = update_check(&json!({"current": "1", "available": true, "latest": "2", "ai_check": red}));
+        assert!(c["detail"].as_str().unwrap().contains("Hold off on updating"));
+        assert_eq!(update_check(&json!({"current": "1", "ai_check": {"passed": true, "at": "2026-12-08T06:31:02Z"}}))["status"], "ok");
     }
 
     #[test]

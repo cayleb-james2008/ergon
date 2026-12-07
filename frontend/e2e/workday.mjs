@@ -114,9 +114,12 @@ try {
   await step("on his phone Marcus sees the quote waiting and approves it with one tap", async () => {
     await signIn(phone, marcus[1], marcus[2]);
     await phone.waitForSelector("#today-view h1", { timeout: 15000 });
+    // Asked in his own chat, the yes waits in that chat, not on Today.
+    await phone.getByRole("button", { name: "Chat", exact: true }).first().click();
     await phone.getByText(/Harbor Dental/).first().waitFor({ timeout: 15000 });
     await shot(phone, "05-phone-approval-waiting");
-    await phone.getByRole("button", { name: "Yes", exact: true }).first().click();
+    await phone.getByRole("button", { name: "Yes, go ahead" }).first().click();
+    await phone.getByRole("button", { name: "Today", exact: true }).first().click();
     await phone.getByText("You're all caught up").waitFor({ timeout: 15000 });
     await shot(phone, "06-phone-approved");
     return true;

@@ -533,3 +533,17 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 export const roleLabel = (r: string) => ROLE_LABEL[r] ?? r;
+
+/** A short name for a finished job, made from what the person asked: first sentence, politeness and filler trimmed, capped at about 60 characters. */
+export function workTitle(task: string): string {
+  const first = task.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s|\n/)[0] ?? "";
+  let t = first
+    .replace(/^(hey|hi|hello|ok|okay|so|also|and)[,!]?\s+/i, "")
+    .replace(/^(please|can you|could you|would you|will you|i need you to|i need|i want you to|i'd like you to|i would like you to|go ahead and|help me)\b[,:]?\s*/i, "")
+    .replace(/^(please\s+)/i, "")
+    .replace(/\s*(please|thanks|thank you)[.!?]*$/i, "")
+    .replace(/[.!?]+$/, "");
+  t = t.charAt(0).toUpperCase() + t.slice(1);
+  if (t.length > 60) t = t.slice(0, 58).replace(/\s+\S*$/, "") + "…";
+  return t || "Finished job";
+}

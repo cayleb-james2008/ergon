@@ -9,7 +9,7 @@ await start({ fresh: true })
 await startManager()
 const b = await launch({ args: ['--no-sandbox'] })
 const employee = ['Today', 'Chat', 'Library']
-const manager = ['Company', 'People', 'Library', 'Office desk', 'Help requests', 'Advanced']
+const manager = ['Company', 'People', 'Library', 'Help requests', 'Advanced']
 try {
   for (const scheme of ['light', 'dark']) for (const [vn, w, h] of [['1440', 1440, 900], ['390', 390, 844]]) {
     const ctx = await b.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, deviceScaleFactor: 1 })
