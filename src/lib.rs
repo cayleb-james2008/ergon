@@ -330,7 +330,9 @@ pub fn redact_host_paths(input: &str) -> String {
 // ---------------------------------------------------------------------------
 
 pub const DEFAULT_MODEL_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
-pub const DEFAULT_MODEL_ID: &str = "hy4-flash";
+pub const DEFAULT_MODEL_ID: &str = "deepseek-v4.1-flash";
+/// Takes over for a minute when the default model is rate limited.
+pub const FALLBACK_MODEL_ID: &str = "hy4-flash";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 pub const DEFAULT_ANTHROPIC_MODEL_ID: &str = "claude-sonnet-4-20250514";
 

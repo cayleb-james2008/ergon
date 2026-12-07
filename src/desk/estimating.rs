@@ -591,7 +591,7 @@ pub fn seed_demo(root: &Config, est_cfg: &Config, smtp: &Value) -> Result<Value,
         "C-2026-0377": {"id": "C-2026-0377", "customer": "Westbrook Athletic Boosters", "contact": "Tom Reyes", "contact_email": "treyes@westbrook-athletics.example", "project": "Gym bleacher replacement", "version": 1, "status": "verified", "total_cents": 8_175_000, "lines": [{"sku": "BL-15", "qty": 5}], "history": [{"version": 1, "note": "Original contract", "delta_cents": 8_175_000}]}
     }))?;
     let ids = sending_connectors(est_cfg, smtp, &Value::Null)?;
-    let cfg = json!({"estimator": "dana-whitfield", "draft_connector": ids[0], "auto_connector": ids[1], "default_mode": "draft", "signature": "Dana Whitfield\nEstimating, Northfield Furnishings\n(555) 010-0142"});
+    let cfg = json!({"estimator": "dana-whitfield", "draft_connector": ids[0], "auto_connector": ids[1], "default_mode": "draft", "signature": "Dana Whitfield\nEstimating"});
     write(&config_path(root), &cfg)?;
     Ok(cfg)
 }
