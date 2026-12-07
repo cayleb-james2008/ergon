@@ -75,7 +75,7 @@ import { announce } from "@/lib/announce";
 
 export type ThemeSetting = "system" | "light" | "dark";
 export type UiMode = "simple" | "advanced";
-export type AppFace = "today" | "chat" | "library" | "live" | "manage";
+export type AppFace = "today" | "chat" | "library" | "live" | "manage" | "space";
 
 function readStoredTheme(): ThemeSetting {
   try {

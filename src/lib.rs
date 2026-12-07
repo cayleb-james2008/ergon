@@ -111,6 +111,8 @@ pub use server::{
 };
 pub mod skill_catalog;
 pub mod skills;
+pub mod space_files;
+pub mod spaces;
 pub mod sse;
 pub mod tables;
 pub mod team_agents;
@@ -1177,6 +1179,8 @@ pub struct ChatMessage {
     pub typed: bool,
     /// A reply written after reading content from outside.
     pub outside: bool,
+    /// In a shared space: the person who wrote this, or whose agent did.
+    pub by: Option<String>,
 }
 
 impl ChatMessage {
@@ -1191,11 +1195,13 @@ impl ChatMessage {
             swarm_id: None,
             typed: false,
             outside: false,
+            by: None,
         }
     }
 
     pub fn to_json(&self) -> Value {
         json!({
+            "by": self.by,
             "typed": self.typed,
             "outside": self.outside,
             "id": self.id,
@@ -1325,6 +1331,7 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
                     swarm_id,
                     typed: m["typed"].as_bool() == Some(true),
                     outside: m["outside"].as_bool() == Some(true),
+                    by: m["by"].as_str().map(str::to_string),
                 });
             }
         }
@@ -1650,6 +1657,15 @@ impl Store {
         self.save();
     }
 
+    /// Words a person typed in a shared space, kept with who typed them.
+    pub fn push_by(&mut self, thread_id: &str, content: &str, person: &str) {
+        self.push_typed(thread_id, content);
+        if let Some(m) = self.threads.iter_mut().find(|t| t.id == thread_id).and_then(|t| t.messages.last_mut()) {
+            m.by = Some(person.to_string());
+        }
+        self.save();
+    }
+
     /// The person's own recent words in a thread. Text a schedule, an app or
     /// another agent put there as "user" is not theirs and is left out.
     pub fn typed_words(&self, thread_id: &str) -> String {
@@ -1703,6 +1719,7 @@ impl Store {
                 swarm_id,
                 typed: false,
                 outside: role == "assistant" && tripwire::read_outside(),
+                by: space_files::current_person(),
             });
             if t.messages.len() > MAX_LIVE_MESSAGES + 100 {
                 archive_old_messages(self.save_path.as_deref(), t);
@@ -2737,6 +2754,10 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
     }
 }
 
+fn found_nothing(result_text: &str) -> bool {
+    serde_json::from_str::<Value>(result_text).is_ok_and(|v| v["total"] == 0 || ["rows", "files"].iter().any(|k| v[*k].as_array().is_some_and(Vec::is_empty)))
+}
+
 fn credit_writes(
     ledger: &mut WriteLedger,
     cfg: &Config,
@@ -2748,6 +2769,8 @@ fn credit_writes(
     credit_reads(ledger, args);
     let looked_in = match tool {
         "board" => Some("the warehouse board".to_string()),
+        // A lookup that found nothing was looked at, but is nothing the answer came from.
+        "query_company_db" | "tally_imported" | "company_files" if found_nothing(result_text) => None,
         "query_company_db" if args["table"].as_str() == Some("prices") => Some("the price book".to_string()),
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
@@ -2790,6 +2813,13 @@ fn credit_writes(
             }
         }
         "learn_task" => ledger.learning = true,
+        // Putting a change back, or settling a held version, writes the files it names.
+        "space" => {
+            if let Ok(v) = serde_json::from_str::<Value>(result_text) {
+                let put_back = v["put_back"].as_array().into_iter().flatten().filter_map(|d| d["path"].as_str());
+                ledger.written.extend(put_back.chain(v["path"].as_str()).map(str::to_string));
+            }
+        }
         // A tool's try-out saves what it made under tries/.
         "build_tool" => {
             ledger.written.extend(extract_written(result_text, &cfg.workspace_dir).into_iter().filter(|f| f.starts_with("tries/")));
@@ -3946,6 +3976,7 @@ fn run_loop(
             if thoughts_acc.is_empty() || raw_done_thought.is_some() {
                 thoughts_acc.push(done_step);
             }
+            let summary = if space_files::current().is_some() { spaces::tidy_reply(summary) } else { summary };
             return Ok(LoopOutcome {
                 summary: if live.is_some() && allow_delegate { with_sources(without_card_repeats(summary, ui_cards_acc), ledger) } else { summary },
                 steps,
@@ -4103,7 +4134,11 @@ fn run_loop(
                     tripwire::PreTool::Proceed => {
                         let t_tool = std::time::Instant::now();
                         skills::take_nested(); // left over from a try-out on this thread
-                        let res = execute_tool_full(cfg, ctx, &tool, &args);
+                        let res = match spaces::gate(&tool, &args, ctx) {
+                            spaces::Gate::Allow => execute_tool_full(cfg, ctx, &tool, &args),
+                            spaces::Gate::As(narrowed) => execute_tool_full(cfg, &narrowed, &tool, &args),
+                            spaces::Gate::Deny(why) => Err(why),
+                        };
                         if dynamic_skills.contains(&tool) {
                             for (id, values, worked) in skills::take_nested() {
                                 if !worked {
@@ -5720,7 +5755,9 @@ fn run_agent_inner(
     let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
         d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started
     });
-    let unwritten_named = if waiting_on_person { Vec::new() } else { unwritten_named };
+    // So does a suggestion in a shared space: it names the file it would change, and writes nothing on purpose.
+    let suggesting = space_files::current().is_some_and(|(_, _, suggest)| suggest);
+    let unwritten_named = if waiting_on_person || suggesting { Vec::new() } else { unwritten_named };
     if !unwritten_named.is_empty() {
         let wrote = if ledger.written.is_empty() {
             "no files".to_string()
@@ -7550,5 +7587,19 @@ mod answer_source_tests {
         l.read = vec![];
         l.sources = vec!["the price book".into()];
         assert_eq!(with_sources("40 chairs come to $1,820.".into(), &l), "40 chairs come to $1,820.\n\nFrom: the price book");
+    }
+
+    #[test]
+    fn a_lookup_that_found_nothing_is_not_a_source() {
+        let cfg = Config { workspace_dir: std::env::temp_dir(), memory_path: std::env::temp_dir().join("m.md"), data_dir: std::env::temp_dir(), model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let looked = |tool: &str, result: &str| {
+            let mut l = WriteLedger::default();
+            credit_writes(&mut l, &cfg, tool, &json!({"table": "work"}), result, &Default::default());
+            l.sources
+        };
+        assert!(looked("company_files", r#"{"files":[]}"#).is_empty());
+        assert!(looked("query_company_db", r#"{"table":"work","total":0,"limit":50,"rows":[]}"#).is_empty());
+        assert_eq!(looked("company_files", r#"{"files":[{"path":"a.txt"}]}"#), ["company files"]);
+        assert_eq!(looked("query_company_db", r#"{"table":"work","total":2,"rows":[{"id":1},{"id":2}]}"#), ["the company database"]);
     }
 }

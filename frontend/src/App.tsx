@@ -15,6 +15,10 @@ import { ChatSpine } from "@/views/ChatSpine";
 import { Today } from "@/views/Today";
 import { Library } from "@/views/Library";
 import { WorkPanel } from "@/views/WorkPanel";
+import { SpaceStart } from "@/views/SpaceStart";
+import { SpaceView } from "@/views/SpaceView";
+import { joinFromHash, ROLE_WORDS, spaceAct, type SpaceRole } from "@/lib/spaces";
+import { toast } from "sonner";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { PhoneNav } from "@/shell/PhoneNav";
@@ -64,6 +68,8 @@ export function App() {
   const [identityOpen, setIdentityOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [mgmtSection, setMgmtSection] = useState<ManagementSection>("command");
+  // The shared folder on screen, or "new" while choosing one to share.
+  const [spaceId, setSpaceId] = useState<string | null>(null);
 
   // v0.51.0: the Management console only renders where the server allows it. Asking for /manage on an
   // employee install used to render the console and fire eleven /api/management/* requests that all
@@ -112,6 +118,36 @@ export function App() {
     },
     [ergon]
   );
+
+  const openSpace = useCallback((id: string) => {
+    setSpaceId(id);
+    navigateFace("space");
+    window.dispatchEvent(new Event("ergon:spaces-changed"));
+  }, [navigateFace]);
+  const spaceGone = useCallback(() => {
+    setSpaceId(null);
+    navigateFace("today");
+    window.dispatchEvent(new Event("ergon:spaces-changed"));
+  }, [navigateFace]);
+
+  // A link someone sent (#space=<id>&t=<token>) joins that space once, then clears itself from the address.
+  const signedIn = !ergon.authLoading && Boolean(ergon.auth) && (!ergon.auth?.auth_required || Boolean(ergon.auth.authenticated));
+  useEffect(() => {
+    if (!signedIn) return;
+    const tryJoin = () => {
+      const join = joinFromHash(window.location.hash);
+      if (!join) return;
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      void spaceAct<{ title?: string; you_can?: SpaceRole }>({ action: "join", space: join.space, token: join.token }).then((r) => {
+        if (!r.ok) return void toast.error(r.error || "That link did not work.");
+        toast.success(`You joined ${r.data.title ?? "the space"}${r.data.you_can ? ` and can ${ROLE_WORDS[r.data.you_can].label.toLowerCase()}` : ""}.`);
+        openSpace(join.space);
+      });
+    };
+    tryJoin();
+    window.addEventListener("hashchange", tryJoin);
+    return () => window.removeEventListener("hashchange", tryJoin);
+  }, [signedIn, openSpace]);
 
   const resolvedTheme =
     theme === "system"
@@ -294,6 +330,9 @@ export function App() {
               void ergon.loadSwarm(id);
               navigateFace("live");
             }}
+            spaceId={spaceId}
+            onOpenSpace={openSpace}
+            onNewSpace={() => { setSpaceId("new"); navigateFace("space"); }}
             onSubmitTicket={ergon.fileSupportTicket}
             onSaveIdentity={ergon.saveIdentity}
           />
@@ -324,6 +363,12 @@ export function App() {
               <Suspense fallback={null}>
               {ergon.face === "live" ? (
                 liveEl
+              ) : ergon.face === "space" ? (
+                spaceId && spaceId !== "new" ? (
+                  <SpaceView spaceId={spaceId} onGone={spaceGone} onShareMore={() => setSpaceId("new")} />
+                ) : (
+                  <SpaceStart files={ergon.files} onShared={openSpace} onCancel={() => { setSpaceId(null); navigateFace("today"); }} />
+                )
               ) : ergon.face === "library" ? (
                 <Library files={ergon.files} user={ergon.auth?.user?.id} />
               ) : ergon.face === "today" ? (
