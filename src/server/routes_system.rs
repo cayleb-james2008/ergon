@@ -1449,7 +1449,7 @@ pub(super) fn try_route_system(
                 None => respond_err(stream, 404, "library item not found"),
                 Some(item) if item.builtin => respond_err(stream, 400, "that item is built into every agent already"),
                 Some(item) => {
-                    library::with_suite_lock(|| {
+                    library::with_suite_lock(&runtime.cfg.data_dir, || {
                         let mut suite = library::load_suite(&runtime.cfg.data_dir);
                         suite.install(&item.id);
                         library::save_suite(&runtime.cfg.data_dir, &suite);
@@ -1461,7 +1461,7 @@ pub(super) fn try_route_system(
         ("POST", "/api/suite/remove") => {
             let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             let id = parsed["item_id"].as_str().unwrap_or("");
-            library::with_suite_lock(|| {
+            library::with_suite_lock(&runtime.cfg.data_dir, || {
                 let mut suite = library::load_suite(&runtime.cfg.data_dir);
                 suite.remove(id);
                 library::save_suite(&runtime.cfg.data_dir, &suite);

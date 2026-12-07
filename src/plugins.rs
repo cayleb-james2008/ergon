@@ -15,12 +15,10 @@ use crate::{connectors, mcp, parse_url_host_port, plugin_cloud, records, Config}
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
-static PLUGINS_LOCK: Mutex<()> = Mutex::new(());
 
-fn with_plugins_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = PLUGINS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_plugins_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(plugins_path(dir));
     f()
 }
 
@@ -175,7 +173,7 @@ pub fn catalog_for_person(person_data_dir: &Path) -> Vec<DynamicPluginSpec> {
     let root = records::infer_root_data_dir(person_data_dir);
     let mut list = plugin_registry::merged_catalog(&root);
     let mut seen: HashSet<String> = list.iter().map(|p| p.id.clone()).collect();
-    let store = with_plugins_lock(|| {
+    let store = with_plugins_lock(person_data_dir, || {
         let path = plugins_path(person_data_dir);
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return BTreeMap::new();
@@ -433,7 +431,7 @@ fn list_plugins_with_scan(person_data_dir: &Path, rescan_host: bool) -> Value {
     let ms_label = plugin_cloud::connected_account_label(person_data_dir, "microsoft");
 
     let catalog = catalog_for_person(person_data_dir);
-    let store = with_plugins_lock(|| PluginsStore::load_unlocked(person_data_dir));
+    let store = with_plugins_lock(person_data_dir, || PluginsStore::load_unlocked(person_data_dir));
     let mut plugins = Vec::with_capacity(catalog.len());
     let mut enabled_count = 0usize;
     let mut local_active = 0usize;
@@ -507,7 +505,7 @@ fn list_plugins_with_scan(person_data_dir: &Path, rescan_host: bool) -> Value {
 
 pub fn recommendations_json(person_data_dir: &Path, rescan_host: bool) -> Value {
     let full = list_plugins_with_scan(person_data_dir, rescan_host);
-    let dismissed_count = with_plugins_lock(|| {
+    let dismissed_count = with_plugins_lock(person_data_dir, || {
         PluginsStore::load_unlocked(person_data_dir)
             .dismissed_recommendations
             .len()
@@ -525,7 +523,7 @@ pub fn dismiss_recommendation(person_data_dir: &Path, plugin_id: &str) -> Result
     if key.is_empty() {
         return Err("plugin_id is required".to_string());
     }
-    with_plugins_lock(|| {
+    with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         if !store.dismissed_recommendations.iter().any(|x| x == &key) {
             store.dismissed_recommendations.push(key);
@@ -536,7 +534,7 @@ pub fn dismiss_recommendation(person_data_dir: &Path, plugin_id: &str) -> Result
 }
 
 pub fn reset_dismissed_recommendations(person_data_dir: &Path) -> Result<Value, String> {
-    with_plugins_lock(|| {
+    with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         store.dismissed_recommendations.clear();
         store.save_unlocked(person_data_dir)
@@ -558,7 +556,7 @@ pub fn toggle_plugin(
         }
     }
 
-    with_plugins_lock(|| {
+    with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         let cur = store
             .settings
@@ -627,7 +625,7 @@ pub fn install_registry_plugin(
         plugin_registry::build_mcp_server_from_plugin(person_data_dir, &spec, credentials)?;
 
     let now = records::now_millis();
-    with_plugins_lock(|| {
+    with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         store.installed.insert(
             spec.id.clone(),
@@ -671,7 +669,7 @@ pub fn uninstall_registry_plugin(
     if key.is_empty() {
         return Err((400, "plugin_id is required".to_string()));
     }
-    let removed_mcp_id = with_plugins_lock(|| {
+    let removed_mcp_id = with_plugins_lock(person_data_dir, || {
         let mut store = PluginsStore::load_unlocked(person_data_dir);
         let rec = store.installed.remove(key);
         if let Some(s) = store.settings.get_mut(key) {
