@@ -3917,6 +3917,7 @@ fn run_loop(
                     | "file_support_ticket"
                     | "request_it_change"
                     | "manage_box"
+                    | "desktop_action"
             ) || tool.starts_with("mcp.")
             {
                 args["_thread"] = json!(thread_id);
@@ -5074,7 +5075,7 @@ fn run_agent_inner(
 
     let mut thoughts_acc: Vec<crate::contracts::ThoughtStep> = Vec::new();
     let mut ui_cards_acc: Vec<crate::contracts::UiCard> = Vec::new();
-    let loop_out = match run_loop(
+    let mut loop_out = match run_loop(
         cfg,
         ctx,
         store,
@@ -5165,6 +5166,8 @@ fn run_agent_inner(
             return Err(e);
         }
     };
+    let replaced = records::refresh_waiting_saves(cfg, thread_id);
+    loop_out.ui_cards.retain(|c| !matches!(c, contracts::UiCard::PermissionGateCard { decision_id, .. } if replaced.contains(decision_id)));
     let summary = tripwire::redact(&loop_out.summary);
     let steps = loop_out.steps;
     if let Some(bg_id) = loop_out.budget_gate_decision_id {

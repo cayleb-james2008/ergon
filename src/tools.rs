@@ -2455,6 +2455,7 @@ pub fn execute_tool_full(
                 .ok_or("desktop_action needs args.action")?;
             let node_id = args["node_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
             let mut args = args.clone();
+            let thread = args.as_object_mut().and_then(|o| o.remove("_thread"));
             if action == "put_file" {
                 let from = args["from"].as_str().ok_or("put_file needs args.from, a workspace file")?;
                 let bytes = std::fs::read(sandbox_path(&cfg.workspace_dir, from)?).map_err(|e| format!("put_file {from}: {e}"))?;
@@ -2480,7 +2481,7 @@ pub fn execute_tool_full(
                     "pc_work",
                     &format!("{verb} on your computer: {}", truncate(&what, 120)),
                     None,
-                    args["_thread"].as_str().unwrap_or(""),
+                    thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
                     serde_json::json!({
                         "payload": {
                             "node_id": node_id,
@@ -2489,6 +2490,7 @@ pub fn execute_tool_full(
                             "args": args["args"],
                             "cwd": args["cwd"],
                             "path": args["path"],
+                            "from": args["from"],
                             "query": args["query"],
                             "content": args["content"],
                             "content_base64": args["content_base64"],
