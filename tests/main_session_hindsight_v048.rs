@@ -463,7 +463,7 @@ fn hindsight_memory_4_networks_rrf_reflect_secret_rejection_and_subchat_auto_ret
         assert_eq!(mode, 0o600);
     }
 
-    // 3. 4-way RRF recall returns active items (latest revised opinion, not superseded one)
+    // 3. Recall returns active items (latest revised opinion, not superseded one)
     let recalled: Value = serde_json::from_str(
         &execute_tool_full(
             &p_cfg,
@@ -481,6 +481,12 @@ fn hindsight_memory_4_networks_rrf_reflect_secret_rejection_and_subchat_auto_ret
         !items.iter().any(|i| i["content"].as_str().unwrap().contains("as Markdown tables.")),
         "superseded opinion should not outrank revised opinion: {items:?}"
     );
+
+    // 3b. Saying it again is one more proof, not a second memory, and a name keeps the bank's own spelling.
+    let first = hindsight_memory::memory_retain(&p_cfg.data_dir, &json!({ "kind": "world", "content": "The Cedar Row board lists jobs by line.", "entities": ["Cedar Row"] })).unwrap();
+    let again = hindsight_memory::memory_retain(&p_cfg.data_dir, &json!({ "kind": "world", "content": "The Cedar Row board lists jobs by line", "entities": ["cedar row"] })).unwrap();
+    assert_eq!((again.id.as_str(), again.proof_count, again.entities.as_slice()), (first.id.as_str(), 2, &["Cedar Row".to_string()][..]));
+    assert_eq!(hindsight_memory::memory_recall(&p_cfg.data_dir, "which board lists jobs by line", Some("world"), 5).len(), 1);
 
     // 4. Reflect creates mental_model and injects into both main and sub_chat prompts
     let reflected: Value = serde_json::from_str(
@@ -572,6 +578,22 @@ fn hindsight_memory_4_networks_rrf_reflect_secret_rejection_and_subchat_auto_ret
     assert_eq!(list_http.status, 200);
     assert!(list_http.json()["counts"]["world"].as_u64().unwrap() >= 1);
     assert!(list_http.json()["counts"]["mental_model"].as_u64().unwrap() >= 1);
+
+    // The brain map asks for everything, including a belief a newer one replaced.
+    for text in ["Send the weekly report by email.", "No longer send the weekly report by email, switched to Slack."] {
+        let r = http_req(addr, "POST", "/api/memory/hindsight/retain", Some(&cookie), Some(json!({ "kind": "opinion", "content": text, "entities": ["weekly report"] })));
+        assert_eq!(r.status, 201);
+    }
+    let all = http_req(addr, "GET", "/api/memory/hindsight?all=1", Some(&cookie), None).json();
+    let replaced = all["items"].as_array().unwrap().iter().filter(|i| i["superseded_by"].is_string()).count();
+    assert_eq!(replaced, 1, "the older opinion stays in the history, pointing at what replaced it: {all}");
+    let kinds = |k: &str| all["links"].as_array().unwrap().iter().filter(|l| l["kind"] == k).count();
+    assert!(kinds("temporal") >= 1 && kinds("semantic") >= 1, "memories made together or worded alike are linked: {}", all["links"]);
+    let old_id = all["items"].as_array().unwrap().iter().find(|i| i["superseded_by"].is_string()).unwrap()["id"].as_str().unwrap().to_string();
+    assert_eq!(http_req(addr, "DELETE", &format!("/api/memory/hindsight/{old_id}"), Some(&cookie), None).status, 200);
+    assert_eq!(http_req(addr, "DELETE", &format!("/api/memory/hindsight/{old_id}"), Some(&cookie), None).status, 404);
+    let live = http_req(addr, "GET", "/api/memory/hindsight?query=weekly+report&top=10", Some(&cookie), None).json();
+    assert!(live["items"].as_array().unwrap().iter().all(|i| i["superseded_by"].is_null()), "normal recall still hides replaced beliefs");
 }
 
 #[test]

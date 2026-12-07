@@ -78,6 +78,15 @@ const openSettings = async (p) => {
   await p.waitForSelector('[role="dialog"]', { timeout: 8000 });
   await p.waitForTimeout(500);
 };
+const openBrain = async (p) => {
+  if (!(await p.locator('[data-thing="brain"]').first().isVisible().catch(() => false))) {
+    await p.getByRole("button", { name: "Open navigation menu" }).first().click();
+    await p.waitForTimeout(400);
+  }
+  await p.locator('[data-thing="brain"]').first().click();
+  await p.waitForSelector('[data-testid="brain-map"]', { timeout: 8000 });
+  await p.waitForTimeout(700);
+};
 const dialog = (p) => p.locator('[role="dialog"]:not([aria-hidden="true"])').last();
 
 const measureDetail = (m) =>
@@ -118,6 +127,8 @@ for (const theme of ["light", "dark"]) {
     ["today-1440", 1440, 900, "", waitToday, null],
     ["today-390", 390, 844, "", waitToday, null],
     ["library-1440", 1440, 900, "?face=library", (p) => p.waitForSelector("#library-view h3", { timeout: 15000 }), null],
+    ["brain-1440", 1440, 900, "?face=chat", waitChat, openBrain],
+    ["brain-390", 390, 844, "?face=chat", waitChat, openBrain],
   ]) {
     await step(`measure ${label} ${theme}`, () => measure(label, BASE + suffix, sel, w, h, theme, prep));
   }
@@ -383,7 +394,7 @@ await reset();
       await p.waitForSelector("#companion-name", { timeout: 8000 });
       await p.waitForTimeout(400);
       await p.locator("#companion-name").fill("Wren");
-      await p.getByRole("button", { name: "Save companion" }).click();
+      await p.getByRole("button", { name: "Save agent" }).click();
       await p.getByText("Saved Wren.").first().waitFor({ state: "visible", timeout: 8000 });
       await p.keyboard.press("Escape");
       await p.waitForTimeout(600);
@@ -395,6 +406,18 @@ await reset();
       return { pass, detail: JSON.stringify(r) };
     });
 
+    await step("right-clicking the Chat tab opens a small menu where the agent is renamed and given a picture", async () => {
+      await p.locator('nav[aria-label="Primary workspace navigation"]').getByRole("button", { name: "Chat", exact: true }).click({ button: "right" });
+      await p.getByRole("menu", { name: /^Customize / }).waitFor({ timeout: 5000 });
+      await p.getByLabel("Name", { exact: true }).fill("Ada");
+      await p.keyboard.press("Enter");
+      await p.getByText("Saved Ada.").first().waitFor({ timeout: 8000 });
+      await p.locator('nav[aria-label="Primary workspace navigation"]').getByRole("button", { name: "Chat", exact: true }).click({ button: "right" });
+      await p.getByRole("menu").getByRole("button", { name: "rocket" }).click();
+      await p.getByText("Saved Ada.").first().waitFor({ timeout: 8000 });
+      return { pass: (await p.getByRole("menu").count()) === 0 };
+    });
+
     await step("Help sheet files an IT ticket and confirms", async () => {
       await p.locator('[data-thing="help"]').first().click();
       await p.waitForSelector("#help-summary", { timeout: 8000 });
@@ -404,6 +427,52 @@ await reset();
       await p.keyboard.press("Escape");
       await p.waitForTimeout(400);
       return { pass: true };
+    });
+
+    await step("Agent brain: the map shows what the agent remembers, search narrows it, a click shows what a memory is tied to", async () => {
+      await openBrain(p);
+      const all = await p.locator("[data-node]").count();
+      await p.getByLabel("Search the brain").fill("maya");
+      await p.waitForTimeout(300);
+      const rows = await p.locator('[data-testid="brain-list"] li').count();
+      await p.locator('[data-row="hm-seed-8"]').click();
+      const text = await p.getByTestId("brain-detail").innerText();
+      const pass = all === 26 && rows > 0 && rows < all && /key points first/.test(text) && /replaced this/.test(text) && /Maya Chen/.test(text);
+      return { pass, detail: `nodes=${all} matches=${rows}` };
+    });
+
+    await step("Agent brain: forgetting a memory takes it off the map for good", async () => {
+      await p.getByTestId("brain-detail").getByRole("button", { name: "Everything" }).click();
+      await p.getByLabel("Search the brain").fill("");
+      await p.locator('[data-row="hm-seed-6"]').click();
+      await p.getByRole("button", { name: "Forget this" }).click();
+      await p.getByRole("button", { name: "Forget it" }).click();
+      await p.getByText("Your agent forgot it.").first().waitFor({ state: "visible", timeout: 8000 });
+      await p.waitForTimeout(500);
+      const left = await p.locator("[data-node]").count();
+      const gone = await p.evaluate(() => fetch("/api/memory/hindsight?all=1").then((r) => r.json()).then((j) => !j.items.some((i) => i.id === "hm-seed-6")));
+      return { pass: left === 25 && gone, detail: `nodes=${left} gone=${gone}` };
+    });
+
+    await step("Company brain: switch graphs, search, edit and remove a shared entry", async () => {
+      await dialog(p).getByRole("button", { name: "Company", exact: true }).click();
+      await p.waitForSelector('[data-row="cmem-seed-4"]', { timeout: 8000 });
+      await p.getByLabel("Search the brain").fill("bullets");
+      await p.waitForTimeout(300);
+      const rows = await p.locator('[data-testid="brain-list"] li').count();
+      await p.locator('[data-row="cmem-seed-4"]').click();
+      await p.getByRole("button", { name: "Edit", exact: true }).click();
+      await dialog(p).locator("textarea").fill("Summaries lead with the decision, then five short bullets at most.");
+      await p.getByRole("button", { name: "Save", exact: true }).click();
+      await p.getByText("Updated for everyone who can see it.").first().waitFor({ state: "visible", timeout: 8000 });
+      await p.getByTestId("brain-detail").getByText("then five short bullets").waitFor({ timeout: 8000 });
+      await p.getByRole("button", { name: "Remove", exact: true }).click();
+      await p.getByRole("button", { name: "Remove it" }).click();
+      await p.getByText("Removed from the company brain.").first().waitFor({ state: "visible", timeout: 8000 });
+      const gone = await p.evaluate(() => fetch("/api/company/memory").then((r) => r.json()).then((j) => !j.entries.some((e) => e.id === "cmem-seed-4")));
+      await p.keyboard.press("Escape");
+      await p.waitForTimeout(400);
+      return { pass: rows === 1 && gone, detail: `matches=${rows} gone=${gone}` };
     });
 
     await step("voice drawer opens and closes without a microphone", async () => {

@@ -101,7 +101,7 @@ export function App() {
         : "light"
       : theme;
 
-  const agentName = ergon.identity.name?.trim() || "Companion";
+  const agentName = ergon.identity.name?.trim() || "Agent";
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -270,6 +270,7 @@ export function App() {
               void ergon.sendMessage(text);
             }}
             onSubmitTicket={ergon.fileSupportTicket}
+            onSaveIdentity={ergon.saveIdentity}
           />
 
           <div className="flex min-w-0 max-w-full flex-1 flex-col overflow-hidden">
@@ -298,7 +299,7 @@ export function App() {
               {ergon.face === "live" ? (
                 liveEl
               ) : ergon.face === "library" ? (
-                <Library files={ergon.files} />
+                <Library files={ergon.files} user={ergon.auth?.user?.id} />
               ) : ergon.face === "today" ? (
                 <Today
                   personName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || "You"}
@@ -306,10 +307,6 @@ export function App() {
                   busy={ergon.busy}
                   tasks={ergon.tasks}
                   files={ergon.files}
-                  onAsk={(text) => {
-                    navigateFace("chat");
-                    void ergon.sendMessage(text);
-                  }}
                   onWatch={(swarmId) => {
                     void ergon.loadSwarm(swarmId);
                     navigateFace("live");

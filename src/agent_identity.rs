@@ -13,6 +13,13 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
+/// The pictures a person can give their agent (drawn by the app).
+const ICONS: [&str; 10] = ["bot", "sparkles", "brain", "rocket", "leaf", "flame", "star", "bolt", "heart", "compass"];
+
+fn icon_or_default(raw: &str) -> String {
+    ICONS.iter().find(|i| **i == raw.trim()).unwrap_or(&"bot").to_string()
+}
+
 const MAX_NAME_CHARS: usize = 32;
 const MAX_TAGLINE_CHARS: usize = 80;
 const MAX_PERSONALITY_CHARS: usize = 360;
@@ -24,6 +31,7 @@ const MAX_TRAITS: usize = 6;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentIdentity {
     pub name: String,
+    pub icon: String,
     pub tagline: String,
     pub personality: String,
     pub traits: Vec<String>,
@@ -40,6 +48,7 @@ impl AgentIdentity {
     pub fn to_json(&self) -> Value {
         json!({
             "name": self.name,
+            "icon": self.icon,
             "tagline": self.tagline,
             "personality": self.personality,
             "traits": self.traits,
@@ -65,6 +74,7 @@ impl AgentIdentity {
             .unwrap_or_default();
         Some(Self {
             name,
+            icon: icon_or_default(v["icon"].as_str().unwrap_or("")),
             tagline: v["tagline"].as_str().unwrap_or("").to_string(),
             personality: v["personality"].as_str().unwrap_or("").to_string(),
             traits,
@@ -80,7 +90,7 @@ impl AgentIdentity {
 }
 
 /// Starter personalities only: nobody is given a name, the person names their agent whenever they like.
-const SEED_NAME: &str = "Companion";
+const SEED_NAME: &str = "Agent";
 
 struct SeedSpec {
     tagline: &'static str,
@@ -213,11 +223,11 @@ fn clean_text(raw: &str, max_chars: usize) -> String {
 pub fn sanitize_name(raw: &str) -> Result<String, String> {
     let cleaned = clean_text(raw, MAX_NAME_CHARS);
     if cleaned.is_empty() {
-        return Err("companion name cannot be empty".to_string());
+        return Err("agent name cannot be empty".to_string());
     }
     let lower = cleaned.to_ascii_lowercase();
     if lower == "rune" {
-        return Err(format!("companion name '{cleaned}' is not allowed"));
+        return Err(format!("agent name '{cleaned}' is not allowed"));
     }
     Ok(cleaned)
 }
@@ -236,6 +246,7 @@ fn normalize_tone(raw: &str) -> String {
 fn build_from_seed(spec: &SeedSpec, revision: u64, created_ms: u64, now_ms: u64) -> AgentIdentity {
     AgentIdentity {
         name: SEED_NAME.to_string(),
+        icon: "bot".to_string(),
         tagline: spec.tagline.to_string(),
         personality: spec.personality.to_string(),
         traits: spec.traits.iter().map(|t| (*t).to_string()).collect(),
@@ -359,6 +370,14 @@ pub fn apply_update(
         } else {
             cur.name = new_name;
             cur.named_by = source.to_string();
+        }
+    }
+
+    if let Some(raw_icon) = patch.get("icon").and_then(|v| v.as_str()) {
+        if ICONS.contains(&raw_icon.trim()) {
+            cur.icon = raw_icon.trim().to_string();
+        } else {
+            notes.push(format!("icon must be one of: {}", ICONS.join(", ")));
         }
     }
 

@@ -1,0 +1,151 @@
+//! The one list of the agent's built-in tools: what the prompt tells the model, and the rules the loop
+//! applies (who may call it, whether it carries the chat, whether its result is the agent's own work).
+//! Add or swap a tool by editing its row; nothing else needs to learn about it.
+
+pub struct Tool {
+    pub name: &'static str,
+    /// Where its prompt line sits: 0 before the program tools, 1 after them, 2 after the admin tools; -1 none.
+    pub slot: i8,
+    /// m: main agent only, not a subagent. t: carries the originating chat. o: the result is the agent's own work.
+    /// h: a hidden alias: still works when called (saved scripts, old tests) but its prompt line is left out,
+    /// because another tool already does the job (docs/SINGLE-WAY.md).
+    pub flags: &'static str,
+    /// Arguments and what it does, as the model reads it.
+    pub doc: &'static str,
+}
+
+pub fn get(name: &str) -> Option<&'static Tool> {
+    TOOLS.iter().find(|t| t.name == name)
+}
+
+fn has(name: &str, flag: char) -> bool {
+    get(name).is_some_and(|t| t.flags.contains(flag))
+}
+
+pub fn main_agent_only(name: &str) -> bool {
+    has(name, 'm')
+}
+
+pub fn carries_chat(name: &str) -> bool {
+    has(name, 't')
+}
+
+pub fn own_result(name: &str) -> bool {
+    has(name, 'o')
+}
+
+/// The prompt lines for one slot, each ending in a newline.
+pub fn prompt_lines(slot: i8) -> String {
+    TOOLS.iter().filter(|t| t.slot == slot && !t.flags.contains('h')).map(|t| format!("- {} {}\n", t.name, t.doc)).collect()
+}
+
+#[rustfmt::skip]
+pub static TOOLS: &[Tool] = &[
+    Tool { name: "list_dir", slot: 0, flags: "o", doc: r####"{"path": "."} — list files in the workspace (paths are relative to the workspace root)."#### },
+    Tool { name: "read_file", slot: 0, flags: "", doc: r####"{"path": "notes.txt"} — read a workspace file. It also reads PDF (scans and page photos too, if the document-reading add-on is installed), Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; "book.xlsx#Sheet2" for another). Long files arrive in windows: pass "offset" as the result says to read on."#### },
+    Tool { name: "write_file", slot: 0, flags: "o", doc: r####"{"path": "out.txt", "content": "..."} — write a workspace file."#### },
+    Tool { name: "patch_file", slot: 0, flags: "o", doc: r####"{"path": "brief.md", "find": "...", "replace": "..."} — surgically replace a unique substring in an existing workspace text file (pass "replace_all": true to replace all occurrences; snapshots prior version to history)."#### },
+    Tool { name: "query_table", slot: 0, flags: "", doc: r####"{"path": "expenses.xlsx#Q4", "where": [{"col": "vendor", "op": "eq", "value": "Acme"}], "group_by": ["vendor"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "total", "dir": "desc"}, "limit": 50, "save_as": "totals.csv"} — run fast deterministic exact-decimal filtering, grouping, and aggregation over workspace .csv, .tsv, .xlsx#Sheet, or .json tables. Use "glob": "invoices/*.csv" (and optional "sheet") instead of "path" to roll up many files at once."#### },
+    Tool { name: "aggregate_vault", slot: 0, flags: "h", doc: r####"{"glob": "invoices/*.csv", "sheet": "optional", "where": [...], "group_by": ["vendor"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {...}, "limit": 50, "save_as": "rollup.csv"} — exact-decimal multi-file CSV/TSV/XLSX rollup across matching workspace files and sheets."#### },
+    Tool { name: "fetch_url", slot: 0, flags: "", doc: r####"{"url": "https://..."} — fetch a URL and read its text."#### },
+    Tool { name: "invoke_connector", slot: 0, flags: "t", doc: r####"{"connector_id": "...", "payload": {...}, "file": "optional-workspace-file.pdf"} — deliver JSON or a workspace file to a configured outbound connector (secrets are injected only by the host; may park for approval depending on workspace policy)."#### },
+    Tool { name: "export_file", slot: 0, flags: "o", doc: r####"{"path": "Weekly Report.md", "format": "pdf"} — turn a finished Markdown/text file into a Word document (.docx) or native PDF (.pdf, optional "brand_header"), or a CSV/TSV (or multi-sheet "sheets": [{"name": "...", "path": "...", "totals_row": true}]) into an Excel workbook (.xlsx) with live SUM formulas, ready to share."#### },
+    Tool { name: "write_document", slot: 0, flags: "oh", doc: r####"{"title": "Summary", "sections": ["section text", ...]} — produce a finished markdown document in the workspace (a built-in workflow formats and writes it)."#### },
+    Tool { name: "make_spreadsheet", slot: 0, flags: "o", doc: r####"{"title": "Budget", "columns": ["Item", "Cost"], "rows": [["Coffee", "4.50"]], "append_total": true} (or deterministic quote/BOM build from a workspace CSV: {"title": "Quote", "from_csv": "pricing.csv", "dedup_key": "SKU", "append_total": true}) — produce a finished CSV spreadsheet in the workspace."#### },
+    Tool { name: "research", slot: 0, flags: "h", doc: r####"{"topic": "Local Prices", "urls": ["https://...", "https://..."]} — fetch several pages and compile them into one research notes document in the workspace (built-in workflow)."#### },
+    Tool { name: "search_files", slot: 0, flags: "h", doc: r####"{"query": "quarterly", "path": "."} — search the workspace's text files for a phrase; returns matching lines with file and line number."#### },
+    Tool { name: "search_vault", slot: 0, flags: "", doc: r####"{"query": "renewal notice period", "path_prefix": "", "mode": "hybrid", "limit": 10} — hybrid BM25 + semantic search across 100% of every page, slide, section, and Excel sheet in the workspace, returning ranked chunks cited with [path:Lstart-Lend], #Sheet, and Page N."#### },
+    Tool { name: "edit_cells", slot: 0, flags: "o", doc: r####"{"path": "Job list.xlsx", "find_column": "Job", "find_value": "26142", "set": {"Status": "Installed"}} — change cells of one row of an existing Excel workbook in place (the row is found by the value in one column, cells by their column header); everything else in the file stays as it was. Use this, not a new copy, when asked to update a spreadsheet."#### },
+    Tool { name: "move_file", slot: 0, flags: "o", doc: r####"{"from": "a.txt", "to": "archive/a.txt"} — move or rename a workspace file."#### },
+    Tool { name: "update_memory", slot: 0, flags: "o", doc: r####"{"note": "..."} — record something you learned about this person (a preference or fact) into their long-term memory (built-in workflow)."#### },
+    Tool { name: "reconcile_ledger", slot: 0, flags: "", doc: r####"{"source_files": ["expenses.csv"], "output_title": "Q4 Reconciliation"} — reconcile one or more expense/invoice ledgers (CSV or Excel; "book.xlsx#Sheet" for a sheet) with penny-exact totals, duplicate-reference, possible-double-charge and missing-receipt flags, and vendor rollups (built-in workflow)."#### },
+    Tool { name: "summarize_meeting", slot: 0, flags: "", doc: r####"{"notes_file": "notes.md", "output_title": "Meeting Summary"} — extract decisions, owners, due dates, blockers, and follow-up drafts from meeting notes (.md, .txt, Word, PDF or a PowerPoint deck) (built-in workflow)."#### },
+    Tool { name: "audit_contract", slot: 0, flags: "", doc: r####"{"contract_file": "msa.md", "required_clauses": ["termination", "liability"], "output_title": "Contract Audit"} — audit a contract (.md, Word or PDF) for renewal dates, missing clauses, and line-cited risk redlines (built-in workflow)."#### },
+    Tool { name: "triage_inbox", slot: 0, flags: "", doc: r####"{"inbox_file": "inbox.md", "output_title": "Inbox Triage"} — classify tickets/messages into Urgent / Action / FYI queues with next steps (built-in workflow)."#### },
+    Tool { name: "clean_dataset", slot: 0, flags: "", doc: r####"{"input_file": "raw.csv", "key_column": "id", "output_title": "Cleaned Data"} — normalize CSV/JSON columns, deduplicate rows, flag outliers, and write clean CSV + diff report (built-in workflow)."#### },
+    Tool { name: "compare_documents", slot: 0, flags: "", doc: r####"{"left_file": "v1.md", "right_file": "v2.md", "output_title": "Diff Report"} — produce a line-by-line comparison and change summary between two workspace files (built-in workflow)."#### },
+    Tool { name: "draft_brief", slot: 0, flags: "", doc: r####"{"topic": "...", "source_files": ["a.md"], "audience": "Leadership", "output_title": "Brief"} — draft a source-cited executive brief grounded strictly in workspace files and memory (built-in workflow)."#### },
+    Tool { name: "extract_tables", slot: 0, flags: "", doc: r####"{"source_file": "notes.md", "output_title": "Extracted Table"} — extract Markdown tables, TSV, or structured logs into RFC-4180 CSV spreadsheet(s) (built-in workflow)."#### },
+    Tool { name: "browse_library", slot: 0, flags: "m", doc: r####"{"query": "spreadsheet"} or {"item_id": "..."} — search the company-wide library of skills, subagents and apps shared by every person's agent, or inspect one item: its code, parameters, version history, recent outcomes and tests."#### },
+    Tool { name: "install_item", slot: 0, flags: "mo", doc: r####"{"item_id": "daily-log"} — add a library item to this person's suite, so it is yours to use from the next task on."#### },
+    Tool { name: "publish_skill", slot: 0, flags: "moh", doc: r####"{"name": "...", "description": "...", "params": ["entry"], "source": "<workflow script>"} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are workflow scripts whose main takes the declared params as strings in order and returns a string (or "file:<name>" after writing a file through host_workspace_write). A script that does not compile is refused."#### },
+    Tool { name: "read_company_memory", slot: 0, flags: "", doc: r####"{"query": "optional"} — read authorized company-wide shared memory entries (separate from this person's private memory.md)."#### },
+    Tool { name: "write_company_memory", slot: 0, flags: "mo", doc: r####"{"category": "fact|procedure|preference|policy", "scope": "company|role:<role>|client:<client_id>", "content": "..."} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths)."#### },
+    Tool { name: "query_company_db", slot: 0, flags: "", doc: r####"{"table": "people|roles|clients|work|receipts|tools|outcomes|memory|mail|imports|imported|summary", "query": "optional", "limit": 50} — query company-wide structured database tables scoped to your role. mail holds the office desk emails, quotes and website leads: look there first when asked what a customer wrote or where a quote stands."#### },
+    Tool { name: "import_records", slot: 0, flags: "mo", doc: r####"{"source": "quickbooks-2023", "file": "export.csv"} or {"source": "...", "columns": [...], "rows": [[...]]} — put a company's older data (csv/xlsx/json/pdf/txt export, a scanned PDF or photo of a table with "sheet": "table", or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add "key": "<id column>" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office)."#### },
+    Tool { name: "board", slot: 0, flags: "", doc: r####"{"action": "get|find|save|set_status|remove", "line": "A", "title": "...", "details": "...", "status": "open|hold|ready|done", "id": "...", "text": "..."} — read or change the warehouse board (production lines A to S, each holding jobs). get shows every line; find filters by text, line or status; save adds a job (line and title) or edits one (id); set_status moves a job between open, hold, ready and done; remove deletes a job and only when asked to. Read before you change, and pass expected_revision from what you read when editing so you never overwrite someone else's change. Say "line", never "bay"."#### },
+    Tool { name: "voice_words", slot: 0, flags: "", doc: r####"{"action": "add|remove|list", "word": "Okafor Kitchen", "heard": "alkafer kitchen"} — the company word list the voice call uses to catch names. add a name, product or term as it should be written, with `heard` (how it came out wrong) when corrected. Add one whenever a person corrects a voice-call word or a new customer, job or staff name turns up. remove deletes a word (any, if you are an administrator). list shows yours."####},
+    Tool { name: "company_files", slot: 0, flags: "", doc: r####"{"action": "list|read|write|save|get|delete", "path": "estimates/2026/bleachers.pdf", "q": "search words", "content": "text to file", "file": "workspace file to save", "as": "workspace name", "roles": ["pm", "office"]} — the company's shared drive, on the Ergon box, for every person's agent. list finds files (q filters by name); read gives a file's text (PDF, Word, Excel too); write files text you wrote; save files one of your workspace files (file); get copies a company file into your workspace (as) so other tools can use it; delete takes it off the shelf. Anyone who can see a file can replace it, and the old copy is kept. Leave out roles so everyone can see a file; list roles only when it should be limited to them. Put finished work the whole company needs here, and look here before asking a person for a file."#### },
+    Tool { name: "date_math", slot: 0, flags: "", doc: r####"{"from": "2026-12-07", "to": "2026-12-15"} or {"from": "...", "add_days": 10} — exact days between dates or a date ahead, with weekday (from: today if left out). Never count days yourself."#### },
+    Tool { name: "tally_imported", slot: 0, flags: "", doc: r####"{"source": "gl-2024", "where": {"Vendor": "Kessler"}, "sum": "Paid", "group_by": "Status"} — count, total or group the rows of an imported source exactly (where, sum, group_by are all optional). Use it for every count or total over imported data; never add rows up yourself or by reading them. To bring in a file, import_records the file itself first; never retype its rows into a new file, and never write over a file you were given (use a new name)."#### },
+    Tool { name: "list_plugins", slot: 0, flags: "o", doc: r####"{"suite": "google|microsoft|business|local"} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud."#### },
+    Tool { name: "run_plugin_action", slot: 0, flags: "t", doc: r####"{"plugin_id": "office-excel", "action": "inspect_workbook", "mode": "auto|local|cloud", "args": {...}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval."#### },
+    Tool { name: "test_tool", slot: 0, flags: "moh", doc: r####"{"params": ["p1"], "source": "<script>", "tests": [{"name": "...", "setup_files": {}, "args": ["..."], "expect_ok": true, "expect_output_contains": "...", "expect_files": {}}]} — compile-check and execute real sandboxed test cases for a tool before staging it."#### },
+    Tool { name: "build_tool", slot: 0, flags: "mto", doc: r####"{"name": "...", "description": "...", "params": ["p1"], "source": "<script>", "tests": [...]} — verify and test a new reusable tool in the isolated sandbox, then use it. The result says whether it turned on at once (call it by the id given) or waits for your person on an approval card."#### },
+    Tool { name: "learn_task", slot: 0, flags: "", doc: r####"{"task": "what your person wants done", "video": "optional recording in their files", "url": "optional web app address the work happens in"} — call this when no tool fits a task your person will want again, or when they show you a video of doing it: it watches the video, reads the web app's own page and scripts for its direct route (forms, calls, fields), and tells you how to learn, build and keep the task."#### },
+    Tool { name: "delegate", slot: 0, flags: "", doc: r####"{"subagent": "researcher", "task": "...", "instructions": "optional"} — hand a focused sub-task to a helper. Use a helper from the shared company library (browse_library) by name, or make a new one on the spot by passing instructions for how it should work (e.g. "You check supplier invoices against the order and list every mismatch"). There is no fixed team: pick or make the right specialist for each job. It works with the same tools and returns its result to you."#### },
+    Tool { name: "delete_file", slot: 0, flags: "mto", doc: r####"{"path": "old.txt"} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked."#### },
+    Tool { name: "flag_decision", slot: 0, flags: "mto", doc: r####"{"summary": "..."} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make. Not for a question they just asked you: answer that in your reply."#### },
+    Tool { name: "request_checkpoint", slot: 0, flags: "mto", doc: r####"{"prompt": "...", "input_mode": "approve_reject|choice|text", "choices": [...], "inspect_files": [...]} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically."#### },
+    Tool { name: "schedule_task", slot: 0, flags: "o", doc: r####"{"task": "what to do each time, in your person's words", "when": "daily 08:30|weekdays 08:30|weekly mon 08:30|every 2h|off"} — when your person asks for something to happen regularly, set it up so it runs on its own ("off" stops it; asking again about the same task changes it, and "replaces": "old task text" names which one)."#### },
+    Tool { name: "record_workflow", slot: 0, flags: "o", doc: r####"{"title": "...", "trigger_pattern": "...", "steps": ["..."], "conventions": ["..."], "approved_commands": ["..."]} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging."#### },
+    Tool { name: "desktop_action", slot: 1, flags: "mt", doc: r####"{"action": "screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status", "node_id": "optional"} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node)."#### },
+    Tool { name: "desktop_action", slot: 1, flags: "mt", doc: r####"{"action": "find_files", "query": "job list", "path": "optional folder"} / {"action": "read_file", "path": "S:/Job list.xlsx"} / {"action": "put_file", "from": "Quote.docx", "path": "C:/Users/me/Documents/Quote.docx"} — find files on that same computer by words in the name (no path looks in their own folders and drives); read one (PDF, Word, Excel and "#Sheet2" as in read_file; a copy lands in the workspace for the table tools); put a finished workspace file there."#### },
+    Tool { name: "desktop_action", slot: 1, flags: "mt", doc: r####"{"action": "run", "program": "python", "args": ["report.py"], "cwd": "optional"} / {"action": "write_file", "path": "...", "content": "..."} — run a program or save text there. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting."#### },
+    Tool { name: "add_my_phone", slot: 2, flags: "mo", doc: r####"{"code": "the link or code the phone's Tailscale sign-in page shows"} — put your person's own phone (or laptop) on the company network so Ergon opens on it. First they set the Tailscale app's server to the company network address and press sign in."#### },
+    Tool { name: "publish_website", slot: 2, flags: "mo", doc: r####"{"deploy_connector": "optional connector id that deploys the site"} — after you edit files in the website/ folder of your files, ask to put the changes on the live website. Your person sees what changed and decides; nothing goes live before their yes."#### },
+    Tool { name: "suggest_improvement", slot: 2, flags: "mo", doc: r####"{"where": "screen or area", "title": "...", "why": "what went wrong and how often", "suggestion": "what would help"} — when you notice a bug or a rough edge in Ergon itself, file a change request. A person reviews it; nothing changes by itself."#### },
+    Tool { name: "file_support_ticket", slot: 2, flags: "mto", doc: r####"{"title": "...", "description": "...", "category": "machine|permission|software|network|other", "severity": "low|normal|high|urgent", "recent_failure": "optional"} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure."#### },
+    Tool { name: "recall_lessons", slot: 2, flags: "o", doc: r####"{"query": "...", "domain": "optional", "top": 5} — search shared company experience lessons before starting unfamiliar or tricky work."#### },
+    Tool { name: "record_lesson", slot: 2, flags: "mo", doc: r####"{"domain": "...", "slug": "...", "cue": "when X happens", "lesson": "do Y", "evidence": "verified run/test output", "confidence": 0.9, "verdict": "helped|hurt|no_observed_effect"} — save a verified, secret-free lesson to the company experience library."#### },
+    Tool { name: "inspect_library_item", slot: 2, flags: "h", doc: r####"{"item_id": "..."} — inspect the implementation, parameters, instructions, version history, recent outcomes, and replay tests of any shared company tool, skill, or specialist subagent."#### },
+    Tool { name: "improve_library_item", slot: 2, flags: "mo", doc: r####"{"item_id": "...", "description": "optional", "source": "optional", "instructions": "optional", "tests": [...], "note": "what bug was fixed or improved"} — iterate, debug, and upgrade a shared company tool, skill, or specialist subagent in place; runs all existing + new regression tests in sandbox and promotes v(N+1) across the company only on zero regressions."#### },
+    Tool { name: "spawn_sub_session", slot: 2, flags: "mt", doc: r####"{"title": "...", "scope": "...", "rank": "knight|scout|sentinel|tactician", "task": "..."} — create a managed sub-chat under `main` (keeps 100% of tools & memory) for parallel focused work."#### },
+    Tool { name: "list_sub_sessions", slot: 2, flags: "", doc: r####"{} — inspect `main` and all managed sub-chats with their rank, status, scope, and summary."#### },
+    Tool { name: "post_session_board", slot: 2, flags: "mto", doc: r####"{"to_session": "main", "tag": "done|verified|blocked|update", "text": "..."} — post a structured update or handoff message onto the employee's internal session board."#### },
+    Tool { name: "read_session_board", slot: 2, flags: "", doc: r####"{"since": 0} — read internal coordination updates across `main` and sub-chats."#### },
+    Tool { name: "send_to_sub_session", slot: 2, flags: "mt", doc: r####"{"session_id": "...", "message": "..."} — send a directive or follow-up task into a managed sub-chat."#### },
+    Tool { name: "memory_retain", slot: 2, flags: "mtoh", doc: r####"{"kind": "world|experience|opinion|mental_model", "content": "...", "entities": [...], "confidence": 0.9} — persist a structured Hindsight memory fact, experience, or opinion."#### },
+    Tool { name: "memory_recall", slot: 2, flags: "o", doc: r####"{"query": "...", "kind": "optional", "top": 5} — recall memories by meaning, names and time ('yesterday')."#### },
+    Tool { name: "memory_reflect", slot: 2, flags: "oh", doc: r####"{"topic": "...", "query": "optional"} — consolidate retained facts, experiences, and opinions into a durable mental model."#### },
+    Tool { name: "goal_progress", slot: 2, flags: "moh", doc: r####"{"goal_id": "...", "note": "one plain line", "done": false} — report a milestone on a tracked goal you were given (done: true when it is really finished)."#### },
+    Tool { name: "publish_helper", slot: 2, flags: "moh", doc: r####"{"name": "...", "description": "...", "instructions": "..."} — share a helper profile you made (the instructions a good worker brief used) with the company library so every agent can draw on it."#### },
+    Tool { name: "swarm", slot: 2, flags: "", doc: r####"{"action": "title|status|models|add|model|kill|channel", "name": "...", "brief": "...", "profile": "optional library helper id", "workspace": "inherit|share|branch", "fork": "optional", "channels": [...]} — run dynamic agent swarms on a shared board; publish_helper {name, description, instructions} keeps a good brief."#### },
+    Tool { name: "post_message", slot: 2, flags: "", doc: r####"{"channel": "optional", "text": "@worker ..."} — post a wakeup message or handoff onto the active swarm board."#### },
+    Tool { name: "read_board", slot: 2, flags: "", doc: r####"{"since": 0, "channel": "optional", "status": false} — read swarm board posts or member states."#### },
+    Tool { name: "swarm_wait", slot: 2, flags: "", doc: r####"{"since": 0, "mentions_only": true} — park cleanly at zero token burn until an `@mention` or board message arrives."#### },
+    Tool { name: "emit_ui_card", slot: 2, flags: "to", doc: r####"{"card": {"kind": "DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard|SummaryCard", ...}} — render a validated inline interactive card in chat (no HTML/script). Use SummaryCard so an answer reads at a glance: {"kind":"SummaryCard","id":"...","topic":"job|email|estimate|change|website","title":"...","status":"short chip","summary":"one line","fields":[{"label":"To","value":"...","before":"old value, for a changed record"}],"link_url":"preview link","link_label":"Open preview"} — for a board job's status, an email draft (To, Subject), a quote (lines and total), a record or website text you changed (one field, the old text in before and the new in value) or a website change. Every value is text in quotes; give a status every time; add link_url only when a tool result gave you that exact link. Example: {"tool": "emit_ui_card", "args": {"card": {"kind": "SummaryCard", "topic": "change", "title": "Hinge price", "status": "Saved", "fields": [{"label": "Price", "before": "$4.00", "value": "$5.00"}]}}}"#### },
+    Tool { name: "update_identity", slot: 2, flags: "mo", doc: r####"{"name": "optional", "icon": "bot|sparkles|brain|rocket|leaf|flame|star|bolt|heart|compass", "tagline": "optional", "tone": "warm|crisp|playful|analytical", "personality": "optional", "traits": [...], "add_traits": [...], "greeting": "optional", "source": "user|agent"} — shape your own evolving name, icon, tagline, tone, or personality traits, or persist a name/icon/vibe your user gave you. When your user asks you to rename yourself, change your look, or change how you talk, do it with this tool right away."#### },
+    Tool { name: "harness_steward", slot: 2, flags: "", doc: r####"{"action": "reconcile|status|radar|reflect"} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills."#### },
+    Tool { name: "growth_loop", slot: 2, flags: "", doc: r####"{"action": "list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|run_experiments|list_playbooks|share_breakthrough", ...} — inspect or advance company economic leverage bottlenecks, log experiments with measured lift, or browse/share Company Playbook breakthroughs. To test several ideas at once use run_experiments {"goal": "...", "metric_name": "...", "metric_before": 0, "ideas": [2-8 ideas], "budget_usd": 1}: they run in parallel under that spend cap, trailing ones stop early, and the person gets one card to approve the winner into the playbook."#### },
+    Tool { name: "run_cli_adapter", slot: -1, flags: "mt", doc: r####""#### },
+    Tool { name: "request_it_change", slot: -1, flags: "mto", doc: r####""#### },
+    Tool { name: "manage_box", slot: -1, flags: "mt", doc: r####""#### },
+    Tool { name: "discover_software", slot: -1, flags: "o", doc: r####""#### },
+    Tool { name: "tool_help", slot: -1, flags: "o", doc: r####""#### },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_come_from_the_rows_and_names_are_not_repeated_without_a_reason() {
+        assert!(main_agent_only("publish_skill") && !main_agent_only("read_file"));
+        assert!(carries_chat("manage_box") && own_result("write_file") && !own_result("fetch_url"));
+        let mut seen = std::collections::HashSet::new();
+        // desktop_action legitimately has three prompt lines, one per kind of use.
+        assert!(TOOLS.iter().filter(|t| t.name != "desktop_action").all(|t| seen.insert(t.name)));
+        assert!(prompt_lines(0).starts_with("- list_dir "));
+    }
+
+    #[test]
+    fn one_tool_per_job_in_the_prompt_and_old_names_still_resolve() {
+        let prompt: String = (0..=2).map(prompt_lines).collect();
+        for old in ["test_tool", "memory_retain", "memory_reflect", "aggregate_vault", "inspect_library_item", "publish_skill", "write_document", "search_files", "research"] {
+            assert!(get(old).is_some(), "{old} must still dispatch");
+            assert!(!prompt.contains(&format!("- {old} ")), "{old} must not be in the prompt");
+        }
+        assert!(prompt.len() < 19_500, "tool prompt grew to {} bytes: fold a duplicate instead", prompt.len());
+    }
+}

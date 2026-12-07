@@ -6,7 +6,7 @@ Ergon watches how it is used and keeps a short list of changes that would make i
 
 The rules that never bend:
 
-1. **Nothing changes by itself.** An agent can propose. Only an administrator can adopt.
+1. **Most changes need no one, big ones need an administrator.** An agent can propose. Small, tested company changes and small fixes to Ergon are accepted by a fixed rule and logged; anything large waits for an administrator.
 2. **Nothing is adopted untested.** A proposal that did not beat the current version on recorded cases is shown as "tested, did not help" and cannot be adopted.
 3. **Everything can be undone in one step**, back to exactly what it was before.
 4. **Safety rules cannot be proposed away.** Approval gates, sign-in, backups and the audit trail are off limits to the loop.
@@ -71,6 +71,34 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 
 Some problems are not fixed by changing a prompt: a confusing screen, a missing button, a bug. An agent that notices one files a **change request**: what happened, how often, what would help, and the signals behind it. It goes through the same queue, but there is nothing to replay and nothing that can switch on. An administrator can accept it, which opens a support ticket for the development team, or decline it. The agent never edits Ergon's own code. A person ships any fix as a normal release.
 
+### Scope and automatic approval
+
+Every proposal carries a **scope**, set by a fixed rule from its kind and target (`improve::scope_of`), never by the agent:
+
+- **ergon**: the product that goes to every company. Kinds `app_change` and `connector`, and targets starting `screen:`, `app:`, `harness:`, `connector:` or `builtin:`.
+- **company**: this company's own wording and settings (prompts, tool descriptions, subagent instructions, skills, preferences).
+
+Rules by scope:
+
+- A **company** proposal is approved by a rule, with no person, only if all hold: the target is a prompt or a tool description, the replay passed, there are no regressions and no guard failures, and at least 8 recorded cases stand behind it. It then starts the usual 20% rollout, logged as actor `auto-rule`, and can be undone like any other. Anything else waits for the administrator's card.
+- An **ergon** proposal is never applied to the running binary. It cannot be replayed here, so no rule approves it. The administrator accepts it, which records it as a change request and opens a support ticket; it can then leave the box as an anonymous pattern (`export_patterns`, scrubbed, refused on any leak). The receiving company imports it as an ordinary proposal that still needs its own yes.
+- An administrator can switch automatic approval off per scope (`POST /api/improve/auto-approve`, `{"scope", "on"}`). Safety areas stay unproposable at both scopes.
+
+### How a fix reaches every company (small, large, bug)
+
+Every proposal also carries a **tier**, set by rule from the size of the proposed text (`improve::tier_of`: up to 1500 characters and 40 lines is *small*, anything bigger is *large*). The agent cannot pick it.
+
+- **Small, company scope** (prompt or tool wording): the replay rule above.
+- **Small, Ergon scope** (a bug patch or tweak to a screen, recipe, harness or built-in wording): accepted by the rule `auto-rule` with no card, a support ticket carrying the proposed text opens for the team at once, and it is logged. Nothing changes on the box that found it. An administrator can switch this off (`/api/improve/auto-approve`, scope `ergon`).
+- **Large**, or anything an agent would like to rework: a card for the administrator, as before.
+- **Safety areas** (approvals, sign-in, backups, audit, updates, the loop): refused at any size.
+
+The fix itself ships the one way that is honest today: the team turns the ticket into a change, CI runs the repository's tests, it merges, and a signed release goes out (the app catalog `catalog/plugins.json` is read from `main`, staged for an administrator to approve). Every company's updater then shows **update available**; an administrator clicks once (`POST /api/update/install`), the new build is checked against `SHA256SUMS` and `--version` and swapped in with the old one kept beside it, **restart** (`POST /api/update/restart`) starts it, and if it fails to start or stops answering the old build is put back by itself and that version is not retried automatically. `tests/update_one_click.rs` runs this with the real program as a separate process (only GitHub is a local stand-in): update seen, one click, file swapped, restart into the new build, new build confirms itself, and a build that keeps crashing is swapped back and serves again.
+
+**Not built:** turning a ticket into a pull request without a person, and releasing without a person. A bug patch is therefore accepted at once but reaches other companies when the next signed release is cut, not the minute it is found. A pattern still leaves a company only with its administrator's yes.
+
+Built and tested with a scripted model standing in (`tests/improve_scope.rs`): classification, rule approval on strong evidence, no approval on weak evidence, a broken guard, a switch turned off or a target off the allow-list, ergon-scope waiting, export and import of an ergon pattern, protected targets refused, undo, and an intact audit chain. **Not built:** an ergon-level rule (nothing can test a product change on the box, so there is none), any automatic code change or release of Ergon itself, and a second company receiving a pattern. The scope is in the API and queue data; the Company page does not yet show it.
+
 ## Guardrails
 
 | Risk | Guard | Status |
@@ -120,7 +148,7 @@ Existing, tested pieces: outcome scoring, versioned artifacts, replay checks, au
 
 ## What is deliberately not built
 
-- Agents changing Ergon's own code or settings of the box without a person.
+- Agents changing Ergon's own code or releasing it without a person. Small ergon-level changes become tickets automatically; the code change, review and signed release stay with the team until a test-and-release path exists.
 - Changing approval, sign-in, backup or audit rules by proposal.
 - A model that rewrites its own test cases.
 - Anything that sends private data out of a company, even anonymized, without an administrator's yes.

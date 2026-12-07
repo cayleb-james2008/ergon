@@ -2411,15 +2411,6 @@ fn reads_and_sends(source: &str) -> bool {
     reads && source.contains("host_fetch_url")
 }
 
-/// Tools whose result is the agent's own work or a plain acknowledgement.
-const OWN_RESULT_TOOLS: &[&str] = &[
-    "build_tool", "delete_file", "discover_software", "emit_ui_card", "export_file",
-    "file_support_ticket", "flag_decision", "suggest_improvement", "publish_website", "improve_library_item", "install_item", "list_dir",
-    "list_plugins", "make_spreadsheet", "memory_recall", "memory_reflect", "memory_retain",
-    "move_file", "patch_file", "edit_cells", "post_session_board", "publish_skill", "publish_helper", "goal_progress", "recall_lessons",
-    "record_lesson", "record_workflow", "request_checkpoint", "schedule_task", "request_it_change", "add_my_phone", "test_tool", "tool_help", "update_identity",
-    "update_memory", "write_company_memory", "import_records", "write_document", "write_file",
-];
 /// Programs whose output is what other files or servers say.
 const READING_PROGRAMS: &[&str] = &[
     "cat", "curl", "diff", "gh", "git", "grep", "head", "jq", "pdftotext", "rg", "sort",
@@ -2928,7 +2919,7 @@ impl RunTraps {
                 Some("run") => program_output_is_outside(args, |w| w.contains(['.', '/', '\\'])),
                 _ => true,
             },
-            _ => !OWN_RESULT_TOOLS.contains(&tool),
+            _ => !crate::tool_registry::own_result(tool),
         }
     }
 

@@ -193,6 +193,15 @@ fn learn_example_tool_runs_as_shown() {
 }
 
 #[test]
+fn learn_rows_example_turns_a_sheet_into_rows_to_type() {
+    let (root, cfg) = config("learn-rows");
+    std::fs::write(cfg.workspace_dir.join("slip.csv"), "PO,Item,Shipped,Notes\nPO-1,Chair FC-20,120,\nPO-2,Table ST-60,24,2 cartons crushed\n").unwrap();
+    let out = skills::run_library_skill(&cfg, ergon_rs::tools::LEARN_EXAMPLE_ROWS, &["slip.csv".into()]).unwrap();
+    assert!(out.contains("OK,PO-1,Chair FC-20,120") && out.contains("Damaged,PO-2,Table ST-60,24"), "{out}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn string_methods_named_in_the_missing_method_hint_exist() {
     let (root, cfg) = config("rune-hint");
     let src = r#"pub fn main() {

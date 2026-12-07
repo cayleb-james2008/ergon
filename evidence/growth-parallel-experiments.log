@@ -1,0 +1,16 @@
+stub-model proof, 2026-12-07
+     Running tests/growth_parallel_experiments.rs (target/debug/deps/growth_parallel_experiments-4482223010e3fcb7)
+
+running 1 test
+CARD SHOWN TO THE EMPLOYEE:
+Tested 4 ideas for grow signups on weekly signups (baseline 10), all at once.
+- IDEA-A referral credit for friends: best, +40.0% ($0.0200)
+- IDEA-B shorter signup form: +5.0%, stopped early ($0.0200)
+- IDEA-C weekly email nudge: +1.0%, stopped early ($0.0200)
+- IDEA-D paid ads burst: stopped before it measured anything ($0.0500)
+Spent $0.1100 of your $0.2000 cap.
+Approve to add the best idea to the company playbook.
+test four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.94s
+

@@ -1418,7 +1418,18 @@ pub(super) fn try_route_runs_and_chat(
                 return Some(respond_err(stream, 400, "WAV audio body (up to 16 MB) is required"));
             }
             match state.voice.transcribe(&req.body) {
-                Ok(v) => respond_json(stream, 200, &v),
+                Ok(mut v) => {
+                    // Names the speech model has never heard are snapped back to the company's own word list.
+                    let heard = v["text"].as_str().unwrap_or("").to_string();
+                    let terms = crate::voice_vocab::terms(&state.cfg, &state.people.read().unwrap());
+                    let said = crate::voice_vocab::apply_learned(&heard, &crate::voice_vocab::learned(&state.cfg.data_dir));
+                    let fixed = crate::voice_vocab::correct(&said, &terms);
+                    if fixed != heard {
+                        v["raw_text"] = json!(heard);
+                        v["text"] = json!(fixed);
+                    }
+                    respond_json(stream, 200, &v)
+                }
                 Err(e) => respond_json(stream, 503, &json!({ "ok": false, "error": e })),
             }
         }

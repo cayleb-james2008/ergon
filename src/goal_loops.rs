@@ -13,9 +13,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
-static GOAL_LOCK: Mutex<()> = Mutex::new(());
 static GOAL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn goals_path(person_data_dir: &Path) -> PathBuf {
@@ -188,8 +186,8 @@ impl GoalCard {
     }
 }
 
-fn with_goal_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = GOAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_goal_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(goals_path(dir));
     f()
 }
 
@@ -236,7 +234,7 @@ fn validate_clean_field(field: &str, raw: &str, max_len: usize) -> Result<String
 }
 
 pub fn list_goals(person_data_dir: &Path) -> Vec<GoalCard> {
-    with_goal_lock(|| load_goals_unlocked(person_data_dir))
+    with_goal_lock(person_data_dir, || load_goals_unlocked(person_data_dir))
 }
 
 pub fn create_goal(person_data_dir: &Path, payload: &Value) -> Result<GoalCard, String> {
@@ -297,7 +295,7 @@ pub fn create_goal(person_data_dir: &Path, payload: &Value) -> Result<GoalCard, 
         updated_ms: now_ms,
     };
 
-    with_goal_lock(|| {
+    with_goal_lock(person_data_dir, || {
         let mut goals = load_goals_unlocked(person_data_dir);
         goals.push(card.clone());
         if goals.len() > 100 {
@@ -329,7 +327,7 @@ pub fn tick_goal(
         .unwrap_or("Evaluated goal cycle.");
     let safe_note = validate_clean_field("summary", note, 240)?;
 
-    with_goal_lock(|| {
+    with_goal_lock(person_data_dir, || {
         let mut goals = load_goals_unlocked(person_data_dir);
         let goal = goals
             .iter_mut()
@@ -411,7 +409,7 @@ pub fn note_goal(person_data_dir: &Path, goal_id: &str, note: &str, done: bool) 
 
 /// Link a goal to its chat thread, or change its status; `note` adds a history line.
 pub fn set_goal_status(person_data_dir: &Path, goal_id: &str, status: &str, note: Option<String>) -> Result<GoalCard, String> {
-    with_goal_lock(|| {
+    with_goal_lock(person_data_dir, || {
         let mut goals = load_goals_unlocked(person_data_dir);
         let goal = goals.iter_mut().find(|g| g.id == goal_id.trim()).ok_or_else(|| format!("goal '{goal_id}' not found"))?;
         if !status.is_empty() {
@@ -433,7 +431,7 @@ pub fn set_goal_status(person_data_dir: &Path, goal_id: &str, status: &str, note
 
 /// The goal running in this thread used this library helper.
 pub fn note_helper(person_data_dir: &Path, thread_id: &str, helper: &str) {
-    with_goal_lock(|| {
+    with_goal_lock(person_data_dir, || {
         let mut goals = load_goals_unlocked(person_data_dir);
         if let Some(g) = goals.iter_mut().find(|g| g.thread_id == thread_id && !g.helpers.iter().any(|h| h == helper)) {
             g.helpers.push(helper.to_string());
@@ -458,7 +456,7 @@ pub fn get_goal(person_data_dir: &Path, goal_id: &str) -> Option<GoalCard> {
 }
 
 pub fn set_goal_thread(person_data_dir: &Path, goal_id: &str, thread_id: &str) -> Result<(), String> {
-    with_goal_lock(|| {
+    with_goal_lock(person_data_dir, || {
         let mut goals = load_goals_unlocked(person_data_dir);
         let goal = goals.iter_mut().find(|g| g.id == goal_id.trim()).ok_or_else(|| format!("goal '{goal_id}' not found"))?;
         goal.thread_id = thread_id.to_string();
@@ -472,7 +470,7 @@ pub fn stop_goal(
     reason: Option<&str>,
 ) -> Result<GoalCard, String> {
     let gid = goal_id.trim();
-    with_goal_lock(|| {
+    with_goal_lock(person_data_dir, || {
         let mut goals = load_goals_unlocked(person_data_dir);
         let goal = goals
             .iter_mut()

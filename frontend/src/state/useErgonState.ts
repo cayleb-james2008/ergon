@@ -622,7 +622,7 @@ export function useErgonState() {
       if (!d || !d.identity) return;
       const next = normalizeIdentity(d.identity);
       setIdentity(next);
-      announce(`Companion updated to ${next.name}`);
+      announce(`Agent updated to ${next.name}`);
     };
 
     const handleRunFinished = (ev: MessageEvent) => {
@@ -1089,6 +1089,7 @@ export function useErgonState() {
   const saveIdentity = useCallback(
     async (patch: {
       name?: string;
+      icon?: string;
       tagline?: string;
       personality?: string;
       traits?: string[];
@@ -1100,10 +1101,10 @@ export function useErgonState() {
         const next = normalizeIdentity(r.data.identity);
         setIdentity(next);
         toast.success(`Saved ${next.name}.`);
-        announce(`Saved companion ${next.name}`);
+        announce(`Saved agent ${next.name}`);
         return next;
       }
-      toast.error(r.error || "Could not update companion settings.");
+      toast.error(r.error || "Could not update agent settings.");
       return null;
     },
     []
@@ -1114,8 +1115,8 @@ export function useErgonState() {
     if (r.ok) {
       const next = normalizeIdentity(r.data.identity);
       setIdentity(next);
-      toast.success(`Switched starter companion to ${next.name}.`);
-      announce(`Switched starter companion to ${next.name}`);
+      toast.success(`Switched to a new starting personality.`);
+      announce(`Switched to a new starting personality`);
       return next;
     }
     toast.error(r.error || "Could not switch starter personality.");

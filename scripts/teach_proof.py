@@ -87,6 +87,8 @@ def setup_deliveries(ws):
 def setup_receiving(ws):
     xlsx(os.path.join(ws, "packing-slip-Lakeside.xlsx"), ["PO", "Item", "Shipped", "Notes"],
          [("PO-8101", "Book cart BC-4", 6, ""), ("PO-8102", "Reading chair RC-8", 40, "3 cartons crushed"), ("PO-8103", "Stack table ST-60", 12, "")])
+    xlsx(os.path.join(ws, "packing-slip-Harbor-Supply.xlsx"), ["PO", "Item", "Shipped", "Notes"],
+         [("PO-7714", "Folding chair FC-20", 120, ""), ("PO-7715", "Stack table ST-60", 24, "2 cartons crushed")])
     shutil.copy(os.path.join(HERE, "..", "evidence", "teach", "receiving-log.webm"), os.path.join(ws, "receiving-log.webm"))
 
 
@@ -141,7 +143,7 @@ TASKS = [
         "name": "receiving-log-from-video",
         "role": "Tom, warehouse",
         "setup": setup_receiving,
-        "files": ["packing-slip-Lakeside.xlsx"],
+        "files": ["packing-slip-Lakeside.xlsx", "packing-slip-Harbor-Supply.xlsx"],
         "attach": ["receiving-log.webm"],
         "ask": "Watch this recording of me logging a delivery and learn it, so you can do it for me next time.",
         "facts": "The supplier's packing slip is packing-slip-Lakeside.xlsx; the recording is receiving-log.webm. Every line of the slip goes into the Receiving Log: PO number, Item, Qty received (the Shipped number), "

@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Bot, Check, FileText, Globe, Package, Share2, Sparkles, Users, Wrench, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Check, FileText, Globe, Package, Search, Share2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Empty, SectionTitle } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
 import { ToolFrame } from "@/views/ToolFrame";
+import { purposeOf } from "@/lib/purpose";
+import { PinButton } from "@/components/PinButton";
+import { takeOpenApp } from "@/lib/pins";
 import { CompanyFiles } from "@/views/CompanyFiles";
 
 type Item = {
@@ -25,16 +29,16 @@ type Item = {
 
 const ORIGIN_LABEL = { baseline: null, improved: "Improved by agents", learned: "Learned by agents" } as const;
 
-const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench, subagent: Bot };
 
 /** `files` undefined: only the shared tools (the manager page). `children` sits under the heading. */
-export function Library({ files, title = "Library", intro = "Tools and files your company shares.", children }: {
-  files?: WorkspaceFile[]; title?: string; intro?: string; children?: ReactNode;
+export function Library({ files, user, title = "Library", intro = "Tools and files your company shares.", children }: {
+  files?: WorkspaceFile[]; user?: string; title?: string; intro?: string; children?: ReactNode;
 }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<Item | null>(null);
+  const [q, setQ] = useState("");
 
   const load = useCallback(async () => {
     const [lib, suite] = await Promise.all([
@@ -50,6 +54,17 @@ export function Library({ files, title = "Library", intro = "Tools and files you
     void load();
   }, [load]);
 
+  // A pinned app asked for from the sidebar opens right away.
+  useEffect(() => {
+    const go = () => {
+      const p = takeOpenApp();
+      if (p?.url) setOpen({ id: p.id, kind: "app", name: p.name, description: "", url: p.url });
+    };
+    go();
+    window.addEventListener("ergon:open-app", go);
+    return () => window.removeEventListener("ergon:open-app", go);
+  }, []);
+
   const use = async (item: Item) => {
     const r = await call("/api/suite/install", { method: "POST", body: { item_id: item.id } });
     if (r.ok) toast.success(`${item.name} is yours now.`);
@@ -58,20 +73,25 @@ export function Library({ files, title = "Library", intro = "Tools and files you
   };
 
   // The company's own apps (they have a page of their own) come first and open right here.
-  const apps = (items ?? []).filter((i) => !i.builtin && i.url);
-  const shared = (items ?? []).filter((i) => !i.builtin && !i.url);
-  const builtin = (items ?? []).filter((i) => i.builtin);
+  const needle = q.trim().toLowerCase();
+  const found = (items ?? []).filter((i) => !needle || `${i.name} ${i.description}`.toLowerCase().includes(needle));
+  const apps = found.filter((i) => !i.builtin && i.url);
+  const shared = found.filter((i) => !i.builtin && !i.url);
+  const builtin = found.filter((i) => i.builtin);
 
   const grid = (list: Item[]) => (
     <ul className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {list.map((item) => {
-        const Icon = ICONS[item.kind] ?? Sparkles;
+        const { Icon, tone } = purposeOf(item);
         const has = item.builtin || installed.has(item.id);
         return (
           <li key={item.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-hairline bg-surface p-4">
             <div className="flex items-center gap-2.5">
-              <Icon className="size-5 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
-              <h3 className="min-w-0 break-words text-ui font-medium text-ink">{scrubUserText(item.name)}</h3>
+              <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg ${tone}`}>
+                <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <h3 className="min-w-0 flex-1 break-words text-ui font-medium text-ink">{scrubUserText(item.name)}</h3>
+              {files && !item.builtin && <PinButton user={user} pin={{ kind: item.url ? "app" : "tool", id: item.id, name: item.name, url: item.url }} />}
             </div>
             {item.url && (
               <div aria-hidden="true" inert className="pointer-events-none relative aspect-[16/10] overflow-hidden rounded-lg border border-hairline bg-canvas">
@@ -79,7 +99,7 @@ export function Library({ files, title = "Library", intro = "Tools and files you
               </div>
             )}
             <p className="line-clamp-3 flex-1 text-sm text-ink-2">{scrubUserText(item.description)}</p>
-            {!item.url && (() => { const meta = [item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(", "); return meta && <p className="text-sm text-ink-2">{meta}</p>; })()}
+            {!item.url && (() => { const meta = [item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : null].filter(Boolean).join(", "); return meta && <p className="text-sm text-ink-2">{meta}</p>; })()}
             {item.test_report?.all_passed && <p className="text-sm text-ink-2">Passed its tests</p>}
             {has ? (
               item.url ? (
@@ -109,7 +129,7 @@ export function Library({ files, title = "Library", intro = "Tools and files you
             Back to library
           </Button>
         </div>
-        <ToolFrame name={open.name} url={open.url} className="min-h-[70vh] w-full flex-1 rounded-xl border border-hairline bg-surface" />
+        <ToolFrame name={open.name} url={open.url} className="min-h-[calc(100dvh-9rem)] w-full flex-1 rounded-xl border border-hairline bg-surface" />
       </section>
     );
   }
@@ -125,6 +145,15 @@ export function Library({ files, title = "Library", intro = "Tools and files you
         </header>
         {children}
 
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-icon" strokeWidth={1.75} aria-hidden="true" />
+          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the library" placeholder="Search apps, tools and files" className="pl-9" />
+        </div>
+
+        {needle && apps.length + shared.length + builtin.length === 0 && (
+          <Empty icon={Search} title="Nothing matches" description="Try another word, like quote, mail or board." />
+        )}
+
         {apps.length > 0 && (
           <section aria-label="Company apps" className="flex flex-col gap-2.5">
             <SectionTitle icon={Globe} title="Company apps" />
@@ -132,12 +161,12 @@ export function Library({ files, title = "Library", intro = "Tools and files you
           </section>
         )}
 
-        <CompanyFiles />
+        <CompanyFiles user={user} query={q} />
 
-        <section aria-label="Shared by your company" className="flex flex-col gap-2.5">
+        {(!needle || shared.length > 0) && <section aria-label="Shared by your company" className="flex flex-col gap-2.5">
           <SectionTitle icon={Users} title="Shared by your company" />
           {items && shared.length === 0 ? <Empty icon={Share2} title="Nothing shared yet" description="Tools your company shares with everyone show up here." /> : grid(shared)}
-        </section>
+        </section>}
 
         {builtin.length > 0 && (
           <section aria-label="Built in" className="flex flex-col gap-2.5">
@@ -146,7 +175,7 @@ export function Library({ files, title = "Library", intro = "Tools and files you
           </section>
         )}
 
-        {files && (
+        {files && !needle && (
         <section aria-label="Your files" className="flex flex-col gap-2.5">
           <SectionTitle icon={FileText} title="Your files" />
           {files!.length === 0 ? (

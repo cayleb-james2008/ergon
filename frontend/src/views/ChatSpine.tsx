@@ -149,7 +149,7 @@ export function ChatSpine({
   /** A background goal ended: its message is waiting in this chat. */
   onGoalFinished?: () => void;
 }) {
-  const agentName = identity.name?.trim() || "Companion";
+  const agentName = identity.name?.trim() || "Agent";
   const scrollRef = useRef<HTMLDivElement>(null);
   const targetRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
