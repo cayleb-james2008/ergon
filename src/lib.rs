@@ -3823,10 +3823,14 @@ fn run_loop(
             reply = json!({ "calls": calls });
         }
         if let Some(calls) = reply["calls"].as_array() {
-            const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table"];
-            let mut looks = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| LOOKS.contains(&t))).take(4).cloned();
-            if let Some(first) = looks.next() {
-                queued.extend(looks);
+            const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table", "fetch_url", "browse_library", "list_plugins"];
+            let calls: Vec<Value> = calls.iter().cloned().map(llm::normalize_model_reply).collect();
+            // Up to 4 looks, and every send: a send asked for this way meets the same rules and waits for its own Approve.
+            let looks = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| LOOKS.contains(&t))).take(4);
+            let mut batch = looks.chain(calls.iter().filter(|c| c["tool"] == "invoke_connector")).cloned();
+            // Of anything else only the first runs, so the model sees how it went before going on.
+            if let Some(first) = batch.next().or_else(|| calls.first().cloned()) {
+                queued.extend(batch);
                 reply = first;
             }
         }
@@ -3834,7 +3838,6 @@ fn run_loop(
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
-        crate::logging::info("ergon::model", &format!("step {local_steps}: {} ms, {} tokens out", call_t0.elapsed().as_millis(), call_usage.completion_tokens));
         let price = records::resolve_model_price(pricing, &call_usage.model_id);
         let call_cost = records::compute_call_cost_usd(
             &price,
@@ -4161,8 +4164,13 @@ fn run_loop(
                 ledger.used_artifacts.push(tool.clone());
             }
         }
+        // The sends asked for along with a refused one are dropped: the model hears why once, not once per row.
+        if !ok && tool == "invoke_connector" {
+            queued.clear();
+        }
         let result_text = tripwire::redact(&result_text);
         let step_elapsed_ms = step_t0.elapsed().as_millis() as u64;
+        crate::logging::info("ergon::tool", &format!("{tool}: {step_elapsed_ms} ms{}", if ok { "" } else { ", failed" }));
         thought_step.done = true;
         thought_step.elapsed_ms = step_elapsed_ms;
         thought_step.ts_ms = records::now_millis();

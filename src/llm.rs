@@ -846,6 +846,7 @@ fn call_in_line(
             );
         }
     };
+    let began = std::time::Instant::now();
     let mut waited = false;
     let permit = crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
         waited = true;
@@ -859,6 +860,9 @@ fn call_in_line(
         crate::model_gate::calm(&lane);
     }
     drop(permit);
+    // Where a slow task's time went, for every caller: waiting in line and "slow down" pauses are inside the milliseconds.
+    let (read, cached, wrote) = out.as_ref().map_or((0, 0, 0), |(_, u)| (u.prompt_tokens, u.cached_tokens, u.completion_tokens));
+    crate::logging::info("ergon::model", &format!("call {session}: {} ms, {read} tokens in ({cached} cached), {wrote} out{}", began.elapsed().as_millis(), if out.is_ok() { "" } else { ", unusable" }));
     out
 }
 
@@ -1142,7 +1146,7 @@ fn call_model_inner(
     parse_single_json_model_response(cfg, &v, latency_ms, anthropic)
 }
 
-fn normalize_model_reply(mut v: Value) -> Value {
+pub(crate) fn normalize_model_reply(mut v: Value) -> Value {
     if let Some(obj) = v.as_object_mut() {
         // Common local-model / OpenAI-function-call aliases:
         // {"name": "write_file", "arguments": {...}} -> {"tool": "write_file", "args": {...}}
@@ -1167,6 +1171,11 @@ fn normalize_model_reply(mut v: Value) -> Value {
                     obj.insert("args".to_string(), parsed);
                 }
             }
+        }
+        // Seen: the call wrapped in itself, {"tool":"x","args":{"tool":"x","args":{...}}}.
+        let inner = obj.get("args").and_then(Value::as_object).filter(|a| a.keys().all(|k| k == "args" || k == "tool")).and_then(|a| a.get("args")).filter(|i| i.is_object()).cloned();
+        if let Some(inner) = inner.filter(|_| obj.contains_key("tool")) {
+            obj.insert("args".to_string(), inner);
         }
         // Finishing sometimes arrives dressed as a tool call.
         if obj.get("tool").and_then(Value::as_str) == Some("done") {
@@ -1359,6 +1368,16 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_call_wrapped_in_itself_is_unwrapped() {
+        for raw in [r#"{"tool":"read_file","args":{"tool":"read_file","args":{"path":"a.csv"}}}"#, r#"{"tool":"read_file","args":{"args":{"path":"a.csv"}}}"#] {
+            assert_eq!(super::parse_model_reply(raw).unwrap()["args"]["path"], "a.csv", "{raw}");
+        }
+        // A tool whose own input has a field called "args" keeps it.
+        let kept = super::parse_model_reply(r#"{"tool":"test_tool","args":{"args":{"n":1},"source":"x"}}"#).unwrap();
+        assert_eq!(kept["args"]["source"], "x");
+    }
+
     #[test]
     fn a_reasoning_models_thinking_is_published_as_it_arrives() {
         let bus = crate::sse::RunEventBus::new();
