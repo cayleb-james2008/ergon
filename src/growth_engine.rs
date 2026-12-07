@@ -640,7 +640,7 @@ pub fn build_growth_sprint_brief(
     )
 }
 
-fn topic_tokens(s: &str) -> HashSet<String> {
+pub(crate) fn topic_tokens(s: &str) -> HashSet<String> {
     const STOP: &[&str] = &[
         "the", "and", "for", "with", "that", "this", "from", "your", "into", "help", "task",
         "work", "please", "make", "create", "build", "check", "update", "draft",
@@ -898,6 +898,11 @@ thread_local! {
     static IN_BATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// True on the thread of a run that is testing one idea of a batch.
+pub fn in_batch() -> bool {
+    IN_BATCH.with(|c| c.get())
+}
+
 fn money(v: f64) -> String {
     format!("${v:.4}")
 }
@@ -923,7 +928,7 @@ pub fn run_batch(
     ideas: Vec<String>,
     budget_usd: f64,
 ) -> Result<Value, String> {
-    if IN_BATCH.with(|c| c.get()) {
+    if in_batch() {
         return Err("an experiment run cannot start more experiments".to_string());
     }
     let ideas: Vec<String> = ideas.into_iter().map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).collect();
@@ -965,9 +970,9 @@ pub fn run_batch(
             let (store, tid, stop, live) = (&store, &threads[i], stops[i].clone(), &live);
             let task = format!(
                 "Growth experiment {id} (goal: {goal}). Test this idea: {idea}\n\
-                 Measure {metric} (baseline {metric_before}) with your tools. When you have a measured number, call growth_loop \
+                 Measure {metric} (baseline {metric_before}) with your tools, starting with the person's own files. When you have a measured number, call growth_loop \
                  record_experiment_result with experiment_id \"{id}\", metric_after, verdict \"running\" and promote_to_playbook false, \
-                 then finish. Stay inside your budget of {cap}.",
+                 then finish. If nothing measures this idea, do not estimate: finish and say so. Stay inside your budget of {cap}.",
                 idea = ideas[i],
                 cap = money(per_cap),
             );

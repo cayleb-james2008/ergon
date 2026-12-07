@@ -2221,7 +2221,7 @@ fn system_prompt_for_session(
         harness_steward::render_overlay_for_prompt(&cfg.data_dir, task),
         context_synthesis::render_context_digest_for_prompt(&cfg.data_dir),
         growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
-    );
+    ) + &playbooks::render_for_prompt(&root_dir, task);
     let method_pack_block = library::render_method_pack_for_prompt();
     let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
         Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
@@ -3742,6 +3742,8 @@ fn run_loop(
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
     let mut trouble_since: Option<std::time::Instant> = None;
+    // What the last model call cost: a hard cap stops before a call that size would pass it.
+    let mut next_cost = 0.0_f64;
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -3754,7 +3756,7 @@ fn run_loop(
                 return Err("run stopped early: this experiment is behind the others".to_string());
             }
             let total_spent = gate.prior_spent_usd + run_usage.cost_usd;
-            if gate.hard_cap && total_spent >= gate.retainer_budget_usd {
+            if gate.hard_cap && queued.is_empty() && (total_spent >= gate.retainer_budget_usd || total_spent + next_cost > gate.retainer_budget_usd + 1e-9) {
                 return Ok(LoopOutcome {
                     summary: format!(
                         "Stopped at its spend cap (${:.4} of ${:.4}).",
@@ -3908,6 +3910,9 @@ fn run_loop(
             call_usage.latency_ms,
             call_cost,
         );
+        if call_cost > 0.0 {
+            next_cost = call_cost;
+        }
         let step_usage_json = call_usage.to_json(call_cost);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -5281,7 +5286,12 @@ fn run_agent_inner(
             hard_cap: true,
             stop_early: options.stop_early.clone(),
         });
-    let budget_gate_cfg = allowance_gate.or(cap_gate).or_else(|| active_eng.as_ref().and_then(|(e, _)| {
+    // The tighter limit stops first: a company allowance must not switch off an experiment's own cap.
+    let spend_gate = match (allowance_gate, cap_gate) {
+        (Some(a), Some(c)) if c.retainer_budget_usd <= a.retainer_budget_usd - a.prior_spent_usd => Some(c),
+        (a, c) => a.or(c),
+    };
+    let budget_gate_cfg = spend_gate.or_else(|| active_eng.as_ref().and_then(|(e, _)| {
         if e.retainer_budget_usd <= 0.0 {
             return None;
         }

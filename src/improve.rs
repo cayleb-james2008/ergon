@@ -23,7 +23,7 @@ const DAY_MS: u64 = 86_400_000;
 const MAX_TEXT: usize = 4000;
 const MAX_OPEN: usize = 25;
 const MAX_ADOPTIONS_PER_WEEK: usize = 2;
-const COOLDOWN_AFTER_UNDO_MS: u64 = 3 * DAY_MS;
+const COOLDOWN_MS: u64 = 3 * DAY_MS;
 const MIN_GAIN: f64 = 0.05;
 const CANARY_PCT: u64 = 20;
 const MIN_LIVE_SAMPLES: usize = 5;
@@ -384,7 +384,7 @@ pub fn propose(root: &Config, source: &str, kind: &str, target: &str, title: &st
         if dup {
             return Err("that exact proposal already exists".into());
         }
-        if audit_entries(root).iter().any(|e| s(e, "event") == "undone" && s(&e["detail"], "target") == target && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < COOLDOWN_AFTER_UNDO_MS) {
+        if audit_entries(root).iter().any(|e| s(e, "event") == "undone" && s(&e["detail"], "target") == target && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < COOLDOWN_MS) {
             return Err("that target was undone recently; wait before proposing again".into());
         }
         let id = format!("imp-{now}-{}", all.len() + 1);
@@ -725,10 +725,20 @@ pub fn post_cards(root: &Config, id: &str, admin_dirs: &[PathBuf]) -> usize {
     n
 }
 
+/// The rule's turn on a freshly tested proposal. A change request it accepts becomes the team's ticket at once.
+pub fn settle_by_rule(root: &Config, person_dir: &std::path::Path, person: &crate::Person, tested: Value) -> Value {
+    if s(&tested, "status") != "ready" {
+        return tested;
+    }
+    let out = auto_decide(root, s(&tested, "id")).unwrap_or(tested);
+    open_ticket(root, person_dir, person, s(&out, "id"));
+    out
+}
+
 /// A yes to a change request about Ergon itself becomes a support ticket for the team. Safe to call twice.
 pub fn open_ticket(root: &Config, person_dir: &std::path::Path, person: &crate::Person, id: &str) {
     let Some(p) = get(root, id).filter(|p| s(p, "scope") == "ergon" && s(p, "status") == "accepted") else { return };
-    let args = json!({"title": s(&p, "title"), "description": format!("{}\n\nSignals: {}", s(&p, "why"), p["evidence"]), "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
+    let args = json!({"title": s(&p, "title"), "description": format!("{}\n\nSuggested change:\n{}\n\nSignals: {}", s(&p, "why"), s(&p, "after"), p["evidence"]), "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
     let _ = crate::support_tickets::create_ticket(&root.data_dir, person_dir, &person.id, &person.name, &args);
 }
 
@@ -871,7 +881,13 @@ pub fn set_auto_propose(root: &Config, on: bool, actor: &str) {
 pub fn propose_from_signals(root: &Config, now: u64, defaults: &[(&str, &str)], rewrite: &dyn Fn(&str, &str) -> Option<String>) -> Vec<String> {
     let mut made = Vec::new();
     for (target, bad, total) in hotspots(root, now) {
-        let busy = proposals(root).iter().any(|p| s(p, "target") == target && matches!(s(p, "status"), "proposed" | "ready" | "canary"));
+        // One open at a time, and no new try for a few days after one failed its replay or was undone:
+        // the signals have not changed, and each try costs a rewrite and a replay of every case.
+        let busy = proposals(root).iter().any(|p| s(p, "target") == target && match s(p, "status") {
+            "proposed" | "ready" | "canary" => true,
+            "failed" | "undone" => now.saturating_sub(p["ts"].as_u64().unwrap_or(0)) < COOLDOWN_MS,
+            _ => false,
+        });
         let Some(default) = defaults.iter().find(|d| d.0 == target).map(|d| d.1) else { continue };
         if busy {
             continue;
