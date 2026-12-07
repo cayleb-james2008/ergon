@@ -873,11 +873,13 @@ pub fn execute_plugin_action(
         });
     // Plain mail to someone the person chose to stop being asked about goes straight out (see `trust`).
     let profile = crate::load_workspace_policy(&cfg.data_dir).profile;
-    let trust_key = (act_spec.name == "send_mail" && resolved_mode == "cloud" && profile != "strict_client" && profile != "air_gapped")
+    let trust_key = (act_spec.name == "send_mail" && resolved_mode == "cloud" && profile != "strict_client" && profile != "air_gapped"
+        // Only a real send through the signed-in account: never a linked webhook, never a switched-off send.
+        && crate::connectors::mail_send_enabled() && plugin_cloud::signed_in(cfg, &spec.id))
         .then(|| crate::trust::key(&spec.id, args, false))
         .flatten();
     let trusted = trust_key.as_deref().is_some_and(|k| {
-        let summary = format!("\"{}\" to {}", crate::truncate(args["subject"].as_str().unwrap_or("(no subject)"), 120), args["to"].as_str().unwrap_or(""));
+        let summary = format!("\"{}\" to {}", crate::truncate(args["subject"].as_str().unwrap_or("(no subject)"), 120), k.split_once(':').map_or(k, |(_, to)| to));
         crate::trust::take(&cfg.data_dir, k, &summary)
     });
     if act_spec.requires_approval && !asked && !trusted {

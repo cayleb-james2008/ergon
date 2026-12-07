@@ -1,6 +1,7 @@
 // fieldday.mjs: a second simulated day at a made-up furniture dealer (Birch & Co.), with a different mix:
 // the owner never touches a computer (everything from a phone), the crew is mostly installers, and the
 // office desk is set up from scratch with no demo data. Screenshots: .out/fieldday.
+import { signIns } from "./sheet.mjs";
 import { report } from "./fixture.mjs";
 import { company, JARGON } from "./company.mjs";
 import { MEASURE } from "./measure.mjs";
@@ -58,7 +59,7 @@ try {
     await setUp("Sam Okafor, sam@birch.example\nRico Vance, rico@birch.example\nJun Park, jun@birch.example\nTess Lund, tess@birch.example", "Installer");
     await setUp("Ana Cruz, ana@birch.example", "Office");
     await p.getByTestId("people-created").waitFor({ timeout: 15000 });
-    sheet = await p.getByTestId("people-created").locator("tbody tr").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.innerText.trim())));
+    sheet = await signIns(p);
     await shot(p, "02-owner-phone-sign-in-sheet");
     const m = await tidy(p);
     return { pass: sheet.length === 5 && m.fine, detail: `sheet ${sheet.length} ${m.detail}` };

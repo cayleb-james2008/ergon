@@ -753,6 +753,10 @@ export function useErgonState() {
       if (!res.ok) {
         setBusy(false);
         setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+        // Nothing typed is lost: it goes back in the box, ready to send again.
+        setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+        if (!textOverride) setDraft((cur) => cur || text);
+        setAttachments((cur) => (cur.length ? cur : sentAttachments));
         toast.error(res.error || "Could not reach your agent. Check your connection and retry.");
         return;
       }

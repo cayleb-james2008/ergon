@@ -125,7 +125,7 @@ use std::sync::{Arc, Mutex};
 
 pub const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 pub const NO_KEY_ERROR: &str =
-    "no model key configured: set ERGON_MODEL_API_KEY so the agent can reach its model. Ergon will not fabricate an answer without one.";
+    "no model key yet: ask your administrator to add an AI key for you (Manage, then People). Ergon will not make up an answer without one.";
 pub const STEP_CAP: usize = 48;
 pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
@@ -2231,7 +2231,6 @@ fn system_prompt_for_session(
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
         admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"leaver email\", \"successor\": \"who takes over, by email\", \"window_days\": 30} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), or bring a recent leaver back (restore: user). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
-        admin_tools.push_str("- Setting up the company: when your administrator asks for help setting up, do it by chatting, one short question at a time, in plain words: what the company does (save it with write_company_memory), who is on the team with their work email and job (one request_it_change joiner for each; they say yes on their Today list, then press New password beside each person under People to copy their one-tap link), and where the old records are (import_records on a file they give you). To connect mail and calendar, point them to the sign-in button on Today.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }

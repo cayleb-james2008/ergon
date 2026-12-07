@@ -269,7 +269,7 @@ pub(super) fn try_route_system(
                 Ok((user, Some((raw_token, expires_at_ms)))) => {
                     let linked_person = person_by_id(state, &user.person_id);
                     let _ = runtime_for(state, &linked_person);
-                    let cookie = auth::session_cookie_header(&raw_token, tls_enabled, max_age_secs);
+                    let cookie = auth::session_cookie_header(&raw_token, tls_enabled, expires_at_ms.saturating_sub(crate::records::now_millis()) / 1000);
                     let body = json!({"ok": true, "name": user.display_name, "expires_at_ms": expires_at_ms}).to_string();
                     respond_h(stream, 200, "application/json", &body, &[("Set-Cookie", cookie)])
                 }

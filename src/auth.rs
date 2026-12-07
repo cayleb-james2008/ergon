@@ -1778,10 +1778,7 @@ impl AuthStore {
         drop(inner);
         if revoke_sessions {
             // A reset or a leaver also ends any sign-in link still open.
-            let _guard = self.invites.lock().unwrap_or_else(|p| p.into_inner());
-            let mut all = self.load_invites();
-            all.retain(|i| i["user_id"] != user_id.as_str());
-            let _ = self.save_invites(&all);
+            self.drop_invites(&user_id);
         }
 
         // Keep linked Person name/role synchronized.
@@ -2008,6 +2005,8 @@ impl AuthStore {
             return Err((401, e));
         }
         self.clear_login_failures(&rl_key);
+        // Signed in another way, so an unused link has no more job to do.
+        self.drop_invites(&user.id);
         {
             let mut known = self.signed_in_from.lock().unwrap();
             if known.len() >= MAX_LOGIN_RECORDS {
@@ -2059,6 +2058,16 @@ impl AuthStore {
         Ok((user, Some(session)))
     }
 
+    fn drop_invites(&self, user_id: &str) {
+        let _guard = self.invites.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.load_invites();
+        let before = all.len();
+        all.retain(|i| i["user_id"] != user_id);
+        if all.len() != before {
+            let _ = self.save_invites(&all);
+        }
+    }
+
     fn load_invites(&self) -> Vec<Value> {
         std::fs::read_to_string(self.root_data_dir.join("invites.json"))
             .ok()
@@ -2075,7 +2084,9 @@ impl AuthStore {
         let raw_token = new_opaque_token()?;
         let hash = token_sha256(&raw_token);
         let now = now_millis();
-        let expires_at_ms = now.saturating_add(self.session_ttl_ms);
+        // Someone who came in by link has no password to type again, so they stay for 30 days.
+        let ttl_ms = if auth_method == "invite" { self.session_ttl_ms.max(30 * 86_400_000) } else { self.session_ttl_ms };
+        let expires_at_ms = now.saturating_add(ttl_ms);
 
         let mut inner = self.inner.write().unwrap();
         // Prune expired sessions and cap total sessions safely.

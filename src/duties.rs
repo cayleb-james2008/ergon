@@ -335,6 +335,11 @@ fn meeting_prep(ctx: &Ctx, now: u64, notify: &mut impl FnMut(&str, &str, &str)) 
     n
 }
 
+/// People whose account is turned off: nothing of theirs is read for them any more.
+fn turned_off(ctx: &Ctx) -> Vec<String> {
+    ctx.auth.list_users().into_iter().filter(|u| u.disabled).map(|u| u.person_id).collect()
+}
+
 /// Runs whatever is due. `notify` is told about each new card so the person's phone can ping.
 /// Returns the duties that did something.
 pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
@@ -374,7 +379,8 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
     // The brief: once a day per person, only when there is something to say.
     let today = records::date_string_local(now);
     let admin_ids: Vec<String> = ctx.auth.list_users().into_iter().filter(|u| u.role.is_admin() && !u.disabled).map(|u| u.person_id).collect();
-    for p in &everyone {
+    let off = turned_off(ctx);
+    for p in everyone.iter().filter(|p| !off.contains(&p.id)) {
         let dir = ctx.root.person_config(p).data_dir;
         // Counted until the next brief says so.
         let n = records::set_aside_unanswered(&dir, now) as u64;

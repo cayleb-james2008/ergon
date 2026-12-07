@@ -16,7 +16,7 @@ const ENOUGH: u64 = 5;
 /// The most messages one rule sends in a day before it asks again.
 const PER_DAY: usize = 10;
 const KEEP: usize = 200;
-const MONEY: [&str; 18] = ["$", "€", "£", "usd", "invoice", "payment", "pay ", "price", "quote", "refund", "bank", "wire", "transfer", "deposit", "payroll", "salary", "contract", "password"];
+const MONEY: [&str; 23] = ["usd", "invoice", "payment", "gift card", "venmo", "paypal", "crypto", "iban", "routing", "account", "price", "quote", "refund", "bank", "wire", "transfer", "deposit", "payroll", "salary", "contract", "password"];
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -63,12 +63,23 @@ pub fn key(connector_id: &str, payload: &Value, has_attachment: bool) -> Option<
         _ => return None,
     }
     .to_ascii_lowercase();
-    let plain = payload.as_object()?.keys().all(|k| k.starts_with('_') || matches!(k.as_str(), "to" | "subject" | "body" | "text" | "message"));
+    let fields = payload.as_object()?;
+    // `_thread` and `_defer_decision` are Ergon's own; any other field could be mailed unread.
+    let plain = fields.keys().all(|k| matches!(k.as_str(), "_thread" | "_defer_decision") || matches!(k.as_str(), "to" | "subject" | "body" | "text" | "message"));
     if has_attachment || !plain || to.matches('@').count() != 1 || to.contains([',', ';', ' ', '<']) {
         return None;
     }
-    let words = format!("{} {} {} {} ", payload["subject"], payload["body"], payload["text"], payload["message"]).to_lowercase();
-    (!MONEY.iter().any(|w| words.contains(w))).then(|| format!("{connector_id}:{to}"))
+    let words: String = ["subject", "body", "text", "message"]
+        .iter()
+        .filter_map(|k| fields.get(*k))
+        .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string) + " ")
+        .collect::<String>()
+        .to_lowercase();
+    // Any number could be an amount or an account, so it asks.
+    let money = words.chars().any(|c| c.is_numeric() || "$€£¥₹₿".contains(c))
+        || words.split(|c: char| !c.is_alphabetic()).any(|w| w == "pay")
+        || MONEY.iter().any(|w| words.contains(w));
+    (!money).then(|| format!("{connector_id}:{to}"))
 }
 
 /// Whether this message may go without asking. If so it is written to the list first.
@@ -121,7 +132,7 @@ pub fn note(data_dir: &Path, decision: &Value, approved: bool) {
         records::add_decision_with(
             data_dir,
             OFFER,
-            &format!("You have said yes to {ENOUGH} emails to {to} in a row. Plain emails to them could go without asking. Anything about money, or with a file, would still ask."),
+            &format!("You have said yes to {ENOUGH} emails to {to} in a row. Plain emails to them could go without asking. Anything about money, with a number in it, or with a file would still ask."),
             None,
             "",
             json!({"trust_key": key, "title": "Do this automatically from now on?", "yes": "Yes", "no": "Keep asking me"}),

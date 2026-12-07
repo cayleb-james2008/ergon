@@ -63,7 +63,10 @@ pub(super) fn try_route_company_work(
                 return Some(respond_err(stream, 403, "forbidden: admin role required"));
             }
             let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
-            match crate::trust::set_enabled(&root_cfg.data_dir, body["enabled"] != false) {
+            let Some(on) = body["enabled"].as_bool() else {
+                return Some(respond_err(stream, 400, "enabled must be true or false"));
+            };
+            match crate::trust::set_enabled(&root_cfg.data_dir, on) {
                 Ok(()) => respond_json(stream, 200, &json!({"ok": true})),
                 Err(e) => respond_err(stream, 500, &e),
             }

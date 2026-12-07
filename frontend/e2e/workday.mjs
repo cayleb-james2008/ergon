@@ -2,6 +2,7 @@
 // through the shipped UI against the shipped binary and a scripted model (fixtures/workday-model.mjs).
 // The owner sets the box up, sets the team up, hands out an AI key; an account exec asks for a quote, approves
 // it on the phone, asks IT for help; the owner solves it and sees an installer out. Screenshots: .out/workday.
+import { signIns } from "./sheet.mjs";
 import { report } from "./fixture.mjs";
 import { company, JARGON } from "./company.mjs";
 import { MEASURE } from "./measure.mjs";
@@ -53,7 +54,7 @@ try {
     await setUp("Lena Ortiz, lena@oakline.example", "Project manager");
     await setUp("Sam Okafor, sam@oakline.example\nRico Vance, rico@oakline.example", "Installer");
     await p.getByTestId("people-created").waitFor({ timeout: 15000 });
-    sheet = await p.getByTestId("people-created").locator("tbody tr").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.innerText.trim())));
+    sheet = await signIns(p);
     await shot(p, "03-people-set-up");
     const where = (await p.getByTestId("people-created").innerText()).includes(BASE.slice(0, -1));
     const t = await words(p);

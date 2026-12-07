@@ -70,6 +70,24 @@ fn a_new_person_signs_in_with_one_tap_and_the_link_dies_after() {
     assert_eq!(me["user"]["username"], "pat", "{me}");
     assert_eq!(http(port, "POST", "/api/auth/invite", &json!({"token": token}), "").0, 401, "works once");
     assert_eq!(mint(&pat_id, &admin).0, 400, "no link into an account already in use");
+
+    // Someone added without a password comes in by link, stays a month, and can be sent another.
+    let (st, v, _) = http(port, "POST", "/api/management/it/changes", &json!({"kind": "joiner", "name": "Kim Roe", "email": "kim@demo.example", "role": "member"}), &admin);
+    assert_eq!(st, 200, "{v}");
+    let yes = format!("/api/decisions/{}/approve", v["decision_id"].as_str().unwrap());
+    assert_eq!(http(port, "POST", &yes, &json!({}), &admin).0, 200);
+    let (_, v, _) = http(port, "GET", "/api/auth/users", &Value::Null, &admin);
+    let kim_id = v["users"].as_array().unwrap().iter().find(|u| u["username"] == "kim@demo.example").unwrap()["id"].clone();
+    let link = mint(&kim_id, &admin).1["token"].as_str().unwrap().to_string();
+    let (st, v, kim) = http(port, "POST", "/api/auth/invite", &json!({"token": link}), "");
+    assert_eq!(st, 200, "{v}");
+    let sessions = ergon_rs::records::now_millis() + 29 * 86_400_000;
+    assert!(v["expires_at_ms"].as_u64().unwrap() > sessions, "{v}");
+    let again = mint(&kim_id, &admin).1["token"].as_str().unwrap().to_string();
+    let kim_path = format!("/api/auth/users/{}", kim_id.as_str().unwrap());
+    assert_eq!(http(port, "PATCH", &kim_path, &json!({"disabled": true}), &admin).0, 200);
+    assert_eq!(http(port, "GET", "/api/today", &Value::Null, &kim).0, 401, "turning the account off signs them out");
+    assert_eq!(http(port, "POST", "/api/auth/invite", &json!({"token": again}), "").0, 401);
     assert_eq!(mint(&pat_id, &pat).0, 403, "an employee cannot make links for people");
 
     // A password reset by the administrator ends a link nobody used yet.
@@ -82,6 +100,10 @@ fn a_new_person_signs_in_with_one_tap_and_the_link_dies_after() {
     let path = format!("/api/auth/users/{}", sam_id.as_str().unwrap());
     assert_eq!(http(port, "PATCH", &path, &json!({"password": "Another-Password-9"}), &admin).0, 200);
     assert_eq!(http(port, "POST", "/api/auth/invite", &json!({"token": second}), "").0, 401, "a reset ends open links");
+
+    let third = mint(&sam_id, &admin).1["token"].as_str().unwrap().to_string();
+    assert_eq!(http(port, "POST", "/api/auth/login", &json!({"username": "sam", "password": "Another-Password-9"}), "").0, 200);
+    assert_eq!(http(port, "POST", "/api/auth/invite", &json!({"token": third}), "").0, 401, "signing in with the password ends an unused link");
 }
 
 #[test]

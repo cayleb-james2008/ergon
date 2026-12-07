@@ -129,6 +129,11 @@ fn five_yeses_earn_one_offer_and_only_plain_mail_to_that_person_stops_asking() {
     assert!(matches!(with_file, InvokeOutcome::Held { .. }), "a file");
 
     // The administrator's switch stops it, and so does one tap.
+    assert_eq!(http(port, "POST", "/api/trust/switch", &json!({})).0, 400);
+    for body in ["Send 500 today.", "Please pay\nme.", "My account changed."] {
+        assert_eq!(ergon_rs::trust::key("c", &json!({"to": "pat@demo.example", "body": body}), false), None, "{body}");
+    }
+    assert_eq!(ergon_rs::trust::key("c", &json!({"to": "pat@demo.example", "_note": "x"}), false), None);
     assert_eq!(http(port, "POST", "/api/trust/switch", &json!({"enabled": false})).0, 200);
     assert!(send(pat(), "Hello.").is_some());
     assert_eq!(http(port, "POST", "/api/trust/switch", &json!({"enabled": true})).0, 200);

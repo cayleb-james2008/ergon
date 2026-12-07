@@ -178,10 +178,6 @@ export function App() {
             signedInName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || undefined}
             section={mgmtSection}
             onSelectSection={setMgmtSection}
-            onSetUpByChat={() => {
-              navigateFace("chat");
-              void ergon.sendMessage("Help me set up my company.");
-            }}
             nodes={ergon.nodes}
             tickets={ergon.tickets}
             auditEntries={ergon.auditEntries}
