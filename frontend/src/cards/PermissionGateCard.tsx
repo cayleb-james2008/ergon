@@ -47,7 +47,7 @@ export function PermissionGateCard({
       </div>
 
       <h3 className="mt-2.5 break-words text-ui font-medium text-ink [overflow-wrap:anywhere]">{scrubUserText(card.title)}</h3>
-      <p className="mt-1 break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(card.summary)}</p>
+      <p className="mt-1 whitespace-pre-line break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{scrubUserText(card.summary)}</p>
       {card.impact && (
         <p className="mt-2 break-words rounded-md bg-board px-3 py-2 text-xs text-ink-2 [overflow-wrap:anywhere]">
           {scrubUserText(card.impact)}

@@ -68,7 +68,8 @@ export function decisionLook(d: Decision, agent: string) {
   if (d.kind === "delete") return { icon: Trash2, title: "Delete a file?", yes: "Delete it", no: "Keep it", hold: true };
   if (d.kind === "tool_offer") return { icon: Wrench, title: "Would this help?", yes: "Yes, use it", no: "No thanks", hold: false };
   if (/mail|send|message/.test(d.kind)) return { icon: Send, title: "Send this?", yes: "Send it", no: "Not now", hold: false };
-  return { icon: ShieldQuestion, title: `Can ${agent} go ahead?`, yes: "Yes", no: "No", hold: false };
+  // A parked send brings its own question and buttons.
+  return { icon: d.yes === "Send it" ? Send : ShieldQuestion, title: d.title ?? `Can ${agent} go ahead?`, yes: d.yes ?? "Yes", no: d.no ?? "No", hold: false };
 }
 
 function DraftEditor({ id, text, onSaved }: { id: string; text: string; onSaved: () => Promise<void> }) {
@@ -240,7 +241,7 @@ export function Today({
       <ApprovalCard
         key={d.id}
         {...look}
-        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.summary)}
+        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.kind === "plugin_action" && d.detail ? d.detail : d.summary)}
         onYes={() => answer(`${path}/approve`)}
         choices={d.kind === "checkpoint" && d.input_mode === "choice" ? d.choices : undefined}
         onPick={(choice) => answer(`${path}/approve`, { choice })}
