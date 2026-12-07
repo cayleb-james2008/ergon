@@ -3076,7 +3076,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "add_my_phone" => "Adding your phone to the company network".to_string(),
         "memory_recall" | "recall_lessons" => "Checking saved notes and lessons".to_string(),
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
-        "update_identity" => "Updating companion name and personality".to_string(),
+        "update_identity" => "Updating agent name and personality".to_string(),
         "memory_reflect" => "Consolidating workspace insights".to_string(),
         "emit_ui_card" => "Preparing interactive card".to_string(),
         "harness_steward" => "Updating personal workspace skills".to_string(),
