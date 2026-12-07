@@ -469,6 +469,8 @@ fn with_rune_hint(e: String) -> String {
         " (that method does not exist in Rune: strings have trim, split, contains, starts_with, ends_with, replace, to_lowercase, to_uppercase, len, parse::<f64>() and parse::<i64>(); split gives an iterator, so add .collect::<Vec>() before indexing)"
     } else if e.contains("Cannot read, value is") || e.contains("Cannot take") {
         " (a value was used again after it was handed to a function or loop, which moves it: pass a copy with .clone(), for example host_workspace_write(path, text.clone()) or for row in rows.clone())"
+    } else if e.contains("Missing entry") {
+        " (the script needs `pub fn main(...)` with one argument per tool param, at the top level, not inside another fn or block)"
     } else if e.contains("DISPLAY_FMT") && e.contains("Option") {
         " (an Option cannot go into a `...${x}` string: take the value out first with x.unwrap_or(\"\") or match on Some/None)"
     } else {

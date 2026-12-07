@@ -453,6 +453,12 @@ fn pc_work_may_run(cfg: &Config, action: &str, args: &serde_json::Value) -> bool
 /// How an agent learns a task nobody built a tool for yet. Kept out of the
 /// system prompt; `learn_task` hands it over when it is needed.
 /// A working tool the model copies and changes instead of writing Rune from nothing.
+/// Slips models make in Rune that have one right answer: Rune has no `let mut` (everything is mutable),
+/// and host functions need no `import` line.
+fn tidy_rune(source: &str) -> String {
+    source.lines().filter(|l| !l.trim_start().starts_with("import ")).collect::<Vec<_>>().join("\n").replace("let mut ", "let ")
+}
+
 pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
     let spec = `{"path": "${path}", "group_by": ["rep"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "total", "dir": "desc"}}`;
     let by_rep = host_query_table(spec);
@@ -1888,8 +1894,8 @@ pub fn execute_tool_full(
             let params = string_list(&args["params"]);
             let source = args["source"]
                 .as_str()
-                .ok_or("test_tool needs args.source")?
-                .replace("let mut ", "let ");
+                .ok_or("test_tool needs args.source")?;
+            let source = tidy_rune(source);
             let tests = parse_tool_tests(&args["tests"])?;
             let report =
                 tool_builder::verify_and_test_tool_for(&ctx.root_data_dir, &cfg.data_dir, &params, &source, &tests)?;
@@ -1911,9 +1917,8 @@ pub fn execute_tool_full(
             let params = string_list(&args["params"]);
             let source = args["source"]
                 .as_str()
-                .ok_or("build_tool needs args.source")?
-                // Rune has no `let mut` (everything is mutable); models write it anyway.
-                .replace("let mut ", "let ");
+                .ok_or("build_tool needs args.source")?;
+            let source = tidy_rune(source);
             let tests = parse_tool_tests(&args["tests"])?;
             let thread_id = args["_thread"].as_str().unwrap_or("");
             let try_on = string_list(&args["try_on"]);
@@ -3144,3 +3149,12 @@ pub fn verify_text_citations(workspace_dir: &Path, text: &str) -> CitationReport
     verify_text_citations_against(workspace_dir, text, None)
 }
 
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rune_slips_with_one_right_answer_are_tidied() {
+        let src = "import host_workspace_read;\npub fn main(p) {\n    let mut x = host_workspace_read(p);\n    x\n}";
+        assert_eq!(super::tidy_rune(src), "pub fn main(p) {\n    let x = host_workspace_read(p);\n    x\n}");
+    }
+}

@@ -210,6 +210,8 @@ fn string_methods_named_in_the_missing_method_hint_exist() {
     assert!(err.contains(".clone()"), "{err}");
     let err = skills::run_library_skill(&cfg, "pub fn main() {\n    let x = 1 2\n}", &[]).unwrap_err();
     assert!(err.contains("line 2") && err.contains("in `let x = 1 2`"), "{err}");
+    let err = skills::run_library_skill(&cfg, "fn run() { `x` }", &[]).unwrap_err();
+    assert!(err.contains("pub fn main("), "{err}");
     let _ = std::fs::remove_dir_all(root);
 }
 
