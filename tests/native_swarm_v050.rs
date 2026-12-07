@@ -1179,3 +1179,20 @@ fn http_routes_over_tcp_and_zero_rpg_ranks_in_session_manager() {
     assert_eq!(kill_r.status, 200);
     assert_eq!(kill_r.json_value()["swarm"]["status"], json!("killed"));
 }
+
+#[test]
+fn a_worker_can_start_from_a_shared_library_helper_and_a_made_up_helper_can_be_shared() {
+    let env = TestEnv::new("profile");
+    let call = |args: Value| execute_swarm_tool_with_events(&env.person_cfg, &env.ctx, "swarm", &args, None).unwrap();
+    let args = |profile: &str| json!({"action": "add", "name": "scout", "brief": "Check the crews sheet.", "profile": profile, "_swarm_id": "t1"});
+    let err = call(args("no-such-helper")).unwrap_err();
+    assert!(err.contains("no helper 'no-such-helper'"), "{err}");
+    {
+        let mut lib = env.ctx.library.lock().unwrap();
+        lib.publish_subagent("Crew planner", "Plans install crews.", "You plan install crews carefully.", "alice").unwrap();
+    }
+    let ok = call(args("crew-planner")).unwrap();
+    assert!(ok.contains("scout"), "{ok}");
+    let item = env.ctx.library.lock().unwrap().get("crew-planner").unwrap();
+    assert_eq!((item.kind.as_str(), item.instructions.as_str()), ("subagent", "You plan install crews carefully."));
+}

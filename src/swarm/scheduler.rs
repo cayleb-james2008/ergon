@@ -1496,7 +1496,10 @@ fn has_live_model(cfg: &Config) -> bool {
 
 /// Every tool a worker may use. A worker thread runs outside the run's safety
 /// monitor, so this is a hard limit and not only the list in its instructions.
-const WORKER_TOOLS: [&str; 9] = [
+const WORKER_TOOLS: [&str; 12] = [
+    "board",
+    "company_files",
+    "query_company_db",
     "post_message",
     "read_board",
     "swarm_wait",
@@ -1548,6 +1551,9 @@ fn run_ergon_worker_turn(
         member.workspace_mode,
         member.channels,
         WORKER_TOOLS.join("`, `"),
+    );
+    prompt.push_str(
+        "\nboard {\"action\":\"get|find\"} reads the warehouse board; company_files {\"action\":\"list|read|write\"} and query_company_db {\"table\":\"...\"} read company data. You never send, change records or publish: report what you found or wrote to the board with post_message and the coordinator acts on it.",
     );
     if !member.capability_scope.is_null() {
         prompt.push_str(&format!("\nCapability scope: {}", member.capability_scope));
@@ -1633,6 +1639,8 @@ fn run_ergon_worker_turn(
 
         let tool_res = if !WORKER_TOOLS.contains(&tool.as_str()) {
             Err(format!("tool '{tool}' is not one a worker may use"))
+        } else if tool == "board" && !matches!(args["action"].as_str().unwrap_or("get"), "get" | "find") {
+            Err("workers only read the board: tell the coordinator what to change".to_string())
         } else if !tool_allowed_for_scope(&member.capability_scope, &tool) {
             Err(format!(
                 "tool '{tool}' denied by capability_scope for worker '{worker_name}'"
@@ -1826,6 +1834,17 @@ fn execute_swarm_tool_inner(
                     let brief = args["brief"]
                         .as_str()
                         .ok_or("swarm{action:\"add\"} requires args.brief")?;
+                    // A helper from the shared library: its instructions lead the brief.
+                    let profiled;
+                    let brief = match args["profile"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+                        Some(pid) => {
+                            let item = ctx.library.lock().unwrap().get(pid).filter(|i| i.kind == "subagent");
+                            let item = item.ok_or_else(|| format!("no helper '{pid}' in the shared library; leave profile out to write a custom brief"))?;
+                            profiled = format!("{}\n\n{brief}", item.instructions);
+                            profiled.as_str()
+                        }
+                        None => brief,
+                    };
                     let channels_vec: Option<Vec<String>> =
                         args["channels"].as_array().map(|arr| {
                             arr.iter()

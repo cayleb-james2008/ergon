@@ -2386,7 +2386,9 @@ fn system_prompt_for_session(
          - memory_retain {{\"kind\": \"world|experience|opinion|mental_model\", \"content\": \"...\", \"entities\": [...], \"confidence\": 0.9}} — persist a structured Hindsight memory fact, experience, or opinion.\n\
          - memory_recall {{\"query\": \"...\", \"kind\": \"optional\", \"top\": 5}} — recall structured Hindsight memories using 4-way RRF ranking.\n\
          - memory_reflect {{\"topic\": \"...\", \"query\": \"optional\"}} — consolidate retained facts, experiences, and opinions into a durable mental model.\n\
-         - swarm {{\"action\": \"title|status|models|add|model|kill|channel\", \"name\": \"...\", \"brief\": \"...\", \"workspace\": \"inherit|share|branch\", \"fork\": \"optional\", \"channels\": [...]}} — spin up and coordinate dynamic specialist agent swarms on a shared board.\n\
+         - goal_progress {{\"goal_id\": \"...\", \"note\": \"one plain line\", \"done\": false}} — report a milestone on a tracked goal you were given (done: true when it is really finished).\n\
+         - publish_helper {{\"name\": \"...\", \"description\": \"...\", \"instructions\": \"...\"}} — share a helper profile you made (the instructions a good worker brief used) with the company library so every agent can draw on it.\n\
+         - swarm {{\"action\": \"title|status|models|add|model|kill|channel\", \"name\": \"...\", \"brief\": \"...\", \"profile\": \"optional library helper id\", \"workspace\": \"inherit|share|branch\", \"fork\": \"optional\", \"channels\": [...]}} — spin up and coordinate dynamic specialist agent swarms on a shared board.\n\
          - post_message {{\"channel\": \"optional\", \"text\": \"@worker ...\"}} — post a wakeup message or handoff onto the active swarm board.\n\
          - read_board {{\"since\": 0, \"channel\": \"optional\", \"status\": false}} — read swarm board posts or member states.\n\
          - swarm_wait {{\"since\": 0, \"mentions_only\": true}} — park cleanly at zero token burn until an `@mention` or board message arrives.\n\
@@ -2530,6 +2532,8 @@ pub struct AgentLoopOptions {
     /// What the person typed or said, for a run they started themself. Left
     /// empty by schedules, webhooks, pipelines and resumed runs.
     pub asked: Option<String>,
+    /// Set when this run is a tracked goal: the main agent orchestrates it.
+    pub goal_id: Option<String>,
 }
 
 impl Default for AgentLoopOptions {
@@ -2541,6 +2545,7 @@ impl Default for AgentLoopOptions {
             external_cancel: None,
             preassigned_run_id: None,
             asked: None,
+            goal_id: None,
         }
     }
 }
@@ -3109,6 +3114,8 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             _ => "Looking through the company files".to_string(),
         },
         "board" => "Checking the warehouse board".to_string(),
+        "goal_progress" => "Updating the goal's progress".to_string(),
+        "publish_helper" => "Sharing a helper with the company library".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")
@@ -3945,6 +3952,8 @@ fn run_loop(
             && matches!(
                 tool.as_str(),
                 "publish_skill"
+                    | "publish_helper"
+                    | "goal_progress"
                     | "install_item"
                     | "delete_file"
                     | "flag_decision"
@@ -4069,6 +4078,13 @@ fn run_loop(
             if tool == "build_tool" {
                 if let Some(rest) = result_text.strip_prefix(tools::TOOL_ON_PREFIX) {
                     dynamic_skills.insert(rest.split(':').next().unwrap_or(rest).to_string());
+                }
+            }
+            if tool == "swarm" {
+                if let Some(id) = args["profile"].as_str().filter(|_| ok) {
+                    if !ledger.used_artifacts.iter().any(|a| a == id) {
+                        ledger.used_artifacts.push(id.to_string());
+                    }
                 }
             }
             if dynamic_skills.contains(&tool)
@@ -5012,6 +5028,11 @@ fn run_agent_inner(
         .map(|i| i.id.clone())
         .collect();
     let mut system = system_prompt_for_session(cfg, Some(ctx), &suite_items, Some(task), Some(thread_id));
+    if let Some(gid) = options.goal_id.as_deref() {
+        system.push_str(&format!(
+            "\n\n         TRACKED GOAL {gid}: the person gave you this as a goal to carry through on your own, in the background. You are the orchestrator. Plan it first, then choose the shape that gets it done fastest: do small parts yourself, and for parts that can run side by side start workers with swarm {{\"action\":\"add\",\"name\":\"...\",\"brief\":\"...\",\"profile\":\"<id of a helper in your suite>\"}} (or leave profile out and write a custom brief; use n or tasks for several of the same kind). Workers read and write files, read the board and company files and database; they never send, change records or publish, so you do every consequential step yourself, and Ergon asks the person to approve those on their phone. Follow with swarm_wait and read_board, check what comes back before you rely on it, and report each real milestone with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"one plain line\"}}. Finish with goal_progress {{\"goal_id\":\"{gid}\",\"note\":\"what was delivered\",\"done\":true}} only when the result is really there. If a custom worker brief did well, keep it with publish_helper so every agent can reuse it."
+        ));
+    }
     if let Some(guidance) = quality_bar::prompt_guidance_for_task(&cfg.data_dir, task, None) {
         system.push_str("\n\n         ");
         system.push_str(&guidance);

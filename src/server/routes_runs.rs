@@ -1186,9 +1186,11 @@ pub(super) fn try_route_runs_and_chat(
             if by_person {
                 crate::improve::note_request(&state.cfg, &person.id, &message);
             }
+            // A tracked goal runs in a thread of its own, so the person keeps chatting meanwhile.
+            let goal_id = parsed["goal_id"].as_str().map(str::to_string);
             let (thread_id, history, asked) = {
                 let mut store = runtime.store.lock().unwrap();
-                let requested = parsed["thread_id"].as_str().unwrap_or("");
+                let requested = if goal_id.is_some() { "" } else { parsed["thread_id"].as_str().unwrap_or("") };
                 // A named thread must exist: opening a new one silently
                 // would put the message somewhere the person never asked (EB3).
                 if !requested.is_empty() && store.thread_json(requested).is_none() {
@@ -1216,7 +1218,12 @@ pub(super) fn try_route_runs_and_chat(
                     &json!({"error": NO_KEY_ERROR, "thread_id": thread_id}),
                 ));
             }
-            let async_mode = parsed["async"].as_bool().unwrap_or(false);
+            if let Some(gid) = &goal_id {
+                if let Err(e) = crate::goal_loops::set_goal_thread(&runtime.cfg.data_dir, gid, &thread_id) {
+                    return Some(respond_err(stream, 404, &e));
+                }
+            }
+            let async_mode = goal_id.is_some() || parsed["async"].as_bool().unwrap_or(false);
             if async_mode {
                 let run_id = format!(
                     "run-{}-{}",
@@ -1231,6 +1238,8 @@ pub(super) fn try_route_runs_and_chat(
                 let msg_bg = message.clone();
                 let hist_bg = history.clone();
                 let rid_bg = run_id.clone();
+                let goal_bg = goal_id.clone();
+                let goal_stop = goal_id.clone();
                 let _ = std::thread::Builder::new()
                     .name("ergon-chat-run".to_string())
                     .stack_size(2 * 1024 * 1024)
@@ -1238,6 +1247,7 @@ pub(super) fn try_route_runs_and_chat(
                         let opts = AgentLoopOptions {
                             preassigned_run_id: Some(rid_bg),
                             asked,
+                            goal_id: goal_bg,
                             ..AgentLoopOptions::default()
                         };
                         let res = run_agent_with_options(
@@ -1262,6 +1272,9 @@ pub(super) fn try_route_runs_and_chat(
                             }
                             Err(e) => {
                                 rt_bg.store.lock().unwrap().push(&tid_bg, "error", &e);
+                                if let Some(gid) = &goal_stop {
+                                    let _ = crate::goal_loops::stop_goal(&rt_bg.cfg.data_dir, gid, Some("the run stopped before it finished"));
+                                }
                             }
                         }
                     });

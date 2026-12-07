@@ -696,6 +696,16 @@ impl Library {
         )
     }
 
+    /// Share a helper the agent made on the fly: just instructions, no code.
+    pub fn publish_subagent(&mut self, name: &str, description: &str, instructions: &str, author: &str) -> Result<LibraryItem, String> {
+        let mut it = self.publish_code_item("subagent", "publish_helper", name, description, Vec::new(), String::new(), Vec::new(), None, author)?;
+        it.instructions = Self::clean_text(instructions, 4000);
+        if let Some(slot) = self.items.iter_mut().find(|i| i.id == it.id) {
+            slot.instructions = it.instructions.clone();
+        }
+        Ok(it)
+    }
+
     /// Publish a verified tool into the shared library with its test suite
     /// and latest verification report. Shares the same slugify and
     /// author/builtin collision guarantees as `publish_skill`.
