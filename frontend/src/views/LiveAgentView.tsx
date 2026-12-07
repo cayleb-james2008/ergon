@@ -65,13 +65,8 @@ export function LiveAgentView({
   const pct = totalTasks > 0 ? Math.round((doneCount / totalTasks) * 100) : null;
 
   const trackerBlocks: TrackerBlockProps[] = useMemo(() => {
-    if (!plan?.tasks?.length) {
-      return [
-        { tooltip: "Planning", color: isRunning ? "bg-blue" : "bg-track" },
-        { tooltip: "Executing", color: "bg-track" },
-        { tooltip: "Verifying", color: "bg-track" },
-      ];
-    }
+    // Milestones are whatever the agent plans for this task; none until it plans some.
+    if (!plan?.tasks?.length) return [];
     return plan.tasks.map((t) => ({
       tooltip: `${scrubUserText(t.title)} (${t.status})`,
       color:
@@ -83,7 +78,7 @@ export function LiveAgentView({
               ? "bg-unread"
               : "bg-track",
     }));
-  }, [isRunning, plan?.tasks]);
+  }, [plan?.tasks]);
 
   const people: Person[] = members.map((m, idx) => {
     const tones: Person["tone"][] = ["sky", "violet", "rose", "grey"];
@@ -154,7 +149,7 @@ export function LiveAgentView({
                 </span>
                 <People people={people} size={24} />
               </div>
-              <Tracker data={trackerBlocks} />
+              {trackerBlocks.length > 0 && <Tracker data={trackerBlocks} />}
               <ul className="flex flex-col gap-2 pt-1">
                 {(plan?.tasks ?? []).length === 0 ? (
                   <li className="text-sm text-ink-2">No active task steps yet.</li>
@@ -278,7 +273,7 @@ export function LiveAgentView({
                 v{plan?.version ?? 1} · {doneCount}/{totalTasks} done
               </span>
             </div>
-            <Tracker data={trackerBlocks} />
+            {trackerBlocks.length > 0 && <Tracker data={trackerBlocks} />}
             <div className="grid min-w-0 gap-2 sm:grid-cols-2">
               {(plan?.tasks ?? []).map((t) => (
                 <div

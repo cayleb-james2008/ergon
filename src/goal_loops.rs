@@ -123,6 +123,10 @@ pub struct GoalCard {
     pub cycles_run: u32,
     pub cost_usd: f64,
     pub history: Vec<GoalHistoryEntry>,
+    /// The chat thread where the main agent runs this goal.
+    pub thread_id: String,
+    /// Library helpers the team drew on, so the person's grade reaches them.
+    pub helpers: Vec<String>,
     pub created_ms: u64,
     pub updated_ms: u64,
 }
@@ -141,6 +145,8 @@ impl GoalCard {
             "cycles_run": self.cycles_run,
             "cost_usd": self.cost_usd,
             "history": self.history.iter().map(GoalHistoryEntry::to_json).collect::<Vec<_>>(),
+            "thread_id": self.thread_id,
+            "helpers": self.helpers,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
         })
@@ -172,6 +178,8 @@ impl GoalCard {
             cycles_run: v["cycles_run"].as_u64().unwrap_or(0) as u32,
             cost_usd: v["cost_usd"].as_f64().unwrap_or(0.0),
             history,
+            thread_id: v["thread_id"].as_str().unwrap_or("").to_string(),
+            helpers: v["helpers"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
         })
@@ -281,6 +289,8 @@ pub fn create_goal(person_data_dir: &Path, payload: &Value) -> Result<GoalCard, 
         cycles_run: 0,
         cost_usd: 0.0,
         history: Vec::new(),
+        thread_id: String::new(),
+        helpers: Vec::new(),
         created_ms: now_ms,
         updated_ms: now_ms,
     };
@@ -390,6 +400,70 @@ pub fn tick_goal(
     })
 }
 
+/// A milestone the main agent reports: shows in the goal's progress without
+/// spending a cycle. `done` finishes the goal.
+pub fn note_goal(person_data_dir: &Path, goal_id: &str, note: &str, done: bool) -> Result<GoalCard, String> {
+    let note = validate_clean_field("note", note, 240)?;
+    set_goal_status(person_data_dir, goal_id, if done { "achieved" } else { "" }, Some(note))
+}
+
+/// Link a goal to its chat thread, or change its status; `note` adds a history line.
+pub fn set_goal_status(person_data_dir: &Path, goal_id: &str, status: &str, note: Option<String>) -> Result<GoalCard, String> {
+    with_goal_lock(person_data_dir, || {
+        let mut goals = load_goals_unlocked(person_data_dir);
+        let goal = goals.iter_mut().find(|g| g.id == goal_id.trim()).ok_or_else(|| format!("goal '{goal_id}' not found"))?;
+        if !status.is_empty() {
+            goal.status = status.to_string();
+        }
+        goal.updated_ms = now_millis();
+        if let Some(summary) = note {
+            let passed_count = goal.finish_criteria.iter().filter(|c| c.passed).count();
+            goal.history.push(GoalHistoryEntry { cycle: goal.cycles_run, ts_ms: goal.updated_ms, summary, cost_usd: 0.0, passed_count, total_count: goal.finish_criteria.len() });
+            if goal.history.len() > 50 {
+                goal.history.remove(0);
+            }
+        }
+        let updated = goal.clone();
+        save_goals_unlocked(person_data_dir, &goals)?;
+        Ok(updated)
+    })
+}
+
+/// The goal running in this thread used this library helper.
+pub fn note_helper(person_data_dir: &Path, thread_id: &str, helper: &str) {
+    with_goal_lock(person_data_dir, || {
+        let mut goals = load_goals_unlocked(person_data_dir);
+        if let Some(g) = goals.iter_mut().find(|g| g.thread_id == thread_id && !g.helpers.iter().any(|h| h == helper)) {
+            g.helpers.push(helper.to_string());
+            let _ = save_goals_unlocked(person_data_dir, &goals);
+        }
+    });
+}
+
+/// Progress the harness sees for itself (a file written, a helper started), so milestones
+/// show even when the model forgets to report them.
+pub fn note_by_thread(person_data_dir: &Path, thread_id: &str, note: &str) {
+    if thread_id.is_empty() {
+        return;
+    }
+    if let Some(g) = list_goals(person_data_dir).into_iter().find(|g| g.thread_id == thread_id && g.status == "active") {
+        let _ = note_goal(person_data_dir, &g.id, note, false);
+    }
+}
+
+pub fn get_goal(person_data_dir: &Path, goal_id: &str) -> Option<GoalCard> {
+    list_goals(person_data_dir).into_iter().find(|g| g.id == goal_id)
+}
+
+pub fn set_goal_thread(person_data_dir: &Path, goal_id: &str, thread_id: &str) -> Result<(), String> {
+    with_goal_lock(person_data_dir, || {
+        let mut goals = load_goals_unlocked(person_data_dir);
+        let goal = goals.iter_mut().find(|g| g.id == goal_id.trim()).ok_or_else(|| format!("goal '{goal_id}' not found"))?;
+        goal.thread_id = thread_id.to_string();
+        save_goals_unlocked(person_data_dir, &goals)
+    })
+}
+
 pub fn stop_goal(
     person_data_dir: &Path,
     goal_id: &str,
@@ -493,5 +567,18 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn milestones_show_without_using_a_cycle_and_done_finishes_the_goal() {
+        let dir = std::env::temp_dir().join(format!("goal-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let g = create_goal(&dir, &json!({"title": "Schedule", "max_cycles": 1})).unwrap();
+        set_goal_thread(&dir, &g.id, "thread-1").unwrap();
+        let g = note_goal(&dir, &g.id, "Crews checked", false).unwrap();
+        assert_eq!((g.status.as_str(), g.cycles_run, g.thread_id.as_str()), ("active", 0, "thread-1"));
+        let g = note_goal(&dir, &g.id, "Drafts written", true).unwrap();
+        assert_eq!((g.status.as_str(), g.history.len()), ("achieved", 2));
+        assert!(note_goal(&dir, "nope", "x", false).is_err());
     }
 }

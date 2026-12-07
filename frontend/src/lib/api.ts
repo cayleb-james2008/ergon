@@ -4883,9 +4883,16 @@ export type GoalLoop = {
   cycles_run: number;
   cost_usd: number;
   history?: Array<{ cycle?: number; note?: string; cost_usd?: number; ts_ms?: number }>;
+  /** The chat thread where the main agent works on it. */
+  thread_id?: string;
   created_ms?: number;
   updated_ms?: number;
 };
+
+/** Start a goal: the main agent runs it in its own thread, so the person keeps chatting. */
+export async function startGoalRun(goalId: string, message: string): Promise<Res<{ thread_id: string }>> {
+  return call("/api/chat", { method: "POST", body: { message, goal_id: goalId } });
+}
 
 export async function getGoals(): Promise<Res<{ ok?: boolean; goals: GoalLoop[] }>> {
   const r = await call<{ ok?: boolean; goals?: GoalLoop[] }>("/api/goals");

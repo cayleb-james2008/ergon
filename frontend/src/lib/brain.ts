@@ -102,7 +102,7 @@ function assemble(mode: Mode, kinds: Kind[], nodes: GNode[], links: GLink[], can
   return { mode, kinds, nodes, links: kept, byId, adj, canWrite, scopes };
 }
 
-type Mem = { id: string; kind: string; content: string; entities?: string[]; confidence?: number; source_session_id?: string; superseded_by?: string | null; created_ms?: number; updated_ms?: number };
+type Mem = { id: string; kind: string; content: string; entities?: string[]; confidence?: number; proof_count?: number; source_session_id?: string; superseded_by?: string | null; created_ms?: number; updated_ms?: number };
 
 /** What this person's agent remembers (its Hindsight memory bank), including beliefs it has since replaced. */
 export async function loadAgent(): Promise<Brain | string> {
@@ -117,6 +117,7 @@ export async function loadAgent(): Promise<Brain | string> {
       facts: [
         m.superseded_by ? "Your agent changed its mind about this." : "",
         `Sure about this: ${Math.round((m.confidence ?? 0.85) * 100)}%`,
+        (m.proof_count ?? 1) > 1 ? `Seen ${m.proof_count} times` : "",
         m.updated_ms ? `Learned ${ago(m.updated_ms)}` : "",
         m.source_session_id && m.source_session_id !== "main" ? "From a side job" : "",
       ].filter(Boolean),
