@@ -2332,6 +2332,8 @@ pub fn execute_tool_full(
         }
         "record_workflow" => {
             let v = crate::cli_anything::record_workflow_entry(&cfg.data_dir, args)?;
+            let title = args["title"].as_str().unwrap_or("");
+            crate::upkeep::offer_workflow(&cfg.data_dir, &ctx.person_id, &ctx.library.lock().unwrap(), title, &string_list(&args["steps"]));
             Ok(v.to_string())
         }
         "tool_help" => {

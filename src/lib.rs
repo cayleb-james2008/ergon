@@ -100,6 +100,7 @@ pub mod session_manager;
 pub mod sigstore;
 pub mod signal_triggers;
 pub mod support_tickets;
+pub mod upkeep;
 pub mod swarm;
 pub use server::{
     allowed_hosts_from, parked_note, serve, serve_with_gate, serve_with_hosts, serve_with_tls,
@@ -2549,6 +2550,8 @@ pub struct WriteLedger {
     pub ok_steps: usize,
     /// Non-builtin library skills, tools, or subagents invoked during this run.
     pub used_artifacts: Vec<String>,
+    /// Library scripts that stopped with an error this run, with what they were given.
+    pub failed_artifacts: Vec<(String, Value)>,
     /// Where a lookup went besides files: the board, the company database, a connected app.
     pub sources: Vec<String>,
     /// The run was learning a task: its plan names files that do not exist yet, which is not a false claim.
@@ -4058,7 +4061,19 @@ fn run_loop(
                     }
                     tripwire::PreTool::Proceed => {
                         let t_tool = std::time::Instant::now();
+                        skills::take_nested(); // left over from a try-out on this thread
                         let res = execute_tool_full(cfg, ctx, &tool, &args);
+                        if dynamic_skills.contains(&tool) {
+                            for (id, values, worked) in skills::take_nested() {
+                                if !worked {
+                                    let params = ctx.library.lock().unwrap().get(&id).map(|i| i.params).unwrap_or_default();
+                                    let named = params.into_iter().zip(values.into_iter().map(Value::String)).collect::<serde_json::Map<_, _>>();
+                                    ledger.failed_artifacts.push((id, Value::Object(named)));
+                                } else if !ledger.used_artifacts.contains(&id) {
+                                    ledger.used_artifacts.push(id);
+                                }
+                            }
+                        }
                         tripwire::post_tool(&tool, &args, &res);
                         // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
                         let signal = improve::step_signal(res.is_err(), t_tool.elapsed().as_secs());
@@ -4074,7 +4089,12 @@ fn run_loop(
                                 }
                                 (r, true)
                             }
-                            Err(e) => (format!("error: {e}"), false),
+                            Err(e) => {
+                                if dynamic_skills.contains(&tool) {
+                                    ledger.failed_artifacts.push((tool.clone(), args.clone()));
+                                }
+                                (format!("error: {e}"), false)
+                            }
                         }
                     }
                 }
@@ -4566,6 +4586,7 @@ fn run_delegation(
             auto_install: false,
             tests: vec![],
             test_report: None,
+            retired: false,
         }
     } else {
         let is_it = |i: &&library::LibraryItem| i.id == sub_id && i.kind == "subagent";
@@ -5753,6 +5774,9 @@ fn run_agent_inner(
             for art_id in &ledger.used_artifacts {
                 if let Some(item) = lib.get(art_id) {
                     if !item.builtin && matches!(item.kind.as_str(), "skill" | "tool" | "subagent") {
+                        // A routine is only as good as its steps: one that never got through fails the whole run.
+                        let step_failed = item.kind == "subagent"
+                            && ledger.failed_artifacts.iter().any(|(t, _)| !ledger.used_artifacts.contains(t) && item.instructions.contains(t.as_str()));
                         let rec = self_improve::OutcomeRecord {
                             id: String::new(),
                             ts_ms: records::now_millis(),
@@ -5762,7 +5786,7 @@ fn run_agent_inner(
                             artifact_version: item.version.max(1),
                             run_id: run_id.clone(),
                             task: task.to_string(),
-                            approved: None,
+                            approved: step_failed.then_some(false),
                             edits_needed: 0,
                             reruns: 0,
                             time_saved_mins: 0.0,
@@ -5787,6 +5811,13 @@ fn run_agent_inner(
                         }
                     }
                 }
+            }
+        }
+        for (art_id, args) in &ledger.failed_artifacts {
+            let sum = upkeep::note_failure(&ctx.root_data_dir, &cfg.workspace_dir, &mut lib, art_id, &ctx.person_id, &run_id, args);
+            if let Some((sum, prev_v)) = sum.and_then(|s| s.rolled_back_to.map(|v| (s, v))) {
+                rollback_events.push(json!({"artifact_id": art_id, "kind": sum.record.artifact_kind, "rolled_back_to": prev_v,
+                    "reason": sum.rollback_reason, "run_id": run_id, "person_id": ctx.person_id}));
             }
         }
         let suite_now = library::load_suite(&cfg.data_dir);
