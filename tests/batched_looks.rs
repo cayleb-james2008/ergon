@@ -178,3 +178,11 @@ fn a_second_email_card_in_one_run_replaces_the_first() {
     assert_eq!(cards.len(), 1, "one card for one draft");
     assert!(cards[0].card.to_json().to_string().contains("Wednesday"));
 }
+
+#[test]
+fn a_summary_card_without_a_title_gets_one_from_its_topic() {
+    let dir = std::env::temp_dir().join(format!("ergon-untitled-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let card = ergon_rs::ui_cards::validate_and_emit_from_args(&dir, "t1", &json!({"card": {"kind": "SummaryCard", "topic": "job", "status": "Ready", "fields": []}})).unwrap();
+    assert!(card.to_json().to_string().contains("Job status"));
+}

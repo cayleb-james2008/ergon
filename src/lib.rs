@@ -2644,10 +2644,12 @@ fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> 
         .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
         .filter(|l| !l.is_empty())
         .collect();
-    // The opening sentence is the answer in words; the card only shows the facts.
+    // Sentences left after the trim: the opening one comes back only when what is left would point at nothing, or is empty.
     let first = sentences(&summary).into_iter().next().unwrap_or_default();
     let rest = paras.join("\n");
-    if rest.starts_with(&first) || first.is_empty() || (first.len() > 110 && !rest.is_empty()) { rest } else if rest.is_empty() { first } else { format!("{first}\n{rest}") }
+    let lead = rest.split_whitespace().next().unwrap_or("").trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
+    let dangling = ["that", "this", "it", "its", "those", "these", "they", "both", "also", "there's", "one", "so", "but", "and", "then"].contains(&lead.as_str());
+    if first.is_empty() || rest.starts_with(&first) { rest } else if rest.is_empty() || dangling { if rest.is_empty() { first } else { format!("{first}\n{rest}") } } else { rest }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -6030,13 +6032,14 @@ mod v010_hardening_tests {
     fn answer_lines_repeating_the_card_are_dropped() {
         let card = |topic: &str| crate::contracts::UiCard::SummaryCard { id: "c".into(), topic: topic.into(), title: "T".into(), status: None, summary: None, fields: vec![json!({"label": "Price", "value": "$410"})], link_url: None, link_label: None };
         let text = "Price is now $410.\nConfirm the old list first.".to_string();
-        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Price is now $410.\nConfirm the old list first.");
+        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
         assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
         assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
         let money = "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.".to_string();
         assert_eq!(without_card_repeats(money, &[card("change")]), "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.");
+        assert_eq!(without_card_repeats("It is $410 now. That is up from before.".into(), &[card("change")]), "It is $410 now.\nThat is up from before.");
         let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
-        assert_eq!(without_card_repeats(mixed, &[card("change")]), "It is $410 now.\nCost stays the same, but check the sheet.");
+        assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
     }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
