@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FilePlus2, FolderOpen, Lock, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { PinButton } from "@/components/PinButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Empty, SectionTitle } from "@/parts";
@@ -12,9 +13,10 @@ type CompanyFile = { path: string; name: string; size: number; mtime_ms: number;
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 /** The company's shared drive: files every person and every agent can reach, hosted on the box. */
-export function CompanyFiles() {
+export function CompanyFiles({ user, query }: { user?: string; query?: string }) {
   const [files, setFiles] = useState<CompanyFile[] | null>(null);
-  const [q, setQ] = useState("");
+  const [own, setQ] = useState("");
+  const q = query ?? own;
   const pick = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -63,7 +65,7 @@ export function CompanyFiles() {
           </>
         }
       />
-      {(files?.length ?? 0) > 6 || q ? (
+      {query === undefined && ((files?.length ?? 0) > 6 || q) ? (
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a file" aria-label="Find a company file" />
       ) : null}
       {files && files.length === 0 ? (
@@ -95,6 +97,7 @@ export function CompanyFiles() {
                   }
                 />
               </div>
+              <PinButton user={user} pin={{ kind: "file", id: f.path, name: f.name, path: f.path, ext: f.ext }} />
               <Button variant="ghost" size="sm" aria-label={`Remove ${f.name}`} onClick={() => void remove(f)}>
                 <Trash2 className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />
               </Button>

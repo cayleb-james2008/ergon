@@ -129,6 +129,7 @@ pub mod ui_cards;
 pub mod update;
 pub mod watch;
 pub mod voice_engine;
+pub mod voice_vocab;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
 use serde_json::{json, Value};
@@ -3052,6 +3053,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         },
         "board" => "Checking the warehouse board".to_string(),
         "query_company_db" => "Looking through the company records".to_string(),
+        "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")
