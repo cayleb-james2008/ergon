@@ -20,7 +20,7 @@ static ARTIFACT_LOCK: Mutex<()> = Mutex::new(());
 static ARTIFACT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub const LIVE_ARTIFACT_CSP: &str =
-    "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+    "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 
 pub fn live_artifacts_dir(person_data_dir: &Path) -> PathBuf {
     person_data_dir.join("artifacts_live")

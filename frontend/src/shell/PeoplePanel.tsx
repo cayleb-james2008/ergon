@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Copy, History, KeyRound, Laptop, Smartphone, UserPlus, Users } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Copy, History, Laptop, MoreHorizontal, Smartphone, UserPlus, Users } from "lucide-react";
 import { Dot, PersonAvatar, SectionTitle, TONES, initialsOf } from "@/parts";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -135,6 +135,33 @@ function AddDevice({ user, network }: { user: AuthUserRecord; network: string | 
   );
 }
 
+/** One "Manage" button that opens a short list of actions; closes after a pick, on Escape or on a click elsewhere. */
+function Manage({ name, children }: { name: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div ref={box} className="relative">
+      <Button variant="outline" size="xs" aria-expanded={open} aria-label={`Manage ${name}`} onClick={() => setOpen(!open)}>
+        <MoreHorizontal strokeWidth={1.75} aria-hidden="true" />
+        Manage
+      </Button>
+      {open && (
+        <div onClick={() => setOpen(false)} className="absolute right-0 z-20 mt-1 flex min-w-44 flex-col rounded-lg border border-hairline bg-surface p-1 shadow-lg [&>button]:justify-start [&>button]:border-transparent">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The People page: everyone's account, setting people up and seeing them out, and their AI keys (assigned only here, stored encrypted, never shown back). */
 export function PeoplePanel() {
   const [users, setUsers] = useState<AuthUserRecord[]>([]);
@@ -155,6 +182,12 @@ export function PeoplePanel() {
   const [keyDraft, setKeyDraft] = useState("");
   const [deviceFor, setDeviceFor] = useState<string | null>(null);
   const [network, setNetwork] = useState<string | null>(null);
+
+  // Questions, passwords and problems appear under a list that may be longer than the screen.
+  const news = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pending.length || created.length || problems.length) news.current?.scrollIntoView({ block: "nearest" });
+  }, [pending, created, problems]);
 
   const reload = useCallback(async () => {
     const [res, k, c] = await Promise.all([
@@ -329,36 +362,32 @@ export function PeoplePanel() {
                         </div>
                       </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {!u.disabled && (
-                        <Button variant="outline" size="xs" aria-expanded={deviceFor === u.id} aria-label={`Add a device for ${u.display_name}`} onClick={() => setDeviceFor(deviceFor === u.id ? null : u.id)}>
-                          Add a device
-                        </Button>
+                    <div className="flex items-center gap-1.5">
+                      {!u.disabled && !keys[u.id]?.has_key && !companyKey && (
+                        <Button size="xs" onClick={() => { setKeyFor(u.id); setKeyDraft(""); }}>Set up AI key</Button>
                       )}
-                      {!u.disabled && (
-                        <Button variant="outline" size="xs" onClick={() => { setKeyFor(keyFor === u.id ? null : u.id); setKeyDraft(""); }}>
-                          AI key
-                        </Button>
-                      )}
-                      <Button variant="outline" size="xs" onClick={() => void resetPassword(u)} aria-label={`Set a new password for ${u.display_name}`}>
-                        <KeyRound className="size-3" strokeWidth={1.5} aria-hidden="true" />
-                        New password
-                      </Button>
-                      {u.role !== "admin" &&
-                        (u.disabled ? (
-                          leaverOpen(u) ? (
-                            <Button variant="outline" size="xs" onClick={() => void bringBack(u)}>Bring back</Button>
-                          ) : (
-                            <Button variant="outline" size="xs" onClick={() => void toggleDisabled(u)} aria-label={`Turn on the account for ${u.display_name}`}>Turn on</Button>
-                          )
+                      {u.disabled && u.role !== "admin" && (
+                        leaverOpen(u) ? (
+                          <Button variant="outline" size="xs" onClick={() => void bringBack(u)}>Bring back</Button>
                         ) : (
+                          <Button variant="outline" size="xs" onClick={() => void toggleDisabled(u)} aria-label={`Turn on the account for ${u.display_name}`}>Turn on</Button>
+                        )
+                      )}
+                      <Manage name={u.display_name}>
+                        {!u.disabled && (
+                          <Button variant="ghost" size="sm" aria-label={`Add a device for ${u.display_name}`} onClick={() => setDeviceFor(deviceFor === u.id ? null : u.id)}>Add a device</Button>
+                        )}
+                        {!u.disabled && (
+                          <Button variant="ghost" size="sm" onClick={() => { setKeyFor(keyFor === u.id ? null : u.id); setKeyDraft(""); }}>AI key</Button>
+                        )}
+                        <Button variant="ghost" size="sm" aria-label={`Set a new password for ${u.display_name}`} onClick={() => void resetPassword(u)}>New password</Button>
+                        {u.role !== "admin" && !u.disabled && (
                           <>
-                            <Button variant="outline" size="xs" onClick={() => void toggleDisabled(u)} aria-label={`Turn off the account for ${u.display_name}`}>Turn off</Button>
-                            <Button variant="outline" size="xs" onClick={() => { setLeaving(leaving === u.id ? null : u.id); setSuccessor(""); }}>
-                              Leaving
-                            </Button>
+                            <Button variant="ghost" size="sm" aria-label={`Turn off the account for ${u.display_name}`} onClick={() => void toggleDisabled(u)}>Turn off</Button>
+                            <Button variant="ghost" size="sm" onClick={() => { setLeaving(leaving === u.id ? null : u.id); setSuccessor(""); }}>Leaving</Button>
                           </>
-                        ))}
+                        )}
+                      </Manage>
                     </div>
                   </div>
                   {deviceFor === u.id && <AddDevice user={u} network={network} />}
@@ -434,7 +463,7 @@ export function PeoplePanel() {
           </div>
         </form>
 
-        <div aria-live="polite" className="flex flex-col gap-2">
+        <div ref={news} aria-live="polite" className="flex scroll-mb-6 flex-col gap-2">
           {problems.length > 0 && (
             <ul role="alert" className="rounded-md bg-tag-dev-bg px-3 py-2 text-xs font-medium text-destructive-foreground">
               {problems.map((p) => (

@@ -149,15 +149,7 @@ fn settle_decision_for_card_action(
     let tid = decision["thread_id"].as_str().unwrap_or("");
     if !tid.is_empty() {
         let mut store = runtime.store.lock().unwrap();
-        store.push(
-            tid,
-            "step",
-            &format!(
-                "Decision settled — {}: {}",
-                decision["summary"].as_str().unwrap_or(""),
-                outcome
-            ),
-        );
+        store.push(tid, "step", &settled_line(&decision, &outcome));
         if let Some(path) = decision["path"]
             .as_str()
             .filter(|_| decision["kind"] == "delete")
@@ -1178,6 +1170,11 @@ pub(super) fn try_route_runs_and_chat(
             let attached: Vec<&str> = parsed["attachments"].as_array().map(|a| a.iter().filter_map(Value::as_str).take(20).collect()).unwrap_or_default();
             let message = if attached.is_empty() { message } else { format!("{message}\n\n(Attached files: {})", attached.join(", ")) };
             let cfg = effective_cfg(state, runtime);
+            let role = crate::auth::resolve_person_role(&state.cfg.data_dir, &person.id);
+            let message = match crate::import::bring_in_note(&cfg, &state.cfg.data_dir, role, &person.id, &message) {
+                Some(note) => format!("{message}\n\n{note}"),
+                None => message,
+            };
             // The user's words are recorded FIRST, before any failure
             // path: a refused or failed run must never silently lose
             // the task the person typed (the no-key path used to drop

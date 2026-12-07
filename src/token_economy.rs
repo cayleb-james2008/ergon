@@ -218,6 +218,7 @@ pub struct LoopGuard {
     call_counts: HashMap<String, usize>,
     nudged_keys: HashSet<String>,
     total_redirects: usize,
+    lookups_in_a_row: usize,
 }
 
 impl LoopGuard {
@@ -232,6 +233,18 @@ impl LoopGuard {
         ok: bool,
         result_text: &str,
     ) -> Option<String> {
+        // Looking for one more file that might exist is how a run with everything in hand never finishes.
+        let verb = args["action"].as_str().unwrap_or(tool);
+        if ["find", "search", "list", "recall"].iter().any(|w| verb.contains(w)) {
+            self.lookups_in_a_row += 1;
+            if self.lookups_in_a_row == 4 {
+                self.lookups_in_a_row = 0;
+                return Some("Note: that was 4 lookups in a row. If you already have what the task needs, stop looking and do the work now; if something is really missing, finish the rest and say what is missing.".to_string());
+            }
+        } else {
+            self.lookups_in_a_row = 0;
+        }
+
         if self.total_redirects >= MAX_REDIRECTS_PER_RUN {
             return None;
         }
@@ -1034,6 +1047,17 @@ mod tests {
         let tiny_res = compress_tool_output("list_dir", tiny, 500);
         assert_eq!(tiny_res.text, tiny);
         assert_eq!(tiny_res.chars_saved, 0);
+    }
+
+    #[test]
+    fn loop_guard_ends_a_search_that_goes_on_and_on() {
+        let mut g = LoopGuard::new();
+        let mut look = |q: &str| g.observe("desktop_action", &json!({"action": "find_files", "query": q}), true, "0 found");
+        assert!(["install", "terms", "policy"].iter().all(|q| look(q).is_none()));
+        assert!(look("fee").is_some_and(|n| n.contains("do the work now")));
+        assert!(look("estimate").is_none());
+        assert!(g.observe("desktop_action", &json!({"action": "read_file", "path": "a"}), true, "ok").is_none());
+        assert_eq!(g.lookups_in_a_row, 0);
     }
 
     #[test]

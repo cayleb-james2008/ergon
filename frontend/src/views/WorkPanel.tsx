@@ -1,0 +1,86 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { ArrowLeft, Eye, FolderOpen, Globe, LayoutGrid } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Empty } from "@/parts";
+import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
+import { ToolFrame } from "@/views/ToolFrame";
+import { call, type WorkspaceFile } from "@/lib/api";
+import { scrubUserText } from "@/lib/v050";
+import { cn } from "@/lib/utils";
+
+type CompanyApp = { id: string; name: string; description?: string; url?: string };
+const TABS = [
+  { id: "watch", label: "Watching", Icon: Eye },
+  { id: "files", label: "Files", Icon: FolderOpen },
+  { id: "apps", label: "Apps", Icon: LayoutGrid },
+] as const;
+
+/** The right-hand side of the desk: watch the agent work, browse its files, open the company's apps. */
+export function WorkPanel({ watch, files }: { watch: ReactNode; files: WorkspaceFile[] }) {
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("watch");
+  const [apps, setApps] = useState<CompanyApp[] | null>(null);
+  const [open, setOpen] = useState<CompanyApp | null>(null);
+
+  useEffect(() => {
+    if (tab !== "apps" || apps) return;
+    void call<{ items?: CompanyApp[] }>("/api/library").then((r) => setApps(r.ok ? (r.data.items ?? []).filter((i) => i.url) : []));
+  }, [tab, apps]);
+
+  return (
+    <div data-testid="work-panel" className="flex h-full min-h-0 min-w-0 flex-col bg-surface">
+      <div role="tablist" aria-label="Workspace" className="flex shrink-0 gap-1 border-b border-hairline p-2">
+        {TABS.map(({ id, label, Icon }) => (
+          <Button key={id} role="tab" aria-selected={tab === id} variant="ghost" size="sm" onClick={() => setTab(id)}
+            className={cn("gap-2 text-sm font-normal text-ink-2", tab === id && "bg-board font-medium text-ink")}>
+            <Icon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+            {label}
+          </Button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {tab === "watch" && watch}
+        {tab === "files" && (
+          <div className="p-3">
+            {files.length === 0 ? (
+              <Empty icon={FolderOpen} title="No files yet" description="Files your agent makes for you show up here." />
+            ) : (
+              <ul>{files.map((f) => <li key={f.path}><FilePreviewTrigger file={f} /></li>)}</ul>
+            )}
+          </div>
+        )}
+        {tab === "apps" && (open?.url ? (
+          <div className="flex h-full flex-col gap-2 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="min-w-0 truncate text-base font-medium text-ink">{scrubUserText(open.name)}</h2>
+              <Button size="sm" variant="outline" onClick={() => setOpen(null)}>
+                <ArrowLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                Apps
+              </Button>
+            </div>
+            <ToolFrame name={open.name} url={open.url} className="min-h-0 w-full flex-1 rounded-xl border border-hairline bg-surface" />
+          </div>
+        ) : (
+          <div className="p-3">
+            {apps && apps.length === 0 ? (
+              <Empty icon={Globe} title="No company apps yet" description="Apps your company shares, like a board or a mailbox, open right here." />
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {(apps ?? []).map((a) => (
+                  <li key={a.id}>
+                    <Button variant="outline" className="h-auto w-full justify-start gap-3 whitespace-normal p-3 text-left" onClick={() => setOpen(a)}>
+                      <Globe className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="min-w-0">
+                        <span className="block text-[15px] font-medium text-ink">{scrubUserText(a.name)}</span>
+                        {a.description && <span className="line-clamp-2 block text-sm font-normal text-ink-2">{scrubUserText(a.description)}</span>}
+                      </span>
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

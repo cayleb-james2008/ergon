@@ -217,7 +217,13 @@ pub fn today_line(person_data_dir: &Path, now_ms: u64) -> String {
         [(local / 86_400_000 % 7) as usize];
     let sign = if offset < 0 { '-' } else { '+' };
     let (h, m) = (offset.abs() / 60, offset.abs() % 60);
-    format!("Today is {day}, {} (their clock is UTC{sign}{h:02}:{m:02}).\n", date_string(local))
+    // Lead times are promised in weeks, and models get weekdays wrong across a new year.
+    let weeks: Vec<String> = (1..=10).map(|w| date_string(local + w * 7 * 86_400_000)).collect();
+    format!(
+        "Today is {day}, {} (their clock is UTC{sign}{h:02}:{m:02}). The next {day}s: {}.\n",
+        date_string(local),
+        weeks.join(", ")
+    )
 }
 
 /// The local calendar date of a timestamp on the host's clock.
@@ -540,6 +546,42 @@ pub fn replace_pending_tool_offers(person_data_dir: &Path, tool_name: &str) {
     })
 }
 
+/// A save on the person's computer that waits for their yes holds the file as it was when the agent asked. When the
+/// run ends, the card gets the finished file, and goes if the agent dropped the file or asked again for the same place.
+pub fn refresh_waiting_saves(cfg: &Config, thread_id: &str) -> Vec<String> {
+    with_records_lock(&cfg.data_dir, || {
+        let mut items = load_decisions(&cfg.data_dir);
+        let mut seen = std::collections::HashSet::new();
+        let (mut replaced, mut changed) = (Vec::new(), false);
+        for d in items.iter_mut().rev() {
+            if d["status"] != "pending" || d["kind"] != "pc_work" || d["thread_id"] != thread_id || d["payload"]["action"] != "put_file" {
+                continue;
+            }
+            let Some(from) = d["payload"]["from"].as_str() else { continue };
+            let newest = seen.insert((d["payload"]["node_id"].to_string(), d["payload"]["path"].to_string()));
+            let file = crate::sandbox_path(&cfg.workspace_dir, from).ok().and_then(|p| std::fs::read(p).ok());
+            match file.filter(|b| newest && b.len() <= crate::desktop_driver::MAX_FILE_BYTES) {
+                Some(bytes) => {
+                    let now = json!(crate::tripwire::base64_encode(&bytes));
+                    changed |= d["payload"]["content_base64"] != now;
+                    d["payload"]["content_base64"] = now;
+                }
+                None => {
+                    d["status"] = json!("expired");
+                    d["resolved_ts"] = json!(now_millis());
+                    d["outcome"] = json!("Replaced by a newer version. Nothing was saved.");
+                    replaced.extend(d["id"].as_str().map(str::to_string));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            save_array(&decisions_path(&cfg.data_dir), "decisions", &items);
+        }
+        replaced
+    })
+}
+
 /// Cards nobody answers are set aside instead of piling up: notes (brief, meeting prep) after two days,
 /// requests after two weeks, and nothing they ask for is done. Security, money and review cards wait
 /// for a real answer. Returns how many were set aside.
@@ -639,7 +681,7 @@ pub fn resolve_decision(
             if kind == "connector_delivery" {
                 "You said no — outbound delivery was cancelled.".to_string()
             } else if kind == "budget_gate" {
-                "You said no — retainer budget gate remains active.".to_string()
+                "You said no — the budget limit stays in place.".to_string()
             } else {
                 "You said no — nothing was done.".to_string()
             }
@@ -680,7 +722,7 @@ pub fn resolve_decision(
         } else if kind == "connector_delivery" {
             "Approved — executing outbound delivery...".to_string()
         } else if kind == "budget_gate" {
-            "Approved — retainer budget gate lifted for the next run on this engagement."
+            "Approved — the budget limit is lifted for the next run."
                 .to_string()
         } else {
             "Approved.".to_string()
@@ -1040,7 +1082,7 @@ pub fn build_today(cfg: &Config) -> Value {
                 "allow_host" => "an address to allow",
                 "memory_note" => "a memory note",
                 "publish_skill" => "a library skill",
-                "budget_gate" => "a retainer budget gate",
+                "budget_gate" => "a budget limit",
                 _ => "a decision",
             };
             events.push(json!({
@@ -4540,10 +4582,12 @@ mod today_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let ms = 1_796_605_200_000; // 2026-12-07 01:00 UTC
         note_person_offset(&dir, -300);
-        assert_eq!(today_line(&dir, ms), "Today is Sunday, 2026-12-06 (their clock is UTC-05:00).\n");
+        let line = today_line(&dir, ms);
+        assert!(line.starts_with("Today is Sunday, 2026-12-06 (their clock is UTC-05:00). The next Sundays: 2026-12-13, "), "{line}");
+        assert!(line.contains(" 2027-01-03, 2027-01-10, ") && line.ends_with(" 2027-02-14.\n"), "{line}");
         note_person_offset(&dir, 9_999); // not a time zone: ignored
         note_person_offset(&dir, 330);
-        assert_eq!(today_line(&dir, ms), "Today is Monday, 2026-12-07 (their clock is UTC+05:30).\n");
+        assert!(today_line(&dir, ms).starts_with("Today is Monday, 2026-12-07 (their clock is UTC+05:30)."));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

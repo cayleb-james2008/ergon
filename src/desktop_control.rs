@@ -322,6 +322,24 @@ impl PairingTokenRecord {
     }
 }
 
+/// Whether this person has a computer paired to Ergon (desktop_action works).
+pub fn has_paired_node(root_data_dir: &Path, person_id: &str) -> bool {
+    NodesStore::load(root_data_dir).nodes.iter().any(|n| n.owner_person_id == person_id)
+}
+
+/// After a restart, computers take a few seconds to connect again. Waits for this
+/// person's, up to `patience`; returns at once when they have none.
+pub fn wait_for_computer(root_data_dir: &Path, person_id: &str, patience: std::time::Duration) {
+    let nodes = list_nodes_for(root_data_dir, person_id, false);
+    let until = std::time::Instant::now() + patience;
+    while !nodes.is_empty()
+        && !nodes.iter().any(|n| crate::remote_tunnel::is_node_connected(&n.id))
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 #[derive(Default)]
 struct NodesStore {
     nodes: Vec<DesktopNode>,
@@ -1102,10 +1120,18 @@ pub fn settle_pc_work(root_data_dir: &Path, person_id: &str, decision: &Value, a
         payload["action"].as_str().unwrap_or(""),
         payload,
     ) {
-        Ok(out) => format!(
-            "Approved and done on your computer: {}",
-            truncate(&out.result.to_string(), 600)
-        ),
+        Ok(out) => {
+            let said = |key: &str| truncate(out.result[key].as_str().unwrap_or("").trim(), 300);
+            match payload["action"].as_str() {
+                Some("write_file" | "put_file") => {
+                    format!("Saved {} on your computer.", payload["path"].as_str().unwrap_or("the file"))
+                }
+                Some("run") if out.result["ok"] == false => {
+                    format!("It ran on your computer but did not finish well. {}", said("stderr")).trim().to_string()
+                }
+                _ => format!("Done on your computer. {}", said("stdout")).trim().to_string(),
+            }
+        }
         Err(e) => format!("Approved, but it failed: {}", e.message()),
     }
 }

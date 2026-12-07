@@ -353,3 +353,20 @@ fn plugins_detect_outlook_connector_and_isolate_people() {
     assert_eq!(outlook_b["cloud_connected"], json!(false));
     assert_eq!(outlook_b["status"], json!("available"));
 }
+
+/// Seen in the practice company: the agent told Laura her reply was "in
+/// Outlook with the quote attached" when it was only a file here.
+#[test]
+fn a_reply_draft_says_where_it_is_and_keeps_earlier_drafts() {
+    let t = PluginTestDir::new("draft-reply");
+    let draft = |args: Value| {
+        plugins::execute_plugin_action(&t.cfg, "outlook-mail", "draft_reply", None, &args, "main").map(|r| r.0)
+    };
+    let first = draft(json!({"to": "pat@example.com", "subject": "Re: Chairs / stools?", "body": "Hi Pat"})).unwrap();
+    assert!(first.contains("not in their mailbox") && first.contains("nothing is attached"), "{first}");
+    draft(json!({"to": "sam@example.com", "subject": "Re: Desks", "body": "Hi Sam"})).unwrap();
+    let saved = std::fs::read_to_string(t.cfg.workspace_dir.join("Reply Re Chairs stools.md")).unwrap();
+    assert!(saved.contains("pat@example.com") && saved.contains("Hi Pat"), "{saved}");
+    // No words, no draft: it used to save a placeholder and call it done.
+    assert!(draft(json!({"to": "pat@example.com", "body_file": "reply.md"})).is_err());
+}

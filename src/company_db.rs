@@ -806,6 +806,20 @@ pub fn query_company_db(
             let (total, rows) = crate::import::query(root_data_dir, role, &table_norm, q, limit)?;
             Ok(json!({ "table": table_norm, "total": total, "limit": limit, "rows": rows }))
         }
+        // The office desk: the same mail and quote cases this person sees on screen.
+        "mail" => {
+            let mut rows = crate::desk::mail::view_for(root_cfg, principal_person_id, false);
+            if role.is_admin() || role == Role::Pm || principal_person_id == crate::desk::estimator_id(root_cfg) {
+                if let Ok(est) = crate::desk::estimator_cfg(root_cfg) {
+                    if let Value::Array(cases) = crate::desk::estimating::list(root_cfg, &est)["cases"].take() {
+                        rows.extend(cases);
+                    }
+                    rows.extend(crate::desk::leads::cases(root_cfg));
+                }
+            }
+            let (total, rows) = filter_and_cap(rows, q, limit);
+            Ok(json!({ "table": "mail", "total": total, "limit": limit, "rows": rows }))
+        }
         "summary" => {
             let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
             let memory_count = list_company_memory_for(root_data_dir, role, &allowed_clients).len();
@@ -844,7 +858,7 @@ pub fn query_company_db(
         _ => Err((
             400,
             format!(
-                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, imports, imported, or summary"
+                "unknown table '{table}': expected people, roles, clients, work, receipts, tools, outcomes, memory, mail, imports, imported, or summary"
             ),
         )),
     }
@@ -1091,6 +1105,20 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mail_table_shows_only_your_own_mail() {
+        let root = temp_root("desk-mail");
+        let cfg = test_config(&root);
+        let desk = crate::desk::desk_dir(&cfg);
+        std::fs::create_dir_all(&desk).unwrap();
+        std::fs::write(desk.join("mail.json"), r#"[{"id":"m1","owner":"alice","recipient":"alice","subject":"Library change"}]"#).unwrap();
+        let people = PeopleState { people: vec![], active: "default".into(), recovered: Vec::new() };
+        let library = Library::load(&root);
+        let ask = |who: &str| query_company_db(&root, &cfg, &people, &library, who, Role::Installer, "mail", Some("library"), 10).unwrap()["total"].as_u64();
+        assert_eq!(ask("alice"), Some(1));
+        assert_eq!(ask("bob"), Some(0));
     }
 
     #[test]

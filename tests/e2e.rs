@@ -183,7 +183,7 @@ fn shell_has_sidebar_thread_and_composer() {
     assert!(body.contains("Chat") && body.contains("Live View"), "top-bar face tabs missing");
     assert!(body.contains("data-composer-input"), "composer input must be labelled");
     assert!(body.contains("Send task"), "send task button missing");
-    assert!(body.contains("Pending setup"), "unconfigured model indicator missing in Settings");
+    assert!(body.contains("Not set up yet"), "unconfigured model indicator missing in Settings");
 }
 
 #[test]
@@ -642,7 +642,7 @@ fn shell_has_themes_settings_people_and_memory_view() {
     assert!(body.contains("[data-theme=\"dark\"]") || body.contains("[data-theme=dark]"), "a dark theme must be defined");
     assert!(bundle_text.contains("Make your workspace feel right for you.") && bundle_text.contains("Theme"), "theme toggle missing from settings");
     assert!(bundle_text.contains("ergon-theme"), "theme choice must persist via localStorage");
-    assert!(bundle_text.contains("Chat with your assistant") && bundle_text.contains("Add the work board and extra views"), "workspace mode toggle missing from settings");
+    assert!(bundle_text.contains("Chat with your assistant") && bundle_text.contains("Adds the work board and extra pages"), "workspace mode toggle missing from settings");
     assert!(bundle_text.contains("Need help"), "help/support ticket trigger missing");
     assert!(bundle_text.contains("Active tasks appear here.") || bundle_text.contains("Tasks"), "tasks section missing");
     assert!(body.contains(":focus-visible"), "keyboard focus must be visible");
@@ -1792,6 +1792,31 @@ fn mention_matching_edges() {
         &[],
     );
     assert_eq!(missing, vec!["Report.md".to_string()], "a trailing colon cannot hide a name");
+    std::fs::write(cfg.workspace_dir.join("Note to Garza & Sons, Dec 7.md"), "x").unwrap();
+    let (missing, _) = ergon_rs::check_mentions(
+        "Saved Note to Garza & Sons, Dec 7.md for you.",
+        &cfg.workspace_dir,
+        &["Note to Garza & Sons, Dec 7.md".to_string()],
+        &[],
+    );
+    assert!(missing.is_empty(), "names with & and commas resolve: {missing:?}");
+    let (missing, _) = ergon_rs::check_mentions(
+        "Done (Report.md), see 'Report.md' and #Report.md.",
+        &cfg.workspace_dir,
+        &["Report.md".to_string()],
+        &[],
+    );
+    assert!(missing.is_empty(), "brackets and quotes around a name are not part of it: {missing:?}");
+    let (missing, unwritten) = ergon_rs::check_mentions(r"Copying it to S:\Jobs\26142 Harborview\Punch list.md waits for your yes.", &cfg.workspace_dir, &[], &[]);
+    assert!(missing.is_empty() && unwritten.is_empty(), "a place on the person's computer is not the workspace: {missing:?} {unwritten:?}");
+    std::fs::create_dir_all(cfg.workspace_dir.join("From my computer")).unwrap();
+    std::fs::write(cfg.workspace_dir.join("From my computer/Price list 2026.xlsx"), "x").unwrap();
+    let (missing, unwritten) = ergon_rs::check_mentions("Priced from the current Price list 2026.xlsx.", &cfg.workspace_dir, &[], &[]);
+    assert!(missing.is_empty(), "a name with spaces is found in a folder: {missing:?}");
+    for read in ["S:\\Price list 2026.xlsx", "From my computer/Price list 2026.xlsx#Sheet1"] {
+        let left = ergon_rs::drop_files_this_run_read(unwritten.clone(), &[read.to_string()]);
+        assert!(left.is_empty(), "{read} is a source, not a claim: {left:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2064,6 +2089,11 @@ fn delegate_runs_a_suite_subagent_and_refuses_others() {
         // Second task: delegate to a subagent NOT in the suite.
         json!({"tool": "delegate", "args": {"subagent": "editor", "task": "Polish this"}}).to_string(),
         json!({"done": true, "summary": "I could not delegate that; the Editor is not in my suite."}).to_string(),
+        // Third task: install it and use it at once, as the install result says it can.
+        json!({"tool": "install_item", "args": {"item_id": "editor"}}).to_string(),
+        json!({"tool": "delegate", "args": {"subagent": "editor", "task": "Polish this"}}).to_string(),
+        json!({"done": true, "summary": "Polished."}).to_string(),
+        json!({"done": true, "summary": "The Editor polished it."}).to_string(),
     ];
     let stub = start_stub_model(replies);
     let cfg = test_config(
@@ -2086,6 +2116,10 @@ fn delegate_runs_a_suite_subagent_and_refuses_others() {
         body.contains("no subagent 'editor' in this person's suite"),
         "delegating outside the suite is refused in the open: {body}"
     );
+
+    let (status, body) = chat(port, "Install the Editor and have it polish this");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Delegated to Editor"), "{body}");
 }
 
 /// A strict workspace still asks before every delete; the tests of the
@@ -2974,7 +3008,7 @@ fn delegation_draws_from_one_shared_step_budget() {
         json!({"tool": "delegate", "args": {"subagent": "researcher", "task": "Second sub-task"}})
             .to_string(),
     );
-    for _ in 0..40 {
+    for _ in 0..60 {
         replies.push(json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string());
     }
     replies.push(json!({"done": true, "summary": "Second sub-task done."}).to_string());
@@ -2988,13 +3022,33 @@ fn delegation_draws_from_one_shared_step_budget() {
     let port = start_app(cfg);
     let (status, body) = chat(port, "Delegate a lot of reading");
     assert_eq!(status, 500, "the run stops at the budget: {body}");
-    assert!(body.contains("worked on this for 24 steps"), "{body}");
+    assert!(body.contains("worked on this for 48 steps"), "{body}");
     let requests = stub.raw_requests.lock().unwrap();
     assert_eq!(
         requests.len(),
-        24,
+        48,
         "exactly the shared STEP_CAP of model calls happened, no multiplication"
     );
+    assert!(requests[40].contains("8 steps left"), "the agent hears the limit coming");
+    assert!(requests[46].contains("2 steps left"));
+}
+
+/// Asked about an invoice, the agent once went back to a quote that had failed before: it only saw the unanswered request.
+#[test]
+fn a_new_question_after_a_failed_one_shows_how_the_old_one_ended() {
+    let root = test_root("failed-then-new");
+    let mut replies = vec![json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string(); ergon_rs::STEP_CAP];
+    replies.push(json!({"done": true, "summary": "They are right."}).to_string());
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    assert_eq!(chat(port, "Make the Juniper quote").0, 500);
+    let threads: Value = serde_json::from_str(&http(port, "GET", "/api/threads", None).1).unwrap();
+    let tid = threads["threads"][0]["id"].clone();
+    let (status, body) = http(port, "POST", "/api/chat", Some(&json!({"thread_id": tid, "message": "Who is right about the invoice?"}).to_string()));
+    assert_eq!(status, 200, "{body}");
+    let requests = stub.raw_requests.lock().unwrap();
+    let last = requests.last().unwrap();
+    assert!(last.contains("Make the Juniper quote") && last.contains("That request ended here"), "{last}");
 }
 
 /// A quote needs the mail, the price list, the rules and the template at once: what was read stays in view.
@@ -3108,6 +3162,23 @@ fn install_then_call_in_one_run_is_credited() {
         !text.contains("did not write"),
         "no false ledger note on an honest run: {text}"
     );
+}
+
+/// A draft made through an app action is this run's work too.
+#[test]
+fn a_reply_draft_is_credited_to_the_run() {
+    let root = test_root("draft-credited");
+    let stub = start_stub_model(vec![
+        json!({"tool": "run_plugin_action", "args": {"plugin_id": "outlook-mail", "action": "draft_reply",
+            "args": {"to": "wendy@example.com", "subject": "Re: Monday", "body": "Hi Wendy"}}}).to_string(),
+        json!({"done": true, "summary": "The reply is ready for you in Reply Re Monday.md."}).to_string(),
+    ]);
+    let cfg = test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port));
+    let ws = cfg.workspace_dir.clone();
+    let (status, body) = chat(start_app(cfg), "Write Wendy a reply");
+    assert_eq!(status, 200, "{body}");
+    assert!(ws.join("Reply Re Monday.md").exists(), "{body}");
+    assert!(!body.contains("did not write"), "{body}");
 }
 
 /// F11: "today" is the person's local day, read from the host's zone

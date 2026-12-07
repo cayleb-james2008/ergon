@@ -1,0 +1,16 @@
+// Urgent mail: anything that says urgent, today or asap, nothing sent.
+pub fn main(mail_file) {
+    let rows = host_parse_csv(host_workspace_read(mail_file));
+    let out = [];
+    for r in rows {
+        if r[0] == "From" || r.len() < 3 { continue; }
+        let text = `${r[1]} ${r[2]}`.to_lowercase();
+        if text.contains("urgent") || text.contains("today") || text.contains("asap") {
+            out.push(`- ${r[0]}: ${r[1]}`);
+        }
+    }
+    let report = `# Urgent mail\n\n${out.len()} urgent\n\n`;
+    for l in out { report += `${l}\n`; }
+    host_workspace_write("Urgent mail.md", report.clone());
+    `Wrote Urgent mail.md\n${report}`
+}

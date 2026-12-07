@@ -140,7 +140,10 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     assert!(reply.contains("Is that right"), "{reply}");
 
     // 2. The answer: it builds, tests on their example, tries it on copies of their real file, then asks.
+    let before = seen.lock().unwrap().len();
     let reply = say(app, "Yes, that's it. Refunds count too for now; this sample should come to 47.50.");
+    const LEARN: &str = "call learn_task first";
+    assert!(seen.lock().unwrap()[before].contains(LEARN), "the answer to its questions still counts as learning");
     assert!(reply.contains("waiting for your yes"), "{reply}");
     assert_eq!(std::fs::read_to_string(workspace.join("orders.csv")).unwrap(), orders, "their file is untouched");
     assert!(!workspace.join("weekly-summary.md").exists(), "nothing written for real before the yes");
@@ -166,7 +169,10 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     assert!(carried_on, "after the yes the agent finishes the task");
 
     // 4. A correction changes the tool itself, checked by a new test and the old ones.
+    let before = seen.lock().unwrap().len();
     say(app, "Next time leave refunds out of the total");
+    assert!(!seen.lock().unwrap()[before].contains(LEARN), "once it is learned, later asks are plain asks");
+    assert!(seen.lock().unwrap()[before].contains("fix that tool with improve_library_item"), "a later change in that chat fixes the tool");
     let (_, library) = http(app, "GET", "/api/library", None);
     let library: Value = serde_json::from_str(&library).unwrap();
     let fixed = library["items"].as_array().unwrap().iter().find(|i| i["id"] == tool["id"]).unwrap().clone();

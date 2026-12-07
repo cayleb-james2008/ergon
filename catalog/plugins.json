@@ -16,7 +16,7 @@
       "version": "1.0.0",
       "actions": [
         { "name": "read_inbox", "label": "Read inbox", "description": "Poll unread Gmail messages into workspace/intake/.", "access": "read", "requires_approval": false },
-        { "name": "draft_reply", "label": "Draft reply", "description": "Compose a local Markdown email draft inside the workspace.", "access": "read", "requires_approval": false },
+        { "name": "draft_reply", "label": "Draft reply", "description": "Write a reply for the person to check, as a file in Ergon, not in their mailbox (args: to, subject, body).", "access": "read", "requires_approval": false },
         { "name": "send_mail", "label": "Send email", "description": "Send email via Gmail API or SMTP XOAUTH2 (parks Approve/Deny card).", "access": "write", "requires_approval": true }
       ],
       "connect_preset": {
@@ -190,7 +190,7 @@
       "version": "1.0.0",
       "actions": [
         { "name": "read_inbox", "label": "Read inbox", "description": "Read the newest emails in the inbox (args: limit).", "access": "read", "requires_approval": false },
-        { "name": "draft_reply", "label": "Draft reply", "description": "Compose an Outlook reply draft locally inside the workspace.", "access": "read", "requires_approval": false },
+        { "name": "draft_reply", "label": "Draft reply", "description": "Write a reply for the person to check, as a file in Ergon, not in their mailbox (args: to, subject, body).", "access": "read", "requires_approval": false },
         { "name": "search_mail", "label": "Search mail", "description": "Find messages in the mailbox by words, sender or subject.", "access": "read", "requires_approval": false },
         { "name": "send_mail", "label": "Send email", "description": "Send mail via Microsoft Graph or smtp.office365.com (parks approval).", "access": "write", "requires_approval": true }
       ],

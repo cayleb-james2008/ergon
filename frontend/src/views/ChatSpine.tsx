@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarClock, Check, Clock, ExternalLink, Globe, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, Clock, Globe, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,7 @@ import {
   type UiCardActionPayload,
 } from "@/lib/v050";
 import { cn } from "@/lib/utils";
+import { PublishedLinks } from "@/cards/PublishedLinks";
 
 const FALLBACK_STARTERS: PlaybookRecommendation[] = [
   {
@@ -243,6 +244,12 @@ export function ChatSpine({
       targetRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     }
   }, [busy, thoughts.length]);
+
+  // A new answer or card: show it from the question down, so a long one starts at its first line.
+  useEffect(() => {
+    const asked = scrollRef.current?.querySelectorAll("[data-asked]");
+    asked?.[asked.length - 1]?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [messages.length, busy]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -459,6 +466,7 @@ export function ChatSpine({
                 return (
                   <article
                     key={msg.id}
+                    data-asked={isUser || undefined}
                     className={cn(
                       "flex w-full min-w-0 max-w-full flex-col gap-2.5",
                       isUser ? "items-end" : "items-start"
@@ -557,28 +565,7 @@ export function ChatSpine({
                         </div>
 
                         {publishedByMsg[msg.id] && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline bg-board px-3 py-2 text-xs">
-                            <span className="font-medium text-ink">Interactive page ready</span>
-                            <div className="flex flex-wrap items-center gap-3">
-                              <a
-                                href={publishedByMsg[msg.id].live_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 font-medium text-blue hover:underline"
-                              >
-                                <span>Open page</span>
-                                <ExternalLink className="size-3" strokeWidth={1.5} aria-hidden="true" />
-                              </a>
-                              <a
-                                href={publishedByMsg[msg.id].markdown_url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 text-xs text-ink-2 hover:text-ink hover:underline"
-                              >
-                                <span>Markdown copy</span>
-                              </a>
-                            </div>
-                          </div>
+                          <PublishedLinks page={publishedByMsg[msg.id]} />
                         )}
 
                         {isSharing && (

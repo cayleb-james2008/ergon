@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Bot, Check, FileText, Globe, Package, Share2, Sparkles, Users, Wrench, type LucideIcon } from "lucide-react";
+import { ArrowLeft, Bot, Check, FileText, Globe, Package, Share2, Sparkles, Users, Wrench, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Empty, SectionTitle } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
+import { ToolFrame } from "@/views/ToolFrame";
 
 type Item = {
   id: string;
@@ -21,7 +22,6 @@ type Item = {
   proof?: "built" | "not_yet_proven" | null;
 };
 
-const KIND_LABEL: Record<string, string> = { skill: "Skill", subagent: "Helper", app: "One-tap task", tool: "Tool" };
 const ORIGIN_LABEL = { baseline: null, improved: "Improved by agents", learned: "Learned by agents" } as const;
 
 const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench, subagent: Bot };
@@ -56,7 +56,9 @@ export function Library({ files, title = "Library", intro = "Tools your company 
     await load();
   };
 
-  const shared = (items ?? []).filter((i) => !i.builtin);
+  // The company's own apps (they have a page of their own) come first and open right here.
+  const apps = (items ?? []).filter((i) => !i.builtin && i.url);
+  const shared = (items ?? []).filter((i) => !i.builtin && !i.url);
   const builtin = (items ?? []).filter((i) => i.builtin);
 
   const grid = (list: Item[]) => (
@@ -71,9 +73,7 @@ export function Library({ files, title = "Library", intro = "Tools your company 
               <h3 className="min-w-0 break-words text-ui font-medium text-ink">{scrubUserText(item.name)}</h3>
             </div>
             <p className="line-clamp-3 flex-1 text-sm text-ink-2">{scrubUserText(item.description)}</p>
-            <p className="text-sm text-ink-2">
-              {[KIND_LABEL[item.kind], item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(", ")}
-            </p>
+            {!item.url && (() => { const meta = [item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(", "); return meta && <p className="text-sm text-ink-2">{meta}</p>; })()}
             {item.test_report?.all_passed && <p className="text-sm text-ink-2">Passed its tests</p>}
             {has ? (
               item.url ? (
@@ -93,6 +93,21 @@ export function Library({ files, title = "Library", intro = "Tools your company 
     </ul>
   );
 
+  if (open?.url) {
+    return (
+      <section aria-label={open.name} className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-2 bg-canvas p-3 sm:p-4" data-testid="company-app">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="min-w-0 truncate text-base font-medium text-ink">{scrubUserText(open.name)}</h1>
+          <Button size="sm" variant="outline" onClick={() => setOpen(null)}>
+            <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden="true" />
+            Back to library
+          </Button>
+        </div>
+        <ToolFrame name={open.name} url={open.url} className="min-h-0 w-full flex-1 rounded-xl border border-hairline bg-surface" />
+      </section>
+    );
+  }
+
   return (
     <section id="library-view" aria-label="Library" className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto bg-canvas px-4 py-5 sm:px-8 sm:py-8">
       <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-8">
@@ -104,13 +119,10 @@ export function Library({ files, title = "Library", intro = "Tools your company 
         </header>
         {children}
 
-        {open?.url && (
-          <section aria-label={open.name} className="flex min-w-0 flex-col gap-2" data-testid="company-app">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-medium text-ink">{scrubUserText(open.name)}</h2>
-              <Button size="sm" variant="outline" onClick={() => setOpen(null)}>Close</Button>
-            </div>
-            <iframe title={open.name} src={open.url} sandbox="allow-scripts allow-forms allow-same-origin allow-popups" className="h-[70vh] w-full rounded-xl border border-hairline bg-surface" />
+        {apps.length > 0 && (
+          <section aria-label="Company apps" className="flex flex-col gap-2.5">
+            <SectionTitle icon={Globe} title="Company apps" />
+            {grid(apps)}
           </section>
         )}
 

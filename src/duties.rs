@@ -203,7 +203,7 @@ fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue
     let finished = records::load_work(&dir).iter().filter(|e| e["finished"].as_bool() != Some(false) && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) <= DAY_MS).count();
     let mut lines = Vec::new();
     if !waiting.is_empty() {
-        lines.push(format!("{} thing(s) are waiting for your yes or no", waiting.len()));
+        lines.push(format!("Waiting for your yes or no: {}", waiting.len()));
         lines.extend(waiting.iter().take(3).map(|d| format!("  {}", s(d, "summary"))));
         let old = waiting.iter().filter(|d| now.saturating_sub(d["ts"].as_u64().unwrap_or(now)) >= 7 * DAY_MS).count();
         if old > 0 {
@@ -211,17 +211,17 @@ fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue
         }
     }
     if set_aside > 0 {
-        lines.push(format!("{set_aside} request(s) nobody answered for two weeks were set aside. Nothing was done"));
+        lines.push(format!("Set aside after two weeks with no answer, nothing was done: {set_aside}"));
     }
     if finished > 0 {
-        lines.push(format!("{finished} task(s) were finished for you since yesterday"));
+        lines.push(format!("Finished for you since yesterday: {finished}"));
     }
     if admin && !invoices.is_empty() {
-        lines.push(format!("{} unpaid invoice(s) are past due", invoices.len()));
+        lines.push(format!("Unpaid invoices past due: {}", invoices.len()));
         lines.extend(invoices.iter().take(3).map(|o| format!("  {}", o.plain)));
     }
     if admin && !quotes.is_empty() {
-        lines.push(format!("{} quote(s) have not been answered", quotes.len()));
+        lines.push(format!("Quotes with no answer yet: {}", quotes.len()));
         lines.extend(quotes.iter().take(3).map(|o| format!("  {}", o.plain)));
     }
     lines
@@ -348,8 +348,8 @@ pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) ->
         if lines.is_empty() {
             continue;
         }
-        let title = format!("Your morning, {}", p.name.split_whitespace().next().unwrap_or(&p.name));
-        card(&dir, "daily_brief", &title, &format!("Brief for {today}"), &lines, &format!("brief:{today}"));
+        let title = format!("Your day, {}", p.name.split_whitespace().next().unwrap_or(&p.name));
+        card(&dir, "daily_brief", &title, "What is waiting and what got done", &lines, &format!("brief:{today}"));
         update_state(ctx.root, |st| {
             st["brief"][&p.id] = json!(today);
             st["set_aside"][&p.id] = json!(0);
