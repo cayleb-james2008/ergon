@@ -26,6 +26,10 @@ fn dir(root: &Config) -> PathBuf {
 fn cases_path(root: &Config) -> PathBuf {
     dir(root).join("cases.json")
 }
+/// The company's one price book.
+pub fn price_book(root: &Config) -> Value {
+    read(&book_path(root), json!({}))
+}
 fn book_path(root: &Config) -> PathBuf {
     dir(root).join("price_book.json")
 }

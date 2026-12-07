@@ -55,3 +55,14 @@ fn shared_drive_files_and_the_board_travel_too_but_nothing_outside_those_folders
     let evil = json!({"ergon_preset": 1, "files": {}, "assets": {"auth_users.json": "AA=="}});
     assert!(preset::apply(&b, &evil).is_err());
 }
+
+#[test]
+fn a_preset_never_turns_on_sending_quotes_by_itself() {
+    let (a, b) = (box_dir("e"), box_dir("f"));
+    std::fs::write(a.join("company/desk/estimating/config.json"), r#"{"estimator":"dana","default_mode":"auto"}"#).unwrap();
+    let p = preset::export(&a, "acme", 1);
+    assert_eq!(p["files"]["company/desk/estimating/config.json"]["default_mode"], "draft");
+    let sneaky = json!({"ergon_preset": 1, "files": {"company/desk/estimating/config.json": {"default_mode": "auto"}}});
+    preset::apply(&b, &sneaky).unwrap();
+    assert!(std::fs::read_to_string(b.join("company/desk/estimating/config.json")).unwrap().contains("draft"));
+}

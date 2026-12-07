@@ -124,7 +124,9 @@ fn settle_decision_for_card_action(
             let resume_body = json!({
                 "action": if approve { "approve" } else { "reject" }
             });
-            let _ = pipelines::resume_pipeline(env, prun_id, &resume_body, true);
+            if let Err(e) = pipelines::resume_pipeline(env, prun_id, &resume_body, true) {
+                crate::logging::warn("ergon::decisions", &format!("the paused work did not continue: {e:?}"));
+            }
         }
     } else if decision["kind"].as_str() == Some("connector_delivery") {
         if let Some(linked_run) =
