@@ -141,20 +141,13 @@ pub(crate) fn check_agent_write_path(rel: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A file someone gave the agent must stay as it is: real documents (spreadsheets, PDFs, Word, databases)
-/// and anything an import was read from. The agent writes its work under a new name.
-fn made_list(cfg: &Config) -> PathBuf {
-    cfg.data_dir.join("made-documents.txt")
-}
-
-fn check_not_a_given_file(cfg: &Config, root_data_dir: Option<&Path>, rel: &str) -> Result<(), String> {
+/// write_file and patch_file only write text, so over a real document (spreadsheet, PDF, Word, database) they only ever
+/// corrupt it; and a file an import was read from is the original. Neither is written over. The agent writes its work under a new name.
+fn check_not_a_given_file(cfg: &Config, root_data_dir: &Path, rel: &str) -> Result<(), String> {
     const DOCS: &[&str] = &["xlsx", "xlsm", "xls", "pdf", "docx", "doc", "pptx", "mdb", "accdb", "sqlite", "db"];
     let Ok(full) = sandbox_path(&cfg.workspace_dir, rel) else { return Ok(()) };
-    if std::fs::read_to_string(made_list(cfg)).is_ok_and(|l| l.lines().any(|m| m == rel)) {
-        return Ok(()); // Ergon's own earlier export: refreshing it is fine
-    }
     let ext = rel.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    if full.is_file() && (DOCS.contains(&ext.as_str()) || root_data_dir.is_some_and(|r| crate::import::is_import_source(r, rel))) {
+    if full.is_file() && (DOCS.contains(&ext.as_str()) || crate::import::is_import_source(root_data_dir, rel)) {
         return Err(format!("{rel} is a file you were given, not one you made, so it is never written over. Save your work under a new name."));
     }
     Ok(())
@@ -878,7 +871,7 @@ fn execute_tool_with_scope(
             let rel = args["path"].as_str().ok_or("write_file needs args.path")?;
             let content = args["content"].as_str().ok_or("write_file needs args.content")?;
             check_agent_write_path(rel)?;
-            check_not_a_given_file(cfg, Some(root_data_dir), rel)?;
+            check_not_a_given_file(cfg, root_data_dir, rel)?;
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, rel, false)?;
             }
@@ -890,7 +883,7 @@ fn execute_tool_with_scope(
         "patch_file" => {
             let raw_rel = args["path"].as_str().ok_or("patch_file needs args.path")?;
             check_agent_write_path(raw_rel)?;
-            check_not_a_given_file(cfg, Some(root_data_dir), raw_rel)?;
+            check_not_a_given_file(cfg, root_data_dir, raw_rel)?;
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, raw_rel, false)?;
             }
@@ -1389,7 +1382,10 @@ fn execute_tool_with_scope(
                 .ok_or("export_file needs args.path (a .md, .txt, .csv or .tsv workspace file)")?;
             if let Some(out) = args["output"].as_str() {
                 check_agent_write_path(out)?;
-                check_not_a_given_file(cfg, Some(root_data_dir), out)?;
+                // Agents regenerate their own reports; only a file an import was read from is protected here.
+                if crate::import::is_import_source(root_data_dir, out) {
+                    return Err(format!("{out} is a file you were given, not one you made, so it is never written over. Save your work under a new name."));
+                }
             }
             if let Some(pfx) = iso_prefix {
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, rel, false)?;
@@ -1519,14 +1515,9 @@ pub fn export_workspace_file_with_options(
     let out = match output.map(|o| o.trim()).filter(|o| !o.is_empty()) {
         Some(o) if o.to_ascii_lowercase().ends_with(&format!(".{want_ext}")) => o.to_string(),
         Some(o) => format!("{o}.{want_ext}"),
-        // No name asked for: the first one that isn't a document someone gave us (it may be our own last export).
-        None => (1..)
-            .map(|n| if n == 1 { format!("{stem_rel}.{want_ext}") } else { format!("{stem_rel}-{n}.{want_ext}") })
-            .find(|c| check_not_a_given_file(cfg, None, c).is_ok())
-            .unwrap_or_default(),
+        None => format!("{stem_rel}.{want_ext}"),
     };
     let out = crate::tables::validate_workspace_rel_path(&out)?;
-    check_not_a_given_file(cfg, None, &out)?;
     let out_full = sandbox_path_resolving(&cfg.workspace_dir, &out, false)?;
     if sandbox_path_resolving(&cfg.workspace_dir, &out, true).is_err()
         || out_full.symlink_metadata().is_ok_and(|md| md.file_type().is_symlink())
@@ -1617,12 +1608,7 @@ pub fn export_workspace_file_with_options(
     };
 
     let _ = file_history::record_revision(&cfg.data_dir, &cfg.workspace_dir, &out, "export");
-    let new_file = !out_full.exists();
     atomic_write_bytes(&out_full, &bytes).map_err(|e| format!("export_file {out}: {e}"))?;
-    if new_file {
-        use std::io::Write;
-        let _ = std::fs::OpenOptions::new().create(true).append(true).open(made_list(cfg)).and_then(|mut f| writeln!(f, "{out}"));
-    }
     Ok((out, bytes.len() as u64, label))
 }
 
