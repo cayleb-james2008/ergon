@@ -167,6 +167,8 @@ fn run_gui_wizard(
                                     "local_url": info.local_url,
                                     "phone_urls": info.phone_urls,
                                     "hub_fingerprint": info.hub_fingerprint,
+                                    // A re-install with no code keeps the identity from the first one.
+                                    "connected": info.enrolled_node || info.data_dir.join("node_identity.json").exists(),
                                 })));
                             }
                             Err(err) => {
