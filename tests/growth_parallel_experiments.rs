@@ -123,7 +123,7 @@ fn serve_model() -> (u16, Model) {
                     if body.contains("Tested 4 ideas") {
                         json!({"done": true, "summary": "Tested all four."})
                     } else {
-                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership", "metric_name": "weekly signups", "metric_before": 10, "budget_usd": 0.18, "ideas": IDEAS}})
+                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership. Past weeks: IDEA-B shorter signup form gave 10.5, IDEA-C weekly email nudge gave 10.1", "metric_name": "weekly signups", "metric_before": 10, "budget_usd": 0.18, "ideas": IDEAS}})
                     }
                 } else if body.contains("What growth playbooks") {
                     if body.contains("recommendations") {
