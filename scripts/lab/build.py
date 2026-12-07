@@ -36,11 +36,12 @@ def build(a):
         say(t0, "the owner's PC has joined")
 
 
-def build_pc(d, n):
+def build_pc(d, n, ram=5120):
     for f in ("pc-agent.ps1", "pc-go.ps1"):
         shutil.copy2(f"{HERE}/{f}", f"{d}/share/{f.replace('pc-go', 'go')}")
+    shutil.copy2(f"{LAB}/ca/ca.pem", f"{d}/share")  # a PC added to a golden copy has no box build before it
     reflink(f"{LAB}/img/win11.qcow2", f"{d}/pc{n}.qcow2")
-    vm_start(d, f"pc{n}", 5120, 4)
+    vm_start(d, f"pc{n}", ram, 4)
 
 
 def ready_pc(d, n):
