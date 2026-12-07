@@ -270,3 +270,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Customer and job names on the board and in the company's job records, for the voice word list.
+pub fn names(root: &Config) -> Vec<String> {
+    let mut out = Vec::new();
+    for j in with_lock(|| load(root))["jobs"].as_array().into_iter().flatten().chain(records_of(root).iter()) {
+        for k in ["customer", "title"] {
+            let t = s(j, k).trim();
+            // A board title reads "Customer, what it is": the part before the comma is the name people say.
+            out.extend([t.split(',').next().unwrap_or("").trim().to_string(), t.to_string()]);
+        }
+    }
+    out
+}

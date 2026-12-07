@@ -203,9 +203,25 @@ impl Drop for VoiceManager {
     }
 }
 
+/// A voice folder copied from another computer (a preinstalled pack) has a Python link pointing at the old
+/// place. Pointing it at the Python that travelled in the folder needs no network.
+fn repair_moved_pack(voice_dir: &Path) {
+    let venv = voice_dir.join(".venv");
+    let uv = voice_dir.join("bin").join(if cfg!(windows) { "uv.exe" } else { "uv" });
+    if venv_python_path(&venv).exists() || !voice_dir.join("python").is_dir() || !uv.is_file() || load_manifest(voice_dir)["version"].as_u64().is_none() {
+        return;
+    }
+    let _ = run_hidden_cmd(
+        &uv,
+        &["venv", "--allow-existing", "--managed-python", "--python", VOICE_PYTHON_VERSION, "--offline", "--no-python-downloads", ".venv"],
+        voice_dir,
+    );
+}
+
 impl VoiceManager {
     pub fn new(data_dir: &Path) -> Arc<Self> {
         let voice_dir = data_dir.join("voice");
+        repair_moved_pack(&voice_dir);
         let hardware = detect_hardware();
         let manifest = load_manifest(&voice_dir);
         let settings = load_settings(&voice_dir, &hardware);
@@ -1237,8 +1253,10 @@ fn find_zip_entry_bytes(data: &[u8], target_basename: &str) -> Result<Vec<u8>, S
 
 fn run_hidden_cmd(bin: &Path, args: &[&str], cwd: &Path) -> Result<(), String> {
     let mut cmd = Command::new(bin);
+    // uv keeps its Python inside the voice folder, so the whole folder can be copied to another computer.
     cmd.args(args)
         .current_dir(cwd)
+        .env("UV_PYTHON_INSTALL_DIR", cwd.join("python"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1413,6 +1431,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         (VoiceManager::new(&dir), dir.join("models").join("model.onnx"))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_voice_pack_copied_from_another_computer_gets_its_python_link_repaired() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ergon-voice-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let voice = dir.join("voice");
+        std::fs::create_dir_all(voice.join("bin")).unwrap();
+        std::fs::create_dir_all(voice.join("python")).unwrap();
+        std::fs::create_dir_all(voice.join(".venv/bin")).unwrap();
+        std::fs::write(voice.join("manifest.json"), r#"{"version":1}"#).unwrap();
+        // A stand-in uv that records its arguments and, like the real one, relinks .venv/bin/python.
+        let uv = voice.join("bin/uv");
+        std::fs::write(&uv, "#!/bin/sh\necho \"$@\" > ../uv-called\nrm -f .venv/bin/python\nln -s /bin/sh .venv/bin/python\n").unwrap();
+        std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("/nowhere/python3.12", voice.join(".venv/bin/python")).unwrap();
+        repair_moved_pack(&voice);
+        let called = std::fs::read_to_string(dir.join("uv-called")).unwrap();
+        assert!(called.contains("--allow-existing") && called.contains("--offline") && called.contains("--no-python-downloads"), "{called}");
+        assert!(venv_python_path(&voice.join(".venv")).exists());
     }
 
     #[test]

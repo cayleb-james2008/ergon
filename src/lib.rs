@@ -129,6 +129,7 @@ pub mod ui_cards;
 pub mod update;
 pub mod watch;
 pub mod voice_engine;
+pub mod voice_vocab;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
 use serde_json::{json, Value};
