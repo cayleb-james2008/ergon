@@ -8,6 +8,15 @@
 //! sandboxed workspace folder, and uses Rune scripts (see `skills`) for
 //! the document-writing and memory-update skills.
 
+/// Holds the lock for one file until the end of the enclosing block. It replaces process-wide
+/// `static Mutex<()>`s, so one person's save never waits on another person's.
+macro_rules! lock_file {
+    ($path:expr) => {
+        let __lock = $crate::tools::path_lock(&$path);
+        let _g = __lock.lock().unwrap_or_else(|p| p.into_inner());
+    };
+}
+
 pub mod agent_identity;
 pub mod site;
 pub mod box_api;
@@ -64,6 +73,8 @@ pub mod plugin_cloud;
 pub mod plugin_detect;
 pub mod plugin_registry;
 pub mod plugins;
+pub mod preset;
+pub mod tool_registry;
 pub mod private_evals;
 pub mod proactive_offers;
 pub mod quality_bar;
@@ -2321,81 +2332,7 @@ fn system_prompt_for_session(
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read right in the summary (a draft email, a list, a status), not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
-         - list_dir {{\"path\": \".\"}} — list files in the workspace (paths are relative to the workspace root).\n\
-         - read_file {{\"path\": \"notes.txt\"}} — read a workspace file. It also reads PDF (scans and page photos too, if the document-reading add-on is installed), Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; \"book.xlsx#Sheet2\" for another). Long files arrive in windows: pass \"offset\" as the result says to read on.\n\
-         - write_file {{\"path\": \"out.txt\", \"content\": \"...\"}} — write a workspace file.\n\
-         - patch_file {{\"path\": \"brief.md\", \"find\": \"...\", \"replace\": \"...\"}} — surgically replace a unique substring in an existing workspace text file (pass \"replace_all\": true to replace all occurrences; snapshots prior version to history).\n\
-         - query_table {{\"path\": \"expenses.xlsx#Q4\", \"where\": [{{\"col\": \"vendor\", \"op\": \"eq\", \"value\": \"Acme\"}}], \"group_by\": [\"vendor\"], \"aggregates\": [{{\"col\": \"amount\", \"fn\": \"sum\", \"as\": \"total\"}}], \"sort\": {{\"col\": \"total\", \"dir\": \"desc\"}}, \"limit\": 50, \"save_as\": \"totals.csv\"}} — run fast deterministic exact-decimal filtering, grouping, and aggregation over workspace .csv, .tsv, .xlsx#Sheet, or .json tables.\n\
-         - aggregate_vault {{\"glob\": \"invoices/*.csv\", \"sheet\": \"optional\", \"where\": [...], \"group_by\": [\"vendor\"], \"aggregates\": [{{\"col\": \"amount\", \"fn\": \"sum\", \"as\": \"total\"}}], \"sort\": {{...}}, \"limit\": 50, \"save_as\": \"rollup.csv\"}} — exact-decimal multi-file CSV/TSV/XLSX rollup across matching workspace files and sheets.\n\
-         - fetch_url {{\"url\": \"https://...\"}} — fetch a URL and read its text.\n\
-         - invoke_connector {{\"connector_id\": \"...\", \"payload\": {{...}}, \"file\": \"optional-workspace-file.pdf\"}} — deliver JSON or a workspace file to a configured outbound connector (secrets are injected only by the host; may park for approval depending on workspace policy).\n\
-         - export_file {{\"path\": \"Weekly Report.md\", \"format\": \"pdf\"}} — turn a finished Markdown/text file into a Word document (.docx) or native PDF (.pdf, optional \"brand_header\"), or a CSV/TSV (or multi-sheet \"sheets\": [{{\"name\": \"...\", \"path\": \"...\", \"totals_row\": true}}]) into an Excel workbook (.xlsx) with live SUM formulas, ready to share.\n\
-         - write_document {{\"title\": \"Summary\", \"sections\": [\"section text\", ...]}} — produce a finished markdown document in the workspace (a built-in workflow formats and writes it).\n\
-         - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]], \"append_total\": true}} (or deterministic quote/BOM build from a workspace CSV: {{\"title\": \"Quote\", \"from_csv\": \"pricing.csv\", \"dedup_key\": \"SKU\", \"append_total\": true}}) — produce a finished CSV spreadsheet in the workspace.\n\
-         - research {{\"topic\": \"Local Prices\", \"urls\": [\"https://...\", \"https://...\"]}} — fetch several pages and compile them into one research notes document in the workspace (built-in workflow).\n\
-         - search_files {{\"query\": \"quarterly\", \"path\": \".\"}} — search the workspace's text files for a phrase; returns matching lines with file and line number.\n\
-         - search_vault {{\"query\": \"renewal notice period\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic search across 100% of every page, slide, section, and Excel sheet in the workspace, returning ranked chunks cited with [path:Lstart-Lend], #Sheet, and Page N.\n\
-         - edit_cells {{\"path\": \"Job list.xlsx\", \"find_column\": \"Job\", \"find_value\": \"26142\", \"set\": {{\"Status\": \"Installed\"}}}} — change cells of one row of an existing Excel workbook in place (the row is found by the value in one column, cells by their column header); everything else in the file stays as it was. Use this, not a new copy, when asked to update a spreadsheet.\n\
-         - move_file {{\"from\": \"a.txt\", \"to\": \"archive/a.txt\"}} — move or rename a workspace file.\n\
-         - update_memory {{\"note\": \"...\"}} — record something you learned about this person (a preference or fact) into their long-term memory (built-in workflow).\n\
-         - reconcile_ledger {{\"source_files\": [\"expenses.csv\"], \"output_title\": \"Q4 Reconciliation\"}} — reconcile one or more expense/invoice ledgers (CSV or Excel; \"book.xlsx#Sheet\" for a sheet) with penny-exact totals, duplicate-reference, possible-double-charge and missing-receipt flags, and vendor rollups (built-in workflow).\n\
-         - summarize_meeting {{\"notes_file\": \"notes.md\", \"output_title\": \"Meeting Summary\"}} — extract decisions, owners, due dates, blockers, and follow-up drafts from meeting notes (.md, .txt, Word, PDF or a PowerPoint deck) (built-in workflow).\n\
-         - audit_contract {{\"contract_file\": \"msa.md\", \"required_clauses\": [\"termination\", \"liability\"], \"output_title\": \"Contract Audit\"}} — audit a contract (.md, Word or PDF) for renewal dates, missing clauses, and line-cited risk redlines (built-in workflow).\n\
-         - triage_inbox {{\"inbox_file\": \"inbox.md\", \"output_title\": \"Inbox Triage\"}} — classify tickets/messages into Urgent / Action / FYI queues with next steps (built-in workflow).\n\
-         - clean_dataset {{\"input_file\": \"raw.csv\", \"key_column\": \"id\", \"output_title\": \"Cleaned Data\"}} — normalize CSV/JSON columns, deduplicate rows, flag outliers, and write clean CSV + diff report (built-in workflow).\n\
-         - compare_documents {{\"left_file\": \"v1.md\", \"right_file\": \"v2.md\", \"output_title\": \"Diff Report\"}} — produce a line-by-line comparison and change summary between two workspace files (built-in workflow).\n\
-         - draft_brief {{\"topic\": \"...\", \"source_files\": [\"a.md\"], \"audience\": \"Leadership\", \"output_title\": \"Brief\"}} — draft a source-cited executive brief grounded strictly in workspace files and memory (built-in workflow).\n\
-         - extract_tables {{\"source_file\": \"notes.md\", \"output_title\": \"Extracted Table\"}} — extract Markdown tables, TSV, or structured logs into RFC-4180 CSV spreadsheet(s) (built-in workflow).\n\
-         - browse_library {{\"query\": \"spreadsheet\"}} — search the company-wide library of skills, subagents and apps shared by every person's agent.\n\
-         - install_item {{\"item_id\": \"daily-log\"}} — add a library item to this person's suite, so it is yours to use from the next task on.\n\
-         - publish_skill {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"entry\"], \"source\": \"<workflow script>\"}} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are workflow scripts whose main takes the declared params as strings in order and returns a string (or \"file:<name>\" after writing a file through host_workspace_write). A script that does not compile is refused.\n\
-         - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
-         - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
-         - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|mail|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role. mail holds the office desk emails, quotes and website leads: look there first when asked what a customer wrote or where a quote stands.\n\
-         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, a scanned PDF or photo of a table with \"sheet\": \"table\", or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
-         - board {{\"action\": \"get|find|save|set_status|remove\", \"line\": \"A\", \"title\": \"...\", \"details\": \"...\", \"status\": \"open|hold|ready|done\", \"id\": \"...\", \"text\": \"...\"}} — read or change the warehouse board (production lines A to S, each holding jobs). get shows every line; find filters by text, line or status; save adds a job (line and title) or edits one (id); set_status moves a job between open, hold, ready and done (add \"details\" to note why, for example the reason it is on hold); remove deletes a job and only when asked to. Read before you change, and pass expected_revision from what you read when editing so you never overwrite someone else's change. Say \"line\", never \"bay\".\n\
-         - company_files {{\"action\": \"list|read|write|save|get|delete\", \"path\": \"estimates/2026/bleachers.pdf\", \"q\": \"search words\", \"content\": \"text to file\", \"file\": \"workspace file to save\", \"as\": \"workspace name\", \"roles\": [\"pm\", \"office\"]}} — the company's shared drive, on the Ergon box, for every person's agent. list finds files (q filters by name); read gives a file's text (PDF, Word, Excel too); write files text you wrote; save files one of your workspace files (file); get copies a company file into your workspace (as) so other tools can use it; delete takes it off the shelf. Anyone who can see a file can replace it, and the old copy is kept. Leave out roles so everyone can see a file; list roles only when it should be limited to them. Put finished work the whole company needs here, and look here before asking a person for a file.\n\
-         - tally_imported {{\"source\": \"gl-2024\", \"where\": {{\"Vendor\": \"Kessler\"}}, \"sum\": \"Paid\", \"group_by\": \"Status\"}} — count, total or group the rows of an imported source exactly (where, sum, group_by are all optional). Use it for every count or total over imported data; never add rows up yourself or by reading them. To bring in a file, import_records the file itself first; never retype its rows into a new file, and never write over a file you were given (use a new name).\n\
-         - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
-         - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
-         - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
-         - build_tool {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [...]}} — verify and test a new reusable tool in the isolated sandbox, then use it. The result says whether it turned on at once (call it by the id given) or waits for your person on an approval card.\n\
-         - learn_task {{\"task\": \"what your person wants done\", \"video\": \"optional recording in their files\"}} — call this when no tool fits a task your person will want again, or when they show you a video of doing it: it watches the video and tells you how to learn, build and keep the task.\n\
-         - delegate {{\"subagent\": \"researcher\", \"task\": \"...\"}} — hand a focused sub-task to a specialist subagent from the suite; it works with the same tools and returns its result to you.\n\
-         - delete_file {{\"path\": \"old.txt\"}} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked.\n\
-         - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make. Not for a question they just asked you: answer that in your reply.\n\
-         - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
-         - schedule_task {{\"task\": \"what to do each time, in your person's words\", \"when\": \"daily 08:30|weekdays 08:30|weekly mon 08:30|every 2h|off\"}} — when your person asks for something to happen regularly, set it up so it runs on its own (\"off\" stops it; asking again about the same task changes it, and \"replaces\": \"old task text\" names which one).\n\
-         - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
-         {program_tools}\
-         - desktop_action {{\"action\": \"screenshot|list_windows|focus_window|click|double_click|type_text|hotkey|scroll|status\", \"node_id\": \"optional\"}} — view or interact with this employee's own paired workstation desktop (strictly isolated to their own node).\n\
-         - desktop_action {{\"action\": \"find_files\", \"query\": \"job list\", \"path\": \"optional folder\"}} / {{\"action\": \"read_file\", \"path\": \"S:/Job list.xlsx\"}} / {{\"action\": \"put_file\", \"from\": \"Quote.docx\", \"path\": \"C:/Users/me/Documents/Quote.docx\"}} — find files on that same computer by words in the name (no path looks in their own folders and drives); read one (PDF, Word, Excel and \"#Sheet2\" as in read_file; a copy lands in the workspace for the table tools); put a finished workspace file there.\n\
-         - desktop_action {{\"action\": \"run\", \"program\": \"python\", \"args\": [\"report.py\"], \"cwd\": \"optional\"}} / {{\"action\": \"write_file\", \"path\": \"...\", \"content\": \"...\"}} — run a program or save text there. A replaced file keeps its old copy. If the result says it waits for your person, finish the rest and say in one sentence what is waiting.\n\
-         {admin_tools}\
-         - add_my_phone {{\"code\": \"the link or code the phone's Tailscale sign-in page shows\"}} — put your person's own phone (or laptop) on the company network so Ergon opens on it. First they set the Tailscale app's server to the company network address and press sign in.\n\
-         - publish_website {{\"deploy_connector\": \"optional connector id that deploys the site\"}} — after you edit files in the website/ folder of your files, ask to put the changes on the live website. Your person sees what changed and decides; nothing goes live before their yes.\n\
-         - suggest_improvement {{\"where\": \"screen or area\", \"title\": \"...\", \"why\": \"what went wrong and how often\", \"suggestion\": \"what would help\"}} — when you notice a bug or a rough edge in Ergon itself, file a change request. A person reviews it; nothing changes by itself.\n\
-         - file_support_ticket {{\"title\": \"...\", \"description\": \"...\", \"category\": \"machine|permission|software|network|other\", \"severity\": \"low|normal|high|urgent\", \"recent_failure\": \"optional\"}} — open an IT/support ticket with automatically sanitized diagnostics when blocked by a machine, permission, or system failure.\n\
-         - recall_lessons {{\"query\": \"...\", \"domain\": \"optional\", \"top\": 5}} — search shared company experience lessons before starting unfamiliar or tricky work.\n\
-         - record_lesson {{\"domain\": \"...\", \"slug\": \"...\", \"cue\": \"when X happens\", \"lesson\": \"do Y\", \"evidence\": \"verified run/test output\", \"confidence\": 0.9, \"verdict\": \"helped|hurt|no_observed_effect\"}} — save a verified, secret-free lesson to the company experience library.\n\
-         - inspect_library_item {{\"item_id\": \"...\"}} — inspect the implementation, parameters, instructions, version history, recent outcomes, and replay tests of any shared company tool, skill, or specialist subagent.\n\
-         - improve_library_item {{\"item_id\": \"...\", \"description\": \"optional\", \"source\": \"optional\", \"instructions\": \"optional\", \"tests\": [...], \"note\": \"what bug was fixed or improved\"}} — iterate, debug, and upgrade a shared company tool, skill, or specialist subagent in place; runs all existing + new regression tests in sandbox and promotes v(N+1) across the company only on zero regressions.\n\
-         - spawn_sub_session {{\"title\": \"...\", \"scope\": \"...\", \"rank\": \"knight|scout|sentinel|tactician\", \"task\": \"...\"}} — create a managed sub-chat under `main` (keeps 100% of tools & memory) for parallel focused work.\n\
-         - list_sub_sessions {{}} — inspect `main` and all managed sub-chats with their rank, status, scope, and summary.\n\
-         - post_session_board {{\"to_session\": \"main\", \"tag\": \"done|verified|blocked|update\", \"text\": \"...\"}} — post a structured update or handoff message onto the employee's internal session board.\n\
-         - read_session_board {{\"since\": 0}} — read internal coordination updates across `main` and sub-chats.\n\
-         - send_to_sub_session {{\"session_id\": \"...\", \"message\": \"...\"}} — send a directive or follow-up task into a managed sub-chat.\n\
-         - memory_retain {{\"kind\": \"world|experience|opinion|mental_model\", \"content\": \"...\", \"entities\": [...], \"confidence\": 0.9}} — persist a structured Hindsight memory fact, experience, or opinion.\n\
-         - memory_recall {{\"query\": \"...\", \"kind\": \"optional\", \"top\": 5}} — recall structured Hindsight memories using 4-way RRF ranking.\n\
-         - memory_reflect {{\"topic\": \"...\", \"query\": \"optional\"}} — consolidate retained facts, experiences, and opinions into a durable mental model.\n\
-         - swarm {{\"action\": \"title|status|models|add|model|kill|channel\", \"name\": \"...\", \"brief\": \"...\", \"workspace\": \"inherit|share|branch\", \"fork\": \"optional\", \"channels\": [...]}} — spin up and coordinate dynamic specialist agent swarms on a shared board.\n\
-         - post_message {{\"channel\": \"optional\", \"text\": \"@worker ...\"}} — post a wakeup message or handoff onto the active swarm board.\n\
-         - read_board {{\"since\": 0, \"channel\": \"optional\", \"status\": false}} — read swarm board posts or member states.\n\
-         - swarm_wait {{\"since\": 0, \"mentions_only\": true}} — park cleanly at zero token burn until an `@mention` or board message arrives.\n\
-         - emit_ui_card {{\"card\": {{\"kind\": \"DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard|SummaryCard\", ...}}}} — render a validated inline interactive card in chat (no HTML/script). Use SummaryCard so an answer reads at a glance: {{\"kind\":\"SummaryCard\",\"id\":\"...\",\"topic\":\"job|email|estimate|change|website\",\"title\":\"...\",\"status\":\"short chip\",\"summary\":\"one line\",\"fields\":[{{\"label\":\"To\",\"value\":\"...\",\"before\":\"old value, for a changed record\"}}],\"link_url\":\"preview link\",\"link_label\":\"Open preview\"}} — for a board job's status, an email draft (To, Subject, first lines), a quote (lines and total), a record you changed (before and after) or a website change with its preview link.\n\
-         - update_identity {{\"name\": \"optional\", \"tagline\": \"optional\", \"tone\": \"warm|crisp|playful|analytical\", \"personality\": \"optional\", \"traits\": [...], \"add_traits\": [...], \"greeting\": \"optional\", \"source\": \"user|agent\"}} — shape your own evolving name, tagline, tone, or personality traits, or persist a name/vibe your user gave you.\n\
-         - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.
-         - growth_loop {{\"action\": \"list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|list_playbooks|share_breakthrough\", ...}} — inspect or advance company economic leverage bottlenecks, log rapid experiments with measured lift, or browse/share Company Playbook breakthroughs.{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
@@ -2417,6 +2354,9 @@ fn system_prompt_for_session(
             session_block = session_block,
             identity_block = identity_block,
             program_tools = program_tools,
+            tools_a = tool_registry::prompt_lines(0),
+            tools_b = tool_registry::prompt_lines(1),
+            tools_c = tool_registry::prompt_lines(2),
             software_charter = software_charter
         );
         let full = if has_pc { full } else { without_pc_tools(full) };
@@ -3945,34 +3885,7 @@ fn run_loop(
                 (txt, d_ok)
             }
         } else if !allow_delegate
-            && matches!(
-                tool.as_str(),
-                "publish_skill"
-                    | "install_item"
-                    | "delete_file"
-                    | "flag_decision"
-                    | "request_checkpoint"
-                    | "browse_library"
-                    | "write_company_memory"
-                    | "import_records"
-                    | "build_tool"
-                    | "test_tool"
-                    | "improve_library_item"
-                    | "record_lesson"
-                    | "desktop_action"
-                    | "run_cli_adapter"
-                    | "memory_retain"
-                    | "file_support_ticket"
-                    | "suggest_improvement"
-                    | "publish_website"
-                    | "request_it_change"
-                    | "manage_box"
-                    | "add_my_phone"
-                    | "spawn_sub_session"
-                    | "send_to_sub_session"
-                    | "post_session_board"
-                    | "update_identity"
-            )
+            && tool_registry::main_agent_only(tool.as_str())
         {
             // The subagent toolset restriction is enforced HERE, not
             // just written in its prompt: a subagent must not publish
@@ -3988,25 +3901,7 @@ fn run_loop(
         } else {
             // Consequential tools carry the originating thread, so a
             // settled decision can report back into it.
-            if matches!(
-                tool.as_str(),
-                "delete_file"
-                    | "flag_decision"
-                    | "request_checkpoint"
-                    | "invoke_connector"
-                    | "run_plugin_action"
-                    | "run_cli_adapter"
-                    | "build_tool"
-                    | "post_session_board"
-                    | "spawn_sub_session"
-                    | "send_to_sub_session"
-                    | "memory_retain"
-                    | "emit_ui_card"
-                    | "file_support_ticket"
-                    | "request_it_change"
-                    | "manage_box"
-                    | "desktop_action"
-            ) || tool.starts_with("mcp.")
+            if tool_registry::carries_chat(tool.as_str()) || tool.starts_with("mcp.")
             {
                 args["_thread"] = json!(thread_id);
             }

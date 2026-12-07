@@ -15,20 +15,18 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::time::Duration;
 
 pub const SELF_HEAL_LOG_CAP: usize = 100;
 
-static SELF_HEAL_LOCK: Mutex<()> = Mutex::new(());
 static HEAL_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn self_heal_log_path(person_data_dir: &Path) -> PathBuf {
     person_data_dir.join("self_heal_log.json")
 }
 
-fn with_heal_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = SELF_HEAL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_heal_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(self_heal_log_path(dir));
     f()
 }
 
@@ -356,7 +354,7 @@ fn save_events_unlocked(person_data_dir: &Path, events: &[SelfHealEvent]) -> Res
 }
 
 pub fn load_heal_events(person_data_dir: &Path) -> Vec<SelfHealEvent> {
-    with_heal_lock(|| load_events_unlocked(person_data_dir))
+    with_heal_lock(person_data_dir, || load_events_unlocked(person_data_dir))
 }
 
 pub fn record_heal_event(
@@ -391,7 +389,7 @@ pub fn record_heal_event(
         sanitized_detail: sanitize_error_detail(raw_err),
     };
 
-    with_heal_lock(|| {
+    with_heal_lock(person_data_dir, || {
         let mut events = load_events_unlocked(person_data_dir);
         events.push(event.clone());
         if events.len() > SELF_HEAL_LOG_CAP {

@@ -13,9 +13,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
-static DECISION_LOCK: Mutex<()> = Mutex::new(());
 static DECISION_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn precedents_path(root_data_dir: &Path) -> PathBuf {
@@ -68,8 +66,8 @@ impl DecisionPrecedent {
     }
 }
 
-fn with_decision_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = DECISION_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_decision_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(precedents_path(dir));
     f()
 }
 
@@ -116,7 +114,7 @@ fn clean_field(field: &str, raw: &str, max_len: usize) -> Result<String, String>
 }
 
 pub fn list_precedents(root_data_dir: &Path) -> Vec<DecisionPrecedent> {
-    with_decision_lock(|| load_unlocked(root_data_dir))
+    with_decision_lock(root_data_dir, || load_unlocked(root_data_dir))
 }
 
 pub fn create_precedent(
@@ -165,7 +163,7 @@ pub fn create_precedent(
         created_ms: now_ms,
     };
 
-    with_decision_lock(|| {
+    with_decision_lock(root_data_dir, || {
         let mut list = load_unlocked(root_data_dir);
         list.push(rec.clone());
         if list.len() > 200 {

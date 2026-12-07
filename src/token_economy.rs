@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-static ECONOMY_LOCK: Mutex<()> = Mutex::new(());
 
 pub const MAX_REDIRECTS_PER_RUN: usize = 2;
 pub const MIN_CONFIRMATIONS: usize = 3;
@@ -26,8 +25,8 @@ const MAX_CANDIDATE_FACTS: usize = 40;
 const MAX_ACTIVE_FACTS: usize = 6;
 const MAX_PROMPT_FACTS_CHARS: usize = 800;
 
-fn with_economy_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = ECONOMY_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_economy_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(state_path(dir));
     f()
 }
 
@@ -474,11 +473,11 @@ fn save_state_unlocked(person_data_dir: &Path, st: &TokenEconomyState) -> Result
 }
 
 pub fn load_state(person_data_dir: &Path) -> TokenEconomyState {
-    with_economy_lock(|| load_state_unlocked(person_data_dir))
+    with_economy_lock(person_data_dir, || load_state_unlocked(person_data_dir))
 }
 
 pub fn record_run_trace(person_data_dir: &Path, trace: &RunTrace) {
-    with_economy_lock(|| {
+    with_economy_lock(person_data_dir, || {
         let mut st = load_state_unlocked(person_data_dir);
         st.total_runs = st.total_runs.saturating_add(1);
         let run_idx = st.total_runs;
@@ -746,7 +745,7 @@ pub fn record_deliverable_economics(
     } else {
         0
     };
-    with_economy_lock(|| {
+    with_economy_lock(person_data_dir, || {
         let mut st = load_state_unlocked(person_data_dir);
         if accepted {
             st.accepted_deliverables = st.accepted_deliverables.saturating_add(1);

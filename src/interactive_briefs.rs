@@ -14,9 +14,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
-static ARTIFACT_LOCK: Mutex<()> = Mutex::new(());
 static ARTIFACT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub const LIVE_ARTIFACT_CSP: &str =
@@ -282,7 +280,7 @@ pub fn annotate_deliverable(
         "ts_ms": now_ms,
     });
 
-    let _guard = ARTIFACT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(annotations_path(person_data_dir));
     std::fs::create_dir_all(person_data_dir)
         .map_err(|e| format!("create person dir failed: {e}"))?;
     let path = annotations_path(person_data_dir);
@@ -313,7 +311,7 @@ pub fn annotate_deliverable(
 }
 
 pub fn list_shared_proposals(root_data_dir: &Path) -> Vec<Value> {
-    let _guard = ARTIFACT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(shared_proposals_path(root_data_dir));
     std::fs::read_to_string(shared_proposals_path(root_data_dir))
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
@@ -363,7 +361,7 @@ pub fn submit_shared_proposal(
         "created_ms": now_ms,
     });
 
-    let _guard = ARTIFACT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(shared_proposals_path(root_data_dir));
     let dir = crate::company_db::company_dir(root_data_dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("create company dir: {e}"))?;
     let path = shared_proposals_path(root_data_dir);
