@@ -2079,6 +2079,11 @@ fn delegate_runs_a_suite_subagent_and_refuses_others() {
         // Second task: delegate to a subagent NOT in the suite.
         json!({"tool": "delegate", "args": {"subagent": "editor", "task": "Polish this"}}).to_string(),
         json!({"done": true, "summary": "I could not delegate that; the Editor is not in my suite."}).to_string(),
+        // Third task: install it and use it at once, as the install result says it can.
+        json!({"tool": "install_item", "args": {"item_id": "editor"}}).to_string(),
+        json!({"tool": "delegate", "args": {"subagent": "editor", "task": "Polish this"}}).to_string(),
+        json!({"done": true, "summary": "Polished."}).to_string(),
+        json!({"done": true, "summary": "The Editor polished it."}).to_string(),
     ];
     let stub = start_stub_model(replies);
     let cfg = test_config(
@@ -2101,6 +2106,10 @@ fn delegate_runs_a_suite_subagent_and_refuses_others() {
         body.contains("no subagent 'editor' in this person's suite"),
         "delegating outside the suite is refused in the open: {body}"
     );
+
+    let (status, body) = chat(port, "Install the Editor and have it polish this");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("Delegated to Editor"), "{body}");
 }
 
 /// A strict workspace still asks before every delete; the tests of the

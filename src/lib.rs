@@ -2282,16 +2282,22 @@ fn system_prompt_for_session(
     let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
         .iter()
         .find(|n| remote_tunnel::is_node_connected(&n.id))
-        .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
+        .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. Before you make a quote, an invoice or another paper this company makes often, find and read their own written rules and template for it (find_files \"quote\") and follow them: discounts, delivery charges and terms are there, not in the price list. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
         .unwrap_or_default();
+    let mailbox_line: String = [("microsoft", "outlook-mail search_mail or read_inbox, outlook-calendar list_events"), ("google", "google-gmail read_inbox, google-calendar list_events")]
+        .iter()
+        .filter_map(|(suite, how)| plugin_cloud::connected_account_label(&cfg.data_dir, suite).map(|account| {
+            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records.\n", contracts::scrub_user_text(&account))
+        }))
+        .collect();
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words, and only what the tool results show was done>\"}}\n\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words, and only what the tool results show was done. If something you made is wrong, correct it first>\"}}\n\n\
          TOOLS:\n\
          - list_dir {{\"path\": \".\"}} — list files in the workspace (paths are relative to the workspace root).\n\
          - read_file {{\"path\": \"notes.txt\"}} — read a workspace file. It also reads PDF, Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; \"book.xlsx#Sheet2\" for another). Long files arrive in windows: pass \"offset\" as the result says to read on.\n\
@@ -4407,11 +4413,10 @@ fn run_delegation(
             None,
         );
     }
-    let Some(profile) = suite_items
-        .iter()
-        .find(|i| i.id == sub_id && i.kind == "subagent")
-        .cloned()
-    else {
+    let is_it = |i: &&library::LibraryItem| i.id == sub_id && i.kind == "subagent";
+    // Or one installed a moment ago, in this same run.
+    let now = || library::load_suite(&cfg.data_dir).resolved(&ctx.library.lock().unwrap());
+    let Some(profile) = suite_items.iter().find(is_it).cloned().or_else(|| now().iter().find(is_it).cloned()) else {
         return (
             format!(
                 "error: no subagent '{sub_id}' in this person's suite — delegate only to a subagent the suite carries"
