@@ -107,6 +107,8 @@ pub struct GrowthExperiment {
     pub cost_usd: f64,
     /// Experiments launched together share a batch.
     pub batch_id: Option<String>,
+    /// What the batch was for, in the person's terms. Empty for a single experiment.
+    pub goal: String,
     pub created_by: String,
     pub created_ms: u64,
     pub updated_ms: u64,
@@ -131,6 +133,7 @@ impl GrowthExperiment {
             "promoted_breakthrough_id": self.promoted_breakthrough_id,
             "cost_usd": self.cost_usd,
             "batch_id": self.batch_id,
+            "goal": self.goal,
             "created_by": self.created_by,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
@@ -160,6 +163,7 @@ impl GrowthExperiment {
             promoted_breakthrough_id: v["promoted_breakthrough_id"].as_str().map(str::to_string),
             cost_usd: v["cost_usd"].as_f64().unwrap_or(0.0),
             batch_id: v["batch_id"].as_str().map(str::to_string),
+            goal: v["goal"].as_str().unwrap_or("").to_string(),
             created_by: v["created_by"].as_str().unwrap_or("").to_string(),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
@@ -496,6 +500,7 @@ pub fn create_experiment(
         promoted_breakthrough_id: None,
         cost_usd: 0.0,
         batch_id: None,
+        goal: String::new(),
         created_by: created_by.trim().to_string(),
         created_ms: now,
         updated_ms: now,
@@ -581,8 +586,10 @@ pub fn record_experiment_outcome(
     }
 
     if promote_to_playbook && norm_verdict == "winner" {
+        // The goal is in the summary so a colleague asking in those words finds it.
+        let aim = if exp.goal.is_empty() { String::new() } else { format!(" for \"{}\"", exp.goal) };
         let summary = format!(
-            "Verified {} experiment lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
+            "Verified {} experiment{aim} lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
             exp.channel, exp.metric_name, exp.metric_before, metric_after, rounded_lift, exp.hypothesis
         );
         let prompt_template = format!(
@@ -640,7 +647,7 @@ pub fn build_growth_sprint_brief(
     )
 }
 
-fn topic_tokens(s: &str) -> HashSet<String> {
+pub(crate) fn topic_tokens(s: &str) -> HashSet<String> {
     const STOP: &[&str] = &[
         "the", "and", "for", "with", "that", "this", "from", "your", "into", "help", "task",
         "work", "please", "make", "create", "build", "check", "update", "draft",
@@ -898,6 +905,11 @@ thread_local! {
     static IN_BATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// True on the thread of a run that is testing one idea of a batch.
+pub fn in_batch() -> bool {
+    IN_BATCH.with(|c| c.get())
+}
+
 fn money(v: f64) -> String {
     format!("${v:.4}")
 }
@@ -923,7 +935,7 @@ pub fn run_batch(
     ideas: Vec<String>,
     budget_usd: f64,
 ) -> Result<Value, String> {
-    if IN_BATCH.with(|c| c.get()) {
+    if in_batch() {
         return Err("an experiment run cannot start more experiments".to_string());
     }
     let ideas: Vec<String> = ideas.into_iter().map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).collect();
@@ -950,6 +962,7 @@ pub fn run_batch(
         let mut all = load_experiments(root);
         for e in all.iter_mut().filter(|e| ids.contains(&e.id)) {
             e.batch_id = Some(batch_id.clone());
+            e.goal = goal.clone();
             e.verdict = "running".to_string();
         }
         save_experiments(root, &all)?;
@@ -965,9 +978,9 @@ pub fn run_batch(
             let (store, tid, stop, live) = (&store, &threads[i], stops[i].clone(), &live);
             let task = format!(
                 "Growth experiment {id} (goal: {goal}). Test this idea: {idea}\n\
-                 Measure {metric} (baseline {metric_before}) with your tools. When you have a measured number, call growth_loop \
+                 Measure {metric} (baseline {metric_before}) with your tools, starting with the person's own files. When you have a measured number, call growth_loop \
                  record_experiment_result with experiment_id \"{id}\", metric_after, verdict \"running\" and promote_to_playbook false, \
-                 then finish. Stay inside your budget of {cap}.",
+                 then finish. If nothing measures this idea, do not estimate: finish and say so. Stay inside your budget of {cap}.",
                 idea = ideas[i],
                 cap = money(per_cap),
             );
@@ -1062,6 +1075,7 @@ pub fn run_batch(
         "spent_usd": spent,
         "budget_usd": budget_usd,
         "decision_id": decision_id,
+        "next": "These results are final and the card is posted: tell your person what happened. An idea with no number had nothing to measure, so do not start another test unless your person asks.",
         "experiments": done.iter().map(GrowthExperiment::to_json).collect::<Vec<_>>(),
     }))
 }
