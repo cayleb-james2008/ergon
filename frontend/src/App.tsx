@@ -165,6 +165,7 @@ export function App() {
       onCancel={ergon.cancelRun}
       onUploadFiles={ergon.uploadFiles}
       onCardAction={ergon.handleCardAction}
+      files={ergon.files}
       onOpenLiveView={(swarmId) => {
         void ergon.loadSwarm(swarmId);
         navigateFace("live");
