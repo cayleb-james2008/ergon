@@ -57,6 +57,10 @@ pub(super) fn try_route_improve(
             improve::set_auto_propose(root, body["on"].as_bool().unwrap_or(false), who);
             respond_json(stream, 200, &json!({"auto_propose": improve::auto_propose_on(root)}))
         }
+        ("POST", "/auto-approve") => {
+            let r = improve::set_auto_approve(root, text(&body, "scope"), body["on"].as_bool().unwrap_or(false), who);
+            done(stream, r.map(|_| json!({"scope": text(&body, "scope"), "on": improve::auto_approve_on(root, text(&body, "scope"))})))
+        }
         ("POST", "/pause") => {
             improve::set_paused(root, body["on"].as_bool().unwrap_or(true), who);
             respond_json(stream, 200, &json!({"paused": improve::paused(root)}))
@@ -81,6 +85,7 @@ fn test_and_offer(state: &AppState, runtime: &Arc<PersonRuntime>, p: &Value) -> 
     let id = text(p, "id");
     let run = crate::duties::model_runner(&runtime.cfg);
     let tested = improve::test(&state.cfg, id, &run).unwrap_or_else(|e| json!({"id": id, "status": "proposed", "note": e}));
+    let tested = if text(&tested, "status") == "ready" { improve::auto_decide(&state.cfg, id).unwrap_or(tested) } else { tested };
     if text(&tested, "status") == "ready" {
         let admins: Vec<PathBuf> = state
             .auth
