@@ -731,12 +731,17 @@ pub fn parked_note(path: &str) -> String {
 }
 
 /// What the thread says once a decision is settled. Work on the person's computer
-/// already reads as a sentence of its own.
+/// and in their apps already reads as a sentence of its own.
 pub(super) fn settled_line(decision: &Value, outcome: &str) -> String {
-    if decision["kind"] == "pc_work" {
+    if decision["kind"] == "pc_work" || decision["kind"] == "plugin_action" {
         return outcome.to_string();
     }
     format!("Decision settled — {}: {outcome}", decision["summary"].as_str().unwrap_or(""))
+}
+
+/// How a settled approval card reads: a yes that delivered nothing is not shown as plain "Approved".
+pub(super) fn card_end<'a>(status: &'a str, outcome: &str) -> &'a str {
+    if status == "approved" && (outcome.starts_with("Not sent") || outcome.starts_with("Not done")) { "failed" } else { status }
 }
 
 /// Whether a Host header names this machine (DNS-rebinding guard).

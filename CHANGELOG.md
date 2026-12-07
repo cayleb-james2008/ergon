@@ -17,6 +17,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Fixed
 - **A restart or a dropped connection in the middle of a request**: the app waits and shows the answer, instead of telling you to send it again, and the request no longer runs twice.
+- **An approved email that did not go says "Not sent"** and what to do about it, on the card and in the chat, instead of showing "Approved" with the mail service's own error under it. One that did go says who it went to.
 - **No more "approve it to send" with nothing to approve**: with sending switched off the agent calls the email a draft; with sending on it asks for your yes right away. An email written with no email connected is called a draft too.
 - **Approval cards say who it goes to and what it says**, and an approval answered on Today or on a phone stops waiting everywhere.
 - **Today**: one unanswered question no longer empties "Done for you", finished work reads as words, and a suggestion says its piece once.

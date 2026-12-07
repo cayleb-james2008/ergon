@@ -22,10 +22,10 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             let ended = decisions
                 .iter()
                 .find(|d| d["id"] == card["decision_id"])
-                .and_then(|d| d["status"].as_str())
-                .filter(|status| *status != "pending");
-            if let Some(status) = ended {
-                card["status"] = json!(status);
+                .and_then(|d| Some((d["status"].as_str()?, d["outcome"].as_str().unwrap_or(""))))
+                .filter(|(status, _)| *status != "pending");
+            if let Some((status, outcome)) = ended {
+                card["status"] = json!(card_end(status, outcome));
             }
         }
     }
@@ -1882,11 +1882,7 @@ pub(super) fn try_route_runs_and_chat(
                                 Ok(v) => v,
                                 Err((code, msg)) => return Some(respond_err(stream, code, &msg)),
                             };
-                            *status = if approve {
-                                "approved".to_string()
-                            } else {
-                                "denied".to_string()
-                            };
+                            *status = card_end(if approve { "approved" } else { "denied" }, &out).to_string();
                             outcome_msg = Some(out);
                         }
                         "revise" | "dismiss" => {
