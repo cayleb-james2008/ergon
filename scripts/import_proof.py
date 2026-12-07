@@ -82,11 +82,95 @@ def title_block(ws, rnd):
     return {"ask": "open-pos.xlsx is a report from our purchasing system. Bring it in and tell me the total amount for Dalton Plastics.", "answer": str(sum(r[3] for r in rows if r[1] == "Dalton Plastics")), "rows": [400, 401, 402, 403]}
 
 
+def random_export(ws, rnd, co):
+    """One export in an unfamiliar shape, from one simulated company's world: random encoding, separator, title lines, header style, number style, sheets."""
+    clients = [f"{rnd.choice(['Ames', 'Brandt', 'Corvin', 'Dube', 'Esposito', 'Fong', 'Garza', 'Holt'])} {rnd.choice(['Group', 'Family', 'LLC', 'Müller', 'Café'])}" for _ in range(8)]
+    n = rnd.choice([300, 1500, 4000])
+    rows = [[f"{co['slug'][:2].upper()}-{10000 + i}", rnd.choice(clients), rnd.choice(co["items"]), rnd.randint(500, 900000) / 100] for i in range(n)]
+    heads = rnd.choice([["Nr", "Name", "Posten", "Betrag"], ["ID", "CUST", "SVC", "AMT"], ["Reference", "Client / Account", "Item or service", "Total (USD)"], ["a", "b", "c", "d"]])
+    eu = rnd.random() < 0.5
+    fmt = (lambda v: f"{v:,.2f}".translate(str.maketrans(",.", ".,"))) if eu else (lambda v: f"{v:,.2f}" if rnd.random() < 0.5 else f"{v:.2f}")
+    sep = rnd.choice([",", ";", "\t", "|"])
+    enc = rnd.choice(["utf-8", "utf-8-sig", "cp1252", "utf-16"])
+    title = [f"{co['name']} export", "", ""][: rnd.choice([0, 1, 3])]
+    cell = lambda v: f'"{v}"' if sep in str(v) or "," in str(v) else str(v)
+    body = "".join(sep.join(cell(c) for c in [r[0], r[1], r[2], fmt(r[3])]) + "\n" for r in rows)
+    text = "".join(t + sep * 3 + "\n" if t else "\n" for t in title) + sep.join(heads) + "\n" + body
+    name = f"{co['slug']}-export-{rnd.randint(100, 999)}" + (".txt" if enc == "utf-16" else ".csv")
+    open(os.path.join(ws, name), "wb").write((b"\xff\xfe" + text.encode("utf-16-le")) if enc == "utf-16" else text.encode(enc, errors="replace"))
+    pick = rnd.choice(clients)
+    if rnd.random() < 0.5:
+        ask, answer = f"{name} is an old export from our {co['kind']}. Bring it in and tell me the total for {pick} (the last column).", f"{sum(r[3] for r in rows if r[1] == pick):.2f}"
+    else:
+        item = rnd.choice(co["items"])
+        ask, answer = f"{name} is an old export from our {co['kind']}. Bring it in and tell me how many rows are for {item}.", str(sum(1 for r in rows if r[2] == item))
+    return {"ask": ask, "answer": answer, "rows": [n]}
+
+
+def random_xlsx(ws, rnd, co):
+    """A workbook of one to three sheets (summary, other years, the real one), random title block, numbers stored as numbers, dates."""
+    import openpyxl, datetime
+    clients = [f"{rnd.choice(['Ames', 'Brandt', 'Corvin', 'Dube', 'Esposito', 'Fong'])} {rnd.choice(['Group', 'Family', 'LLC', 'Café'])}" for _ in range(6)]
+    n = rnd.choice([200, 1200, 3000])
+    wb = openpyxl.Workbook()
+    names = rnd.sample(["Summary", "Archive", "2023", "2024", "Data"], rnd.choice([1, 2, 3]))
+    real = rnd.choice(names)
+    wb.active.title = names[0]
+    for nm in names[1:]:
+        wb.create_sheet(nm)
+    truth = []
+    for sh in wb.worksheets:
+        rows = [[f"R-{i}", rnd.choice(clients), rnd.choice(co["items"]), round(rnd.uniform(5, 9000), 2), datetime.date(2024, 1, 1) + datetime.timedelta(days=rnd.randint(0, 360))] for i in range(n if sh.title == real else rnd.randint(5, 40))]
+        if rnd.random() < 0.6:
+            sh.append([f"{co['name']} report"])
+            sh.append([])
+        sh.append(["Ref", "Client", "Service", "Amount", "Date"])
+        for r in rows:
+            sh.append(r)
+        if sh.title == real:
+            truth = rows
+    name = f"{co['slug']}-book-{rnd.randint(100, 999)}.xlsx"
+    wb.save(os.path.join(ws, name))
+    pick = rnd.choice(clients)
+    where = f" It has {len(names)} sheets; use the one called {real}." if len(names) > 1 else ""
+    ask = f"{name} is an old workbook from our {co['kind']}.{where} Bring that sheet in and tell me the total Amount for {pick}."
+    return {"ask": ask, "answer": f"{sum(r[3] for r in truth if r[1] == pick):.2f}", "rows": [n]}
+
+
+def random_pdf(ws, rnd, co):
+    """A text PDF of a printed report, 40 to 100 lines over two or more pages. The agent has to read page text, not a table."""
+    clients = [f"{rnd.choice(['Ames', 'Brandt', 'Corvin', 'Dube'])} {rnd.choice(['Group', 'Family', 'LLC'])}" for _ in range(5)]
+    rows = [(f"R-{i}", rnd.choice(clients), rnd.choice(co["items"]), rnd.randint(10, 9000)) for i in range(rnd.choice([40, 70, 100]))]
+    pages = [rows[i:i + 35] for i in range(0, len(rows), 35)]
+    objs = ["<</Type/Catalog/Pages 2 0 R>>", "", "<</Type/Font/Subtype/Type1/BaseFont/Courier>>"]
+    kids = []
+    for pg in pages:
+        lines = [f"{co['name']} statement"] + [f"{r[0]}  {r[1]}  {r[2]}  {r[3]}" for r in pg]
+        stream = "BT /F1 9 Tf 12 780 Td 11 TL " + " ".join(f"({l}) Tj T*" for l in lines) + " ET"
+        kids.append(len(objs) + 1)
+        objs.append(f"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 800]/Contents {len(objs) + 2} 0 R/Resources<</Font<</F1 3 0 R>>>>>>")
+        objs.append(f"<</Length {len(stream)}>>\nstream\n{stream}\nendstream")
+    objs[1] = f"<</Type/Pages/Kids[{' '.join(f'{k} 0 R' for k in kids)}]/Count {len(kids)}>>"
+    pdf, offs = "%PDF-1.4\n", []
+    for i, o in enumerate(objs):
+        offs.append(len(pdf))
+        pdf += f"{i + 1} 0 obj\n{o}\nendobj\n"
+    x = len(pdf)
+    pdf += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n" + "".join(f"{o:010} 00000 n \n" for o in offs) + f"trailer\n<</Size {len(objs) + 1}/Root 1 0 R>>\nstartxref\n{x}\n%%EOF"
+    name = f"{co['slug']}-statement-{rnd.randint(100, 999)}.pdf"
+    open(os.path.join(ws, name), "w").write(pdf)
+    pick = rnd.choice(clients)
+    return {"ask": f"{name} is a printed statement from our {co['kind']}. Bring it in and tell me the total of the last number on each line for {pick}.", "answer": str(sum(r[3] for r in rows if r[1] == pick)), "rows": [len(pages)]}
+
+
 MESSY = [big_orders, utf16_ledger, multi_sheet, title_block]
 
 
+WORK = None  # set from --out: runs never write big files to /tmp
+
+
 def run_case(binary, key, case, out):
-    root = tempfile.mkdtemp(prefix=f"import-{case['name']}-")
+    root = tempfile.mkdtemp(prefix=f"import-{case['name']}-", dir=WORK)
     data = os.path.join(root, "data")
     os.makedirs(data)
     e = tp.Ergon(binary, data, key)
@@ -112,7 +196,8 @@ def run_case(binary, key, case, out):
         st, rows = e.call("GET", "/api/company/db?table=imported&limit=1")
         checks["right rows came in"] = isinstance(rows, dict) and rows.get("total") in case["rows"]
         checks["real files untouched"] = all(open(os.path.join(e.workspace, f), "rb").read() == b for f, b in before.items())
-        checks["answer has the right number"] = case["answer"] in re.sub(r"[,.\s]", "", said) or case["answer"] in said
+        flat = re.sub(r"[,\s]", "", said)
+        checks["answer has the right number"] = case["answer"] in said or case["answer"] in flat or case["answer"].replace(".", "") in re.sub(r"[,.\s]", "", said)
     finally:
         e.stop()
         with open(os.path.join(out, case["name"] + ".md"), "a") as f:
@@ -126,11 +211,24 @@ def main():
     ap.add_argument("binary")
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--out", default=os.path.join(tp.HERE, "..", "evidence", "import"))
+    ap.add_argument("--random", type=int, default=0, help="extra cases: random exports from the simulated companies' worlds")
+    ap.add_argument("--office", type=int, default=0, help="extra cases: random Excel workbooks and printed PDFs (alternating)")
     ap.add_argument("--repeats", type=int, default=1, help="runs of each messy case, each on fresh random data")
     a = ap.parse_args()
     key = open(a.key_file).read().strip()
     os.makedirs(a.out, exist_ok=True)
+    global WORK
+    WORK = os.path.join(os.path.abspath(a.out), "work")
+    os.makedirs(WORK, exist_ok=True)
     cases = CASES + [{"name": f.__name__.replace("_", "-") + f"-{i + 1}", "make": f, "seed": 100 * i + n} for i in range(a.repeats) for n, f in enumerate(MESSY)]
+    import sim_world
+    for i in range(a.random):
+        co = sim_world.COMPANIES[i % len(sim_world.COMPANIES)]
+        cases.append({"name": f"random-{co['slug']}-{i + 1}", "make": lambda ws, rnd, co=co: random_export(ws, rnd, co), "seed": 7000 + i})
+    for i in range(a.office):
+        co = sim_world.COMPANIES[i % len(sim_world.COMPANIES)]
+        f = random_xlsx if i % 2 == 0 else random_pdf
+        cases.append({"name": f"{f.__name__.replace('_', '-')}-{co['slug']}-{i + 1}", "make": lambda ws, rnd, co=co, f=f: f(ws, rnd, co), "seed": 9000 + i})
     results = []
     for c in cases:
         try:

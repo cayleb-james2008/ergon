@@ -1,5 +1,5 @@
 use super::*;
-use crate::desk::{self, estimating, mail, Mail};
+use crate::desk::{self, estimating, leads, mail, Mail};
 
 fn demo_mode() -> bool {
     std::env::var("ERGON_DEMO_MODE").is_ok_and(|v| matches!(v.trim(), "1" | "true"))
@@ -101,6 +101,13 @@ pub(super) fn try_route_desk(
             // No estimator yet is the normal state of a new company, not an error.
             Err(_) => respond_json(stream, 200, &json!({"cases": [], "contracts": {}, "config": null})),
         },
+        ("GET", "/api/desk/leads") if !sees_estimates => respond_err(stream, 403, "forbidden: leads are for the estimator, project managers and admins"),
+        ("GET", "/api/desk/leads") => {
+            if let Ok(est) = desk::estimator_cfg(root) {
+                leads::refresh(root, &est);
+            }
+            respond_json(stream, 200, &json!({"leads": leads::cases(root)}))
+        }
         ("POST", "/api/desk/demo/seed") if is_admin => {
             if let Err(e) = mail::seed_demo(root) {
                 return Some(respond_err(stream, 500, &e));
@@ -140,7 +147,11 @@ pub(super) fn try_route_desk(
                 Ok(c) => c,
                 Err(e) => return Some(respond_err(stream, 500, &e)),
             };
-            match estimating::seed_demo(root, &est, &body["smtp"]) {
+            let seeded = estimating::seed_demo(root, &est, &body["smtp"]).and_then(|cfg| match body["portal_url"].as_str() {
+                Some(u) => leads::seed_demo(root, &est, u).map(|_| cfg),
+                None => Ok(cfg),
+            });
+            match seeded {
                 Ok(cfg) => respond_json(stream, 201, &json!({"seeded": true, "estimating": cfg})),
                 Err(e) => respond_err(stream, 400, &e),
             }

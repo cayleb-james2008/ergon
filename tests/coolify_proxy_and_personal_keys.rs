@@ -162,6 +162,8 @@ fn proxy_https_public_url_cookies_and_oauth_origin() {
     ]);
 
     let td = TestDir::new("puburl");
+    // Read the code first: the server writes one at start-up, and a race would give two different codes.
+    let code = ergon_rs::auth::AuthStore::setup_code(&td.cfg.data_dir).unwrap();
     let addr = spawn_server(td.cfg.clone());
 
     // Public host is auto-allowed by ERGON_PUBLIC_URL without manual ERGON_ALLOWED_HOSTS
@@ -196,7 +198,7 @@ fn proxy_https_public_url_cookies_and_oauth_origin() {
             "password": "StrongPassword!123",
             "display_name": "Admin",
             // Through the proxy this is not "someone at the machine": the first-run code is needed.
-            "setup_code": ergon_rs::auth::AuthStore::setup_code(&td.cfg.data_dir).unwrap()
+            "setup_code": code
         })
         .to_string(),
         &[("Host", "ergon.coolify.test"), ("X-Forwarded-Proto", "https")],
@@ -507,6 +509,8 @@ fn coolify_admin_rbac_for_backups_diagnostics_and_security() {
     ]);
 
     let td = TestDir::new("coolify-rbac");
+    // Read the code first: the server writes one at start-up, and a race would give two different codes.
+    let code = ergon_rs::auth::AuthStore::setup_code(&td.cfg.data_dir).unwrap();
     let addr = spawn_server(td.cfg.clone());
     let host_hdr = ("Host", "ergon.coolify.test");
 
@@ -520,7 +524,7 @@ fn coolify_admin_rbac_for_backups_diagnostics_and_security() {
             "password": "StrongAdminPassword!123",
             "display_name": "Admin",
             // Through the proxy this is not "someone at the machine": the first-run code is needed.
-            "setup_code": ergon_rs::auth::AuthStore::setup_code(&td.cfg.data_dir).unwrap()
+            "setup_code": code
         })
         .to_string(),
         &[host_hdr, ("X-Forwarded-Proto", "https")],
