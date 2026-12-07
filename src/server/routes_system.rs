@@ -992,6 +992,7 @@ pub(super) fn try_route_system(
                 &json!({"person_id": person.id, "content": content, "health": health}),
             )
         }
+        ("GET", "/api/learning") => respond_json(stream, 200, &crate::desk_learning::stats(&runtime.cfg.data_dir)),
         ("GET", "/api/memory/health") => {
             let mut health = skills::audit_memory_health(&runtime.cfg);
             if let Some(obj) = health.as_object_mut() {

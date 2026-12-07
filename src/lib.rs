@@ -36,6 +36,7 @@ pub mod context_synthesis;
 pub mod contracts;
 pub mod decision_classifier;
 pub mod decision_log;
+pub mod desk_learning;
 pub mod delegation_audit;
 pub mod desk;
 pub mod desktop_control;
@@ -5018,7 +5019,8 @@ pub fn run_agent_with_options(
     live: Option<(&LiveRuns, &sse::RunEventBus, &str)>,
     options: AgentLoopOptions,
 ) -> Result<AgentOutcome, String> {
-    run_agent_inner(
+    let typed = options.asked.is_some();
+    let out = run_agent_inner(
         cfg,
         ctx,
         store,
@@ -5031,7 +5033,12 @@ pub fn run_agent_with_options(
         None,
         options,
         None,
-    )
+    );
+    // After the answer, so a lesson the agent saved itself is already in memory and is not written twice.
+    if typed {
+        desk_learning::from_chat(cfg, history, task);
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]

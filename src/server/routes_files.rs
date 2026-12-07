@@ -1015,6 +1015,8 @@ pub(super) fn try_route_files_and_audit(
                 Err(e) => return Some(respond_checked_write_err(stream, e)),
             };
             state.search_cache.invalidate(&person.id);
+            let before = outcome.prev_rev_id.as_ref().and_then(|rev| file_history::read_revision(&runtime.cfg.data_dir, &runtime.cfg.workspace_dir, &outcome.rel, rev).ok());
+            crate::desk_learning::from_file_edit(&effective_cfg(state, runtime), &outcome.rel, &String::from_utf8_lossy(&before.unwrap_or_default()), content);
             let edit_summaries = {
                 let mut lib = state.library.lock().unwrap();
                 self_improve::increment_edits_for_run(
@@ -1080,6 +1082,7 @@ pub(super) fn try_route_files_and_audit(
                 Err(e) => return Some(respond_checked_write_err(stream, e)),
             };
             state.search_cache.invalidate(&person.id);
+            crate::desk_learning::from_file_edit(&effective_cfg(state, runtime), &outcome.rel, &outcome.orig_text, &outcome.new_text);
             let edit_summaries = {
                 let mut lib = state.library.lock().unwrap();
                 self_improve::increment_edits_for_run(
