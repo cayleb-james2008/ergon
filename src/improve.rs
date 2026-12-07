@@ -4,8 +4,9 @@
 //! item) or to change Ergon itself (a change request). A proposal is replayed against
 //! recorded cases before anyone sees it, adopted only by an administrator, rolled out to a
 //! few people first, checked against live results, undoable in one step, and every step is
-//! written to a hash-chained log. Nothing here ever edits code or switches anything on by
-//! itself. State lives in `<data_dir>/company/improve/` (0600).
+//! written to a hash-chained log. Nothing here edits code or switches anything on by itself:
+//! a small fix to Ergon is handed to the maintainer (`file_fix`), which works in CI, not on
+//! the box. State lives in `<data_dir>/company/improve/` (0600).
 
 use crate::harness_memory::contains_secret_pattern;
 use crate::playbooks::contains_host_path;
@@ -735,11 +736,40 @@ pub fn settle_by_rule(root: &Config, person_dir: &std::path::Path, person: &crat
     out
 }
 
-/// A yes to a change request about Ergon itself becomes a support ticket for the team. Safe to call twice.
+/// A yes to a change request about Ergon itself becomes a support ticket for the team, and goes on to the maintainer
+/// (`file_fix`) when this box was given a place to send it. Safe to call twice.
 pub fn open_ticket(root: &Config, person_dir: &std::path::Path, person: &crate::Person, id: &str) {
     let Some(p) = get(root, id).filter(|p| s(p, "scope") == "ergon" && s(p, "status") == "accepted") else { return };
-    let args = json!({"title": s(&p, "title"), "description": format!("{}\n\nSuggested change:\n{}\n\nSignals: {}", s(&p, "why"), s(&p, "after"), p["evidence"]), "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
+    let description = format!("{}\n\nSuggested change:\n{}\n\nSignals: {}", s(&p, "why"), s(&p, "after"), p["evidence"]);
+    let args = json!({"title": s(&p, "title"), "description": description, "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
     let _ = crate::support_tickets::create_ticket(&root.data_dir, person_dir, &person.id, &person.name, &args);
+    let names: Vec<String> = crate::PeopleState::load(root).people.into_iter().map(|x| x.name).collect();
+    if let Err(e) = file_fix(&format!("improve-{id}"), s(&p, "title"), &description, &names) {
+        audit(root, "fix_not_sent", id, "system", json!({"why": e}));
+    }
+}
+
+/// Hands one accepted small fix to the maintainer (`scripts/maintainer.py`, run by `.github/workflows/maintainer.yml`):
+/// an issue labelled `ergon-fix` in the Ergon repository, which writes the fix with a test, ships it and undoes it if the
+/// real-model check goes red. Only a box or support hub that was given `ERGON_FIX_REPO` (owner/name) and `ERGON_FIX_TOKEN`
+/// sends anything; a customer's box sends its ticket to the hub and the hub files it. Text that could identify a company
+/// is never sent, and one key files once. Ok(true) = filed now.
+pub fn file_fix(key: &str, title: &str, description: &str, own_terms: &[String]) -> Result<bool, String> {
+    let (Ok(repo), Ok(token)) = (std::env::var("ERGON_FIX_REPO"), std::env::var("ERGON_FIX_TOKEN")) else { return Ok(false) };
+    if token.trim().is_empty() || looks_private(&format!("{title}\n{description}"), own_terms) {
+        return Err("not sent: the text could identify a company or no token is set".into());
+    }
+    let api = std::env::var("ERGON_FIX_API").unwrap_or_else(|_| "https://api.github.com".into());
+    let marker = format!("<!-- ergon-fix-key:{key} -->");
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).build();
+    let auth = format!("Bearer {}", token.trim());
+    let issues = format!("{}/repos/{repo}/issues", api.trim_end_matches('/'));
+    let filed: Value = agent.get(&issues).query("labels", "ergon-fix").query("state", "all").query("per_page", "100").set("Authorization", &auth).set("User-Agent", "ergon").call().map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
+    if filed.as_array().is_some_and(|a| a.iter().any(|i| s(i, "body").contains(&marker))) {
+        return Ok(false);
+    }
+    agent.post(&issues).set("Authorization", &auth).set("User-Agent", "ergon").send_json(json!({"title": clip(title, 120), "body": format!("{description}\n\n{marker}"), "labels": ["ergon-fix"]})).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// Settles the card: a yes approves, a no denies. `None` for any other kind of card.

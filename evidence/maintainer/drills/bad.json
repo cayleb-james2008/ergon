@@ -1,0 +1,5 @@
+{
+  "title": "Drill: a fix that breaks live AI calls on purpose",
+  "body": "Pipeline drill: passes every test but sends the wrong sign-in word to the AI, so the real-model check must fail and the merge must be taken back.",
+  "inject": "evidence/maintainer/bad-fix.patch"
+}

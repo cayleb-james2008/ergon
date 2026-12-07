@@ -1,0 +1,280 @@
+name: maintainer
+
+# Ergon fixes its own small bugs. A small fix a box finds in itself reaches this repository as an issue labelled
+# `ergon-fix` (see improve::file_fix). This workflow then: refuses it if it asks to loosen a safety rule, has an agent
+# write the fix and a test (scripts/maintainer.py), runs the whole CI on the branch, merges, checks the merged commit with the
+# real AI, and only then bumps the version and starts the release, so every box's updater offers it. If the real-model check
+# fails twice the merge is taken back and nothing is released.
+#
+# Who may start it: a person with write access labelling an issue that a collaborator opened, or running this by hand. Anyone
+# else's issue is ignored. Kill switch: set the repository variable ERGON_MAINTAINER to "off" (Settings > Variables).
+# A drill that touches nothing real: push a branch named maintainer-trial/<name> holding .maintainer-trial.json
+# ({"title", "body", "plant": "patch that brings an old bug back", "inject": "patch to use instead of the agent"}); the work then
+# lands on a throwaway branch (maintainer-sandbox/<run>) and nothing is released. evidence/maintainer/ holds the drills.
+on:
+  issues:
+    types: [labeled]
+  push:
+    branches: ["maintainer-trial/**", "claude/project-thread-l5svdx"]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Number of an issue to run again
+        required: true
+
+permissions: {}
+
+# One run at a time per issue; different tickets (and drills) run side by side and land one after another by retrying the push.
+concurrency:
+  group: maintainer-${{ github.event.issue.number || inputs.issue || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  maintainer:
+    name: Fix, test, merge, check, release
+    if: ${{ github.repository == 'cayleb-james2008/ergon' && vars.ERGON_MAINTAINER != 'off' && (github.event_name != 'issues' || github.event.label.name == 'ergon-fix') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: write
+    env:
+      ERGON_NO_OPEN: "1"
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read the ticket
+        id: ticket
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ toJSON(github.event.issue) }}
+          SENDER: ${{ github.event.sender.login }}
+          ASKED: ${{ inputs.issue }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP/ticket.json"
+          trusted() { # a person with write access, on an issue a collaborator opened
+            case "$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$SENDER/permission" --jq .permission)" in admin|write|maintain) ;; *) return 1;; esac
+            case "$(jq -r .author_association "$1")" in OWNER|MEMBER|COLLABORATOR) ;; *) return 1;; esac
+          }
+          case "$GITHUB_EVENT_NAME" in
+            issues) printf '%s' "$ISSUE" > "$RUNNER_TEMP/issue.json" ;;
+            workflow_dispatch) gh api "repos/$GITHUB_REPOSITORY/issues/$ASKED" > "$RUNNER_TEMP/issue.json"; SENDER="$GITHUB_ACTOR" ;;
+          esac
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            [ -f .maintainer-trial.json ] || { echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+            jq '{number: 0, title, body: (.body // ""), inject: (.inject // "")}' .maintainer-trial.json > "$t"
+            # A drill can first bring back a bug that was fixed before (plant: a patch that undoes the old fix and its test).
+            plant=$(jq -r '.plant // ""' .maintainer-trial.json)
+            if [ -n "$plant" ]; then
+              git config user.name "Cayleb Alvarez-James"; git config user.email "caylebalvarezjames@gmail.com"
+              git apply "$plant" && git commit -qam "Drill: bring the bug back"
+            fi
+            target="maintainer-sandbox/$GITHUB_RUN_ID"
+            gh auth setup-git >/dev/null 2>&1
+            git push -q origin "HEAD:refs/heads/$target"
+          else
+            if ! trusted "$RUNNER_TEMP/issue.json"; then
+              echo "Ignored: not an issue a collaborator opened, labelled by someone with write access." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            jq '{number, title, body: (.body // ""), inject: ""}' "$RUNNER_TEMP/issue.json" > "$t"
+            target="${DEFAULT_BRANCH:-main}"
+          fi
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+      - name: Refuse what a person must decide
+        id: gate
+        if: steps.ticket.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ steps.ticket.outputs.target }}
+        run: |
+          set -uo pipefail
+          . scripts/maintainer-lib.sh
+          go=true
+          if ! reason=$(python3 scripts/maintainer.py gate "$T"); then
+            say ergon-refused "Not fixed by Ergon: ${reason#refused: }. A person needs to decide this one."; go=false
+          elif [ "$N" != 0 ] && [ "$(git log "origin/$TARGET" --since='24 hours ago' --grep='^Ergon-Fix:' --oneline | wc -l)" -ge 10 ]; then
+            say ergon-deferred "Ten fixes already shipped in the last day, so this one waits. Label it again tomorrow."; go=false
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        if: steps.gate.outputs.go == 'true'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # Read-only: this job runs code an agent wrote, so it must never be able to write a cache the other jobs trust.
+      - name: Reuse the build cache
+        if: steps.gate.outputs.go == 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-maintainer-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-linux-
+            ${{ runner.os }}-cargo-assets-
+
+      - name: Hand the AI key to the agent
+        if: steps.gate.outputs.go == 'true'
+        env:
+          KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "No OPENCODE_API_KEY secret is set."; exit 1; }
+          umask 077; printf %s "$KEY" > "$RUNNER_TEMP/model-key"
+
+      # No token and no key in this step's environment: the agent reads the key from a file it deletes at once, and its cargo
+      # runs with a clean environment, so nothing it compiles or runs can reach either.
+      - name: Write the fix and its test
+        id: fix
+        if: steps.gate.outputs.go == 'true'
+        run: |
+          set -uo pipefail
+          . scripts/maintainer-lib.sh
+          branch="maintainer/$([ "$N" = 0 ] && echo "trial-$GITHUB_RUN_ID" || echo "issue-$N")"
+          git config user.name "Cayleb Alvarez-James"; git config user.email "caylebalvarezjames@gmail.com"
+          git checkout -q -b "$branch"
+          inject=$(jq -r .inject "$T")
+          if [ -n "$inject" ]; then
+            rm -f "$RUNNER_TEMP/model-key"
+            git apply "$inject" && python3 scripts/maintainer.py guard > "$RUNNER_TEMP/fix.json"; rc=$?
+          else
+            python3 scripts/maintainer.py fix "$T" --key-file "$RUNNER_TEMP/model-key" > "$RUNNER_TEMP/fix.json"; rc=$?
+          fi
+          cat "$RUNNER_TEMP/fix.json"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          [ "$rc" = 0 ] && git commit -q -m "$TITLE" -m "Ergon-Fix: #$N" || true
+
+      - name: Say it was refused or could not be done
+        if: steps.gate.outputs.go == 'true' && steps.fix.outputs.rc != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RC: ${{ steps.fix.outputs.rc }}
+        run: |
+          . scripts/maintainer-lib.sh
+          detail=$(jq -r '.refused // [] | join("; ")' "$RUNNER_TEMP/fix.json" 2>/dev/null || true)
+          summary=$(jq -r '.summary // ""' "$RUNNER_TEMP/fix.json" 2>/dev/null || cat "$RUNNER_TEMP/fix.json")
+          if [ "$RC" = 4 ]; then say ergon-refused "Not shipped: the fix I wrote was refused by the safety rules (${detail}). A person needs to look at this one."
+          else say ergon-failed "Ergon could not fix this by itself: ${summary:-the fixing step stopped}. A person needs to look at this one."; fi
+          exit 1
+
+      - name: Push the branch and run all the tests on it
+        id: ci
+        if: steps.gate.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.fix.outputs.branch }}
+          TARGET: ${{ steps.ticket.outputs.target }}
+        run: |
+          set -uo pipefail
+          . scripts/maintainer-lib.sh
+          push "$BRANCH"
+          summary=$(jq -r .summary "$RUNNER_TEMP/fix.json" 2>/dev/null || true)
+          [ "$N" != 0 ] && gh pr create --base "$TARGET" --head "$BRANCH" --title "$TITLE" --body "Written by Ergon's maintainer for #$N. ${summary}" >/dev/null 2>&1 || true
+          # Events made with this job's token start no other workflow, except one started by name.
+          gh workflow run ci.yml --ref "$BRANCH"
+          id=""
+          for _ in $(seq 30); do
+            sleep 10
+            id=$(gh run list --workflow ci.yml --branch "$BRANCH" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$id" ] && break
+          done
+          [ -n "$id" ] || { say ergon-failed "The tests never started for the fix."; exit 1; }
+          url=$(gh run view "$id" --json url --jq .url)
+          if ! gh run watch "$id" --exit-status --interval 30 >/dev/null 2>&1; then
+            say ergon-failed "The fix did not pass the tests ($url), so nothing was merged."; exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Merge it
+        id: land
+        if: steps.gate.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.fix.outputs.branch }}
+          TARGET: ${{ steps.ticket.outputs.target }}
+        run: |
+          set -uo pipefail
+          . scripts/maintainer-lib.sh
+          for try in 1 2 3; do
+            git fetch -q origin "$TARGET"
+            git checkout -q -B land "origin/$TARGET"
+            if ! git merge --squash -q "$BRANCH"; then
+              git reset -q --hard; say ergon-failed "The code moved on and the fix no longer fits, so a person needs to look at it."; exit 1
+            fi
+            git commit -q -m "$TITLE" -m "Ergon-Fix: #$N"
+            clean cargo check --locked --tests || { say ergon-failed "The fix did not compile on top of the latest code."; exit 1; }
+            if push HEAD:"$TARGET"; then echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0; fi
+          done
+          say ergon-failed "Could not merge the fix after three tries."; exit 1
+
+      - name: Hand the AI key to the check
+        if: steps.land.outputs.sha != ''
+        env:
+          KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: umask 077; printf %s "$KEY" > "$RUNNER_TEMP/model-key"
+
+      # The same six tasks the nightly check runs, on exactly the commit that was just merged. A bad run is repeated once, so a
+      # busy AI service does not undo a good fix.
+      - name: Check the merged commit with the real AI
+        id: check
+        if: steps.land.outputs.sha != ''
+        run: |
+          set -uo pipefail
+          . scripts/maintainer-lib.sh
+          clean cargo build --locked --bin ergon || { echo "green=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          green=false
+          for try in 1 2; do
+            if python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --min-pass 0.5 --out "$RUNNER_TEMP/eval.json" main=target/debug/ergon | tee "$RUNNER_TEMP/eval.txt"; then green=true; break; fi
+            sleep 90
+          done
+          rm -f "$RUNNER_TEMP/model-key"
+          { echo '```'; tail -n 1 "$RUNNER_TEMP/eval.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "green=$green" >> "$GITHUB_OUTPUT"
+
+      - name: Release it, or take it back
+        if: steps.land.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ steps.ticket.outputs.target }}
+          LAND: ${{ steps.land.outputs.sha }}
+          GREEN: ${{ steps.check.outputs.green }}
+          CI_URL: ${{ steps.ci.outputs.url }}
+        run: |
+          set -uo pipefail
+          . scripts/maintainer-lib.sh
+          if [ "$GREEN" = true ]; then
+            ok=false
+            for try in 1 2 3; do
+              git fetch -q origin "$TARGET"; git reset -q --hard "origin/$TARGET"
+              v=$(python3 scripts/maintainer.py bump "$TITLE" "$N") || exit 1
+              git commit -q -am "Release $v" -m "Ergon-Fix: #$N"
+              push HEAD:"$TARGET" && { ok=true; break; }
+            done
+            [ "$ok" = true ] || { say ergon-failed "The fix is merged and checked but the release could not be prepared. A person needs to look."; exit 1; }
+            [ "$TARGET" = "$DEFAULT_BRANCH" ] && gh workflow run release.yml --ref "$TARGET"
+            say ergon-shipped "Fixed in $v. All the tests passed ($CI_URL) and the real-model check passed on the merged code. Every box's updater now offers it."
+            [ "$N" = 0 ] || gh issue close "$N" >/dev/null || true
+          else
+            ok=false
+            for try in 1 2 3; do
+              git fetch -q origin "$TARGET"; git reset -q --hard "origin/$TARGET"
+              git revert --no-edit "$LAND" >/dev/null || { git revert --abort; say ergon-failed "The real-model check failed after the fix was merged, and it could not be taken back cleanly. A person needs to look now."; exit 1; }
+              git commit -q --amend -m "Take back: $TITLE" -m "Ergon-Fix: #$N (the real-model check failed)"
+              push HEAD:"$TARGET" && { ok=true; break; }
+            done
+            [ "$ok" = true ] || { say ergon-failed "The real-model check failed after the fix was merged and taking it back did not push. A person needs to look now."; exit 1; }
+            say ergon-reverted "The real-model check failed twice after the fix was merged, so it was taken back and nothing was released."
+            exit 1
+          fi
