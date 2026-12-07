@@ -762,7 +762,7 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
-/// Waits its turn in the shared line for this key, tells the person if it has to wait, then calls the model.
+/// Waits its turn in the shared line for this key (fair per person: each person's data folder is their own), tells the person if it has to wait, then calls the model.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
     session: &str,
@@ -788,7 +788,7 @@ fn call_model_with_usage_streaming_raw(
         }
     };
     let mut waited = false;
-    let permit = crate::model_gate::enter(&lane, stream_target.map_or("", |t| t.person_id), |ahead| {
+    let permit = crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
         waited = true;
         note(false, ahead);
     })?;
