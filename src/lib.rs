@@ -3756,7 +3756,8 @@ fn run_loop(
                 return Err("run stopped early: this experiment is behind the others".to_string());
             }
             let total_spent = gate.prior_spent_usd + run_usage.cost_usd;
-            if gate.hard_cap && queued.is_empty() && (total_spent >= gate.retainer_budget_usd || total_spent + next_cost > gate.retainer_budget_usd + 1e-9) {
+            // Looks already lined up cost nothing, so only a new model call is held to the estimate.
+            if gate.hard_cap && (total_spent >= gate.retainer_budget_usd || (queued.is_empty() && total_spent + next_cost > gate.retainer_budget_usd + 1e-9)) {
                 return Ok(LoopOutcome {
                     summary: format!(
                         "Stopped at its spend cap (${:.4} of ${:.4}).",
