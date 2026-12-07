@@ -41,7 +41,7 @@ const dialogSlots: Slots = {
     </MorphingDialogClose>
   ),
   CloseAction: ({ children, onClick }) => (
-    <MorphingDialogClose ariaLabel="Customize assistant" onClick={onClick} className="static rounded-lg border border-input bg-popover px-3 py-1.5 text-sm font-medium text-ink hover:bg-board focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+    <MorphingDialogClose ariaLabel={typeof children === "string" ? children : undefined} onClick={onClick} className="static rounded-lg border border-input bg-popover px-3 py-1.5 text-sm font-medium text-ink hover:bg-board focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
       {children}
     </MorphingDialogClose>
   ),

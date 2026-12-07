@@ -1,4 +1,4 @@
-//! Hy4 models (and any model with ERGON_REASONING_EFFORT=auto) think while planning and right after reading data,
+//! Speed habits of the agent loop. Hy4 models (and any model with ERGON_REASONING_EFFORT=auto) think while planning and right after reading data,
 //! and answers straight away otherwise. Its own test binary: the setting is process-wide.
 
 use ergon_rs::Config;
@@ -24,15 +24,9 @@ fn body_of(stream: &TcpStream) -> String {
     String::from_utf8_lossy(&b).into_owned()
 }
 
-#[test]
-fn auto_thinks_to_plan_and_after_reading_only() {
-    std::env::remove_var("ERGON_REASONING_EFFORT"); // the hy4 default
+/// Runs one chat message against a scripted model and returns every request the model got.
+fn run(replies: Vec<Value>, message: &str) -> Vec<Value> {
     std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
-    let replies = [
-        json!({"tool": "read_file", "args": {"path": "stock.csv"}}),
-        json!({"tool": "list_dir", "args": {"path": "."}}),
-        json!({"done": true, "summary": "Only 4 blankets are on hand."}),
-    ];
     let model = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = model.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -46,7 +40,7 @@ fn auto_thinks_to_plan_and_after_reading_only() {
             let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len());
         }
     });
-    let root = std::env::temp_dir().join(format!("ergon-think-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("ergon-think-{}-{port}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let workspace = root.join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
@@ -58,12 +52,32 @@ fn auto_thinks_to_plan_and_after_reading_only() {
     std::thread::spawn(move || {
         let _ = ergon_rs::serve(app, cfg);
     });
-    let body = json!({"message": "How many blankets are in stock.csv?", "thread_id": "main"}).to_string();
+    let body = json!({"message": message, "thread_id": "main"}).to_string();
     let mut c = TcpStream::connect(("127.0.0.1", app_port)).unwrap();
     write!(c, "POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     let mut raw = String::new();
     c.read_to_string(&mut raw).unwrap();
     assert!(raw.starts_with("HTTP/1.1 200"), "{raw}");
-    let efforts: Vec<String> = seen.lock().unwrap().iter().filter(|b| b["messages"].to_string().contains("blankets are in stock")).map(|b| b["reasoning_effort"].as_str().unwrap_or("").to_string()).collect();
+    let all = seen.lock().unwrap().clone();
+    all.into_iter().filter(|b| b["messages"].to_string().contains(message)).collect()
+}
+
+#[test]
+fn auto_thinks_to_plan_and_after_reading_only() {
+    std::env::remove_var("ERGON_REASONING_EFFORT"); // the hy4 default
+    let replies = vec![
+        json!({"tool": "read_file", "args": {"path": "stock.csv"}}),
+        json!({"tool": "list_dir", "args": {"path": "."}}),
+        json!({"done": true, "summary": "Only 4 blankets are on hand."}),
+    ];
+    let efforts: Vec<String> = run(replies, "How many blankets are in stock.csv?").iter().map(|b| b["reasoning_effort"].as_str().unwrap_or("").to_string()).collect();
     assert_eq!(efforts, ["high", "high", "none"], "plan, make sense of the read, then just finish");
+}
+
+#[test]
+fn a_long_fruitless_search_is_told_to_stop_and_ask() {
+    let search = json!({"tool": "search_files", "args": {"query": "Okafor time log"}});
+    let bodies = run(vec![search; 7], "Find my time log for Okafor");
+    let told = bodies.iter().position(|b| b["messages"].to_string().contains("looked in 6 places")).expect("told to stop");
+    assert_eq!(told, 6, "after the sixth search in a row, once");
 }
