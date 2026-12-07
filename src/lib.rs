@@ -4311,7 +4311,9 @@ fn run_loop(
         if ok && tool == "emit_ui_card" {
             if let Ok(parsed_card) = serde_json::from_str::<Value>(&result_text) {
                 if let Ok(card) = crate::contracts::UiCard::from_json(&parsed_card["card"]) {
-                    if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
+                    if let Some(i) = ui_cards_acc.iter().position(|c| c.id() == card.id()) {
+                        ui_cards_acc[i] = card.clone();
+                    } else {
                         ui_cards_acc.push(card.clone());
                     }
                     publish_ui_card_upsert(live, thread_id, "", &card);
