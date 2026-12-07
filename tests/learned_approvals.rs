@@ -231,6 +231,13 @@ fn a_connected_outlook_account_earns_the_same_trust() {
     let args = json!({"to": "pat@demo.example", "subject": "Delivery", "body": "See you Friday."});
     let send = || ergon_rs::plugins::execute_plugin_action(&cfg, "outlook-mail", "send_mail", None, &args, "").unwrap().0;
     let pending = |kind: &str| records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["status"] == "pending" && d["kind"] == kind);
+    send();
+    let first = pending("plugin_action").unwrap();
+    // The person is asked in words: who, what about, what it says.
+    assert_eq!(first["title"], "Send this email?");
+    assert_eq!(first["summary"], "Email to pat@demo.example: Delivery");
+    assert_eq!(first["detail"], "To: pat@demo.example\nSubject: Delivery\n\nSee you Friday.");
+    records::resolve_decision(&cfg, first["id"].as_str().unwrap(), false).unwrap();
     for _ in 0..5 {
         assert!(send().contains("parked"), "held until trusted");
         let id = pending("plugin_action").unwrap()["id"].as_str().unwrap().to_string();

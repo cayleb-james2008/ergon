@@ -2755,6 +2755,17 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
         ("publish_website", _) => ("Publish the website?".to_string(), None),
+        ("run_plugin_action" | "invoke_connector", _) => {
+            let inner = ["args", "payload"].iter().find_map(|k| args.get(*k).filter(|v| v.is_object()));
+            let mut call = inner.unwrap_or(args).clone();
+            // Without an inner object the call itself is read, minus what only names the route.
+            if let (None, Some(map)) = (inner, call.as_object_mut()) {
+                for k in ["action", "plugin_id", "connector_id", "id", "method"] {
+                    map.remove(k);
+                }
+            }
+            (ui_cards::plain_args(&call), None)
+        }
         // The agent's own words for what it wants a yes on, not the note it was handed back.
         ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
         _ => {
@@ -4409,7 +4420,7 @@ fn run_loop(
                 "run_plugin_action" | "invoke_connector" => (
                     "Sends information outside Ergon.".to_string(),
                     "high",
-                    Some(truncate(&args.to_string(), 600)),
+                    None,
                 ),
                 "run_cli_adapter" => (
                     "Runs a program.".to_string(),
@@ -4430,7 +4441,7 @@ fn run_loop(
             let (question, detail) = plain_ask(&tool, &args, &result_text);
             let card = ui_cards::permission_gate_card(
                 &decision_id,
-                &tool,
+                if tool == "run_plugin_action" && args["action"] == "send_mail" { "send_mail" } else { &tool },
                 path_opt,
                 &question,
                 &impact,
@@ -7621,6 +7632,15 @@ mod v010_hardening_tests {
 #[cfg(test)]
 mod answer_source_tests {
     use super::*;
+
+    #[test]
+    fn a_send_card_reads_as_words_not_the_raw_call() {
+        let args = json!({"_thread": "main", "action": "send_mail", "plugin_id": "outlook-mail",
+            "args": {"body": "Hello,\nSee you Friday.", "subject": "Delivery", "to": "pat@demo.example"}});
+        let (question, extra) = plain_ask("run_plugin_action", &args, "parked for your person's approval (decision d1-1): x");
+        assert_eq!(question, "To: pat@demo.example\nSubject: Delivery\n\nHello,\nSee you Friday.");
+        assert_eq!(extra, None);
+    }
 
     #[test]
     fn an_answer_ends_with_what_the_run_really_opened() {

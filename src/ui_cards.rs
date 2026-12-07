@@ -239,6 +239,43 @@ pub fn undo_delete_card(person_data_dir: &Path, workspace_dir: &Path, path: &str
     })
 }
 
+/// One value of a call in words: a name or an address out of an object, a list joined with commas.
+pub fn words(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.trim().to_string(),
+        Value::Array(a) => a.iter().map(words).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
+        Value::Object(o) => ["email", "address", "name", "filename", "path"].iter().find_map(|k| o.get(*k)?.as_str()).map_or_else(|| v.to_string(), str::to_string),
+        other => other.to_string(),
+    }
+}
+
+/// What a person reads before saying yes to something leaving Ergon: who it goes to and what it says, never the raw call.
+pub fn plain_args(args: &Value) -> String {
+    const FIRST: [&str; 4] = ["to", "cc", "bcc", "subject"];
+    const BODY: [&str; 4] = ["body", "message", "text", "content"];
+    let Some(map) = args.as_object() else { return words(args) };
+    let mut keys: Vec<&String> = map.keys().filter(|k| !k.starts_with('_')).collect();
+    keys.sort_by_key(|k| (BODY.contains(&k.as_str()), FIRST.iter().position(|f| *f == k.as_str()).unwrap_or(FIRST.len())));
+    let mut lines = Vec::new();
+    for key in keys {
+        let value = words(&map[key]);
+        if value.is_empty() {
+            continue;
+        }
+        if BODY.contains(&key.as_str()) {
+            lines.push(format!("\n{value}"));
+        } else {
+            let label = key.replace('_', " ");
+            let mut chars = label.chars();
+            let first: String = chars.next().into_iter().flat_map(char::to_uppercase).collect();
+            lines.push(format!("{first}{}: {value}", chars.as_str()));
+        }
+    }
+    let text = lines.join("\n");
+    if text.chars().count() > 500 { format!("{}…", text.chars().take(500).collect::<String>()) } else { text }
+}
+
 /// Build a validated `PermissionGateCard` for a newly parked decision.
 pub fn permission_gate_card(
     decision_id: &str,
@@ -255,7 +292,8 @@ pub fn permission_gate_card(
             _ => "Approve file deletion".to_string(),
         },
         "build_tool" => "Approve new workspace tool".to_string(),
-        "run_plugin_action" => "Approve external app action".to_string(),
+        "send_mail" => "Send this email?".to_string(),
+        "run_plugin_action" => "Check this before it goes out".to_string(),
         "invoke_connector" => "Approve sending".to_string(),
         "run_cli_adapter" => "Approve running a program".to_string(),
         "desktop_action" => "Approve work on your computer".to_string(),
