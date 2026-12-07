@@ -592,6 +592,7 @@ pub(super) fn execute_routine_run_with_inputs(
     let mut history: Vec<Value> = Vec::new();
     let mut outcome: Result<AgentOutcome, String> = Err("routine has no steps".to_string());
     let mut combined_summaries: Vec<String> = Vec::new();
+    let mut stuck: Option<String> = None;
     for (idx, step_prompt) in steps.iter().enumerate() {
         let task_msg = if total_steps > 1 {
             format!(
@@ -618,7 +619,12 @@ pub(super) fn execute_routine_run_with_inputs(
                 history.push(json!({"role": "user", "content": task_msg}));
                 history.push(json!({"role": "assistant", "content": out.summary}));
                 combined_summaries.push(out.summary.clone());
+                stuck = out.summary.starts_with(crate::STUCK_PREFIX).then(|| out.summary.clone());
                 outcome = Ok(out);
+                // A step that got stuck leaves nothing for the next one to build on.
+                if stuck.is_some() {
+                    break;
+                }
             }
             Err(e) => {
                 outcome = Err(e);
@@ -632,7 +638,7 @@ pub(super) fn execute_routine_run_with_inputs(
         }
     }
     state.search_cache.invalidate(&person.id);
-    if outcome.is_ok() && pack_deliverables {
+    if outcome.is_ok() && stuck.is_none() && pack_deliverables {
         let idx = person_idx(state, person, runtime);
         let (_, items) = idx.list_files(0, Some(15), "");
         let pack_files: Vec<String> = items
@@ -675,19 +681,20 @@ pub(super) fn execute_routine_run_with_inputs(
 
     match outcome {
         Ok(agent_out) => {
-            let updated = routines::record_run(&runtime.cfg.data_dir, id, &thread_id, "finished")
+            let (saved_as, status) = if stuck.is_some() { ("error", "error") } else { ("finished", "ok") };
+            let updated = routines::record_run(&runtime.cfg.data_dir, id, &thread_id, saved_as)
                 .unwrap_or(routine);
             let rec = scheduler::new_run_record(
                 id,
                 &name,
                 started_ms,
                 finished_ms,
-                "ok",
+                status,
                 receipt_id.clone(),
                 Some(thread_id.clone()),
                 &agent_out.summary,
                 trigger,
-                None,
+                stuck.clone(),
             );
             let _ = scheduler::record_run_history(&runtime.cfg.data_dir, rec.clone());
             let hist = scheduler::list_run_history(&runtime.cfg.data_dir, Some(id), 20);
@@ -708,7 +715,7 @@ pub(super) fn execute_routine_run_with_inputs(
                     "routine_id": id,
                     "routine_name": name,
                     "trigger": trigger,
-                    "status": "ok",
+                    "status": status,
                     "thread_id": thread_id,
                     "receipt_id": receipt_id,
                     "duration_ms": rec.duration_ms,
@@ -727,7 +734,7 @@ pub(super) fn execute_routine_run_with_inputs(
                 thread_id,
                 thread: thread_v,
                 run_record: rec,
-                error: None,
+                error: stuck,
             })
         }
         Err(e) => {

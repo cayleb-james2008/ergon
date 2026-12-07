@@ -13,6 +13,11 @@ itself from the newest release (see README, "Versions and updates").
 - **Shared spaces**: any agent can share a folder of its workspace, and other people's agents work in it. Share from the sidebar ("Share a folder") or by asking your agent in words ("share my Quotes folder, Marcus can edit it, Lena can only suggest"). A space is that real folder plus its own chat. People join by invite or by a link inside the company, as *Look* (read and watch), *Suggest* (their agent proposes and the person sharing accepts on one card) or *Edit* (their agent changes the files). Several people work at once and see who is here and whose agent is working. Their agents get no accounts or files of yours: they use only what both of you may see, never your mail, connectors or private folders. Every change is named and can be put back with one button or in words; a save over someone's newer version is held beside theirs, side by side, until someone picks; the activity list records who asked for what. The agent does all of it through one `space` tool, the screen is a thin layer over the same actions. Proof: `tests/spaces.rs`, `frontend/e2e/spaces.mjs` (four browsers, a phone), `scripts/spaces_proof.py` (real model).
 - `waiting` table in the company records: mail not yet answered plus jobs on hold, so "what needs an answer today" is one look instead of many.
 
+### Changed
+- **Stops going in circles**: when one step keeps giving the same answer (the same failure four times, or the same unchanged look about six times), the agent is told to stop and ask. If it repeats the step anyway, the run ends with what it tried and one question, and a goal, workflow step or routine that ends this way is not marked finished. Waiting on a helper and repeated clicks or key presses do not count.
+- **Long jobs keep your request in view**: the request stays word for word after older turns are summarised, and is repeated when few steps remain.
+- **A job that cannot finish tells you:** when a tracked job runs out of steps or breaks off, the main chat now says so, instead of only the job's own thread.
+
 ## 0.51.7 - 2026-12-07
 
 ### Added

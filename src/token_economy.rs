@@ -210,6 +210,21 @@ fn normalize_error_signature(raw: &str) -> String {
     out
 }
 
+/// Looks whose same answer again means nothing is changing.
+// shortcut: a successful action repeated forever is only nudged (a repeated key press can be real work); list more here if one loops.
+const SAME_ANSWER_LOOKS: [&str; 10] = ["list_dir", "read_file", "search_files", "search_vault", "query_table", "query_company_db", "recall_lessons", "memory_recall", "fetch_url", "browse_library"];
+const STUCK_FAILURES: usize = 4;
+const STUCK_LOOKS: usize = 5;
+
+/// How far a call that keeps giving one answer has gone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stuck {
+    /// Tell the agent to stop repeating and ask.
+    Warn(usize),
+    /// It did it again after being told: end the run.
+    Stop(usize),
+}
+
 /// Per-run detector for repeated failures or identical repeated tool calls.
 #[derive(Default, Debug)]
 pub struct LoopGuard {
@@ -218,11 +233,44 @@ pub struct LoopGuard {
     nudged_keys: HashSet<String>,
     total_redirects: usize,
     lookups_in_a_row: usize,
+    answers: HashMap<String, usize>,
+    made: HashSet<String>,
 }
 
 impl LoopGuard {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The second stage, after the nudges: one call giving one answer again and again will not change by being repeated.
+    pub fn stuck(&mut self, tool: &str, args: &Value, ok: bool, result_text: &str) -> Option<Stuck> {
+        // Waiting on a teammate is meant to be repeated.
+        if tool == "swarm_wait" {
+            return None;
+        }
+        let call = format!("{tool}:{}", tripwire::sha256_hex(args.to_string().as_bytes()));
+        let first_time = self.made.insert(call.clone());
+        let look = SAME_ANSWER_LOOKS.contains(&tool);
+        if ok && !look {
+            // Something new got done, so an earlier answer may now be different.
+            if first_time {
+                self.answers.clear();
+            }
+            return None;
+        }
+        let (kind, answer, limit) = if ok { ("ok", result_text.to_string(), STUCK_LOOKS) } else { ("err", normalize_error_signature(result_text), STUCK_FAILURES) };
+        let times = self.answers.entry(format!("{kind}:{call}:{answer}")).or_insert(0);
+        *times += 1;
+        match (*times).cmp(&limit) {
+            std::cmp::Ordering::Less => None,
+            std::cmp::Ordering::Equal => Some(Stuck::Warn(*times)),
+            std::cmp::Ordering::Greater => Some(Stuck::Stop(*times)),
+        }
+    }
+
+    /// Older results just left the conversation, so asking for one again is not going in circles.
+    pub fn forget_looks(&mut self) {
+        self.answers.retain(|key, _| !key.starts_with("ok:"));
     }
 
     pub fn observe(
@@ -999,6 +1047,37 @@ pub fn compact_history_tool_outputs(messages: &mut [Value], keep_recent_messages
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_same_answer_again_and_again_is_stuck_and_real_polling_is_not() {
+        let args = json!({"path": "count.csv"});
+        let mut g = LoopGuard::new();
+        let fails: Vec<_> = (0..5).map(|_| g.stuck("read_file", &args, false, "error: no such file")).collect();
+        assert_eq!(fails, [None, None, None, Some(Stuck::Warn(4)), Some(Stuck::Stop(5))]);
+
+        let mut g = LoopGuard::new();
+        assert!((0..20).all(|i| g.stuck("read_file", &args, true, &format!("row {i}")).is_none()), "a changing answer is real polling");
+        assert!((0..20).all(|_| g.stuck("swarm_wait", &args, true, "nothing yet").is_none()), "waiting is meant to repeat");
+        assert!((0..20).all(|_| g.stuck("desktop_action", &args, true, "pressed").is_none()), "a repeated action may be real work");
+
+        let mut g = LoopGuard::new();
+        let looks: Vec<_> = (0..5).map(|_| g.stuck("list_dir", &args, true, "a.csv")).collect();
+        assert_eq!(looks[3..], [None, Some(Stuck::Warn(5))]);
+
+        // So does losing the earlier results from the conversation; a failure still counts.
+        let mut g = LoopGuard::new();
+        (0..4).for_each(|_| assert_eq!(g.stuck("list_dir", &args, true, "a.csv"), None));
+        (0..3).for_each(|_| assert_eq!(g.stuck("read_file", &args, false, "error: no such file"), None));
+        g.forget_looks();
+        assert_eq!(g.stuck("list_dir", &args, true, "a.csv"), None);
+        assert_eq!(g.stuck("read_file", &args, false, "error: no such file"), Some(Stuck::Warn(4)));
+
+        // Doing something new starts the count again.
+        let mut g = LoopGuard::new();
+        (0..3).for_each(|_| assert_eq!(g.stuck("read_file", &args, false, "error: no such file"), None));
+        g.stuck("write_file", &args, true, "wrote");
+        assert_eq!(g.stuck("read_file", &args, false, "error: no such file"), None);
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
