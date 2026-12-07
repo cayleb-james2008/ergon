@@ -190,7 +190,7 @@ try {
       await mm.waitForSelector("#today-view h1", { timeout: 15000 });
       await mm.getByRole("button", { name: /menu|navigation/i }).first().click().catch(() => {});
       await mm.getByRole("button", { name: "Library", exact: true }).first().click();
-      await mm.getByRole("button", { name: "Open", exact: true }).first().click();
+      await mm.getByRole("listitem").filter({ hasText: "Furniture estimator" }).getByRole("button", { name: "Open", exact: true }).click();
       const frame = mm.frameLocator('iframe[title="Furniture estimator"]');
       await frame.getByRole("heading", { name: "Furniture estimator" }).waitFor({ timeout: 10000 });
       await frame.getByRole("button", { name: "Get a quote" }).click();
