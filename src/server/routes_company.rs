@@ -47,6 +47,27 @@ pub(super) fn try_route_company_work(
             let brief = records::build_brief(&runtime.cfg, &person.name, &suite, &lib);
             respond_json(stream, 200, &brief)
         }
+        // Messages that go without asking: the list, the one-tap off, and the administrator's switch.
+        ("GET", "/api/trust") => {
+            let mut v = crate::trust::status(&runtime.cfg.data_dir);
+            v["can_switch"] = json!(!auth_enforced || principal.is_some_and(|p| p.role.is_admin()));
+            respond_json(stream, 200, &v)
+        }
+        ("POST", "/api/trust/revoke") => {
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            crate::trust::forget(&runtime.cfg.data_dir, body["key"].as_str().unwrap_or(""));
+            respond_json(stream, 200, &json!({"ok": true}))
+        }
+        ("POST", "/api/trust/switch") => {
+            if auth_enforced && !principal.is_some_and(|p| p.role.is_admin()) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            match crate::trust::set_enabled(&root_cfg.data_dir, body["enabled"] != false) {
+                Ok(()) => respond_json(stream, 200, &json!({"ok": true})),
+                Err(e) => respond_err(stream, 500, &e),
+            }
+        }
         ("GET", "/api/today") => {
             let mut today = records::build_today(&runtime.cfg);
             // Tripwire events from today join the stream — warnings and

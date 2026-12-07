@@ -36,6 +36,7 @@ import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill, Tag } from "@/parts";
 import { BackupsPanel } from "@/shell/BackupsPanel";
 import { ImportPanel } from "@/shell/ImportPanel";
+import { TrustPanel } from "@/shell/TrustPanel";
 import { ConnectionsPanel } from "@/views/ConnectionsPanel";
 import { ModelKeyPanel } from "@/shell/ModelKeyPanel";
 import { PasswordPanel } from "@/shell/PasswordPanel";
@@ -447,6 +448,7 @@ export function SettingsSheet({
             <ExpandableContent preset="fade" keepMounted inert={!moreOpen} className="-mx-1">
             <div className="flex flex-col gap-5 px-1 pt-2 pb-1">
           <ConnectionsPanel />
+          <TrustPanel />
           {auth?.user && <ModelKeyPanel />}
           {auth?.user && <PasswordPanel />}
           {auth?.user && <TwoStepPanel />}

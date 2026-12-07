@@ -599,6 +599,10 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
             return Err("only a message still waiting for your yes can be changed".to_string());
         }
         d["payload"]["body"] = json!(new_body);
+        d["edited"] = json!(true);
+        if let Some(key) = d["trust_key"].as_str() {
+            crate::trust::forget(person_data_dir, key);
+        }
         let text = d["payload"].to_string();
         let sha = crate::tripwire::sha256_hex(text.as_bytes());
         let old_sha = d["payload_sha256"].as_str().unwrap_or("").to_string();
@@ -701,6 +705,9 @@ pub fn resolve_decision(
         save_array(&path, "decisions", &items);
         Ok((decision, outcome, kind))
     })?;
+
+    // Every yes and no passes through here, so this is where trust is earned and lost.
+    crate::trust::note(&cfg.data_dir, &decision, approve);
 
     if kind == "connector_delivery" {
         if approve {
