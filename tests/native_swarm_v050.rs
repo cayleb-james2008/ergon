@@ -1179,3 +1179,38 @@ fn http_routes_over_tcp_and_zero_rpg_ranks_in_session_manager() {
     assert_eq!(kill_r.status, 200);
     assert_eq!(kill_r.json_value()["swarm"]["status"], json!("killed"));
 }
+
+#[test]
+fn a_worker_can_start_from_a_shared_library_helper_and_a_made_up_helper_can_be_shared() {
+    let env = TestEnv::new("profile");
+    let call = |args: Value| execute_swarm_tool_with_events(&env.person_cfg, &env.ctx, "swarm", &args, None).unwrap();
+    let args = |profile: &str| json!({"action": "add", "name": "scout", "brief": "Check the crews sheet.", "profile": profile, "_swarm_id": "t1"});
+    let err = call(args("no-such-helper")).unwrap_err();
+    assert!(err.contains("no helper 'no-such-helper'"), "{err}");
+    {
+        let mut lib = env.ctx.library.lock().unwrap();
+        lib.publish_subagent("Crew planner", "Plans install crews.", "You plan install crews carefully.", "alice").unwrap();
+    }
+    let ok = call(args("crew-planner")).unwrap();
+    assert!(ok.contains("scout"), "{ok}");
+    let item = env.ctx.library.lock().unwrap().get("crew-planner").unwrap();
+    assert_eq!((item.kind.as_str(), item.instructions.as_str()), ("subagent", "You plan install crews carefully."));
+}
+
+#[test]
+fn a_worker_that_finishes_wakes_the_coordinator_with_its_summary() {
+    let env = TestEnv::new("worker-report");
+    let mock_addr = start_mock_model(vec![r#"{"done":true,"summary":"checked the crews sheet"}"#.to_string()]);
+    let mut cfg = env.person_cfg.clone();
+    cfg.model_base_url = format!("http://{mock_addr}/v1");
+    cfg.model_id = "mock-llm".to_string();
+    cfg.api_key = Some("mock-key".to_string());
+    let sw_dir = board::person_swarm_dir(&cfg.data_dir, "sw-report").unwrap();
+    let handle = scheduler::open_or_create_swarm(&sw_dir, "sw-report", "Report", "alice", None, &cfg, &env.cfg.data_dir, None, Some(env.ctx.clone())).unwrap();
+    handle.add_workers("coordinator", "scout", "Check crews", None, None, None, None, None, None, None, None, None).unwrap();
+    // Mentions only, and no help from the worker's own post_message: the finish itself must wake the coordinator.
+    let got = handle.swarm_wait("coordinator", 0, true, Some(Duration::from_secs(6))).unwrap();
+    assert!(!got.timed_out);
+    assert!(got.messages.iter().any(|m| m.agent == "scout" && m.text.contains("checked the crews sheet")));
+    let _ = handle.kill_swarm();
+}
