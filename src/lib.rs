@@ -3530,6 +3530,7 @@ fn run_loop(
     let mut json_retries = 0usize;
     let mut claim_checked = false;
     let mut last_tool = String::new();
+    let mut lookups = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
     loop {
@@ -4262,6 +4263,13 @@ fn run_loop(
         if let Some(nudge) = loop_nudge {
             spotlighted.push_str("\n\n");
             spotlighted.push_str(&nudge);
+        }
+        // Searching store after store for something that isn't there is the slowest way to say so.
+        let looked = matches!(tool.as_str(), "search_files" | "search_vault" | "recall_lessons" | "memory_recall" | "list_dir")
+            || (!ok && matches!(tool.as_str(), "read_file" | "query_table"));
+        lookups = if looked { lookups + 1 } else { 0 };
+        if lookups == 6 {
+            spotlighted.push_str("\n\nNote: you have looked in 6 places in a row. If it isn't there, stop searching: tell your person what you checked and ask where it is.");
         }
         // Work that stops at the limit gives the person nothing, so the agent hears it coming.
         let steps_left = (step_cap - local_steps).min(total_budget_cap.saturating_sub(*budget));

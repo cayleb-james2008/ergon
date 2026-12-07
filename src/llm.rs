@@ -32,6 +32,7 @@ pub fn retry_delay(attempt: u32, retry_after: Option<&str>) -> std::time::Durati
 
 const MODEL_ATTEMPTS: u32 = 4;
 const BROKEN_ANSWER: &str = "reading model SSE stream failed";
+const EMPTY_ANSWER: &str = "model SSE stream ended with no assistant content or tool_calls";
 const MODEL_RETRY_BUDGET: std::time::Duration = std::time::Duration::from_secs(150);
 const MAX_SSE_STREAM_BYTES: usize = 2 * 1024 * 1024;
 
@@ -525,7 +526,7 @@ fn finalize_sse_reply(
     if let Some(err) = sse_error {
         return Err(format!("model SSE stream error: {err}"));
     }
-    Err("model SSE stream ended with no assistant content or tool_calls".to_string())
+    Err(EMPTY_ANSWER.to_string())
 }
 
 fn parse_single_json_model_response(
@@ -741,7 +742,8 @@ pub fn call_model_with_usage_streaming(
     // An answer that broke off halfway is asked for again, so one dropped connection does not end a long task.
     for attempt in 1..3 {
         match &answer {
-            Err(e) if e.starts_with(BROKEN_ANSWER) && !e.contains("timed out") => {
+            // A stream that went quiet or ended empty is asked again: the next answer usually comes at once.
+            Err(e) if e.starts_with(BROKEN_ANSWER) || e.starts_with(EMPTY_ANSWER) => {
                 crate::logging::warn("ergon::model", &format!("ergon: {e}; asking again"));
                 std::thread::sleep(retry_delay(attempt, None));
                 answer = ask();
@@ -816,7 +818,8 @@ fn call_model_with_usage_streaming_raw(
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(|s| s.clamp(10, 900))
-        .unwrap_or(300);
+        // A streaming model sends something every few seconds while it works; 90 s of silence means it stalled.
+        .unwrap_or(if stream_target.is_some() { 90 } else { 300 });
     let agent = crate::tls::agent()
         .timeout_connect(std::time::Duration::from_secs(15))
         .timeout_read(std::time::Duration::from_secs(read_timeout_secs))
