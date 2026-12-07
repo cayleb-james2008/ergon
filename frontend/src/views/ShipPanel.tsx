@@ -68,7 +68,7 @@ export function ShipPanel() {
                 {f.lines ? ` · ${f.lines} lines in ${f.files?.length ?? 0} ${f.files?.length === 1 ? "file" : "files"} · ${RISK[f.risk ?? "normal"]}` : ""}
                 {f.result?.version ? ` · ${f.result.version}` : ""}
               </p>
-              {(f.result?.error || f.undo?.reason) && <p className="text-xs break-words text-ink-3">{f.result?.error ?? f.undo?.reason}</p>}
+              {(f.result?.error || f.undo?.reason) && <p className="text-xs break-words text-ink-3">{(f.result?.error ?? f.undo?.reason ?? "").split(" (")[0]}</p>}
               {f.patch && (
                 <details className="mt-1 text-xs text-ink-3">
                   <summary>See the change</summary>
