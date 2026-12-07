@@ -1947,12 +1947,22 @@ pub fn memory_for_prompt(memory: &str) -> String {
     )
 }
 
-fn recent_prefs(memory: &str) -> Vec<String> {
-    let mut prefs = standing_preferences(memory);
-    if prefs.len() > PREFS_IN_PROMPT {
-        prefs.drain(..prefs.len() - PREFS_IN_PROMPT);
+/// The learned preferences a prompt carries. Past 60, the newest 30 stay and the other places go to older ones that
+/// share words with the task (newest first among equals), so what a person taught is not lost to age alone.
+fn recent_prefs(memory: &str, task: Option<&str>) -> Vec<String> {
+    let prefs = standing_preferences(memory);
+    if prefs.len() <= PREFS_IN_PROMPT {
+        return prefs;
     }
-    prefs
+    let split = prefs.len() - PREFS_IN_PROMPT / 2;
+    let words = |s: &str| -> std::collections::HashSet<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 4).map(String::from).collect() };
+    let want = words(task.unwrap_or(""));
+    let mut older: Vec<(usize, usize)> = prefs[..split].iter().enumerate().map(|(i, p)| (words(p).intersection(&want).count(), i)).collect();
+    older.sort_by(|a, b| b.cmp(a));
+    older.truncate(PREFS_IN_PROMPT - (prefs.len() - split));
+    let mut keep: Vec<usize> = older.into_iter().map(|(_, i)| i).chain(split..prefs.len()).collect();
+    keep.sort_unstable();
+    keep.into_iter().map(|i| prefs[i].clone()).collect()
 }
 
 pub fn active_engagement_prompt_block(
@@ -2108,7 +2118,7 @@ fn system_prompt_for_session(
     let companion_name = companion.name.clone();
     let identity_block = agent_identity::prompt_block(&companion);
     let full_memory = cfg.read_memory();
-    let prefs = recent_prefs(&full_memory);
+    let prefs = recent_prefs(&full_memory, task);
     let memory = memory_for_prompt(&full_memory);
     let prefs_block = if prefs.is_empty() {
         "(none yet — learn how this person works as you go, and record it with update_memory)".to_string()
@@ -2885,7 +2895,7 @@ fn subagent_system_prompt(
             .map(|b| format!("\n\n         {b}"))
             .unwrap_or_default();
     let memory = cfg.read_memory();
-    let prefs = recent_prefs(&memory);
+    let prefs = recent_prefs(&memory, None);
     let prefs_block = if prefs.is_empty() {
         "(none yet)".to_string()
     } else {
