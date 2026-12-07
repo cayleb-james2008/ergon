@@ -216,8 +216,8 @@ await reset();
       return { pass, detail: thread.replace(/\s+/g, " ").slice(0, 160) };
     });
 
-    await step("the finished reply offers Share with team, Run on a schedule, and Share as a page", async () => {
-      const names = ["Share with team", "Run on a schedule", "Share as a page"];
+    await step("the finished reply offers Share with team, Run on a schedule, and Save to company files", async () => {
+      const names = ["Share with team", "Run on a schedule", "Save to company files"];
       const counts = [];
       for (const n of names) counts.push(await p.getByRole("button", { name: n, exact: true }).count());
       return { pass: counts.every((c) => c >= 1), detail: JSON.stringify(counts) };
@@ -446,7 +446,7 @@ await reset();
       await p.getByRole("tab", { name: "Apps" }).waitFor({ timeout: 8000 });
       const tabs = await p.getByRole("tablist", { name: "Workspace" }).getByRole("tab").allInnerTexts();
       await p.getByRole("tab", { name: "Apps" }).click();
-      await p.getByText("No company apps yet").waitFor({ timeout: 8000 });
+      await p.getByRole("button", { name: /Warehouse board/ }).waitFor({ timeout: 8000 });
       return { pass: tabs.join("|") === "Watching|Files|Apps", detail: `tabs=${tabs.join("|")}` };
     });
 

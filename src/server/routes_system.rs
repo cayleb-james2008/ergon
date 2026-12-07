@@ -1,6 +1,6 @@
 use super::*;
 
-fn admin_local_or_auth(
+pub(super) fn admin_local_or_auth(
     state: &AppState,
     req: &Request,
     principal: Option<&auth::AuthPrincipal>,

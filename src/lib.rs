@@ -65,6 +65,8 @@ pub use llm::{
 };
 pub mod logging;
 pub mod mcp;
+pub mod allowance;
+pub mod model_gate;
 pub mod model_router;
 pub mod pipelines;
 pub mod plugin_cloud;
@@ -83,6 +85,7 @@ pub mod remote_tunnel;
 pub mod routines;
 pub mod scheduler;
 pub mod search;
+pub mod shared_files;
 pub mod secret_store;
 pub mod self_heal;
 pub mod self_improve;
@@ -113,6 +116,7 @@ pub mod tools;
 pub mod tripwire;
 pub mod two_step;
 pub mod video;
+pub mod ocr;
 pub use tools::{
     check_mentions, execute_tool, execute_tool_full, export_workspace_file,
     export_workspace_file_with_options, extract_written,
@@ -1741,19 +1745,24 @@ impl Store {
         let Some(t) = self.threads.iter().find(|t| t.id == thread_id) else {
             return Vec::new();
         };
-        let turns: Vec<&ChatMessage> = t
+        let stopped = |i: usize| t.messages.get(i + 1).is_some_and(|n| n.role == "step" && n.content == "Stopped.");
+        let turns: Vec<(&ChatMessage, bool)> = t
             .messages
             .iter()
-            .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
+            .enumerate()
+            .filter(|(_, m)| matches!(m.role.as_str(), "user" | "assistant" | "error"))
+            .map(|(i, m)| (m, m.role == "user" && stopped(i)))
             .collect();
         turns
             .iter()
             .skip(turns.len().saturating_sub(12))
-            .map(|m| {
+            .map(|(m, was_stopped)| {
                 json!({
                     "role": if m.role == "user" { "user" } else { "assistant" },
                     "content": if m.role == "error" {
                         format!("{}\n(That request ended here. Go back to it only if asked.)", truncate(&m.content, 1500))
+                    } else if *was_stopped {
+                        format!("{}\n(The person pressed Stop on this request. Drop it; do not do it unless they ask again.)", truncate(&m.content, 1500))
                     } else {
                         truncate(&m.content, 1500)
                     },
@@ -2293,16 +2302,33 @@ fn system_prompt_for_session(
     let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
         .iter()
         .find(|n| remote_tunnel::is_node_connected(&n.id))
-        .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
+        .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. Before you make a quote, an invoice or another paper this company makes often, find and read their own written rules and template for it (find_files \"quote\") and follow them: discounts, delivery charges and terms are there, not in the price list. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
         .unwrap_or_default();
+    let mailbox_line: String = [("microsoft", "outlook-mail search_mail or read_inbox, outlook-calendar list_events"), ("google", "google-gmail read_inbox, google-calendar list_events")]
+        .iter()
+        .filter_map(|(suite, how)| plugin_cloud::connected_account_label(&cfg.data_dir, suite).map(|account| {
+            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
+        }))
+        .collect();
+    let signin_line: String = task
+        .map(|t| plugins::signin_wanted(&cfg.data_dir, t))
+        .unwrap_or_default()
+        .iter()
+        .map(|(_, name)| format!("A sign-in button for {name} is already showing in your person's chat. Do not tell them it is missing and do not stop: do everything else in this ask now, and end by saying in one sentence that the {name} part waits for them to press the button; they will tell you when it is done.\n"))
+        .collect();
+    let send_line = if connectors::work_email_send_ready(&cfg.data_dir) {
+        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
+    } else {
+        ""
+    };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words, and only what the tool results show was done>\"}}\n\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read right in the summary (a draft email, a list, a status), not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
          {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
@@ -2315,7 +2341,7 @@ fn system_prompt_for_session(
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Ask one short question instead of guessing at a vague ask. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2509,7 +2535,8 @@ pub struct WriteLedger {
 /// the "named but not written by this run" list.
 pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<String> {
     let base = |p: &str| {
-        p.rsplit('/')
+        let p = docs::split_sheet(p).0;
+        p.rsplit(['/', '\\'])
             .next()
             .unwrap_or(p)
             .trim()
@@ -2612,7 +2639,7 @@ fn credit_writes(
 ) {
     credit_reads(ledger, args);
     match tool {
-        "write_file" | "patch_file" => {
+        "write_file" | "patch_file" | "edit_cells" => {
             if let Some(p) = args["path"].as_str() {
                 ledger.written.push(p.to_string());
             }
@@ -2637,7 +2664,8 @@ fn credit_writes(
                 ledger.consumed.push(p.to_string());
             }
         }
-        "desktop_action" if !result_text.starts_with("parked ") => {
+        // A save that still waits for a yes has its own card.
+        "desktop_action" => {
             if let Some(name) = args["path"].as_str().and_then(|p| p.rsplit(['/', '\\']).next()) {
                 ledger.consumed.push(name.to_string());
             }
@@ -2658,6 +2686,12 @@ fn credit_writes(
         // The Rune skills name the file they produced in their
         // result text.
         "write_document" | "make_spreadsheet" | "research" | "export_file" => {
+            ledger
+                .written
+                .extend(extract_written(result_text, &cfg.workspace_dir));
+        }
+        // So do app actions that make a file here, such as a reply draft.
+        "run_plugin_action" if result_text.starts_with("wrote ") => {
             ledger
                 .written
                 .extend(extract_written(result_text, &cfg.workspace_dir));
@@ -2754,6 +2788,7 @@ fn subagent_system_prompt(
          - research {{\"topic\": \"...\", \"urls\": [\"https://...\"]}} — compile research notes from several pages.\n\
          - search_files {{\"query\": \"...\", \"path\": \".\"}} — search workspace text files.\n\
          - search_vault {{\"query\": \"...\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic chunk search across 100% of every page, slide, section, and Excel sheet.\n\
+         - edit_cells {{\"path\": \"Job list.xlsx\", \"find_column\": \"Job\", \"find_value\": \"26142\", \"set\": {{\"Status\": \"Installed\"}}}} — change cells of one row of an existing Excel workbook in place (the row is found by the value in one column, cells by their column header); everything else in the file stays as it was. Use this, not a new copy, when asked to update a spreadsheet.\n\
          - move_file {{\"from\": \"a.txt\", \"to\": \"archive/a.txt\"}} — move or rename a workspace file.\n\
          - update_memory {{\"note\": \"...\"}} — record something learned about this person.{skills}\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. Your summary goes back to the main agent, so state plainly what you produced and where.\n\n\
@@ -2898,6 +2933,14 @@ struct LoopOutcome {
     ui_cards: Vec<crate::contracts::UiCard>,
 }
 
+/// One line for a person, cut with an ellipsis.
+fn short(s: &str, max_chars: usize) -> String {
+    match s.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}…", s[..end].trim_end()),
+        None => s.to_string(),
+    }
+}
+
 fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&str>) -> String {
     if let Some(raw) = raw_thought.map(str::trim).filter(|s| !s.is_empty()) {
         let looks_like_json = raw.starts_with('{') || raw.starts_with('[');
@@ -2905,7 +2948,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             let clean = crate::contracts::scrub_user_text(&tripwire::redact(raw));
             let single_line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
             if !single_line.is_empty() {
-                return truncate(&single_line, 140);
+                return short(&single_line, 140);
             }
         }
     }
@@ -2919,20 +2962,20 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         .or_else(|| args["source_file"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s.rsplit(['/', '\\']).next().filter(|_| s.chars().count() > 48).unwrap_or(s), 48));
     let query_label = args["query"]
         .as_str()
         .or_else(|| args["topic"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s, 48));
 
     // A new document is named in its row: the chat shows no other line for it.
     let title_label = args["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s, 48));
 
     let msg = match tool {
         "list_dir" => "Checking workspace files".to_string(),
@@ -2944,7 +2987,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             Some(p) => format!("Writing {p}"),
             None => "Saving workspace file".to_string(),
         },
-        "patch_file" => match path_label {
+        "edit_cells" | "patch_file" => match path_label {
             Some(p) => format!("Updating {p}"),
             None => "Updating file contents".to_string(),
         },
@@ -2994,12 +3037,18 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
                 .unwrap_or_else(|| "a connected app".to_string());
             format!("Working in {pname}")
         }
-        "list_plugins" => "Checking connected workplace apps".to_string(),
-        "invoke_connector" => "Preparing outbound connector delivery".to_string(),
+        "list_plugins" => "Checking which apps are connected".to_string(),
+        "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
         "import_records" => "Importing older company data".to_string(),
         "tally_imported" => "Adding up imported data".to_string(),
+        "company_files" => match args["action"].as_str() {
+            Some("write" | "save") => "Saving to the company files".to_string(),
+            Some("read" | "get") => "Opening a company file".to_string(),
+            _ => "Looking through the company files".to_string(),
+        },
+        "board" => "Checking the warehouse board".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")
@@ -3387,7 +3436,7 @@ fn park_budget_gate_decision(
         .unwrap_or_else(|| {
             created = true;
             let summary = format!(
-                "Retainer budget gate reached for '{}' (${:.4} spent of ${:.2} budget)",
+                "Budget limit reached for {} (${:.4} spent of ${:.2} limit)",
                 gate.engagement_name, spent_usd, gate.retainer_budget_usd
             );
             records::add_decision_with(
@@ -3406,11 +3455,11 @@ fn park_budget_gate_decision(
             )
         });
     let msg = format!(
-        "Paused at retainer budget gate for '{}' (${:.4} spent of ${:.2} budget) — approve decision {} in Decisions to continue.",
+        "Paused at the budget limit for {} (${:.4} spent of ${:.2} limit) — approve decision {} in Decisions to continue.",
         gate.engagement_name, spent_usd, gate.retainer_budget_usd, did
     );
     let impact = format!(
-        "Retainer budget threshold reached (${:.2} limit).",
+        "Budget limit reached (${:.2}).",
         gate.retainer_budget_usd
     );
     let card = ui_cards::permission_gate_card(
@@ -3527,6 +3576,7 @@ fn run_loop(
     let mut lookups = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
+    let mut trouble_since: Option<std::time::Instant> = None;
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -3587,8 +3637,34 @@ fn run_loop(
                 }));
                 continue;
             }
+            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
+                // The next step takes this line's place.
+                publish_thought_delta(
+                    live,
+                    thread_id,
+                    &crate::contracts::ThoughtStep {
+                        id: format!("th-{}-{local_steps}", if session_tag.is_empty() { "main" } else { session_tag }),
+                        agent: label.unwrap_or("ergon").to_string(),
+                        stage: "working".to_string(),
+                        text: "The AI service is busy. Trying again".to_string(),
+                        elapsed_ms: run_t0.elapsed().as_millis() as u64,
+                        done: false,
+                        ts_ms: records::now_millis(),
+                    },
+                );
+                for _ in 0..20 {
+                    if is_cancelled(live) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                local_steps -= 1;
+                *budget -= 1;
+                continue;
+            }
             Err(e) => return Err(e),
         };
+        trouble_since = None;
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -3642,6 +3718,19 @@ fn run_loop(
                     messages.push(json!({
                         "role": "user",
                         "content": format!("You called no tool, yet your summary speaks of {}. Only report what a tool returned: check it with a tool now, or say plainly that it isn't connected.", app.name)
+                    }));
+                    continue;
+                }
+            }
+            // Names and numbers about the company's customers or orders with no lookup behind them were made up (the demo test).
+            if steps.is_empty() && !claim_checked && summary.chars().any(|c| c.is_ascii_digit()) {
+                let ask = task.to_lowercase();
+                if ask.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w.trim_end_matches('s'), "customer" | "order" | "invoice" | "client" | "quote" | "vendor" | "supplier" | "board" | "card")) {
+                    claim_checked = true;
+                    messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
+                    messages.push(json!({
+                        "role": "user",
+                        "content": "You called no tool, so those names and numbers did not come from the company's records. Look them up now with query_company_db (or import_records, board, query_table) and answer only from what it returns; if nothing is there, say so. Do not mention this check in your answer: just give the answer."
                     }));
                     continue;
                 }
@@ -3960,13 +4049,16 @@ fn run_loop(
             }
         } else if should_offer_setup_wizard(&tool, ok, &result_text) {
             let pid = args["plugin_id"].as_str().unwrap_or("");
-            if let Some(card) = ui_cards::setup_wizard_card_for_plugin(
+            // One button per app: the one shown at the start of the run is enough.
+            let provider = plugin_cloud::provider_for_plugin(pid);
+            let shown = ui_cards_acc.iter().any(|c| matches!(c, crate::contracts::UiCard::SetupWizardCard { plugin_id, status, .. } if status != "connected" && plugin_cloud::provider_for_plugin(plugin_id) == provider));
+            if let Some(card) = (!shown).then(|| ui_cards::setup_wizard_card_for_plugin(
                 &ctx.root_data_dir,
                 cfg,
                 &ctx.person_id,
                 pid,
                 "",
-            ) {
+            )).flatten() {
                 let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
                 ui_cards_acc.push(card.clone());
                 publish_ui_card_upsert(live, thread_id, "", &card);
@@ -4300,11 +4392,10 @@ fn run_delegation(
             None,
         );
     }
-    let Some(profile) = suite_items
-        .iter()
-        .find(|i| i.id == sub_id && i.kind == "subagent")
-        .cloned()
-    else {
+    let is_it = |i: &&library::LibraryItem| i.id == sub_id && i.kind == "subagent";
+    // Or one installed a moment ago, in this same run.
+    let now = || library::load_suite(&cfg.data_dir).resolved(&ctx.library.lock().unwrap());
+    let Some(profile) = suite_items.iter().find(is_it).cloned().or_else(|| now().iter().find(is_it).cloned()) else {
         return (
             format!(
                 "error: no subagent '{sub_id}' in this person's suite — delegate only to a subagent the suite carries"
@@ -4852,7 +4943,20 @@ fn run_agent_inner(
         })
         .unwrap_or(0.0);
 
-    let budget_gate_cfg = active_eng.as_ref().and_then(|(e, _)| {
+    let allowance_gate = allowance::tightest(
+        &model_router::load_routing_policy(&ctx.root_data_dir),
+        &records::load_usage_ledger(&cfg.data_dir),
+        records::now_millis(),
+    )
+    .filter(|w| !(w.reached() && records::consume_approved_budget_gate(&cfg.data_dir, "allowance").is_some()))
+    .map(|w| BudgetGateCfg {
+        engagement_id: "allowance".to_string(),
+        engagement_name: format!("your {}", w.label),
+        client_id: String::new(),
+        retainer_budget_usd: w.limit_usd,
+        prior_spent_usd: w.spent_usd,
+    });
+    let budget_gate_cfg = allowance_gate.or_else(|| active_eng.as_ref().and_then(|(e, _)| {
         if e.retainer_budget_usd <= 0.0 {
             return None;
         }
@@ -4868,7 +4972,7 @@ fn run_agent_inner(
             retainer_budget_usd: e.retainer_budget_usd,
             prior_spent_usd,
         })
-    });
+    }));
 
     let mut run_usage = records::RunUsage {
         model_id: cfg.model_id.clone(),
@@ -4962,7 +5066,17 @@ fn run_agent_inner(
 
     let mut thoughts_acc: Vec<crate::contracts::ThoughtStep> = Vec::new();
     let mut ui_cards_acc: Vec<crate::contracts::UiCard> = Vec::new();
-    let loop_out = match run_loop(
+    // An app the ask names that needs a sign-in: the button is in the chat before the agent starts.
+    if !is_resuming && !from_pipeline {
+        for (pid, _) in plugins::signin_wanted(&cfg.data_dir, task) {
+            if let Some(card) = ui_cards::setup_wizard_card_for_plugin(&ctx.root_data_dir, cfg, &ctx.person_id, pid, "") {
+                let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
+                ui_cards_acc.push(card.clone());
+                publish_ui_card_upsert(live_ctx, thread_id, "", &card);
+            }
+        }
+    }
+    let mut loop_out = match run_loop(
         cfg,
         ctx,
         store,
@@ -5053,6 +5167,8 @@ fn run_agent_inner(
             return Err(e);
         }
     };
+    let replaced = records::refresh_waiting_saves(cfg, thread_id);
+    loop_out.ui_cards.retain(|c| !matches!(c, contracts::UiCard::PermissionGateCard { decision_id, .. } if replaced.contains(decision_id)));
     let summary = tripwire::redact(&loop_out.summary);
     let steps = loop_out.steps;
     if let Some(bg_id) = loop_out.budget_gate_decision_id {
@@ -5540,6 +5656,19 @@ mod v010_hardening_tests {
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn a_stopped_request_is_marked_dropped_for_the_next_message() {
+        let mut store = Store::default();
+        let tid = store.create_thread();
+        let tid = tid.as_str();
+        for (role, text) in [("user", "make a warehouse plan"), ("step", "Stopped."), ("user", "what is 12 times 14")] {
+            store.push(tid, role, text);
+        }
+        let h = store.history_json(tid);
+        assert!(h[0]["content"].as_str().unwrap().contains("pressed Stop"), "{h:?}");
+        assert_eq!(h[1]["content"], "what is 12 times 14");
+    }
 
     #[test]
     fn recurring_handover_asks_to_learn_first() {

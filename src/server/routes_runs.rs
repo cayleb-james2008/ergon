@@ -149,15 +149,7 @@ fn settle_decision_for_card_action(
     let tid = decision["thread_id"].as_str().unwrap_or("");
     if !tid.is_empty() {
         let mut store = runtime.store.lock().unwrap();
-        store.push(
-            tid,
-            "step",
-            &format!(
-                "Decision settled — {}: {}",
-                decision["summary"].as_str().unwrap_or(""),
-                outcome
-            ),
-        );
+        store.push(tid, "step", &settled_line(&decision, &outcome));
         if let Some(path) = decision["path"]
             .as_str()
             .filter(|_| decision["kind"] == "delete")
@@ -1983,6 +1975,26 @@ pub(super) fn try_route_runs_and_chat(
                                     outcome_msg = Some(format!("Put back {}", restored.path));
                                 }
                                 Err(e) => return Some(respond_err(stream, 409, &e)),
+                            }
+                        }
+                        // A question the agent paused on: the chosen answer lets its run carry on.
+                        if let Some(label) = id.strip_prefix("choice-").and_then(|dec| {
+                            let label = choices.iter().find(|c| c.id == cid)?.label.clone();
+                            let run = pipelines::find_run_by_checkpoint_id(&runtime.cfg.data_dir, dec)?;
+                            Some((label, run.run_id))
+                        }) {
+                            let env = pipeline_exec_env(
+                                state,
+                                person,
+                                runtime,
+                                &ToolCtx {
+                                    library: state.library.clone(),
+                                    root_data_dir: state.cfg.data_dir.clone(),
+                                    person_id: person.id.clone(),
+                                },
+                            );
+                            if let Err((code, msg)) = pipelines::resume_pipeline(env, &label.1, &json!({"action": "answer", "choice": label.0}), true) {
+                                return Some(respond_err(stream, code, &msg));
                             }
                         }
                         *selected_id = Some(cid.to_string());

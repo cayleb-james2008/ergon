@@ -549,7 +549,7 @@ pub(super) fn read_request_from<S: SockStream>(
         return None;
     }
     let content_length = content_length.unwrap_or(0);
-    let body_limit = if method == "POST" && path == "/api/files/upload" {
+    let body_limit = if method == "POST" && matches!(path.as_str(), "/api/files/upload" | "/api/company/files") {
         MAX_UPLOAD_BODY_BYTES
     } else if matches!(method.as_str(), "PUT" | "PATCH") && path == "/api/files/content" {
         4 * 1_048_576
@@ -728,6 +728,15 @@ pub(super) fn refuse_head<S: SockStream>(reader: &mut BufReader<S>) -> Option<Re
 /// The note pushed into a thread when a delete is parked (EB1, ER1).
 pub fn parked_note(path: &str) -> String {
     format!("Note: {path} has NOT been deleted yet; the deletion is waiting for your approval in Decisions.")
+}
+
+/// What the thread says once a decision is settled. Work on the person's computer
+/// already reads as a sentence of its own.
+pub(super) fn settled_line(decision: &Value, outcome: &str) -> String {
+    if decision["kind"] == "pc_work" {
+        return outcome.to_string();
+    }
+    format!("Decision settled — {}: {outcome}", decision["summary"].as_str().unwrap_or(""))
 }
 
 /// Whether a Host header names this machine (DNS-rebinding guard).
@@ -1216,6 +1225,13 @@ pub(super) fn effective_cfg(state: &AppState, runtime: &PersonRuntime) -> Config
         cfg.api_key = live.api_key.clone();
     }
     if let Some(ov) = crate::load_person_model_override(&runtime.cfg.data_dir) {
+        if ov.api_key.is_some() {
+            let own = crate::model_gate::lane_key(ov.model_base_url.as_deref().unwrap_or(&cfg.model_base_url), ov.api_key.as_deref());
+            crate::model_gate::note_fallback(&own, &cfg.model_base_url, &cfg.model_id, cfg.api_key.as_deref());
+            if crate::model_gate::out_of_quota(&own) {
+                return cfg; // their own plan is used up for now: the company's model carries on
+            }
+        }
         if let Some(base) = ov.model_base_url {
             cfg.model_base_url = base;
         }

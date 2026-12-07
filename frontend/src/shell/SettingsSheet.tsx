@@ -35,6 +35,7 @@ import { FocusSheet, openThing } from "@/chrome/FocusSheet";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill, Tag } from "@/parts";
 import { BackupsPanel } from "@/shell/BackupsPanel";
+import { EmailPanel } from "@/shell/EmailPanel";
 import { ImportPanel } from "@/shell/ImportPanel";
 import { ConnectionsPanel } from "@/views/ConnectionsPanel";
 import { ModelKeyPanel } from "@/shell/ModelKeyPanel";
@@ -193,6 +194,7 @@ export function SettingsSheet({
       setContextDigest(res.data.digest);
       const filesRes = await getContextFiles();
       if (filesRes.ok) setContextFiles(filesRes.data);
+      toast.success("Refreshed what your assistant knows.");
     } else {
       toast.error(res.error || "Could not refresh assistant summary.");
     }
@@ -211,6 +213,7 @@ export function SettingsSheet({
       if (res.data.digest) setContextDigest(res.data.digest);
       const filesRes = await getContextFiles();
       if (filesRes.ok) setContextFiles(filesRes.data);
+      toast.success("Saved preference for future sessions.");
     } else {
       toast.error(res.error || "Could not save that preference.");
     }
@@ -224,6 +227,7 @@ export function SettingsSheet({
       if (res.data.digest) setContextDigest(res.data.digest);
       const filesRes = await getContextFiles();
       if (filesRes.ok) setContextFiles(filesRes.data);
+      toast.success("Removed from assistant memory.");
     } else {
       toast.error(res.error || "Could not remove that item.");
     }
@@ -237,7 +241,7 @@ export function SettingsSheet({
 
   const modeOptions: Array<{ id: UiMode; label: string; desc: string }> = [
     { id: "simple", label: "Simple", desc: "Chat with your assistant" },
-    { id: "advanced", label: "More tools", desc: "Adds the work board and extra pages" },
+    { id: "advanced", label: "More tools", desc: "Add the work board and extra views" },
   ];
 
   return (
@@ -249,7 +253,7 @@ export function SettingsSheet({
       trigger={
         <span
           className={cn(
-            "flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[15px] leading-[22px] font-medium text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink active:bg-track",
+            "flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink active:bg-track",
             collapsed && "justify-center px-0"
           )}
         >
@@ -262,16 +266,17 @@ export function SettingsSheet({
           <div className="flex items-start justify-between gap-3">
             <div>
               <s.Title className="text-title font-medium text-ink">Settings</s.Title>
-              <s.Desc className="mt-0.5 text-[15px] leading-[22px] text-ink-2">
+              <s.Desc className="mt-0.5 text-sm text-ink-2">
                 Make your workspace feel right for you.
               </s.Desc>
             </div>
+            <s.Close />
           </div>
 
           {!isManagerConsole && identity && (
             <div className="flex items-center justify-between gap-3 rounded-panel bg-board p-4">
               <div className="min-w-0">
-                <p className="text-[15px] leading-[22px] font-medium text-ink">Your assistant: {identity.name}</p>
+                <p className="text-sm font-medium text-ink">Your assistant: {identity.name}</p>
                 <p className="mt-1 text-xs text-ink-2">Change their name, style, and how they work with you.</p>
               </div>
               <s.CloseAction onClick={() => openThing("identity")}>Customize</s.CloseAction>
@@ -279,7 +284,7 @@ export function SettingsSheet({
           )}
 
           <div className="flex flex-col gap-2 border-t border-hairline pt-4">
-            <span className="text-base font-medium text-ink">
+            <span className="text-xs font-medium text-ink-3">
               Theme
             </span>
             <div className="inline-flex w-full rounded-lg bg-track p-1">
@@ -318,9 +323,9 @@ export function SettingsSheet({
 
           {!isManagerConsole && (
             <div className="flex flex-col gap-2 border-t border-hairline pt-4">
-              <span className="inline-flex items-center gap-2 text-base font-medium text-ink">
-                <SlidersHorizontal className="size-[18px]" strokeWidth={1.5} aria-hidden="true" />
-                How much you see
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+                <SlidersHorizontal className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                Workspace
               </span>
               <div className="grid gap-2 sm:grid-cols-2">
                 {modeOptions.map((opt) => {
@@ -333,7 +338,7 @@ export function SettingsSheet({
                       onClick={() => setUiMode(opt.id)}
                       aria-pressed={active}
                     >
-                      <span className="text-[15px] leading-[22px] font-medium">{opt.label}</span>
+                      <span className="text-sm font-medium">{opt.label}</span>
                       <span className="text-xs font-normal opacity-80">{opt.desc}</span>
                     </Button>
                   );
@@ -343,11 +348,11 @@ export function SettingsSheet({
           )}
 
           <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-            <span className="inline-flex items-center gap-2 text-base font-medium text-ink">
-              <Shield className="size-[18px]" strokeWidth={1.5} aria-hidden="true" />
-              {isManagerConsole ? "Your account" : "You and this device"}
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+              <Shield className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+              {isManagerConsole ? "Your account" : "Account & device"}
             </span>
-            <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-[15px] leading-[22px]">
+            <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Signed in</span>
                 <span className="font-medium text-ink">
@@ -359,13 +364,13 @@ export function SettingsSheet({
                 <PhasePill phase={isManagerConsole ? "Administrator" : roleLabel(auth?.user?.role || "member")} tone="info" />
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-ink-2">AI model</span>
+                <span className="text-ink-2">Model</span>
                 <span className="font-mono text-xs text-ink">
-                  {status?.model || (status?.model_configured ? "Configured" : "Not set up yet")}
+                  {status?.model || (status?.model_configured ? "Configured" : "Pending setup")}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-ink-2">App version</span>
+                <span className="text-ink-2">Engine version</span>
                 <span className="font-mono text-xs text-ink-2">{status?.version || "—"}</span>
               </div>
               {!isManagerConsole && (
@@ -424,6 +429,7 @@ export function SettingsSheet({
             </div>
           </div>
 
+          <EmailPanel admin={!auth?.user || auth.user.role === "admin"} />
           <Expandable
             expanded={moreOpen}
             onToggle={() => setMoreOpen((v) => !v)}
@@ -434,9 +440,9 @@ export function SettingsSheet({
             className="border-t border-hairline pt-4"
             data-testid="advanced-settings"
           >
-            <ExpandableTrigger className="flex w-full items-center justify-between gap-2 rounded-lg px-1 py-2 text-left text-[15px] leading-[22px] font-medium text-ink transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-track/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            <ExpandableTrigger className="flex w-full items-center justify-between gap-2 rounded-lg px-1 py-2 text-left text-sm font-medium text-ink transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-track/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
               <span>
-                Advanced <span className="ml-1 text-xs font-normal text-ink-2">Connections, passwords, backups, and more</span>
+                More settings <span className="ml-1 text-xs font-normal text-ink-2">Account, connections, and workspace tools</span>
               </span>
               {moreOpen ? (
                 <ChevronDown className="size-3.5 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
@@ -457,8 +463,8 @@ export function SettingsSheet({
             <>
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-base font-medium text-ink">
-                    <BookOpen className="size-[18px]" strokeWidth={1.5} aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+                    <BookOpen className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
                     What your assistant knows
                   </span>
                   <Button
@@ -472,10 +478,10 @@ export function SettingsSheet({
                   </Button>
                 </div>
 
-                <div className="flex flex-col gap-2.5 rounded-lg bg-board p-3 text-[15px] leading-[22px]">
+                <div className="flex flex-col gap-2.5 rounded-lg bg-board p-3 text-sm">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-ink-2">
-                      Daily summary
+                      Daily summary (read-only during chats)
                     </span>
                     <span className="font-mono text-xs text-ink-2">
                       {formatUpdatedTime(
@@ -551,7 +557,7 @@ export function SettingsSheet({
                         onChange={(e) => setPinNote(e.target.value)}
                         aria-label="Preference to remember"
                         placeholder="e.g. Always include an executive summary first"
-                        className="min-w-0 flex-1 text-[15px] leading-[22px]"
+                        className="min-w-0 flex-1 text-sm"
                       />
                       <Button
                         type="submit"
@@ -611,7 +617,7 @@ export function SettingsSheet({
                       className="rounded-md border border-hairline bg-surface"
                     >
                       <ExpandableTrigger className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left text-xs font-medium text-ink transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-track/50 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                        <span>See the full notes ({contextFiles.files.length})</span>
+                        <span>Preview read-only summary layers ({contextFiles.files.length})</span>
                         {layersExpanded ? (
                           <ChevronDown className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
                         ) : (
@@ -647,9 +653,9 @@ export function SettingsSheet({
 
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-base font-medium text-ink">
-                    <Activity className="size-[18px]" strokeWidth={1.5} aria-hidden="true" />
-                    Connected apps
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+                    <Activity className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    App connection health
                   </span>
                   <PhasePill
                     phase={
@@ -662,7 +668,7 @@ export function SettingsSheet({
                     tone={!selfHeal ? "info" : selfHeal.healthy ? "active" : "warn"}
                   />
                 </div>
-                <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-[15px] leading-[22px]">
+                <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-sm">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs text-ink-2">Auto-recovered in last 24h</span>
                     <span className="font-mono text-xs font-medium text-ink tabular-nums">
@@ -706,11 +712,11 @@ export function SettingsSheet({
                 </div>
               </div>
 
-              {/* What your assistant can take over */}
+              {/* Task Delegation Check */}
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-                <span className="inline-flex items-center gap-2 text-base font-medium text-ink">
-                  <ClipboardCheck className="size-[18px]" strokeWidth={1.5} aria-hidden="true" />
-                  What your assistant can take over
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+                  <ClipboardCheck className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  Task Delegation Check
                 </span>
                 <form
                   onSubmit={async (e) => {
@@ -729,6 +735,7 @@ export function SettingsSheet({
                     if (res.ok) {
                       setDelegationItems((prev) => [res.data.item, ...prev]);
                       setAuditTitle("");
+                      toast.success("Checked task readiness.");
                     } else {
                       toast.error(res.error || "Could not save task check.");
                     }
@@ -740,7 +747,7 @@ export function SettingsSheet({
                     onChange={(e) => setAuditTitle(e.target.value)}
                     aria-label="Task to check for delegation"
                     placeholder="Describe a recurring task (e.g. Weekly invoice summary)"
-                    className="text-[15px] leading-[22px]"
+                    className="text-sm"
                   />
                   <div className="grid gap-1.5 sm:grid-cols-2">
                     {[
@@ -813,6 +820,7 @@ export function SettingsSheet({
                                     setDelegationItems((prev) =>
                                       prev.map((x) => (x.id === it.id ? { ...x, converted: true } : x))
                                     );
+                                    toast.success("Turned into a weekday routine.");
                                   } else {
                                     toast.error(r.error || "Could not convert task.");
                                   }
@@ -831,8 +839,8 @@ export function SettingsSheet({
 
               {/* Team Assistants */}
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-                <span className="inline-flex items-center gap-2 text-base font-medium text-ink">
-                  <Bot className="size-[18px]" strokeWidth={1.5} aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+                  <Bot className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
                   Team Assistants
                 </span>
                 <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-xs">
@@ -872,9 +880,9 @@ export function SettingsSheet({
 
               {/* Saved Team Decisions */}
               <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-                <span className="inline-flex items-center gap-2 text-base font-medium text-ink">
-                  <Scale className="size-[18px]" strokeWidth={1.5} aria-hidden="true" />
-                  Past team decisions
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+                  <Scale className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  Saved Team Decisions
                 </span>
                 <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-xs">
                   <form
@@ -891,6 +899,7 @@ export function SettingsSheet({
                         setPrecedents((prev) => [res.data.precedent, ...prev]);
                         setDecisionTitle("");
                         setDecisionRationale("");
+                        toast.success("Saved team decision.");
                       } else {
                         toast.error(res.error || "Could not save team decision.");
                       }
@@ -902,7 +911,7 @@ export function SettingsSheet({
                       onChange={(e) => setDecisionTitle(e.target.value)}
                       aria-label="Decision title"
                       placeholder="Decision (e.g. Always cite source rows on invoices)"
-                      className="text-[15px] leading-[22px]"
+                      className="text-sm"
                     />
                     <div className="flex gap-2">
                       <Input
@@ -910,7 +919,7 @@ export function SettingsSheet({
                         onChange={(e) => setDecisionRationale(e.target.value)}
                         aria-label="Decision rationale"
                         placeholder="Why we decided this"
-                        className="min-w-0 flex-1 text-[15px] leading-[22px]"
+                        className="min-w-0 flex-1 text-sm"
                       />
                       <Button
                         type="submit"
@@ -960,7 +969,7 @@ export function SettingsSheet({
           ) : (
             <span className="text-xs text-ink-3">Local session active</span>
           )}
-          <s.CloseAction onClick={() => {}}>Done</s.CloseAction>
+          <s.Close />
         </div>
       )}
     />

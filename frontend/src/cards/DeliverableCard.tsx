@@ -1,17 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { Download, Eye, FileText, Globe, MessageSquarePlus, X } from "lucide-react";
+import { Download, Eye, FileText, FolderOpen, MessageSquarePlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tag } from "@/parts";
-import {
-  annotateDeliverable,
-  publishInteractiveArtifact,
-  type DeliverableAnnotation,
-  type InteractiveArtifactPayload,
-} from "@/lib/api";
+import { annotateDeliverable, call, type DeliverableAnnotation } from "@/lib/api";
 import { scrubUserText, type DeliverableCardData } from "@/lib/v050";
-import { PublishedLinks } from "@/cards/PublishedLinks";
 
 export function DeliverableCard({
   card,
@@ -21,34 +15,22 @@ export function DeliverableCard({
   onOpenFile: (path: string) => void;
 }) {
   const kindLabel = card.file_kind || card.kind_label || "deliverable";
-  const [publishing, setPublishing] = useState(false);
-  const [published, setPublished] = useState<InteractiveArtifactPayload | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentDraft, setCommentDraft] = useState("");
   const [savingComment, setSavingComment] = useState(false);
   const [annotations, setAnnotations] = useState<DeliverableAnnotation[]>([]);
 
-  const handlePublishInteractive = async () => {
-    setPublishing(true);
-    const md = [
-      `# ${scrubUserText(card.title)}`,
-      card.summary ? scrubUserText(card.summary) : "",
-      card.citations.length > 0 ? `Sources: ${card.citations.join(", ")}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    const res = await publishInteractiveArtifact({
-      title: scrubUserText(card.title),
-      summary: scrubUserText(card.summary),
-      markdown: md,
-      source_path: card.path,
-    });
-    setPublishing(false);
+  const saveToCompanyFiles = async () => {
+    setSaving(true);
+    const res = await call("/api/company/files", { method: "POST", body: { from_workspace: card.path } });
+    setSaving(false);
     if (res.ok) {
-      setPublished(res.data);
-      toast.success("Shared as a page.");
+      setSaved(true);
+      toast.success("Saved to the company files.");
     } else {
-      toast.error(res.error || "Could not share it as a page.");
+      toast.error(res.error || "Could not save it to the company files.");
     }
   };
 
@@ -102,10 +84,6 @@ export function DeliverableCard({
             </span>
           ))}
         </div>
-      )}
-
-      {published && (
-        <div className="mt-3"><PublishedLinks page={published} /></div>
       )}
 
       {annotations.length > 0 && (
@@ -166,11 +144,11 @@ export function DeliverableCard({
         <Button
           variant="outline"
           size="sm"
-          loading={publishing}
-          onClick={() => void handlePublishInteractive()}
+          loading={saving}
+          onClick={() => void saveToCompanyFiles()}
         >
-          <Globe className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-          Share as a page
+          <FolderOpen className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+          {saved ? "Saved to company files" : "Save to company files"}
         </Button>
         <Button
           variant="ghost"

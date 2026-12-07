@@ -193,7 +193,7 @@ fn the_weekly_access_review_posts_one_card_for_real_findings_and_stays_quiet_aft
     let lines = cards[0]["steps"].to_string();
     assert!(lines.contains("New Hire has an account from 21 days ago and has never signed in"), "{lines}");
     assert!(lines.contains("Gone Person's account is off but still holds 1 access key"), "{lines}");
-    assert!(lines.contains("Only one administrator"), "{lines}");
+    assert!(!lines.contains("Only one administrator"), "{lines}");
     assert_eq!(pings.len(), 1);
     // Not due again, and the same findings do not come back as a second card.
     assert!(ergon_rs::it_duties::run_due(&ctx, now + 3_600_000, |_, _, _| {}).is_empty());

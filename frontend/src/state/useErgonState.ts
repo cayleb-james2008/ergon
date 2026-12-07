@@ -266,11 +266,14 @@ export function useErgonState() {
   }, []);
 
   // Back from Microsoft's or Google's sign-in page.
+  const [signedBack, setSignedBack] = useState(false);
+  const [booted, setBooted] = useState(false);
   useEffect(() => {
     const url = new URL(window.location.href);
     const connected = url.searchParams.get("plugin_connected");
     const error = url.searchParams.get("plugin_oauth_error");
     if (!connected && !error) return;
+    if (connected && url.searchParams.get("face") === "chat") setSignedBack(true);
     if (connected) toast.success(`${connected === "google" ? "Google" : "Microsoft"} is connected. Your agent can use your mail and calendar now.`);
     else toast.error("The sign-in did not finish. Please try again.", { description: scrubUserText(error ?? "") });
     url.searchParams.delete("plugin_connected");
@@ -317,10 +320,12 @@ export function useErgonState() {
         setFace((cur) => (cur === "manage" ? "today" : cur));
       }
       landedRef.current = true;
+      setBooted(true);
       if (b.main_thread) {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
-          setMessages(savedChatMessages(b.main_thread.messages));
+          // Keep each message's id when the saved copy lands, so the streamed answer settles in place instead of remounting.
+          setMessages((prev) => savedChatMessages(b.main_thread!.messages).map((m, i) => (prev[i]?.role === m.role ? { ...m, id: prev[i]!.id } : m)));
         }
       }
       if (Array.isArray(b.tasks)) setTasks(b.tasks);
@@ -753,7 +758,19 @@ export function useErgonState() {
       if (!res.ok) {
         setBusy(false);
         setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
-        toast.error(res.error || "Could not reach your agent. Check your connection and retry.");
+        const noKey = /no model key/i.test(res.error || "");
+        // A failed send stays in the chat, in plain words, so nobody is left staring at a message with no answer.
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `reply-${Date.now()}`,
+            role: "assistant",
+            content: noKey
+              ? "I can't reach my AI yet, so I can't answer. Ask whoever set up Ergon to add the AI key, then send this again."
+              : "I couldn't reach my AI just now. Check your connection and send that again.",
+            ts_ms: Date.now(),
+          },
+        ]);
         return;
       }
 
@@ -776,6 +793,13 @@ export function useErgonState() {
     },
     [attachments, draft, threadId]
   );
+
+  // Signed in from a chat card: pick the task back up, no need to ask again.
+  useEffect(() => {
+    if (!signedBack || !booted) return;
+    setSignedBack(false);
+    void sendMessage("I'm signed in now. Please carry on with what I asked.");
+  }, [signedBack, booted, sendMessage]);
 
   const cancelRun = useCallback(async () => {
     if (!activeRunId) {

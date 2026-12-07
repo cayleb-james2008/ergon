@@ -698,6 +698,59 @@ pub(super) fn try_route_files_and_audit(
             };
             respond_json(stream, 200, &report.to_json())
         }
+        // The company files library: one shared drive on the box (src/shared_files.rs).
+        ("GET", "/api/company/files") => {
+            let role = auth::resolve_person_role(&state.cfg.data_dir, &person.id);
+            respond_json(stream, 200, &json!({ "files": shared_files::list(&state.cfg.data_dir, role, &person.id, &query_param(&req.query, "q").unwrap_or_default()) }))
+        }
+        ("GET", "/api/company/files/content") => {
+            let role = auth::resolve_person_role(&state.cfg.data_dir, &person.id);
+            let rel = query_param(&req.query, "path").unwrap_or_default();
+            match shared_files::read(&state.cfg.data_dir, role, &person.id, &rel) {
+                Ok((row, bytes)) if query_param(&req.query, "download").is_some() => {
+                    let name: String = row["name"].as_str().unwrap_or("file").chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' }).collect();
+                    let headers = [("Content-Disposition", format!("attachment; filename=\"{name}\"")), ("X-Content-Type-Options", "nosniff".to_string())];
+                    respond_bytes(stream, 200, "application/octet-stream", &bytes, &headers)
+                }
+                Ok((mut row, bytes)) => {
+                    // Documents preview as their text; other files as text when they are text.
+                    let rel = row["path"].as_str().unwrap_or("").to_string();
+                    let full = state.cfg.data_dir.join("company").join("files").join(&rel);
+                    let text = match docs::doc_kind(&rel) {
+                        Some(kind) => docs::extract(&full, kind, query_param(&req.query, "sheet").as_deref()).ok().map(|x| x.text),
+                        None => String::from_utf8(bytes).ok().filter(|t| t.len() <= 2 * 1024 * 1024),
+                    };
+                    row["is_binary"] = json!(text.is_none());
+                    row["content"] = json!(text.unwrap_or_default());
+                    respond_json(stream, 200, &row)
+                }
+                Err(e) => respond_err(stream, 404, &e),
+            }
+        }
+        ("POST", "/api/company/files") => {
+            let role = auth::resolve_person_role(&state.cfg.data_dir, &person.id);
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            // Either text/base64 sent here, or a file from this person's own workspace.
+            let bytes = if let Some(from) = body["from_workspace"].as_str() {
+                tables::validate_workspace_rel_path(from).ok().and_then(|r| std::fs::read(runtime.cfg.workspace_dir.join(r)).ok()).ok_or_else(|| "no such workspace file".to_string())
+            } else if body["encoding"].as_str().is_some_and(|e| e.eq_ignore_ascii_case("base64")) {
+                decode_base64(body["content"].as_str().unwrap_or(""))
+            } else {
+                body["content"].as_str().map(|c| c.as_bytes().to_vec()).ok_or_else(|| "content is required".to_string())
+            };
+            let path = body["path"].as_str().or(body["from_workspace"].as_str()).unwrap_or("");
+            match bytes.and_then(|b| shared_files::write(&state.cfg.data_dir, role, &person.id, path, &b, body.get("roles"))) {
+                Ok(row) => respond_json(stream, 201, &row),
+                Err(e) => respond_err(stream, if e.contains("can't see") || e.contains("only the person") { 403 } else { 400 }, &e),
+            }
+        }
+        ("DELETE", "/api/company/files") => {
+            let role = auth::resolve_person_role(&state.cfg.data_dir, &person.id);
+            match shared_files::delete(&state.cfg.data_dir, role, &person.id, &query_param(&req.query, "path").unwrap_or_default()) {
+                Ok(()) => respond_json(stream, 200, &json!({ "ok": true })),
+                Err(e) => respond_err(stream, if e.contains("only the person") { 403 } else { 404 }, &e),
+            }
+        }
         ("GET", "/api/files") => {
             let (offset, limit, q, mut client_id, mut engagement_id) = if req.query.is_empty() {
                 (0usize, None, String::new(), None, None)

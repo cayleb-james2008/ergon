@@ -709,6 +709,31 @@ pub(super) fn try_route_knowledge_and_routines(
                 &connectors::list_connectors_json(&runtime.cfg.data_dir, &policy),
             )
         }
+        ("GET", "/api/connectors/email") => respond_json(
+            stream,
+            200,
+            &connectors::email_status(&runtime.cfg.data_dir, &query_param(&req.query, "address").unwrap_or_default()),
+        ),
+        ("POST", "/api/connectors/email") => {
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let is_admin = if auth_enforced {
+                principal.is_some_and(|p| p.role.is_admin())
+            } else {
+                super::routes_system::admin_local_or_auth(state, req, principal, auth_enforced)
+                    && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id)
+            };
+            match connectors::connect_email(&runtime.cfg.data_dir, &root_cfg.data_dir, &parsed, is_admin) {
+                Ok(v) => respond_json(stream, 200, &v),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("DELETE", "/api/connectors/email") => match connectors::disconnect_email(&runtime.cfg.data_dir) {
+            Ok(()) => respond_json(stream, 200, &json!({"connected": false})),
+            Err(e) => respond_err(stream, 500, &e),
+        },
         ("POST", "/api/connectors/triggers") => {
             let parsed: Value = match serde_json::from_slice(&req.body) {
                 Ok(v) => v,
