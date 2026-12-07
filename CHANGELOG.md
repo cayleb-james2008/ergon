@@ -4,8 +4,9 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
-## Unreleased
+## 0.51.8 - 2026-12-07
 
+### Highlights
 - The office desk is no longer in everyone's sidebar. It is a company app that a company's preset adds to its Library, so a new company never sees it.
 - Today: the greeting follows the clock, a small sky drawing changes with the hour, finished jobs get a short title instead of the raw request, and a yes asked in your own chat is answered in that chat.
 - The agent's work line is quiet and collapsed: it says what is being done, with the full detail one click away.
