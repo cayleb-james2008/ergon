@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Download, FileCode, FileSpreadsheet, FileText, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,17 +28,24 @@ function FileIcon({ ext }: { ext?: string }) {
 export function FilePreviewTrigger({
   file,
   collapsed,
+  company,
+  row,
 }: {
   file: WorkspaceFile;
   collapsed?: boolean;
+  /** A file from the company files library instead of this person's workspace. */
+  company?: boolean;
+  /** The list row to show instead of the plain one. */
+  row?: ReactNode;
 }) {
+  const api = company ? "/api/company/files/content" : "/api/files/content";
   const [content, setContent] = useState<WorkspaceFileContent | null>(null);
   const [loading, setLoading] = useState(false);
 
   const load = async () => {
     setLoading(true);
     const r = await call<WorkspaceFileContent>(
-      `/api/files/content?path=${encodeURIComponent(file.path)}`
+      `${api}?path=${encodeURIComponent(file.path)}`
     );
     setLoading(false);
     if (r.ok) setContent(r.data);
@@ -62,7 +69,7 @@ export function FilePreviewTrigger({
       triggerLabel={displayName}
       onOpen={() => void load()}
       trigger={
-        <span className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink">
+        row ?? <span className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm text-ink-2 transition-colors duration-(--dur-press) ease-(--ease-house) hover:bg-board hover:text-ink">
           <FileIcon ext={file.ext} />
           {!collapsed && <span className="min-w-0 flex-1 truncate">{displayName}</span>}
         </span>
@@ -125,7 +132,7 @@ export function FilePreviewTrigger({
       footer={(s) => (
         <div className="flex items-center justify-between gap-2">
           <a
-            href={`/api/files/download?path=${encodeURIComponent(file.path)}`}
+            href={`${api}?path=${encodeURIComponent(file.path)}&download=1`}
             download={file.name}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-input bg-surface px-3 text-sm font-medium text-ink hover:bg-board"
           >

@@ -549,7 +549,7 @@ pub(super) fn read_request_from<S: SockStream>(
         return None;
     }
     let content_length = content_length.unwrap_or(0);
-    let body_limit = if method == "POST" && path == "/api/files/upload" {
+    let body_limit = if method == "POST" && matches!(path.as_str(), "/api/files/upload" | "/api/company/files") {
         MAX_UPLOAD_BODY_BYTES
     } else if matches!(method.as_str(), "PUT" | "PATCH") && path == "/api/files/content" {
         4 * 1_048_576
