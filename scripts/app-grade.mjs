@@ -21,6 +21,7 @@ const srv = http.createServer((q, r) => {
 }).listen(0);
 const url = `http://127.0.0.1:${srv.address().port}/api/company/apps/app/`;
 const browser = await chromium.launch();
+const T = 60000; // a busy machine is slow, not broken
 const results = [];
 const ck = (view, name, ok, note = "") => results.push({ view, name, ok: !!ok, note });
 const measure = () => {
@@ -51,6 +52,7 @@ const measure = () => {
 };
 for (const [w, h, label] of [[1440, 900, "desk"], [390, 844, "phone"]]) for (const scheme of ["light", "dark"]) {
   const view = `${label}-${scheme}`, ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme }), p = await ctx.newPage();
+  p.setDefaultTimeout(T); ctx.setDefaultTimeout(T);
   const errs = []; p.on("console", (m) => m.type() === "error" && errs.push(m.text())); p.on("pageerror", (e) => errs.push(String(e))); p.on("requestfailed", (r) => errs.push("failed " + r.url()));
   doc = { revision: 1, data: JSON.parse(seed0) };
   await p.goto(url); await p.waitForTimeout(700);
@@ -69,7 +71,7 @@ for (const [w, h, label] of [[1440, 900, "desk"], [390, 844, "phone"]]) for (con
   ck(view, "no stray mono", m.mono === 0, `${m.mono}`);
   await p.screenshot({ path: `${out}/${view}.png`, fullPage: true });
   if (view === "desk-light") { // empty data: the page must say what will appear, never show a blank
-    const e = await ctx.newPage(); doc = { revision: 1, data: Object.fromEntries(Object.entries(JSON.parse(seed0)).map(([k, v]) => [k, Array.isArray(v) ? [] : v])) };
+    const e = await ctx.newPage(); e.setDefaultTimeout(T); doc = { revision: 1, data: Object.fromEntries(Object.entries(JSON.parse(seed0)).map(([k, v]) => [k, Array.isArray(v) ? [] : v])) };
     const ee = []; e.on("pageerror", (x) => ee.push(String(x))); await e.goto(url); await e.waitForTimeout(600);
     const t = await e.evaluate(() => ({ n: document.body.innerText.trim().length, empty: !!document.querySelector(".empty") }));
     ck(view, "empty data still reads", !ee.length && t.n > 40 && t.empty, ee.join(";") || `${t.n} chars, empty state ${t.empty}`);

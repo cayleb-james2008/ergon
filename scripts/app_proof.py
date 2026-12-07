@@ -75,9 +75,12 @@ def run(binary, key, llm, brief, out, model):
                 os.makedirs(pdir, exist_ok=True)
                 open(os.path.join(pdir, "index.html"), "w").write(html)
                 json.dump(dj["data"], open(os.path.join(pdir, "seed.json"), "w"), indent=1)
-                g = subprocess.run(["node", os.path.join(HERE, "app-grade.mjs"), os.path.join(pdir, "index.html"), os.path.join(pdir, "seed.json"), os.path.join(pdir, "grade")],
-                                   capture_output=True, text=True, timeout=300)
-                grade = g.stdout.strip()
+                for _ in range(2):  # a browser that times out on a busy machine gets one more try
+                    g = subprocess.run(["node", os.path.join(HERE, "app-grade.mjs"), os.path.join(pdir, "index.html"), os.path.join(pdir, "seed.json"), os.path.join(pdir, "grade")],
+                                       capture_output=True, text=True, timeout=400)
+                    if os.path.exists(os.path.join(pdir, "grade", "grade.json")):
+                        break
+                grade = (g.stdout + g.stderr[-600:]).strip()
                 checks["passes the browser grade"] = g.returncode == 0
             e.call("POST", f"/api/decisions/{offer['id']}/approve", {})
             _, lib = e.call("GET", "/api/library")

@@ -20,6 +20,7 @@ The tool is always `company_app`; the app's name goes in args.name (never call t
 - `await Ergon.save(d => { d.jobs.push({...}); })` changes the LATEST data safely when two people edit at once (it re-applies your change). Then call `Ergon.redraw()`. Never save the whole old copy back.
 
 ## Kit (window.Ergon)
+The helpers are NOT global. Start your script with `const { el, icon, chip, empty, heading, say, save, mount } = Ergon;` (only the ones you use) or write `Ergon.el(...)`. The checker refuses a page that calls one without this.
 `el(tag, classOrAttrs, ...children)` builds elements (text is always text, never HTML). `icon(name)`: inbox check check-circle clock circle users user package truck warehouse grid list plus x trash search pencil alert file calendar phone mail dollar wrench building pin clipboard pulse pause arrow. `chip(text, tone, count)` tone = ok | warn | bad | info | "". `empty(icon, title, line)`. `heading(icon, text, count)`. `say(message)` writes to #msg.
 
 ## House classes (use these, write almost no CSS)

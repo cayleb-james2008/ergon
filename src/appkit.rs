@@ -82,6 +82,32 @@ fn tags<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
     out
 }
 
+/// Whether `name(` is called bare while the page never declares `name` (as a variable, function or a pick from Ergon).
+fn calls_unbound(html: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.');
+    let b = html.as_bytes();
+    let call = format!("{name}(");
+    let bare = html.match_indices(&call).any(|(i, _)| i == 0 || !ident(b[i - 1] as char));
+    if !bare {
+        return false;
+    }
+    let declared = html.match_indices(name).any(|(i, _)| {
+        let (before, after) = (&html[..i], html[i + name.len()..].trim_start());
+        let whole = !before.chars().next_back().is_some_and(ident) && !after.starts_with(|c: char| ident(c) && c != '.');
+        let fn_decl = before.trim_end().ends_with("function") || before.trim_end().ends_with("async function");
+        whole && (fn_decl || after.starts_with("=") && !after.starts_with("==") && !after.starts_with("=>") || pick(html, i))
+    });
+    !declared
+}
+
+/// Whether the name at `i` sits in a `{ ... } = Ergon` (or `= window.Ergon`, `= K`) pick.
+fn pick(html: &str, i: usize) -> bool {
+    let Some(open) = html[..i].rfind('{') else { return false };
+    let Some(close) = html[i..].find('}') else { return false };
+    let (inside, rest) = (&html[open + 1..i + close], html[i + close + 1..].trim_start());
+    !inside.contains(['(', ';', '\n']) && rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>")
+}
+
 /// Every way a page can miss the house bar that a program can see. Plain-language, one line each.
 pub fn lint(html: &str) -> Vec<String> {
     let low = html.to_ascii_lowercase();
@@ -120,6 +146,9 @@ pub fn lint(html: &str) -> Vec<String> {
         small |= low[i + 10..].trim_start()[n.len()..].starts_with("px") && n.parse::<f32>().is_ok_and(|v| v < 12.0);
     }
     need(!small, "nothing a person reads may be under 12px");
+    // A kit helper called by its bare name must be taken from Ergon first, or the page is blank.
+    let bare: Vec<&str> = ["el", "icon", "chip", "empty", "heading", "say", "save", "mount"].into_iter().filter(|h| calls_unbound(html, h)).collect();
+    need(bare.is_empty(), &if bare.is_empty() { String::new() } else { format!("{} used without being taken from Ergon: write Ergon.{} or start the script with const {{ {} }} = Ergon;", bare.join(", "), bare[0], bare.join(", ")) });
     let unnamed = ["input", "select", "textarea"].iter().flat_map(|t| tags(&low, t)).any(|t| !t.contains("aria-label") && !t.contains("id=") && !t.contains("type=\"hidden\""));
     need(!unnamed, "every input, select and textarea needs an aria-label (or a label)");
     p
@@ -286,10 +315,16 @@ mod tests {
             g.replace("mount(d", "x.innerHTML=1;mount(d"),
             g.replace("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">", ""),
             g.replace("<h1>", "<h2>"),
+            g.replace("const { el, icon, chip, empty, save, mount } = Ergon;", ""),
+            g.replace("const { el, icon, chip, empty, save, mount } = Ergon;", "const { el, icon, chip, empty, save } = Ergon;"),
             g.replace("empty(", "nothing("),
         ];
         for (i, c) in cases.iter().enumerate() {
             assert!(!lint(c).is_empty(), "case {i} was not caught");
+        }
+        // Taking helpers from Ergon in any usual way is fine.
+        for pick in ["const { el, icon, chip, empty, save, mount } = Ergon;", "var K = window.Ergon, el = K.el, icon = K.icon, chip = K.chip, empty = K.empty, save = K.save, mount = K.mount;", "function el(){} const { icon, chip, empty, save, mount } = window.Ergon;"] {
+            assert!(lint(&g.replace("const { el, icon, chip, empty, save, mount } = Ergon;", pick)).is_empty(), "{pick}");
         }
         // Selectors that look like short hex colors are fine.
         assert!(lint(&g.replace("</main>", "<style>#add{margin:0}</style></main>")).is_empty());
