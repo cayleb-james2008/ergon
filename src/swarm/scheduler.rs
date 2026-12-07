@@ -777,7 +777,11 @@ impl SwarmHandle {
         if clean_brief.is_empty() {
             return Err("add requires a non-empty brief".to_string());
         }
-        let ws_mode = WorkspaceMode::parse(workspace_mode_raw)?;
+        // Separate copies only exist for code in git; everyone else's helpers work in the person's own files.
+        let ws_mode = match WorkspaceMode::parse(workspace_mode_raw)? {
+            _ if super::workspace::git_repo_root(&self.base_cfg.workspace_dir).is_none() => WorkspaceMode::Inherit,
+            m => m,
+        };
 
         // Determine slice targets: tasks -> <name>-1..k, n>1 -> <name>-1..n, else single <name>.
         let targets: Vec<(String, String)> = if let Some(task_list) = tasks.filter(|t| !t.is_empty())
@@ -1089,6 +1093,9 @@ impl SwarmHandle {
                             )
                         };
 
+                        if let Err(ref e) = turn_res {
+                            let _ = handle.post_message(&name, None, "post", &format!("@coordinator {name} stopped with an error: {}", truncate(e, 300)));
+                        }
                         let max_handled = pending_msgs
                             .iter()
                             .map(|m| m.seq)
@@ -1496,7 +1503,10 @@ fn has_live_model(cfg: &Config) -> bool {
 
 /// Every tool a worker may use. A worker thread runs outside the run's safety
 /// monitor, so this is a hard limit and not only the list in its instructions.
-const WORKER_TOOLS: [&str; 9] = [
+const WORKER_TOOLS: [&str; 12] = [
+    "board",
+    "company_files",
+    "query_company_db",
     "post_message",
     "read_board",
     "swarm_wait",
@@ -1549,6 +1559,9 @@ fn run_ergon_worker_turn(
         member.channels,
         WORKER_TOOLS.join("`, `"),
     );
+    prompt.push_str(
+        "\nboard {\"action\":\"get|find\"} reads the warehouse board; company_files {\"action\":\"list|read|write\"} and query_company_db {\"table\":\"...\"} read company data. You never send, change records or publish: report what you found or wrote to the board with post_message and the coordinator acts on it.",
+    );
     if !member.capability_scope.is_null() {
         prompt.push_str(&format!("\nCapability scope: {}", member.capability_scope));
     }
@@ -1589,6 +1602,9 @@ fn run_ergon_worker_turn(
         let (parsed, _) = call_model_with_usage(cfg, &member.thread_id, &messages)?;
         let reply_text = parsed.to_string();
         if parsed["done"].as_bool() == Some(true) {
+            // The coordinator is woken by this: a worker that finishes always reports.
+            let summary = parsed["summary"].as_str().unwrap_or("finished").trim().to_string();
+            let _ = handle.post_message(worker_name, None, "post", &format!("@coordinator {worker_name} finished: {}", truncate(&summary, 1500)));
             return Ok(());
         }
         let tool = parsed["tool"]
@@ -1633,6 +1649,8 @@ fn run_ergon_worker_turn(
 
         let tool_res = if !WORKER_TOOLS.contains(&tool.as_str()) {
             Err(format!("tool '{tool}' is not one a worker may use"))
+        } else if tool == "board" && !matches!(args["action"].as_str().unwrap_or("get"), "get" | "find") {
+            Err("workers only read the board: tell the coordinator what to change".to_string())
         } else if !tool_allowed_for_scope(&member.capability_scope, &tool) {
             Err(format!(
                 "tool '{tool}' denied by capability_scope for worker '{worker_name}'"
@@ -1670,6 +1688,7 @@ fn run_ergon_worker_turn(
             "content": format!("Tool result for {tool}:\n{result_str}"),
         }));
     }
+    let _ = handle.post_message(worker_name, None, "post", &format!("@coordinator {worker_name} ran out of steps before it said it was done; check what it wrote."));
     Ok(())
 }
 
@@ -1826,6 +1845,17 @@ fn execute_swarm_tool_inner(
                     let brief = args["brief"]
                         .as_str()
                         .ok_or("swarm{action:\"add\"} requires args.brief")?;
+                    // A helper from the shared library: its instructions lead the brief.
+                    let profiled;
+                    let brief = match args["profile"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+                        Some(pid) => {
+                            let item = ctx.library.lock().unwrap().get(pid).filter(|i| i.kind == "subagent");
+                            let item = item.ok_or_else(|| format!("no helper '{pid}' in the shared library; leave profile out to write a custom brief"))?;
+                            profiled = format!("{}\n\n{brief}", item.instructions);
+                            profiled.as_str()
+                        }
+                        None => brief,
+                    };
                     let channels_vec: Option<Vec<String>> =
                         args["channels"].as_array().map(|arr| {
                             arr.iter()
@@ -1918,9 +1948,9 @@ fn execute_swarm_tool_inner(
         "swarm_wait" => {
             let since = args["since"].as_u64().unwrap_or(0);
             let mentions_only = args["mentions_only"].as_bool().unwrap_or(true);
-            let timeout = args["timeout_ms"]
-                .as_u64()
-                .map(Duration::from_millis);
+            // Never wait forever: a coordinator that hears nothing checks the board and decides.
+            let timeout = Duration::from_millis(args["timeout_ms"].as_u64().unwrap_or(90_000).min(600_000));
+            let timeout = Some(timeout);
             let outcome = handle.swarm_wait(caller, since, mentions_only, timeout)?;
             let msgs: Vec<Value> = outcome.messages.iter().map(BoardMessage::to_json).collect();
             Ok(json!({
