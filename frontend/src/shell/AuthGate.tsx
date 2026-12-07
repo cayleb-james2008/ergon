@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ErgonLogo } from "@/shell/ErgonLogo";
@@ -50,7 +49,6 @@ export function AuthGate({
       setError(res.error || "Check your username and password and try again.");
       return;
     }
-    toast.success(isSetup ? "Workspace admin created." : "Signed in to Ergon.");
     await onAuthenticated();
   };
 

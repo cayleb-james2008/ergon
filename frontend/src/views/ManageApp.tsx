@@ -491,7 +491,7 @@ export function ManageApp({
     <div className="mx-auto flex w-full min-w-0 max-w-[820px] flex-col gap-8">
       <header>
         <h1 className="text-title font-medium text-ink">Your company today</h1>
-        <p className="mt-1 text-sm text-ink-2" role="status">
+        <p className="mt-1 text-[15px] leading-[22px] text-ink-2" role="status">
           {signedInName ? `Hi ${signedInName}. ` : ""}
           {needsCount ? `${needsCount} ${needsCount === 1 ? "thing needs" : "things need"} you.` : "Nothing needs you right now."}
         </p>
