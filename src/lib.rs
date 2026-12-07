@@ -85,6 +85,7 @@ pub mod quality_bar;
 pub mod readiness;
 pub mod receipts;
 pub mod records;
+pub mod retention;
 pub mod remote_tunnel;
 pub mod routines;
 pub mod scheduler;
@@ -347,6 +348,10 @@ pub fn redact_host_paths(input: &str) -> String {
         i += ch.len_utf8();
     }
     out
+}
+
+fn id_is_bridge(args: &Value) -> bool {
+    args["plugin_id"].as_str() == Some("local-mcp-bridge")
 }
 
 // ---------------------------------------------------------------------------
@@ -1473,6 +1478,7 @@ fn archive_old_messages(save_path: Option<&Path>, t: &mut Thread) {
             moved.push(i);
         }
     }
+    lock_file!(dir.join("threads-archive.jsonl")); // the retention sweep rewrites this file
     let appended = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -2321,7 +2327,7 @@ fn system_prompt_for_session(
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"leaver email\", \"successor\": \"who takes over, by email\", \"window_days\": 30} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), or bring a recent leaver back (restore: user). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), or set how many days chat is kept for everyone (retention: days, 0 keeps all). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
@@ -2356,8 +2362,8 @@ fn system_prompt_for_session(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word, even when you also saved it to a file.\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
+         - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
          {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
@@ -2601,6 +2607,21 @@ pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<
 fn names_a_file(r: &str) -> bool {
     let file = r.split('#').next().unwrap_or("");
     file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// A summary card already shows its fields: drop answer lines that only say them again (email drafts keep the whole text).
+fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> String {
+    let mut vals: Vec<String> = Vec::new();
+    for c in cards {
+        if let crate::contracts::UiCard::SummaryCard { topic, fields, .. } = c {
+            if topic == "email" {
+                return summary;
+            }
+            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).filter(|v| v.len() >= 4).map(str::to_lowercase));
+        }
+    }
+    let kept: Vec<&str> = summary.lines().filter(|l| { let l = l.to_lowercase(); !vals.iter().any(|v| l.contains(v.as_str())) }).collect();
+    if vals.is_empty() || kept.iter().all(|l| l.trim().is_empty()) { summary } else { kept.join("\n").trim().to_string() }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -3139,7 +3160,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
                         .join(" ")
                 })
                 .unwrap_or_else(|| "a connected app".to_string());
-            format!("Working in {pname}")
+            if id_is_bridge(args) { "Using your connected tools".to_string() } else { format!("Working in {pname}") }
         }
         "list_plugins" => "Checking which apps are connected".to_string(),
         "invoke_connector" => "Sending it to the connected app".to_string(),
@@ -3171,7 +3192,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
         "update_identity" => "Updating agent name and personality".to_string(),
         "memory_reflect" => "Consolidating workspace insights".to_string(),
-        "emit_ui_card" => "Preparing interactive card".to_string(),
+        "emit_ui_card" => "Putting the answer on a card".to_string(),
         "harness_steward" => "Updating personal workspace skills".to_string(),
         "discover_software" | "run_cli_adapter" => "Checking local tool".to_string(),
         "desktop_action" => match (args["action"].as_str().unwrap_or(""), path_label) {
@@ -3932,7 +3953,7 @@ fn run_loop(
                 thoughts_acc.push(done_step);
             }
             return Ok(LoopOutcome {
-                summary: if live.is_some() && allow_delegate { with_sources(summary, ledger) } else { summary },
+                summary: if live.is_some() && allow_delegate { with_sources(without_card_repeats(summary, ui_cards_acc), ledger) } else { summary },
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
@@ -5927,6 +5948,15 @@ fn run_agent_inner(
 #[cfg(test)]
 mod v010_hardening_tests {
     use super::*;
+
+    #[test]
+    fn answer_lines_repeating_the_card_are_dropped() {
+        let card = |topic: &str| crate::contracts::UiCard::SummaryCard { id: "c".into(), topic: topic.into(), title: "T".into(), status: None, summary: None, fields: vec![json!({"label": "Price", "value": "$410"})], link_url: None, link_label: None };
+        let text = "Price is now $410.\nConfirm the old list first.".to_string();
+        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
+        assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
+        assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
+    }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;

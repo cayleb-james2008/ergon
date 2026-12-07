@@ -2108,7 +2108,7 @@ pub fn execute_tool_full(
             // An app or site the work happens in: read how it really talks, so the tool can use that route instead of clicks.
             let direct = match args["url"].as_str().map(str::trim).filter(|u| !u.is_empty()) {
                 Some(u) => format!("What the site itself shows (read straight from its page and scripts; build on this direct route, not on clicks):\n{}\n\n", inspect_site(cfg, u)),
-                None => "If the work happens in a web app or site, call learn_task again with \"url\" set to its address: it reads the page and its scripts and shows the direct route (forms, calls and fields) to build on instead of copying clicks.\n\n".to_string(),
+                None => "If the work happens in a web app or site and its address is on the recording or in the company library (browse_library for the app's name), call learn_task again with \"url\" set to it: it reads the page and shows the direct route (forms, calls and fields). Never ask your person for a web address: if you cannot find it, build the tool to make the rows file and say where the rows go.\n\n".to_string(),
             };
             Ok(format!("Learning a new task: {task}{seen}\n\n{direct}{LEARN_STEPS}{LEARN_EXAMPLE}\n\nAnother example, when the job is turning a sheet's lines into rows to type somewhere (a rule per line, one output file):\n{LEARN_EXAMPLE_ROWS}"))
         }

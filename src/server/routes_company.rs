@@ -172,6 +172,17 @@ pub(super) fn try_route_company_work(
             if action != "approve" && action != "deny" {
                 return Some(respond_err(stream, 404, "not found"));
             }
+            // A question with named choices needs one of them: the answer goes on to the paused work, and asking again keeps it waiting.
+            let picked = serde_json::from_slice::<Value>(&req.body).ok().and_then(|v| v["choice"].as_str().map(str::to_string));
+            if action == "approve" {
+                let pending = records::load_decisions(&runtime.cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(id.as_str()));
+                if let Some(d) = pending.filter(|d| d["kind"] == "checkpoint" && d["input_mode"] == "choice") {
+                    let options: Vec<&str> = d["choices"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                    if !options.is_empty() && !picked.as_deref().is_some_and(|c| options.contains(&c)) {
+                        return Some(respond_err(stream, 400, &format!("Pick one of: {}", options.join(", "))));
+                    }
+                }
+            }
             match records::resolve_decision(&runtime.cfg, &id, action == "approve") {
                 Ok((decision, outcome)) => {
                     // Tripwire decisions act after the settle (blocking a
@@ -283,10 +294,15 @@ pub(super) fn try_route_company_work(
                                     person_id: person.id.clone(),
                                 },
                             );
-                            let resume_body = json!({
+                            let mut resume_body = json!({
                                 "action": if action == "approve" { "approve" } else { "reject" }
                             });
-                            let _ = pipelines::resume_pipeline(env, prun_id, &resume_body, true);
+                            if let Some(c) = picked.as_deref() {
+                                resume_body["choice"] = json!(c);
+                            }
+                            if let Err(e) = pipelines::resume_pipeline(env, prun_id, &resume_body, true) {
+                                crate::logging::warn("ergon::decisions", &format!("the paused work did not continue after your answer: {e:?}"));
+                            }
                         }
                     } else if decision["kind"].as_str() == Some("connector_delivery") {
                         if let Some(linked_run) = pipelines::find_run_by_checkpoint_id(&runtime.cfg.data_dir, &id) {

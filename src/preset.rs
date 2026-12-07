@@ -21,12 +21,16 @@ pub const PORTABLE: &[&str] = &[
     "company/desk/directory.json",
     "company/desk/estimating/price_book.json",
     "company/desk/jobs.json",
+    "company/desk/estimating/config.json",
+    "company/desk/estimating/contracts.json",
     "company/desk/board.json",
     "company/files.json",
+    "identity.json",
+    "company/desk/mail.json",
 ];
 
 /// Whole folders a preset may also carry (the shared drive's files, imported company records), as base64.
-const ASSET_DIRS: &[&str] = &["company/files/", "company/imports/"];
+const ASSET_DIRS: &[&str] = &["company/files/", "company/imports/", "workspace/website/"];
 const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 
 fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
@@ -55,10 +59,18 @@ fn read(root: &Path, rel: &str) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(root.join(rel)).ok()?).ok()
 }
 
+/// Sending quotes by itself is only ever switched on by an admin on the box itself: a preset always arrives in draft mode.
+fn safe(rel: &str, mut v: Value) -> Value {
+    if rel.ends_with("estimating/config.json") && v["default_mode"] == "auto" {
+        v["default_mode"] = Value::from("draft");
+    }
+    v
+}
+
 pub fn export(root: &Path, name: &str, now_ms: u64) -> Value {
     let files: Map<String, Value> = PORTABLE
         .iter()
-        .filter_map(|p| read(root, p).filter(|v| !has_secret(v)).map(|v| (p.to_string(), v)))
+        .filter_map(|p| read(root, p).filter(|v| !has_secret(v)).map(|v| (p.to_string(), safe(p, v))))
         .collect();
     let (mut paths, mut total) = (Vec::new(), 0);
     for d in ASSET_DIRS { walk(&root.join(d.trim_end_matches('/')), root, &mut paths) }
@@ -120,8 +132,14 @@ pub fn apply(root: &Path, preset: &Value) -> Result<Vec<(String, &'static str)>,
         if *state == "changed" {
             let _ = std::fs::copy(&full, full.with_file_name(format!("{}.before-preset", full.file_name().unwrap().to_string_lossy())));
         }
-        let bytes = serde_json::to_vec_pretty(&preset["files"][path]).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec_pretty(&safe(path, preset["files"][path].clone())).map_err(|e| e.to_string())?;
         atomic_write_bytes_with_mode(&full, &bytes, Some(0o600)).map_err(|e| format!("write {path}: {e}"))?;
+    }
+    // The website travels as plain files; publishing needs it to be a git folder, so it becomes one here.
+    let site = root.join("workspace/website");
+    if site.is_dir() && !site.join(".git").exists() && plan.iter().any(|(p, _)| p.starts_with("workspace/website/")) {
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&site).args(["-c", "user.name=Ergon", "-c", "user.email=ergon@localhost"]).args(args).output().is_ok_and(|o| o.status.success());
+        let _ = git(&["init", "-q"]) && git(&["add", "-A"]) && git(&["commit", "-q", "-m", "Company website"]);
     }
     Ok(plan)
 }

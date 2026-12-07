@@ -1253,6 +1253,8 @@ fn find_zip_entry_bytes(data: &[u8], target_basename: &str) -> Result<Vec<u8>, S
 
 fn run_hidden_cmd(bin: &Path, args: &[&str], cwd: &Path) -> Result<(), String> {
     let mut cmd = Command::new(bin);
+    // uv fails the first time on Windows ("Missing expected target directory") when its Python folder does not exist yet.
+    let _ = std::fs::create_dir_all(cwd.join("python"));
     // uv keeps its Python inside the voice folder, so the whole folder can be copied to another computer.
     cmd.args(args)
         .current_dir(cwd)

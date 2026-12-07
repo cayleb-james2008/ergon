@@ -298,26 +298,8 @@ function SidebarInner({
   );
 }
 
-const WIDTH_KEY = "ergon.sidebar.width";
-const MIN_W = 200;
-const MAX_W = 420;
-
 export function Sidebar(props: SidebarProps) {
   const isPhone = useMediaQuery("(max-width: 639px)");
-  const [width, setWidth] = useState(() => Math.min(MAX_W, Math.max(MIN_W, Number(localStorage.getItem(WIDTH_KEY)) || 236)));
-  const resize = (w: number) => {
-    const next = Math.min(MAX_W, Math.max(MIN_W, Math.round(w)));
-    setWidth(next);
-    localStorage.setItem(WIDTH_KEY, String(next));
-  };
-  const drag = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const move = (m: PointerEvent) => resize(m.clientX);
-    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
 
   if (isPhone) {
     return (
@@ -363,8 +345,7 @@ export function Sidebar(props: SidebarProps) {
   return (
     <aside
       aria-label="Workspace sidebar"
-      style={props.expanded ? { width } : undefined}
-      className={cn("relative hidden shrink-0 border-r border-hairline bg-surface sm:block", !props.expanded && "w-[56px]")}
+      className={cn("relative hidden shrink-0 border-r border-hairline bg-surface sm:block", props.expanded ? "w-[236px]" : "w-[56px]")}
     >
       <SidebarInner
         collapsed={!props.expanded}
@@ -390,12 +371,6 @@ export function Sidebar(props: SidebarProps) {
         onSubmitTicket={props.onSubmitTicket}
         onSaveIdentity={props.onSaveIdentity}
       />
-      {props.expanded && (
-        <div role="separator" aria-orientation="vertical" aria-label="Resize sidebar" aria-valuemin={MIN_W} aria-valuemax={MAX_W} aria-valuenow={width} tabIndex={0}
-          onPointerDown={drag}
-          onKeyDown={(e) => { if (e.key === "ArrowLeft") resize(width - 16); if (e.key === "ArrowRight") resize(width + 16); }}
-          className="absolute inset-y-0 -right-3 z-10 w-6 cursor-col-resize transition-colors hover:bg-hairline focus-visible:bg-hairline focus-visible:outline-none" />
-      )}
     </aside>
   );
 }

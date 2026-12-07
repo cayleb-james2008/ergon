@@ -2,13 +2,15 @@
 
 Read from the code on `main`. **Covered** = built and a test or a recorded run shows it working. **Partly** = built, with a limit named. **Gap** = not built. File names are the evidence. Rules kept: one model only (DeepSeek V4.1 Flash, no backup model), one best way per job, core stays lean.
 
-## Fixed in this change
+## Fixed
 
 | What was wrong | Fix | Proof |
 |---|---|---|
 | A company rule (Air-Gapped, Strict Client, one active client) was read from the person's own folder, so it bound only the first account. Every other employee's agent ran as if no rule was set. | One policy file at the company folder; a person's folder asks the company folder (`workspace_policy_path` in `src/lib.rs`). | `tests/company_policy.rs` |
 | "Local only" in AI spending changed nothing: the model call never looked at it. | A call to a model that is not on this computer is refused with a plain message (`model_router::local_only_refusal`, checked in `llm::call_in_line`). | `tests/company_policy.rs` |
 | Replies Ergon could not read, and model calls that failed, left no trace except a log line. | Both are recorded as signals on `model:<id>` and show in the weekly report as "Still rough". | `tests/model_signals.rs` |
+| Nothing told the admins when the model's replies started going wrong. | Box Health has an "AI replies" line: amber when one in ten replies in the last day came back unreadable or failed, red at three in ten, with the usual admin notification (`model_gate::replies_last_day`, `watch::model_check`). | `src/watch.rs` unit test, `tests/model_signals.rs` |
+| No rule for how long chat is kept, and no way to export or erase one person's data. | Three IT desk changes, each one plain checklist that waits for a yes: `retention` (days of chat kept; the running box deletes older chat hourly from open chats, files and the archive), `export` (a zip of one person's folder, saved logins left out, into the approver's own files), `erase` (a shut-down person's folder, account, mail entry and leaver details; the audit line stays). (`src/retention.rs`, `src/it_desk.rs`) | `tests/it_joiner_leaver.rs`, `src/retention.rs` unit tests |
 
 ## The 20 items
 
@@ -30,7 +32,7 @@ Read from the code on `main`. **Covered** = built and a test or a recorded run s
 | 14 | Security | Covered | Sign-in on by default, roles, encrypted secrets, headers, scan-ready review (`docs/ENTERPRISE-SECURITY-REVIEW.md`). `tests/security_*.rs`, `production_defaults.rs` | |
 | 15 | Infrastructure | Covered | Container image, Coolify compose, one-command VPS install, Windows installer and service, Box Health (`src/watch.rs`) | |
 | 16 | CI/CD for AI | Partly | Each change runs the Rust tests, the screen checks and an eleven-company simulation with a scripted model; proposals are replayed on recorded cases before adoption | No real-model check in CI (needs a model key stored as a repo secret) |
-| 17 | Production monitoring | Partly | Weekly report (yes-rate this week against last, rough spots), live checks that undo a change that does worse (`src/improve.rs`), Box Health, and now unreadable replies and model failures | No alert when those rise, no latency or cost drift check |
+| 17 | Production monitoring | Partly | Weekly report (yes-rate this week against last, rough spots), live checks that undo a change that does worse (`src/improve.rs`), Box Health, and an "AI replies" line that turns amber at one in ten unreadable or failed replies and red at three in ten | No latency or cost drift check; the reply counts live in memory and start over at a restart |
 | 18 | Human in the loop | Covered | Approval cards, decisions inbox, phone approvals, second yes for outward actions, spend gates. `tests/asked_actions.rs`, `two_step.rs`, `allowance_gate.rs` | |
-| 19 | Data governance | Partly | Roles, client-folder isolation, tamper-evident audit trail, secrets and paths scrubbed from logs and memory, leaver restore window, backups with retention count | No rule for how long chats, mail and files are kept; no "export or erase this person's data" flow. "Zero Data Retention" is a label: Ergon cannot see the provider's own setting |
+| 19 | Data governance | Partly | Roles, client-folder isolation, tamper-evident audit trail, secrets and paths scrubbed from logs and memory, leaver restore window, backups with retention count, a company rule for how long chat is kept, export of one person's data, and erase of a shut-down person's data and account | Retention covers chat only, not mail or files; erase does not reach shared company records, copies already handed to colleagues or older backups (the checklist says so); the first account of an install without sign-in keeps its data in the company's own folder and cannot be exported or erased on its own. "Zero Data Retention" is a label: Ergon cannot see the provider's own setting |
 | 20 | Scalable design | Covered | One shared model line, connection cap, load and month-long tests (`scripts/loadtest.py`), bounded logs and work history | One company per box by design. Several companies on one box is not built |

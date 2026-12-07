@@ -185,6 +185,16 @@ export function initialFaceFromLocation(serverMode?: "employee" | "manager"): Ap
   return "today";
 }
 
+/** The latest finished sentence of a model's reasoning, as a short plain line (empty until one is readable). */
+export function thinkingLine(raw: string): string {
+  const sentences = raw.replace(/\s+/g, " ").match(/[^.!?]+[.!?]/g) ?? [];
+  const pick = [...sentences].reverse().map((x) => x.trim()).find((x) => x.length > 12 && !/^(the )?user\b/i.test(x));
+  if (!pick) return "";
+  const line = pick.replace(/^(ok(ay)?,? |so,? |now,? |hmm,? |let me |i('ll| will| need to| should| can) )/i, "").replace(/[`*_#]/g, "");
+  const out = scrubUserText(line.charAt(0).toUpperCase() + line.slice(1));
+  return out.length > 110 ? `${out.slice(0, 107)}…` : out;
+}
+
 export function useErgonState() {
   const [auth, setAuth] = useState<AuthMePayload | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -504,28 +514,19 @@ export function useErgonState() {
       });
     };
 
-    // What a reasoning model is thinking, as it thinks: the live line under the thought strip.
+    // What a reasoning model is considering, as it goes: its latest sentence with the "The user asks…" framing dropped.
     const thinking = new Map<string, string>();
     const handleReasoningDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
       if (!d || typeof d.delta !== "string") return;
-      const key = `${String(d.run_id || "stream")}-${Number(d.step_index ?? 0)}`;
-      const text = (thinking.get(key) ?? "") + d.delta;
-      thinking.set(key, text.slice(-600));
-      const tail = scrubUserText(text.replace(/\s+/g, " ").trim().slice(-140));
-      if (!tail) return;
-      const step: ThoughtStep = {
-        id: `thinking-${key}`,
-        agent: "ergon",
-        stage: "Thinking",
-        text: `Thinking: …${tail}`,
-        elapsed_ms: 0,
-        done: false,
-        ts_ms: Date.now(),
-      };
+      const id = `thinking-${String(d.run_id || "stream")}-${Number(d.step_index ?? 0)}`;
+      const text = ((thinking.get(id) ?? "") + d.delta).slice(-800);
+      thinking.set(id, text);
+      const line = thinkingLine(text);
+      const step: ThoughtStep = { id, agent: "ergon", stage: "Thinking", text: line ? `Thinking: ${line}` : "Thinking…", elapsed_ms: 0, done: false, ts_ms: Date.now() };
       setThoughts((prev) => {
-        const i = prev.findIndex((t) => t.id === step.id);
-        if (i >= 0) { const next = [...prev]; next[i] = step; return next; }
+        const i = prev.findIndex((t) => t.id === id);
+        if (i >= 0) { if (prev[i].text === step.text) return prev; const next = [...prev]; next[i] = step; return next; }
         return [...prev.slice(-24), step];
       });
     };

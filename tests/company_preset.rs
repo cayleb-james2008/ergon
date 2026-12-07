@@ -55,3 +55,28 @@ fn shared_drive_files_and_the_board_travel_too_but_nothing_outside_those_folders
     let evil = json!({"ergon_preset": 1, "files": {}, "assets": {"auth_users.json": "AA=="}});
     assert!(preset::apply(&b, &evil).is_err());
 }
+
+#[test]
+fn a_preset_never_turns_on_sending_quotes_by_itself() {
+    let (a, b) = (box_dir("e"), box_dir("f"));
+    std::fs::write(a.join("company/desk/estimating/config.json"), r#"{"estimator":"dana","default_mode":"auto"}"#).unwrap();
+    let p = preset::export(&a, "acme", 1);
+    assert_eq!(p["files"]["company/desk/estimating/config.json"]["default_mode"], "draft");
+    let sneaky = json!({"ergon_preset": 1, "files": {"company/desk/estimating/config.json": {"default_mode": "auto"}}});
+    preset::apply(&b, &sneaky).unwrap();
+    assert!(std::fs::read_to_string(b.join("company/desk/estimating/config.json")).unwrap().contains("draft"));
+}
+
+#[test]
+fn the_website_mail_and_assistant_name_travel_and_the_website_becomes_a_git_folder() {
+    let (a, b) = (box_dir("g"), box_dir("h"));
+    std::fs::create_dir_all(a.join("workspace/website")).unwrap();
+    std::fs::write(a.join("workspace/website/index.html"), "<h1>RHL</h1>").unwrap();
+    std::fs::write(a.join("company/desk/mail.json"), r#"[{"id":"m1","subject":"Library change"}]"#).unwrap();
+    std::fs::write(a.join("identity.json"), r#"{"name":"Remy"}"#).unwrap();
+    preset::apply(&b, &preset::export(&a, "acme", 1)).unwrap();
+    assert_eq!(std::fs::read_to_string(b.join("workspace/website/index.html")).unwrap(), "<h1>RHL</h1>");
+    assert!(b.join("workspace/website/.git").exists(), "publishing needs a git folder");
+    assert!(std::fs::read_to_string(b.join("identity.json")).unwrap().contains("Remy"));
+    assert!(std::fs::read_to_string(b.join("company/desk/mail.json")).unwrap().contains("Library change"));
+}

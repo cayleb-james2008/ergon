@@ -1,0 +1,86 @@
+name: real-model
+
+# Six everyday tasks against the real AI: after changes land on main (at most one run every three hours), once a
+# night and by hand. It never runs for pull requests, so a copy of this repo cannot read the key. One run is
+# 11 chat requests to DeepSeek V4.1 Flash, a few cents.
+on:
+  push:
+    branches: [main]
+    paths: ["src/**", "Cargo.toml", "Cargo.lock", "scripts/model_eval.py", ".github/workflows/real-model.yml"]
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: real-model
+  cancel-in-progress: true
+
+jobs:
+  real-model:
+    name: Everyday tasks on the real AI
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Decide whether to run
+        id: decide
+        env:
+          KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "No OPENCODE_API_KEY secret is set, so the real-model check was skipped." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            since=$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            recent=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow real-model.yml --limit 20 --json createdAt,databaseId \
+              --jq "[.[] | select(.createdAt > \"$since\" and .databaseId != $GITHUB_RUN_ID)] | length")
+            if [ "$recent" -gt 0 ]; then
+              echo "A real-model run started in the last three hours, so this one was skipped to keep the cost down." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain
+        if: steps.decide.outputs.go == 'true'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # Only reads the cache the other jobs made; this job never writes one.
+      - name: Reuse the build cache
+        if: steps.decide.outputs.go == 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build Ergon
+        if: steps.decide.outputs.go == 'true'
+        run: cargo build --locked --bin ergon
+      - name: Six everyday tasks on the real AI
+        if: steps.decide.outputs.go == 'true'
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --min-pass 0.5 --out eval.json main=target/debug/ergon | tee eval.txt
+      - name: Show the result
+        if: always() && steps.decide.outputs.go == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/model-key"
+          { echo '```'; tail -n 1 eval.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -860,6 +860,16 @@ pub fn query_company_db(
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "mail", "total": total, "limit": limit, "rows": rows }))
         }
+        // The one price book (the same one the office desk quotes from): what each thing costs and what installing it adds.
+        "prices" => {
+            let book = crate::desk::estimating::price_book(root_cfg);
+            let cents = |v: &Value| format!("{:.2}", v.as_i64().unwrap_or(0) as f64 / 100.0);
+            let rows: Vec<Value> = book["items"].as_array().into_iter().flatten().map(|i| json!({
+                "item": i["name"], "unit_price": cents(&i["unit_cents"]), "install_each": cents(&i["install_cents"]), "also_called": i["aliases"],
+            })).collect();
+            let (total, rows) = filter_and_cap(rows, q, limit);
+            Ok(json!({ "table": "prices", "total": total, "limit": limit, "rows": rows, "rules": book["rules"], "note": "Dollar amounts. Quote from these; if an item is missing, say so and ask." }))
+        }
         "summary" => {
             let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
             let memory_count = list_company_memory_for(root_data_dir, role, &allowed_clients).len();
@@ -1151,6 +1161,20 @@ mod tests {
             25
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prices_table_reads_the_one_price_book() {
+        let root = temp_root("prices");
+        let cfg = test_config(&root);
+        let dir = crate::desk::desk_dir(&cfg).join("estimating");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("price_book.json"), r#"{"items":[{"name":"Chair","unit_cents":4550,"install_cents":500,"aliases":["chairs"]}],"rules":{}}"#).unwrap();
+        let people = PeopleState { people: vec![], active: "default".into(), recovered: Vec::new() };
+        let library = Library::load(&root);
+        let out = query_company_db(&root, &cfg, &people, &library, "alice", Role::Installer, "prices", Some("chair"), 10).unwrap();
+        assert_eq!((out["rows"][0]["unit_price"].as_str(), out["rows"][0]["install_each"].as_str()), (Some("45.50"), Some("5.00")));
         let _ = std::fs::remove_dir_all(&root);
     }
 
