@@ -1120,10 +1120,18 @@ pub fn settle_pc_work(root_data_dir: &Path, person_id: &str, decision: &Value, a
         payload["action"].as_str().unwrap_or(""),
         payload,
     ) {
-        Ok(out) => format!(
-            "Approved and done on your computer: {}",
-            truncate(&out.result.to_string(), 600)
-        ),
+        Ok(out) => {
+            let said = |key: &str| truncate(out.result[key].as_str().unwrap_or("").trim(), 300);
+            match payload["action"].as_str() {
+                Some("write_file" | "put_file") => {
+                    format!("Saved {} on your computer.", payload["path"].as_str().unwrap_or("the file"))
+                }
+                Some("run") if out.result["ok"] == false => {
+                    format!("It ran on your computer but did not finish well. {}", said("stderr")).trim().to_string()
+                }
+                _ => format!("Done on your computer. {}", said("stdout")).trim().to_string(),
+            }
+        }
         Err(e) => format!("Approved, but it failed: {}", e.message()),
     }
 }
