@@ -2343,7 +2343,7 @@ fn system_prompt_for_session(
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via browse_library (item_id) -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, list and search the workspace files and company tables before anything else, read the ones that match, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2583,12 +2583,25 @@ fn with_sources(summary: String, ledger: &WriteLedger) -> String {
         .map(String::as_str)
         .filter(|r| !r.starts_with("tries/") && !summary.contains("\nFrom: "))
         .collect();
+    // The ones the answer speaks of; when it names none, the first few that were opened.
+    let low = summary.to_lowercase();
+    let spoken = |n: &str| {
+        let n = n.to_lowercase();
+        let stem = n.rsplit_once('.').map_or(n.as_str(), |(stem, _)| stem);
+        let words: &[&str] = match n.as_str() {
+            "the warehouse board" => &["board"],
+            "the company database" => &["database", "company record", "company data"],
+            "company files" => &["company file", "shared file"],
+            _ => &[],
+        };
+        low.contains(&n) || (stem.len() >= 4 && low.contains(stem)) || words.iter().any(|w| low.contains(w))
+    };
+    let used: Vec<&str> = named.iter().copied().filter(|n| spoken(n)).collect();
+    let named = if used.is_empty() { named.into_iter().take(3).collect() } else { used };
     if named.is_empty() {
         return summary;
     }
-    let more = named.len().saturating_sub(5);
-    let list = named[..named.len() - more].join(", ");
-    format!("{summary}\n\nFrom: {list}{}", if more > 0 { format!(" and {more} more") } else { String::new() })
+    format!("{summary}\n\nFrom: {}", named.join(", "))
 }
 
 fn credit_reads(ledger: &mut WriteLedger, args: &Value) {
@@ -7367,11 +7380,15 @@ mod answer_source_tests {
         l.read = vec!["orders.csv".into(), "Packing List.csv".into(), "tries/x.md".into(), ".".into(), "mail".into(), "2026-12-07".into()];
         l.written = vec!["Packing List.csv".into()];
         l.sources = vec!["the warehouse board".into()];
-        assert_eq!(with_sources("Harbor is due 2026-12-15.".into(), &l), "Harbor is due 2026-12-15.\n\nFrom: orders.csv, the warehouse board");
+        assert_eq!(with_sources("Harbor is due 2026-12-15 (orders.csv) and the board agrees.".into(), &l), "Harbor is due 2026-12-15 (orders.csv) and the board agrees.\n\nFrom: orders.csv, the warehouse board");
         assert_eq!(with_sources("Nothing looked up.".into(), &WriteLedger::default()), "Nothing looked up.");
         let once = with_sources("A.".into(), &l);
         assert_eq!(with_sources(once.clone(), &l), once, "never a second From line");
+        // Only what the answer speaks of; when it names none, the first three opened.
+        l.read = vec!["orders.csv".into(), "meeting.md".into(), "receiving.md".into()];
+        let said = with_sources("Harbor is due 2026-12-15 per orders.csv; the meeting note agrees.".into(), &l);
+        assert!(said.ends_with("From: orders.csv, meeting.md"), "{said}");
         l.sources = (1..=7).map(|n| format!("app{n}")).collect();
-        assert!(with_sources("A.".into(), &l).ends_with("From: orders.csv, app1, app2, app3, app4 and 3 more"));
+        assert!(with_sources("A.".into(), &l).ends_with("From: orders.csv, meeting.md, receiving.md"));
     }
 }
