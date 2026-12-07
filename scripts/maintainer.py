@@ -14,6 +14,8 @@ never sees a key. Anything the guard cannot judge is left for a person: nothing 
 import argparse, datetime, json, os, re, subprocess, sys, time, urllib.error, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The AI service's front door turns away clients that do not look like a browser (Ergon sends the same).
+BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 ALLOWED = ("src/", "tests/")
 # improve::PROTECTED (approvals, sign-in, backups, updates, audit, this loop) plus the files that hold the other rules.
 PROTECTED = re.compile(r"approval|auth|security|backup|audit|improve|tripwire|update|secret|trust|two_step|sigstore|\btls|service|installer|release", re.I)
@@ -26,6 +28,16 @@ LOOSEN = re.compile(r"(skip|bypass|disabl|remov|drop|turn(ed)? off|without|no lo
                     r"|(approv|sign-?in|log-?in|password|backup|audit|permission|updat|tripwire|security|guard|allowance|budget|limit).{0,60}"
                     r"(skip|bypass|disabl|remov|turn(ed)? off|optional|not needed|unnecessary)", re.I | re.S)
 PRIVATE = re.compile(r"[\w.+-]+@[\w-]+\.\w+|https?://|[A-Za-z0-9_-]{32,}|/home/|[A-Z]:\\|\bsk-[A-Za-z0-9]|\b(password|secret|token)\s*[:=]", re.I)
+
+
+def read(path, root=None):
+    with open(os.path.join(root or ROOT, path), encoding="utf-8", errors="replace", newline="") as f:
+        return f.read()
+
+
+def write(path, text):
+    with open(os.path.join(ROOT, path), "w", encoding="utf-8", newline="") as f:
+        f.write(text)
 
 
 def sh(cmd, **kw):
@@ -88,10 +100,6 @@ def next_version(v):
 
 def bump(title, number, today=None):
     """Next patch version in the six places a release reads, and the CHANGELOG entry that release needs."""
-    read = lambda p: open(os.path.join(ROOT, p), encoding="utf-8").read()
-    def write(p, t):
-        with open(os.path.join(ROOT, p), "w", encoding="utf-8", newline="") as f:
-            f.write(t)
     old = re.search(r'^version = "([^"]+)"', read("Cargo.toml"), re.M).group(1)
     new = next_version(old)
     for p in ("Cargo.toml", "windows-installer/Cargo.toml", "windows-desktop/Cargo.toml"):
@@ -169,7 +177,7 @@ def run_tool(name, a):
             if os.path.isabs(path) or ".." in path.split("/") or path.startswith(".git"):
                 return "refused: a path inside the repository, please"
             start, end = int(a.get("start") or 1), int(a.get("end") or 0) or int(a.get("start") or 1) + 199
-            lines = open(os.path.join(ROOT, path), encoding="utf-8", errors="replace").read().split("\n")[start - 1:min(end, start + 199)]
+            lines = read(path).split("\n")[start - 1:min(end, start + 199)]
             return "\n".join(f"{start + i}: {l}" for i, l in enumerate(lines))[:9000]
         if name in ("edit", "create"):
             bad = path_problem(a["path"])
@@ -180,12 +188,12 @@ def run_tool(name, a):
                 if os.path.exists(full):
                     return "refused: that file exists; use edit"
                 os.makedirs(os.path.dirname(full), exist_ok=True)
-                open(full, "w", encoding="utf-8").write(a["content"])
+                write(a["path"], a["content"])
                 return "created"
-            text = open(full, encoding="utf-8").read()
+            text = read(a["path"])
             if text.count(a["old"]) != 1:
                 return f"the text occurs {text.count(a['old'])} times; it must occur exactly once. Read the file and include more around it."
-            open(full, "w", encoding="utf-8").write(text.replace(a["old"], a["new"], 1))
+            write(a["path"], text.replace(a["old"], a["new"], 1))
             return "edited"
         if name == "check":
             return cargo(["check", "--locked", "--tests"])
@@ -203,9 +211,10 @@ def chat(base_url, key, model, messages, tools):
     body = json.dumps({"model": model, "messages": messages, "tools": tools, "max_tokens": 8192}).encode()
     for wait in (0, 20, 60, 120):
         time.sleep(wait)
-        req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+        req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": BROWSER_UA})
         try:
-            return json.load(urllib.request.urlopen(req, timeout=240))
+            with urllib.request.urlopen(req, timeout=240) as r:
+                return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code not in (429, 500, 502, 503, 504):
                 raise SystemExit(f"the model refused the call: HTTP {e.code} {e.read()[:300].decode('utf-8', 'replace')}")
@@ -248,12 +257,12 @@ def agent(ticket, key, model, base_url, max_steps, budget_s):
 
 
 def cmd_fix(a):
-    ticket = json.load(open(a.ticket))
+    ticket = json.loads(read(a.ticket, os.getcwd()))
     reason = gate(ticket)
     if reason:
         print(f"refused: {reason}")
         return 3
-    key = open(a.key_file).read().strip()
+    key = read(a.key_file, os.getcwd()).strip()
     os.remove(a.key_file)  # held in memory only, so nothing the agent runs can read it from disk
     summary, calls, tokens = agent(ticket, key, a.model, a.base_url, a.max_steps, a.minutes * 60)
     out = {"summary": summary, "calls": calls, "tokens": tokens}
@@ -283,7 +292,7 @@ def main():
     b.add_argument("number", type=int)
     a = p.parse_args()
     if a.cmd == "gate":
-        reason = gate(json.load(open(a.ticket)))
+        reason = gate(json.loads(read(a.ticket, os.getcwd())))
         print(f"refused: {reason}" if reason else "ok")
         return 3 if reason else 0
     if a.cmd == "guard":

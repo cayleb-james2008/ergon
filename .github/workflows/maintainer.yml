@@ -139,7 +139,7 @@ jobs:
         id: fix
         if: steps.gate.outputs.go == 'true'
         run: |
-          set -uo pipefail
+          set -uo pipefail; set +e # the exit codes below are read, not fatal
           . scripts/maintainer-lib.sh
           branch="maintainer/$([ "$N" = 0 ] && echo "trial-$GITHUB_RUN_ID" || echo "issue-$N")"
           git config user.name "Cayleb Alvarez-James"; git config user.email "caylebalvarezjames@gmail.com"

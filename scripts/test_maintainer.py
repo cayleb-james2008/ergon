@@ -1,6 +1,7 @@
 """Tests for scripts/maintainer.py: what the maintainer refuses, and the version bump a release needs.
 Run: python3 -m unittest scripts/test_maintainer.py"""
-import os, subprocess, sys, tempfile, unittest
+import json, os, subprocess, sys, tempfile, threading, unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 sys.path.insert(0, os.path.dirname(__file__))
 import maintainer as m
@@ -14,6 +15,11 @@ def put(root, path, text):
     os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
     with open(os.path.join(root, path), "w") as f:
         f.write(text)
+
+
+def read(root, path):
+    with open(os.path.join(root, path)) as f:
+        return f.read()
 
 
 class Gate(unittest.TestCase):
@@ -83,6 +89,64 @@ class Guard(unittest.TestCase):
         self.assertEqual(m.guard(), ["nothing was changed"])
 
 
+class Agent(unittest.TestCase):
+    """The loop end to end against a scripted stand-in for the model: it reads, edits, adds a test, compiles, runs it, finishes."""
+
+    def test_the_agent_fixes_a_small_crate_and_the_guard_accepts_it(self):
+        def call(i, name, **args):
+            return {"id": f"c{i}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
+        script = [
+            [call(1, "search", pattern="fn double")],
+            [call(2, "read", path="src/lib.rs")],
+            [call(3, "edit", path="src/lib.rs", old="x + x + 1", new="x * 2"), call(4, "edit", path="src/auth.rs", old="a", new="b")],
+            [call(5, "create", path="tests/double.rs", content="#[test]\nfn doubles() {\n    assert_eq!(toy::double(4), 8);\n}\n")],
+            [call(6, "check")],
+            [call(7, "test", target="double", filter="doubles")],
+            [call(8, "done", summary="double no longer adds one; doubles test proves it")],
+        ]
+        seen, heard = [], []
+
+        class Model(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                heard.append((self.headers["User-Agent"], self.headers["Authorization"]))
+                seen.append(body["messages"])
+                calls = script[len(heard) - 1]
+                msg = {"role": "assistant", "content": None, "reasoning_content": "thinking", "tool_calls": calls}
+                out = json.dumps({"choices": [{"message": msg}], "usage": {"total_tokens": 10}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def log_message(self, *a):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Model)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with tempfile.TemporaryDirectory() as d:
+            m.ROOT = d
+            put(d, "Cargo.toml", '[package]\nname = "toy"\nversion = "0.1.0"\nedition = "2021"\n')
+            put(d, "src/lib.rs", "pub fn double(x: u32) -> u32 { x + x + 1 }\n")
+            put(d, "src/auth.rs", "a\n")
+            put(d, ".gitignore", "target/\n")
+            git(d, "init", "-q")
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=d, check=True, capture_output=True)
+            git(d, "add", "-A")
+            git(d, "commit", "-qm", "base")
+            summary, calls, tokens = m.agent({"number": 7, "title": "double adds one", "body": "double(4) gives 9"}, "k", "model", f"http://127.0.0.1:{server.server_port}", 20, 300)
+            self.assertEqual((summary, calls, tokens), ("double no longer adds one; doubles test proves it", 8, 70))
+            self.assertEqual(m.guard(), [])
+            tool_replies = [x["content"] for msgs in seen[-1:] for x in msgs if x["role"] == "tool"]
+            self.assertIn("refused: src/auth.rs is in a safety area", tool_replies[3])
+            self.assertTrue(all("ok" in r for r in tool_replies[5:7]), tool_replies)
+            self.assertIn("test result: ok", tool_replies[6])
+            self.assertTrue(any(x.get("reasoning_content") == "thinking" for x in seen[-1] if x["role"] == "assistant"), "the model's own notes go back to it")
+            self.assertEqual(heard[0][1], "Bearer k")
+            self.assertTrue(heard[0][0].startswith("Mozilla/5.0"))
+        server.shutdown()
+
+
 class Bump(unittest.TestCase):
     def test_every_version_place_moves_and_the_changelog_gets_its_heading(self):
         with tempfile.TemporaryDirectory() as d:
@@ -96,11 +160,11 @@ class Bump(unittest.TestCase):
             put(d, "CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n### Fixed\n- earlier\n\n## 0.51.8 - 2026-12-07\n\n### Fixed\n- old\n")
             self.assertEqual(m.bump("Money is not cut in two", 12, today="2026-12-08"), "0.51.9")
             for p in ("Cargo.toml", "windows-installer/Cargo.toml", "windows-desktop/Cargo.toml", "Cargo.lock", "windows-installer/Cargo.lock", "windows-desktop/Cargo.lock"):
-                text = open(os.path.join(d, p)).read()
+                text = read(d, p)
                 self.assertIn('version = "0.51.9"', text, p)
                 self.assertNotIn("0.51.8", text, p)
-            self.assertIn('version = "=0.62.2"', open(os.path.join(d, "Cargo.toml")).read())
-            log = open(os.path.join(d, "CHANGELOG.md")).read()
+            self.assertIn('version = "=0.62.2"', read(d, "Cargo.toml"))
+            log = read(d, "CHANGELOG.md")
             self.assertEqual(log.index("## Unreleased") < log.index("## 0.51.9 - 2026-12-08") < log.index("## 0.51.8"), True)
             self.assertIn("- **Money is not cut in two** (Ergon fixed it itself, ticket #12)\n- earlier", log)
             self.assertEqual(m.next_version("0.51.9"), "0.51.10")
