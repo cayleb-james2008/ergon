@@ -612,11 +612,12 @@ fn route_connector(cfg: &Config, url: &str, method: Option<&str>) -> Result<Stri
     Ok(id)
 }
 
-/// The pending card in this chat for this very send. 6 and "6" are the same value.
+/// The pending card in this chat for this very send. 6 and "6", or the object written as text, are the same.
 /// shortcut: two truly identical rows waiting at once become one card; add a line number to the payload if an app needs both.
 fn waiting_send(cfg: &Config, connector_id: &str, thread_id: &str, payload: &Value) -> Option<String> {
     let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
-    let same = |held: &Value| match (held.as_object(), payload.as_object()) {
+    let parsed = |v: &Value| v.as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()).unwrap_or_else(|| v.clone());
+    let same = |held: &Value| match (parsed(held).as_object(), parsed(payload).as_object()) {
         (Some(a), Some(b)) => a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| text(v) == text(w))),
         _ => held == payload,
     };
