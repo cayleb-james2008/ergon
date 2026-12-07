@@ -1,15 +1,6 @@
 import { call, type Person, type Res, type SupportTicket, type WorkspaceFile } from "@/lib/api";
 
 // Scrub internal engine jargon (#155) before rendering any user-facing text.
-/** One line of plain text for a small card: a pipe table reads "a · b" per row instead of raw bars. */
-export function flatTables(text: string): string {
-  return text
-    .split("\n")
-    .filter((l) => !/^\s*\|[\s:|-]+\|\s*$/.test(l))
-    .map((l) => (/^\s*\|.*\|\s*$/.test(l) ? l.trim().slice(1, -1).split("|").map((c) => c.trim()).join(" · ") : l))
-    .join("\n");
-}
-
 export function scrubUserText(raw: unknown): string {
   if (raw === null || raw === undefined) return "";
   const text = typeof raw === "string" ? raw : String(raw);
