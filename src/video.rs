@@ -80,8 +80,9 @@ pub fn watch(cfg: &Config, video: &Path, note: &str) -> Result<String, String> {
     let shots = frames(video, &work);
     let _ = std::fs::remove_dir_all(&work);
     let shots = shots?;
+    let ask = |shots: &[(f64, Vec<u8>)]| {
     let mut content = vec![json!({"type": "text", "text": format!("{} pictures from a {:.0}-second recording.{}", shots.len(), shots.last().map(|s| s.0).unwrap_or(0.0), if note.is_empty() { String::new() } else { format!(" The person says: {note}") })})];
-    for (t, jpg) in &shots {
+    for (t, jpg) in shots {
         content.push(json!({"type": "text", "text": format!("At {t:.0}s:")}));
         content.push(json!({"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{}", crate::tripwire::base64_encode(jpg))}}));
     }
@@ -89,7 +90,13 @@ pub fn watch(cfg: &Config, video: &Path, note: &str) -> Result<String, String> {
         json!({"role": "system", "content": format!("{WATCH_PROMPT}\n\nRespond with a JSON object: {{\"steps\": \"<numbered steps>\", \"questions\": \"<what you could not see, or empty>\"}}")}),
         json!({"role": "user", "content": content}),
     ];
-    let (reply, _) = crate::call_model_with_usage(cfg, "ergon-watch", &messages)
+    // Thinking over many pictures can use up the whole answer and come back empty: just look.
+    crate::llm::think_next_step(false);
+    crate::call_model_with_usage(cfg, "ergon-watch", &messages)
+    };
+    // One more look at every other picture when the full set comes back empty or too large.
+    let (reply, _) = ask(&shots)
+        .or_else(|_| ask(&shots.iter().step_by(2).cloned().collect::<Vec<_>>()))
         .map_err(|e| format!("The model could not look at the video: {e}"))?;
     let steps = text(&reply["steps"]);
     if steps.trim().is_empty() {

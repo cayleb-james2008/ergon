@@ -173,4 +173,7 @@ fn friendly_mapping_leaves_other_errors_untouched() {
             .unwrap()
             .contains("having trouble")
     );
+    // A busy minute is not an empty plan.
+    let busy = ergon_rs::llm::friendly_model_error(r#"model endpoint returned HTTP 429 (after 4 attempts): {"error":{"message":"Rate limit exceeded"}}"#).unwrap();
+    assert!(busy.contains("busy") && !busy.contains("quota"), "{busy}");
 }
