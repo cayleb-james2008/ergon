@@ -30,7 +30,8 @@ try {
     await p.waitForTimeout(1500);
     await p.getByRole("button", { name: "Check now" }).click();
     await p.waitForTimeout(1200);
-    await p.getByRole("button", { name: "See details" }).click();
+    const more = p.getByRole("button", { name: "See details" }); // already open when a check is not fine
+    if (await more.count()) await more.click();
     await shot(p, "02-company-day-one");
     const t = await p.locator("#manage-app-view").innerText();
     const top = await p.locator("header").first().innerText();
