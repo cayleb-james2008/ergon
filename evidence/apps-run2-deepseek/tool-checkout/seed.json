@@ -1,0 +1,150 @@
+{
+ "log": [
+  {
+   "action": "out",
+   "at": "2026-12-06",
+   "code": "T-07",
+   "id": "l01",
+   "job": "Job 118 Oak Ave",
+   "name": "DeWalt circ saw",
+   "who": "Marcus"
+  },
+  {
+   "action": "in",
+   "at": "2026-12-05",
+   "code": "T-26",
+   "id": "l02",
+   "job": "Job 112 Maple St",
+   "name": "2 ft level",
+   "who": "Priya"
+  },
+  {
+   "action": "out",
+   "at": "2026-12-03",
+   "code": "T-01",
+   "id": "l03",
+   "job": "Job 112 Maple St",
+   "name": "Paslode framing nailer",
+   "who": "Hank"
+  },
+  {
+   "action": "out",
+   "at": "2026-11-29",
+   "code": "T-18",
+   "id": "l04",
+   "job": "Job 121 Riverside Library",
+   "name": "24 ft extension ladder",
+   "who": "Dee"
+  }
+ ],
+ "tools": [
+  {
+   "code": "T-01",
+   "holder": "Hank",
+   "id": "t01",
+   "job": "Job 112 Maple St",
+   "name": "Paslode framing nailer",
+   "since": "2026-12-03",
+   "status": "out"
+  },
+  {
+   "code": "T-04",
+   "holder": "",
+   "id": "t02",
+   "job": "",
+   "name": "Senco finish nailer",
+   "since": null,
+   "status": "in"
+  },
+  {
+   "code": "T-07",
+   "holder": "Marcus",
+   "id": "t03",
+   "job": "Job 118 Oak Ave",
+   "name": "DeWalt circ saw",
+   "since": "2026-12-06",
+   "status": "out"
+  },
+  {
+   "code": "T-09",
+   "holder": "",
+   "id": "t04",
+   "job": "",
+   "name": "Milwaukee recip saw",
+   "since": null,
+   "status": "in"
+  },
+  {
+   "code": "T-12",
+   "holder": "",
+   "id": "t05",
+   "job": "",
+   "name": "Hitachi miter saw",
+   "since": null,
+   "status": "in"
+  },
+  {
+   "code": "T-14",
+   "holder": "",
+   "id": "t06",
+   "job": "",
+   "name": "DeWalt table saw",
+   "since": null,
+   "status": "in"
+  },
+  {
+   "code": "T-16",
+   "holder": "",
+   "id": "t07",
+   "job": "",
+   "name": "6 ft step ladder",
+   "since": null,
+   "status": "in"
+  },
+  {
+   "code": "T-18",
+   "holder": "Dee",
+   "id": "t08",
+   "job": "Job 121 Riverside Library",
+   "name": "24 ft extension ladder",
+   "since": "2026-11-29",
+   "status": "out"
+  },
+  {
+   "code": "T-20",
+   "holder": "",
+   "id": "t09",
+   "job": "",
+   "name": "4 ft level",
+   "since": null,
+   "status": "in"
+  },
+  {
+   "code": "T-22",
+   "holder": "",
+   "id": "t10",
+   "job": "",
+   "name": "Bosch laser level",
+   "since": null,
+   "status": "in"
+  },
+  {
+   "code": "T-24",
+   "holder": "",
+   "id": "t11",
+   "job": "",
+   "name": "DeWalt framing nailer",
+   "since": null,
+   "status": "in"
+  },
+  {
+   "code": "T-26",
+   "holder": "",
+   "id": "t12",
+   "job": "",
+   "name": "2 ft level",
+   "since": null,
+   "status": "in"
+  }
+ ]
+}

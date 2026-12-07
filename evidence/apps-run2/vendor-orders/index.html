@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open PO Tracker</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head><body><main class="page">
+<div class="head"><div><h1>Open PO Tracker</h1><p class="sub">Open purchase orders for purchasing and office. Late POs show first; anyone using this screen can update status or add a PO.</p></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p></main><script>
+const { el, icon, chip, empty, save, mount } = Ergon;
+const STATUS = { late: ["Late", "bad"], open: ["Open", "info"], confirmed: ["Confirmed", "ok"], received: ["Received", ""] };
+const VENDORS = ["Kessler Steel", "Brightline Fabrics", "Northway Freight", "Dalton Plastics"];
+const fmtDate = (s) => { if (!s) return "No promised date"; const d = new Date(s + "T00:00:00"); return isNaN(d) ? s : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }); };
+const rank = (p) => p.status === "late" ? 0 : p.status === "open" ? 1 : p.status === "confirmed" ? 2 : 3;
+const statusButton = (p, next) => el("button", { class: "btn", "aria-label": "Mark " + p.po + " as " + STATUS[next][0], onclick: async () => { await save(d => { const row = d.pos.find(x => x.id === p.id); if (row) row.status = next; }); Ergon.redraw(); } }, STATUS[next][0]);
+function poRow(p) {
+  const actions = [];
+  if (p.status !== "confirmed") actions.push(statusButton(p, "confirmed"));
+  if (p.status !== "late") actions.push(statusButton(p, "late"));
+  if (p.status !== "received") actions.push(statusButton(p, "received"));
+  return el("li", "row", el("span", { class: "state " + STATUS[p.status][1] }, icon(p.status === "late" ? "alert" : p.status === "confirmed" ? "check-circle" : p.status === "received" ? "check" : "clock")), el("div", "main", el("b", null, p.po + " · " + p.vendor), el("small", null, p.item + " · promised " + fmtDate(p.promisedDate))), el("div", "end", chip(STATUS[p.status][0], STATUS[p.status][1]), ...actions));
+}
+function addForm() {
+  const f = el("form", "form",
+    el("input", { name: "po", placeholder: "PO number", maxlength: 40, "aria-label": "PO number" }),
+    el("select", { name: "vendor", "aria-label": "Vendor" }, [el("option", { value: "" }, "Vendor"), ...VENDORS.map(v => el("option", { value: v }, v))]),
+    el("input", { name: "item", placeholder: "Item ordered", maxlength: 120, "aria-label": "Item ordered" }),
+    el("input", { name: "date", type: "date", "aria-label": "Promised date" }),
+    el("button", { class: "btn primary", type: "submit" }, icon("plus"), "Add PO"));
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const po = f.po.value.trim(), vendor = f.vendor.value, item = f.item.value.trim(), promisedDate = f.date.value;
+    if (!po || !vendor || !item || !promisedDate) { Ergon.say("Add a PO number, vendor, item, and promised date."); return; }
+    await save(d => { d.pos.push({ id: crypto.randomUUID(), po, vendor, item, promisedDate, status: "open" }); });
+    f.reset(); Ergon.say("Added " + po + "."); Ergon.redraw();
+  };
+  return f;
+}
+mount(d => {
+  const count = s => d.pos.filter(p => p.status === s).length;
+  const sorted = [...d.pos].sort((a, b) => rank(a) - rank(b) || String(a.promisedDate).localeCompare(String(b.promisedDate)) || a.po.localeCompare(b.po));
+  return el("div", null,
+    el("div", "chips", chip("late", count("late") ? "bad" : "", count("late")), chip("open", "info", count("open")), chip("confirmed", "ok", count("confirmed")), chip("received", "", count("received"))),
+    el("section", "section box", el("header", null, el("h3", null, icon("plus"), "Add a purchase order")), addForm()),
+    el("section", "section", el("div", "chips", el("h2", null, icon("clipboard"), " Purchase orders"), chip(sorted.length + (sorted.length === 1 ? " PO" : " POs"))), sorted.length ? el("ul", "list", sorted.map(poRow)) : empty("clipboard", "No purchase orders yet", "Add one above and it will appear here.")));
+});
+</script></body></html>

@@ -1,0 +1,169 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tool Check-Out</title><link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head><body><main class="page"><div class="head"><div><h1>Tool Check-Out</h1><p class="sub">Who has which tool right now and how long it has been out. The crew signs tools out and back in here.</p></div></div><div id="app"></div><p id="msg" class="msg" role="status"></p></main><script>
+const CREW=['Hank','Dee','Marcus','Priya'];
+const {el,icon,chip,heading,say}=Ergon;
+function today(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function dnum(s){const p=String(s).split('-').map(Number);return new Date(p[0],p[1]-1,p[2]).getTime();}
+function daysOut(s){const t=new Date();const base=new Date(t.getFullYear(),t.getMonth(),t.getDate()).getTime();return Math.round((base-dnum(s))/86400000);}
+function fmt(s){const p=String(s).split('-').map(Number);return new Date(p[0],p[1]-1,p[2]).toLocaleDateString(undefined,{month:'short',day:'numeric'});}
+function span(n){return n<=0?'Today':(n===1?'1 day':n+' days');}
+function checkIn(t){
+  Ergon.save(function(dd){
+    const tool=(dd.tools||[]).find(x=>x.id===t.id);
+    if(!tool||tool.status!=='out')return;
+    dd.log=dd.log||[];
+    dd.log.unshift({id:crypto.randomUUID(),code:tool.code,name:tool.name,action:'in',who:tool.holder,job:tool.job,at:today()});
+    tool.status='in';tool.holder='';tool.job='';tool.since=null;
+  }).then(function(){say(t.code+' is back in the shop.');Ergon.redraw();});
+}
+function render(d){
+  const tools=(d.tools||[]).slice();
+  const log=d.log||[];
+  const out=tools.filter(t=>t.status==='out').sort((a,b)=>dnum(a.since)-dnum(b.since));
+  const avail=tools.filter(t=>t.status!=='out').sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  const late=out.filter(t=>daysOut(t.since)>3);
+  const root=el('div');
+
+  root.append(el('div','chips',
+    chip('Out now','info',out.length),
+    chip('Over 3 days',late.length?'bad':'',late.length),
+    chip('In the shop','ok',avail.length)));
+
+  const formSec=el('div','section');
+  formSec.append(heading('package','Sign a tool out'));
+  const form=el('div','form');
+  const sel=el('select',{'aria-label':'Tool being signed out'});
+  sel.append(el('option',{value:''},'Choose a tool'));
+  avail.forEach(function(t){sel.append(el('option',{value:t.id},t.code+' — '+t.name));});
+  const who=el('select',{'aria-label':'Who is taking it'});
+  who.append(el('option',{value:''},'Who is taking it'));
+  CREW.forEach(function(n){who.append(el('option',{value:n},n));});
+  const job=el('input',{'aria-label':'Which job it is going to',placeholder:'Job 112 Maple St'});
+  const go=el('button','primary','Sign out');
+  go.onclick=function(){
+    const t=tools.find(x=>x.id===sel.value);
+    const person=who.value;
+    const j=job.value.trim();
+    if(!t){say('Pick the tool being signed out.');return;}
+    if(!person){say('Pick who is taking it.');return;}
+    if(!j){say('Type the job it is going to, like Job 112 Maple St.');return;}
+    const code=t.code;
+    Ergon.save(function(dd){
+      const tool=(dd.tools||[]).find(x=>x.id===t.id);
+      if(!tool||tool.status==='out')return;
+      tool.status='out';tool.holder=person;tool.job=j;tool.since=today();
+      dd.log=dd.log||[];
+      dd.log.unshift({id:crypto.randomUUID(),code:tool.code,name:tool.name,action:'out',who:person,job:j,at:today()});
+    }).then(function(){
+      job.value='';sel.value='';who.value='';
+      say(code+' signed out to '+person+'.');
+      Ergon.redraw();
+    });
+  };
+  job.addEventListener('keydown',function(e){if(e.key==='Enter')go.click();});
+  form.append(sel,who,job,go);
+  formSec.append(form);
+  root.append(formSec);
+
+  if(!tools.length){
+    root.append(Ergon.empty('package','No tools listed yet','Add each tool below with its number like T-14 and its name. Then the crew can sign it out and back in here.'));
+  }else{
+    const outSec=el('div','section');
+    outSec.append(heading('truck','Out now',out.length));
+    if(!out.length){
+      outSec.append(el('p','sub','Nothing is out — every tool is in the shop.'));
+    }else{
+      const ul=el('ul','list');
+      out.forEach(function(t){
+        const n=daysOut(t.since);
+        const li=el('li');
+        li.append(icon('package'));
+        const main=el('div','main');
+        main.append(el('b',null,t.code+' '+t.name));
+        main.append(el('small',null,t.job+' · '+t.holder+' · out since '+fmt(t.since)));
+        li.append(main);
+        const end=el('div','end');
+        end.append(chip(span(n)+' out',n>3?'bad':(n>=2?'warn':'')));
+        const b=el('button','btn','Check in');
+        b.onclick=function(){checkIn(t);};
+        end.append(b);
+        li.append(end);
+        ul.append(li);
+      });
+      outSec.append(ul);
+      if(late.length)outSec.append(el('p','sub',late.length+(late.length===1?' tool is':' tools are')+' out more than 3 days — chase those first.'));
+    }
+    root.append(outSec);
+
+    const avSec=el('div','section');
+    avSec.append(heading('warehouse','In the shop',avail.length));
+    if(!avail.length){
+      avSec.append(el('p','sub','Every tool is signed out.'));
+    }else{
+      const ul=el('ul','list');
+      avail.forEach(function(t){
+        const li=el('li');
+        li.append(icon('check-circle'));
+        const main=el('div','main');
+        main.append(el('b',null,t.code+' '+t.name));
+        main.append(el('small',null,'Ready to go out'));
+        li.append(main);
+        const end=el('div','end');
+        const b=el('button','btn','Sign out');
+        b.onclick=function(){
+          sel.value=t.id;
+          who.focus();
+          say('Pick who is taking '+t.code+', then type the job.');
+        };
+        end.append(b);
+        li.append(end);
+        ul.append(li);
+      });
+      avSec.append(ul);
+    }
+    root.append(avSec);
+
+    const logSec=el('div','section');
+    logSec.append(heading('clock','Recent moves',log.length));
+    if(!log.length){
+      logSec.append(el('p','sub','Sign-outs and returns show up here, newest first.'));
+    }else{
+      const ul=el('ul','list');
+      log.slice(0,8).forEach(function(m){
+        const li=el('li');
+        li.append(icon(m.action==='out'?'arrow':'check-circle'));
+        const main=el('div','main');
+        main.append(el('b',null,m.code+' '+m.name));
+        main.append(el('small',null,(m.action==='out'?'Signed out to ':'Back in from ')+m.who+' · '+m.job+' · '+fmt(m.at)));
+        li.append(main);
+        ul.append(li);
+      });
+      logSec.append(ul);
+    }
+    root.append(logSec);
+  }
+
+  const addSec=el('div','section');
+  addSec.append(heading('plus','Add a tool'));
+  const af=el('div','form');
+  const cIn=el('input',{'aria-label':'Tool number, like T-27',placeholder:'T-27'});
+  const nIn=el('input',{'aria-label':'Tool name',placeholder:'Framing nailer'});
+  const ab=el('button','btn','Add');
+  ab.onclick=function(){
+    const c=cIn.value.trim().toUpperCase();
+    const n=nIn.value.trim();
+    if(!c||!n){say('Give the tool a number and a name.');return;}
+    if(tools.some(x=>String(x.code).toUpperCase()===c)){say(c+' is already on the list.');return;}
+    Ergon.save(function(dd){
+      dd.tools=dd.tools||[];
+      dd.tools.push({id:crypto.randomUUID(),code:c,name:n,status:'in',holder:'',job:'',since:null});
+    }).then(function(){say(c+' added to the shop list.');Ergon.redraw();});
+  };
+  nIn.addEventListener('keydown',function(e){if(e.key==='Enter')ab.click();});
+  af.append(cIn,nIn,ab);
+  addSec.append(af);
+  root.append(addSec);
+
+  return root;
+}
+Ergon.mount(render);
+</script></body></html>

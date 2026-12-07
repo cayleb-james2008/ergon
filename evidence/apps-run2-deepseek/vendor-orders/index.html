@@ -1,0 +1,168 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vendor PO Tracker</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page"><div class="head"><div><h1>Vendor PO Tracker</h1><p class="sub">Every purchase order we are still waiting on, late ones first. Purchasing and office mark each one as it moves.</p></div><div class="tools"></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p></main><script>
+const {el, icon, chip, empty, heading, say} = Ergon;
+const STATUSES = ["Open","Confirmed","Late","Received"];
+const ORDER = {"Late":0,"Open":1,"Confirmed":2,"Received":3};
+const TONE = {"Late":"bad","Open":"warn","Confirmed":"info","Received":"ok"};
+const ICON = {"Late":"alert","Open":"clock","Confirmed":"check","Received":"check-circle"};
+const NEXT = {"Open":["Confirmed","Late"],"Confirmed":["Received","Late"],"Late":["Confirmed","Received"],"Received":["Open"]};
+
+function fmtDate(iso){
+  if(!iso) return "";
+  const d = new Date(iso + "T00:00:00");
+  if(isNaN(d)) return iso;
+  return d.toLocaleDateString(undefined,{month:"short",day:"numeric"});
+}
+
+function setStatus(id, status, number){
+  Ergon.save(d => {
+    const po = (d.pos||[]).find(p => p.id === id);
+    if(po){
+      po.status = status;
+      po.updated = new Date().toISOString().slice(0,10);
+    }
+  }).then(() => {
+    say(status === "Open" ? ("PO " + number + " is back on the list.") : ("PO " + number + " marked " + status.toLowerCase() + "."));
+    Ergon.redraw();
+  });
+}
+
+async function addPo(e){
+  e.preventDefault();
+  const f = e.target;
+  const number = f.number.value.trim();
+  const vendor = f.vendor.value.trim();
+  const item = f.item.value.trim();
+  const promised = f.promised.value;
+  if(!number || !vendor || !item){
+    say("Add the PO number, vendor and item first.");
+    return;
+  }
+  await Ergon.save(d => {
+    d.pos = d.pos || [];
+    d.pos.push({id: crypto.randomUUID(), number, vendor, item, promised, status: "Open", updated: new Date().toISOString().slice(0,10)});
+  });
+  f.number.value = "";
+  f.item.value = "";
+  f.promised.value = "";
+  say("PO " + number + " added for " + vendor + ".");
+  Ergon.redraw();
+}
+
+function field(labelText, control){
+  const lab = el("label","field", el("span",null,labelText), control);
+  return lab;
+}
+
+Ergon.mount(function(data){
+  const vendors = data.vendors || [];
+  const pos = (data.pos || []).slice().sort((a,b) =>
+    (ORDER[a.status] ?? 9) - (ORDER[b.status] ?? 9) ||
+    String(a.promised||"9999").localeCompare(String(b.promised||"9999")) ||
+    String(a.vendor||"").localeCompare(String(b.vendor||""))
+  );
+  const counts = {};
+  STATUSES.forEach(s => counts[s] = 0);
+  pos.forEach(p => counts[p.status] = (counts[p.status]||0) + 1);
+
+  const wrap = el("div");
+
+  if(pos.length){
+    const chips = el("div","chips");
+    ["Late","Open","Confirmed","Received"].forEach(s => {
+      if(counts[s]) chips.appendChild(chip(s, TONE[s], counts[s]));
+    });
+    wrap.appendChild(chips);
+  }
+
+  // Add form
+  const addBox = el("section","box");
+  addBox.appendChild(el("header",null, el("h3",null, icon("plus"), el("span",null,"Add a purchase order"))));
+  const form = el("form","form");
+  form.setAttribute("aria-label","Add a purchase order");
+  form.addEventListener("submit", addPo);
+
+  const numberInput = el("input");
+  numberInput.name = "number";
+  numberInput.type = "text";
+  numberInput.placeholder = "e.g. 4471";
+  numberInput.setAttribute("aria-label","PO number");
+  numberInput.required = true;
+
+  const vendorInput = el("input");
+  vendorInput.name = "vendor";
+  vendorInput.type = "text";
+  vendorInput.placeholder = "Vendor name";
+  vendorInput.setAttribute("aria-label","Vendor");
+  vendorInput.required = true;
+  const listId = "vendor-options";
+  vendorInput.setAttribute("list", listId);
+  const datalist = el("datalist");
+  datalist.id = listId;
+  vendors.forEach(v => {
+    const opt = el("option");
+    opt.value = v;
+    datalist.appendChild(opt);
+  });
+
+  const itemInput = el("input");
+  itemInput.name = "item";
+  itemInput.type = "text";
+  itemInput.placeholder = "What was ordered";
+  itemInput.setAttribute("aria-label","Item ordered");
+  itemInput.required = true;
+
+  const dateInput = el("input");
+  dateInput.name = "promised";
+  dateInput.type = "date";
+  dateInput.setAttribute("aria-label","Promised date");
+
+  const submit = el("button","primary", icon("plus"), el("span",null,"Add PO"));
+  submit.type = "submit";
+
+  form.appendChild(field("PO number", numberInput));
+  form.appendChild(field("Vendor", vendorInput));
+  form.appendChild(field("Item", itemInput));
+  form.appendChild(field("Promised date", dateInput));
+  form.appendChild(datalist);
+  form.appendChild(submit);
+  addBox.appendChild(form);
+  wrap.appendChild(addBox);
+
+  // List
+  const listBox = el("section","section");
+  listBox.appendChild(heading("clipboard","Purchase orders", pos.length));
+
+  if(!pos.length){
+    listBox.appendChild(empty("package","No purchase orders yet","Add the first one above: PO number, vendor, item and the promised date. Late rows move to the top by themselves."));
+  } else {
+    const ul = el("ul","list");
+    pos.forEach(p => {
+      const li = el("li");
+      li.appendChild(el("span","ic", icon(ICON[p.status] || "clock")));
+
+      const detail = p.item + (p.promised ? " \u00b7 promised " + fmtDate(p.promised) : "");
+      const main = el("div","main", el("b",null, (p.vendor || "Vendor") + " \u00b7 PO " + p.number), el("small",null, detail));
+      li.appendChild(main);
+
+      const end = el("div","end");
+      end.appendChild(chip(p.status, TONE[p.status] || ""));
+      (NEXT[p.status] || []).forEach(s => {
+        const b = el("button","btn", el("span",null, s));
+        b.type = "button";
+        b.setAttribute("aria-label","Mark PO " + p.number + " as " + s);
+        b.addEventListener("click", () => setStatus(p.id, s, p.number));
+        end.appendChild(b);
+      });
+      li.appendChild(end);
+      ul.appendChild(li);
+    });
+    listBox.appendChild(ul);
+  }
+
+  wrap.appendChild(listBox);
+  return wrap;
+});
+</script></body></html>

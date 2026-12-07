@@ -1,0 +1,48 @@
+{
+  "app": "tool-checkout",
+  "role": "Hank, shop foreman at a framing crew",
+  "passed": true,
+  "checks": {
+    "read the build guide": true,
+    "asked a round of questions first": true,
+    "left a Would this help card with a preview": true,
+    "page and example data are served": true,
+    "passes the browser grade": true,
+    "in the company library after yes": true,
+    "live page served after yes": true
+  },
+  "grade": "50/50 checks passed",
+  "conversation": [
+    {
+      "who": "employee",
+      "text": "guys keep walking off with the nail guns and saws and nobody knows who has what. can you build a thing for checking tools in and out"
+    },
+    {
+      "who": "ergon",
+      "seconds": 106.5,
+      "tools": [
+        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\n## Page skeleton (always start from this)\n```\n<",
+        "Tool: query_company_db\n{\"limit\":50,\"rows\":[{\"author\":\"ergon\",\"builtin\":true,\"description\":\"Formats a title and structured section blocks into a finished Markdown document in the workspace.\",\"id\":\"write-document\",\"kind\":\"skill\",\"name\":\"Write Document\",\"version\":1},{\"author\":\"ergon\",\"builtin\":true,\"de",
+        "Tool: board\n{\"count\":10,\"matches\":[{\"details\":\"Panels short by 2\",\"id\":\"sample-1\",\"initials\":\"\",\"line\":\"A\",\"revision\":1,\"status\":\"open\",\"title\":\"Harbor Dental, 14 workstations\",\"updated_by\":\"\",\"updated_ms\":0},{\"details\":\"\",\"id\":\"sample-2\",\"initials\":\"\",\"line\":\"A\",\"revision\":1,\"status\":\"ready\",\"title",
+        "Tool: list_dir\n(empty directory)",
+        "Tool: company_app\nerror: ask first: nothing was built. Reply now with {\"done\": true, \"summary\": \"<your questions>\"}: at most 3 plain questions covering who uses it and what they decide from it, the real names and values they use today (customers, people, tools, vendors, statuses, a typical row), and"
+      ],
+      "text": "Happy to build this \u2014 the app builder needs three quick facts first so it uses your real names instead of made-up ones. Answer whatever you know and I'll build it straight away:\n\n1. Who signs tools out \u2014 just the install crews, or office too? (I need a few real first names for the seed, e.g. the crew leads.)\n2. What do you want to see at a glance first \u2014 who has which gun/saw right now, or what's overdue/missing? And do you care which job a tool went to?\n3. What tools and names are actually on the truck today? (e.g. \"Paslode framing nailer NG-01\", \"DeWalt circ saw SW-01\") \u2014 and is there a tag or number system already, from a sheet or whiteboard?\n\nFor jobs I can already use the ones on the warehouse board \u2014 Harbor Dental, Riverside Library, Maple Street School, Union Hall, Pine Ridge Offices \u2014 so a tool can be signed out against the job it went to. Once you answer I'll build it as a shared screen anyone can open: sign a tool out by name and job, sign it back in, and a running list of every move so the missing nail guns show up in a day instead of a month."
+    },
+    {
+      "who": "employee",
+      "text": "1. Crew is Hank, Dee, Marcus, Priya. I don\u2019t know about office staff signing tools out.\n2. I need to see what\u2019s out, who has it, and since when. The job matters too \u2014 I type which job it\u2019s on. Anything out more than 3 days should stand out.\n3. I don\u2019t have the exact truck list. There are about 25 tools: nail guns, saws, ladders, levels, a laser. Each has a name and a number like T-14. No photos, no barcodes.\n\nJobs are named like Job 112 Maple St. I don\u2019t know the warehouse board job names you listed."
+    },
+    {
+      "who": "ergon",
+      "seconds": 159.5,
+      "tools": [
+        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\n## Page skeleton (always start from this)\n```\n<",
+        "Tool: company_app\nerror: not ready: fix these and call build again:\n- show an empty state with Ergon.empty(...) that says what will appear when there is no data",
+        "Tool: company_app\nbuilt \"Tool Check-Out\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/tool-check-out/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows.",
+        "Tool: update_memory\nmemory updated: - Crew who sign tools out: Hank, Dee, Marcus, Priya. Tools carry a number like T-14 (~25 tools: nail guns, saws, ladders, levels, a laser; no photos, no barcodes). Jobs are written the crew's way, e.g. \"Job 112 Maple St\" \u2014 not the warehouse board's job names. Anyt"
+      ],
+      "text": "Built it: a shared Tool Check-Out screen. It answers your one question first \u2014 what's out, who has it, and since when \u2014 with the job typed in by the person signing it out.\n\nHow it works:\n- Sign out: pick the tool (shown as \"T-14 \u2014 DeWalt table saw\"), pick the person from Hank, Dee, Marcus or Priya, type the job like \"Job 112 Maple St\", press Sign out.\n- Out now: every tool that's out, oldest first, showing job \u00b7 person \u00b7 \"out since Dec 3\", with a days-out chip. Anything past 3 days turns red and a line underneath tells you how many to chase.\n- Check in: one button on each row, which puts it back in the shop and logs it.\n- In the shop: everything ready to go, with a Sign out button that fills the form for you.\n- Recent moves: the last 8 sign-outs and returns, so a tool that vanishes shows up in the log.\n- Add a tool: number plus name, for when the rest of your 25 get added \u2014 or add them all now from the truck.\n\nIt starts with 12 example tools and 4 recent moves so the screen isn't blank. Those are placeholders \u2014 replace them with your real numbers and names using Add a tool, and clear the example ones as you go.\n\nIt's a draft until you approve it: there's a \"Would this help?\" card with a preview link in front of you. Say yes and the whole company can open it \u2014 the crew signs out from their own phone."
+    }
+  ]
+}

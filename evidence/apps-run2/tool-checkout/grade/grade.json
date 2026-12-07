@@ -1,0 +1,18 @@
+{
+ "passed": 48,
+ "total": 50,
+ "failed": [
+  {
+   "view": "phone-light",
+   "name": "phone page under 4 screens",
+   "ok": false,
+   "note": "4074px"
+  },
+  {
+   "view": "phone-dark",
+   "name": "phone page under 4 screens",
+   "ok": false,
+   "note": "4074px"
+  }
+ ]
+}

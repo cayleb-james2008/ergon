@@ -1,0 +1,130 @@
+{
+ "tools": [
+  {
+   "holder": "Dee",
+   "id": "t-01",
+   "job": "Kitchen trim",
+   "name": "Nail gun",
+   "number": "T-01",
+   "since": "2026-12-02",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t-02",
+   "job": "",
+   "name": "Nail gun",
+   "number": "T-02",
+   "since": "",
+   "status": "back"
+  },
+  {
+   "holder": "Marcus",
+   "id": "t-03",
+   "job": "Deck framing",
+   "name": "Nail gun",
+   "number": "T-03",
+   "since": "2026-12-05",
+   "status": "out"
+  },
+  {
+   "holder": "Hank",
+   "id": "t-04",
+   "job": "Floor repair",
+   "name": "Circular saw",
+   "number": "T-04",
+   "since": "2026-12-01",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t-05",
+   "job": "",
+   "name": "Circular saw",
+   "number": "T-05",
+   "since": "",
+   "status": "back"
+  },
+  {
+   "holder": "Priya",
+   "id": "t-06",
+   "job": "Cabinet install",
+   "name": "Miter saw",
+   "number": "T-06",
+   "since": "2026-12-06",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t-07",
+   "job": "",
+   "name": "Reciprocating saw",
+   "number": "T-07",
+   "since": "",
+   "status": "back"
+  },
+  {
+   "holder": "Dee",
+   "id": "t-08",
+   "job": "Exterior paint",
+   "name": "6 ft ladder",
+   "number": "T-08",
+   "since": "2026-12-04",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t-09",
+   "job": "",
+   "name": "8 ft ladder",
+   "number": "T-09",
+   "since": "",
+   "status": "back"
+  },
+  {
+   "holder": "Marcus",
+   "id": "t-10",
+   "job": "Light fixtures",
+   "name": "Step ladder",
+   "number": "T-10",
+   "since": "2026-12-03",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t-11",
+   "job": "",
+   "name": "Level",
+   "number": "T-11",
+   "since": "",
+   "status": "back"
+  },
+  {
+   "holder": "Hank",
+   "id": "t-12",
+   "job": "Countertop",
+   "name": "Level",
+   "number": "T-12",
+   "since": "2026-12-06",
+   "status": "out"
+  },
+  {
+   "holder": "Priya",
+   "id": "t-13",
+   "job": "Tile layout",
+   "name": "Laser level",
+   "number": "T-13",
+   "since": "2026-12-05",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t-14",
+   "job": "",
+   "name": "Nail gun",
+   "number": "T-14",
+   "since": "",
+   "status": "back"
+  }
+ ]
+}

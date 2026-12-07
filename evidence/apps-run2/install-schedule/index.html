@@ -1,0 +1,66 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install Crew Weekly Board</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head><body><main class="page">
+<div class="head"><div><h1>Install Crew Weekly Board</h1><p class="sub">Weekly installs by crew and day for office staff and crew leads. Move jobs, update status, and add installs.</p></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p>
+</main><script>
+const { el, icon, chip, empty, save, mount } = Ergon;
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+const CREWS = ["Crew A", "Crew B", "Crew C"];
+const STATUS = { scheduled: ["Scheduled", "info"], "on site": ["On site", "ok"], done: ["Done", ""], delayed: ["Delayed", "bad"] };
+const redo = () => Ergon.redraw();
+function statusSelect(j) {
+  const sel = el("select", { "aria-label": "Status for " + j.customer + " on " + j.day, "data-tone": STATUS[j.status][1] }, Object.entries(STATUS).map(([k, [t]]) => el("option", { value: k, selected: k === j.status }, t)));
+  sel.onchange = async () => { await save(d => { const x = d.installs.find(v => v.id === j.id); if (x) x.status = sel.value; }); redo(); };
+  return sel;
+}
+function daySelect(j) {
+  const sel = el("select", { "aria-label": "Day for " + j.customer }, DAYS.map(day => el("option", { value: day, selected: day === j.day }, day)));
+  sel.onchange = async () => { await save(d => { const x = d.installs.find(v => v.id === j.id); if (x) x.day = sel.value; }); redo(); };
+  return sel;
+}
+function crewSelect(j) {
+  const sel = el("select", { "aria-label": "Crew for " + j.customer }, CREWS.map(crew => el("option", { value: crew, selected: crew === j.crew }, crew)));
+  sel.onchange = async () => { await save(d => { const x = d.installs.find(v => v.id === j.id); if (x) x.crew = sel.value; }); redo(); };
+  return sel;
+}
+function installRow(j) {
+  return el("div", { class: "row" + (j.status === "delayed" ? " attn" : "") },
+    el("div", "main", el("b", null, j.customer), el("small", null, j.siteAddress + " · " + j.item)),
+    el("div", "end", statusSelect(j), daySelect(j), crewSelect(j)));
+}
+function crewBox(day, crew, jobs) {
+  const delayed = jobs.some(j => j.status === "delayed");
+  return el("section", { class: "box" + (delayed ? " attn" : "") },
+    el("header", null, el("h3", null, icon("users"), crew), chip(jobs.length + (jobs.length === 1 ? " install" : " installs"))),
+    el("div", "rows", jobs.length ? jobs.map(installRow) : el("div", "row", el("small", null, "Nothing scheduled"))));
+}
+function daySection(day, installs) {
+  return el("section", "section",
+    el("div", "head", el("div", null, el("h2", null, icon("calendar"), day), el("p", "sub", "Crews by day"))),
+    el("div", "grid", CREWS.map(crew => crewBox(day, crew, installs.filter(j => j.day === day && j.crew === crew)))));
+}
+function addForm() {
+  const form = el("form", "form");
+  const customer = el("input", { name: "customer", placeholder: "Customer", required: true, "aria-label": "Customer" });
+  const address = el("input", { name: "siteAddress", placeholder: "Site address", required: true, "aria-label": "Site address" });
+  const item = el("input", { name: "item", placeholder: "Item being installed", required: true, "aria-label": "Item being installed" });
+  const day = el("select", { name: "day", "aria-label": "Day" }, DAYS.map(v => el("option", { value: v }, v)));
+  const crew = el("select", { name: "crew", "aria-label": "Crew" }, CREWS.map(v => el("option", { value: v }, v)));
+  const status = el("select", { name: "status", "aria-label": "Status" }, Object.entries(STATUS).map(([k, [t]]) => el("option", { value: k }, t)));
+  form.append(customer, address, item, day, crew, status, el("button", { class: "btn primary", type: "submit" }, icon("plus"), "Add install"));
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const record = { id: crypto.randomUUID(), customer: customer.value.trim(), siteAddress: address.value.trim(), item: item.value.trim(), day: day.value, crew: crew.value, status: status.value };
+    if (!record.customer || !record.siteAddress || !record.item) return;
+    await save(d => { d.installs.push(record); });
+    form.reset(); redo();
+  };
+  return el("section", "section", el("div", "head", el("div", null, el("h2", null, icon("plus"), "Add an install"), el("p", "sub", "Office staff and crew leads can add a job to the week."))), form);
+}
+mount(d => {
+  const by = s => d.installs.filter(j => j.status === s).length;
+  return el("div", null,
+    el("div", "chips", chip("scheduled", "info", by("scheduled")), chip("on site", by("on site") ? "ok" : "", by("on site")), chip("done", "", by("done")), chip("delayed", by("delayed") ? "bad" : "", by("delayed"))),
+    d.installs.length ? el("div", null, DAYS.map(day => daySection(day, d.installs)), addForm()) : empty("calendar", "No installs yet", "Add an install below to start the week."));
+});
+</script></body></html>

@@ -1,0 +1,60 @@
+{
+ "pos": [
+  {
+   "id": "po-7781",
+   "item": "Generic steel item",
+   "po": "PO-7781",
+   "promisedDate": "2026-12-03",
+   "status": "late",
+   "vendor": "Kessler Steel"
+  },
+  {
+   "id": "po-7782",
+   "item": "Generic fabric item",
+   "po": "PO-7782",
+   "promisedDate": "2026-12-05",
+   "status": "late",
+   "vendor": "Brightline Fabrics"
+  },
+  {
+   "id": "po-7783",
+   "item": "Generic freight item",
+   "po": "PO-7783",
+   "promisedDate": "2026-12-10",
+   "status": "open",
+   "vendor": "Northway Freight"
+  },
+  {
+   "id": "po-7784",
+   "item": "Generic plastic item",
+   "po": "PO-7784",
+   "promisedDate": "2026-12-12",
+   "status": "open",
+   "vendor": "Dalton Plastics"
+  },
+  {
+   "id": "po-7785",
+   "item": "Generic steel item",
+   "po": "PO-7785",
+   "promisedDate": "2026-12-15",
+   "status": "confirmed",
+   "vendor": "Kessler Steel"
+  },
+  {
+   "id": "po-7786",
+   "item": "Generic fabric item",
+   "po": "PO-7786",
+   "promisedDate": "2026-12-18",
+   "status": "confirmed",
+   "vendor": "Brightline Fabrics"
+  },
+  {
+   "id": "po-7787",
+   "item": "Generic freight item",
+   "po": "PO-7787",
+   "promisedDate": "2026-12-01",
+   "status": "received",
+   "vendor": "Northway Freight"
+  }
+ ]
+}
