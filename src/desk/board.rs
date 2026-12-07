@@ -66,14 +66,25 @@ fn record<'a>(db: &'a [Value], reference: &str) -> Option<&'a Value> {
     db.iter().find(|r| !k.is_empty() && key(s(r, "ref")) == k)
 }
 
-fn view(root: &Config, b: &Value) -> Value {
+/// Each job's box list from the job records, with the quantity of every item already added up (the model should not add).
+fn attach_items(root: &Config, jobs: &mut [Value]) {
     let db = records_of(root);
-    let mut jobs = b["jobs"].as_array().cloned().unwrap_or_default();
-    for j in &mut jobs {
+    for j in jobs {
         if let Some(items) = record(&db, s(j, "ref")).map(|r| r["items"].clone()) {
+            let mut totals = serde_json::Map::new();
+            for i in items.as_array().into_iter().flatten() {
+                let t = totals.entry(s(i, "name").to_string()).or_insert(json!(0));
+                *t = json!(t.as_u64().unwrap_or(0) + i["qty"].as_u64().unwrap_or(0));
+            }
             j["items"] = items;
+            j["item_totals"] = Value::Object(totals);
         }
     }
+}
+
+fn view(root: &Config, b: &Value) -> Value {
+    let mut jobs = b["jobs"].as_array().cloned().unwrap_or_default();
+    attach_items(root, &mut jobs);
     let lines: Vec<Value> = LINES.chars().map(|c| {
         let code = c.to_string();
         json!({"line": code, "jobs": jobs.iter().filter(|j| s(j, "line") == code).collect::<Vec<_>>()})
@@ -105,7 +116,9 @@ pub fn run(root: &Config, who: &str, args: &Value) -> Result<Value, String> {
                 && (line.is_empty() || s(j, "line") == line)
                 && (status.is_empty() || s(j, "status") == status)
         }).collect();
-        return Ok(json!({"ok": true, "count": hits.len(), "by_status": by_status(hits.iter().copied()), "matches": hits}));
+        let mut matches: Vec<Value> = hits.into_iter().cloned().collect();
+        attach_items(root, &mut matches);
+        return Ok(json!({"ok": true, "count": matches.len(), "by_status": by_status(&matches), "matches": matches}));
     }
     if !["save", "set_status", "remove"].contains(&action) {
         return Err("action must be get, find, save, set_status or remove".to_string());
