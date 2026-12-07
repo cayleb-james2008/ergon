@@ -17,7 +17,7 @@ itself from the newest release (see README, "Versions and updates").
 - **Stops going in circles**: when one step keeps giving the same answer (the same failure four times, or the same unchanged look about six times), the agent is told to stop and ask. If it repeats the step anyway, the run ends with what it tried and one question, and a goal, workflow step or routine that ends this way is not marked finished. Waiting on a helper and repeated clicks or key presses do not count.
 - **Long jobs keep your request in view**: the request stays word for word after older turns are summarised, and is repeated when few steps remain.
 - **A job that cannot finish tells you:** when a tracked job runs out of steps or breaks off, the main chat now says so, instead of only the job's own thread.
-- **It remembers a dead end:** when one tool keeps failing on a job and the answer says something was left undone, your assistant keeps a short note of it (just for you) and reads it next time. The most repeated ones come first, only two are shown, and a job that hits the same one in three runs is told to leave it at once.
+- **It remembers a dead end:** when one tool keeps failing on a job and the answer says something was left undone, your assistant keeps a short note of it (just for you) and reads it next time. A search or a file that simply was not there does not count. The most repeated notes come first, only two are shown, and a job that hits the same one in three runs is told to leave it at once.
 
 ## 0.51.7 - 2026-12-07
 

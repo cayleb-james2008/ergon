@@ -3127,8 +3127,8 @@ fn a_stuck_goal_is_stopped_with_the_question_not_called_finished() {
 #[test]
 fn a_dead_end_hit_in_three_runs_is_called_out_in_the_fourth() {
     let root = test_root("dead-end");
-    let read = |i: usize| json!({"tool": "read_file", "args": {"path": format!("q3-{i}.csv")}}).to_string();
-    let done = json!({"done": true, "summary": "The Q3 figures could not be found."}).to_string();
+    let read = |i: usize| json!({"tool": "write_file", "args": {"content": format!("q3 {i}")}}).to_string();
+    let done = json!({"done": true, "summary": "The Q3 sheet could not be made."}).to_string();
     let replies = (0..4).flat_map(|run| (0..3).map(move |i| read(run * 10 + i)).chain([done.clone()])).collect();
     let stub = start_stub_model(replies);
     let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));

@@ -26,6 +26,7 @@ const MAX_CANDIDATE_FACTS: usize = 40;
 const DEAD_END_FAILURES: usize = 3;
 /// Dead ends shown to the agent, most repeated first, so the other facts keep their room.
 const MAX_DEAD_ENDS_SHOWN: usize = 2;
+const MAX_DEAD_ENDS_KEPT: usize = 12;
 const MAX_ACTIVE_FACTS: usize = 6;
 const MAX_PROMPT_FACTS_CHARS: usize = 800;
 
@@ -531,7 +532,15 @@ fn what_went_wrong(report: &str) -> String {
             MARKS.iter().any(|m| low.contains(m))
         })
         .collect();
-    truncate(&wrong.join(" "), 180)
+    one_line(&wrong.join(" "), 180)
+}
+
+fn one_line(text: &str, max: usize) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match flat.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}…", &flat[..cut]),
+        None => flat,
+    }
 }
 
 /// Dead ends are stored as facts with no way out (`recovery_tool` empty), one per job and tool, counted by run.
@@ -547,10 +556,11 @@ fn record_dead_ends(st: &mut TokenEconomyState, trace: &RunTrace, run_idx: u64) 
     if gap.is_empty() {
         return;
     }
-    for (tool, times) in trace.fails.iter().filter(|(_, times)| **times >= DEAD_END_FAILURES) {
+    // A failed look means the thing was not there, which can change; only a way of doing something is a dead end.
+    for (tool, times) in trace.fails.iter().filter(|(tool, times)| **times >= DEAD_END_FAILURES && !SAME_ANSWER_LOOKS.contains(&tool.as_str())) {
         let fact = tripwire::redact(&format!(
-            "Past job \"{}\": `{tool}` failed {times} times. It ended: \"{gap}\" Don't go that way again; use what worked or say so early.",
-            truncate(&trace.ask, 60)
+            "Past job \"{}\": `{tool}` failed {times} times. It ended: \"{gap}\" For a job like that, don't go that way again; use what worked or say so early.",
+            one_line(&trace.ask, 60)
         ));
         // It goes into later prompts: nothing private to this machine and nothing that reads like an order.
         if contains_sensitive_or_host_path(&fact) || !tripwire::injection_markers(&fact).is_empty() {
@@ -564,6 +574,18 @@ fn record_dead_ends(st: &mut TokenEconomyState, trace: &RunTrace, run_idx: u64) 
         } else {
             st.micro_skills.push(MicroSkill { key, failed_tool: tool.clone(), recovery_tool: String::new(), fact, confirmations: 1, contradictions: 0, active: true, last_seen_run: run_idx });
         }
+    }
+    // Twelve at most: this run's stay, then the most repeated, then the most recent.
+    let mut kept: Vec<(bool, usize, u64, String)> = st
+        .micro_skills
+        .iter()
+        .filter(|m| m.recovery_tool.is_empty())
+        .map(|m| (m.last_seen_run == run_idx, m.confirmations, m.last_seen_run, m.key.clone()))
+        .collect();
+    if kept.len() > MAX_DEAD_ENDS_KEPT {
+        kept.sort_by(|a, b| b.cmp(a));
+        let gone: HashSet<String> = kept.drain(MAX_DEAD_ENDS_KEPT..).map(|k| k.3).collect();
+        st.micro_skills.retain(|m| !gone.contains(&m.key));
     }
 }
 
@@ -692,7 +714,9 @@ pub fn render_micro_skills_for_prompt(person_data_dir: &Path) -> String {
     let mut facts: Vec<&MicroSkill> = st.micro_skills.iter().filter(|m| m.active).collect();
     facts.sort_by(|a, b| b.confirmations.cmp(&a.confirmations).then(b.last_seen_run.cmp(&a.last_seen_run)));
     let (dead, other): (Vec<&MicroSkill>, Vec<&MicroSkill>) = facts.into_iter().partition(|m| m.recovery_tool.is_empty());
-    for ms in dead.into_iter().take(MAX_DEAD_ENDS_SHOWN).chain(other) {
+    // The worst dead end first, then the other facts; a second dead end only if there is still room.
+    let mut dead = dead.into_iter().take(MAX_DEAD_ENDS_SHOWN);
+    for ms in dead.next().into_iter().chain(other).chain(dead) {
         if lines.len() >= MAX_ACTIVE_FACTS {
             break;
         }
@@ -1166,6 +1190,35 @@ mod tests {
         // The same job got the tool to work: forgotten.
         run(png, 0, true, "Done.");
         assert!(!render_micro_skills_for_prompt(&dir).contains("PNG"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dead_end_notes_leave_room_for_other_facts_and_a_failed_look_is_not_one() {
+        let dir = std::env::temp_dir().join(format!("ergon-dead-room-{}-{}", std::process::id(), crate::records::now_millis()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = "It could not be finished because ".repeat(12);
+        let run = |ask: &str, tool: &str| {
+            let mut t = RunTrace { ask: ask.into(), report: long.clone(), ..RunTrace::default() };
+            (0..3).for_each(|_| t.observe_step(tool, false, "error: no"));
+            record_run_trace(&dir, &t);
+        };
+        // A look that fails means the thing was not there; it says nothing about how to work next time.
+        run(&"Find the file ".repeat(10), "read_file");
+        assert_eq!(render_micro_skills_for_prompt(&dir), "");
+        for _ in 0..3 {
+            let mut t = RunTrace::default();
+            t.observe_step("query_table", false, "error: unknown column");
+            t.observe_step("write_file", true, "wrote");
+            record_run_trace(&dir, &t);
+        }
+        for n in 0..20 {
+            run(&format!("Job number {n} {}", "with a long description ".repeat(6)), "build_tool");
+        }
+        let shown = render_micro_skills_for_prompt(&dir);
+        assert!(shown.contains("`write_file` succeeded"), "{shown}");
+        assert_eq!(shown.lines().filter(|l| l.contains("Past job")).count(), 1, "{shown}");
+        assert_eq!(load_state(&dir).micro_skills.iter().filter(|m| m.recovery_tool.is_empty()).count(), MAX_DEAD_ENDS_KEPT);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
