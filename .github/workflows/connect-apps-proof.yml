@@ -1,0 +1,50 @@
+name: connect-apps-proof
+
+# Temporary: runs the real-model proof for "connect any app from its docs" once per push to this working branch.
+on:
+  push:
+    branches: [claude/project-thread-hs4zqg]
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build Ergon
+        run: cargo build --locked --bin ergon
+      - name: Connect five apps from their docs, on the real AI
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/connect_apps_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --out proof.json | tee proof.txt
+      - name: Show the result
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/model-key"
+          { echo '```'; cat proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          python3 -c "import json;print(json.dumps(json.load(open('proof.json')),indent=1))" || true

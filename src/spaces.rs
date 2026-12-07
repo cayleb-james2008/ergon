@@ -535,7 +535,7 @@ pub fn state(w: &Who, id: &str) -> Result<Value, String> {
 /// Looking and proposing only: these never change anything.
 const LOOK_ONLY: &[&str] = &["read_file", "list_dir", "query_table", "search_vault", "fetch_url", "date_math", "read_company_memory", "query_company_db", "recall_lessons", "memory_recall", "tool_help", "space"];
 /// One person's own accounts and devices: a shared space never reaches them, so nobody's private mail or screen is used here.
-const PERSONAL: &[&str] = &["run_plugin_action", "list_plugins", "invoke_connector", "desktop_action", "add_my_phone", "run_cli_adapter", "request_it_change", "manage_box", "publish_website", "update_identity", "schedule_task", "record_workflow"];
+const PERSONAL: &[&str] = &["run_plugin_action", "list_plugins", "connect_app", "invoke_connector", "desktop_action", "add_my_phone", "run_cli_adapter", "request_it_change", "manage_box", "publish_website", "update_identity", "schedule_task", "record_workflow"];
 /// Company data is limited by who is asking.
 const COMPANY: &[&str] = &["company_files", "read_company_memory", "write_company_memory", "query_company_db", "tally_imported", "import_records"];
 /// Company data is read here, never changed: a space tracks and can put back what happens in its own folder, nothing else.

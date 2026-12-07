@@ -196,6 +196,7 @@ pub fn catalog_for_person(person_data_dir: &Path) -> Vec<DynamicPluginSpec> {
             list.push(rec.spec);
         }
     }
+    list.extend(crate::app_connect::plugin_specs(person_data_dir).into_iter().filter(|p| seen.insert(p.id.clone())));
     list
 }
 
@@ -451,7 +452,7 @@ fn list_plugins_with_scan(person_data_dir: &Path, rescan_host: bool) -> Value {
             Some("microsoft") => ms_label.as_deref(),
             _ => None,
         };
-        let entry = resolve_plugin_json(
+        let mut entry = resolve_plugin_json(
             spec,
             &setting,
             cm.as_ref(),
@@ -459,6 +460,10 @@ fn list_plugins_with_scan(person_data_dir: &Path, rescan_host: bool) -> Value {
             oauth_lbl,
             installed_rec,
         );
+        if crate::app_connect::is_app(spec) && crate::app_connect::signed_in(person_data_dir, &spec.id) {
+            entry["cloud_connected"] = json!(true);
+            entry["status"] = json!("connected_cloud");
+        }
         if entry["enabled"].as_bool() == Some(true) {
             enabled_count += 1;
         }
@@ -814,13 +819,16 @@ pub fn execute_plugin_action(
 ) -> Result<(String, &'static str), String> {
     // Both misses say what to do next, so a model does not keep guessing at apps Ergon cannot reach.
     let spec = find_plugin_for_person(&cfg.data_dir, plugin_id).ok_or_else(|| {
-        format!("unknown plugin: {plugin_id}. Ergon has no connection to that app, so stop trying it: work from files your person exports from it (CSV or Excel), or call learn_task to build a way to do this.")
+        format!("unknown plugin: {plugin_id}. Ergon has no connection to that app yet. If it has a web API, call connect_app with its docs address and then use it here; otherwise work from files your person exports from it (CSV or Excel), or call learn_task to build a way to do this.")
     })?;
     let act_spec = spec.actions.iter().find(|a| a.name == action).ok_or_else(|| {
         let has: Vec<String> = spec.actions.iter().map(|a| format!("{} ({})", a.name, a.description)).collect();
         format!("plugin '{}' has no action '{}'. Its actions are: {}. If none of them fits, it cannot do this: work from files instead.", spec.name, action, has.join("; "))
     })?;
 
+    if crate::app_connect::is_app(&spec) {
+        return crate::app_connect::execute(cfg, &spec.id, action, args, thread_id).map(|out| (out, "cloud"));
+    }
     if act_spec.access == "write" {
         if let Some(why) = crate::connections::write_blocked(&records::infer_root_data_dir(&cfg.data_dir), &spec.id) {
             return Err(why);
@@ -1151,6 +1159,9 @@ pub fn settle_plugin_action_decision(cfg: &Config, decision: &Value, approved: b
     let plugin_id = decision["plugin_id"].as_str().unwrap_or("");
     let action = decision["action"].as_str().unwrap_or("");
     let args = &decision["args"];
+    if plugin_id.starts_with(crate::app_connect::PREFIX) {
+        return crate::app_connect::settle(cfg, decision, true);
+    }
     match plugin_cloud::execute_native_cloud_action(cfg, plugin_id, action, args) {
         Ok(Some(out)) => {
             return format!("Approved & executed {plugin_name} · {action_label}: {out}");

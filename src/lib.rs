@@ -18,6 +18,7 @@ macro_rules! lock_file {
 }
 
 pub mod agent_identity;
+pub mod app_connect;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
@@ -3198,7 +3199,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             let pname = args["plugin_id"]
                 .as_str()
                 .map(|id| {
-                    id.split('-')
+                    id.strip_prefix(crate::app_connect::PREFIX).unwrap_or(id).split('-')
                         .map(|w| w.get(..1).unwrap_or("").to_uppercase() + w.get(1..).unwrap_or(""))
                         .collect::<Vec<_>>()
                         .join(" ")
@@ -3207,6 +3208,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             if id_is_bridge(args) { "Using your connected tools".to_string() } else { format!("Working in {pname}") }
         }
         "list_plugins" => "Checking which apps are connected".to_string(),
+        "connect_app" => "Learning how to use that app".to_string(),
         "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
