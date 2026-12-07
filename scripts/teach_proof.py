@@ -397,7 +397,8 @@ def run_ladder(binary, key, llm, task, out):
         said, steps, err = chat(e, task["coworker_ask"])
         log.append({"who": "ergon", "tools": steps, "text": said, **({"error": err} if err else {})})
         cmade = written_text(cws, cin)
-        checks["coworker reused it from the library"] = not any("build_tool" in s for s in steps) and all(x in cmade.replace(",", "") for x in task["coworker_expect"])
+        used = any(i["id"] in s for i in learned for s in steps)  # ran (or installed) a taught tool, not the work by hand
+        checks["coworker reused it from the library"] = used and not any("build_tool" in s for s in steps) and all(x in cmade.replace(",", "") for x in task["coworker_expect"])
         log.append({"who": "coworker outputs", "text": cmade[:4000]})
     finally:
         e.stop()

@@ -2111,6 +2111,23 @@ fn system_prompt_for_session(
         "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
         &kept_tools,
     );
+    // What a coworker taught lives in the company library, not this person's suite: name the closest matches so it gets reused, not redone by hand.
+    // Only an existing library: loading a missing one would write the seed file from a prompt build.
+    if let Some(t) = task.filter(|t| !t.trim().is_empty() && library::Library::path(&root_dir).is_file()) {
+        let lib = library::Library::load(&root_dir);
+        let matches: Vec<&library::LibraryItem> = lib
+            .ranked(t)
+            .into_iter()
+            .filter(|(n, i)| *n >= 2 && !i.builtin && !suite_items.iter().any(|s| s.id == i.id))
+            .take(3)
+            .map(|(_, i)| i)
+            .collect();
+        format_suite_items(
+            &mut suite_block,
+            "\n         COMPANY LIBRARY TOOLS THAT MAY ALREADY DO THIS TASK (install_item, then call by id, before doing it by hand):\n",
+            &matches,
+        );
+    }
     let caller_role = auth::resolve_person_role(&root_dir, &person_id);
     let allowed_clients =
         company_db::allowed_client_ids_for_memory(&root_dir, &person_id, caller_role);

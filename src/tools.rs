@@ -2724,8 +2724,13 @@ pub(crate) fn parse_tool_tests(v: &Value) -> Result<Vec<tool_builder::ToolTestCa
     }
     let mut out = Vec::with_capacity(arr.len());
     for (idx, item) in arr.iter().enumerate() {
-        let tc = tool_builder::ToolTestCase::from_json(item)
-            .ok_or_else(|| format!("tests[{idx}] must be an object with a string 'name'"))?;
+        // A nameless test is still a test: name it by its place.
+        let mut item = item.clone();
+        if let Some(o) = item.as_object_mut().filter(|o| !o.get("name").is_some_and(Value::is_string)) {
+            o.insert("name".into(), Value::String(format!("test {}", idx + 1)));
+        }
+        let tc = tool_builder::ToolTestCase::from_json(&item)
+            .ok_or_else(|| format!("tests[{idx}] must be an object like {{\"name\": \"...\", \"args\": [...], \"expect_output_contains\": \"...\"}}"))?;
         out.push(tc);
     }
     Ok(out)
@@ -3152,6 +3157,12 @@ pub fn verify_text_citations(workspace_dir: &Path, text: &str) -> CitationReport
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_nameless_test_is_named_by_its_place() {
+        let tests = super::parse_tool_tests(&serde_json::json!([{"args": ["a.csv"], "expect_output_contains": "x"}])).unwrap();
+        assert_eq!(tests[0].name, "test 1");
+    }
+
     #[test]
     fn rune_slips_with_one_right_answer_are_tidied() {
         let src = "import host_workspace_read;\npub fn main(p) {\n    let mut x = host_workspace_read(p);\n    x\n}";
