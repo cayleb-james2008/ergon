@@ -2593,19 +2593,30 @@ fn names_a_file(r: &str) -> bool {
     file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-/// A summary card already shows its fields: drop answer lines that only say them again (email drafts keep the whole text).
+/// A summary card already shows its fields: keep only the sentences that add something (email drafts keep their whole text).
 fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> String {
     let mut vals: Vec<String> = Vec::new();
     for c in cards {
-        if let crate::contracts::UiCard::SummaryCard { topic, fields, .. } = c {
+        if let crate::contracts::UiCard::SummaryCard { topic, title, fields, .. } = c {
             if topic == "email" {
                 return summary;
             }
-            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).filter(|v| v.len() >= 4).map(str::to_lowercase));
+            vals.push(title.to_lowercase());
+            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).map(str::to_lowercase));
         }
     }
-    let kept: Vec<&str> = summary.lines().filter(|l| { let l = l.to_lowercase(); !vals.iter().any(|v| l.contains(v.as_str())) }).collect();
-    if vals.is_empty() || kept.iter().all(|l| l.trim().is_empty()) { summary } else { kept.join("\n").trim().to_string() }
+    vals.retain(|v| v.len() >= 3);
+    if vals.is_empty() {
+        return summary;
+    }
+    let says_card = |s: &str| { let s = s.to_lowercase(); vals.iter().any(|v| s.contains(v.as_str())) };
+    let sentences = |p: &str| -> Vec<String> { p.split_inclusive(&['.', '!', '?'][..]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect() };
+    let paras: Vec<String> = summary
+        .split('\n')
+        .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect();
+    if paras.is_empty() { sentences(&summary).into_iter().next().unwrap_or(summary) } else { paras.join("\n") }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -5933,6 +5944,8 @@ mod v010_hardening_tests {
         assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
         assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
         assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
+        let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
+        assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
     }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
