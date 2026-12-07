@@ -752,6 +752,8 @@ pub(super) fn serve_inner(
         state.updater.start_background();
         crate::plugin_registry::start_background_sync(state.cfg.data_dir.clone());
     }
+    // A privacy promise, so it does not depend on the scheduler being on.
+    start_retention_thread(&state);
     if state.scheduler_enabled {
         start_scheduler_thread(&state);
         start_folder_watch_thread(&state);
