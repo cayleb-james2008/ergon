@@ -84,6 +84,12 @@ def setup_deliveries(ws):
     shutil.copy(os.path.join(HERE, "..", "evidence", "teach", "agent-made", "late-deliveries.webm"), os.path.join(ws, "late-deliveries.webm"))
 
 
+def setup_receiving(ws):
+    xlsx(os.path.join(ws, "packing-slip-Lakeside.xlsx"), ["PO", "Item", "Shipped", "Notes"],
+         [("PO-8101", "Book cart BC-4", 6, ""), ("PO-8102", "Reading chair RC-8", 40, "3 cartons crushed"), ("PO-8103", "Stack table ST-60", 12, "")])
+    shutil.copy(os.path.join(HERE, "..", "evidence", "teach", "receiving-log.webm"), os.path.join(ws, "receiving-log.webm"))
+
+
 def money(x):
     return f"{x:,.2f}"
 
@@ -130,6 +136,20 @@ TASKS = [
         "expect": ["SO-2291", "SO-2293", "SO-2295", "FC-20", "ST-60", "RC-8", "12/14/2026", "01/08/2027"],
         "reject": ["SO-2292", "SO-2294"],
         "correct": "Please put the columns in the same order as the Order Desk form: Customer, Product code, Quantity, Deliver by, Our ref.",
+    },
+    {
+        "name": "receiving-log-from-video",
+        "role": "Tom, warehouse",
+        "setup": setup_receiving,
+        "files": ["packing-slip-Lakeside.xlsx"],
+        "attach": ["receiving-log.webm"],
+        "ask": "Watch this recording of me logging a delivery and learn it, so you can do it for me next time.",
+        "facts": "The supplier's packing slip is packing-slip-Lakeside.xlsx; the recording is receiving-log.webm. Every line of the slip goes into the Receiving Log: PO number, Item, Qty received (the Shipped number), "
+                 "and Condition, which is Damaged when the Notes say something was crushed or damaged and OK otherwise. "
+                 "Receiving Log is a program on my computer. For now I want a list of exactly what to type for each line, saved as receiving-to-enter.csv, and I will check it before anything is typed in. A reusable tool is fine.",
+        "expect": ["PO-8101", "PO-8102", "PO-8103", "Damaged", "BC-4", "RC-8"],
+        "reject": [],
+        "correct": "Please put Condition first, then PO number, Item, Qty received, so damaged lines stand out.",
     },
     {
         "name": "late-deliveries-from-agent-video",
