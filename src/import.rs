@@ -105,7 +105,7 @@ pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
     while got < sample.len() { match src.read(&mut sample[got..]).map_err(|e| e.to_string())? { 0 => break, k => got += k } }
     sample.truncate(got);
     let delim = [b',', b';', b'\t', b'|'].into_iter().max_by_key(|d| (outside_quotes(&sample).filter(|b| *b == d).count(), *d == delim)).unwrap_or(delim);
-    let mut rows = Csv { bytes: BufReader::new(std::io::Cursor::new(sample).chain(src)).bytes().peekable(), delim };
+    let rows = Csv { bytes: BufReader::new(std::io::Cursor::new(sample).chain(src)).bytes().peekable(), delim };
     with_header(rows)
 }
 
@@ -113,10 +113,10 @@ pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
 pub(crate) fn header_row(rows: &[Vec<String>]) -> usize {
     let filled = |r: &Vec<String>| r.iter().filter(|c| !c.trim().is_empty()).count();
     let widest = rows.iter().take(20).map(filled).max().unwrap_or(0);
-    rows.iter().take(20).position(|r| filled(r) * 5 >= widest * 4).unwrap_or(0)
+    rows.iter().take(20).position(|r| filled(r) >= widest.min(2) && filled(r) * 2 >= widest).unwrap_or(0)
 }
 
-/// Exports often start with title lines above the real header: the header is the first row that is nearly as full as the fullest of the first 20.
+/// Exports often start with title lines above the real header: the header is the first row of two or more cells that is at least half as full as the fullest of the first 20.
 fn with_header(mut rows: impl Iterator<Item = Row> + 'static) -> Result<Table, String> {
     let mut head: Vec<Vec<String>> = Vec::new();
     for r in rows.by_ref().take(20) { head.push(r?); }
