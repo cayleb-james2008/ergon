@@ -82,6 +82,19 @@ pub fn learned(root: &std::path::Path) -> Vec<(String, String)> {
 
 /// The `voice_words` tool: add a name or term the voice should know, optionally with how it was mis-heard, so the
 /// next call gets it right. `list` shows them; `remove` deletes one (the person who added it, or an administrator).
+/// A name or term worth teaching the voice call: a few words, capitalised unless a person corrected it, no addresses or code.
+fn looks_like_a_name(word: &str, corrected: bool) -> bool {
+    const COMMON: &[&str] = &["the", "and", "for", "with", "this", "that", "from", "customer", "job", "order", "school", "company", "team", "staff", "name", "none", "null", "test"];
+    let parts: Vec<&str> = word.split_whitespace().collect();
+    !parts.is_empty()
+        && parts.len() <= 4
+        && !word.contains(|c: char| "@/\\:;<>{}[]=|#$%^*~`\"".contains(c))
+        && !word.to_ascii_lowercase().contains("http")
+        && word.chars().any(char::is_alphabetic)
+        && !COMMON.contains(&word.to_ascii_lowercase().as_str())
+        && (corrected || parts.iter().all(|p| p.chars().next().is_some_and(|c| c.is_uppercase() || c.is_ascii_digit())))
+}
+
 pub fn run(root: &std::path::Path, who: &str, is_admin: bool, args: &Value) -> Result<String, String> {
     let clean = |k: &str| -> Result<String, String> {
         let t = args[k].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
@@ -96,6 +109,9 @@ pub fn run(root: &std::path::Path, who: &str, is_admin: bool, args: &Value) -> R
         "add" | "remove" if word.chars().count() < 3 => return Err("word is required (at least 3 characters)".into()),
         "add" => {
             let heard = clean("heard")?;
+            if !looks_like_a_name(&word, !heard.is_empty()) {
+                return Err("add real names and terms only, as they are written (like \"Okafor Kitchen\"): not sentences, addresses, numbers or generic words".into());
+            }
             let i = words.iter().position(|w| w["word"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&word)));
             if i.is_none() && words.len() >= MAX_LEARNED {
                 return Err(format!("the word list is full ({MAX_LEARNED} words); remove some first"));
@@ -298,6 +314,17 @@ pub fn correct(text: &str, terms: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn real_names_are_welcome_and_junk_is_not() {
+        for ok in ["Maple Street School", "Okafor Kitchen", "Delgado", "3M Safety"] {
+            assert!(looks_like_a_name(ok, false), "{ok}");
+        }
+        assert!(looks_like_a_name("alkafer kitchen", true), "a person's correction is trusted");
+        for bad in ["the", "customer", "pat@example.com", "C:\\work\\a.csv", "https://x.example", "2026-12-15", "please send the crew a note about friday", "{\"a\": 1}", "maple school"] {
+            assert!(!looks_like_a_name(bad, false), "{bad}");
+        }
+    }
 
     fn names() -> Vec<String> {
         ["Okafor Kitchen", "Lindqvist Construction", "Henderson Builders", "Harbor Dental", "Theo Marsh", "Delgado"].map(String::from).to_vec()

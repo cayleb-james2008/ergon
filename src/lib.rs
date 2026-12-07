@@ -3778,6 +3778,15 @@ fn run_loop(
             }
         }};
         // Several looks in one reply ({"calls": [...]}): the first now, the rest next, without asking the model again.
+        // The same thing in the shape other models know: multi_tool_use.parallel with tool_uses.
+        if reply["tool"].as_str().is_some_and(|t| t.ends_with("parallel")) {
+            let uses = reply["args"]["tool_uses"].as_array().cloned().unwrap_or_default();
+            let calls: Vec<Value> = uses.iter().map(|u| json!({
+                "tool": u["recipient_name"].as_str().unwrap_or("").trim_start_matches("functions."),
+                "args": u["parameters"],
+            })).collect();
+            reply = json!({ "calls": calls });
+        }
         if let Some(calls) = reply["calls"].as_array() {
             const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table"];
             let mut looks = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| LOOKS.contains(&t))).take(4).cloned();

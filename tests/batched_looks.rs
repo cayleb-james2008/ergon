@@ -1,22 +1,22 @@
 //! Several looks in one reply cost one model call, not one each.
 
 use ergon_rs::{library, run_agent_with_options, sse, AgentLoopOptions, Config, LiveRuns, Store, ToolCtx};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-#[test]
-fn a_reply_with_calls_reads_each_file_with_one_model_call() {
-    let root = std::env::temp_dir().join(format!("ergon-batched-looks-{}", std::process::id()));
+fn two_files_one_model_call(name: &str, first: Value) {
+    let root = std::env::temp_dir().join(format!("ergon-batched-looks-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let asked = Arc::new(AtomicUsize::new(0));
     let seen_both = Arc::new(Mutex::new(false));
     let (asked_bg, seen_bg) = (asked.clone(), seen_both.clone());
+    let first = first.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let mut reader = BufReader::new(stream);
@@ -36,11 +36,7 @@ fn a_reply_with_calls_reads_each_file_with_one_model_call() {
             let n = asked_bg.fetch_add(1, Ordering::SeqCst);
             let all = String::from_utf8_lossy(&body).to_string();
             let reply = if n == 0 {
-                json!({"calls": [
-                    {"tool": "read_file", "args": {"path": "a.txt"}},
-                    {"tool": "read_file", "args": {"path": "b.txt"}},
-                    {"tool": "write_file", "args": {"path": "no.txt", "content": "x"}}
-                ]})
+                first.clone()
             } else {
                 *seen_bg.lock().unwrap() = all.contains("alpha-fact") && all.contains("bravo-fact");
                 json!({"done": true, "summary": "Both read."})
@@ -66,4 +62,22 @@ fn a_reply_with_calls_reads_each_file_with_one_model_call() {
     assert_eq!(asked.load(Ordering::SeqCst), 2, "one call for the two looks, one for the answer");
     assert!(*seen_both.lock().unwrap(), "the answer step saw both files");
     assert!(!cfg.workspace_dir.join("no.txt").exists(), "only looks are batched, never writes");
+}
+
+#[test]
+fn a_reply_with_calls_reads_each_file_with_one_model_call() {
+    two_files_one_model_call("calls", json!({"calls": [
+        {"tool": "read_file", "args": {"path": "a.txt"}},
+        {"tool": "read_file", "args": {"path": "b.txt"}},
+        {"tool": "write_file", "args": {"path": "no.txt", "content": "x"}}
+    ]}));
+}
+
+#[test]
+fn the_parallel_call_other_models_write_works_the_same() {
+    two_files_one_model_call("parallel", json!({"tool": "multi_tool_use.parallel", "args": {"tool_uses": [
+        {"recipient_name": "functions.read_file", "parameters": {"path": "a.txt"}},
+        {"recipient_name": "functions.read_file", "parameters": {"path": "b.txt"}},
+        {"recipient_name": "functions.write_file", "parameters": {"path": "no.txt", "content": "x"}}
+    ]}}));
 }
