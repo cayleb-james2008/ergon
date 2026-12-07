@@ -421,6 +421,8 @@ fn find_col(columns: &[String], name: &str) -> Result<usize, String> {
 #[derive(Clone, Copy)]
 enum FilterOp {
     Eq,
+    /// Any of a list of values.
+    In,
     Neq,
     Contains,
     Gt,
@@ -435,9 +437,20 @@ struct CompiledFilter {
     raw_val: String,
     lower_val: String,
     dec_val: Option<i128>,
+    any_of: Vec<CompiledFilter>,
 }
 
 impl CompiledFilter {
+    fn new(col_idx: usize, op: FilterOp, value: &Value) -> Self {
+        let raw_val = json_scalar_to_string(value);
+        let any_of = match (op, value.as_array()) {
+            (FilterOp::In, Some(list)) => list.iter().map(|v| Self::new(col_idx, FilterOp::Eq, v)).collect(),
+            (FilterOp::In, None) => vec![Self::new(col_idx, FilterOp::Eq, value)],
+            _ => Vec::new(),
+        };
+        Self { col_idx, op, lower_val: raw_val.to_ascii_lowercase(), dec_val: parse_decimal(&raw_val), raw_val, any_of }
+    }
+
     fn matches(&self, row: &[String]) -> bool {
         let cell = row.get(self.col_idx).map(String::as_str).unwrap_or("");
         let cell_t = cell.trim();
@@ -461,6 +474,7 @@ impl CompiledFilter {
                     _ => true,
                 }
             }
+            FilterOp::In => self.any_of.iter().any(|f| f.matches(row)),
             FilterOp::Contains => ascii_contains_ignore_case(cell, &self.lower_val),
             FilterOp::Gt | FilterOp::Gte | FilterOp::Lt | FilterOp::Lte => {
                 let ord = match (parse_decimal(cell_t), self.dec_val) {
@@ -695,6 +709,7 @@ fn run_table_pipeline(
                 .to_ascii_lowercase();
             let op = match op_str.as_str() {
                 "eq" | "=" | "==" => FilterOp::Eq,
+                "in" => FilterOp::In,
                 "neq" | "ne" | "!=" | "<>" => FilterOp::Neq,
                 "contains" => FilterOp::Contains,
                 "gt" | ">" => FilterOp::Gt,
@@ -703,20 +718,11 @@ fn run_table_pipeline(
                 "lte" | "<=" => FilterOp::Lte,
                 other => {
                     return Err(format!(
-                        "unknown where operator '{other}' (use eq, neq, contains, gt, gte, lt, lte)"
+                        "unknown where operator '{other}' (use eq, in, neq, contains, gt, gte, lt, lte)"
                     ))
                 }
             };
-            let raw_val = json_scalar_to_string(&item["value"]);
-            let col_idx = find_col(&columns, col)?;
-            let dec_val = parse_decimal(&raw_val);
-            filters.push(CompiledFilter {
-                col_idx,
-                op,
-                lower_val: raw_val.to_ascii_lowercase(),
-                raw_val,
-                dec_val,
-            });
+            filters.push(CompiledFilter::new(find_col(&columns, col)?, op, &item["value"]));
         }
     }
 
@@ -1389,5 +1395,13 @@ mod tests {
         );
         assert_eq!(parse_decimal("02139"), None);
         assert_eq!(parse_decimal("2026-11-24"), None);
+    }
+
+    #[test]
+    fn a_filter_can_take_a_list_of_values() {
+        let row = |item: &str| vec![item.to_string()];
+        let f = CompiledFilter::new(0, FilterOp::In, &json!(["VA-CH18", 42]));
+        assert!(f.matches(&row("VA-CH18")) && f.matches(&row("42.00")));
+        assert!(!f.matches(&row("SL-RET")));
     }
 }
