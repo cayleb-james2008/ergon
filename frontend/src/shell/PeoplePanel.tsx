@@ -498,7 +498,11 @@ export function PeoplePanel() {
                       <td className="py-0.5 font-mono text-ink">{c.password}</td>
                       <td className="py-0.5">
                         {c.link && (
-                          <Button variant="ghost" size="xs" aria-label={`Copy the link for ${c.display_name}`} onClick={() => { void navigator.clipboard?.writeText(c.link ?? ""); toast.success("Link copied."); }}>
+                          <Button variant="ghost" size="xs" aria-label={`Copy the link for ${c.display_name}`} onClick={() => {
+                            // The link signs them in once; the password is for every time after.
+                            void navigator.clipboard?.writeText(`Tap to open Ergon (works once): ${c.link}\nLater, sign in at ${window.location.origin} with username ${c.username} and password ${c.password}`);
+                            toast.success("Message copied.");
+                          }}>
                             <Copy className="size-3" strokeWidth={1.5} aria-hidden="true" />
                             Copy
                           </Button>
