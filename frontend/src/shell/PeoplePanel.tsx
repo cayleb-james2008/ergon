@@ -183,6 +183,12 @@ export function PeoplePanel() {
   const [deviceFor, setDeviceFor] = useState<string | null>(null);
   const [network, setNetwork] = useState<string | null>(null);
 
+  // Questions, passwords and problems appear under a list that may be longer than the screen.
+  const news = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pending.length || created.length || problems.length) news.current?.scrollIntoView({ block: "nearest" });
+  }, [pending, created, problems]);
+
   const reload = useCallback(async () => {
     const [res, k, c] = await Promise.all([
       listAuthUsers(),
@@ -457,7 +463,7 @@ export function PeoplePanel() {
           </div>
         </form>
 
-        <div aria-live="polite" className="flex flex-col gap-2">
+        <div ref={news} aria-live="polite" className="flex scroll-mb-6 flex-col gap-2">
           {problems.length > 0 && (
             <ul role="alert" className="rounded-md bg-tag-dev-bg px-3 py-2 text-xs font-medium text-destructive-foreground">
               {problems.map((p) => (

@@ -431,6 +431,8 @@ pub fn try_tool(
     let sandbox = SandboxDir::new(root_data_dir, &person_cfg.data_dir)?;
     let mut inputs = BTreeMap::new();
     for rel in files {
+        // "book.xlsx#Sheet" names a sheet of the file; the file is what gets copied.
+        let rel = crate::docs::split_sheet(rel).0;
         let from = sandbox_path(&person_cfg.workspace_dir, rel)?;
         let bytes = std::fs::read(&from).map_err(|e| format!("try_on {rel}: {e}"))?;
         let to = sandbox_path(&sandbox.cfg.workspace_dir, rel)?;

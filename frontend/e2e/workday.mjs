@@ -92,6 +92,18 @@ try {
     await shot(m, "04-marcus-asks-for-a-quote");
     return true;
   });
+  await step("when Marcus asks again, the whole new answer comes into view by itself", async () => {
+    const answers = m.getByText(/^Every open job:/);
+    for (const n of [0, 1]) {
+      await m.locator("#composer-input").fill("List every open job");
+      await m.locator("#composer-input").press("Enter");
+      await answers.nth(n).waitFor({ timeout: 30000 });
+    }
+    await m.waitForTimeout(1000);
+    const box = await answers.last().boundingBox();
+    const composer = await m.locator("#composer-input").boundingBox();
+    return { pass: box.y > 0 && box.y + box.height < composer.y, detail: `answer ${Math.round(box.y)} to ${Math.round(box.y + box.height)}, composer at ${Math.round(composer.y)}` };
+  });
   await mctx.close();
 
   // ---- Marcus on his phone at a job site, dark mode ----
@@ -147,6 +159,8 @@ try {
     await row.locator("select").selectOption({ label: "Lena Ortiz" });
     await row.getByRole("button", { name: "Review" }).click();
     await p.getByTestId("people-pending").waitFor({ timeout: 15000 });
+    await p.waitForTimeout(300);
+    const seen = await p.getByRole("button", { name: "Yes, do it" }).evaluate((el) => el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().bottom <= innerHeight);
     await shot(p, "10-leaver-checklist");
     await p.getByRole("button", { name: "Yes, do it" }).click();
     await row.getByRole("button", { name: "Bring back" }).waitFor({ timeout: 15000 });
@@ -155,7 +169,7 @@ try {
     const before = errs.length;
     const status = await p.evaluate(([u, pw]) => fetch("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: u, password: pw }) }).then((x) => x.status), [rico[1], rico[2]]);
     errs.length = before; // the refused login is the point of the check, not an error
-    return { pass: status === 401 || status === 403, detail: `rico login status ${status}` };
+    return { pass: seen && (status === 401 || status === 403), detail: `rico login status ${status}${seen ? "" : "; the question was off the screen"}` };
   });
   await step("the company and People pages in dark mode on a phone show the team, not computers, with nothing clipped or too small to tap", async () => {
     const { ctx, p: op } = await open({ phone: true, dark: true });
@@ -188,14 +202,22 @@ try {
       await mm.waitForSelector("#today-view h1", { timeout: 15000 });
       await mm.getByRole("button", { name: /menu|navigation/i }).first().click().catch(() => {});
       await mm.getByRole("button", { name: "Library", exact: true }).first().click();
-      await mm.getByRole("button", { name: "Open", exact: true }).first().click();
+      await mm.getByRole("listitem").filter({ hasText: "Furniture estimator" }).getByRole("button", { name: "Open", exact: true }).click();
       const frame = mm.frameLocator('iframe[title="Furniture estimator"]');
       await frame.getByRole("heading", { name: "Furniture estimator" }).waitFor({ timeout: 10000 });
       await frame.getByRole("button", { name: "Get a quote" }).click();
       await frame.getByText("Quote ready: $1,240.00").waitFor({ timeout: 5000 });
       await shot(mm, "11-app-in-library");
+      // The same app opens in the desk's right-hand workspace, still without a new tab.
+      await mm.getByRole("button", { name: "Chat", exact: true }).first().click();
+      await mm.getByRole("button", { name: "Workspace" }).click();
+      await mm.getByRole("tab", { name: "Apps" }).click();
+      await mm.getByRole("button", { name: /Furniture estimator/ }).click();
+      await mm.frameLocator('iframe[title="Furniture estimator"]').getByRole("heading", { name: "Furniture estimator" }).waitFor({ timeout: 10000 });
+      await shot(mm, "11b-app-in-workspace");
+      const tabs = ctx.pages().length;
       await ctx.close();
-      return { pass: pub.ok(), detail: `publish ${pub.status()}` };
+      return { pass: pub.ok() && tabs === 1, detail: `publish ${pub.status()} tabs ${tabs}` };
     } finally {
       app.close();
     }

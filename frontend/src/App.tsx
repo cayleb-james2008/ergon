@@ -14,6 +14,9 @@ import { InspectorSheet } from "@/shell/InspectorSheet";
 import { ChatSpine } from "@/views/ChatSpine";
 import { Today } from "@/views/Today";
 import { Library } from "@/views/Library";
+import { WorkPanel } from "@/views/WorkPanel";
+import { VaulSideDrawer } from "@/chrome/FocusSheet";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { PhoneNav } from "@/shell/PhoneNav";
 import { withViewTransition } from "@/lib/viewTransition";
 
@@ -31,6 +34,7 @@ export function App() {
   const [theme, setTheme] = useThemeSetting();
   const [uiMode, setUiMode] = useUiModeSetting();
   const ergon = useErgonState();
+  const wide = useMediaQuery("(min-width: 1280px)");
 
   const [sidebarExpanded, setSidebarExpanded] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true
@@ -135,9 +139,6 @@ export function App() {
     );
   }
 
-  const showSplit =
-    uiMode === "advanced" && ergon.splitPane && !isManagementApp;
-
   const openTicketsCount = ergon.tickets.filter((t) => {
     const s = String(t.status || "open").toLowerCase();
     return s !== "resolved" && s !== "closed" && s !== "fixed";
@@ -146,6 +147,46 @@ export function App() {
     (n) => n.status === "online" || n.remote_active
   ).length;
   const pendingPromosCount = ergon.promotions.filter((p) => p.status === "pending").length;
+
+  const panelOpen = ergon.splitPane && ergon.face === "chat" && !isManagementApp;
+  const chatEl = (
+    <ChatSpine
+      threadId={ergon.threadId}
+      identity={ergon.identity}
+      messages={ergon.messages}
+      draft={ergon.draft}
+      setDraft={ergon.setDraft}
+      attachments={ergon.attachments}
+      onRemoveAttachment={(path) => ergon.setAttachments((prev) => prev.filter((p) => p !== path))}
+      busy={ergon.busy}
+      runStartedMs={ergon.runStartedMs}
+      thoughts={ergon.thoughts}
+      onSend={(text) => ergon.sendMessage(text)}
+      onCancel={ergon.cancelRun}
+      onUploadFiles={ergon.uploadFiles}
+      onCardAction={ergon.handleCardAction}
+      onOpenLiveView={(swarmId) => {
+        void ergon.loadSwarm(swarmId);
+        navigateFace("live");
+      }}
+    />
+  );
+  const liveEl = (
+    <LiveAgentView
+      uiMode={uiMode}
+      busy={ergon.busy}
+      runStartedMs={ergon.runStartedMs}
+      thoughts={ergon.thoughts}
+      toolActivities={ergon.toolActivities}
+      tasks={ergon.tasks}
+      activeSwarm={ergon.activeSwarm}
+      onSelectSwarm={ergon.loadSwarm}
+      onPostBoardMessage={ergon.handleSwarmMessage}
+      onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
+      onKillSwarm={ergon.handleKillSwarm}
+      onOpenInspector={() => setInspectorOpen(true)}
+    />
+  );
 
   return (
     <ErrorBoundary>
@@ -222,6 +263,10 @@ export function App() {
             serverMode={ergon.serverMode}
             onSignedOut={ergon.reloadAuth}
             onNavigate={navigateFace}
+            onAsk={(text) => {
+              navigateFace("chat");
+              void ergon.sendMessage(text);
+            }}
             onSubmitTicket={ergon.fileSupportTicket}
           />
 
@@ -247,64 +292,8 @@ export function App() {
 
             <main className="flex min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
               <Suspense fallback={null}>
-              {showSplit ? (
-                <div className="grid min-h-0 min-w-0 flex-1 xl:grid-cols-2">
-                  <div className="flex min-h-0 min-w-0 flex-col border-r border-hairline">
-                    <ChatSpine
-                      threadId={ergon.threadId}
-                      identity={ergon.identity}
-                      messages={ergon.messages}
-                      draft={ergon.draft}
-                      setDraft={ergon.setDraft}
-                      attachments={ergon.attachments}
-                      onRemoveAttachment={(path) =>
-                        ergon.setAttachments((prev) => prev.filter((p) => p !== path))
-                      }
-                      busy={ergon.busy}
-                      runStartedMs={ergon.runStartedMs}
-                      thoughts={ergon.thoughts}
-                      onSend={(text) => ergon.sendMessage(text)}
-                      onCancel={ergon.cancelRun}
-                      onUploadFiles={ergon.uploadFiles}
-                      onCardAction={ergon.handleCardAction}
-                      onOpenLiveView={(swarmId) => {
-                        void ergon.loadSwarm(swarmId);
-                        navigateFace("live");
-                      }}
-                    />
-                  </div>
-                  <div className="hidden min-h-0 min-w-0 flex-col xl:flex">
-                    <LiveAgentView
-                      uiMode={uiMode}
-                      busy={ergon.busy}
-                      runStartedMs={ergon.runStartedMs}
-                      thoughts={ergon.thoughts}
-                      toolActivities={ergon.toolActivities}
-                      tasks={ergon.tasks}
-                      activeSwarm={ergon.activeSwarm}
-                      onSelectSwarm={ergon.loadSwarm}
-                      onPostBoardMessage={ergon.handleSwarmMessage}
-                      onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
-                      onKillSwarm={ergon.handleKillSwarm}
-                      onOpenInspector={() => setInspectorOpen(true)}
-                    />
-                  </div>
-                </div>
-              ) : ergon.face === "live" ? (
-                <LiveAgentView
-                  uiMode={uiMode}
-                  busy={ergon.busy}
-                  runStartedMs={ergon.runStartedMs}
-                  thoughts={ergon.thoughts}
-                  toolActivities={ergon.toolActivities}
-                  tasks={ergon.tasks}
-                  activeSwarm={ergon.activeSwarm}
-                  onSelectSwarm={ergon.loadSwarm}
-                  onPostBoardMessage={ergon.handleSwarmMessage}
-                  onSwitchWorkerModel={ergon.handleSwitchWorkerModel}
-                  onKillSwarm={ergon.handleKillSwarm}
-                  onOpenInspector={() => setInspectorOpen(true)}
-                />
+              {ergon.face === "live" ? (
+                liveEl
               ) : ergon.face === "library" ? (
                 <Library files={ergon.files} />
               ) : ergon.face === "today" ? (
@@ -324,28 +313,14 @@ export function App() {
                   }}
                 />
               ) : (
-                <ChatSpine
-                  threadId={ergon.threadId}
-                  identity={ergon.identity}
-                  messages={ergon.messages}
-                  draft={ergon.draft}
-                  setDraft={ergon.setDraft}
-                  attachments={ergon.attachments}
-                  onRemoveAttachment={(path) =>
-                    ergon.setAttachments((prev) => prev.filter((p) => p !== path))
-                  }
-                  busy={ergon.busy}
-                  runStartedMs={ergon.runStartedMs}
-                  thoughts={ergon.thoughts}
-                  onSend={(text) => ergon.sendMessage(text)}
-                  onCancel={ergon.cancelRun}
-                  onUploadFiles={ergon.uploadFiles}
-                  onCardAction={ergon.handleCardAction}
-                  onOpenLiveView={(swarmId) => {
-                    void ergon.loadSwarm(swarmId);
-                    navigateFace("live");
-                  }}
-                />
+                <>
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">{chatEl}</div>
+                  {panelOpen && wide && (
+                    <aside aria-label="Workspace panel" className="hidden min-h-0 w-[400px] shrink-0 border-l border-hairline xl:flex xl:flex-col">
+                      <WorkPanel watch={liveEl} files={ergon.files} />
+                    </aside>
+                  )}
+                </>
               )}
               </Suspense>
             </main>
@@ -362,6 +337,12 @@ export function App() {
           onSave={ergon.saveIdentity}
           onReroll={ergon.rerollIdentity}
         />
+      )}
+
+      {panelOpen && !wide && (
+        <VaulSideDrawer open onOpenChange={() => ergon.setSplitPane(false)} side="right" title="Workspace" description="Watch your agent, browse files, open company apps.">
+          <WorkPanel watch={liveEl} files={ergon.files} />
+        </VaulSideDrawer>
       )}
 
       <CommandMenu

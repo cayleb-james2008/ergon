@@ -380,6 +380,8 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
             RouteAccess::RequireAdmin
         }
         ("POST", "/api/people") => RouteAccess::RequireAdmin,
+        // Each person connects their own work mailbox; only an admin can change which domains it keeps (the handler checks).
+        (_, "/api/connectors/email") => RouteAccess::AuthenticatedSelf,
         (_, p) if p == "/api/connectors" || p.starts_with("/api/connectors/") => {
             RouteAccess::RequireAdmin
         }

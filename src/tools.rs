@@ -258,7 +258,7 @@ pub fn sandbox_path_resolving(
 /// is "Research - <topic>.md"), so a whitespace tokenizer cannot
 /// represent them — instead each extension occurrence expands
 /// leftwards over filename characters (letters, digits, spaces, and
-/// `. _ - /`), and every word-boundary suffix is a candidate, longest
+/// `. _ - / & , ( ) ' # +`, as in "Garza & Sons.md"), and every word-boundary suffix is a candidate, longest
 /// first: "wrote Weekly Report.md" yields ["wrote Weekly Report.md",
 /// "Weekly Report.md", "Report.md"]. Callers resolve candidates
 /// against the files that actually exist / were written; the longest
@@ -285,24 +285,26 @@ pub fn mention_candidates(text: &str) -> Vec<Vec<String>> {
                 let mut start = i;
                 while start > 0 {
                     let c = chars[start - 1];
-                    if c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '/') {
+                    if c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '/' | '&' | ',' | '(' | ')' | '\'' | '#' | '+') {
                         start -= 1;
                     } else {
                         break;
                     }
                 }
                 let raw_full: String = chars[start..end].iter().collect();
-                // A URL is not a workspace file: the expansion abuts
-                // a scheme colon ("https://…") or begins with "//".
-                let is_url = raw_full.starts_with("//")
+                // Neither a URL nor a path on the person's computer is a
+                // workspace file: the expansion abuts a scheme colon
+                // ("https://…") or a backslash ("S:\\Jobs\\…"), or begins with "//".
+                let is_elsewhere = raw_full.starts_with("//")
                     || raw_full.contains("://")
-                    || (start > 0 && chars[start - 1] == ':');
-                let raw = raw_full.trim().trim_start_matches(['.', '/']).to_string();
-                if !raw.is_empty() && !is_url {
+                    || (start > 0 && matches!(chars[start - 1], ':' | '\\'));
+                let lead = |s: &str| s.trim_start_matches(['.', '/', '(', '\'', ',', '&', '#', '+', ' ']).to_string();
+                let raw = lead(raw_full.trim());
+                if !raw.is_empty() && !is_elsewhere {
                     let mut cands = vec![raw.clone()];
                     for (j, ch) in raw.char_indices() {
                         if ch == ' ' {
-                            let suffix = raw[j + 1..].trim_start().to_string();
+                            let suffix = lead(&raw[j + 1..]);
                             if !suffix.is_empty() {
                                 cands.push(suffix);
                             }
@@ -382,10 +384,9 @@ pub fn check_mentions(
         }
         // Basename presence anywhere in the workspace also counts as
         // present (a summary naming "Report.md" for docs/Report.md).
-        let base_present = workspace_has_basename(workspace, &basename(&shortest), 0);
-        if base_present {
-            if !unwritten.contains(&shortest) {
-                unwritten.push(shortest);
+        if let Some(found) = cands.iter().find(|c| workspace_has_basename(workspace, &basename(c), 0)) {
+            if !unwritten.contains(found) {
+                unwritten.push(found.clone());
             }
             continue;
         }
@@ -453,6 +454,12 @@ fn pc_work_may_run(cfg: &Config, action: &str, args: &serde_json::Value) -> bool
 /// How an agent learns a task nobody built a tool for yet. Kept out of the
 /// system prompt; `learn_task` hands it over when it is needed.
 /// A working tool the model copies and changes instead of writing Rune from nothing.
+/// Slips models make in Rune that have one right answer: Rune has no `let mut` (everything is mutable),
+/// and host functions need no `import` line.
+fn tidy_rune(source: &str) -> String {
+    source.lines().filter(|l| !l.trim_start().starts_with("import ")).collect::<Vec<_>>().join("\n").replace("let mut ", "let ")
+}
+
 pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
     let spec = `{"path": "${path}", "group_by": ["rep"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "total", "dir": "desc"}}`;
     let by_rep = host_query_table(spec);
@@ -466,11 +473,12 @@ pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
 
 pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
 1. browse_library once. If a tool already does this, use it and stop here.
-2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 5 short numbered questions in plain words: which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right. Do not build in that reply.
-3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join with `text ${x}`; host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text) (pass text.clone() if you use text again); host_workspace_list(dir); split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
+2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 5 short numbered questions in plain words: which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files. Do not build in that reply.
+3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join with `text ${x}`; host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text) (pass text.clone() if you use text again); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
 4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. Save the confirmed steps with record_workflow so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which).
-6. When they correct a result later, fix the tool, not just the file: add a test that checks their correction, then improve_library_item with the fixed source, and update_memory with the preference.
+6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
+7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction, then improve_library_item with the fixed source, and update_memory with the preference.
 
 Example script (weekly sales by rep from a spreadsheet path):
 ";
@@ -855,6 +863,10 @@ fn execute_tool_with_scope(
             let full = sandbox_path(&cfg.workspace_dir, base)?;
             let content = match docs::doc_kind(base) {
                 _ if crate::video::is_video(base) => crate::video::watch(cfg, &full, "")?,
+                kind if crate::ocr::is_picture(&full) || matches!(kind, Some(docs::DocKind::Pdf)) => match crate::ocr::view(&full, base) {
+                    Some(read) => read?,
+                    None => docs::agent_view(&full, base, docs::DocKind::Pdf, sheet)?,
+                },
                 Some(kind) => docs::agent_view(&full, base, kind, sheet)?,
                 None => std::fs::read_to_string(&full).map_err(|e| {
                     if e.kind() == std::io::ErrorKind::InvalidData {
@@ -878,7 +890,7 @@ fn execute_tool_with_scope(
             let full = sandbox_path(&cfg.workspace_dir, rel)?;
             let _ = file_history::record_revision(&cfg.data_dir, &cfg.workspace_dir, rel, "write_file");
             atomic_write_bytes(&full, content.as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;
-            Ok(format!("wrote {rel} ({} bytes)", content.len()))
+            Ok(format!("wrote {rel} ({} bytes){}", content.len(), crate::tables::check_sums(content)))
         }
         "patch_file" => {
             let raw_rel = args["path"].as_str().ok_or("patch_file needs args.path")?;
@@ -935,11 +947,12 @@ fn execute_tool_with_scope(
                 file_history::CheckedWriteErr::Conflict { message, .. } => message,
             })?;
             Ok(format!(
-                "patched {} ({} replacement{}, {} bytes)",
+                "patched {} ({} replacement{}, {} bytes){}",
                 outcome.rel,
                 outcome.applied,
                 if outcome.applied == 1 { "" } else { "s" },
-                outcome.new_text.len()
+                outcome.new_text.len(),
+                crate::tables::check_sums(&outcome.new_text)
             ))
         }
         "query_table" => {
@@ -1850,6 +1863,17 @@ pub fn execute_tool_full(
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::import_records(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
         }
+        "board" => {
+            let root = Config {
+                data_dir: ctx.root_data_dir.clone(),
+                workspace_dir: ctx.root_data_dir.join("workspace"),
+                memory_path: ctx.root_data_dir.join("memory.md"),
+                model_base_url: cfg.model_base_url.clone(),
+                model_id: cfg.model_id.clone(),
+                api_key: cfg.api_key.clone(),
+            };
+            crate::desk::board::run(&root, &ctx.person_id, &args).map(|v| v.to_string())
+        }
         "tally_imported" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::tally(&ctx.root_data_dir, role, &args).map(|v| v.to_string())
@@ -1887,8 +1911,8 @@ pub fn execute_tool_full(
             let params = string_list(&args["params"]);
             let source = args["source"]
                 .as_str()
-                .ok_or("test_tool needs args.source")?
-                .replace("let mut ", "let ");
+                .ok_or("test_tool needs args.source")?;
+            let source = tidy_rune(source);
             let tests = parse_tool_tests(&args["tests"])?;
             let report =
                 tool_builder::verify_and_test_tool_for(&ctx.root_data_dir, &cfg.data_dir, &params, &source, &tests)?;
@@ -1910,15 +1934,18 @@ pub fn execute_tool_full(
             let params = string_list(&args["params"]);
             let source = args["source"]
                 .as_str()
-                .ok_or("build_tool needs args.source")?
-                // Rune has no `let mut` (everything is mutable); models write it anyway.
-                .replace("let mut ", "let ");
+                .ok_or("build_tool needs args.source")?;
+            let source = tidy_rune(source);
             let tests = parse_tool_tests(&args["tests"])?;
             let thread_id = args["_thread"].as_str().unwrap_or("");
             let try_on = string_list(&args["try_on"]);
             let try_args = string_list(&args["try_args"]);
             // A try-out on copies of the person's real files, so they see the result before any yes.
             let tried = if try_on.is_empty() && try_args.is_empty() {
+                // On a company box the person's yes is only worth something once they have seen what it makes.
+                if !params.is_empty() && crate::auth::is_shared_server(&ctx.root_data_dir) {
+                    return Err("try it before asking: call build_tool again with \"try_on\": [the person's files it reads] and \"try_args\": [the values to pass], so they see the result before saying yes (try_args alone for a tool that reads no files)".to_string());
+                }
                 None
             } else {
                 let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on)?;
@@ -2444,6 +2471,7 @@ pub fn execute_tool_full(
                 .ok_or("desktop_action needs args.action")?;
             let node_id = args["node_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
             let mut args = args.clone();
+            let thread = args.as_object_mut().and_then(|o| o.remove("_thread"));
             if action == "put_file" {
                 let from = args["from"].as_str().ok_or("put_file needs args.from, a workspace file")?;
                 let bytes = std::fs::read(sandbox_path(&cfg.workspace_dir, from)?).map_err(|e| format!("put_file {from}: {e}"))?;
@@ -2469,7 +2497,7 @@ pub fn execute_tool_full(
                     "pc_work",
                     &format!("{verb} on your computer: {}", truncate(&what, 120)),
                     None,
-                    args["_thread"].as_str().unwrap_or(""),
+                    thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
                     serde_json::json!({
                         "payload": {
                             "node_id": node_id,
@@ -2478,6 +2506,7 @@ pub fn execute_tool_full(
                             "args": args["args"],
                             "cwd": args["cwd"],
                             "path": args["path"],
+                            "from": args["from"],
                             "query": args["query"],
                             "content": args["content"],
                             "content_base64": args["content_base64"],
@@ -2714,8 +2743,13 @@ pub(crate) fn parse_tool_tests(v: &Value) -> Result<Vec<tool_builder::ToolTestCa
     }
     let mut out = Vec::with_capacity(arr.len());
     for (idx, item) in arr.iter().enumerate() {
-        let tc = tool_builder::ToolTestCase::from_json(item)
-            .ok_or_else(|| format!("tests[{idx}] must be an object with a string 'name'"))?;
+        // A nameless test is still a test: name it by its place.
+        let mut item = item.clone();
+        if let Some(o) = item.as_object_mut().filter(|o| !o.get("name").is_some_and(Value::is_string)) {
+            o.insert("name".into(), Value::String(format!("test {}", idx + 1)));
+        }
+        let tc = tool_builder::ToolTestCase::from_json(&item)
+            .ok_or_else(|| format!("tests[{idx}] must be an object like {{\"name\": \"...\", \"args\": [...], \"expect_output_contains\": \"...\"}}"))?;
         out.push(tc);
     }
     Ok(out)
@@ -3139,3 +3173,18 @@ pub fn verify_text_citations(workspace_dir: &Path, text: &str) -> CitationReport
     verify_text_citations_against(workspace_dir, text, None)
 }
 
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_nameless_test_is_named_by_its_place() {
+        let tests = super::parse_tool_tests(&serde_json::json!([{"args": ["a.csv"], "expect_output_contains": "x"}])).unwrap();
+        assert_eq!(tests[0].name, "test 1");
+    }
+
+    #[test]
+    fn rune_slips_with_one_right_answer_are_tidied() {
+        let src = "import host_workspace_read;\npub fn main(p) {\n    let mut x = host_workspace_read(p);\n    x\n}";
+        assert_eq!(super::tidy_rune(src), "pub fn main(p) {\n    let x = host_workspace_read(p);\n    x\n}");
+    }
+}

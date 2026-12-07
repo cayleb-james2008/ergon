@@ -1,0 +1,92 @@
+{
+  "task": "order-entry-from-video",
+  "role": "Mia, customer service",
+  "passed": true,
+  "checks": {
+    "asked before building": true,
+    "waited for a yes": true,
+    "real files untouched": true,
+    "try-out right": true,
+    "in the library after yes": true,
+    "correction made a new tested version": true
+  },
+  "conversation": [
+    {
+      "who": "employee",
+      "text": "Watch this recording and learn how I do this, so you can do it for me next time."
+    },
+    {
+      "who": "ergon",
+      "seconds": 29.6,
+      "tools": [
+        "Tool: learn_task\nLearning a new task: Learn the recurring workflow shown in the recording so I can do it for them next time\n\nWhat the person does in the video (16 pictures over 24 seconds):\n1. Open/use the spreadsheet named \"new-orders.xlsx\" and read the table columns: A Order, B Customer, C Item, D Qty, E Ship by, F Status.\n2. Select the row with Status \"new\" for order SO-2291: Customer \"Maple Gr",
+        "Tool: browse_library\n(no library items match)",
+        "Note: this run wrote no files; the summary also names new-orders.xlsx, which this run did not write."
+      ],
+      "text": "I watched the recording and found no existing library tool that does this. Here are the steps I saw:\n1. Open new-orders.xlsx and read columns A\u2013F: Order, Customer, Item, Qty, Ship by, Status.\n2. Process only rows with Status \"new\"; skip rows marked \"entered\".\n3. For each new row, open the Order Desk \u2014 New order form.\n4. Enter Customer.\n5. Enter the product code from the Item text, such as FC-20 from \"Folding chair FC-20\".\n6. Enter Qty.\n7. Enter Ship by as MM/DD/YYYY.\n8. Enter the Order number in Customer PO / our ref.\n9. Click Save order.\n10. Confirm the green saved message.\n11. Repeat for the next new row.\n\nBefore I build anything: 1) Which file or app should this start from, and is it always new-orders.xlsx? 2) What should the finished result be \u2014 a file of ready-to-enter rows, or should I enter them into Order Desk? If a file, what columns and one real example? 3) Where should the result go and to whom? 4) How often should this run? 5) What must never happen, such as duplicate orders or entering rows not marked new?"
+    },
+    {
+      "who": "employee",
+      "text": "Yes \u2014 steps 1\u20132 match, and the field mapping in 4\u20138 matches. Corrections:\n\n- Step 1: I don\u2019t know that they are columns A\u2013F. Use the named columns: Order number, Customer, Item, Qty, Ship by, Status.\n- Steps 3\u201311 are not for now. Don\u2019t type or save anything in Order Desk yet. I don\u2019t know about a \u201cNew order form\u201d or a green saved message.\n- A reusable tool is fine.\n\n1) Start from new-orders.xlsx. For now, yes. I don\u2019t know if it is always that file. Order Desk is a program on my computer.\n\n2) The finished result should be a file of ready-to-enter rows, not entries in Order Desk. Save it as orders-to-enter.csv. Columns: Customer, Product code, Quantity, Deliver by, Customer PO / our ref. Deliver by must be MM/DD/YYYY. I don\u2019t know a real full example; the only example I gave is \u201cFolding chair FC-20\u201d \u2192 Product code FC-20.\n\n3) Save it as orders-to-enter.csv. I don\u2019t know the folder/path. It is for me to check before anything is typed in.\n\n4) I don\u2019t know how often it should run.\n\n5) Never include or enter rows whose Status is not new. Rows marked entered are done. For now, never type anything into Order Desk before I check the CSV. I don\u2019t know any other duplicate rules."
+    },
+    {
+      "who": "ergon",
+      "seconds": 145.9,
+      "tools": [
+        "Tool: learn_task\nLearning a new task: Create a reusable tool/workflow for preparing order-entry rows. Start from new-orders.xlsx (for now; may vary later). Use named columns: Order number, Customer, Item, Qty, Ship by, Status. Include only rows whose Status is exactly new; never include or enter rows with any other status, especially entered. For each included row, produce ready-to-enter rows with",
+        "Tool: browse_library\n(no library items match)",
+        "Tool: read_file\n(Excel workbook \u2014 sheet \"Sheet\" as CSV)\nOrder,Customer,Item,Qty,Ship by,Status\nSO-2291,Maple Grove High,Folding chair FC-20,120,2026-12-14,new\nSO-2292,Belmont Library,Book cart BC-4,6,2026-12-18,entered\nSO-2293,Harbor Schools,Stack table ST-60,24,2026-12-21,new\nSO-2294,Summit Hall,Lectern LT-2,2,2026-12-22,entered\nSO-2295,Oakwood Library,Reading chair RC-8,40,2027-01-08,new\n",
+        "Tool: build_tool\nerror: try it before asking: call build_tool again with \"try_on\": [the person's files it reads] and \"try_args\": [the values to pass], so they see the result before saying yes (try_args alone for a tool that reads no files)",
+        "Tool: build_tool\nerror: the try-out failed: rune skill call failed: Unsupported binary operation `SUB` on `::std::tuple::Tuple` and `::std::i64`",
+        "Tool: build_tool\nstaged tool 'prepare-orders-to-enter' for your person's approval (decision d1796604674635-0, package tp-prepare-orders-to-enter-1796604674633-0): passed 3/3 sandbox tests. It is NOT installed or shared yet \u2014 it will be installed into your suite and published to the company library only if they approve it. Tried on copies of your files, it made orders-to-enter.csv. Saved as tries/p",
+        "Tool: record_workflow\n{\"already_offered\":false,\"ok\":true,\"permanently_dismissed\":false,\"should_offer_takeover\":false,\"workflow\":{\"approved_commands\":[\"prepare-orders-to-enter new-orders.xlsx\"],\"auto_takeover\":false,\"confirmation_count\":1,\"conventions\":[\"Use named columns rather than assuming column letters.\",\"Status matching is exact and case-sensitive: only new counts.\",\"The CSV is for employee r"
+      ],
+      "text": "The try-out made orders-to-enter.csv with 3 ready-to-enter rows from the new-status orders in new-orders.xlsx, saved at tries/prepare-orders-to-enter/orders-to-enter.csv. The reusable tool is staged for your approval and waits on card d1796604674635-0; it is not installed or shared yet."
+    },
+    {
+      "who": "card",
+      "summary": "Would this help? New tool: prepare-orders-to-enter",
+      "detail": "Read a new-orders spreadsheet by named columns, keep only rows with Status exactly new, and write orders-to-enter.csv with Customer, Product code, Quantity, Deliver by, and Customer PO / our ref. Does not touch Order Desk. It passed all 3 of its checks. Tried on copies of your files, it made orders-to-enter.csv. Say yes to keep it and share it in the company library.",
+      "path": "tries/prepare-orders-to-enter/orders-to-enter.csv"
+    },
+    {
+      "who": "try-out",
+      "text": "Customer,Product code,Quantity,Deliver by,Customer PO / our ref\nMaple Grove High,FC-20,120,12/14/2026,SO-2291\nHarbor Schools,ST-60,24,12/21/2026,SO-2293\nOakwood Library,RC-8,40,01/08/2027,SO-2295\n\nRead a new-orders spreadsheet by named columns, keep only rows with Status exactly new, and write orders-to-enter.csv with Customer, Product code, Quantity, Deliver by, and Customer PO / our ref. Does not touch Order Desk. It passed all 3 of its checks. Tried on copies of your files, it made orders-to-enter.csv. Say yes to keep it and share it in the company library."
+    },
+    {
+      "who": "employee",
+      "text": "Please put the columns in the same order as the Order Desk form: Customer, Product code, Quantity, Deliver by, Our ref."
+    },
+    {
+      "who": "ergon",
+      "seconds": 112.2,
+      "tools": [
+        "Tool: prepare-orders-to-enter\nWrote orders-to-enter.csv (3 rows)\nCustomer,Product code,Quantity,Deliver by,Customer PO / our ref\nMaple Grove High,FC-20,120,12/14/2026,SO-2291\nHarbor Schools,ST-60,24,12/21/2026,SO-2293\nOakwood Library,RC-8,40,01/08/2027,SO-2295\n",
+        "Tool: read_file\nCustomer,Product code,Quantity,Deliver by,Customer PO / our ref\nMaple Grove High,FC-20,120,12/14/2026,SO-2291\nHarbor Schools,ST-60,24,12/21/2026,SO-2293\nOakwood Library,RC-8,40,01/08/2027,SO-2295\n",
+        "Tool: prepare-orders-to-enter\nWrote orders-to-enter.csv (3 rows)\nCustomer,Product code,Quantity,Deliver by,Customer PO / our ref\nMaple Grove High,FC-20,120,12/14/2026,SO-2291\nHarbor Schools,ST-60,24,12/21/2026,SO-2293\nOakwood Library,RC-8,40,01/08/2027,SO-2295\n",
+        "Tool: inspect_library_item\n{\"active_version\":null,\"evolution_log\":[],\"item\":{\"agent_tools_url\":\"\",\"author\":\"employee\",\"auto_install\":false,\"builtin\":false,\"description\":\"Read a new-orders spreadsheet by named columns, keep only rows with Status exactly new, and write orders-to-enter.csv with Custome",
+        "Tool: read_file\nCustomer,Product code,Quantity,Deliver by,Customer PO / our ref\nMaple Grove High,FC-20,120,12/14/2026,SO-2291\nHarbor Schools,ST-60,24,12/21/2026,SO-2293\nOakwood Library,RC-8,40,01/08/2027,SO-2295\n",
+        "Tool: improve_library_item\n{\"candidate_compiled\":true,\"candidate_score\":1.0,\"cases_run\":3,\"champion_score\":0.6666666666666666,\"detail\":\"Verified in sandbox (3/3 cases, champion=0.667, candidate=1.000); saved to personal overlay for 'prepare-orders-to-enter' and queued company promotion 'prom-1796604",
+        "Tool: read_file\n(Excel workbook \u2014 sheet \"Sheet\" as CSV)\nOrder,Customer,Item,Qty,Ship by,Status\nSO-2291,Maple Grove High,Folding chair FC-20,120,2026-12-14,new\nSO-2292,Belmont Library,Book cart BC-4,6,2026-12-18,entered\nSO-2293,Harbor Schools,Stack table ST-60,24,2026-12-21,new\nSO-2294,Summit Hall,Le",
+        "Tool: update_memory\nmemory updated: - For order-entry work, Employee wants a CSV of ready-to-enter rows for review first; do not type or save anything in Order Desk until they have checked the CSV. Use named columns in new-orders.xlsx (Order number, Customer, Item, Qty, Ship by, Status), and only St",
+        "Tool: prepare-orders-to-enter\nWrote orders-to-enter.csv (3 rows)\nCustomer,Product code,Quantity,Deliver by,Our ref\nMaple Grove High,FC-20,120,12/14/2026,SO-2291\nHarbor Schools,ST-60,24,12/21/2026,SO-2293\nOakwood Library,RC-8,40,01/08/2027,SO-2295\n",
+        "Tool: read_file\nCustomer,Product code,Quantity,Deliver by,Our ref\nMaple Grove High,FC-20,120,12/14/2026,SO-2291\nHarbor Schools,ST-60,24,12/21/2026,SO-2293\nOakwood Library,RC-8,40,01/08/2027,SO-2295\n",
+        "Tool: read_file\n(Excel workbook \u2014 sheet \"Sheet\" as CSV)\nOrder,Customer,Item,Qty,Ship by,Status\nSO-2291,Maple Grove High,Folding chair FC-20,120,2026-12-14,new\nSO-2292,Belmont Library,Book cart BC-4,6,2026-12-18,entered\nSO-2293,Harbor Schools,Stack table ST-60,24,2026-12-21,new\nSO-2294,Summit Hall,Le",
+        "Tool: update_memory\nmemory updated: - For ready-to-enter order CSVs, use the Order Desk form field order and header: Customer, Product code, Quantity, Deliver by, Our ref (not Customer PO / our ref). Only rows with Status exactly new count, and never type into Order Desk before the employee checks t"
+      ],
+      "text": "Ran prepare-orders-to-enter on new-orders.xlsx and wrote orders-to-enter.csv with 3 new-status rows in the requested Order Desk column order: Customer, Product code, Quantity, Deliver by, Our ref. Verified the file contents and that entered rows were excluded. Updated the tool to use the new header, passed 3/3 regression tests, saved it to your personal overlay, and queued company promotion for admin review. No Order Desk actions were taken."
+    }
+  ],
+  "usage": {
+    "billable_value_usd": 0.0,
+    "cached_tokens": 66560,
+    "calls": 9,
+    "completion_tokens": 5559,
+    "cost_usd": 0.00766248,
+    "estimated_minutes_saved": 66.0,
+    "latency_ms": 46421,
+    "model_id": "hy4-flash",
+    "prompt_tokens": 87228,
+    "total_tokens": 92787
+  }
+}

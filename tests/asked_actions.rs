@@ -378,15 +378,27 @@ fn a_tool_that_can_read_files_and_send_them_is_still_offered() {
 /// Connect this machine as the person's own paired computer, over the real
 /// tunnel, running real programs.
 fn pair_own_computer(o: &Office, owner: &str) -> String {
+    let id = pair_computer(&o.data, owner, std::time::Duration::ZERO);
+    for _ in 0..200 {
+        if ergon_rs::remote_tunnel::is_node_connected(&id) {
+            return id;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    panic!("the computer never connected");
+}
+
+/// Pairs a computer that connects after `delay`.
+fn pair_computer(data: &std::path::Path, owner: &str, delay: std::time::Duration) -> String {
     use ergon_rs::{desktop_control, records, remote_tunnel};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let hub_url = format!("ws://{}", listener.local_addr().unwrap());
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    std::mem::forget(remote_tunnel::start_standalone_tunnel_listener(listener, o.data.clone(), None, stop));
-    let token = desktop_control::mint_pair_token(&o.data, owner, owner, "Desk PC", None).unwrap();
+    std::mem::forget(remote_tunnel::start_standalone_tunnel_listener(listener, data.to_path_buf(), None, stop));
+    let token = desktop_control::mint_pair_token(data, owner, owner, "Desk PC", None).unwrap();
     let (pkcs8, public, cert) = remote_tunnel::generate_ed25519_and_cert("Desk PC").unwrap();
     let node = desktop_control::pair_node_with_keys(
-        &o.data,
+        data,
         token["token"].as_str().unwrap(),
         "Desk PC",
         std::env::consts::OS,
@@ -410,17 +422,63 @@ fn pair_own_computer(o: &Office, owner: &str) -> String {
     let node_dir = test_root(&format!("pc-node-{owner}"));
     identity.save(&node_dir).unwrap();
     std::thread::spawn(move || {
+        std::thread::sleep(delay);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let tracker = ergon_rs::desktop_driver::ActiveChildTracker::new();
         let _ = remote_tunnel::connect_and_serve_node_once(&node_dir, &identity, false, stop, tracker);
     });
-    for _ in 0..200 {
-        if remote_tunnel::is_node_connected(&node.id) {
-            return node.id;
+    node.id
+}
+
+#[test]
+fn a_job_picked_up_after_a_restart_waits_for_the_persons_computer() {
+    use ergon_rs::live_runs;
+    let data = test_root("restart-pc").join("data");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    std::fs::write(data.join("memory.md"), "# Memory\n\n").unwrap();
+    let (port, asked) = serve_stub(|_| {
+        let done = json!({"done": true, "summary": "Finished."}).to_string();
+        json!({"choices": [{"message": {"content": done}}]}).to_string()
+    });
+    let now = ergon_rs::records::now_millis();
+    let run = live_runs::PersistedLiveRun {
+        run_id: "run-cut-off".into(),
+        thread_id: "main".into(),
+        person_id: "default".into(),
+        task: "Which jobs are late?".into(),
+        started_ms: now,
+        updated_ms: now,
+        finished_ms: None,
+        steps: vec![],
+        written_files: vec![],
+        status: "running".into(),
+        error: None,
+        summary: None,
+        resume_count: 0,
+        snapshot: None,
+    };
+    live_runs::record_started(&data, run).unwrap();
+    pair_computer(&data, "default", std::time::Duration::from_secs(2));
+    let cfg = Config {
+        data_dir: data.clone(),
+        workspace_dir: data.join("workspace"),
+        memory_path: data.join("memory.md"),
+        model_base_url: format!("http://127.0.0.1:{port}/v1"),
+        model_id: "hy4-flash".to_string(),
+        api_key: Some("test-key".to_string()),
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    std::thread::spawn(move || {
+        let _ = ergon_rs::serve(listener, cfg);
+    });
+    for _ in 0..500 {
+        if !asked.lock().unwrap().is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    panic!("the computer never connected");
+    let first = asked.lock().unwrap().first().cloned().expect("the job was picked up again");
+    assert!(first.contains("Desk PC"), "picked up before the computer was back");
 }
 
 fn on_pc(args: Value) -> Value {
@@ -535,6 +593,10 @@ fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
     let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), Some("{}"));
     assert_eq!(status, 200, "{body}");
     assert_eq!(std::fs::read_to_string(pc.join("elsewhere").join("out.txt")).unwrap(), "copied");
+    let (_, body) = http(o.app, "GET", "/api/threads/main", None);
+    let thread: Value = serde_json::from_str(&body).unwrap();
+    let last = thread["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+    assert_eq!(last, format!("Saved {other} on your computer."));
 
     // Answered from Today, the saved card must not come back asking again.
     for path in ["/api/threads/main", "/api/session/bootstrap"] {
@@ -549,6 +611,57 @@ fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
             .find(|c| c["kind"] == "PermissionGateCard")
             .expect("the saved card");
         assert_eq!(card["status"], "approved", "{path}: {card}");
+    }
+}
+
+#[test]
+fn a_waiting_save_carries_the_finished_file() {
+    let pc = test_root("pc-waiting-save");
+    std::fs::write(pc.join("note.txt"), NOTES).unwrap();
+    let at = |name: &str| pc.join("jobs").join(name).to_string_lossy().into_owned();
+    let write = |path: &str, content: &str| json!({"tool": "write_file", "args": {"path": path, "content": content}});
+    let put = |from: &str, name: &str| on_pc(json!({"action": "put_file", "from": from, "path": at(name)}));
+    let o = office(
+        "pc-waiting-save",
+        "Reports API",
+        vec![
+            on_pc(json!({"action": "read_file", "path": pc.join("note.txt").to_string_lossy()})),
+            write("quote.txt", "total 90"),
+            put("quote.txt", "quote.txt"),
+            write("draft.txt", "total 80"),
+            put("draft.txt", "quote.txt"),
+            write("quote.txt", "total 100"),
+            put("quote.txt", "quote.txt"),
+            write("draft.txt", "total 85"),
+            put("draft.txt", "Job 7 final.txt"),
+            write("draft.txt", "total 100"),
+            json!({"done": true, "summary": "The quote is ready. Saving Job 7 final.txt waits for your yes."}),
+        ],
+    );
+    pair_own_computer(&o, "default");
+    let answer = o.say("Look at my note and make the quote");
+    assert!(answer.contains("Saving quote.txt on your computer"), "a long path shows as the file's name: {answer}");
+    assert!(answer.contains("Saving Job 7 final.txt waits") && !answer.contains("not in the workspace"), "naming a file that waits to be saved is no mistake: {answer}");
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    assert!(!pc.join("jobs").exists(), "it waits");
+    assert_eq!(o.waiting("pc_work"), 2, "one question for each file");
+    let cards = answer["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["ui_cards"].as_array().cloned().unwrap_or_default())
+        .filter(|c| c["kind"] == "PermissionGateCard")
+        .count();
+    assert_eq!(cards, 2, "no card stays behind for a replaced file");
+
+    let (_, body) = http(o.app, "GET", "/api/decisions", None);
+    let list: Value = serde_json::from_str(&body).unwrap();
+    for d in list["decisions"].as_array().unwrap().iter().filter(|d| d["kind"] == "pc_work" && d["status"] == "pending") {
+        let (status, body) = http(o.app, "POST", &format!("/api/decisions/{}/approve", d["id"].as_str().unwrap()), Some("{}"));
+        assert_eq!(status, 200, "{body}");
+    }
+    for name in ["quote.txt", "Job 7 final.txt"] {
+        assert_eq!(std::fs::read_to_string(pc.join("jobs").join(name)).unwrap(), "total 100", "{name}");
     }
 }
 

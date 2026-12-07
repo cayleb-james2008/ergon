@@ -546,6 +546,42 @@ pub fn replace_pending_tool_offers(person_data_dir: &Path, tool_name: &str) {
     })
 }
 
+/// A save on the person's computer that waits for their yes holds the file as it was when the agent asked. When the
+/// run ends, the card gets the finished file, and goes if the agent dropped the file or asked again for the same place.
+pub fn refresh_waiting_saves(cfg: &Config, thread_id: &str) -> Vec<String> {
+    with_records_lock(&cfg.data_dir, || {
+        let mut items = load_decisions(&cfg.data_dir);
+        let mut seen = std::collections::HashSet::new();
+        let (mut replaced, mut changed) = (Vec::new(), false);
+        for d in items.iter_mut().rev() {
+            if d["status"] != "pending" || d["kind"] != "pc_work" || d["thread_id"] != thread_id || d["payload"]["action"] != "put_file" {
+                continue;
+            }
+            let Some(from) = d["payload"]["from"].as_str() else { continue };
+            let newest = seen.insert((d["payload"]["node_id"].to_string(), d["payload"]["path"].to_string()));
+            let file = crate::sandbox_path(&cfg.workspace_dir, from).ok().and_then(|p| std::fs::read(p).ok());
+            match file.filter(|b| newest && b.len() <= crate::desktop_driver::MAX_FILE_BYTES) {
+                Some(bytes) => {
+                    let now = json!(crate::tripwire::base64_encode(&bytes));
+                    changed |= d["payload"]["content_base64"] != now;
+                    d["payload"]["content_base64"] = now;
+                }
+                None => {
+                    d["status"] = json!("expired");
+                    d["resolved_ts"] = json!(now_millis());
+                    d["outcome"] = json!("Replaced by a newer version. Nothing was saved.");
+                    replaced.extend(d["id"].as_str().map(str::to_string));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            save_array(&decisions_path(&cfg.data_dir), "decisions", &items);
+        }
+        replaced
+    })
+}
+
 /// Cards nobody answers are set aside instead of piling up: notes (brief, meeting prep) after two days,
 /// requests after two weeks, and nothing they ask for is done. Security, money and review cards wait
 /// for a real answer. Returns how many were set aside.
@@ -645,7 +681,7 @@ pub fn resolve_decision(
             if kind == "connector_delivery" {
                 "You said no — outbound delivery was cancelled.".to_string()
             } else if kind == "budget_gate" {
-                "You said no — retainer budget gate remains active.".to_string()
+                "You said no — the budget limit stays in place.".to_string()
             } else {
                 "You said no — nothing was done.".to_string()
             }
@@ -686,7 +722,7 @@ pub fn resolve_decision(
         } else if kind == "connector_delivery" {
             "Approved — executing outbound delivery...".to_string()
         } else if kind == "budget_gate" {
-            "Approved — retainer budget gate lifted for the next run on this engagement."
+            "Approved — the budget limit is lifted for the next run."
                 .to_string()
         } else {
             "Approved.".to_string()
@@ -1046,7 +1082,7 @@ pub fn build_today(cfg: &Config) -> Value {
                 "allow_host" => "an address to allow",
                 "memory_note" => "a memory note",
                 "publish_skill" => "a library skill",
-                "budget_gate" => "a retainer budget gate",
+                "budget_gate" => "a budget limit",
                 _ => "a decision",
             };
             events.push(json!({

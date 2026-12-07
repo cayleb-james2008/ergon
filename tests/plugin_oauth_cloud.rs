@@ -672,6 +672,10 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     assert_eq!(st_cb, 200, "{raw_cb}");
     assert_eq!(cb_json["account_email"], json!("alice@contoso.test"));
 
+    // The agent is told whose mailbox it can look in.
+    let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
+    assert!(prompt.contains("(alice@contoso.test)") && prompt.contains("outlook-mail search_mail"), "{prompt}");
+
     // Read actions across Outlook Mail, Outlook Calendar, OneDrive, and Teams
     let (st_om, res_om, raw_om) = http_req(
         addr,

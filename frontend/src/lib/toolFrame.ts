@@ -21,10 +21,13 @@ hr{border:0;border-top:1px solid var(--line)}`;
  * Loads a tool's page and returns it with the base look added, for an iframe srcDoc.
  * Returns null when the page can't be read from here (then show it by address as before).
  */
+/** Pages Ergon itself serves: they look right already and need its session, so they open as they are. Nothing else gets that trust. */
+const OWN_PAGES = ["/api/desk/board/page"];
+
 export function useStyledTool(url: string | undefined): { doc: string | null; ready: boolean } {
   const [st, setSt] = useState<{ url?: string; doc: string | null }>({ doc: null });
   useEffect(() => {
-    if (!url) return;
+    if (!url || OWN_PAGES.includes(url)) return;
     let live = true;
     fetch(url, { credentials: "omit" })
       .then((r) => (r.ok && /html/i.test(r.headers.get("content-type") ?? "") ? r.text() : null))
@@ -36,5 +39,5 @@ export function useStyledTool(url: string | undefined): { doc: string | null; re
       });
     return () => { live = false; };
   }, [url]);
-  return { doc: st.url === url ? st.doc : null, ready: st.url === url };
+  return url && OWN_PAGES.includes(url) ? { doc: null, ready: true } : { doc: st.url === url ? st.doc : null, ready: st.url === url };
 }
