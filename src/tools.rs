@@ -2781,7 +2781,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             ))
         }
-        "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), ""),
+        "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), args["_thread"].as_str().unwrap_or("")),
         "manage_box" => {
             let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
             crate::box_api::request(cfg, admin, args, args["_thread"].as_str().unwrap_or(""))

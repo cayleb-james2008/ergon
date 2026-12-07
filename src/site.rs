@@ -50,7 +50,7 @@ pub fn request(cfg: &Config, deploy_connector: Option<&str>, thread_id: &str) ->
         thread_id,
         json!({"title": "Publish the website?", "yes": "Publish it", "no": "Not now", "steps": steps, "deploy_connector": deploy_connector, "files": changed}),
     );
-    Ok(format!("waiting for your person's yes (card {id}); nothing is live yet"))
+    Ok(format!("waiting for your person's yes (decision {id}); nothing is live yet"))
 }
 
 /// The yes or no on a publish card. `None` for any other decision.

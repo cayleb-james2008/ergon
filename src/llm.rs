@@ -815,6 +815,9 @@ fn call_in_line(
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
 ) -> Result<(Value, ModelCallUsage), String> {
+    if let Some(no) = crate::model_router::local_only_refusal(cfg) {
+        return Err(no.to_string());
+    }
     let lane = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
     let note = |done: bool, ahead: usize| {
         if let Some(t) = stream_target {
@@ -1155,6 +1158,12 @@ fn normalize_model_reply(mut v: Value) -> Value {
                 }
             }
         }
+        // Finishing sometimes arrives dressed as a tool call.
+        if obj.get("tool").and_then(Value::as_str) == Some("done") {
+            if let Some(summary) = obj.get("args").and_then(|x| x.get("summary")).or_else(|| obj.get("summary")).cloned() {
+                return serde_json::json!({"done": true, "summary": summary});
+            }
+        }
         if obj.contains_key("tool") && !obj.get("args").is_some_and(|a| a.is_object()) {
             let mut extra = serde_json::Map::new();
             let keys: Vec<String> = obj
@@ -1347,6 +1356,12 @@ mod tests {
         let raw = "{\"done\":true,\"summary\":\"At risk.\n\n- Board: open\n- Orders: due 12-15\"}";
         let v = parse_model_reply(raw).expect("a reply with real line breaks in its text");
         assert_eq!(v["summary"], "At risk.\n\n- Board: open\n- Orders: due 12-15");
+    }
+
+    #[test]
+    fn done_sent_as_a_tool_call_finishes() {
+        let v = parse_model_reply(r#"{"tool":"done","args":{"summary":"All set."}}"#).unwrap();
+        assert_eq!((v["done"].as_bool(), v["summary"].as_str()), (Some(true), Some("All set.")));
     }
 
     #[test]
