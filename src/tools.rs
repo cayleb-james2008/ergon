@@ -2423,11 +2423,26 @@ pub fn execute_tool_full(
                         args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
                         args["verdict"].as_str().unwrap_or("winner"),
                         deliverables,
-                        args["promote_to_playbook"].as_bool().unwrap_or(true),
+                        args["promote_to_playbook"].as_bool().unwrap_or(false),
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
                     json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "run_experiments" => {
+                    let ideas: Vec<String> = args["ideas"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    crate::growth_engine::run_batch(
+                        cfg,
+                        ctx,
+                        args["goal"].as_str().ok_or("run_experiments needs goal")?,
+                        args["metric_name"].as_str().ok_or("run_experiments needs metric_name")?,
+                        args["metric_before"].as_f64().unwrap_or(0.0),
+                        ideas,
+                        args["budget_usd"].as_f64().unwrap_or(0.0),
+                    )?
                 }
                 "list_playbooks" => {
                     let people = crate::PeopleState::load(cfg);
