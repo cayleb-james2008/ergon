@@ -220,6 +220,8 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
     let mut context =
         rune::Context::with_default_modules().map_err(|e| format!("rune context: {e}"))?;
     let mut module = rune::Module::new();
+    // Every host function only borrows what it is given: a script that wrote to `path` can still name it afterwards.
+    use rune::runtime::Ref;
 
     // --- workspace fs host functions (sandboxed inside the workspace) ---
     let ws = cfg.workspace_dir.clone();
@@ -227,7 +229,8 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
     let root_data_dir_w = crate::records::infer_root_data_dir(&cfg.data_dir);
     let person_id_w = crate::records::infer_person_id(&cfg.data_dir);
     module
-        .function(["host_workspace_write"], move |path: String, content: String| -> String {
+        .function(["host_workspace_write"], move |path: Ref<str>, content: Ref<str>| -> String {
+            let (path, content): (&str, &str) = (&path, &content);
             if let Err(e) = crate::tools::check_agent_write_path(&path) {
                 return format!("error: {e}");
             }
@@ -269,7 +272,8 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
     let root_data_dir_r = crate::records::infer_root_data_dir(&cfg.data_dir);
     let person_id_r = crate::records::infer_person_id(&cfg.data_dir);
     module
-        .function(["host_workspace_read"], move |path: String| -> String {
+        .function(["host_workspace_read"], move |path: Ref<str>| -> String {
+            let path: &str = &path;
             // Workflows read PDF, Word, Excel (`book.xlsx#Sheet`) and
             // PowerPoint as text, exactly like .md and .csv files.
             let (base, sheet) = crate::docs::split_sheet(&path);
@@ -301,7 +305,8 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
     let root_data_dir_l = crate::records::infer_root_data_dir(&cfg.data_dir);
     let person_id_l = crate::records::infer_person_id(&cfg.data_dir);
     module
-        .function(["host_workspace_list"], move |path: String| -> String {
+        .function(["host_workspace_list"], move |path: Ref<str>| -> String {
+            let path: &str = &path;
             if let Some((_, pfx)) =
                 crate::tools::active_isolation_scope(&root_data_dir_l, &data_dir_l, &person_id_l)
             {
@@ -359,7 +364,8 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
 
     let mem = cfg.memory_path.clone();
     module
-        .function(["host_memory_write"], move |content: String| -> String {
+        .function(["host_memory_write"], move |content: Ref<str>| -> String {
+            let content: &str = &content;
             if !trusted {
                 crate::tripwire::library_memory_write_refused();
                 return "error: library skills cannot rewrite memory — the agent records what it learns with update_memory".to_string();
@@ -380,7 +386,7 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
     // --- http host function ---
     let policy_data_dir = cfg.data_dir.clone();
     module
-        .function(["host_fetch_url"], move |url: String| -> String {
+        .function(["host_fetch_url"], move |url: Ref<str>| -> String {
             let policy = crate::load_workspace_policy(&policy_data_dir);
             if policy.block_outbound_fetch || policy.profile == "air_gapped" {
                 return "error: blocked by Air-Gapped workspace policy: outbound network fetches are disabled".to_string();
@@ -395,7 +401,7 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
     let root_data_dir_q = crate::records::infer_root_data_dir(&cfg.data_dir);
     let person_id_q = crate::records::infer_person_id(&cfg.data_dir);
     module
-        .function(["host_query_table"], move |spec: String| -> String {
+        .function(["host_query_table"], move |spec: Ref<str>| -> String {
             let mut args: serde_json::Value = match serde_json::from_str(&spec) {
                 Ok(v) => v,
                 Err(e) => return format!("error: query spec is not JSON: {e}"),
@@ -429,7 +435,8 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
     // A tool can call another library tool, so learned steps compose into a whole workflow.
     let run_cfg = cfg.clone();
     module
-        .function(["host_run_tool"], move |id: String, args: Vec<String>| -> String {
+        .function(["host_run_tool"], move |id: Ref<str>, args: Vec<Ref<str>>| -> String {
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
             run_library_tool(&run_cfg, &id, &args).unwrap_or_else(|e| format!("error: {e}"))
         })
         .build()
@@ -437,21 +444,21 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
 
     // --- pure deterministic data parsers (zero I/O) ---
     module
-        .function(["host_parse_csv"], |raw: String| -> Vec<Vec<String>> {
+        .function(["host_parse_csv"], |raw: Ref<str>| -> Vec<Vec<String>> {
             parse_csv_rows(&raw)
         })
         .build()
         .map_err(|e| format!("register host_parse_csv: {e}"))?;
 
     module
-        .function(["host_parse_json_table"], |raw: String| -> Vec<Vec<String>> {
+        .function(["host_parse_json_table"], |raw: Ref<str>| -> Vec<Vec<String>> {
             parse_json_table_rows(&raw)
         })
         .build()
         .map_err(|e| format!("register host_parse_json_table: {e}"))?;
 
     module
-        .function(["host_escape_formula_cell"], |cell: String| -> String {
+        .function(["host_escape_formula_cell"], |cell: Ref<str>| -> String {
             crate::docs::escape_formula_cell(&cell).into_owned()
         })
         .build()
@@ -468,7 +475,7 @@ fn with_rune_hint(e: String) -> String {
     let hint = if e.contains("Missing instance function") {
         " (that method does not exist in Rune: strings have trim, split, contains, starts_with, ends_with, replace, to_lowercase, to_uppercase, len, parse::<f64>() and parse::<i64>(); split gives an iterator, so add .collect::<Vec>() before indexing)"
     } else if e.contains("Cannot read, value is") || e.contains("Cannot take") {
-        " (a value was used again after it was handed to a function or loop, which moves it: pass a copy with .clone(), for example host_workspace_write(path, text.clone()) or for row in rows.clone())"
+        " (a value was used again after it was moved somewhere else, such as into a list or object: put a copy there with .clone())"
     } else if e.contains("Result") && (e.contains("binary operation") || e.contains("DISPLAY_FMT")) {
         " (parse::<f64>() and parse::<i64>() give a Result: take the number out first with .unwrap_or(0.0) or .unwrap_or(0) before maths or a `...${x}` string)"
     } else if e.contains("Expected `;` but got `$`") || e.contains("but got `${`") {

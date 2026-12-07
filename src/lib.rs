@@ -3909,7 +3909,6 @@ fn run_loop(
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
-        crate::logging::info("ergon::model", &format!("step {local_steps}: {} ms, {} tokens out", call_t0.elapsed().as_millis(), call_usage.completion_tokens));
         let price = records::resolve_model_price(pricing, &call_usage.model_id);
         let call_cost = records::compute_call_cost_usd(
             &price,
@@ -4258,8 +4257,13 @@ fn run_loop(
                 ledger.used_artifacts.push(tool.clone());
             }
         }
+        // The sends asked for along with a refused one are dropped: the model hears why once, not once per row.
+        if !ok && tool == "invoke_connector" {
+            queued.clear();
+        }
         let result_text = tripwire::redact(&result_text);
         let step_elapsed_ms = step_t0.elapsed().as_millis() as u64;
+        crate::logging::info("ergon::tool", &format!("{tool}: {step_elapsed_ms} ms{}", if ok { "" } else { ", failed" }));
         thought_step.done = true;
         thought_step.elapsed_ms = step_elapsed_ms;
         thought_step.ts_ms = records::now_millis();
