@@ -4,6 +4,7 @@ many prompt tokens did it spend? Compares Ergon builds on the same tasks.
 
     python3 scripts/model_eval.py --key-file ~/Desktop/opencode-go-key.txt \\
         --out eval.json old=/path/ergon-main new=/path/ergon-branch [--reps 2]
+    python3 scripts/model_eval.py --key-file k a=ergon b=ergon --env b ERGON_NATIVE_TOOLS=1   # one build, two settings
 
 The key is read from the file and handed to the server in its environment only;
 it is never printed or written to the output. ERGON_ settings in the shell (for example ERGON_JSON_MODE=1 or
@@ -96,7 +97,7 @@ def run_build(label, binary, key, args):
     data = tempfile.mkdtemp(prefix=f"ergon-eval-{label}-")
     port = free_port()
     env = dict(os.environ, ERGON_MODEL_API_KEY=key, ERGON_MODEL_BASE_URL=args.base_url, ERGON_MODEL_ID=args.model,
-               ERGON_SETUP_CODE=SETUP, ERGON_LOG_STDERR="0")
+               ERGON_SETUP_CODE=SETUP, ERGON_LOG_STDERR="0", **dict(kv.split("=", 1) for l, kv in args.env if l == label))
     log = open(os.path.join(data, "server.log"), "ab")
     proc = subprocess.Popen([binary, "--no-open", "--host", "127.0.0.1", "--port", str(port), "--data", data],
                             env=env, stdout=log, stderr=log, start_new_session=True)
@@ -163,6 +164,7 @@ def main():
     ap.add_argument("--min-pass", type=float, default=0, help="exit 1 when any build passes less than this share of its tasks")
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--env", nargs=2, action="append", default=[], metavar=("LABEL", "KEY=VALUE"), help="a setting for one build only")
     args = ap.parse_args()
     key = open(os.path.expanduser(args.key_file)).read().strip()
     report = {}

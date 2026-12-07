@@ -1,0 +1,94 @@
+name: native-ab
+# One-off A/B for the "native tool calls" trial: the same build with the agent's tools sent as real tool definitions
+# (ERGON_NATIVE_TOOLS=1) against the same build as it is today, on the real AI. Runs only when this file changes.
+# run 1
+on:
+  push:
+    branches: [claude/project-thread-s5g3cw]
+    paths: [".github/workflows/native-ab.yml"]
+permissions:
+  contents: read
+jobs:
+  ab:
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - run: cargo build --locked --bin ergon
+      - name: Six everyday tasks, three rounds, arms taking turns to go first
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          for r in 1 2 3; do
+            if [ $((r % 2)) = 1 ]; then arms="base=target/debug/ergon native=target/debug/ergon"; else arms="native=target/debug/ergon base=target/debug/ergon"; fi
+            python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --out eval-$r.json --env native ERGON_NATIVE_TOOLS=1 $arms | tee eval-$r.txt || true
+          done
+      - name: Eleven companies, one working week each, same people and asks for both arms
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          for arm in base native; do
+            flag=0; [ $arm = native ] && flag=1
+            ERGON_NATIVE_TOOLS=$flag python3 scripts/simulate.py target/debug/ergon --weeks 1 --days 2 --parallel 2 --data "$RUNNER_TEMP/sim-$arm" --out sim-$arm.json \
+              --real-model "https://opencode.ai/inference/go/openai/v1,deepseek-v4.1-flash,$RUNNER_TEMP/model-key" > sim-$arm.txt 2>&1 || true
+            tail -n 3 sim-$arm.txt
+          done
+      - name: Result
+        if: always()
+        env:
+          SIMDIR: ${{ runner.temp }}
+        run: |
+          rm -f "$RUNNER_TEMP/model-key"
+          python3 - <<'PY'
+          import glob, json, os, re, statistics
+          agg = {}
+          for f in sorted(glob.glob("eval-*.json")):
+              txt = open(f.replace(".json", ".txt")).read()
+              for label, rs in json.load(open(f)).items():
+                  a = agg.setdefault(label, dict(n=0, ok=0, secs=0, calls=0, tok=0, garbled=0, fails=0, bad=[]))
+                  a["n"] += len(rs); a["ok"] += sum(r["ok"] for r in rs); a["secs"] += sum(r["secs"] for r in rs)
+                  a["calls"] += sum(r["calls"] for r in rs); a["tok"] += sum(r["prompt_tokens"] for r in rs)
+                  a["bad"] += [f"{r['task']}: {r['reply'][:160]!r}" for r in rs if not r["ok"]]
+                  m = re.search(rf"^{label}: .* (\d+) unreadable replies, (\d+) model failures", txt, re.M)
+                  if m: a["garbled"] += int(m[1]); a["fails"] += int(m[2])
+          print("== six everyday tasks ==")
+          for label, a in agg.items():
+              n = max(a["n"], 1)
+              print(f"{label:>7}: {a['ok']}/{a['n']} passed, {a['secs']/n:.1f} s/task, {a['calls']/n:.1f} calls/task, {a['tok']//n} prompt tokens/task, {a['garbled']} unreadable, {a['fails']} model failures")
+              for b in a["bad"]: print("          failed:", b)
+          print("== eleven companies ==")
+          bad = re.compile(r'DSML|<tool_call|invoke name=|"tool"\s*:|"done"\s*:|function_calls')
+          for arm in ("base", "native"):
+              try: d = json.load(open(f"sim-{arm}.json"))
+              except Exception as e: print(arm, "no result:", e); continue
+              t = d["transcripts"]; secs = sorted(x["secs"] for x in t)
+              raw = sum(1 for x in t for m in x["turn"] if m["role"] == "assistant" and bad.search(m["text"]))
+              garbled = sum(1 for p in glob.glob(f"{os.environ['SIMDIR']}/sim-{arm}/*/company/improve/signals.jsonl") for l in open(p) if '"garbled"' in l)
+              print(f"{arm:>7}: {len(t)} asks, {sum(x['status']!=200 for x in t)} not answered, median {statistics.median(secs):.0f} s, p90 {secs[int(len(secs)*.9)]:.0f} s, {raw} replies showing call markup, {garbled} unreadable replies, {sum(1 for x in t if not any(m['role']=='assistant' and m['text'].strip() for m in x['turn']))} with no reply")
+          for arm in ("base", "native"):
+              try: t = json.load(open(f"sim-{arm}.json"))["transcripts"]
+              except Exception: continue
+              print(f"--- {arm} replies ---")
+              for x in t:
+                  said = next((m["text"] for m in reversed(x["turn"]) if m["role"] == "assistant"), "")
+                  print(f"[{arm}] {x['company']} {x['secs']}s {x['status']} | {x['asked'][:90]!r} -> {said[:260]!r}")
+          PY

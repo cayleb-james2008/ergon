@@ -72,6 +72,7 @@ pub mod mcp;
 pub mod allowance;
 pub mod model_gate;
 pub mod model_router;
+pub mod native_tools;
 pub mod pipelines;
 pub mod plugin_cloud;
 pub mod plugin_detect;
@@ -154,6 +155,11 @@ pub const STEP_CAP: usize = 48;
 pub const STUCK_PREFIX: &str = "I got stuck, so I stopped.";
 /// Starts the copy of the request that survives compaction.
 const ASK_AGAIN: &str = "The ask, word for word:\n";
+
+/// A note written for the JSON protocol ("reply done") in the words of a native-call prompt.
+fn plain_for(native: bool, note: String) -> String {
+    if native { note.replace("Reply done now:", "Answer now:").replace("then reply done and say", "then answer and say") } else { note }
+}
 pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
 
@@ -2362,14 +2368,14 @@ fn system_prompt_for_session(
         ""
     };
     let economy = token_economy::load_state(&cfg.data_dir);
+    let native = native_tools::enabled(cfg);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
-         PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
-         - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
+         {protocol_head}\
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
+         - When the whole task is complete: {done_open}<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>{done_close}\n\n\
          TOOLS:\n\
          {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
@@ -2383,9 +2389,14 @@ fn system_prompt_for_session(
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, {several} up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. {finish} only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
+            protocol_head = if native { "PROTOCOL: Do the work by calling the tools you are given, one or several at a time.\n" } else { "PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n- To use a tool: {\"tool\": \"<name>\", \"args\": {...}}\n" },
+            done_open = if native { "reply in plain words, with no tool call; your words are what you tell your person: " } else { "{\"done\": true, \"summary\": \"" },
+            done_close = if native { "" } else { "\"}" },
+            several = if native { "make" } else { "reply {\"calls\": [{\"tool\": \"read_file\", \"args\": {...}}, ...]} with" },
+            finish = if native { "Finish" } else { "Finish with done" },
             security_block = security_block(),
             engagement_block = engagement_block,
             lessons_block = lessons_block,
@@ -2400,7 +2411,8 @@ fn system_prompt_for_session(
             software_charter = software_charter
         );
         let full = if has_pc { full } else { without_pc_tools(full) };
-        token_economy::fold_builtin_tools(full, &economy, task)
+        // Definitions travel with every call and are cached by the service, so a native prompt folds nothing.
+        if native { full } else { token_economy::fold_builtin_tools(full, &economy, task) }
     };
     let mut mem_s = memory;
     let mut comp_s = company_memory_block;
@@ -2941,9 +2953,7 @@ fn subagent_system_prompt(
     }
     format!(
         "You are {}, a specialist subagent working for a person's main Ergon agent. {}\n\n\
-         PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
-         - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - When your sub-task is complete: {{\"done\": true, \"summary\": \"<what you did and found>\"}}\n\n\
+         {protocol}\
          TOOLS:\n\
          - list_dir {{\"path\": \".\"}} — list files in the workspace.\n\
          - read_file {{\"path\": \"notes.txt\"}} — read a workspace file (also PDF, .docx, .pptx, and .xlsx as CSV; \"offset\" reads on in long files).\n\
@@ -2959,7 +2969,8 @@ fn subagent_system_prompt(
          - update_memory {{\"note\": \"...\"}} — record something learned about this person.{skills}\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. Your summary goes back to the main agent, so state plainly what you produced and where.\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT THEIR AGENT:\n{prefs}{security}{engagement_block}",
-        profile.name, improved_text(cfg, &format!("subagent:{}", profile.id), &profile.instructions), prefs = prefs_block, skills = skills_block, security = security_block(), engagement_block = engagement_block
+        profile.name, improved_text(cfg, &format!("subagent:{}", profile.id), &profile.instructions), prefs = prefs_block,
+        protocol = if native_tools::enabled(cfg) { "PROTOCOL: Do the work by calling the tools you are given. When your sub-task is complete, reply in plain words with what you did and found.\n\n" } else { "PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n- To use a tool: {\"tool\": \"<name>\", \"args\": {...}}\n- When your sub-task is complete: {\"done\": true, \"summary\": \"<what you did and found>\"}\n\n" }, skills = skills_block, security = security_block(), engagement_block = engagement_block
     )
 }
 
@@ -3738,6 +3749,9 @@ fn run_loop(
     } else {
         format!("ergon-{thread_id}-{session_tag}")
     };
+    // With native calls the tools travel as definitions, not as prompt text.
+    let (system, tools) = if native_tools::enabled(cfg) { native_tools::split(system) } else { (system.to_string(), None) };
+    let native = tools.is_some();
     let mut messages: Vec<Value> = vec![json!({"role": "system", "content": system})];
     messages.extend(
         history
@@ -3834,7 +3848,7 @@ fn run_loop(
         let (mut reply, call_usage) = if let Some(next) = queued.pop_front() {
             (next, llm::ModelCallUsage::default())
         } else {
-            match llm::agent_step(cfg, &session, &messages, stream_target) {
+            match llm::agent_step(cfg, &session, &messages, tools.as_ref(), stream_target) {
             Ok(v) => {
                 model_gate::note_reply(0);
                 v
@@ -3858,7 +3872,8 @@ fn run_loop(
                 }
                 messages.push(json!({
                     "role": "user",
-                    "content": "Protocol reminder: that reply did nothing. Go on from it: reply with ONLY one valid JSON object — either {\"tool\": \"<name>\", \"args\": {...}} (e.g. {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}) or {\"done\": true, \"summary\": \"...\"}."
+                    "content": if native { "Protocol reminder: that call did nothing: its settings were cut off or were not valid JSON. Go on from it: call the tool again with complete settings (a long file may need to be written in smaller parts), or answer in plain words if the work is done." }
+                        else { "Protocol reminder: that reply did nothing. Go on from it: reply with ONLY one valid JSON object — either {\"tool\": \"<name>\", \"args\": {...}} (e.g. {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}) or {\"done\": true, \"summary\": \"...\"}." }
                 }));
                 continue;
             }
@@ -3959,7 +3974,8 @@ fn run_loop(
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
                 messages.push(json!({
                     "role": "user",
-                    "content": "Protocol reminder: you have not called any tool yet. Do NOT reply {\"done\": true} before running the requested workspace tool. Call {\"tool\": \"<name>\", \"args\": {...}} against the real workspace now so missing source files or real tool results are checked honestly."
+                    "content": if native { "Protocol reminder: you have not called any tool yet. Do NOT answer before running the requested workspace tool. Call it against the real workspace now so missing source files or real tool results are checked honestly." }
+                        else { "Protocol reminder: you have not called any tool yet. Do NOT reply {\"done\": true} before running the requested workspace tool. Call {\"tool\": \"<name>\", \"args\": {...}} against the real workspace now so missing source files or real tool results are checked honestly." }
                 }));
                 continue;
             }
@@ -4650,7 +4666,7 @@ fn run_loop(
             spotlighted.push_str(&nudge);
         }
         if let Some(token_economy::Stuck::Warn(times)) = stuck {
-            spotlighted.push_str(&format!("\n\nStop repeating this: it has given the same answer {times} times and will not change. Reply done now: say what you tried and what came back, and ask your person one short question or offer the next thing you can do."));
+            spotlighted.push_str(&plain_for(native, format!("\n\nStop repeating this: it has given the same answer {times} times and will not change. Reply done now: say what you tried and what came back, and ask your person one short question or offer the next thing you can do.")));
             queued.clear();
         }
         // Searching store after store for something that isn't there is the slowest way to say so.
@@ -4669,7 +4685,7 @@ fn run_loop(
         // Work that stops at the limit gives the person nothing, so the agent hears it coming.
         let steps_left = (step_cap - local_steps).min(total_budget_cap.saturating_sub(*budget));
         if steps_left == 8 || steps_left == 2 {
-            spotlighted.push_str(&format!("\n\nNote: {steps_left} steps left. Make what was asked from what you have, then reply done and say plainly what is finished and what is missing. {ASK_AGAIN}{}", truncate(task, 1500)));
+            spotlighted.push_str(&plain_for(native, format!("\n\nNote: {steps_left} steps left. Make what was asked from what you have, then reply done and say plainly what is finished and what is missing. {ASK_AGAIN}{}", truncate(task, 1500))));
         }
         messages.push(json!({
             "role": "user",

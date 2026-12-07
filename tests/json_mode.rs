@@ -45,7 +45,7 @@ fn asks_for_json(setting: Option<&str>) -> (bool, bool) {
     let cfg = Config { data_dir: root.clone(), workspace_dir: root.join("workspace"), memory_path: root.join("memory.md"), model_base_url: format!("http://127.0.0.1:{port}/v1"), model_id: "deepseek-v4.1-flash".into(), api_key: Some("k".into()) };
     let msgs = [json!({"role": "user", "content": "hi"})];
     call_model(&cfg, "plain", &msgs).unwrap();
-    llm::agent_step(&cfg, "agent", &msgs, None).unwrap();
+    llm::agent_step(&cfg, "agent", &msgs, None, None).unwrap();
     let bodies = seen.lock().unwrap().clone();
     assert_eq!(bodies.len(), 2);
     (bodies[0].get("response_format").is_some(), bodies[1].get("response_format").is_some())
