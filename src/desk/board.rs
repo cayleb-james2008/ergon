@@ -162,53 +162,69 @@ fn union(old: &Value, new: &[u64]) -> Vec<u64> {
     all
 }
 
+/// The photo's bytes, only when they really are the JPEG or PNG they claim to be. The reader behind
+/// `zbarimg` guesses formats from content, so nothing else may reach it.
+fn picture(image: &str) -> Option<(&'static str, Vec<u8>)> {
+    let (head, body) = image.split_once(',')?;
+    let (kind, magic): (&str, &[u8]) = match head {
+        "data:image/jpeg;base64" => ("jpeg", &[0xFF, 0xD8, 0xFF]),
+        "data:image/png;base64" => ("png", b"\x89PNG\r\n"),
+        _ => return None,
+    };
+    crate::tripwire::base64_decode(body).filter(|b| b.starts_with(magic)).map(|b| (kind, b))
+}
+
 /// Barcodes and QR codes in the photo, read on this computer by `zbarimg` when it is installed.
 /// A label's code is the job number, then `/` and the box number on a box (`PO-4471/3`).
-fn barcodes(root: &Config, image: &str) -> Vec<Value> {
-    let Some(bytes) = image.split_once(',').and_then(|(_, b)| crate::tripwire::base64_decode(b)) else { return Vec::new() };
-    let file = desk_dir(root).join(format!(".scan-{}", SEQ.fetch_add(1, Ordering::Relaxed)));
+fn barcodes(root: &Config, kind: &str, bytes: &[u8]) -> Vec<Value> {
+    let file = desk_dir(root).join(format!(".scan-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     if std::fs::create_dir_all(desk_dir(root)).and_then(|_| std::fs::write(&file, bytes)).is_err() {
         return Vec::new();
     }
-    let out = std::process::Command::new("zbarimg").args(["-q", "--raw"]).arg(&file).output();
+    // `jpeg:` / `png:` pins the decoder.
+    let out = std::process::Command::new("zbarimg").args(["-q", "--raw"]).arg(format!("{kind}:{}", file.display())).output();
     let _ = std::fs::remove_file(&file);
     out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| {
         let (reference, number) = l.trim().split_once('/').unwrap_or((l.trim(), ""));
-        json!({"ref": reference, "box": number})
+        json!({"ref": reference, "box": number, "barcode": true})
     }).collect()).unwrap_or_default()
 }
 
-/// Finds the jobs in a photo. Barcodes first: exact and instant. Only when none of them is a known job
-/// does the model read the printed labels. Either way the job comes from the company's records by its
+fn read_labels(root: &Config, image: &str) -> Result<Vec<Value>, String> {
+    if crate::llm::is_anthropic_url(&root.model_base_url) {
+        // shortcut: the Anthropic payload builder keeps text only, same limit as watching videos.
+        return Err("Reading printed labels works with the OpenAI-style model service for now.".to_string());
+    }
+    let messages = [
+        json!({"role": "system", "content": SCAN_PROMPT}),
+        json!({"role": "user", "content": [{"type": "text", "text": "Read the labels."}, {"type": "image_url", "image_url": {"url": image}}]}),
+    ];
+    crate::llm::think_next_step(false);
+    let (reply, _) = crate::call_model_with_usage(root, "ergon-board-scan", &messages).map_err(|e| format!("The photo could not be read: {e}"))?;
+    Ok(reply["labels"].as_array().cloned().unwrap_or_default())
+}
+
+/// Finds the jobs in a photo: barcodes are exact, and the model reads the printed labels too, so a box
+/// whose barcode is creased or tilted is not lost. The job comes from the company's records by its
 /// exact number, never a guess, and nothing on the board changes until a person says so.
 pub fn scan(root: &Config, image: &str) -> Result<Value, String> {
-    if !["data:image/jpeg;base64,", "data:image/png;base64,"].iter().any(|p| image.starts_with(p)) {
-        return Err("send a JPEG or PNG photo".to_string());
-    }
+    let (kind, bytes) = picture(image).ok_or("send a JPEG or PNG photo")?;
     let db = records_of(root);
-    let codes = barcodes(root, image);
-    let (labels, read_by) = if codes.iter().any(|c| record(&db, s(c, "ref")).is_some()) {
-        (codes, "barcode")
-    } else {
-        if crate::llm::is_anthropic_url(&root.model_base_url) {
-            // shortcut: the Anthropic payload builder keeps text only, same limit as watching videos.
-            return Err("No barcode found. Reading printed labels works with the OpenAI-style model service for now.".to_string());
-        }
-        let messages = [
-            json!({"role": "system", "content": SCAN_PROMPT}),
-            json!({"role": "user", "content": [{"type": "text", "text": "Read the labels."}, {"type": "image_url", "image_url": {"url": image}}]}),
-        ];
-        crate::llm::think_next_step(false);
-        let (reply, _) = crate::call_model_with_usage(root, "ergon-board-scan", &messages).map_err(|e| format!("The photo could not be read: {e}"))?;
-        (reply["labels"].as_array().cloned().unwrap_or_default(), "photo")
-    };
+    let mut labels = barcodes(root, kind, &bytes);
+    let codes = labels.iter().any(|c| record(&db, s(c, "ref")).is_some());
+    match read_labels(root, image) {
+        Ok(read) => labels.extend(read),
+        // The barcodes already name the job; the model being away is not worth an error.
+        Err(_) if codes => {}
+        Err(e) => return Err(e),
+    }
     let b = with_lock(|| load(root));
-    Ok(json!({"ok": true, "read_by": read_by, "found": matches(&labels, &db, &b, read_by == "barcode")}))
+    Ok(json!({"ok": true, "read_by": if codes { "barcode" } else { "photo" }, "found": matches(&labels, &db, &b)}))
 }
 
 /// One entry per job seen, with the box numbers seen. `sure` means the number came from a barcode,
 /// or the printed customer name agrees with the record as well.
-fn matches(labels: &[Value], db: &[Value], board: &Value, exact: bool) -> Vec<Value> {
+fn matches(labels: &[Value], db: &[Value], board: &Value) -> Vec<Value> {
     let words = |t: &str| t.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 3).map(str::to_string).collect::<Vec<_>>();
     let mut out: Vec<Value> = Vec::new();
     for l in labels.iter().take(60) {
@@ -219,7 +235,7 @@ fn matches(labels: &[Value], db: &[Value], board: &Value, exact: bool) -> Vec<Va
         let number: Vec<u64> = l["box"].as_u64().or_else(|| s(l, "box").split(|c: char| !c.is_ascii_digit()).find(|d| !d.is_empty())?.parse().ok()).into_iter().collect();
         let rec = record(db, reference);
         let k = key(rec.map_or(reference, |r| s(r, "ref")));
-        let sure = rec.is_some_and(|r| exact || words(customer).iter().any(|w| words(s(r, "customer")).contains(w)));
+        let sure = rec.is_some_and(|r| l["barcode"] == json!(true) || words(customer).iter().any(|w| words(s(r, "customer")).contains(w)));
         if let Some(seen) = out.iter_mut().find(|f| !k.is_empty() && key(s(f, "ref")) == k) {
             seen["boxes"] = json!(union(&seen["boxes"], &number));
             seen["sure"] = json!(sure || seen["sure"] == json!(true));
@@ -232,20 +248,33 @@ fn matches(labels: &[Value], db: &[Value], board: &Value, exact: bool) -> Vec<Va
     out
 }
 
+/// Customer and job names on the board and in the company's job records, for the voice word list.
+pub fn names(root: &Config) -> Vec<String> {
+    let mut out = Vec::new();
+    for j in with_lock(|| load(root))["jobs"].as_array().into_iter().flatten().chain(records_of(root).iter()) {
+        for k in ["customer", "title"] {
+            let t = s(j, k).trim();
+            // A board title reads "Customer, what it is": the part before the comma is the name people say.
+            out.extend([t.split(',').next().unwrap_or("").trim().to_string(), t.to_string()]);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn labels_match_by_number_only_and_boxes_of_one_job_add_up() {
-        let db = [json!({"ref": "PO-4471", "customer": "Rockville Library", "title": "Chairs"})];
+        let db = [json!({"ref": "PO-4471", "customer": "Test Town Library", "title": "Chairs"})];
         let board = json!({"jobs": [{"id": "j1", "ref": "po 4471", "line": "C"}]});
         let labels = [
-            json!({"ref": "PO 4471", "customer": "ROCKVILLE LIBRARY"}),
-            json!({"ref": "po-4471", "customer": "Rockville", "box": "2 of 3"}),
-            json!({"ref": "PO-4411", "customer": "Rockville Library"}),
+            json!({"ref": "PO 4471", "customer": "TEST TOWN LIBRARY"}),
+            json!({"ref": "po-4471", "customer": "Test Town", "box": "2 of 3"}),
+            json!({"ref": "PO-4411", "customer": "Test Town Library"}),
         ];
-        let found = matches(&labels, &db, &board, false);
+        let found = matches(&labels, &db, &board);
         assert_eq!(found.len(), 2);
         assert_eq!((found[0]["sure"].clone(), found[0]["boxes"].clone(), found[0]["on_board"]["id"].clone()), (json!(true), json!([2]), json!("j1")));
         assert!(found[1]["record"].is_null(), "a different number is never matched by name");
@@ -267,19 +296,7 @@ mod tests {
         let image = format!("data:image/png;base64,{}", crate::tripwire::base64_encode(&std::fs::read(&png).unwrap()));
         let got = scan(&cfg, &image).unwrap();
         assert_eq!((got["read_by"].clone(), got["found"][0]["ref"].clone(), got["found"][0]["boxes"].clone()), (json!("barcode"), json!("PO-4471"), json!([3])));
+        assert!(scan(&cfg, "data:image/png;base64,PHN2Zy8+").is_err(), "a drawing dressed up as a photo is refused");
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-/// Customer and job names on the board and in the company's job records, for the voice word list.
-pub fn names(root: &Config) -> Vec<String> {
-    let mut out = Vec::new();
-    for j in with_lock(|| load(root))["jobs"].as_array().into_iter().flatten().chain(records_of(root).iter()) {
-        for k in ["customer", "title"] {
-            let t = s(j, k).trim();
-            // A board title reads "Customer, what it is": the part before the comma is the name people say.
-            out.extend([t.split(',').next().unwrap_or("").trim().to_string(), t.to_string()]);
-        }
-    }
-    out
 }
