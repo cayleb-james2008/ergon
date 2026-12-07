@@ -343,8 +343,6 @@ pub fn redact_host_paths(input: &str) -> String {
 
 pub const DEFAULT_MODEL_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
 pub const DEFAULT_MODEL_ID: &str = "deepseek-v4.1-flash";
-/// Takes over for a minute when the default model is rate limited.
-pub const FALLBACK_MODEL_ID: &str = "hy4-flash";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 pub const DEFAULT_ANTHROPIC_MODEL_ID: &str = "claude-sonnet-4-20250514";
 
@@ -3638,7 +3636,8 @@ fn run_loop(
                 json_retries += 1;
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
-                if !said.is_empty() {
+                // Tag soup is dropped, not kept: replaying it teaches the model to write more of it.
+                if !said.is_empty() && !said.contains("</") && !said.contains("<tool_call") && !said.contains("DSML") {
                     messages.push(json!({ "role": "assistant", "content": said }));
                 }
                 messages.push(json!({

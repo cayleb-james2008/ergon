@@ -5,7 +5,6 @@
 
 use crate::{parse_url_host_port, truncate, Config, BROWSER_UA, NO_KEY_ERROR};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::io::BufRead as _;
 
@@ -785,16 +784,6 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
-static MAIN_MODEL_BUSY_UNTIL: AtomicU64 = AtomicU64::new(0);
-
-fn has_fallback_model(cfg: &Config) -> bool {
-    cfg.model_id == crate::DEFAULT_MODEL_ID && cfg.model_base_url == crate::DEFAULT_MODEL_BASE_URL && std::env::var_os("ERGON_NO_MODEL_FALLBACK").is_none()
-}
-
-fn fallback_model(cfg: &Config) -> Config {
-    Config { model_id: crate::FALLBACK_MODEL_ID.to_string(), ..cfg.clone() }
-}
-
 /// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
@@ -802,23 +791,6 @@ fn call_model_with_usage_streaming_raw(
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
 ) -> Result<(Value, ModelCallUsage), String> {
-    // The default model is fast to answer but strict about rate limits: when it is busy, the smaller one takes the work for a minute.
-    if has_fallback_model(cfg) {
-        if crate::records::now_millis() < MAIN_MODEL_BUSY_UNTIL.load(Ordering::Relaxed) {
-            return call_in_line(&fallback_model(cfg), session, messages, stream_target);
-        }
-        let out = call_in_line(cfg, session, messages, stream_target);
-        return match &out {
-            Err(e) if e.contains("HTTP 429") && !looks_like_quota_text(e) => {
-                MAIN_MODEL_BUSY_UNTIL.store(crate::records::now_millis() + 60_000, Ordering::Relaxed);
-                crate::logging::warn("ergon::model", "ergon: the main model is rate limited; using the smaller one for a minute");
-                call_in_line(&fallback_model(cfg), session, messages, stream_target)
-            }
-            // Markup nobody can read: the smaller model answers this one step, so the person never sees it.
-            Err(e) if e.starts_with(NOT_JSON) => call_in_line(&fallback_model(cfg), session, messages, stream_target),
-            _ => out,
-        };
-    }
     let out = call_in_line(cfg, session, messages, stream_target);
     let Err(e) = &out else { return out };
     if !(looks_like_quota_text(e) || e.contains("HTTP 402")) {
@@ -973,7 +945,7 @@ fn call_model_inner(
             Err(ureq::Error::Status(429, r)) if can_retry_busy => {
                 let retry_after = r.header("retry-after").map(str::to_string);
                 let body = r.into_string().unwrap_or_default();
-                if looks_like_quota_text(&body) || has_fallback_model(cfg) {
+                if looks_like_quota_text(&body) {
                     return Err(format!(
                         "model endpoint returned HTTP 429: {}",
                         truncate(&body, 400)
@@ -1263,7 +1235,25 @@ fn extract_first_json_object(s: &str) -> Option<Value> {
 
 /// Some models write calls in their own tags now and then: `<tool_call:id>write_file{"path": ...}`. The first one counts.
 fn tagged_tool_call(s: &str) -> Option<Value> {
-    arg_pair_call(s).or_else(|| json_tagged_call(s))
+    arg_pair_call(s).or_else(|| dsml_call(s)).or_else(|| json_tagged_call(s))
+}
+
+/// DeepSeek's own call format: `<｜DSML｜invoke name="x"><｜DSML｜parameter name="k" string="true">v</｜DSML｜parameter>`.
+fn dsml_call(s: &str) -> Option<Value> {
+    let a = s.find("invoke name=\"")? + 13;
+    let name = &s[a..a + s[a..].find('"')?];
+    let (mut args, mut rest) = (serde_json::Map::new(), &s[a..]);
+    while let Some(p) = rest.find("parameter name=\"") {
+        rest = &rest[p + 16..];
+        let key = &rest[..rest.find('"')?];
+        let open = rest.find('>')? + 1;
+        let close = open + rest[open..].find("</")?;
+        let (head, v) = (&rest[..open], rest[open..close].trim());
+        let plain = head.contains("string=\"true\"");
+        args.insert(key.to_string(), if plain { json!(v) } else { serde_json::from_str(v).unwrap_or(json!(v)) });
+        rest = &rest[close..];
+    }
+    (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
 }
 
 /// `<tool_call>name<arg_key>path</arg_key><arg_value>a.md</arg_value>...`: every key/value pair is one argument.
@@ -1332,6 +1322,12 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::{parse_model_reply, ran_on, stuck};
+
+    #[test]
+    fn a_call_in_deepseeks_own_markup_is_read() {
+        let v = parse_model_reply("<｜DSML｜function_calls><｜DSML｜invoke name=\"read_file\"><｜DSML｜parameter name=\"path\" string=\"true\">a.md</｜DSML｜parameter><｜DSML｜parameter name=\"offset\" string=\"false\">40</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>").unwrap();
+        assert_eq!((v["tool"].as_str(), v["args"]["path"].as_str(), v["args"]["offset"].as_i64()), (Some("read_file"), Some("a.md"), Some(40)));
+    }
 
     #[test]
     fn a_call_written_as_key_value_tags_is_read() {
