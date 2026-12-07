@@ -21,6 +21,8 @@ pub const PORTABLE: &[&str] = &[
     "company/desk/directory.json",
     "company/desk/estimating/price_book.json",
     "company/desk/jobs.json",
+    "company/desk/estimating/config.json",
+    "company/desk/estimating/contracts.json",
     "company/desk/board.json",
     "company/files.json",
 ];
@@ -55,10 +57,18 @@ fn read(root: &Path, rel: &str) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(root.join(rel)).ok()?).ok()
 }
 
+/// Sending quotes by itself is only ever switched on by an admin on the box itself: a preset always arrives in draft mode.
+fn safe(rel: &str, mut v: Value) -> Value {
+    if rel.ends_with("estimating/config.json") && v["default_mode"] == "auto" {
+        v["default_mode"] = Value::from("draft");
+    }
+    v
+}
+
 pub fn export(root: &Path, name: &str, now_ms: u64) -> Value {
     let files: Map<String, Value> = PORTABLE
         .iter()
-        .filter_map(|p| read(root, p).filter(|v| !has_secret(v)).map(|v| (p.to_string(), v)))
+        .filter_map(|p| read(root, p).filter(|v| !has_secret(v)).map(|v| (p.to_string(), safe(p, v))))
         .collect();
     let (mut paths, mut total) = (Vec::new(), 0);
     for d in ASSET_DIRS { walk(&root.join(d.trim_end_matches('/')), root, &mut paths) }
@@ -120,7 +130,7 @@ pub fn apply(root: &Path, preset: &Value) -> Result<Vec<(String, &'static str)>,
         if *state == "changed" {
             let _ = std::fs::copy(&full, full.with_file_name(format!("{}.before-preset", full.file_name().unwrap().to_string_lossy())));
         }
-        let bytes = serde_json::to_vec_pretty(&preset["files"][path]).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec_pretty(&safe(path, preset["files"][path].clone())).map_err(|e| e.to_string())?;
         atomic_write_bytes_with_mode(&full, &bytes, Some(0o600)).map_err(|e| format!("write {path}: {e}"))?;
     }
     Ok(plan)

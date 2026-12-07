@@ -59,6 +59,7 @@ _ENGINE_LOCK = threading.Lock()
 _ENGINES = {
     "vad": None,
     "stt": None,
+    "stt_plain": None,
     "smart_turn": None,
     "kokoro": None,
     "qwen_tts": None,
@@ -180,6 +181,7 @@ def _ensure_stt():
                 path=os.path.join(MODELS_DIR, "parakeet-tdt-0.6b-v3-int8"),
                 quantization="int8",
             )
+            _ENGINES["stt_plain"] = base
             _ENGINES["stt"] = base.with_vad(vad)
         return _ENGINES["stt"]
 
@@ -248,6 +250,15 @@ def _run_stt(wav_bytes: bytes) -> dict:
         return {"ok": True, "text": "", "latency_ms": int((time.perf_counter() - t0) * 1000), "duration_ms": duration_ms, "model": "nemo-parakeet-tdt-0.6b-v3"}
 
     stt = _ensure_stt()
+    # The browser already cut this clip at the end of a sentence. Silero VAD on top of that can throw a short or quiet
+    # clip away entirely (an empty transcript), so only long recordings go through it.
+    if duration_ms <= 25000:
+        stt = _ENGINES["stt_plain"]
+        # Quiet microphones: bring the loudest sample up to a normal level, and give the first word some lead-in.
+        peak = float(np.max(np.abs(audio)))
+        if 0 < peak < 0.25:
+            audio = audio * min(0.6 / peak, 20.0)
+        audio = np.concatenate([np.zeros(sr // 5, np.float32), audio.astype(np.float32), np.zeros(sr // 5, np.float32)])
     tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
@@ -280,6 +291,7 @@ def _run_stt(wav_bytes: bytes) -> dict:
         "text": text,
         "latency_ms": int((time.perf_counter() - t0) * 1000),
         "duration_ms": duration_ms,
+        "peak": round(float(np.max(np.abs(audio))), 3),
         "model": "nemo-parakeet-tdt-0.6b-v3",
     }
 

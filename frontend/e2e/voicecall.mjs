@@ -21,6 +21,7 @@ await p.route("**/api/voice/stt", (r) => { said.push(1); json(r, { ok: true, tex
 await p.route("**/api/voice/tts", (r) => { tts.push(r.request().postData()); r.fulfill({ status: 200, contentType: "audio/wav", body: silentWav }); });
 
 await p.goto(url);
+await p.getByRole("button", { name: "Chat", exact: true }).or(p.getByRole("link", { name: "Chat", exact: true })).first().click();
 await p.locator("[data-voice-call-trigger]").first().click();
 await p.locator("[data-voice-call-active]").waitFor({ timeout: 8000 });
 ok("the call starts with no 'permission denied'", true);

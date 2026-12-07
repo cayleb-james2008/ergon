@@ -26,6 +26,9 @@ type Decision = {
   /** A new tool: what it does and what its try-out on the person's files made. */
   detail?: string;
   path?: string;
+  /** A paused question with named answers. */
+  input_mode?: string;
+  choices?: string[];
 };
 type Offer = { id: string; title: string; detail: string };
 type Done = {
@@ -182,8 +185,8 @@ export function Today({
     return () => window.clearInterval(timer);
   }, [load, busy]);
 
-  const answer = async (path: string) => {
-    const r = await call(path, { method: "POST" });
+  const answer = async (path: string, body?: unknown) => {
+    const r = await call(path, { method: "POST", body });
     if (!r.ok) toast.error(r.error || "That did not go through. Please try again.");
     await load();
   };
@@ -209,6 +212,8 @@ export function Today({
         {...look}
         detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.summary)}
         onYes={() => answer(`${path}/approve`)}
+        choices={d.kind === "checkpoint" && d.input_mode === "choice" ? d.choices : undefined}
+        onPick={(choice) => answer(`${path}/approve`, { choice })}
         onNo={() => answer(`${path}/deny`)}
       >
         {tried && (

@@ -66,6 +66,8 @@ export function ApprovalCard({
   hold,
   onYes,
   onNo,
+  choices,
+  onPick,
   children,
 }: {
   icon: LucideIcon;
@@ -77,6 +79,9 @@ export function ApprovalCard({
   hold?: boolean;
   onYes: () => Promise<void>;
   onNo: () => Promise<void>;
+  /** A question with named answers: one button per answer instead of a single yes. */
+  choices?: string[];
+  onPick?: (choice: string) => Promise<void>;
   children?: ReactNode;
 }) {
   const titleId = useId();
@@ -98,7 +103,13 @@ export function ApprovalCard({
       </div>
       {children}
       <div className="mt-3 flex gap-2">
-        {hold ? (
+        {choices?.length && onPick ? (
+          <div className="flex flex-1 flex-wrap gap-2">
+            {choices.map((c) => (
+              <Button key={c} size="xl" className="h-11 flex-1 text-sm sm:h-11 sm:text-sm" disabled={busy} onClick={() => run(() => onPick(c))}>{c}</Button>
+            ))}
+          </div>
+        ) : hold ? (
           <HoldButton label={yes} disabled={busy} onConfirm={() => run(onYes)} />
         ) : (
           <Button size="xl" className="h-11 flex-1 text-sm sm:h-11 sm:text-sm" disabled={busy} onClick={() => run(onYes)}>{yes}</Button>
