@@ -1335,6 +1335,10 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
     if let Some(v) = object_in(unfenced).or_else(|| object_in(&escape_breaks_in_strings(unfenced))) {
         return Ok(normalize_model_reply(v));
     }
+    // Plain words with no call syntax at all are the answer itself.
+    if !unfenced.is_empty() && !unfenced.contains(['{', '<']) {
+        return Ok(json!({ "done": true, "summary": unfenced }));
+    }
     Err(format!("{NOT_JSON} {}", truncate(raw, 1500)))
 }
 
@@ -1347,6 +1351,11 @@ mod tests {
         let raw = "{\"done\":true,\"summary\":\"At risk.\n\n- Board: open\n- Orders: due 12-15\"}";
         let v = parse_model_reply(raw).expect("a reply with real line breaks in its text");
         assert_eq!(v["summary"], "At risk.\n\n- Board: open\n- Orders: due 12-15");
+    }
+
+    #[test]
+    fn plain_words_are_the_answer() {
+        assert_eq!(parse_model_reply("Cedar Freight — $410.25.").unwrap()["summary"], "Cedar Freight — $410.25.");
     }
 
     #[test]
