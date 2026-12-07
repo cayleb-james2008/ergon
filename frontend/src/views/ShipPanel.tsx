@@ -8,7 +8,7 @@ import { actOnFix, getShip, setShipRule, type Fix, type ShipOverview } from "@/l
 const WORDS: Record<string, string> = {
   new: "Needs a fix written", written: "Fix written, not tested", building: "Testing", failed: "Did not pass",
   waiting: "Tested, waiting for you", approved: "Going out", rolling: "Going out", live: "Out on every computer",
-  undone: "Taken back", rejected: "Declined", "undo failed": "Could not take it back",
+  undone: "Taken back", undoing: "Taking it back", rejected: "Declined", "undo failed": "Could not take it back",
 };
 const RISK: Record<string, string> = { low: "Words and looks", normal: "How something works", guarded: "Safety parts" };
 
@@ -81,7 +81,7 @@ export function ShipPanel() {
               {f.status === "written" && <Button size="sm" loading={busy === f.id} onClick={() => void act(f, "build")}>Test it</Button>}
               {f.status === "waiting" && <Button size="sm" loading={busy === f.id} onClick={() => void act(f, "approve")}>Yes, send it</Button>}
               {["new", "written", "waiting", "failed"].includes(f.status) && <Button size="sm" variant="outline" onClick={() => void act(f, "reject")}>No thanks</Button>}
-              {f.status === "live" && <Button size="sm" variant="outline" loading={busy === f.id} onClick={() => void act(f, "undo")}>Undo</Button>}
+              {(f.status === "live" || f.status === "undo failed") && <Button size="sm" variant="outline" loading={busy === f.id} onClick={() => void act(f, "undo")}>Undo</Button>}
             </div>
           </li>
         ))}

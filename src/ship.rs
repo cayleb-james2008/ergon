@@ -622,9 +622,10 @@ pub fn undo(root: &Config, id: &str, actor: &str, reason: &str) -> Result<Value,
     let t = get(root, id).ok_or("no such fix")?;
     let st = read(root, "state.json", json!({}));
     let newest = s(&st, "last_fix") == id;
-    if !matches!(s(&t, "status"), "rolling" | "live" | "undo failed") || (s(&t, "status") == "live" && !newest) {
+    if !matches!(s(&t, "status"), "rolling" | "live" | "undoing" | "undo failed") || (s(&t, "status") == "live" && !newest) {
         return Err("only the newest released fix can be undone in one step".into());
     }
+    update(root, id, |t| t["status"] = json!("undoing"))?;
     let from = s(&t["result"], "from").to_string();
     let reached: Vec<&str> = t["reached"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let done = (|| {
