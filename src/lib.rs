@@ -3880,7 +3880,7 @@ fn run_loop(
             reply = json!({ "calls": calls });
         }
         if let Some(calls) = reply["calls"].as_array() {
-            const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table"];
+            const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table", "query_company_db", "date_math"];
             let mut looks = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| LOOKS.contains(&t))).take(4).cloned();
             if let Some(first) = looks.next() {
                 queued.extend(looks);
@@ -3997,6 +3997,17 @@ fn run_loop(
                 thoughts: thoughts_acc.clone(),
                 ui_cards: ui_cards_acc.clone(),
             });
+        }
+        // A reply with no "tool" name still says what it means: the name inside args, or the shape of the args.
+        if reply["tool"].as_str().is_none_or(|t| t.trim().is_empty()) {
+            let a = &reply["args"];
+            let guess = if let Some(t) = a["tool"].as_str() { Some(t.to_string()) }
+                else if a["card"].is_object() || a["kind"].is_string() { Some("emit_ui_card".to_string()) }
+                else if a["path"].is_string() && a["content"].is_string() { Some("write_file".to_string()) }
+                else { None };
+            if let Some(t) = guess {
+                reply["tool"] = json!(t);
+            }
         }
         let tool = match reply["tool"].as_str() {
             Some(t) if !t.trim().is_empty() => {
