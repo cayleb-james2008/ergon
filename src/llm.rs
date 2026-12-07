@@ -306,6 +306,12 @@ fn consume_openai_sse_data_line(
     else {
         return false;
     };
+    if let (Some(think), Some(target)) = (
+        delta.get("reasoning_content").or_else(|| delta.get("reasoning")).and_then(|c| c.as_str()).filter(|t| !t.is_empty()),
+        stream_target,
+    ) {
+        target.events.publish_reasoning_delta(target.person_id, target.run_id, target.thread_id, think, target.step_index);
+    }
     if let Some(text) = delta.get("content").and_then(|c| c.as_str()) {
         if !text.is_empty() && content_buf.len() < MAX_SSE_STREAM_BYTES {
             content_buf.push_str(text);
@@ -435,7 +441,11 @@ fn consume_anthropic_sse_data_line(
                 return false;
             };
             let dtype = delta.get("type").and_then(|t| t.as_str()).unwrap_or("");
-            if dtype == "text_delta" {
+            if dtype == "thinking_delta" {
+                if let (Some(think), Some(target)) = (delta.get("thinking").and_then(|t| t.as_str()).filter(|t| !t.is_empty()), stream_target) {
+                    target.events.publish_reasoning_delta(target.person_id, target.run_id, target.thread_id, think, target.step_index);
+                }
+            } else if dtype == "text_delta" {
                 if let Some(text) = delta.get("text").and_then(|t| t.as_str()) {
                     if !text.is_empty() && content_buf.len() < MAX_SSE_STREAM_BYTES {
                         content_buf.push_str(text);
@@ -1158,6 +1168,12 @@ fn normalize_model_reply(mut v: Value) -> Value {
                 }
             }
         }
+        // Finishing sometimes arrives dressed as a tool call.
+        if obj.get("tool").and_then(Value::as_str) == Some("done") {
+            if let Some(summary) = obj.get("args").and_then(|x| x.get("summary")).or_else(|| obj.get("summary")).cloned() {
+                return serde_json::json!({"done": true, "summary": summary});
+            }
+        }
         if obj.contains_key("tool") && !obj.get("args").is_some_and(|a| a.is_object()) {
             let mut extra = serde_json::Map::new();
             let keys: Vec<String> = obj
@@ -1343,6 +1359,18 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reasoning_models_thinking_is_published_as_it_arrives() {
+        let bus = crate::sse::RunEventBus::new();
+        let target = super::ModelStreamTarget { events: &bus, person_id: "ann", run_id: "r1", thread_id: "t1", step_index: 0 };
+        let (mut content, mut calls, mut model, mut usage, mut err) = (String::new(), std::collections::BTreeMap::new(), None, None, None);
+        let line = r#"data: {"choices":[{"delta":{"reasoning_content":"Checking the price list"}}]}"#;
+        super::consume_openai_sse_data_line(line, &mut content, &mut calls, &mut model, &mut usage, &mut err, Some(target));
+        let (events, _) = bus.wait_for("ann", 0, std::time::Duration::from_millis(50));
+        assert!(events.iter().any(|e| e.event == "reasoning_delta" && e.data["delta"] == "Checking the price list"));
+        assert!(content.is_empty(), "thinking is not part of the answer");
+    }
+
     use super::{parse_model_reply, ran_on, stuck};
 
     #[test]
@@ -1350,6 +1378,12 @@ mod tests {
         let raw = "{\"done\":true,\"summary\":\"At risk.\n\n- Board: open\n- Orders: due 12-15\"}";
         let v = parse_model_reply(raw).expect("a reply with real line breaks in its text");
         assert_eq!(v["summary"], "At risk.\n\n- Board: open\n- Orders: due 12-15");
+    }
+
+    #[test]
+    fn done_sent_as_a_tool_call_finishes() {
+        let v = parse_model_reply(r#"{"tool":"done","args":{"summary":"All set."}}"#).unwrap();
+        assert_eq!((v["done"].as_bool(), v["summary"].as_str()), (Some(true), Some("All set.")));
     }
 
     #[test]
