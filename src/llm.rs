@@ -1301,11 +1301,15 @@ fn tagged_tool_call(s: &str) -> Option<Value> {
 
 /// Every call in a DeepSeek reply, in order: one call as itself, several as {"calls": [...]}.
 fn dsml_calls(s: &str) -> Option<Value> {
-    let mut marks: Vec<usize> = s.match_indices("invoke name=\"").chain(s.match_indices("result name=\"")).map(|(i, _)| i).collect();
+    // <result name=...> tags count as calls only when the reply has no ordinary call (otherwise they are invented results).
+    let has_invoke = s.contains("invoke name=\"");
+    let mut marks: Vec<usize> = s.match_indices("invoke name=\"").chain(s.match_indices("result name=\"").filter(|_| !has_invoke)).map(|(i, _)| i).collect();
     marks.sort_unstable();
-    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| dsml_call(&s[a..*marks.get(n + 1).unwrap_or(&s.len())]))
+    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| { let seg = &s[a..*marks.get(n + 1).unwrap_or(&s.len())]; dsml_call(seg.find("invoke>").map_or(seg, |e| &seg[..e])) })
         .flat_map(|c| match c["calls"].as_array() { Some(list) => list.clone(), None => vec![c] }) // a "calls" wrapper among other calls is just its list
         .collect();
+    // A call with no settings beside calls that have them is a mangled echo, not a call.
+    let calls = if calls.iter().any(|c| c["args"].as_object().is_some_and(|a| !a.is_empty())) { calls.into_iter().filter(|c| c["args"].as_object().is_some_and(|a| !a.is_empty())).collect() } else { calls };
     match calls.len() {
         0 => None,
         1 => calls.into_iter().next(),
@@ -1528,6 +1532,12 @@ mod tests {
         assert_eq!(b["calls"].as_array().map(|c| c.len()), Some(2));
         let c = parse_model_reply("<result name=\"read_file\">\n<parameter name=\"path\">a.xlsx</parameter>\n</result>").unwrap();
         assert_eq!((c["tool"].as_str(), c["args"]["path"].as_str()), (Some("read_file"), Some("a.xlsx")));
+    }
+
+    #[test]
+    fn invented_results_and_empty_echoes_do_not_become_calls() {
+        let v = parse_model_reply("<invoke name=\"read_file\"><parameter name=\"path\">a.md</parameter></invoke>\n<result name=\"read_file\"><parameter name=\"path\">b.md</parameter></result>\n<invoke name=\"read_file\"><path>c.md</path></invoke>").unwrap();
+        assert_eq!((v["tool"].as_str(), v["args"]["path"].as_str()), (Some("read_file"), Some("a.md")));
     }
 
     #[test]

@@ -96,7 +96,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
                 <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
               </span>
               <h3 className="min-w-0 flex-1 break-words text-ui font-medium text-ink">{scrubUserText(item.name)}</h3>
-              {files && !item.builtin && <PinButton user={user} pin={{ kind: item.url ? "app" : "tool", id: item.id, name: item.name, url: item.url }} />}
+              {files && <PinButton user={user} pin={{ kind: item.url ? "app" : "tool", id: item.id, name: item.name, url: item.url }} />}
             </div>
             {item.url && (
               <div aria-hidden="true" inert className="pointer-events-none relative aspect-[16/10] overflow-hidden rounded-lg border border-hairline bg-canvas">

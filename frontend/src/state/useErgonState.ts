@@ -324,7 +324,7 @@ export function useErgonState() {
       }
       landedRef.current = true;
       setBooted(true);
-      if (b.main_thread) {
+      if (b.main_thread && threadIdRef.current === "main") {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
           // Keep each message's id when the saved copy lands, so the streamed answer settles in place instead of remounting.
@@ -1145,7 +1145,23 @@ export function useErgonState() {
     return null;
   }, []);
 
+  /** Open one of the person's chats (the sidebar's Chat list), or start a new one. */
+  const openThread = useCallback(async (id: string) => {
+    const r = await call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`);
+    if (!r.ok) { toast.error("That chat did not open. Please try again."); return; }
+    threadIdRef.current = id;
+    setThreadId(id);
+    setMessages(savedChatMessages(r.data.messages ?? []));
+  }, []);
+  const newChat = useCallback(async () => {
+    const r = await call<{ id?: string }>("/api/threads", { method: "POST", body: {} });
+    if (r.ok && r.data.id) await openThread(r.data.id);
+    else toast.error("Could not start a new chat. Please try again.");
+  }, [openThread]);
+
   return {
+    openThread,
+    newChat,
     auth,
     authLoading,
     reloadAuth: loadBootstrap,

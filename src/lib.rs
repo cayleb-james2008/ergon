@@ -2587,6 +2587,8 @@ pub struct WriteLedger {
     pub sources: Vec<String>,
     /// The run was learning a task: its plan names files that do not exist yet, which is not a false claim.
     pub learning: bool,
+    /// Everything the person said and every tool returned this run: what a figure in the answer can be checked against.
+    pub seen: String,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -2614,6 +2616,33 @@ pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<
 fn names_a_file(r: &str) -> bool {
     let file = r.split('#').next().unwrap_or("");
     file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// Adds one plain line when the answer states a figure the run never saw, so a made-up number is not read as fact.
+fn with_unseen_note(summary: String, ledger: &WriteLedger) -> String {
+    let odd = unseen_figures(&summary, &ledger.seen);
+    if odd.is_empty() { summary } else { format!("{summary}\n\nNot found in what I read, so check before relying on it: {}.", odd.join(", ")) }
+}
+
+/// Dollar amounts and reference codes (PO-4425, job-9) in the answer that nothing the run read or was told contains.
+fn unseen_figures(summary: &str, seen: &str) -> Vec<String> {
+    let flat = seen.replace(',', "");
+    let mut out: Vec<String> = Vec::new();
+    for raw in summary.split(|c: char| c.is_whitespace() || "()[]:;\"'".contains(c)) {
+        let t = raw.trim_matches(|c: char| ".,!?".contains(c));
+        let money = t.strip_prefix('$').filter(|d| d.chars().next().is_some_and(|c| c.is_ascii_digit()));
+        let code = t.split_once('-').filter(|(a, b)| (2..=4).contains(&a.len()) && a.chars().all(|c| c.is_ascii_alphabetic()) && b.len() >= 3 && b.chars().all(|c| c.is_ascii_digit()));
+        let ok = match (money, code) {
+            (Some(d), _) => { let d = d.replace(',', ""); let d = d.strip_suffix(".00").unwrap_or(&d).to_string(); flat.contains(&d) }
+            (_, Some(_)) => seen.contains(&t.to_lowercase()),
+            _ => true,
+        };
+        if !ok && !out.iter().any(|o| o == t) {
+            out.push(t.to_string());
+        }
+    }
+    out.truncate(4);
+    out
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -4001,7 +4030,7 @@ fn run_loop(
             }
             let summary = if space_files::current().is_some() { spaces::tidy_reply(summary) } else { summary };
             return Ok(LoopOutcome {
-                summary: if live.is_some() && allow_delegate { with_sources(summary, ledger) } else { summary },
+                summary: if live.is_some() && allow_delegate { with_sources(with_unseen_note(summary, ledger), ledger) } else { summary },
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
@@ -4009,6 +4038,9 @@ fn run_loop(
                 thoughts: thoughts_acc.clone(),
                 ui_cards: ui_cards_acc.clone(),
             });
+        }
+        if reply["tool"] == json!("patch") {
+            reply["tool"] = json!("patch_file");
         }
         // A reply with no "tool" name still says what it means: the name inside args, or the shape of the args.
         if reply["tool"].as_str().is_none_or(|t| t.trim().is_empty()) {
@@ -4220,6 +4252,10 @@ fn run_loop(
             ledger.ok_steps += 1;
         } else if ok {
             ledger.ok_steps += 1;
+            if ledger.seen.len() < 400_000 {
+                ledger.seen.push(' ');
+                ledger.seen.push_str(&format!("{result_text} {args}").to_lowercase());
+            }
             credit_writes(ledger, cfg, &tool, &args, &result_text, dynamic_skills);
             // A skill installed mid-run is callable from the very
             // next step (the dispatcher re-reads the suite) — so the
@@ -5277,6 +5313,7 @@ fn run_agent_inner(
     let max_steps = options.max_steps.clamp(1, MAX_COMPACTED_STEPS);
     let mut ledger = WriteLedger {
         ok_steps: prior_steps.len(),
+        seen: task.to_lowercase(),
         ..WriteLedger::default()
     };
     let mut budget = 0usize;
@@ -6061,6 +6098,13 @@ fn run_agent_inner(
 #[cfg(test)]
 mod v010_hardening_tests {
     use super::*;
+
+    #[test]
+    fn a_figure_nothing_read_contains_is_called_out() {
+        let seen = "po-4425 total 5,720.00 and 12 chairs";
+        assert!(unseen_figures("PO-4425 totals $5,720.00 (PO-4425).", seen).is_empty());
+        assert_eq!(unseen_figures("The total is $5,900 on PO-9999.", seen), vec!["$5,900", "PO-9999"]);
+    }
 
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
