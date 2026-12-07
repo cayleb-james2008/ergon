@@ -7,6 +7,7 @@ itself from the newest release (see README, "Versions and updates").
 ## Unreleased
 
 ### Changed
+- **The company brain holds company knowledge only**: it no longer draws every task anyone asked as a "Recent work" dot. It shows shared notes, rules, people, clients and imported data. What each person asks stays in their own chats and their own agent's brain.
 - A company preset now also carries the assistant's name, the website folder, and mail samples. First-time voice install on Windows no longer fails once before working; empty values no longer show as "mail from ;" or "In 's view"; a few step labels say plain words.
 - Teaching from a video no longer asks for a web address: it looks in the company library, or makes the rows file and says where it goes.
 - Approve on a question with named answers now shows one button per answer, and refuses to continue without one.
