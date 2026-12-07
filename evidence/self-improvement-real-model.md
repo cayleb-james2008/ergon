@@ -1,6 +1,6 @@
 # Self-improvement, with the real model
 
-Run 2026-12-07 14:09 on code at commit bc957d782 with `scripts/real_model_proof.py` through OpenCode Go. Made-up company and data. Real server, agent loop, tools, ledger, cards and audit log.
+Run 2026-12-07 14:36 on code at commit 90c2e8811 with `scripts/real_model_proof.py` through OpenCode Go. Made-up company and data. Real server, agent loop, tools, ledger, cards and audit log.
 
 ## Result
 
@@ -14,7 +14,7 @@ Run 2026-12-07 14:09 on code at commit bc957d782 with `scripts/real_model_proof.
 - PASS: the team got exactly one ticket
 - PASS: the log of changes is intact
 
-Runs: deepseek-v4.1-flash: 9 of 9 checks, 54 model calls (27 failed, 27 of them refused as busy, HTTP 429), 18474 tokens in, 12079 out, 601 s.
+Runs: deepseek-v4.1-flash: 9 of 9 checks, 30 model calls (3 failed, 3 of them refused as busy, HTTP 429), 18581 tokens in, 11427 out, 226 s.
 
 ## Company wording
 
@@ -22,15 +22,15 @@ Eleven made-up overdue invoices plus one guard case were recorded, and 6 of 8 re
 
 Wording Ergon wrote:
 
-> Write a short, polite email body (90 words max) reminding a customer about an unpaid invoice. Use only the details given. Include the invoice number, which must start with INV-, the amount with a $ sign, and one question asking when payment will be made, e.g. "When will payment be made?". Avoid threatening or debt-recovery language. Never leave or request blanks; omit any missing detail.
+> Write a short, polite email body reminding a customer about an unpaid invoice. Use only the details given; if a detail is missing, leave it out—never use a placeholder. Include the invoice number beginning with INV- and the amount due with a $ sign. Ask a polite question ending in ?. Avoid debt-collection or legal-escalation wording. Keep it under 90 words.
 
-Replay: status `canary`, result `{"after": {"all": 1.0, "edit_holdout": null, "holdout": 1.0}, "before": {"all": 0.8214, "edit_holdout": null, "holdout": 0.7959}, "cases": 12, "gain": 0.2041, "guard_failures": 0, "passed": true, "reason": "better on held-back cases and nothing that worked before broke", "regressions": 0}`
+Replay: status `canary`, result `{"after": {"all": 1.0, "edit_holdout": null, "holdout": 1.0}, "before": {"all": 0.7976, "edit_holdout": null, "holdout": 0.7755}, "cases": 12, "gain": 0.2245, "guard_failures": 0, "passed": true, "reason": "better on held-back cases and nothing that worked before broke", "regressions": 0}`
 
-Drafts written with it: 23, with a blank left in: 0. One of them:
+Drafts written with it: 12, with a blank left in: 0. One of them:
 
-> {"output":"Dear Test, I am writing to politely remind you that invoice INV-0099 for $9.00 was due on 2026-11-01. When will payment be made? Thank you for your attention to this matter."}
+> {"output":"Hi Test, I wanted to kindly follow up on invoice INV-0099 for $9.00, which was due on 2026-11-01. I understand things can get busy, so could you let me know if there’s anything needed to process it?"}
 
-Model use for this half: {'calls': 50, 'failed': 25, 'prompt_tokens': 3177, 'completion_tokens': 11645}
+Model use for this half: {'calls': 28, 'failed': 3, 'prompt_tokens': 3129, 'completion_tokens': 10973}
 
 ## Ergon fix
 
@@ -40,16 +40,14 @@ The employee said:
 
 What the agent did:
 
-- HTTP 429 
-- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="suggest_improvement"> <｜DSML｜ parameter name="where" string="true">Files screen — Save button / toolbar</｜DSML｜ parameter> <｜DSML｜ par
-- HTTP 429 
-- answered: {"done":true,"summary":"Filed it — the cut-off Save button on the Files screen is now change request imp-1796670565993-2 with the team that builds Ergon, including the no
+- answered: <｜DSML｜ calls> <｜DSML｜ invoke name="suggest_improvement"> <｜DSML｜ parameter name="where" string="true">Files screen — Save button / footer action bar</｜DSML｜ parameter> <
+- answered: {"done": true, "summary": "Passed it on: the Files screen Save button being clipped on small laptops is filed as change request imp-1796672180704-2 with the team that bui
 
-Filed: `{"kind": "app_change", "target": "screen:files-screen-\u2014-save-button-/-toolbar", "title": "Save button cut off on small laptop screens (forces sideways scrolling)", "why": "On a small laptop the Save button on the Files screen falls outside the visible width, so it has to be reached by scrolling sideways every single time a file is saved. This happens on every save, making a one-click action into a two-step one.", "after": "Make the Files screen layout responsive at narrow widths: pin the Save button (and the rest of the action bar) so it stays visible without horizontal scrolling \u2014 e.g. wrap the toolbar onto a second line, shrink/hide lower-priority buttons into an overflow menu, and make the button row sticky. A quick win would be an automatic check at ~1280px and ~1024px viewport widths so action buttons never sit off-screen.", "scope": "ergon", "tier": "small", "status": "accepted"}`
+Filed: `{"kind": "app_change", "target": "screen:files-screen-\u2014-save-button-/-footer-action-bar", "title": "Save button cut off on small laptop screens; needs sideways scrolling to reach", "why": "On a small laptop screen the Save button on the Files screen is clipped off the right edge, so the user has to scroll horizontally every single time they want to save a file. It is a repeated blocker on a core action, hit many times a day on smaller displays.", "after": "Make the Save (and other primary) actions responsive: keep the action bar within the viewport at common small-laptop widths (e.g. 1280x720 and below with browser zoom), wrapping or shrinking secondary buttons first, or pinning Save to a fixed visible position so no horizontal scroll is ever needed.", "scope": "ergon", "tier": "small", "status": "accepted"}`
 
 What Ergon said back:
 
-> Filed it — the cut-off Save button on the Files screen is now change request imp-1796670565993-2 with the team that builds Ergon, including the note that it forces a sideways scroll on every save. It'll come back to you with an Ergon update.
+> Passed it on: the Files screen Save button being clipped on small laptops is filed as change request imp-1796672180704-2 with the team that builds Ergon, along with a suggestion to keep Save in view at small-laptop widths instead of needing sideways scrolling. A fix will arrive with an Ergon update.
 
 ## Log of changes
 
