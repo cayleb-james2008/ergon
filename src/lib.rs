@@ -4580,6 +4580,7 @@ fn run_delegation(
             auto_install: false,
             tests: vec![],
             test_report: None,
+            retired: false,
         }
     } else {
         let is_it = |i: &&library::LibraryItem| i.id == sub_id && i.kind == "subagent";
