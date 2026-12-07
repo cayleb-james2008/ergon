@@ -1772,6 +1772,13 @@ pub fn dispatch_builtin_skill(
 
 thread_local! {
     static TOOL_DEPTH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    static NESTED: std::cell::RefCell<Vec<(String, Vec<String>, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The tools other tools ran on this thread since the last call: (id, arguments, whether it worked).
+/// Each step of a composed workflow is scored from these.
+pub fn take_nested() -> Vec<(String, Vec<String>, bool)> {
+    NESTED.with(|n| n.take())
 }
 
 /// Runs a company library tool by id from inside another tool. The library is the nearest
@@ -1789,6 +1796,7 @@ fn run_library_tool(cfg: &Config, id: &str, args: &[String]) -> Result<String, S
     TOOL_DEPTH.with(|d| d.set(depth + 1));
     let out = run_library_skill(cfg, &item.source, args);
     TOOL_DEPTH.with(|d| d.set(depth));
+    NESTED.with(|n| n.borrow_mut().push((id.to_string(), args.to_vec(), out.is_ok())));
     out
 }
 

@@ -1174,6 +1174,7 @@ mod tests {
 
         let suite_items: Vec<crate::library::LibraryItem> = (1..=8)
             .map(|i| crate::library::LibraryItem {
+                retired: false,
                 id: format!("tool-{i}"),
                 kind: "tool".to_string(),
                 name: format!("Tool {i}"),
