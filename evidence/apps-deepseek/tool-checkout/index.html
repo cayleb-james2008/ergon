@@ -1,0 +1,184 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tool Board</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page"><div class="head"><div><h1>Tool Board</h1><p class="sub">Who has which tool and since when. Everyone signs their own name — no due dates to remember.</p></div><div class="tools"><input id="q" type="search" placeholder="Search tool or number" aria-label="Search tools"></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p></main>
+<script>
+const { el, icon, chip, empty, heading, say, save, mount } = Ergon;
+const CREW = ["Hank", "Dee", "Marcus", "Priya"];
+const DAY = 86400000;
+let q = "";
+let repaint = function () {};
+
+const todayISO = () => new Date().toISOString().slice(0, 10);
+function daysOut(since) {
+  if (!since) return 0;
+  return Math.max(0, Math.round((Date.parse(todayISO()) - Date.parse(since)) / DAY));
+}
+function dayWord(n) { return n + (n === 1 ? " day" : " days"); }
+function niceDate(s) {
+  if (!s) return "-";
+  return new Date(s + "T12:00:00").toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+function niceWhen(at) {
+  if (!at) return "";
+  const d = new Date(at);
+  return niceDate(at.slice(0, 10)) + ", " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+async function checkIn(id) {
+  let label = "";
+  await save(d => {
+    const t = (d.tools || []).find(x => x.id === id);
+    if (!t || t.status !== "out") return;
+    label = t.num + ", " + t.name;
+    const who = t.holder || "Someone";
+    t.status = "in"; t.holder = ""; t.job = ""; t.since = "";
+    d.log = d.log || [];
+    d.log.unshift({ id: crypto.randomUUID(), tool: t.num + ", " + t.name, who: who, action: "in", job: "", at: new Date().toISOString() });
+    if (d.log.length > 200) d.log.length = 200;
+  });
+  Ergon.redraw();
+  if (label) say(label + " is back in the crib.");
+}
+
+async function checkOut(id, who, job) {
+  let label = "";
+  await save(d => {
+    const t = (d.tools || []).find(x => x.id === id);
+    if (!t || t.status === "out") return;
+    label = t.num + ", " + t.name;
+    t.status = "out"; t.holder = who; t.job = job || ""; t.since = todayISO();
+    d.log = d.log || [];
+    d.log.unshift({ id: crypto.randomUUID(), tool: t.num + ", " + t.name, who: who, action: "out", job: job || "", at: new Date().toISOString() });
+    if (d.log.length > 200) d.log.length = 200;
+  });
+  Ergon.redraw();
+  if (label) say(label + " checked out to " + who + (job ? " for " + job : "") + ".");
+}
+
+function render(data) {
+  const tools = (data.tools || []).slice().sort((a, b) => String(a.num).localeCompare(String(b.num)));
+  const outAll = tools.filter(t => t.status === "out");
+  const inAll = tools.filter(t => t.status !== "out");
+  const late = outAll.filter(t => daysOut(t.since) > 3);
+  const log = (data.log || []).slice(0, 12);
+
+  const root = el("div");
+  root.appendChild(el("div", "chips",
+    chip(outAll.length + " out", outAll.length ? "info" : ""),
+    chip(inAll.length + " in the crib", "ok"),
+    chip(late.length + " out over 3 days", late.length ? "bad" : "ok")
+  ));
+
+  const outList = el("div");
+  const outSec = el("section", "section");
+  outSec.appendChild(heading(icon("wrench"), "Out now", outAll.length));
+  outSec.appendChild(outList);
+  root.appendChild(outSec);
+
+  const inList = el("div");
+  const inSec = el("section", "section");
+  inSec.appendChild(heading(icon("package"), "In the crib", inAll.length));
+
+  const sel = el("select", { "aria-label": "Tool to check out" });
+  sel.appendChild(el("option", { value: "" }, "Choose a tool"));
+  inAll.forEach(t => sel.appendChild(el("option", { value: t.id }, t.num + " " + t.name)));
+  const whoSel = el("select", { "aria-label": "Who is taking it" });
+  whoSel.appendChild(el("option", { value: "" }, "Who is taking it"));
+  CREW.forEach(n => whoSel.appendChild(el("option", { value: n }, n)));
+  const jobIn = el("input", { type: "text", placeholder: "Job 112 Maple St", "aria-label": "Job" });
+  const go = el("button", "primary", "Check out");
+  go.type = "submit";
+  const form = el("form", "form", sel, whoSel, jobIn, go);
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    if (!sel.value) { say("Pick the tool you are taking."); sel.focus(); return; }
+    if (!whoSel.value) { say("Put your name on it so we know who has it."); whoSel.focus(); return; }
+    await checkOut(sel.value, whoSel.value, jobIn.value.trim());
+  });
+  inSec.appendChild(form);
+  inSec.appendChild(inList);
+  root.appendChild(inSec);
+
+  const logSec = el("section", "section");
+  logSec.appendChild(heading(icon("clock"), "Recent moves", log.length));
+  if (!log.length) {
+    logSec.appendChild(empty(icon("clock"), "No moves yet", "Check a tool out and it lands here with the name and the time."));
+  } else {
+    const ul = el("ul", "list");
+    log.forEach(e => {
+      ul.appendChild(el("li", null,
+        icon(e.action === "out" ? "arrow" : "check"),
+        el("div", "main",
+          el("b", null, (e.who || "Someone") + (e.action === "out" ? " took " : " returned ") + e.tool),
+          el("small", null, (e.job ? e.job + " · " : "") + niceWhen(e.at))
+        )
+      ));
+    });
+    logSec.appendChild(ul);
+  }
+  root.appendChild(logSec);
+
+  function paint() {
+    const ql = q.trim().toLowerCase();
+    const m = t => !ql || (t.num + " " + t.name).toLowerCase().indexOf(ql) >= 0;
+    outList.textContent = "";
+    inList.textContent = "";
+
+    const o = outAll.filter(m).slice().sort((a, b) => daysOut(b.since) - daysOut(a.since));
+    if (!o.length) {
+      outList.appendChild(empty(icon("check-circle"), ql ? "No out tools match that" : "Nothing is out",
+        ql ? "Clear the search to see everything that is out." : "Every tool is in the crib right now."));
+    } else {
+      const ul = el("ul", "list");
+      o.forEach(t => {
+        const d = daysOut(t.since);
+        const end = el("div", "end", chip(d > 3 ? dayWord(d) + " out" : dayWord(d), d > 3 ? "bad" : ""));
+        const b = el("button", "btn", "Check in");
+        b.addEventListener("click", () => checkIn(t.id));
+        end.appendChild(b);
+        ul.appendChild(el("li", null,
+          icon(d > 3 ? "alert" : "wrench"),
+          el("div", "main",
+            el("b", null, t.num + " " + t.name),
+            el("small", null, (t.holder || "unnamed") + " · " + (t.job || "no job noted") + " · since " + niceDate(t.since) + " (" + dayWord(d) + ")")
+          ),
+          end
+        ));
+      });
+      outList.appendChild(ul);
+    }
+
+    const i = inAll.filter(m);
+    if (!i.length) {
+      inList.appendChild(empty(icon("package"), ql ? "No crib tools match that" : "The crib is empty",
+        ql ? "Clear the search to see the whole crib." : "Everything is out with someone."));
+    } else {
+      const ul = el("ul", "list");
+      i.forEach(t => {
+        const pick = el("button", "btn", "Check out");
+        pick.addEventListener("click", () => {
+          sel.value = t.id;
+          whoSel.focus();
+          say(t.num + " " + t.name + " picked. Put your name on it and press Check out.");
+        });
+        ul.appendChild(el("li", null,
+          icon("package"),
+          el("div", "main", el("b", null, t.num + " " + t.name), el("small", null, "in the crib")),
+          el("div", "end", pick)
+        ));
+      });
+      inList.appendChild(ul);
+    }
+  }
+
+  repaint = paint;
+  paint();
+  return root;
+}
+
+const searchBox = document.getElementById("q");
+searchBox.addEventListener("input", () => { q = searchBox.value; repaint(); });
+
+mount(render);
+</script></body></html>

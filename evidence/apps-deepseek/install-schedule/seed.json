@@ -1,0 +1,118 @@
+{
+ "crews": [
+  "Crew A",
+  "Crew B",
+  "Crew C"
+ ],
+ "installs": [
+  {
+   "address": "1200 Maple Ave",
+   "crew": "Crew A",
+   "customer": "Maple Grove High",
+   "day": "Mon",
+   "id": "i01",
+   "scope": "Bleachers, 2 sections",
+   "status": "on site"
+  },
+  {
+   "address": "455 Ridge Rd",
+   "crew": "Crew B",
+   "customer": "Riverside Clinic",
+   "day": "Mon",
+   "id": "i02",
+   "scope": "Locker bank, 24 doors",
+   "status": "scheduled"
+  },
+  {
+   "address": "77 Summit Rd",
+   "crew": "Crew C",
+   "customer": "Summit Middle School",
+   "day": "Mon",
+   "id": "i03",
+   "scope": "Panel set, 6 pieces",
+   "status": "scheduled"
+  },
+  {
+   "address": "88 Depot St",
+   "crew": "Crew A",
+   "customer": "Cedar Park Elementary",
+   "day": "Tue",
+   "id": "i04",
+   "scope": "Shade structures, 3 units",
+   "status": "scheduled"
+  },
+  {
+   "address": "2100 Grand Ave",
+   "crew": "Crew C",
+   "customer": "Northside Warehouse",
+   "day": "Tue",
+   "id": "i05",
+   "scope": "Shelving banks, 6 bays",
+   "status": "scheduled"
+  },
+  {
+   "address": "17 Mill Lane",
+   "crew": "Crew B",
+   "customer": "Lakeside Office Park",
+   "day": "Wed",
+   "id": "i06",
+   "scope": "Panel set, 12 pieces",
+   "status": "scheduled"
+  },
+  {
+   "address": "305 Harbor Dr",
+   "crew": "Crew C",
+   "customer": "Hilltop Apartments",
+   "day": "Wed",
+   "id": "i07",
+   "scope": "Storage lockers, 18 doors",
+   "status": "delayed"
+  },
+  {
+   "address": "640 School St",
+   "crew": "Crew A",
+   "customer": "Westfield Library",
+   "day": "Thu",
+   "id": "i08",
+   "scope": "Shelving, 4 bays",
+   "status": "scheduled"
+  },
+  {
+   "address": "9 Elm Court",
+   "crew": "Crew B",
+   "customer": "Brookfield Fire Station",
+   "day": "Thu",
+   "id": "i09",
+   "scope": "Gear lockers, 8 doors",
+   "status": "done"
+  },
+  {
+   "address": "51 Park Rd",
+   "crew": "Crew C",
+   "customer": "Fairview Rec Center",
+   "day": "Thu",
+   "id": "i10",
+   "scope": "Bleachers, 1 section",
+   "status": "scheduled"
+  },
+  {
+   "address": "22 Oak St",
+   "crew": "Crew A",
+   "customer": "Oak Street Retail",
+   "day": "Fri",
+   "id": "i11",
+   "scope": "Counter units, 3 units",
+   "status": "scheduled"
+  },
+  {
+   "address": "1200 Maple Ave",
+   "crew": "Crew B",
+   "customer": "Maple Grove High",
+   "day": "Fri",
+   "id": "i12",
+   "scope": "Bleachers, 1 section",
+   "status": "scheduled"
+  }
+ ],
+ "week": "2026-12-07"
+}

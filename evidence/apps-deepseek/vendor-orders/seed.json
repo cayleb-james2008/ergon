@@ -1,0 +1,84 @@
+{
+ "pos": [
+  {
+   "id": "po-1",
+   "item": "Workstations for Harbor Dental",
+   "number": "PO-1041",
+   "promised": "2026-11-24",
+   "status": "late",
+   "vendor": "Seating supplier"
+  },
+  {
+   "id": "po-2",
+   "item": "22 desks for Maple Street School",
+   "number": "PO-1044",
+   "promised": "2026-12-02",
+   "status": "late",
+   "vendor": "Delivery partner"
+  },
+  {
+   "id": "po-3",
+   "item": "Waiting room seating for Northgate Clinic",
+   "number": "PO-1046",
+   "promised": "2026-12-03",
+   "status": "late",
+   "vendor": "Fabric supplier"
+  },
+  {
+   "id": "po-4",
+   "item": "Teller line casework for City Credit Union",
+   "number": "PO-1042",
+   "promised": "2026-12-09",
+   "status": "confirmed",
+   "vendor": "Casework supplier"
+  },
+  {
+   "id": "po-5",
+   "item": "40 chairs for Riverside Library",
+   "number": "PO-1043",
+   "promised": "2026-12-14",
+   "status": "open",
+   "vendor": "Seating supplier"
+  },
+  {
+   "id": "po-6",
+   "item": "Lobby seating for Lakeview Hotel",
+   "number": "PO-1048",
+   "promised": "2026-12-16",
+   "status": "open",
+   "vendor": "Fabric supplier"
+  },
+  {
+   "id": "po-7",
+   "item": "120 stackable chairs for Union Hall",
+   "number": "PO-1045",
+   "promised": "2026-12-21",
+   "status": "open",
+   "vendor": "Seating supplier"
+  },
+  {
+   "id": "po-8",
+   "item": "3rd floor workstations for Pine Ridge Offices",
+   "number": "PO-1047",
+   "promised": "2026-12-30",
+   "status": "confirmed",
+   "vendor": "Casework supplier"
+  },
+  {
+   "id": "po-9",
+   "item": "Pew lighting for Oakwood Church",
+   "number": "PO-1050",
+   "promised": "2026-11-12",
+   "status": "received",
+   "vendor": "Lighting supplier"
+  },
+  {
+   "id": "po-10",
+   "item": "Conference table for Eastside Law",
+   "number": "PO-1049",
+   "promised": "2026-11-20",
+   "status": "received",
+   "vendor": "Casework supplier"
+  }
+ ]
+}

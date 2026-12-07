@@ -1,0 +1,126 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install Crew Week Board</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page"><div class="head"><div><h1>Install Crew Week Board</h1><p class="sub">Which crew is on which install each weekday. The office and crew leads keep it current; no customer access.</p></div><div class="tools" id="wk"></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p></main><script>
+const { el, icon, chip, empty, heading, say, save, mount } = Ergon;
+const DAYS = ["Mon","Tue","Wed","Thu","Fri"];
+const STATS = ["scheduled","on site","done","delayed"];
+const TONE = {"scheduled":"","on site":"info","done":"ok","delayed":"bad"};
+let editing = null;
+
+function sel(values, current, label, onchange){
+  const s = el("select");
+  s.setAttribute("aria-label", label);
+  values.forEach(function(v){ const o = el("option", null, v); o.value = v; s.append(o); });
+  s.value = current;
+  if (onchange) s.onchange = onchange;
+  return s;
+}
+
+function render(data){
+  const installs = data.installs || [];
+  const crews = data.crews || [];
+  const root = el("div");
+  const wk = document.getElementById("wk");
+  if (wk) wk.textContent = "Week of " + (data.week || "not set");
+
+  root.append(el("div", "chips", STATS.map(function(s){ return chip(s, TONE[s], installs.filter(function(i){ return i.status === s; }).length); })));
+
+  if (!installs.length){
+    root.append(empty("calendar", "Nothing planned this week yet", "Add the first install below and it shows up under its crew and day."));
+  } else {
+    const grid = el("div", "grid");
+    crews.forEach(function(cr){
+      const mine = installs.filter(function(i){ return i.crew === cr; }).sort(function(a,b){ return DAYS.indexOf(a.day) - DAYS.indexOf(b.day); });
+      const late = mine.some(function(i){ return i.status === "delayed"; });
+      const box = el("section", "box" + (late ? " attn" : ""));
+      box.append(el("header", null, el("h3", null, icon("truck"), cr), chip(mine.length + (mine.length === 1 ? " install" : " installs"), "", mine.length)));
+      const rows = el("div", "rows");
+      DAYS.forEach(function(day){
+        const list = mine.filter(function(i){ return i.day === day; });
+        if (!list.length){
+          rows.append(el("div", "row", el("div", "main", el("small", null, day + " — nothing scheduled"))));
+          return;
+        }
+        list.forEach(function(i){
+          const row = el("div", "row");
+          const main = el("div", "main");
+          main.append(el("b", null, day + " · " + i.customer));
+          main.append(el("small", null, (i.scope || "install") + " · " + (i.address || "no address yet")));
+          if (i.status === "delayed") main.append(el("small", null, "Running late — move it to a new day or crew"));
+          const end = el("div", "end");
+          end.append(chip(i.status, TONE[i.status] || ""));
+          const st = sel(STATS, i.status, "Status for " + i.customer, async function(){
+            const v = st.value;
+            await save(function(d){ const t = (d.installs || []).find(function(x){ return x.id === i.id; }); if (t) t.status = v; });
+            Ergon.redraw();
+            say(i.customer + " marked " + v);
+          });
+          end.append(st);
+          const pen = el("button", "btn quiet icon", icon("pencil"));
+          pen.type = "button";
+          pen.setAttribute("aria-label", "Move " + i.customer + " to another day or crew");
+          pen.onclick = function(){ editing = (editing === i.id ? null : i.id); Ergon.redraw(); };
+          end.append(pen);
+          row.append(main, end);
+          rows.append(row);
+
+          if (editing === i.id){
+            const mv = el("div", "row");
+            const dSel = sel(DAYS, i.day, "New day for " + i.customer);
+            const cSel = sel(crews, i.crew, "New crew for " + i.customer);
+            const go = el("button", "btn", "Move");
+            go.type = "button";
+            go.onclick = async function(){
+              const nd = dSel.value, nc = cSel.value;
+              await save(function(d){ const t = (d.installs || []).find(function(x){ return x.id === i.id; }); if (t){ t.day = nd; t.crew = nc; } });
+              editing = null;
+              Ergon.redraw();
+              say(i.customer + " moved to " + nc + " on " + nd);
+            };
+            const del = el("button", "btn quiet icon", icon("trash"));
+            del.type = "button";
+            del.setAttribute("aria-label", "Remove " + i.customer + " from the board");
+            del.onclick = async function(){
+              await save(function(d){ d.installs = (d.installs || []).filter(function(x){ return x.id !== i.id; }); });
+              editing = null;
+              Ergon.redraw();
+              say(i.customer + " removed from the board");
+            };
+            mv.append(el("div", "main", el("small", null, "Move " + i.customer)), el("div", "end", dSel, cSel, go, del));
+            rows.append(mv);
+          }
+        });
+      });
+      box.append(rows);
+      grid.append(box);
+    });
+    root.append(grid);
+  }
+
+  const sec = el("section", "box section");
+  sec.append(heading(icon("plus"), "Add an install"));
+  const form = el("form", "form");
+  const cust = el("input"); cust.placeholder = "Customer, e.g. Maple Grove High"; cust.setAttribute("aria-label", "Customer");
+  const addr = el("input"); addr.placeholder = "Site address"; addr.setAttribute("aria-label", "Site address");
+  const scope = el("input"); scope.placeholder = "What is being installed"; scope.setAttribute("aria-label", "What is being installed");
+  const crewS = sel(crews, crews[0] || "", "Crew for the new install");
+  const dayS = sel(DAYS, "Mon", "Day for the new install");
+  const add = el("button", "btn primary", "Add install"); add.type = "submit";
+  form.append(cust, addr, scope, crewS, dayS, add);
+  form.onsubmit = async function(e){
+    e.preventDefault();
+    const c = cust.value.trim();
+    if (!c){ say("Add a customer name first"); return; }
+    const nc = crewS.value, nd = dayS.value;
+    await save(function(d){ d.installs = d.installs || []; d.installs.push({ id: crypto.randomUUID(), crew: nc, day: nd, customer: c, address: addr.value.trim(), scope: scope.value.trim(), status: "scheduled" }); });
+    cust.value = ""; addr.value = ""; scope.value = "";
+    Ergon.redraw();
+    say("Added " + c + " to " + nc + " on " + nd);
+  };
+  sec.append(form);
+  root.append(sec);
+  return root;
+}
+mount(render);
+</script></body></html>

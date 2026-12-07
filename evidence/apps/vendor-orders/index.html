@@ -1,0 +1,27 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open PO Tracker</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page"><div class="head"><div><h1>Open PO Tracker</h1><p class="sub">Open purchase orders for purchasing and office. Late POs appear first; anyone using this page can update status.</p></div><div class="tools"><button class="btn" id="clear" type="button">Clear sample data</button></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p></main><script>
+const { el, icon, chip, empty, heading, say, save, mount } = Ergon;
+const STATUS = { late: ["Late", "bad"], open: ["Open", "info"], confirmed: ["Confirmed", "ok"] };
+const ORDER = { late: 0, open: 1, confirmed: 2 };
+const fmt = (iso) => { if (!iso) return "No due date"; const d = new Date(iso + "T00:00:00"); return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }); };
+const statusSelect = (po) => {
+  const sel = el("select", { "aria-label": "Status of PO " + po.po, "data-tone": STATUS[po.status][1] }, Object.entries(STATUS).map(([k, [t]]) => el("option", { value: k, selected: k === po.status }, t)));
+  sel.onchange = async () => { await save(d => { const row = d.pos.find(x => x.id === po.id); if (row) row.status = sel.value; }); say("PO " + po.po + " marked " + STATUS[sel.value][0].toLowerCase() + "."); Ergon.redraw(); };
+  return sel;
+};
+const poRow = (po) => el("li", "row", el("span", "end", icon(po.status === "late" ? "alert" : po.status === "confirmed" ? "check-circle" : "clock")), el("div", "main", el("b", null, po.po + " · " + po.vendor), el("small", null, "Due " + fmt(po.due) + " · " + (po.description || "No description"))), el("div", "end", statusSelect(po)));
+const addForm = el("form", "form", el("input", { name: "po", placeholder: "PO number", maxlength: 40, "aria-label": "PO number", required: true }), el("input", { name: "vendor", placeholder: "Vendor", maxlength: 120, "aria-label": "Vendor", required: true }), el("input", { name: "due", type: "date", "aria-label": "Due date" }), el("input", { name: "description", placeholder: "What was ordered", maxlength: 160, "aria-label": "What was ordered" }), el("button", { class: "btn primary", type: "submit" }, icon("plus"), "Add PO"));
+addForm.onsubmit = async (e) => { e.preventDefault(); const po = addForm.po.value.trim(); const vendor = addForm.vendor.value.trim(); if (!po || !vendor) return; await save(d => { d.pos.push({ id: crypto.randomUUID(), po, vendor, due: addForm.due.value || "", description: addForm.description.value.trim(), status: "open" }); }); addForm.reset(); say("Added PO " + po + "."); Ergon.redraw(); };
+document.getElementById("clear").onclick = async () => { await save(d => { d.pos = []; }); say("Sample data cleared."); Ergon.redraw(); };
+mount(d => {
+  const count = s => d.pos.filter(p => p.status === s).length;
+  const sorted = [...d.pos].sort((a, b) => (ORDER[a.status] - ORDER[b.status]) || String(a.due || "9999").localeCompare(String(b.due || "9999")) || a.vendor.localeCompare(b.vendor));
+  return el("div", null,
+    el("div", "chips", chip("late", count("late") ? "bad" : "", count("late")), chip("open", "info", count("open")), chip("confirmed", "ok", count("confirmed"))),
+    el("section", "section", heading("alert", "Late and open POs", sorted.length), el("ul", "list", sorted.length ? sorted.map(poRow) : el("li", null, empty("clipboard", "No purchase orders yet", "Add a PO below to start tracking it.")))),
+    el("section", "section", heading("plus", "Add a purchase order"), el("div", "box", addForm))
+  );
+});
+</script></body></html>

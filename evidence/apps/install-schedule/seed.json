@@ -1,0 +1,58 @@
+{
+ "installs": [
+  {
+   "address": "Site address not provided",
+   "crew": "Crew A",
+   "customer": "Maple Grove High",
+   "day": "Monday",
+   "id": "seed-1",
+   "item": "Install item not provided",
+   "status": "scheduled"
+  },
+  {
+   "address": "Address not provided",
+   "crew": "Crew A",
+   "customer": "Northside Office",
+   "day": "Tuesday",
+   "id": "seed-2",
+   "item": "Workstation install",
+   "status": "on site"
+  },
+  {
+   "address": "Address not provided",
+   "crew": "Crew B",
+   "customer": "Riverbend Clinic",
+   "day": "Monday",
+   "id": "seed-3",
+   "item": "Display install",
+   "status": "delayed"
+  },
+  {
+   "address": "Address not provided",
+   "crew": "Crew B",
+   "customer": "Cedar Point Shop",
+   "day": "Wednesday",
+   "id": "seed-4",
+   "item": "Camera install",
+   "status": "scheduled"
+  },
+  {
+   "address": "Address not provided",
+   "crew": "Crew C",
+   "customer": "Lakeside Library",
+   "day": "Thursday",
+   "id": "seed-5",
+   "item": "Network install",
+   "status": "done"
+  },
+  {
+   "address": "Address not provided",
+   "crew": "Crew C",
+   "customer": "Harbor View Site",
+   "day": "Friday",
+   "id": "seed-6",
+   "item": "Access point install",
+   "status": "scheduled"
+  }
+ ]
+}

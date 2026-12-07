@@ -1,0 +1,70 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tool Check-In/Check-Out</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head><body><main class="page">
+<div class="head"><div><h1>Tool Check-In/Check-Out</h1><p class="sub">What is out, who has it, what job it is on, and since when. Crews and foremen can check tools in and out.</p></div><div class="tools"><button class="btn" type="button" id="showadd">Add tool</button></div></div>
+<div id="addbox"></div><div id="app"></div><p id="msg" class="msg" role="status"></p>
+</main><script>
+const { el, icon, chip, empty, heading, say, save, mount } = Ergon;
+const PEOPLE = ["Hank", "Dee", "Marcus", "Priya"];
+const TODAY = "2026-12-07";
+const daysOut = (since) => Math.max(0, Math.floor((new Date(TODAY) - new Date(since)) / 86400000));
+const addForm = () => {
+  const f = el("form", "form",
+    el("input", { name: "id", placeholder: "Tool ID, like T-14", maxlength: 20, "aria-label": "Tool ID" }),
+    el("input", { name: "name", placeholder: "Tool name, like nail gun", maxlength: 80, "aria-label": "Tool name" }),
+    el("button", { class: "btn primary", type: "submit" }, icon("plus"), "Add tool"));
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const id = f.id.value.trim().toUpperCase();
+    const name = f.name.value.trim();
+    if (!id || !name) { say("Enter a tool ID and name."); return; }
+    await save(d => { if (!d.tools.some(t => t.id === id)) d.tools.push({ id, name, holder: "", job: "", since: "" }); });
+    f.reset(); say("Added " + id + " — " + name + "."); Ergon.redraw();
+  };
+  return f;
+};
+const holderSelect = (t) => {
+  const s = el("select", { "aria-label": "Holder for " + t.id }, el("option", { value: "" }, "Available"), PEOPLE.map(p => el("option", { value: p, selected: t.holder === p }, p)));
+  s.onchange = async () => {
+    const holder = s.value;
+    await save(d => {
+      const x = d.tools.find(z => z.id === t.id);
+      x.holder = holder;
+      x.since = holder ? TODAY : "";
+      if (!holder) x.job = "";
+    });
+    say(holder ? t.id + " checked out to " + holder + "." : t.id + " checked in."); Ergon.redraw();
+  };
+  return s;
+};
+const jobInput = (t) => {
+  const i = el("input", { value: t.job || "", placeholder: "Job name", maxlength: 80, "aria-label": "Job for " + t.id });
+  i.onchange = async () => { await save(d => { d.tools.find(z => z.id === t.id).job = i.value.trim(); }); Ergon.redraw(); };
+  return i;
+};
+const outRow = (t) => {
+  const n = daysOut(t.since);
+  return el("li", "row",
+    el("div", "main",
+      el("b", null, t.id + " — " + t.name),
+      el("small", null, t.holder + " · " + (t.job || "Job not set") + " · since " + (t.since || "unknown"))),
+    el("div", "end", n > 3 ? chip("over " + n + " days", "bad") : chip(n + " days", n > 3 ? "warn" : ""), holderSelect(t), jobInput(t)));
+};
+const availableRow = (t) => el("li", "row",
+  el("div", "main", el("b", null, t.id + " — " + t.name), el("small", null, "Available")),
+  el("div", "end", holderSelect(t)));
+mount(d => {
+  const out = d.tools.filter(t => t.holder);
+  const late = out.filter(t => daysOut(t.since) > 3);
+  const available = d.tools.filter(t => !t.holder);
+  return el("div", null,
+    el("div", "chips", chip("out", "info", out.length), chip("over 3 days", late.length ? "bad" : "", late.length), chip("available", "ok", available.length)),
+    el("section", "section", heading("alert", "Out now", out.length),
+      out.length ? el("ul", "list", out.map(outRow)) : empty("check-circle", "All tools are in", "Checked-out tools appear here with holder, job, and date.")),
+    el("section", "section", heading("warehouse", "Available", available.length),
+      available.length ? el("ul", "list", available.map(availableRow)) : empty("package", "No available tools", "Check a tool in to make it available again.")));
+});
+const addbox = document.getElementById("addbox");
+addbox.appendChild(addForm());
+addbox.style.display = "none";
+document.getElementById("showadd").onclick = () => { addbox.style.display = addbox.style.display === "none" ? "block" : "none"; };
+</script></body></html>

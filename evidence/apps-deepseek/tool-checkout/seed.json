@@ -1,0 +1,295 @@
+{
+ "log": [
+  {
+   "action": "out",
+   "at": "2026-12-07T07:50:00",
+   "id": "l01",
+   "job": "Job 120 Cedar Rd",
+   "tool": "T-17, Laser level",
+   "who": "Priya"
+  },
+  {
+   "action": "out",
+   "at": "2026-12-06T11:10:00",
+   "id": "l02",
+   "job": "Job 118 Oak Ave",
+   "tool": "T-03, Coil nailer",
+   "who": "Marcus"
+  },
+  {
+   "action": "in",
+   "at": "2026-12-06T16:30:00",
+   "id": "l03",
+   "job": "",
+   "tool": "T-06, Miter saw",
+   "who": "Dee"
+  },
+  {
+   "action": "out",
+   "at": "2026-12-05T10:20:00",
+   "id": "l04",
+   "job": "Job 112 Maple St",
+   "tool": "T-08, Reciprocating saw",
+   "who": "Priya"
+  },
+  {
+   "action": "out",
+   "at": "2026-12-04T08:00:00",
+   "id": "l05",
+   "job": "Job 118 Oak Ave",
+   "tool": "T-13, Hammer drill",
+   "who": "Hank"
+  },
+  {
+   "action": "out",
+   "at": "2026-12-02T08:15:00",
+   "id": "l06",
+   "job": "Job 112 Maple St",
+   "tool": "T-01, Framing nail gun",
+   "who": "Hank"
+  },
+  {
+   "action": "out",
+   "at": "2026-12-01T09:05:00",
+   "id": "l07",
+   "job": "Job 120 Cedar Rd",
+   "tool": "T-05, Circular saw",
+   "who": "Dee"
+  },
+  {
+   "action": "out",
+   "at": "2026-11-29T07:40:00",
+   "id": "l08",
+   "job": "Job 112 Maple St",
+   "tool": "T-19, 16 ft step ladder",
+   "who": "Marcus"
+  }
+ ],
+ "tools": [
+  {
+   "holder": "Hank",
+   "id": "t01",
+   "job": "Job 112 Maple St",
+   "name": "Framing nail gun",
+   "num": "T-01",
+   "since": "2026-12-02",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t02",
+   "job": "",
+   "name": "Finish nail gun",
+   "num": "T-02",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "Marcus",
+   "id": "t03",
+   "job": "Job 118 Oak Ave",
+   "name": "Coil nailer",
+   "num": "T-03",
+   "since": "2026-12-06",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t04",
+   "job": "",
+   "name": "Palm nailer",
+   "num": "T-04",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "Dee",
+   "id": "t05",
+   "job": "Job 120 Cedar Rd",
+   "name": "Circular saw",
+   "num": "T-05",
+   "since": "2026-12-01",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t06",
+   "job": "",
+   "name": "Miter saw",
+   "num": "T-06",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t07",
+   "job": "",
+   "name": "Table saw",
+   "num": "T-07",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "Priya",
+   "id": "t08",
+   "job": "Job 112 Maple St",
+   "name": "Reciprocating saw",
+   "num": "T-08",
+   "since": "2026-12-05",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t09",
+   "job": "",
+   "name": "Jigsaw",
+   "num": "T-09",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t10",
+   "job": "",
+   "name": "Track saw",
+   "num": "T-10",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t11",
+   "job": "",
+   "name": "Oscillating multi-tool",
+   "num": "T-11",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t12",
+   "job": "",
+   "name": "Impact driver",
+   "num": "T-12",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "Hank",
+   "id": "t13",
+   "job": "Job 118 Oak Ave",
+   "name": "Hammer drill",
+   "num": "T-13",
+   "since": "2026-12-04",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t14",
+   "job": "",
+   "name": "Rotary hammer",
+   "num": "T-14",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t15",
+   "job": "",
+   "name": "4 ft level",
+   "num": "T-15",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t16",
+   "job": "",
+   "name": "6 ft level",
+   "num": "T-16",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "Priya",
+   "id": "t17",
+   "job": "Job 120 Cedar Rd",
+   "name": "Laser level",
+   "num": "T-17",
+   "since": "2026-12-07",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t18",
+   "job": "",
+   "name": "24 ft extension ladder",
+   "num": "T-18",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "Marcus",
+   "id": "t19",
+   "job": "Job 112 Maple St",
+   "name": "16 ft step ladder",
+   "num": "T-19",
+   "since": "2026-11-29",
+   "status": "out"
+  },
+  {
+   "holder": "",
+   "id": "t20",
+   "job": "",
+   "name": "8 ft step ladder",
+   "num": "T-20",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t21",
+   "job": "",
+   "name": "12 ft step ladder",
+   "num": "T-21",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t22",
+   "job": "",
+   "name": "Generator",
+   "num": "T-22",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t23",
+   "job": "",
+   "name": "Air compressor",
+   "num": "T-23",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t24",
+   "job": "",
+   "name": "Shop vac",
+   "num": "T-24",
+   "since": "",
+   "status": "in"
+  },
+  {
+   "holder": "",
+   "id": "t25",
+   "job": "",
+   "name": "Powder-actuated nailer",
+   "num": "T-25",
+   "since": "",
+   "status": "in"
+  }
+ ]
+}

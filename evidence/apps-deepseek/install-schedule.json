@@ -1,0 +1,45 @@
+{
+  "app": "install-schedule",
+  "role": "Dana, project coordinator at a school furniture company",
+  "passed": false,
+  "checks": {
+    "read the build guide": true,
+    "asked a round of questions first": true,
+    "left a Would this help card with a preview": true,
+    "page and example data are served": true,
+    "passes the browser grade": false,
+    "in the company library after yes": true,
+    "live page served after yes": true
+  },
+  "grade": "node:internal/modules/run_main:111\n    triggerUncaughtException(\n    ^\n\npage.goto: Timeout 60000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:45087/api/company/apps/app/\", waiting until \"load\"\n\n    at /home/cayleb/Work/scratch/ergon-app-proof/scripts/app-grade.mjs:81:13 {\n  log: [\n    '  - navigating to \"http://127.0.0.1:45087/api/company/apps/app/\", waiting until \"load\"'\n  ],\n  name: 'TimeoutError'\n}\n\nNode.js v26.14.0",
+  "conversation": [
+    {
+      "who": "employee",
+      "text": "I plan our install crews on a whiteboard every week and it is a mess. Could you make that a screen the whole office can see and change?"
+    },
+    {
+      "who": "ergon",
+      "seconds": 20.8,
+      "tools": [
+        "Tool: learn_task\nLearning a new task: Replace the weekly install-crew whiteboard with a shared screen the whole office can see and update: planning install crews for the week\n\nDo this in order, one step per reply to your person:\n1. browse_library once. If a tool already does this, use it and stop he",
+        "Tool: browse_library\nThe company library (5 items):\n- build-company-app [app] Build a company app \u2014 Builds a screen the whole company can open (a board, tracker, portal or checklist), previews it, and shares it after your yes. (by ergon, v1, available)\n- warehouse-board [app] Warehouse board \u2014 Produ",
+        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam"
+      ],
+      "text": "Good news \u2014 nothing in the library does this yet, so I'll build it as a proper Ergon screen the whole office can open and edit, instead of your whiteboard.\n\nBefore I write it, three quick questions (short answers are fine):\n\n1. Who's on it \u2014 how many install crews, and do they have fixed names or numbers (e.g. Crew 1, Crew 2, or names)?\n2. What do you decide from it each week \u2014 just \"which crew is on which job which day\", or also things like job address, job number, start time, and whether the crew is confirmed?\n3. What does the whiteboard look like today \u2014 is it crews down one side and Mon\u2013Fri across the top, and do the jobs come from a list or system you already have (a spreadsheet, the warehouse board, quotes)? If you have a file or photo of the current week's board, point me at it and I'll read it.\n\nOne thing it will not do unless you say otherwise: it won't send anything to crews or change any existing job records \u2014 it's a planning board the office edits by hand."
+    },
+    {
+      "who": "employee",
+      "text": "1. Three crews: Crew A, Crew B, Crew C.\n\n2. Which crew is on which install each weekday. I need to move an install to another day or crew, mark status (scheduled, on site, done, delayed), and add one. Each install has customer (e.g. Maple Grove High), site address, what\u2019s being installed, and status. I don\u2019t know about job numbers, start times, or confirmation.\n\n3. Yes \u2014 crews down one side and Mon\u2013Fri across the top. Each crew/day has zero to two installs. I don\u2019t know where the jobs come from today, and I don\u2019t have a file or photo to point you at.\n\nDelayed installs should stand out. Office and crew leads see it; no customer access."
+    },
+    {
+      "who": "ergon",
+      "seconds": 451.1,
+      "tools": [
+        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam",
+        "Tool: company_app\nbuilt \"Install Crew Week Board\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/install-crew-week-board/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows.",
+        "Tool: update_memory\nmemory updated: - Plans install crews on a whiteboard every Monday: three crews \u2014 Crew A, Crew B and Crew C \u2014 down the side, Mon\u2013Fri across the top, zero to two installs per crew/day. Each install needs customer, site address, what is being installed, and status (scheduled, on si"
+      ],
+      "text": "I built the Install Crew Week Board \u2014 a live screen for the office instead of the whiteboard. A preview card is waiting for you; approve it there and the office and crew leads can open it and change it.\n\nWhat it shows and does:\n- Crew A, Crew B and Crew C in three boxes, each listing Mon\u2013Fri with that crew's installs (a day with nothing just says \"nothing scheduled\").\n- Each install shows the day, customer, what's being installed and the site address, with its status as a coloured label: scheduled, on site, done, or delayed.\n- Delayed installs are flagged in red on the row and their whole crew box is highlighted, with a \"Running late\" line so they catch your eye.\n- To move an install: pencil button on the row, pick a new day and crew, hit Move.\n- To change status: the status dropdown on the row (scheduled / on site / done / delayed).\n- To add one: the single Add an install form at the bottom \u2014 customer, site address, what's being installed, crew and day.\n- Chips along the top count how many are scheduled, on site, done and delayed. The trash button removes an install from the board.\n\nIt's filled with example installs using your real crew names and generic customers so you can see the shape \u2014 add your own this week and the examples can be removed. No job numbers, start times or confirmation field, as you said.\n\nOne gap worth knowing: the board is its own list, it isn't fed by quotes, the warehouse board or any job system. If those jobs live somewhere I can read, tell me where and I'll have the board pull them in."
+    }
+  ]
+}

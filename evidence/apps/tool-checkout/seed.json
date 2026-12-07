@@ -1,0 +1,60 @@
+{
+ "tools": [
+  {
+   "holder": "Hank",
+   "id": "T-01",
+   "job": "Kitchen build",
+   "name": "Nail gun",
+   "since": "2026-12-02"
+  },
+  {
+   "holder": "Dee",
+   "id": "T-02",
+   "job": "Deck repair",
+   "name": "Circular saw",
+   "since": "2026-12-05"
+  },
+  {
+   "holder": "Marcus",
+   "id": "T-03",
+   "job": "Siding",
+   "name": "Ladder",
+   "since": "2026-12-01"
+  },
+  {
+   "holder": "Priya",
+   "id": "T-04",
+   "job": "Tile layout",
+   "name": "Laser level",
+   "since": "2026-12-06"
+  },
+  {
+   "holder": "",
+   "id": "T-05",
+   "job": "",
+   "name": "Nail gun",
+   "since": ""
+  },
+  {
+   "holder": "",
+   "id": "T-06",
+   "job": "",
+   "name": "Miter saw",
+   "since": ""
+  },
+  {
+   "holder": "",
+   "id": "T-07",
+   "job": "",
+   "name": "Level",
+   "since": ""
+  },
+  {
+   "holder": "",
+   "id": "T-08",
+   "job": "",
+   "name": "Extension ladder",
+   "since": ""
+  }
+ ]
+}
