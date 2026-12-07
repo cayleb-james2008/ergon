@@ -329,6 +329,36 @@ pub fn add_company_memory(
     })
 }
 
+/// Correct an entry in place: new wording, category or audience (`admin | pm | ae | office` only).
+pub fn update_company_memory(
+    root_data_dir: &Path,
+    role: Role,
+    id: &str,
+    category: Option<&str>,
+    scope: Option<&str>,
+    content: Option<&str>,
+) -> Result<Option<CompanyMemoryEntry>, (u16, String)> {
+    if !role.can_manage_clients() {
+        return Err((403, format!("forbidden: role '{}' cannot edit company memory", role.as_str())));
+    }
+    let category = category.map(normalize_category).transpose()?;
+    let scope = scope.map(normalize_scope).transpose()?;
+    let content = content.map(validate_memory_content).transpose()?;
+    with_company_lock(root_data_dir, || {
+        let mut entries = load_company_memory_unlocked(root_data_dir, true);
+        let Some(e) = entries.iter_mut().find(|e| e.id == id.trim()) else {
+            return Ok(None);
+        };
+        if let Some(c) = category { e.category = c; }
+        if let Some(s) = scope { e.scope = s; }
+        if let Some(c) = content { e.content = c; }
+        e.updated_ms = now_millis();
+        let out = e.clone();
+        save_company_memory_unlocked(root_data_dir, &entries)?;
+        Ok(Some(out))
+    })
+}
+
 /// Delete a company memory entry by `id` (`admin | pm | ae | office` only).
 pub fn delete_company_memory(
     root_data_dir: &Path,
@@ -830,6 +860,16 @@ pub fn query_company_db(
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "mail", "total": total, "limit": limit, "rows": rows }))
         }
+        // The one price book (the same one the office desk quotes from): what each thing costs and what installing it adds.
+        "prices" => {
+            let book = crate::desk::estimating::price_book(root_cfg);
+            let cents = |v: &Value| format!("{:.2}", v.as_i64().unwrap_or(0) as f64 / 100.0);
+            let rows: Vec<Value> = book["items"].as_array().into_iter().flatten().map(|i| json!({
+                "item": i["name"], "unit_price": cents(&i["unit_cents"]), "install_each": cents(&i["install_cents"]), "also_called": i["aliases"],
+            })).collect();
+            let (total, rows) = filter_and_cap(rows, q, limit);
+            Ok(json!({ "table": "prices", "total": total, "limit": limit, "rows": rows, "rules": book["rules"], "note": "Dollar amounts. Quote from these; if an item is missing, say so and ask." }))
+        }
         "summary" => {
             let allowed_clients = allowed_client_ids_for_memory(root_data_dir, principal_person_id, role);
             let memory_count = list_company_memory_for(root_data_dir, role, &allowed_clients).len();
@@ -988,6 +1028,13 @@ mod tests {
         let admin_entries = list_company_memory_for(&root, Role::Admin, &["other".to_string()]);
         assert_eq!(admin_entries.len(), 3);
 
+        // Edit enforcement: same people may change an entry, secrets still bounce, other fields stay.
+        assert_eq!(update_company_memory(&root, Role::Member, &e_company.id, None, None, Some("x")).unwrap_err().0, 403);
+        assert_eq!(update_company_memory(&root, Role::Pm, &e_company.id, None, None, Some("key sk-abc123")).unwrap_err().0, 400);
+        let edited = update_company_memory(&root, Role::Pm, &e_company.id, Some("policy"), None, Some("  Shop closes at 5.  ")).unwrap().unwrap();
+        assert_eq!((edited.category.as_str(), edited.content.as_str(), edited.scope.as_str()), ("policy", "Shop closes at 5.", e_company.scope.as_str()));
+        assert!(update_company_memory(&root, Role::Pm, "cmem-missing", None, None, Some("y")).unwrap().is_none());
+
         // Delete enforcement.
         assert_eq!(
             delete_company_memory(&root, Role::Member, &e_company.id)
@@ -1114,6 +1161,20 @@ mod tests {
             25
         );
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prices_table_reads_the_one_price_book() {
+        let root = temp_root("prices");
+        let cfg = test_config(&root);
+        let dir = crate::desk::desk_dir(&cfg).join("estimating");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("price_book.json"), r#"{"items":[{"name":"Chair","unit_cents":4550,"install_cents":500,"aliases":["chairs"]}],"rules":{}}"#).unwrap();
+        let people = PeopleState { people: vec![], active: "default".into(), recovered: Vec::new() };
+        let library = Library::load(&root);
+        let out = query_company_db(&root, &cfg, &people, &library, "alice", Role::Installer, "prices", Some("chair"), 10).unwrap();
+        assert_eq!((out["rows"][0]["unit_price"].as_str(), out["rows"][0]["install_each"].as_str()), (Some("45.50"), Some("5.00")));
         let _ = std::fs::remove_dir_all(&root);
     }
 

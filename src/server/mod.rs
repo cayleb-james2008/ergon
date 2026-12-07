@@ -549,6 +549,16 @@ pub(super) fn serve_inner(
     custom_updater: Option<Arc<update::Updater>>,
     background_updates: bool,
 ) -> std::io::Result<()> {
+    // A company preset named here is loaded once on the first start (the file is the company's own, kept off the public repo).
+    if let Some(file) = std::env::var_os("ERGON_PRESET_FILE") {
+        let mark = cfg.data_dir.join(".preset-loaded");
+        if !mark.exists() {
+            match std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).ok_or("could not read the preset file".to_string()).and_then(|p| preset::apply(&cfg.data_dir, &p)) {
+                Ok(plan) => { let _ = std::fs::write(&mark, ""); crate::logging::info("ergon::preset", &format!("company preset loaded ({} files)", plan.len())) }
+                Err(e) => crate::logging::warn("ergon::preset", &format!("company preset not loaded: {e}")),
+            }
+        }
+    }
     // Extra allowed Host names mean other machines (or a same-host proxy) address this server.
     let extra_hosts_set = !allowed_hosts.is_empty();
     let public_parsed = resolve_public_url_from_env();
@@ -742,6 +752,8 @@ pub(super) fn serve_inner(
         state.updater.start_background();
         crate::plugin_registry::start_background_sync(state.cfg.data_dir.clone());
     }
+    // A privacy promise, so it does not depend on the scheduler being on.
+    start_retention_thread(&state);
     if state.scheduler_enabled {
         start_scheduler_thread(&state);
         start_folder_watch_thread(&state);

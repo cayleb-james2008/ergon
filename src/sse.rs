@@ -130,6 +130,11 @@ impl RunEventBus {
         )
     }
 
+    /// What a reasoning model is thinking, as it thinks, so a slow first step is never silent.
+    pub fn publish_reasoning_delta(&self, person_id: &str, run_id: &str, thread_id: &str, delta: &str, step_index: usize) -> u64 {
+        self.publish("reasoning_delta", person_id, run_id, thread_id, json!({ "delta": delta, "step_index": step_index }))
+    }
+
     pub fn head_seq(&self) -> u64 {
         let (lock, _) = &*self.inner;
         let guard = lock.lock().unwrap_or_else(|p| p.into_inner());

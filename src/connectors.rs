@@ -4979,8 +4979,9 @@ pub fn invoke_connector(
 }
 
 /// Same as [`invoke_connector`] for a call the model made with the
-/// `invoke_connector` tool: mail it sends is always held for a person's
-/// approval, even on a connector set to send without one.
+/// `invoke_connector` tool: mail it sends is held for a person's approval,
+/// even on a connector set to send without one, unless that person has since
+/// chosen not to be asked about plain mail to that one recipient (`trust`).
 pub fn invoke_connector_for_agent(
     cfg: &Config,
     connector_id: &str,
@@ -5065,7 +5066,18 @@ fn invoke_connector_as(
                     configured: &configured,
                 })));
 
-    if effective_require_approval {
+    // A kind of message the person chose to stop being asked about goes straight out (see `trust`).
+    // Only the agent's own plain mail, never under a strict policy.
+    let trust_key = (from_agent && connector.kind == "smtp_relay" && policy.profile != "strict_client" && mail_send_enabled())
+        .then(|| crate::trust::key(&connector.id, payload, attachment_rel.is_some()))
+        .flatten();
+    let trusted = effective_require_approval
+        && trust_key.as_deref().is_some_and(|k| {
+            let summary = format!("\"{}\" to {}", crate::truncate(payload["subject"].as_str().unwrap_or("(no subject)"), 120), k.split_once(':').map_or(k, |(_, to)| to));
+            crate::trust::take(&cfg.data_dir, k, &summary)
+        });
+
+    if effective_require_approval && !trusted {
         let raw_preview = serde_json::to_string(payload).unwrap_or_default();
         let mut redacted = redact_with_store(&raw_preview, &secrets);
         if policy.redact_host_paths {
@@ -5125,6 +5137,7 @@ fn invoke_connector_as(
                 "payload_sha256": payload_sha256,
                 "attachments_sha256": (connector.kind == "smtp_relay")
                     .then(|| smtp_attachments_sha256(&cfg.workspace_dir, &safe_payload, attachment_rel)),
+                "trust_key": trust_key,
             }),
         );
         let log = DeliveryLog {

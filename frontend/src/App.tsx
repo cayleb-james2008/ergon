@@ -165,6 +165,7 @@ export function App() {
       onCancel={ergon.cancelRun}
       onUploadFiles={ergon.uploadFiles}
       onCardAction={ergon.handleCardAction}
+      onGoalFinished={ergon.reloadAuth}
       files={ergon.files}
       onOpenLiveView={(swarmId) => {
         void ergon.loadSwarm(swarmId);
@@ -267,6 +268,11 @@ export function App() {
             onAsk={(text) => {
               navigateFace("chat");
               void ergon.sendMessage(text);
+            }}
+            teams={ergon.tasks.filter((t) => (t.member_count ?? 0) > 0)}
+            onOpenTeam={(id) => {
+              void ergon.loadSwarm(id);
+              navigateFace("live");
             }}
             onSubmitTicket={ergon.fileSupportTicket}
             onSaveIdentity={ergon.saveIdentity}

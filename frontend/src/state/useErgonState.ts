@@ -185,6 +185,16 @@ export function initialFaceFromLocation(serverMode?: "employee" | "manager"): Ap
   return "today";
 }
 
+/** The latest finished sentence of a model's reasoning, as a short plain line (empty until one is readable). */
+export function thinkingLine(raw: string): string {
+  const sentences = raw.replace(/\s+/g, " ").match(/[^.!?]+[.!?]/g) ?? [];
+  const pick = [...sentences].reverse().map((x) => x.trim()).find((x) => x.length > 12 && !/^(the )?user\b/i.test(x));
+  if (!pick) return "";
+  const line = pick.replace(/^(ok(ay)?,? |so,? |now,? |hmm,? |let me |i('ll| will| need to| should| can) )/i, "").replace(/[`*_#]/g, "");
+  const out = scrubUserText(line.charAt(0).toUpperCase() + line.slice(1));
+  return out.length > 110 ? `${out.slice(0, 107)}…` : out;
+}
+
 export function useErgonState() {
   const [auth, setAuth] = useState<AuthMePayload | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -197,6 +207,8 @@ export function useErgonState() {
 
   // Main persistent thread state
   const [threadId, setThreadId] = useState("main");
+  const threadIdRef = useRef(threadId);
+  threadIdRef.current = threadId;
   const [messages, setMessages] = useState<ChatMessageEntry[]>([]);
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<string[]>([]);
@@ -430,9 +442,13 @@ export function useErgonState() {
       }
     };
 
+    // Goals run in threads of their own: only this chat's runs drive its spinner and text.
+    const elsewhere = (d: Record<string, unknown>) =>
+      typeof d.thread_id === "string" && d.thread_id !== "" && d.thread_id !== threadIdRef.current;
+
     const handleRunStarted = (ev: MessageEvent) => {
       const d = parseData(ev);
-      if (!d) return;
+      if (!d || elsewhere(d)) return;
       setBusy(true);
       setActiveRunId(String(d.run_id || ""));
       setRunStartedMs(typeof d.ts_ms === "number" ? d.ts_ms : Date.now());
@@ -440,7 +456,7 @@ export function useErgonState() {
 
     const handleThoughtDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
-      if (!d) return;
+      if (!d || elsewhere(d)) return;
       const step: ThoughtStep = {
         run_id: typeof d.run_id === "string" ? d.run_id : undefined,
         thread_id: typeof d.thread_id === "string" ? d.thread_id : undefined,
@@ -469,7 +485,7 @@ export function useErgonState() {
 
     const handleTokenDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
-      if (!d) return;
+      if (!d || elsewhere(d)) return;
       const runId = String(d.run_id || "stream");
       // Server streams carry step_index and are raw protocol text; the browser demo streams plain words.
       const step = typeof d.step_index === "number" ? d.step_index : null;
@@ -495,6 +511,23 @@ export function useErgonState() {
           ...prev,
           { id: `run-${runId}`, role: "assistant", content: delta, ts_ms: Date.now() },
         ];
+      });
+    };
+
+    // What a reasoning model is considering, as it goes: its latest sentence with the "The user asks…" framing dropped.
+    const thinking = new Map<string, string>();
+    const handleReasoningDelta = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d || typeof d.delta !== "string") return;
+      const id = `thinking-${String(d.run_id || "stream")}-${Number(d.step_index ?? 0)}`;
+      const text = ((thinking.get(id) ?? "") + d.delta).slice(-800);
+      thinking.set(id, text);
+      const line = thinkingLine(text);
+      const step: ThoughtStep = { id, agent: "ergon", stage: "Thinking", text: line ? `Thinking: ${line}` : "Thinking…", elapsed_ms: 0, done: false, ts_ms: Date.now() };
+      setThoughts((prev) => {
+        const i = prev.findIndex((t) => t.id === id);
+        if (i >= 0) { if (prev[i].text === step.text) return prev; const next = [...prev]; next[i] = step; return next; }
+        return [...prev.slice(-24), step];
       });
     };
 
@@ -621,6 +654,7 @@ export function useErgonState() {
 
     const handleRunFinished = (ev: MessageEvent) => {
       const d = parseData(ev);
+      if (d && elsewhere(d)) return;
       setBusy(false);
       setActiveRunId(null);
       setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
@@ -662,6 +696,7 @@ export function useErgonState() {
           run_started: handleRunStarted,
           thought_delta: handleThoughtDelta,
           token_delta: handleTokenDelta,
+          reasoning_delta: handleReasoningDelta,
           agent_tool_activity: handleAgentToolActivity,
           file_written: handleFileWritten,
           ui_card_upsert: handleUiCard,
@@ -759,18 +794,15 @@ export function useErgonState() {
         setBusy(false);
         setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
         const noKey = /no model key/i.test(res.error || "");
-        // A failed send stays in the chat, in plain words, so nobody is left staring at a message with no answer.
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `reply-${Date.now()}`,
-            role: "assistant",
-            content: noKey
-              ? "I can't reach my AI yet, so I can't answer. Ask whoever set up Ergon to add the AI key, then send this again."
-              : "I couldn't reach my AI just now. Check your connection and send that again.",
-            ts_ms: Date.now(),
-          },
-        ]);
+        // Nothing typed is lost: it goes back in the box, ready to send again.
+        setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+        if (!textOverride) setDraft((cur) => cur || text);
+        setAttachments((cur) => (cur.length ? cur : sentAttachments));
+        toast.error(
+          noKey
+            ? "I can't reach my AI yet. Ask whoever set up Ergon to add the AI key, then send this again."
+            : "I couldn't reach my AI just now. Check your connection and send that again.",
+        );
         return;
       }
 

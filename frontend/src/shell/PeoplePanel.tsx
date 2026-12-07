@@ -46,7 +46,13 @@ function parseLines(text: string): Parsed[] {
 type Step = { id: string; text: string; later: boolean };
 /** A joiner, leaver or restore waiting for the admin's yes: the checklist Ergon will follow, exactly. */
 type Pending = { decision_id: string; summary: string; steps: Step[]; email?: string };
-type Created = { display_name: string; username: string; password: string };
+type Created = { display_name: string; username: string; password?: string; link?: string };
+
+/** A sign-in link: one tap, once, within a week; the person then stays signed in for 30 days. */
+async function firstLink(userId: string): Promise<string> {
+  const res = await call<{ token: string; public_url?: string | null }>("/api/management/people/invite", { method: "POST", body: { user_id: userId } });
+  return res.ok ? `${(res.data.public_url || window.location.origin).replace(/\/$/, "")}/#invite=${res.data.token}` : "";
+}
 type Change = { kind?: string; state?: string; name?: string; summary?: string; ts?: number; user_id?: string; undo_until_ms?: number };
 
 const ask = (body: Record<string, unknown>) => call<Pending>("/api/management/it/changes", { method: "POST", body });
@@ -252,7 +258,7 @@ export function PeoplePanel() {
     setPending((cur) => [...cur, res.data]);
   };
 
-  /** Settles every pending change; a new person also gets a first password for the sheet. */
+  /** Settles every pending change; a new person also gets a sign-in link for the sheet. */
   const settleAll = async (yes: boolean) => {
     setBusy(true);
     const made: Created[] = [];
@@ -267,8 +273,10 @@ export function PeoplePanel() {
       if (!yes || !p.email) continue;
       const all = await listAuthUsers();
       const u = all.ok ? all.data.users.find((x) => x.username === p.email) : undefined;
-      const password = generatePassword();
-      if (u && (await updateAuthUser(u.id, { password })).ok) made.push({ display_name: u.display_name, username: u.username, password });
+      if (!u) continue;
+      const link = await firstLink(u.id);
+      if (link) made.push({ display_name: u.display_name, username: u.username, link });
+      else outcomes.push(`${u.display_name}: no sign-in link yet. Use Manage, then New sign-in link.`);
     }
     setBusy(false);
     setPending([]);
@@ -279,13 +287,22 @@ export function PeoplePanel() {
   };
 
   const where = network ? "once your computer or phone has been added to the company network" : "on a computer or a phone";
-  const copySheet = () => {
-    const text = [
-      `Sign in at ${window.location.origin} ${where}`,
-      ...created.map((c) => `${c.display_name}\tusername: ${c.username}\tpassword: ${c.password}`),
-    ].join("\n");
+  const message = (c: Created) =>
+    c.link
+      ? `Tap to open Ergon (works once, within a week): ${c.link}\nYou stay signed in for 30 days. After that, ask for a new link.`
+      : `Sign in at ${window.location.origin} with username ${c.username} and password ${c.password}`;
+  const copy = (text: string, done: string) => {
     void navigator.clipboard?.writeText(text);
-    toast.success("Sign-in sheet copied. Passwords are not shown again.");
+    toast.success(done);
+  };
+  const copySheet = () =>
+    copy([`Open Ergon ${where}`, ...created.map((c) => `${c.display_name}\n${message(c)}`)].join("\n\n"), "Sign-in sheet copied. It is not shown again.");
+
+  const newLink = async (u: AuthUserRecord) => {
+    const link = await firstLink(u.id);
+    if (!link) return toast.error("Could not make a link.");
+    addToSheet([{ display_name: u.display_name, username: u.username, link }]);
+    toast.success(`New sign-in link for ${u.display_name}.`);
   };
 
   const resetPassword = async (u: AuthUserRecord) => {
@@ -380,6 +397,9 @@ export function PeoplePanel() {
                         )}
                         {!u.disabled && (
                           <Button variant="ghost" size="sm" onClick={() => { setKeyFor(keyFor === u.id ? null : u.id); setKeyDraft(""); }}>AI key</Button>
+                        )}
+                        {!u.disabled && u.role !== "admin" && (!u.has_password || !u.last_login_ms) && (
+                          <Button variant="ghost" size="sm" aria-label={`New sign-in link for ${u.display_name}`} onClick={() => void newLink(u)}>New sign-in link</Button>
                         )}
                         <Button variant="ghost" size="sm" aria-label={`Set a new password for ${u.display_name}`} onClick={() => void resetPassword(u)}>New password</Button>
                         {u.role !== "admin" && !u.disabled && (
@@ -503,26 +523,22 @@ export function PeoplePanel() {
                 </div>
               </div>
               <p className="text-xs text-ink-2">
-                Sign in at <span className="font-mono text-ink">{window.location.origin}</span> {where}. Each person can change their password after signing in.
+                Send each person their own message. Ergon opens at <span className="font-mono text-ink">{window.location.origin}</span> {where}.
               </p>
-              <table className="w-full text-left text-xs">
-                <thead className="text-ink-3">
-                  <tr>
-                    <th className="pb-1 font-medium">Name</th>
-                    <th className="pb-1 font-medium">Username</th>
-                    <th className="pb-1 font-medium">Password</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {created.map((c) => (
-                    <tr key={c.username}>
-                      <td className="py-0.5 text-ink">{c.display_name}</td>
-                      <td className="py-0.5 font-mono text-ink">{c.username}</td>
-                      <td className="py-0.5 font-mono text-ink">{c.password}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <ul className="flex flex-col divide-y divide-hairline text-sm">
+                {created.map((c) => (
+                  <li key={c.username} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                    <span className="min-w-0 break-words text-ink">
+                      {c.display_name} <span className="font-mono text-xs text-ink-2">{c.username}</span>
+                      {c.password && <span className="ml-2 font-mono text-xs">{c.password}</span>}
+                    </span>
+                    <Button variant="ghost" size="xs" aria-label={`Copy the ${c.link ? "link" : "password"} for ${c.display_name}`} onClick={() => copy(message(c), "Message copied.")}>
+                      <Copy className="size-3" strokeWidth={1.5} aria-hidden="true" />
+                      Copy
+                    </Button>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </div>

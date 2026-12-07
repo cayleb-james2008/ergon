@@ -310,7 +310,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         // Health & unauthenticated auth endpoints
         ("GET" | "HEAD", "/api/health") => RouteAccess::Public,
         ("GET", "/api/auth/me") => RouteAccess::Public,
-        ("POST", "/api/auth/login" | "/api/auth/logout") => RouteAccess::Public,
+        ("POST", "/api/auth/login" | "/api/auth/logout" | "/api/auth/invite") => RouteAccess::Public,
         ("GET", "/api/auth/oidc/login" | "/api/auth/oidc/callback") => RouteAccess::Public,
         ("POST", "/api/auth/setup") => RouteAccess::PublicSetupOnly,
 
@@ -407,7 +407,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
 
         // Shared Company Memory, Company DB, Tool Builder, Proactive Offers & Push Notifications
         ("GET", "/api/company/memory") => RouteAccess::AuthenticatedSelf,
-        ("POST" | "DELETE", p)
+        ("POST" | "DELETE" | "PATCH", p)
             if p == "/api/company/memory" || p.starts_with("/api/company/memory/") =>
         {
             RouteAccess::RequireClientManage
@@ -460,6 +460,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         ("POST", p) if p.starts_with("/api/workflows/recorded/") && p.ends_with("/toggle") => {
             RouteAccess::AuthenticatedSelf
         }
+        ("POST", "/api/trust/switch") => RouteAccess::RequireAdmin,
         ("POST", "/api/desktop/pair") => RouteAccess::Public,
         ("GET", "/api/install/windows" | "/api/install/unix" | "/api/install/ergon.exe" | "/api/install/Ergon-Setup.exe") => {
             RouteAccess::Public
@@ -494,6 +495,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         | ("POST", "/api/memory/hindsight/retain" | "/api/memory/hindsight/reflect") => {
             RouteAccess::AuthenticatedSelf
         }
+        ("DELETE", p) if p.starts_with("/api/memory/hindsight/") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/library/methods" | "/api/economy/stats") => RouteAccess::AuthenticatedSelf,
         (
             "GET",
@@ -1120,6 +1122,8 @@ pub struct AuthStore {
     trouble: Mutex<Vec<(u64, bool)>>,
     /// Address and account pairs that have signed in successfully since start.
     signed_in_from: Mutex<HashSet<String>>,
+    /// Guards `invites.json`, so one link can never be used twice.
+    invites: Mutex<()>,
     auth_required_env: bool,
     session_ttl_ms: u64,
 }
@@ -1206,6 +1210,7 @@ impl AuthStore {
             failed_logins: Mutex::new(HashMap::new()),
             trouble: Mutex::new(Vec::new()),
             signed_in_from: Mutex::new(HashSet::new()),
+            invites: Mutex::new(()),
             auth_required_env: env_truthy("ERGON_AUTH_REQUIRED"),
             session_ttl_ms: session_ttl_ms_from_env(),
         }
@@ -1774,6 +1779,10 @@ impl AuthStore {
         }
         self.persist_users_locked(&inner).map_err(|e| (500, e))?;
         drop(inner);
+        if revoke_sessions {
+            // A reset or a leaver also ends any sign-in link still open.
+            self.drop_invites(&user_id);
+        }
 
         // Keep linked Person name/role synchronized.
         let _ = Self::ensure_person_for_user(
@@ -1999,6 +2008,8 @@ impl AuthStore {
             return Err((401, e));
         }
         self.clear_login_failures(&rl_key);
+        // Signed in another way, so an unused link has no more job to do.
+        self.drop_invites(&user.id);
         {
             let mut known = self.signed_in_from.lock().unwrap();
             if known.len() >= MAX_LOGIN_RECORDS {
@@ -2012,11 +2023,73 @@ impl AuthStore {
         Ok((user, raw_token, expires_at_ms))
     }
 
+    /// A one-tap sign-in link for one person: it works once, until it expires, and a newer one
+    /// replaces it. Only the hash is stored.
+    pub fn mint_invite(&self, user_id: &str, ttl_ms: u64) -> Result<(String, u64), String> {
+        let raw = new_opaque_token()?;
+        let expires_at_ms = now_millis().saturating_add(ttl_ms);
+        let _guard = self.invites.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.load_invites();
+        all.retain(|i| i["user_id"] != user_id);
+        all.push(json!({"sha256": token_sha256(&raw), "user_id": user_id, "expires_at_ms": expires_at_ms}));
+        self.save_invites(&all)?;
+        Ok((raw, expires_at_ms))
+    }
+
+    /// Who a link signs in. With `take` the link is used up and a session starts; without, it only says who.
+    pub fn redeem_invite(&self, raw: &str, take: bool, client_key: &str) -> Result<(AuthUser, Option<(String, u64)>), (u16, String)> {
+        let link_key = format!("link|{client_key}");
+        self.check_rate_limit(&link_key, IP_FAIL_LIMIT, LOGIN_FAIL_WINDOW_MS)?;
+        let _guard = self.invites.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.load_invites();
+        let hash = token_sha256(raw.trim());
+        let user = all
+            .iter()
+            .find(|i| i["sha256"] == hash.as_str() && i["expires_at_ms"].as_u64().unwrap_or(0) > now_millis())
+            .and_then(|i| self.find_by_id(i["user_id"].as_str().unwrap_or("")))
+            .filter(|u| !u.disabled && u.oidc_sub.is_none());
+        let Some(user) = user else {
+            self.failed_logins.lock().unwrap().entry(link_key).or_default().push(now_millis());
+            return Err((401, "This link has expired or was already used. Ask for a new one.".to_string()));
+        };
+        if !take {
+            return Ok((user, None));
+        }
+        all.retain(|i| i["sha256"] != hash.as_str());
+        self.save_invites(&all).map_err(|e| (500, e))?;
+        let session = self.create_session(&user, "invite").map_err(|e| (500, e))?;
+        Ok((user, Some(session)))
+    }
+
+    fn drop_invites(&self, user_id: &str) {
+        let _guard = self.invites.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.load_invites();
+        let before = all.len();
+        all.retain(|i| i["user_id"] != user_id);
+        if all.len() != before {
+            let _ = self.save_invites(&all);
+        }
+    }
+
+    fn load_invites(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.root_data_dir.join("invites.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_invites(&self, all: &[Value]) -> Result<(), String> {
+        let bytes = serde_json::to_vec(all).map_err(|e| e.to_string())?;
+        crate::tools::atomic_write_bytes_with_mode(&self.root_data_dir.join("invites.json"), &bytes, Some(0o600)).map_err(|e| e.to_string())
+    }
+
     pub fn create_session(&self, user: &AuthUser, auth_method: &str) -> Result<(String, u64), String> {
         let raw_token = new_opaque_token()?;
         let hash = token_sha256(&raw_token);
         let now = now_millis();
-        let expires_at_ms = now.saturating_add(self.session_ttl_ms);
+        // Someone who came in by link has no password to type again, so they stay for 30 days.
+        let ttl_ms = if auth_method == "invite" { self.session_ttl_ms.max(30 * 86_400_000) } else { self.session_ttl_ms };
+        let expires_at_ms = now.saturating_add(ttl_ms);
 
         let mut inner = self.inner.write().unwrap();
         // Prune expired sessions and cap total sessions safely.
@@ -2865,6 +2938,10 @@ mod tests {
         );
         assert_eq!(
             route_access("DELETE", "/api/company/memory/cmem-1"),
+            RouteAccess::RequireClientManage
+        );
+        assert_eq!(
+            route_access("PATCH", "/api/company/memory/cmem-1"),
             RouteAccess::RequireClientManage
         );
         assert_eq!(

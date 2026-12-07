@@ -651,3 +651,105 @@ fn request_checkpoint_tool_parks_adhoc_chat_and_resumes_with_human_answer() {
         "expected downstream resumed agent call to include human answer; prompts: {prompts:?}"
     );
 }
+
+#[test]
+fn approving_a_question_with_choices_needs_a_choice_and_then_continues() {
+    // Mock OpenAI-compatible server returning:
+    // 1) write_file draft.md
+    // 2) request_checkpoint
+    // 3) (after resume) done
+    let mock_replies = Arc::new(Mutex::new(vec![
+        json!({"tool": "write_file", "args": {"path": "draft.md", "content": "Initial draft"}}).to_string(),
+        json!({
+            "tool": "request_checkpoint",
+            "args": {
+                "prompt": "What footer should be added to draft.md?",
+                "input_mode": "choice", "choices": ["Friendly", "Formal"],
+                "inspect_files": ["draft.md"]
+            }
+        }).to_string(),
+        json!({"done": true, "summary": "Applied your checkpoint instruction."}).to_string(),
+    ]));
+    let mock_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mock_addr = mock_listener.local_addr().unwrap();
+    let seen_prompts: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = seen_prompts.clone();
+    let replies_clone = mock_replies.clone();
+    std::thread::spawn(move || {
+        for stream in mock_listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream);
+            let mut content_len = 0usize;
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok() {
+                let tr = line.trim();
+                if tr.is_empty() {
+                    break;
+                }
+                if let Some(v) = tr.strip_prefix("Content-Length:").or_else(|| tr.strip_prefix("content-length:")) {
+                    content_len = v.trim().parse().unwrap_or(0);
+                }
+                line.clear();
+            }
+            let mut body = vec![0u8; content_len];
+            let _ = reader.read_exact(&mut body);
+            let body_str = String::from_utf8_lossy(&body).to_string();
+            seen_clone.lock().unwrap().push(body_str);
+            let next_reply = {
+                let mut q = replies_clone.lock().unwrap();
+                if q.is_empty() {
+                    json!({"done": true, "summary": "Done."}).to_string()
+                } else {
+                    q.remove(0)
+                }
+            };
+            let payload = json!({
+                "choices": [{
+                    "message": { "role": "assistant", "content": next_reply }
+                }]
+            })
+            .to_string();
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            let mut s = reader.into_inner();
+            let _ = s.write_all(resp.as_bytes());
+        }
+    });
+
+    let env = TestDir::new(
+        "choice-cp",
+        &format!("http://127.0.0.1:{}/v1", mock_addr.port()),
+        Some("test-key"),
+    );
+    let addr = spawn_server(env.cfg.clone());
+
+    let (st, chat_res) = http_req(
+        addr,
+        "POST",
+        "/api/chat",
+        &json!({ "message": "Draft draft.md and ask me before finalizing." }).to_string(),
+    );
+    assert_eq!(st, 200, "POST /api/chat: {chat_res}");
+    let prun_id = chat_res["paused_pipeline_run_id"]
+        .as_str()
+        .expect("paused_pipeline_run_id on chat response")
+        .to_string();
+    assert_eq!(
+        chat_res["pending_checkpoint"]["prompt"],
+        json!("What footer should be added to draft.md?")
+    );
+
+    // Today's Approve with no choice must be refused and leave the question waiting.
+    let (_, brief) = http_req(addr, "GET", "/api/brief", "");
+    let ask = brief["pending_decisions"].as_array().and_then(|d| d.iter().find(|d| d["kind"] == "checkpoint")).cloned().expect("the question is on Today");
+    assert_eq!(ask["choices"], json!(["Friendly", "Formal"]));
+    let id = ask["id"].as_str().unwrap().to_string();
+    let (st, res) = http_req(addr, "POST", &format!("/api/decisions/{id}/approve"), "");
+    assert_eq!(st, 400, "{res}");
+    let (st, res) = http_req(addr, "POST", &format!("/api/decisions/{id}/approve"), &json!({ "choice": "Formal" }).to_string());
+    assert_eq!(st, 200, "{res}");
+    let done = poll_run_until(addr, &prun_id, |r| matches!(r["status"].as_str(), Some("completed" | "failed")));
+    assert_eq!(done["status"], json!("completed"), "the work did not continue: {done}");
+    assert!(seen_prompts.lock().unwrap().last().is_some_and(|p| p.contains("Formal")));
+}

@@ -28,6 +28,7 @@ import {
   getPlaybookRecommendations,
   quickScheduleRoutine,
   shareBreakthrough,
+  startGoalRun,
   stopGoal,
   tickGoal,
   type GoalLoop,
@@ -126,6 +127,7 @@ export function ChatSpine({
   onUploadFiles,
   onCardAction,
   onOpenLiveView,
+  onGoalFinished,
   files = [],
 }: {
   files?: WorkspaceFile[];
@@ -144,6 +146,8 @@ export function ChatSpine({
   onUploadFiles: (files: FileList | File[]) => Promise<number>;
   onCardAction: (cardId: string, payload: UiCardActionPayload) => Promise<boolean>;
   onOpenLiveView: (swarmId: string) => void;
+  /** A background goal ended: its message is waiting in this chat. */
+  onGoalFinished?: () => void;
 }) {
   const agentName = identity.name?.trim() || "Agent";
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -209,6 +213,25 @@ export function ChatSpine({
     };
   }, [threadId]);
 
+  // While a goal runs, its milestones appear here on their own.
+  const anyGoalActive = goals.some((g) => g.status === "active");
+  useEffect(() => {
+    if (!anyGoalActive) return;
+    const t = window.setInterval(
+      () =>
+        void getGoals().then((r) => {
+          if (!r.ok) return;
+          setGoals((prev) => {
+            const ended = r.data.goals.some((g) => g.status !== "active" && prev.find((p) => p.id === g.id)?.status === "active");
+            if (ended) onGoalFinished?.();
+            return r.data.goals;
+          });
+        }),
+      5000
+    );
+    return () => window.clearInterval(t);
+  }, [anyGoalActive, onGoalFinished]);
+
   const handleCreateGoal = async (e: FormEvent) => {
     e.preventDefault();
     const objective = goalObjective.trim();
@@ -223,9 +246,11 @@ export function ChatSpine({
     if (res.ok) {
       setGoals((prev) => [res.data.goal, ...prev]);
       setGoalObjective("");
-      setGoalPanelOpen(false);
-      toast.success("Work added to your tracker. Review the result before marking it done.");
-      await onSend(objective);
+      const run = await startGoalRun(res.data.goal.id, objective);
+      if (run.ok) {
+        void getGoals().then((r) => r.ok && setGoals(r.data.goals));
+        toast.success("Your assistant is on it in the background. Keep chatting.");
+      } else toast.error(run.error || "Could not start this work.");
     } else {
       toast.error(res.error || "Could not track this work.");
     }
@@ -343,7 +368,7 @@ export function ChatSpine({
                           >
                             <div className="flex w-full min-w-0 flex-col gap-1">
                               <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                                <span className="truncate text-ui font-medium text-ink">
+                                <span className="line-clamp-2 min-w-0 text-ui font-medium text-ink">
                                   {scrubUserText(item.title)}
                                 </span>
                                 <Play
@@ -657,7 +682,7 @@ export function ChatSpine({
                           <div className="flex w-full min-w-0 flex-col gap-2.5 rounded-lg border border-hairline bg-surface p-3 shadow-card">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-medium text-ink">
-                                Pick a recurring cadence
+                                How often?
                               </span>
                               <Button
                                 variant="ghost"
@@ -740,13 +765,13 @@ export function ChatSpine({
 
             <form onSubmit={(e) => void handleCreateGoal(e)} className="flex flex-col gap-2">
               <label htmlFor="tracked-work" className="text-sm font-medium text-ink">What would you like help with?</label>
-              <p className="text-xs text-ink-2">Your assistant will work on this in chat. Review the result and mark it done yourself.</p>
+              <p className="text-xs text-ink-2">Your assistant plans it, brings in helpers where that is faster, and keeps working in the background. You can keep chatting, and it asks you before anything that sends or changes something.</p>
               <Input id="tracked-work" value={goalObjective} onChange={(e) => setGoalObjective(e.target.value)}
                 placeholder="For example, prepare a quote for the cabinet repair" maxLength={400} />
               <div className="flex justify-end">
                 <Button type="submit" size="sm" loading={savingGoal} disabled={!goalObjective.trim() || busy || uploading}>
                   <Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  Send and track
+                  Start goal
                 </Button>
               </div>
             </form>
@@ -766,11 +791,16 @@ export function ChatSpine({
                           tone={g.status === "achieved" ? "active" : g.status === "active" ? "info" : "inactive"}
                         />
                       </div>
-                      {g.objective !== g.title && <p className="mt-0.5 text-ink-2">{scrubUserText(g.objective)}</p>}
+                      <p className="mt-0.5 text-ink-2">
+                        {scrubUserText(g.history?.at(-1)?.note || (g.status === "active" ? "Getting started…" : g.objective))}
+                      </p>
                     </div>
                     {g.status === "active" && (
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {g.finish_criteria.length === 1 && g.finish_criteria[0].metric === "Completed" && (
+                        {g.thread_id && (
+                          <Button variant="outline" size="xs" onClick={() => onOpenLiveView(g.thread_id!)}>Watch</Button>
+                        )}
+                        {!g.thread_id && g.finish_criteria.length === 1 && g.finish_criteria[0].metric === "Completed" && (
                           <Button variant="outline" size="xs" onClick={async () => {
                             const r = await tickGoal(g.id, { current_values: { Completed: 1 }, cost_usd: 0, note: "Marked done after review." });
                             if (r.ok) {

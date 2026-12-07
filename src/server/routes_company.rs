@@ -47,6 +47,30 @@ pub(super) fn try_route_company_work(
             let brief = records::build_brief(&runtime.cfg, &person.name, &suite, &lib);
             respond_json(stream, 200, &brief)
         }
+        // Messages that go without asking: the list, the one-tap off, and the administrator's switch.
+        ("GET", "/api/trust") => {
+            let mut v = crate::trust::status(&runtime.cfg.data_dir);
+            v["can_switch"] = json!(!auth_enforced || principal.is_some_and(|p| p.role.is_admin()));
+            respond_json(stream, 200, &v)
+        }
+        ("POST", "/api/trust/revoke") => {
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            crate::trust::forget(&runtime.cfg.data_dir, body["key"].as_str().unwrap_or(""));
+            respond_json(stream, 200, &json!({"ok": true}))
+        }
+        ("POST", "/api/trust/switch") => {
+            if auth_enforced && !principal.is_some_and(|p| p.role.is_admin()) {
+                return Some(respond_err(stream, 403, "forbidden: admin role required"));
+            }
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let Some(on) = body["enabled"].as_bool() else {
+                return Some(respond_err(stream, 400, "enabled must be true or false"));
+            };
+            match crate::trust::set_enabled(&root_cfg.data_dir, on) {
+                Ok(()) => respond_json(stream, 200, &json!({"ok": true})),
+                Err(e) => respond_err(stream, 500, &e),
+            }
+        }
         ("GET", "/api/today") => {
             let mut today = records::build_today(&runtime.cfg);
             // Tripwire events from today join the stream — warnings and
@@ -147,6 +171,17 @@ pub(super) fn try_route_company_work(
             }
             if action != "approve" && action != "deny" {
                 return Some(respond_err(stream, 404, "not found"));
+            }
+            // A question with named choices needs one of them: the answer goes on to the paused work, and asking again keeps it waiting.
+            let picked = serde_json::from_slice::<Value>(&req.body).ok().and_then(|v| v["choice"].as_str().map(str::to_string));
+            if action == "approve" {
+                let pending = records::load_decisions(&runtime.cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(id.as_str()));
+                if let Some(d) = pending.filter(|d| d["kind"] == "checkpoint" && d["input_mode"] == "choice") {
+                    let options: Vec<&str> = d["choices"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                    if !options.is_empty() && !picked.as_deref().is_some_and(|c| options.contains(&c)) {
+                        return Some(respond_err(stream, 400, &format!("Pick one of: {}", options.join(", "))));
+                    }
+                }
             }
             match records::resolve_decision(&runtime.cfg, &id, action == "approve") {
                 Ok((decision, outcome)) => {
@@ -259,10 +294,15 @@ pub(super) fn try_route_company_work(
                                     person_id: person.id.clone(),
                                 },
                             );
-                            let resume_body = json!({
+                            let mut resume_body = json!({
                                 "action": if action == "approve" { "approve" } else { "reject" }
                             });
-                            let _ = pipelines::resume_pipeline(env, prun_id, &resume_body, true);
+                            if let Some(c) = picked.as_deref() {
+                                resume_body["choice"] = json!(c);
+                            }
+                            if let Err(e) = pipelines::resume_pipeline(env, prun_id, &resume_body, true) {
+                                crate::logging::warn("ergon::decisions", &format!("the paused work did not continue after your answer: {e:?}"));
+                            }
                         }
                     } else if decision["kind"].as_str() == Some("connector_delivery") {
                         if let Some(linked_run) = pipelines::find_run_by_checkpoint_id(&runtime.cfg.data_dir, &id) {
@@ -388,60 +428,7 @@ pub(super) fn try_route_company_work(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
-        ("POST", "/api/offers/analyze") => {
-            let eff = effective_cfg(state, runtime);
-            let lib = state.library.lock().unwrap().clone();
-            let suite = library::load_suite(&runtime.cfg.data_dir);
-            let analysis = proactive_offers::analyze_proactive_offers(
-                &eff,
-                &person.id,
-                &suite,
-                &lib,
-                Some(&state.events),
-            );
-            let mut resp = analysis.to_json();
-            if let Some(ref spec) = analysis.proposed_tool {
-                let name = spec["tool_name"].as_str().unwrap_or("");
-                let description = spec["tool_description"].as_str().unwrap_or("");
-                let params = string_list(&spec["params"]);
-                let source = spec["source"].as_str().unwrap_or("").to_string();
-                match parse_tool_tests(&spec["tests"]).and_then(|tests| {
-                    tool_builder::stage_tool_for_approval(
-                        &root_cfg.data_dir,
-                        &runtime.cfg,
-                        &person.id,
-                        "",
-                        name,
-                        description,
-                        params,
-                        source,
-                        tests,
-                    )
-                }) {
-                    Ok(pkg) => {
-                        proactive_offers::emit_notification(
-                            &runtime.cfg.data_dir,
-                            Some(&state.events),
-                            &person.id,
-                            "approval_parked",
-                            &format!("Would this help? New tool: {}", pkg.name),
-                            &format!(
-                                "{}/{} sandbox tests passed. Approve to install and share.",
-                                pkg.test_report.passed, pkg.test_report.total
-                            ),
-                            "decision",
-                            &pkg.decision_id,
-                        );
-                        resp["staged_tool"] = pkg.to_json();
-                        resp["staged_decision_id"] = json!(pkg.decision_id);
-                    }
-                    Err(e) => {
-                        resp["staged_error"] = json!(e);
-                    }
-                }
-            }
-            respond_json(stream, 200, &resp)
-        }
+        ("POST", "/api/offers/analyze") => respond_json(stream, 200, &analyze_and_stage(state, runtime, &person.id)),
         ("POST", path) if path.starts_with("/api/offers/") => {
             let rest = path.trim_start_matches("/api/offers/");
             let (id, action) = match rest.rsplit_once('/') {
@@ -484,11 +471,18 @@ pub(super) fn try_route_company_work(
                         if !exists {
                             return Some(respond_err(stream, 404, "library item not found"));
                         }
+                        // A routine brings the tools its steps use.
+                        let mut ids = {
+                            let lib = state.library.lock().unwrap();
+                            lib.get(item_id).map(|i| crate::upkeep::named_tools(&lib, &i.instructions)).unwrap_or_default()
+                        };
+                        ids.push(item_id.to_string());
                         library::with_suite_lock(&runtime.cfg.data_dir, || {
                             let mut suite = library::load_suite(&runtime.cfg.data_dir);
-                            if suite.install(item_id) {
-                                library::save_suite(&runtime.cfg.data_dir, &suite);
+                            for id in &ids {
+                                suite.install(id);
                             }
+                            library::save_suite(&runtime.cfg.data_dir, &suite);
                         });
                         made = Some(json!({"installed": item_id}));
                     } else if kind == "build_tool" {
@@ -606,18 +600,33 @@ pub(super) fn try_route_company_work(
                             }
                             made = Some(json!({ "plugin_id": pid, "open_plugins": true }));
                         }
+                    } else if kind == "share_workflow" {
+                        let mut lib = state.library.lock().unwrap();
+                        match crate::upkeep::publish_workflow(&mut lib, &offer, &person.id) {
+                            Ok(item) => {
+                                lib.save(&root_cfg.data_dir);
+                                library::with_suite_lock(&runtime.cfg.data_dir, || {
+                                    let mut suite = library::load_suite(&runtime.cfg.data_dir);
+                                    suite.install(&item.id);
+                                    library::save_suite(&runtime.cfg.data_dir, &suite);
+                                });
+                                made = Some(item.to_json());
+                            }
+                            Err(e) => return Some(respond_err(stream, 400, &e)),
+                        }
                     } else if kind == "repeat_task" {
                         let template = offer["template"].as_str().unwrap_or("");
                         let short: String = template.chars().take(48).collect();
                         let name = format!("One-tap: {short}");
                         let mut lib = state.library.lock().unwrap();
-                        match lib.publish_app(
+                        let same = lib.items.iter().find(|i| i.kind == "app" && i.template == template).cloned();
+                        match same.map(Ok).unwrap_or_else(|| lib.publish_app(
                             &name,
                             "Created from an offer: work this person kept asking for, as a one-tap app.",
                             template.to_string(),
                             Vec::new(),
                             &person.id,
-                        ) {
+                        )) {
                             Ok(item) => {
                                 lib.save(&root_cfg.data_dir);
                                 library::with_suite_lock(&runtime.cfg.data_dir, || {
@@ -764,6 +773,30 @@ pub(super) fn try_route_company_work(
             match company_db::delete_company_memory(&root_cfg.data_dir, caller_role, &id) {
                 Ok(true) => respond_json(stream, 200, &json!({ "deleted": true, "id": id })),
                 Ok(false) => respond_err(stream, 404, "company memory entry not found"),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        ("PATCH", path) if path.starts_with("/api/company/memory/") => {
+            let id = percent_decode(path.trim_start_matches("/api/company/memory/"));
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            match company_db::update_company_memory(
+                &root_cfg.data_dir,
+                caller_role,
+                &id,
+                parsed["category"].as_str(),
+                parsed["scope"].as_str(),
+                parsed["content"].as_str(),
+            ) {
+                Ok(Some(entry)) => respond_json(stream, 200, &json!({ "entry": entry.to_json() })),
+                Ok(None) => respond_err(stream, 404, "company memory entry not found"),
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
@@ -1479,15 +1512,14 @@ pub(super) fn try_route_company_work(
             let top = query_param(&req.query, "top")
                 .and_then(|s| s.trim().parse::<usize>().ok())
                 .unwrap_or(20);
-            let items: Vec<Value> = hindsight_memory::memory_recall(
-                &runtime.cfg.data_dir,
-                &query,
-                kind.as_deref(),
-                top,
-            )
-            .into_iter()
-            .map(|i| i.to_json())
-            .collect();
+            let all = query_param(&req.query, "all").is_some();
+            let found = if all {
+                hindsight_memory::memory_all(&runtime.cfg.data_dir)
+            } else {
+                hindsight_memory::memory_recall(&runtime.cfg.data_dir, &query, kind.as_deref(), top)
+            };
+            let links = if all { hindsight_memory::memory_links(&found, 3) } else { Vec::new() };
+            let items: Vec<Value> = found.into_iter().map(|i| i.to_json()).collect();
             let counts = hindsight_memory::memory_counts(&runtime.cfg.data_dir);
             respond_json(
                 stream,
@@ -1495,9 +1527,18 @@ pub(super) fn try_route_company_work(
                 &json!({
                     "ok": true,
                     "items": items,
+                    "links": links,
                     "counts": counts,
                 }),
             )
+        }
+        ("DELETE", path) if path.starts_with("/api/memory/hindsight/") => {
+            let id = percent_decode(path.trim_start_matches("/api/memory/hindsight/"));
+            match hindsight_memory::memory_forget(&runtime.cfg.data_dir, &id) {
+                Ok(true) => respond_json(stream, 200, &json!({ "ok": true, "id": id })),
+                Ok(false) => respond_err(stream, 404, "memory not found"),
+                Err(e) => respond_err(stream, 500, &e),
+            }
         }
         ("POST", "/api/memory/hindsight/retain") => {
             let parsed: Value = match serde_json::from_slice(&req.body) {
@@ -1849,3 +1890,45 @@ pub(super) fn try_route_company_work(
     })
 }
 
+
+/// Looks for work worth a tool; a tool the model writes is run against its own tests before anyone
+/// is asked about it.
+pub(super) fn analyze_and_stage(state: &AppState, runtime: &PersonRuntime, person_id: &str) -> Value {
+    let eff = effective_cfg(state, runtime);
+    let lib = state.library.lock().unwrap().clone();
+    let suite = library::load_suite(&runtime.cfg.data_dir);
+    let analysis = proactive_offers::analyze_proactive_offers(&eff, person_id, &suite, &lib, Some(&state.events));
+    let mut resp = analysis.to_json();
+    let Some(ref spec) = analysis.proposed_tool else { return resp };
+    let text = |k: &str| spec[k].as_str().unwrap_or("");
+    match parse_tool_tests(&spec["tests"]).and_then(|tests| {
+        tool_builder::stage_tool_for_approval(
+            &state.cfg.data_dir,
+            &runtime.cfg,
+            person_id,
+            "",
+            text("tool_name"),
+            text("tool_description"),
+            string_list(&spec["params"]),
+            text("source").to_string(),
+            tests,
+        )
+    }) {
+        Ok(pkg) => {
+            proactive_offers::emit_notification(
+                &runtime.cfg.data_dir,
+                Some(&state.events),
+                person_id,
+                "approval_parked",
+                &format!("Would this help? New tool: {}", pkg.name),
+                &format!("I tried it on {} examples and {} worked. Approve to add and share it.", pkg.test_report.total, pkg.test_report.passed),
+                "decision",
+                &pkg.decision_id,
+            );
+            resp["staged_tool"] = pkg.to_json();
+            resp["staged_decision_id"] = json!(pkg.decision_id);
+        }
+        Err(e) => resp["staged_error"] = json!(e),
+    }
+    resp
+}

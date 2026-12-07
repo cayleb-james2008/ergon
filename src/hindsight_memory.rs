@@ -1,11 +1,13 @@
 //! Native Hindsight Memory Bank (`<person_data_dir>/hindsight_bank.json`).
 //!
 //! Structured per-employee memory across 4 typed networks (`world`, `experience`,
-//! `opinion` with `confidence` + contradiction revision, and `mental_model`),
-//! 4-way RRF recall (BM25 + 256-d semantic hash cosine + entity overlap + recency),
-//! and offline/local consolidation via `memory_reflect`.
+//! `opinion` with `confidence` + contradiction revision, and `mental_model`).
+//! Recall is Hindsight's pipeline (`hindsight_recall`), keeping is its write side
+//! (`hindsight_retain`), and `memory_reflect` consolidates offline/locally.
 
 use crate::harness_memory::contains_secret_pattern;
+use crate::hindsight_dates::{event_date, occurred_span};
+use crate::hindsight_retain::{evict, find_duplicate, resolve_entities};
 use crate::records::now_millis;
 use crate::tools::{atomic_write_bytes_with_mode, truncate};
 use serde_json::{json, Value};
@@ -15,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 const MAX_ITEMS: usize = 1000;
-const EMBED_DIM: usize = 256;
+pub(crate) const EMBED_DIM: usize = 256;
 static NEXT_HM_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn bank_path(person_data_dir: &Path) -> PathBuf {
@@ -39,8 +41,13 @@ pub struct HindsightItem {
     pub content: String,
     pub entities: Vec<String>,
     pub confidence: f32,
+    /// How many times this was seen or confirmed (Hindsight's `proof_count`).
+    pub proof_count: u32,
     pub source_session_id: String,
     pub superseded_by: Option<String>,
+    /// When it happened (Hindsight's `occurred_start`..`occurred_end`), apart from when it was kept (`created_ms`).
+    pub occurred_start_ms: Option<u64>,
+    pub occurred_end_ms: Option<u64>,
     pub created_ms: u64,
     pub updated_ms: u64,
 }
@@ -53,8 +60,11 @@ impl HindsightItem {
             "content": self.content,
             "entities": self.entities,
             "confidence": self.confidence,
+            "proof_count": self.proof_count,
             "source_session_id": self.source_session_id,
             "superseded_by": self.superseded_by,
+            "occurred_start_ms": self.occurred_start_ms,
+            "occurred_end_ms": self.occurred_end_ms,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
         })
@@ -82,8 +92,11 @@ impl HindsightItem {
             content,
             entities,
             confidence: (v["confidence"].as_f64().unwrap_or(0.85) as f32).clamp(0.0, 1.0),
+            proof_count: v["proof_count"].as_u64().unwrap_or(1).clamp(1, u64::from(u32::MAX)) as u32,
             source_session_id: v["source_session_id"].as_str().unwrap_or("main").to_string(),
             superseded_by: v["superseded_by"].as_str().map(str::to_string),
+            occurred_start_ms: v["occurred_start_ms"].as_u64(),
+            occurred_end_ms: v["occurred_end_ms"].as_u64(),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
         })
@@ -114,10 +127,10 @@ fn save_unlocked(person_data_dir: &Path, items: &[HindsightItem]) -> Result<(), 
         .map_err(|e| format!("save hindsight_bank: {e}"))
 }
 
-fn tokenize(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_ascii_alphanumeric())
-        .map(|w| w.to_ascii_lowercase())
-        .filter(|w| w.len() >= 2)
+pub(crate) fn tokenize(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .map(str::to_lowercase)
+        .filter(|w| w.chars().count() >= 2)
         .filter(|w| {
             !matches!(
                 w.as_str(),
@@ -136,7 +149,7 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     h
 }
 
-fn embed_256d(text: &str) -> [f32; EMBED_DIM] {
+pub(crate) fn embed_256d(text: &str) -> [f32; EMBED_DIM] {
     let mut vec = [0.0_f32; EMBED_DIM];
     let tokens = tokenize(text);
     for tok in &tokens {
@@ -145,10 +158,10 @@ fn embed_256d(text: &str) -> [f32; EMBED_DIM] {
         let sign = if (h >> 63) == 0 { 1.0 } else { -1.0 };
         vec[idx] += 2.0 * sign;
         // Character 3-grams for morphological resilience
-        let bytes = tok.as_bytes();
-        if bytes.len() >= 3 {
-            for win in bytes.windows(3) {
-                let gh = fnv1a_64(win);
+        let chars: Vec<char> = tok.chars().collect();
+        if chars.len() >= 3 {
+            for win in chars.windows(3) {
+                let gh = fnv1a_64(win.iter().collect::<String>().as_bytes());
                 let gidx = (gh as usize) % EMBED_DIM;
                 let gsign = if (gh >> 63) == 0 { 1.0 } else { -1.0 };
                 vec[gidx] += 0.5 * gsign;
@@ -164,7 +177,7 @@ fn embed_256d(text: &str) -> [f32; EMBED_DIM] {
     vec
 }
 
-fn cosine_sim(a: &[f32; EMBED_DIM], b: &[f32; EMBED_DIM]) -> f32 {
+pub(crate) fn cosine_sim(a: &[f32; EMBED_DIM], b: &[f32; EMBED_DIM]) -> f32 {
     a.iter().zip(b.iter()).map(|(x, y)| x * y).sum::<f32>()
 }
 
@@ -277,23 +290,46 @@ pub fn memory_retain(
         .to_string();
 
     let now = now_millis();
+    // When it happened: what the agent says, else what the text says ("we shipped it yesterday"). A mental model is of now.
+    let occurred = if kind == "mental_model" { None } else { occurred_span(args["occurred"].as_str(), content, now) };
     let seq = NEXT_HM_SEQ.fetch_add(1, Ordering::SeqCst);
     let id = format!("hm-{now}-{seq}");
-    let item = HindsightItem {
-        id: id.clone(),
-        kind: kind.to_string(),
-        content: truncate(content, 1600),
-        entities: entities.clone(),
-        confidence,
-        source_session_id,
-        superseded_by: None,
-        created_ms: now,
-        updated_ms: now,
-    };
 
-    {
+    let item = {
         lock_file!(bank_path(person_data_dir));
         let mut items = load_unlocked(person_data_dir);
+        let entities = resolve_entities(&items, entities, now);
+        // Saying what the bank already knows is one more proof, not a second memory.
+        if kind != "mental_model" {
+            if let Some(at) = find_duplicate(&items, kind, content) {
+                let old = &mut items[at];
+                old.proof_count = old.proof_count.saturating_add(1);
+                old.confidence = old.confidence.max(confidence);
+                old.updated_ms = now;
+                for e in entities {
+                    if old.entities.len() < 24 && !old.entities.iter().any(|x| x.eq_ignore_ascii_case(&e)) {
+                        old.entities.push(e);
+                    }
+                }
+                let item = old.clone();
+                save_unlocked(person_data_dir, &items).map_err(|e| (500, e))?;
+                return Ok(item);
+            }
+        }
+        let item = HindsightItem {
+            id: id.clone(),
+            kind: kind.to_string(),
+            content: truncate(content, 1600),
+            entities: entities.clone(),
+            confidence,
+            proof_count: 1,
+            source_session_id,
+            superseded_by: None,
+            occurred_start_ms: occurred.map(|o| o.0),
+            occurred_end_ms: occurred.map(|o| o.1),
+            created_ms: now,
+            updated_ms: now,
+        };
         // Contradiction / belief revision for opinions
         if kind == "opinion" {
             for existing in &mut items {
@@ -319,12 +355,10 @@ pub fn memory_retain(
             }
         }
         items.push(item.clone());
-        if items.len() > MAX_ITEMS {
-            let drop_n = items.len() - MAX_ITEMS;
-            items.drain(..drop_n);
-        }
+        evict(&mut items, MAX_ITEMS, &id);
         save_unlocked(person_data_dir, &items).map_err(|e| (500, e))?;
-    }
+        item
+    };
 
     maybe_mirror_hindsight(person_data_dir, &item);
     Ok(item)
@@ -342,18 +376,14 @@ pub fn memory_recall(
         .filter(|i| i.superseded_by.is_none())
         .collect();
     if let Some(raw_k) = kind_filter.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(k) = normalize_kind(raw_k) {
-            items.retain(|i| i.kind == k);
-        } else {
-            return Vec::new();
+        match normalize_kind(raw_k) {
+            Some(k) => items.retain(|i| i.kind == k),
+            None => return Vec::new(),
         }
     }
-    if items.is_empty() {
-        return Vec::new();
-    }
     let cap = top.clamp(1, 50);
-    let q_tokens = tokenize(query);
-    if q_tokens.is_empty() {
+    if tokenize(query).is_empty() {
+        // Nothing to match: the newest and most trusted.
         items.sort_by(|a, b| {
             b.updated_ms
                 .cmp(&a.updated_ms)
@@ -362,120 +392,73 @@ pub fn memory_recall(
         items.truncate(cap);
         return items;
     }
+    crate::hindsight_recall::rank(items, query, now_millis(), cap)
+}
 
+/// Every memory, including ones a newer belief replaced: the brain map draws the whole history.
+pub fn memory_all(person_data_dir: &Path) -> Vec<HindsightItem> {
+    lock_file!(bank_path(person_data_dir));
+    load_unlocked(person_data_dir)
+}
+
+/// Hindsight's temporal link: memories made within a day of each other, weight `1 - gap/24h` but never below 0.3.
+pub(crate) const TEMPORAL_WINDOW_MS: u64 = 24 * 3_600_000;
+/// Hindsight asks 0.7 of its neural embeddings. Ergon's hashed 256-d vectors sit lower, so the floor is lower.
+pub(crate) const SEMANTIC_LINK_MIN: f32 = 0.35;
+
+/// Links between memories as Hindsight builds them: `semantic` (similar wording) and `temporal` (made close in time).
+/// Each memory keeps its `per_unit` strongest links of each kind, as Hindsight caps links per memory.
+pub fn memory_links(items: &[HindsightItem], per_unit: usize) -> Vec<Value> {
+    let vecs: Vec<[f32; EMBED_DIM]> = items
+        .iter()
+        .map(|i| embed_256d(&format!("{} {}", i.entities.join(" "), i.content)))
+        .collect();
     let n = items.len();
-    // 1. BM25 lexical scores
-    let docs: Vec<Vec<String>> = items
-        .iter()
-        .map(|it| tokenize(&format!("{} {} {}", it.kind, it.entities.join(" "), it.content)))
-        .collect();
-    let avgdl = (docs.iter().map(|d| d.len()).sum::<usize>() as f64 / (n as f64)).max(1.0);
-    let unique_q: HashSet<&str> = q_tokens.iter().map(String::as_str).collect();
-    let mut df: HashMap<&str, usize> = HashMap::new();
-    for term in &unique_q {
-        df.insert(
-            *term,
-            docs.iter().filter(|d| d.iter().any(|w| w == term)).count(),
-        );
-    }
-    let bm25_scores: Vec<f64> = docs
-        .iter()
-        .map(|doc| {
-            let dl = doc.len().max(1) as f64;
-            let mut s = 0.0_f64;
-            for term in &unique_q {
-                let tf = doc.iter().filter(|w| w.as_str() == *term).count() as f64;
-                if tf <= 0.0 {
-                    continue;
-                }
-                let df_t = df.get(term).copied().unwrap_or(0) as f64;
-                let idf = (((n as f64) - df_t + 0.5) / (df_t + 0.5) + 1.0).ln();
-                let denom = tf + 1.5 * (0.25 + 0.75 * (dl / avgdl));
-                s += idf * ((tf * 2.5) / denom);
+    let mut sem: Vec<Vec<(usize, f32)>> = vec![Vec::new(); n];
+    let mut time: Vec<Vec<(usize, f32)>> = vec![Vec::new(); n];
+    for i in 0..n {
+        for j in i + 1..n {
+            let sim = cosine_sim(&vecs[i], &vecs[j]);
+            if sim >= SEMANTIC_LINK_MIN {
+                sem[i].push((j, sim));
+                sem[j].push((i, sim));
             }
-            s
-        })
-        .collect();
-
-    // 2. 256-d semantic hash cosine similarity
-    let q_vec = embed_256d(query);
-    let sem_scores: Vec<f64> = items
-        .iter()
-        .map(|it| {
-            let d_vec = embed_256d(&format!("{} {}", it.entities.join(" "), it.content));
-            cosine_sim(&q_vec, &d_vec) as f64
-        })
-        .collect();
-
-    // 3. Entity overlap scores
-    let ent_scores: Vec<f64> = items
-        .iter()
-        .map(|it| {
-            if it.entities.is_empty() {
-                return 0.0;
+            let gap = event_date(&items[i]).abs_diff(event_date(&items[j]));
+            if gap <= TEMPORAL_WINDOW_MS {
+                let w = (1.0 - gap as f32 / TEMPORAL_WINDOW_MS as f32).max(0.3);
+                time[i].push((j, w));
+                time[j].push((i, w));
             }
-            let hits = it
-                .entities
-                .iter()
-                .filter(|e| {
-                    let e_toks = tokenize(e);
-                    e_toks.iter().any(|et| unique_q.contains(et.as_str()))
-                })
-                .count();
-            (hits as f64) / (it.entities.len() as f64)
-        })
-        .collect();
-
-    // 4. Recency scores
-    let max_ts = items.iter().map(|i| i.updated_ms).max().unwrap_or(1).max(1) as f64;
-    let rec_scores: Vec<f64> = items
-        .iter()
-        .map(|i| (i.updated_ms as f64) / max_ts)
-        .collect();
-
-    let to_ranks = |scores: &[f64]| -> Vec<usize> {
-        let mut order: Vec<usize> = (0..n).collect();
-        order.sort_by(|&a, &b| {
-            scores[b]
-                .partial_cmp(&scores[a])
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        let mut ranks = vec![n; n];
-        for (rank_pos, idx) in order.into_iter().enumerate() {
-            ranks[idx] = rank_pos + 1;
         }
-        ranks
-    };
-
-    let r_bm25 = to_ranks(&bm25_scores);
-    let r_sem = to_ranks(&sem_scores);
-    let r_ent = to_ranks(&ent_scores);
-    let r_rec = to_ranks(&rec_scores);
-
-    let rrf_k = 60.0_f64;
-    let mut ranked: Vec<(f64, HindsightItem)> = items
+    }
+    let mut kept: HashMap<(usize, usize, &'static str), f32> = HashMap::new();
+    for (kind, lists) in [("semantic", sem), ("temporal", time)] {
+        for (i, mut list) in lists.into_iter().enumerate() {
+            list.sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal));
+            for (j, w) in list.into_iter().take(per_unit) {
+                kept.insert((i.min(j), i.max(j), kind), w);
+            }
+        }
+    }
+    let mut out: Vec<Value> = kept
         .into_iter()
-        .enumerate()
-        .map(|(i, it)| {
-            // 4-way RRF fusion
-            let rrf = (1.0 / (rrf_k + r_bm25[i] as f64))
-                + (1.0 / (rrf_k + r_sem[i] as f64))
-                + (1.0 / (rrf_k + r_ent[i] as f64))
-                + (0.5 / (rrf_k + r_rec[i] as f64));
-            let lexical_or_sem = bm25_scores[i] > 0.0 || sem_scores[i] > 0.1 || ent_scores[i] > 0.0;
-            let relevance_gate = if lexical_or_sem { 1.0 } else { 0.05 };
-            let conf_mult = 0.7 + 0.3 * (it.confidence as f64);
-            (rrf * conf_mult * relevance_gate, it)
-        })
+        .map(|((i, j, kind), w)| json!({ "a": items[i].id, "b": items[j].id, "kind": kind, "weight": (w * 100.0).round() / 100.0 }))
         .collect();
+    out.sort_by(|x, y| (x["a"].as_str(), x["b"].as_str(), x["kind"].as_str()).cmp(&(y["a"].as_str(), y["b"].as_str(), y["kind"].as_str())));
+    out
+}
 
-    ranked.sort_by(|a, b| {
-        b.0.partial_cmp(&a.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| b.1.updated_ms.cmp(&a.1.updated_ms))
-    });
-    ranked.truncate(cap);
-    ranked.into_iter().map(|(_, it)| it).collect()
+/// "Forget that": drop one memory. Returns false when there is no such memory.
+pub fn memory_forget(person_data_dir: &Path, id: &str) -> Result<bool, String> {
+    lock_file!(bank_path(person_data_dir));
+    let mut items = load_unlocked(person_data_dir);
+    let before = items.len();
+    items.retain(|i| i.id != id);
+    if items.len() == before {
+        return Ok(false);
+    }
+    save_unlocked(person_data_dir, &items)?;
+    Ok(true)
 }
 
 pub fn memory_counts(person_data_dir: &Path) -> Value {
