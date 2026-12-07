@@ -1512,7 +1512,11 @@ pub fn export_workspace_file_with_options(
     let out = match output.map(|o| o.trim()).filter(|o| !o.is_empty()) {
         Some(o) if o.to_ascii_lowercase().ends_with(&format!(".{want_ext}")) => o.to_string(),
         Some(o) => format!("{o}.{want_ext}"),
-        None => format!("{stem_rel}.{want_ext}"),
+        // No name asked for: the first one that isn't a document someone gave us (it may be our own last export).
+        None => (1..)
+            .map(|n| if n == 1 { format!("{stem_rel}.{want_ext}") } else { format!("{stem_rel}-{n}.{want_ext}") })
+            .find(|c| check_not_a_given_file(cfg, None, c).is_ok())
+            .unwrap_or_default(),
     };
     let out = crate::tables::validate_workspace_rel_path(&out)?;
     check_not_a_given_file(cfg, None, &out)?;

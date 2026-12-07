@@ -366,6 +366,10 @@ fn a_file_someone_gave_the_agent_is_never_written_over() {
     std::fs::write(ws.join("given.csv"), "a,b\n1,2\n").unwrap();
     assert!(tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "given.xlsx" })).unwrap_err().contains("never written over"));
     assert_eq!(std::fs::read(ws.join("given.xlsx")).unwrap(), b"PK-original");
+    // With no name asked for, the export takes the next free one (a weekly re-export keeps working).
+    tool("export_file", json!({ "path": "given.csv", "format": "xlsx" })).unwrap();
+    assert!(ws.join("given-2.xlsx").is_file());
+    assert_eq!(std::fs::read(ws.join("given.xlsx")).unwrap(), b"PK-original");
 
     // A plain file is the agent's to edit until an import is read from it; after that it is a source.
     assert!(tool("write_file", json!({ "path": "given.csv", "content": "a,b\n1,2\n3,4\n" })).is_ok());

@@ -105,7 +105,7 @@ pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
     while got < sample.len() { match src.read(&mut sample[got..]).map_err(|e| e.to_string())? { 0 => break, k => got += k } }
     sample.truncate(got);
     let delim = [b',', b';', b'\t', b'|'].into_iter().max_by_key(|d| (outside_quotes(&sample).filter(|b| *b == d).count(), *d == delim)).unwrap_or(delim);
-    let mut rows = Csv { bytes: BufReader::new(std::io::Cursor::new(sample).chain(src)).bytes().peekable(), delim };
+    let rows = Csv { bytes: BufReader::new(std::io::Cursor::new(sample).chain(src)).bytes().peekable(), delim };
     with_header(rows)
 }
 
