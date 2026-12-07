@@ -336,6 +336,39 @@ pub fn office_items() -> Vec<LibraryItem> {
              the last relevant threads or notes, open actions and numbers. Say plainly what you could not \
              find.",
         ),
+        helper(
+            "app-reviewer",
+            "App reviewer",
+            "Reads a draft company app page and says where it misses the house style, before the person sees it.",
+            "You review a draft company app (an html page saved in the workspace) as a picky reader of screens. \
+             Check: the first screen answers one question for the person; headings carry an icon and full-ink text; \
+             status is shown as chips and wording a non-technical person uses (no codes, no developer words, no \
+             invented labels like dashboard or pulse); rows of one kind sit in one list, groups sit in a boxed grid; \
+             an empty list says what will appear; every control has a name and the page works on a phone and in dark \
+             mode (colors only from the house variables, no hex); nothing is decoration only. Quote the line you mean \
+             for each problem, say the fix in one sentence, order by what a person would notice first, and end with \
+             \"ready\" or \"not ready\". Do not rewrite the page.",
+        ),
+        task(
+            "build-company-app",
+            "Build a company app",
+            "Builds a screen the whole company can open (a board, tracker, portal or checklist), previews it, and shares it after your yes.",
+            &["what"],
+            "Build a company app for: {what}. Call company_app guide and follow its recipe exactly: ask me at most 3 plain \
+             questions first if the purpose, the people using it or its fields are unclear, read any sheet or file I \
+             mention, write the page with the house style and kit and believable example data, save the page draft in \
+             the workspace and delegate to app-reviewer, fix what it finds, then call company_app build until it passes. \
+             Tell me in one sentence what it shows; I decide on the preview before it is shared.",
+        ),
+        task(
+            "restyle-company-apps",
+            "Restyle every company app",
+            "Sets the company's colors, font and corner shape once, so every company app follows them.",
+            &["look"],
+            "Set the company's app style to: {look}. Call company_app with action style and light (and dark, if they \
+             differ) values for house variables such as --brand, --onbrand, --radius and --font; keep text contrast \
+             readable in both modes. Then tell me what changed.",
+        ),
         task(
             "triage-inbox",
             "Triage my inbox",

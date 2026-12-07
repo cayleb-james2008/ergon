@@ -282,7 +282,7 @@ mod tests {
             g.replace("mount(d", "x.innerHTML=1;mount(d"),
             g.replace("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">", ""),
             g.replace("<h1>", "<h2>"),
-            g.replace("empty(\"package\"", "nothing(\"package\""),
+            g.replace("empty(", "nothing("),
         ];
         for (i, c) in cases.iter().enumerate() {
             assert!(!lint(c).is_empty(), "case {i} was not caught");

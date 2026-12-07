@@ -7,7 +7,7 @@
 <form class="tools" id="newline"><input name="l" placeholder="New line, like D" maxlength="8" aria-label="Name of a new line"><button class="btn" type="submit">Add line</button></form></div>
 <div id="app"></div><p id="msg" class="msg" role="status"></p>
 </main><script>
-const { el, icon, chip, empty, heading, save, mount } = Ergon;
+const { el, icon, chip, empty, save, mount } = Ergon;
 const STATUS = { open: ["Open", "info"], hold: ["On hold", "warn"], ready: ["Ready", "ok"], done: ["Done", ""] };
 const redo = () => Ergon.redraw();
 function job(j) {
