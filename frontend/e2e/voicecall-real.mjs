@@ -57,8 +57,11 @@ await p.addInitScript(() => {
   for (let i = 0; i < 120 && !(await p.evaluate(() => window.__played)); i++) await sleep(1000);
   const chat = await p.locator("#chat-spine-view").innerText();
   ok("what was said is written correctly", /hello/i.test(heard) && /there/i.test(heard), JSON.stringify(heard));
-  ok("it appears in the chat", !!heard && chat.toLowerCase().includes(heard.toLowerCase().replace(/[.?!]/g, "").slice(0, 8)), "");
-  ok("the agent's answer is in the chat", !!heard && chat !== before && chat.length > before.length + heard.length + 20, chat.slice(-160).replace(/\n/g, " | "));
+  const plain = (t) => t.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+  const at = plain(chat).indexOf(plain(heard));
+  ok("it appears in the chat", !!heard && at >= 0, "");
+  // The chat must hold something after what was said: the agent's own words (the welcome cards go away once you talk).
+  ok("the agent's answer is in the chat", at >= 0 && plain(chat).slice(at + plain(heard).length).length > 20, chat.slice(-160).replace(/\n/g, " | "));
   const played = await p.evaluate(() => window.__played);
   ok("the answer is spoken aloud (real audio returned and played)", spoken > 0 && played > 0 && !blocked.length, `${spoken} bytes, plays=${played} ${blocked[0] || ""}`);
   await p.screenshot({ path: path.join(os.tmpdir(), "voicecall-real.png") });
