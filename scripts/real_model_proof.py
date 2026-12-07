@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Real-model proof of parallel idea tests (GROW-1) and the improvement loop's approval rules (VIS-4e, VIS-4f).
+"""Real-model proof of parallel idea tests (GROW-1), five people sharing one AI key, and the improvement loop's approval rules (VIS-4e, VIS-4f).
 
-  python3 scripts/real_model_proof.py BINARY --key-file PATH [--only growth|improve] [--out evidence] [--keep]
+  python3 scripts/real_model_proof.py BINARY --key-file PATH [--only growth|crowd|improve] [--out evidence] [--keep]
 
 Each scenario starts a fresh company box (an administrator and signed-in employees) and drives it over
 HTTP with plain requests. A small relay on this computer sits between the box and the model: it adds the
@@ -335,10 +335,44 @@ def improve(box):
     return checks, notes
 
 
+# --- Five people asking at once on one AI key -------------------------------
+
+def crowd(box):
+    people = []
+    for n, name in enumerate(["Erin", "Marcus", "Lena", "Priya", "Tom"]):
+        api = box.person(name)
+        rows = [("sourdough", 20 + n), ("rye", 30 + n), ("brioche", 10 + n), ("sourdough", 40 + n)]
+        api.req("POST", "/api/files/upload", {"path": "orders.csv", "content": "bread,loaves\n" + "".join(f"{b},{q}\n" for b, q in rows)})
+        people.append((name, api, sum(q for _, q in rows)))
+    got = {}
+
+    def ask(name, api):
+        began = time.time()
+        st, said = chat(api, "In orders.csv, how many loaves were ordered in total, and which bread was ordered most? Answer from the file.")
+        got[name] = (st, said, time.time() - began)
+
+    threads = [threading.Thread(target=ask, args=(name, api)) for name, api, _ in people]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    refused = [c for c in box.relay.calls if c["status"] == 429]
+    checks = {
+        "all five chats finished": len(got) == 5 and all(st == 200 for st, _, _ in got.values()),
+        "nobody was told the AI is busy or failed": all("busy right now" not in said and "went wrong" not in said for _, said, _ in got.values()),
+        "each got their own file's total": all(str(total) in got.get(name, (0, "", 0))[1] for name, _, total in people),
+    }
+    notes = ["## Numbers\n\n" + f"{len(box.relay.calls)} model calls from five people at once; {len(refused)} were refused as busy (HTTP 429). "
+             + "Each person's answer took " + ", ".join(f"{s:.0f} s" for _, _, s in got.values()) + "."
+             + ("" if refused else " The service refused nothing during this run, so it does not show the waiting behaviour; `tests/model_line.rs` does, with a stand-in that refuses."),
+             "## Answers\n\n" + "\n".join(f"- {k}: {' '.join(v[1].split())[:200]}" for k, v in got.items())]
+    return checks, notes
+
+
 SCENARIOS = {
     "growth": (growth, {}, "growth-parallel-experiments-real-model.md", "Growth: four ideas at once, with the real model",
                "The numbers come from a file written for this proof. Ergon still cannot check a reported number against real business data (GROW-2). "
                "Unless an idea above used up its share, this run does not show the cap stopping one; `tests/growth_parallel_experiments.rs` does, with a scripted model."),
+    "crowd": (crowd, {}, "ai-line-real-model.md", "Five people at once on one AI key, with the real model",
+              "One company box and one key. Several boxes sharing a key do not share a queue."),
     "improve": (improve, {"ERGON_WATCH_TICK_SECS": "5"}, "self-improvement-real-model.md", "Self-improvement, with the real model",
                 "No 20% rollout was left running long enough to be adopted. The Ergon ticket stays on this box; no release or pull request follows from it by itself."),
 }
