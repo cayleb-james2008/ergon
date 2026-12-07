@@ -307,7 +307,7 @@ export function PeoplePanel() {
 
   const keyText = (u: AuthUserRecord) => {
     const k = keys[u.id];
-    if (!k?.has_key) return companyKey ? "Uses the company AI key" : "No AI key";
+    if (!k?.has_key) return companyKey ? "" : "No AI key";
     if (!k.check) return `AI key ${k.key_hint} not tested`;
     return k.check.ok ? `AI key ${k.key_hint} works` : `AI key not working${k.check.error ? `: ${k.check.error}` : ""}`;
   };
@@ -358,7 +358,7 @@ export function PeoplePanel() {
                         </div>
                         <div className="flex flex-wrap items-center gap-x-1.5 text-sm break-words text-ink-2 [overflow-wrap:anywhere]">
                           <Dot className={u.disabled ? "bg-track" : u.last_login_ms ? "bg-dot-green" : "bg-dot-amber"} />
-                          {roleLabel(u.role)}, {u.last_login_ms ? `last signed in ${when(u.last_login_ms)}` : "has not signed in yet"}. {keyText(u)}
+                          {roleLabel(u.role)}, {u.last_login_ms ? `last signed in ${when(u.last_login_ms)}` : "has not signed in yet"}{keyText(u) && `. ${keyText(u)}`}
                         </div>
                       </div>
                     </div>

@@ -72,6 +72,11 @@ export function Library({ files, title = "Library", intro = "Tools your company 
               <Icon className="size-5 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
               <h3 className="min-w-0 break-words text-ui font-medium text-ink">{scrubUserText(item.name)}</h3>
             </div>
+            {item.url && (
+              <div aria-hidden="true" inert className="pointer-events-none relative aspect-[16/10] overflow-hidden rounded-lg border border-hairline bg-canvas">
+                <ToolFrame name={`${item.name} preview`} url={item.url} className="absolute left-0 top-0 h-[400%] w-[400%] origin-top-left scale-[.25]" />
+              </div>
+            )}
             <p className="line-clamp-3 flex-1 text-sm text-ink-2">{scrubUserText(item.description)}</p>
             {!item.url && (() => { const meta = [item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(", "); return meta && <p className="text-sm text-ink-2">{meta}</p>; })()}
             {item.test_report?.all_passed && <p className="text-sm text-ink-2">Passed its tests</p>}
