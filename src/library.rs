@@ -44,6 +44,7 @@ pub struct LibraryItem {
     pub auto_install: bool,  // automatically surface in employee suites unless removed
     pub tests: Vec<Value>,   // tool: test case definitions
     pub test_report: Option<Value>, // tool/evolution: latest verification report
+    pub retired: bool, // rested by library upkeep: hidden from suites and search until restored
 }
 
 impl LibraryItem {
@@ -71,6 +72,7 @@ impl LibraryItem {
             "source": self.source,
             "tests": self.tests,
             "test_report": self.test_report,
+            "retired": self.retired,
         })
     }
 
@@ -120,6 +122,7 @@ impl LibraryItem {
             auto_install: v["auto_install"].as_bool().unwrap_or(false),
             tests,
             test_report,
+            retired: v["retired"].as_bool().unwrap_or(false),
         })
     }
 }
@@ -176,6 +179,7 @@ pub(crate) fn item(
         auto_install: false,
         tests: Vec::new(),
         test_report: None,
+        retired: false,
     }
 }
 
@@ -572,7 +576,7 @@ impl Library {
     /// Items sharing words with `query`, most shared words first: people ask in their own words, not by tool name.
     pub fn search(&self, query: &str) -> Vec<LibraryItem> {
         if query.trim().is_empty() {
-            return self.items.clone();
+            return self.items.iter().filter(|i| !i.retired).cloned().collect();
         }
         self.ranked(query).into_iter().map(|(_, i)| i.clone()).collect()
     }
@@ -588,6 +592,7 @@ impl Library {
         let mut hits: Vec<(usize, &LibraryItem)> = self
             .items
             .iter()
+            .filter(|i| !i.retired)
             .map(|i| {
                 let text = format!("{} {} {} {}", i.name, i.description, i.kind, i.id).to_lowercase();
                 let exact = usize::from(!whole.is_empty() && text.contains(&whole));
@@ -655,6 +660,7 @@ impl Library {
             existing.test_report = test_report;
             existing.author = author.to_string();
             existing.version += 1;
+            existing.retired = false;
             return Ok(existing.clone());
         }
         let mut it = item(&id, kind, &name, &Self::clean_text(description, 300), author);
@@ -760,6 +766,7 @@ impl Library {
             "app" => existing.template = new_source_or_instructions.to_string(),
             other => return Err(format!("unsupported library item kind '{other}'")),
         }
+        existing.retired = false;
         existing.version = new_version;
         existing.test_report = test_report.filter(|v| !v.is_null());
         Ok(existing.clone())
@@ -1042,9 +1049,11 @@ impl Suite {
             .installed
             .iter()
             .filter_map(|id| library.get(id))
+            .filter(|i| !i.retired)
             .collect();
         for it in &library.items {
             if it.auto_install
+                && !it.retired
                 && !self.removed_ids.iter().any(|r| r == &it.id)
                 && !out.iter().any(|existing| existing.id == it.id)
             {

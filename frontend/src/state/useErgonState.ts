@@ -504,6 +504,32 @@ export function useErgonState() {
       });
     };
 
+    // What a reasoning model is thinking, as it thinks: the live line under the thought strip.
+    const thinking = new Map<string, string>();
+    const handleReasoningDelta = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d || typeof d.delta !== "string") return;
+      const key = `${String(d.run_id || "stream")}-${Number(d.step_index ?? 0)}`;
+      const text = (thinking.get(key) ?? "") + d.delta;
+      thinking.set(key, text.slice(-600));
+      const tail = scrubUserText(text.replace(/\s+/g, " ").trim().slice(-140));
+      if (!tail) return;
+      const step: ThoughtStep = {
+        id: `thinking-${key}`,
+        agent: "ergon",
+        stage: "Thinking",
+        text: `Thinking: …${tail}`,
+        elapsed_ms: 0,
+        done: false,
+        ts_ms: Date.now(),
+      };
+      setThoughts((prev) => {
+        const i = prev.findIndex((t) => t.id === step.id);
+        if (i >= 0) { const next = [...prev]; next[i] = step; return next; }
+        return [...prev.slice(-24), step];
+      });
+    };
+
     const handleAgentToolActivity = (ev: MessageEvent) => {
       const d = parseData(ev);
       if (!d) return;
@@ -669,6 +695,7 @@ export function useErgonState() {
           run_started: handleRunStarted,
           thought_delta: handleThoughtDelta,
           token_delta: handleTokenDelta,
+          reasoning_delta: handleReasoningDelta,
           agent_tool_activity: handleAgentToolActivity,
           file_written: handleFileWritten,
           ui_card_upsert: handleUiCard,
@@ -766,18 +793,15 @@ export function useErgonState() {
         setBusy(false);
         setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
         const noKey = /no model key/i.test(res.error || "");
-        // A failed send stays in the chat, in plain words, so nobody is left staring at a message with no answer.
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `reply-${Date.now()}`,
-            role: "assistant",
-            content: noKey
-              ? "I can't reach my AI yet, so I can't answer. Ask whoever set up Ergon to add the AI key, then send this again."
-              : "I couldn't reach my AI just now. Check your connection and send that again.",
-            ts_ms: Date.now(),
-          },
-        ]);
+        // Nothing typed is lost: it goes back in the box, ready to send again.
+        setMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
+        if (!textOverride) setDraft((cur) => cur || text);
+        setAttachments((cur) => (cur.length ? cur : sentAttachments));
+        toast.error(
+          noKey
+            ? "I can't reach my AI yet. Ask whoever set up Ergon to add the AI key, then send this again."
+            : "I couldn't reach my AI just now. Check your connection and send that again.",
+        );
         return;
       }
 

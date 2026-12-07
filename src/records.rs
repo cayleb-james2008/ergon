@@ -24,7 +24,7 @@ use std::sync::Mutex;
 ///
 /// The lock is per person: one person's saves never wait on another's.
 /// Invoices and time entries span people, so they share one key (`""`).
-fn with_records_lock<T>(key: &Path, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_records_lock<T>(key: &Path, f: impl FnOnce() -> T) -> T {
     let lock = crate::tools::path_lock(key);
     let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
     f()
@@ -635,6 +635,7 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
             return Err("only a message still waiting for your yes can be changed".to_string());
         }
         d["payload"]["body"] = json!(new_body);
+        d["edited"] = json!(true);
         let text = d["payload"].to_string();
         let sha = crate::tripwire::sha256_hex(text.as_bytes());
         let old_sha = d["payload_sha256"].as_str().unwrap_or("").to_string();
@@ -645,8 +646,26 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
                 d["detail"] = json!(detail.replace(&old_sha, &sha));
             }
         }
+        let edited = d.clone();
         save_array(&decisions_path(person_data_dir), "decisions", &items);
-        Ok(old)
+        Ok((old, edited))
+    })
+    .map(|(old, edited)| {
+        // Outside the records lock: forgetting may close a waiting question.
+        crate::trust::forget_recipients(person_data_dir, &edited);
+        old
+    })
+}
+
+pub fn expire_decision(person_data_dir: &Path, id: &str, why: &str) {
+    with_records_lock(person_data_dir, || {
+        let mut items = load_decisions(person_data_dir);
+        if let Some(d) = items.iter_mut().find(|d| d["id"] == id && d["status"] == "pending") {
+            d["status"] = json!("expired");
+            d["resolved_ts"] = json!(now_millis());
+            d["outcome"] = json!(why);
+            save_array(&decisions_path(person_data_dir), "decisions", &items);
+        }
     })
 }
 
@@ -738,6 +757,9 @@ pub fn resolve_decision(
         Ok((decision, outcome, kind))
     })?;
 
+    // Every yes and no passes through here, so this is where trust is earned and lost.
+    crate::trust::note(&cfg.data_dir, &decision, approve);
+
     if kind == "connector_delivery" {
         if approve {
             let final_outcome = crate::connectors::settle_delivery_decision(cfg, &decision);
@@ -787,7 +809,7 @@ const STOPWORDS: [&str; 16] = [
 /// meant that family could never earn an offer. A task with fewer
 /// than two significant words gets no key: a lone verb would group
 /// unrelated work.
-fn pattern_key(task: &str) -> String {
+pub(crate) fn pattern_key(task: &str) -> String {
     let mut words: Vec<String> = Vec::new();
     for w in task.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
         if w.is_empty() || STOPWORDS.contains(&w) {
