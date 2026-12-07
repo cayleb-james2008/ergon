@@ -463,7 +463,7 @@ fn hindsight_memory_4_networks_rrf_reflect_secret_rejection_and_subchat_auto_ret
         assert_eq!(mode, 0o600);
     }
 
-    // 3. 4-way RRF recall returns active items (latest revised opinion, not superseded one)
+    // 3. Recall returns active items (latest revised opinion, not superseded one)
     let recalled: Value = serde_json::from_str(
         &execute_tool_full(
             &p_cfg,
@@ -481,6 +481,12 @@ fn hindsight_memory_4_networks_rrf_reflect_secret_rejection_and_subchat_auto_ret
         !items.iter().any(|i| i["content"].as_str().unwrap().contains("as Markdown tables.")),
         "superseded opinion should not outrank revised opinion: {items:?}"
     );
+
+    // 3b. Saying it again is one more proof, not a second memory, and a name keeps the bank's own spelling.
+    let first = hindsight_memory::memory_retain(&p_cfg.data_dir, &json!({ "kind": "world", "content": "The Cedar Row board lists jobs by line.", "entities": ["Cedar Row"] })).unwrap();
+    let again = hindsight_memory::memory_retain(&p_cfg.data_dir, &json!({ "kind": "world", "content": "The Cedar Row board lists jobs by line", "entities": ["cedar row"] })).unwrap();
+    assert_eq!((again.id.as_str(), again.proof_count, again.entities.as_slice()), (first.id.as_str(), 2, &["Cedar Row".to_string()][..]));
+    assert_eq!(hindsight_memory::memory_recall(&p_cfg.data_dir, "which board lists jobs by line", Some("world"), 5).len(), 1);
 
     // 4. Reflect creates mental_model and injects into both main and sub_chat prompts
     let reflected: Value = serde_json::from_str(
