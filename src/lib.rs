@@ -2692,6 +2692,10 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
     };
     let path = text("path");
     match (tool, text("action")) {
+        ("desktop_action", action) if desktop_control::BACKGROUND_ACTIONS.contains(&action) => {
+            let asked = result_text.split_once("): ").map_or(result_text, |(_, rest)| rest);
+            (asked.split(" Do the rest").next().unwrap_or(asked).to_string(), None)
+        }
         ("desktop_action", "write_file") => {
             (format!("Save {} on your computer?", name(path)), Some(path.to_string()))
         }
