@@ -160,6 +160,7 @@ def main():
     ap.add_argument("--base-url", default="https://opencode.ai/inference/go/openai/v1")
     ap.add_argument("--model", default="hy4-flash")
     ap.add_argument("--reps", type=int, default=2)
+    ap.add_argument("--min-pass", type=float, default=0, help="exit 1 when any build passes less than this share of its tasks")
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
@@ -177,6 +178,7 @@ def main():
               f"{TROUBLE[label][0]} unreadable replies, {TROUBLE[label][1]} model failures")
     if args.out:
         json.dump(report, open(args.out, "w"), indent=1)
+    return int(any(sum(r["ok"] for r in rs) < args.min_pass * len(rs) for rs in report.values()))
 
 
 if __name__ == "__main__":
