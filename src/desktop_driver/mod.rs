@@ -388,7 +388,7 @@ pub fn run_bounded_exec(
 
 /// Hard deny-list for remote `fs.read` / `fs.write` protecting credentials, wallets, and keys.
 pub fn is_sensitive_fs_path(path: &Path) -> bool {
-    let s = path.to_string_lossy().to_ascii_lowercase();
+    let s = path.to_string_lossy().to_ascii_lowercase().replace('\\', "/");
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -459,7 +459,13 @@ pub fn run_fs_list(args: &Value) -> Result<Value, String> {
             }
         }
     }
-    Ok(json!({"ok": true, "root": root.to_string_lossy(), "files": files, "complete": complete}))
+    Ok(json!({"ok": true, "root": shown(&root), "files": files, "complete": complete}))
+}
+
+/// A path the way a person reads it: Windows' `\\?\` long-path prefix (what `canonicalize` gives) left off.
+fn shown(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    s.strip_prefix(r"\\?\UNC\").map(|r| format!(r"\\{r}")).or_else(|| s.strip_prefix(r"\\?\").map(str::to_string)).unwrap_or_else(|| s.into_owned())
 }
 
 /// A folder on this computer, `~` meaning the person's home.
@@ -478,7 +484,7 @@ pub fn run_fs_dirs(args: &Value) -> Result<Value, String> {
     let here = folder_here(args["path"].as_str().filter(|p| !p.trim().is_empty()).unwrap_or("~"))?;
     let mut dirs: Vec<String> = std::fs::read_dir(&here).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.') && !is_sensitive_fs_path(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     dirs.sort_by_key(|d| d.to_lowercase());
-    Ok(json!({"ok": true, "path": here.to_string_lossy(), "parent": here.parent().map(|p| p.to_string_lossy().into_owned()), "dirs": dirs}))
+    Ok(json!({"ok": true, "path": shown(&here), "parent": here.parent().map(shown), "dirs": dirs}))
 }
 
 /// Takes a file out of a shared folder without losing it: it moves to the folder's `.ergon-removed`.
@@ -707,6 +713,14 @@ mod tests {
             is_sensitive_window("Workspace Documents", "Files"),
             None
         );
+    }
+
+    #[test]
+    fn windows_paths_read_plainly_and_the_deny_list_sees_backslashes() {
+        assert_eq!(shown(Path::new(r"\\?\C:\Users\Dana\Quotes")), r"C:\Users\Dana\Quotes");
+        assert_eq!(shown(Path::new(r"\\?\UNC\office\share\Quotes")), r"\\office\share\Quotes");
+        assert_eq!(shown(Path::new("/home/dana/Quotes")), "/home/dana/Quotes");
+        assert!(is_sensitive_fs_path(Path::new(r"C:\Users\Dana\.ssh\config")) && !is_sensitive_fs_path(Path::new(r"C:\Users\Dana\Quotes\a.txt")));
     }
 
     #[test]
