@@ -258,7 +258,7 @@ pub fn sandbox_path_resolving(
 /// is "Research - <topic>.md"), so a whitespace tokenizer cannot
 /// represent them — instead each extension occurrence expands
 /// leftwards over filename characters (letters, digits, spaces, and
-/// `. _ - /`), and every word-boundary suffix is a candidate, longest
+/// `. _ - / & , ( ) ' # +`, as in "Garza & Sons.md"), and every word-boundary suffix is a candidate, longest
 /// first: "wrote Weekly Report.md" yields ["wrote Weekly Report.md",
 /// "Weekly Report.md", "Report.md"]. Callers resolve candidates
 /// against the files that actually exist / were written; the longest
@@ -285,7 +285,7 @@ pub fn mention_candidates(text: &str) -> Vec<Vec<String>> {
                 let mut start = i;
                 while start > 0 {
                     let c = chars[start - 1];
-                    if c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '/') {
+                    if c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '/' | '&' | ',' | '(' | ')' | '\'' | '#' | '+') {
                         start -= 1;
                     } else {
                         break;
@@ -297,12 +297,13 @@ pub fn mention_candidates(text: &str) -> Vec<Vec<String>> {
                 let is_url = raw_full.starts_with("//")
                     || raw_full.contains("://")
                     || (start > 0 && chars[start - 1] == ':');
-                let raw = raw_full.trim().trim_start_matches(['.', '/']).to_string();
+                let lead = |s: &str| s.trim_start_matches(['.', '/', '(', '\'', ',', '&', '#', '+', ' ']).to_string();
+                let raw = lead(raw_full.trim());
                 if !raw.is_empty() && !is_url {
                     let mut cands = vec![raw.clone()];
                     for (j, ch) in raw.char_indices() {
                         if ch == ' ' {
-                            let suffix = raw[j + 1..].trim_start().to_string();
+                            let suffix = lead(&raw[j + 1..]);
                             if !suffix.is_empty() {
                                 cands.push(suffix);
                             }
@@ -2724,8 +2725,13 @@ pub(crate) fn parse_tool_tests(v: &Value) -> Result<Vec<tool_builder::ToolTestCa
     }
     let mut out = Vec::with_capacity(arr.len());
     for (idx, item) in arr.iter().enumerate() {
-        let tc = tool_builder::ToolTestCase::from_json(item)
-            .ok_or_else(|| format!("tests[{idx}] must be an object with a string 'name'"))?;
+        // A nameless test is still a test: name it by its place.
+        let mut item = item.clone();
+        if let Some(o) = item.as_object_mut().filter(|o| !o.get("name").is_some_and(Value::is_string)) {
+            o.insert("name".into(), Value::String(format!("test {}", idx + 1)));
+        }
+        let tc = tool_builder::ToolTestCase::from_json(&item)
+            .ok_or_else(|| format!("tests[{idx}] must be an object like {{\"name\": \"...\", \"args\": [...], \"expect_output_contains\": \"...\"}}"))?;
         out.push(tc);
     }
     Ok(out)
@@ -3152,6 +3158,12 @@ pub fn verify_text_citations(workspace_dir: &Path, text: &str) -> CitationReport
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_nameless_test_is_named_by_its_place() {
+        let tests = super::parse_tool_tests(&serde_json::json!([{"args": ["a.csv"], "expect_output_contains": "x"}])).unwrap();
+        assert_eq!(tests[0].name, "test 1");
+    }
+
     #[test]
     fn rune_slips_with_one_right_answer_are_tidied() {
         let src = "import host_workspace_read;\npub fn main(p) {\n    let mut x = host_workspace_read(p);\n    x\n}";

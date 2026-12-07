@@ -569,21 +569,34 @@ impl Library {
         self.items.iter().find(|i| i.id == id).cloned()
     }
 
+    /// Items sharing words with `query`, most shared words first: people ask in their own words, not by tool name.
     pub fn search(&self, query: &str) -> Vec<LibraryItem> {
-        let q = query.trim().to_lowercase();
-        if q.is_empty() {
+        if query.trim().is_empty() {
             return self.items.clone();
         }
-        self.items
+        self.ranked(query).into_iter().map(|(_, i)| i.clone()).collect()
+    }
+
+    pub fn ranked(&self, query: &str) -> Vec<(usize, &LibraryItem)> {
+        let whole = query.trim().to_lowercase();
+        let words: Vec<String> = query
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 4)
+            .map(|w| w.trim_end_matches('s').to_string())
+            .collect();
+        let mut hits: Vec<(usize, &LibraryItem)> = self
+            .items
             .iter()
-            .filter(|i| {
-                i.name.to_lowercase().contains(&q)
-                    || i.description.to_lowercase().contains(&q)
-                    || i.kind.contains(&q)
-                    || i.id.contains(&q)
+            .map(|i| {
+                let text = format!("{} {} {} {}", i.name, i.description, i.kind, i.id).to_lowercase();
+                let exact = usize::from(!whole.is_empty() && text.contains(&whole));
+                (exact + words.iter().filter(|w| text.contains(w.as_str())).count(), i)
             })
-            .cloned()
-            .collect()
+            .filter(|(n, _)| *n > 0)
+            .collect();
+        hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+        hits
     }
 
     fn clean_text(s: &str, cap: usize) -> String {

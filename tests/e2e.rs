@@ -1792,6 +1792,21 @@ fn mention_matching_edges() {
         &[],
     );
     assert_eq!(missing, vec!["Report.md".to_string()], "a trailing colon cannot hide a name");
+    std::fs::write(cfg.workspace_dir.join("Note to Garza & Sons, Dec 7.md"), "x").unwrap();
+    let (missing, _) = ergon_rs::check_mentions(
+        "Saved Note to Garza & Sons, Dec 7.md for you.",
+        &cfg.workspace_dir,
+        &["Note to Garza & Sons, Dec 7.md".to_string()],
+        &[],
+    );
+    assert!(missing.is_empty(), "names with & and commas resolve: {missing:?}");
+    let (missing, _) = ergon_rs::check_mentions(
+        "Done (Report.md), see 'Report.md' and #Report.md.",
+        &cfg.workspace_dir,
+        &["Report.md".to_string()],
+        &[],
+    );
+    assert!(missing.is_empty(), "brackets and quotes around a name are not part of it: {missing:?}");
 }
 
 // ---------------------------------------------------------------------------

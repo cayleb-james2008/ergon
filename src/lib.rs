@@ -2022,6 +2022,24 @@ pub(crate) fn system_prompt_for(
     system_prompt_for_session(cfg, ctx, suite_items, task, None)
 }
 
+/// With no computer paired, the desktop_action lines only lead to failed calls:
+/// one line says why files on their PC are out of reach instead.
+fn without_pc_tools(prompt: String) -> String {
+    let mut out = String::with_capacity(prompt.len());
+    let mut noted = false;
+    for line in prompt.split_inclusive('\n') {
+        if line.trim_start().starts_with("- desktop_action ") {
+            if !noted {
+                out.push_str("- (desktop_action is off: this person has no computer paired to Ergon yet, so files and programs on their PC are out of reach. Say so if a task needs them.)\n");
+                noted = true;
+            }
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 fn system_prompt_for_session(
     cfg: &Config,
     ctx: Option<&ToolCtx>,
@@ -2122,6 +2140,23 @@ fn system_prompt_for_session(
         "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
         &kept_tools,
     );
+    // What a coworker taught lives in the company library, not this person's suite: name the closest matches so it gets reused, not redone by hand.
+    // Only an existing library: loading a missing one would write the seed file from a prompt build.
+    if let Some(t) = task.filter(|t| !t.trim().is_empty() && library::Library::path(&root_dir).is_file()) {
+        let lib = library::Library::load(&root_dir);
+        let matches: Vec<&library::LibraryItem> = lib
+            .ranked(t)
+            .into_iter()
+            .filter(|(n, i)| *n >= 2 && !i.builtin && !suite_items.iter().any(|s| s.id == i.id))
+            .take(3)
+            .map(|(_, i)| i)
+            .collect();
+        format_suite_items(
+            &mut suite_block,
+            "\n         COMPANY LIBRARY TOOLS THAT MAY ALREADY DO THIS TASK (install_item, then call by id, before doing it by hand):\n",
+            &matches,
+        );
+    }
     let caller_role = auth::resolve_person_role(&root_dir, &person_id);
     let allowed_clients =
         company_db::allowed_client_ids_for_memory(&root_dir, &person_id, caller_role);
@@ -2261,6 +2296,7 @@ fn system_prompt_for_session(
         .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
         .unwrap_or_default();
     let economy = token_economy::load_state(&cfg.data_dir);
+    let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}\n\
@@ -2279,7 +2315,7 @@ fn system_prompt_for_session(
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Check amounts (stock, budget, hours) and say what falls short. Ask one short question instead of guessing at a vague ask. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Ask one short question instead of guessing at a vague ask. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2295,6 +2331,7 @@ fn system_prompt_for_session(
             tools_c = tool_registry::prompt_lines(2),
             software_charter = software_charter
         );
+        let full = if has_pc { full } else { without_pc_tools(full) };
         token_economy::fold_builtin_tools(full, &economy, task)
     };
     let mut mem_s = memory;
