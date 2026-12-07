@@ -322,6 +322,11 @@ impl PairingTokenRecord {
     }
 }
 
+/// Whether this person has a computer paired to Ergon (desktop_action works).
+pub fn has_paired_node(root_data_dir: &Path, person_id: &str) -> bool {
+    NodesStore::load(root_data_dir).nodes.iter().any(|n| n.owner_person_id == person_id)
+}
+
 #[derive(Default)]
 struct NodesStore {
     nodes: Vec<DesktopNode>,

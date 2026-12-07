@@ -118,7 +118,7 @@ fn classify_item(sender, subject, body) {
     }
 
     // FYI dampening triggers
-    if combined.contains("newsletter") || combined.contains("digest") || combined.contains("no-reply") || combined.contains("noreply") || combined.contains("automated notification") || combined.contains("release notes") || combined.contains("fyi:") || combined.contains("[fyi]") || combined.contains("weekly update") {
+    if combined.contains("newsletter") || combined.contains("digest") || combined.contains("no-reply") || combined.contains("noreply") || combined.contains("automated notification") || combined.contains("release notes") || combined.contains("fyi:") || combined.contains("[fyi]") || combined.contains("just fyi") || combined.contains("for your information") || combined.contains("weekly update") {
         if !has_urgent {
             has_action = false;
             score = 15;
@@ -249,7 +249,14 @@ fn parse_text_items(normalized) {
                 cur_body = String::new();
             }
             cur_cite = `[L${line_no}]`;
-            cur_subject = line.replace("### ", "").replace("## ", "").trim();
+            let heading = line.replace("### ", "").replace("## ", "").trim();
+            // "## From: Name <mail>" opens a message from that sender.
+            if heading.to_lowercase().starts_with("from:") {
+                cur_sender = match heading.split_once(":") { Some((_, v)) => v.trim(), None => "Unknown" };
+                cur_subject = "";
+            } else {
+                cur_subject = heading;
+            }
             has_cur = true;
             continue;
         }
