@@ -188,7 +188,7 @@ export function initialFaceFromLocation(serverMode?: "employee" | "manager"): Ap
 /** The latest finished sentence of a model's reasoning, as a short plain line (empty until one is readable). */
 export function thinkingLine(raw: string): string {
   const sentences = raw.replace(/\s+/g, " ").match(/[^.!?]+[.!?]/g) ?? [];
-  const pick = [...sentences].reverse().map((x) => x.trim()).find((x) => x.length > 12 && !/^(the )?user\b/i.test(x));
+  const pick = [...sentences].reverse().map((x) => x.trim()).find((x) => x.length > 12 && !/\buser\b|\bemit\b|\btools?\b|\bcalls?\b|\bcard\b|\bdone\b|\bjson\b|_|\w{2,}\d|\bexpected/i.test(x));
   if (!pick) return "";
   const line = pick.replace(/^(ok(ay)?,? |so,? |now,? |hmm,? |let me |i('ll| will| need to| should| can) )/i, "").replace(/[`*_#]/g, "");
   const out = scrubUserText(line.charAt(0).toUpperCase() + line.slice(1));
