@@ -62,6 +62,7 @@ pub mod plugin_cloud;
 pub mod plugin_detect;
 pub mod plugin_registry;
 pub mod plugins;
+pub mod preset;
 pub mod private_evals;
 pub mod proactive_offers;
 pub mod quality_bar;
