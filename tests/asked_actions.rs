@@ -571,13 +571,15 @@ fn a_waiting_save_carries_the_finished_file() {
             write("quote.txt", "total 100"),
             put("quote.txt", "quote.txt"),
             write("draft.txt", "total 85"),
-            put("draft.txt", "draft.txt"),
+            put("draft.txt", "Job 7 final.txt"),
             write("draft.txt", "total 100"),
+            json!({"done": true, "summary": "The quote is ready. Saving Job 7 final.txt waits for your yes."}),
         ],
     );
     pair_own_computer(&o, "default");
     let answer = o.say("Look at my note and make the quote");
     assert!(answer.contains("Saving quote.txt on your computer"), "a long path shows as the file's name: {answer}");
+    assert!(answer.contains("Saving Job 7 final.txt waits") && !answer.contains("not in the workspace"), "naming a file that waits to be saved is no mistake: {answer}");
     let answer: Value = serde_json::from_str(&answer).unwrap();
     assert!(!pc.join("jobs").exists(), "it waits");
     assert_eq!(o.waiting("pc_work"), 2, "one question for each file");
@@ -596,7 +598,7 @@ fn a_waiting_save_carries_the_finished_file() {
         let (status, body) = http(o.app, "POST", &format!("/api/decisions/{}/approve", d["id"].as_str().unwrap()), Some("{}"));
         assert_eq!(status, 200, "{body}");
     }
-    for name in ["quote.txt", "draft.txt"] {
+    for name in ["quote.txt", "Job 7 final.txt"] {
         assert_eq!(std::fs::read_to_string(pc.join("jobs").join(name)).unwrap(), "total 100", "{name}");
     }
 }

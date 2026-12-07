@@ -886,7 +886,7 @@ fn execute_tool_with_scope(
             let full = sandbox_path(&cfg.workspace_dir, rel)?;
             let _ = file_history::record_revision(&cfg.data_dir, &cfg.workspace_dir, rel, "write_file");
             atomic_write_bytes(&full, content.as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;
-            Ok(format!("wrote {rel} ({} bytes)", content.len()))
+            Ok(format!("wrote {rel} ({} bytes){}", content.len(), crate::tables::check_sums(content)))
         }
         "patch_file" => {
             let raw_rel = args["path"].as_str().ok_or("patch_file needs args.path")?;
@@ -943,11 +943,12 @@ fn execute_tool_with_scope(
                 file_history::CheckedWriteErr::Conflict { message, .. } => message,
             })?;
             Ok(format!(
-                "patched {} ({} replacement{}, {} bytes)",
+                "patched {} ({} replacement{}, {} bytes){}",
                 outcome.rel,
                 outcome.applied,
                 if outcome.applied == 1 { "" } else { "s" },
-                outcome.new_text.len()
+                outcome.new_text.len(),
+                crate::tables::check_sums(&outcome.new_text)
             ))
         }
         "query_table" => {
