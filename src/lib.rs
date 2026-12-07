@@ -4122,13 +4122,16 @@ fn run_loop(
             }
         } else if should_offer_setup_wizard(&tool, ok, &result_text) {
             let pid = args["plugin_id"].as_str().unwrap_or("");
-            if let Some(card) = ui_cards::setup_wizard_card_for_plugin(
+            // One button per app: the one shown at the start of the run is enough.
+            let provider = plugin_cloud::provider_for_plugin(pid);
+            let shown = ui_cards_acc.iter().any(|c| matches!(c, crate::contracts::UiCard::SetupWizardCard { plugin_id, status, .. } if status != "connected" && plugin_cloud::provider_for_plugin(plugin_id) == provider));
+            if let Some(card) = (!shown).then(|| ui_cards::setup_wizard_card_for_plugin(
                 &ctx.root_data_dir,
                 cfg,
                 &ctx.person_id,
                 pid,
                 "",
-            ) {
+            )).flatten() {
                 let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
                 ui_cards_acc.push(card.clone());
                 publish_ui_card_upsert(live, thread_id, "", &card);
