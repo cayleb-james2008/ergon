@@ -1971,7 +1971,11 @@ pub fn execute_tool_full(
                 Some(rel) => format!("\n\n{}", crate::video::watch(cfg, &sandbox_path(&cfg.workspace_dir, rel)?, task)?),
                 None => String::new(),
             };
-            Ok(format!("Learning a new task: {task}{seen}\n\n{LEARN_STEPS}{LEARN_EXAMPLE}\n\nAnother example, when the job is turning a sheet's lines into rows to type somewhere (a rule per line, one output file):\n{LEARN_EXAMPLE_ROWS}"))
+            let direct = match crate::plugins::installed_mcp_server(&cfg.data_dir, "reverse-engineer").or_else(|| crate::plugins::installed_mcp_server(&ctx.root_data_dir, "reverse-engineer")) {
+                Some(id) => format!("Find the direct route (this is how you learn from the app itself, so it comes before building): if the work happens in an app, site or program, inspect it first with your read-only tools named mcp.{id}.* to see how it really talks (its own calls, files, scripts), and build the tool on that direct route instead of copying clicks. Say in one line what you found.\n\n"),
+                None => "If the work happens in an app, site or program, the \"Learn how an app works\" connector (Connections, admin turns it on) would let you find its direct route; mention that in one short line when it matters, and carry on with the video and the questions.\n\n".to_string(),
+            };
+            Ok(format!("Learning a new task: {task}{seen}\n\n{direct}{LEARN_STEPS}{LEARN_EXAMPLE}\n\nAnother example, when the job is turning a sheet's lines into rows to type somewhere (a rule per line, one output file):\n{LEARN_EXAMPLE_ROWS}"))
         }
         "build_tool" => {
             let name = args["name"]

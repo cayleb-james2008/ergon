@@ -879,6 +879,41 @@
         { "name": "list_mcp_tools", "label": "List MCP tools", "description": "List discovered tools from local or HTTP MCP servers.", "access": "read", "requires_approval": false }
       ],
       "connect_preset": { "connector_tab": "mcp" }
+    },
+    {
+      "id": "reverse-engineer",
+      "suite": "local",
+      "suite_label": "On-Device Local",
+      "name": "Learn how an app works",
+      "tagline": "Work out how an app, site or program does its job, so Ergon can connect to it directly",
+      "description": "Open-source REA (MIT, pinned version). When Ergon learns a task, it inspects the app, site or program to find the direct route (its own calls and files) and builds a tool on that, instead of copying clicks. Read-only analysis on this computer. Turn on with the admin's yes.",
+      "mode": "local",
+      "transport": "mcp",
+      "local_ready": false,
+      "default_enabled": false,
+      "version": "1.0.0",
+      "actions": [
+        {
+          "name": "run_tool",
+          "label": "Inspect an app, site or program",
+          "description": "Read how a target works (network calls, files, scripts). Changes nothing.",
+          "access": "read",
+          "requires_approval": false
+        }
+      ],
+      "connect_preset": {
+        "connector_tab": "mcp"
+      },
+      "install_spec": {
+        "transport": "stdio",
+        "command_or_url": "npx",
+        "args": [
+          "-y",
+          "rea-agents@7.0.0",
+          "mcp"
+        ],
+        "credential_fields": []
+      }
     }
   ]
 }
