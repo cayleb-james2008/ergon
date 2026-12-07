@@ -142,7 +142,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
             Back to library
           </Button>
         </div>
-        <ToolFrame name={open.name} url={open.url} className="min-h-[70vh] w-full flex-1 rounded-xl border border-hairline bg-surface" />
+        <ToolFrame name={open.name} url={open.url} className="min-h-[calc(100dvh-9rem)] w-full flex-1 rounded-xl border border-hairline bg-surface" />
       </section>
     );
   }
