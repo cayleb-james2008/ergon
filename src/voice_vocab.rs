@@ -4,7 +4,7 @@
 //! in a transcript back to those names. Nothing is configured by hand, so it grows as the company data grows.
 
 use crate::{Config, PeopleState};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -44,6 +44,7 @@ pub fn terms(cfg: &Config, people: &PeopleState) -> Vec<String> {
     raw.extend(crate::records::load_clients_store(&cfg.data_dir).clients.into_iter().map(|c| c.name));
     raw.extend(crate::desk::board::names(cfg));
     raw.extend(imported_names(cfg));
+    raw.extend(learned(&cfg.data_dir).into_iter().map(|(_, w)| w));
     let mut seen = BTreeSet::new();
     let t: Vec<String> = raw
         .into_iter()
@@ -53,6 +54,90 @@ pub fn terms(cfg: &Config, people: &PeopleState) -> Vec<String> {
         .collect();
     *cache = Some((cfg.data_dir.clone(), Instant::now(), t.clone()));
     t
+}
+
+// ---------- words the agent adds ----------
+
+const MAX_LEARNED: usize = 500;
+static LEARNED_LOCK: Mutex<()> = Mutex::new(());
+
+fn learned_path(root: &std::path::Path) -> PathBuf {
+    crate::company_db::company_dir(root).join("voice_words.json")
+}
+
+fn load_learned(root: &std::path::Path) -> Vec<Value> {
+    std::fs::read(learned_path(root)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v["words"].as_array().cloned()).unwrap_or_default()
+}
+
+/// (what speech-to-text heard, the word it should have been). `heard` is empty when only the word was added.
+pub fn learned(root: &std::path::Path) -> Vec<(String, String)> {
+    load_learned(root).iter().flat_map(|w| {
+        let word = w["word"].as_str().unwrap_or("").to_string();
+        let heard = w["heard"].as_array().into_iter().flatten().filter_map(|h| h.as_str()).map(String::from).collect::<Vec<_>>();
+        let mut v: Vec<(String, String)> = heard.into_iter().map(|h| (h, word.clone())).collect();
+        v.push((String::new(), word));
+        v
+    }).collect()
+}
+
+/// The `voice_words` tool: add a name or term the voice should know, optionally with how it was mis-heard, so the
+/// next call gets it right. `list` shows them; `remove` deletes one (the person who added it, or an administrator).
+pub fn run(root: &std::path::Path, who: &str, is_admin: bool, args: &Value) -> Result<String, String> {
+    let clean = |k: &str| -> Result<String, String> {
+        let t = args[k].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+        if t.chars().any(char::is_control) || t.chars().count() > 60 { Err(format!("{k} must be at most 60 characters")) } else { Ok(t) }
+    };
+    let _g = LEARNED_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut words = load_learned(root);
+    let action = args["action"].as_str().unwrap_or("list");
+    let word = clean("word")?;
+    match action {
+        "list" => return Ok(json!({"ok": true, "words": words}).to_string()),
+        "add" | "remove" if word.chars().count() < 3 => return Err("word is required (at least 3 characters)".into()),
+        "add" => {
+            let heard = clean("heard")?;
+            let i = words.iter().position(|w| w["word"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&word)));
+            if i.is_none() && words.len() >= MAX_LEARNED {
+                return Err(format!("the word list is full ({MAX_LEARNED} words); remove some first"));
+            }
+            let i = i.unwrap_or_else(|| { words.push(json!({"word": word, "heard": [], "by": who, "ms": crate::records::now_millis()})); words.len() - 1 });
+            words[i]["word"] = json!(word);
+            if !heard.is_empty() && !words[i]["heard"].as_array().is_some_and(|h| h.iter().any(|x| x.as_str().is_some_and(|x| x.eq_ignore_ascii_case(&heard)))) {
+                words[i]["heard"].as_array_mut().map(|h| h.push(json!(heard)));
+            }
+        }
+        "remove" => {
+            let before = words.len();
+            words.retain(|w| !(w["word"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(&word)) && (is_admin || w["by"].as_str() == Some(who))));
+            if words.len() == before {
+                return Err("no such word, or it was added by someone else".into());
+            }
+        }
+        _ => return Err("action must be add, remove or list".into()),
+    }
+    let bytes = json!({"words": words}).to_string();
+    crate::tools::atomic_write_bytes_with_mode(&learned_path(root), bytes.as_bytes(), Some(0o600)).map_err(|e| format!("save word list: {e}"))?;
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Ok(json!({"ok": true, "words": words.len()}).to_string())
+}
+
+/// Replaces phrases that were mis-heard before and corrected by someone, ahead of the fuzzy matching.
+pub fn apply_learned(text: &str, learned: &[(String, String)]) -> String {
+    let toks = split(text);
+    let (mut out, mut i) = (String::new(), 0);
+    while i < toks.len() {
+        let hit = (1..=3).rev().filter(|n| i + n <= toks.len()).find_map(|n| {
+            let cand = key(&toks[i..i + n].iter().map(|t| t.core.as_str()).collect::<String>());
+            learned.iter().find(|(h, _)| !h.is_empty() && key(h) == cand).map(|(_, w)| (n, w.clone()))
+        });
+        let (n, word) = hit.unwrap_or((1, toks[i].core.clone()));
+        if !out.is_empty() { out.push(' '); }
+        out.push_str(&toks[i].pre);
+        out.push_str(&word);
+        out.push_str(&toks[i + n - 1].post);
+        i += n;
+    }
+    out
 }
 
 fn imported_names(cfg: &Config) -> Vec<String> {
@@ -249,6 +334,20 @@ mod tests {
         assert_eq!(correct("How many cabinets ship from Lina to Linus on Friday?", &t), "How many cabinets ship from line A to line S on Friday?");
         assert_eq!(correct("What is waiting on a manufacturer change for the Alkafer kitchen?", &t), "What is waiting on a manufacturer change for the Okafor Kitchen?");
         assert_eq!(correct("Show me the estimate for Henderson builders.", &t), "Show me the estimate for Henderson Builders.");
+    }
+
+    #[test]
+    fn words_the_agent_adds_are_remembered_and_corrections_stick() {
+        let dir = std::env::temp_dir().join(format!("ergon-vocab-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(crate::company_db::company_dir(&dir)).unwrap();
+        run(&dir, "theo", false, &json!({"action": "add", "word": "Zielinski Millwork", "heard": "zelinski mill work"})).unwrap();
+        let l = learned(&dir);
+        assert_eq!(apply_learned("Is the zelinski mill work order ready?", &l), "Is the Zielinski Millwork order ready?");
+        assert!(run(&dir, "ruth", false, &json!({"action": "remove", "word": "zielinski millwork"})).is_err());
+        assert!(run(&dir, "ruth", true, &json!({"action": "remove", "word": "zielinski millwork"})).is_ok());
+        assert!(learned(&dir).is_empty());
+        assert!(run(&dir, "theo", false, &json!({"action": "add", "word": "x"})).is_err());
     }
 
     #[test]

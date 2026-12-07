@@ -1400,7 +1400,8 @@ pub(super) fn try_route_runs_and_chat(
                     // Names the speech model has never heard are snapped back to the company's own word list.
                     let heard = v["text"].as_str().unwrap_or("").to_string();
                     let terms = crate::voice_vocab::terms(&state.cfg, &state.people.read().unwrap());
-                    let fixed = crate::voice_vocab::correct(&heard, &terms);
+                    let said = crate::voice_vocab::apply_learned(&heard, &crate::voice_vocab::learned(&state.cfg.data_dir));
+                    let fixed = crate::voice_vocab::correct(&said, &terms);
                     if fixed != heard {
                         v["raw_text"] = json!(heard);
                         v["text"] = json!(fixed);

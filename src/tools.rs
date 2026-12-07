@@ -1901,6 +1901,10 @@ pub fn execute_tool_full(
                 v.to_string()
             })
         }
+        "voice_words" => {
+            let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
+            crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
+        }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
