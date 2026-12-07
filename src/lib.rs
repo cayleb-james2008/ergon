@@ -2536,6 +2536,8 @@ pub struct WriteLedger {
     pub ok_steps: usize,
     /// Non-builtin library skills, tools, or subagents invoked during this run.
     pub used_artifacts: Vec<String>,
+    /// Where a lookup went besides files: the board, the company database, a connected app.
+    pub sources: Vec<String>,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -2558,6 +2560,24 @@ pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<
             !read.iter().any(|r| r == u || base(r) == ub)
         })
         .collect()
+}
+
+/// The last line of an answer: where its facts came from, taken from what the run really opened.
+fn with_sources(summary: String, ledger: &WriteLedger) -> String {
+    let named: Vec<&str> = ledger
+        .read
+        .iter()
+        .filter(|r| !ledger.written.contains(r))
+        .chain(&ledger.sources)
+        .map(String::as_str)
+        .filter(|r| !r.starts_with("tries/") && !summary.contains("\nFrom: "))
+        .collect();
+    if named.is_empty() {
+        return summary;
+    }
+    let more = named.len().saturating_sub(5);
+    let list = named[..named.len() - more].join(", ");
+    format!("{summary}\n\nFrom: {list}{}", if more > 0 { format!(" and {more} more") } else { String::new() })
 }
 
 fn credit_reads(ledger: &mut WriteLedger, args: &Value) {
@@ -2647,6 +2667,16 @@ fn credit_writes(
     dynamic_skills: &std::collections::HashSet<String>,
 ) {
     credit_reads(ledger, args);
+    let looked_in = match tool {
+        "board" => Some("the warehouse board".to_string()),
+        "query_company_db" | "tally_imported" => Some("the company database".to_string()),
+        "company_files" => Some("company files".to_string()),
+        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(str::to_string),
+        _ => None,
+    };
+    if let Some(name) = looked_in.filter(|n| !ledger.sources.contains(n)) {
+        ledger.sources.push(name);
+    }
     match tool {
         "write_file" | "patch_file" | "edit_cells" => {
             if let Some(p) = args["path"].as_str() {
@@ -3803,7 +3833,7 @@ fn run_loop(
                 thoughts_acc.push(done_step);
             }
             return Ok(LoopOutcome {
-                summary,
+                summary: if live.is_some() && allow_delegate { with_sources(summary, ledger) } else { summary },
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
@@ -7312,5 +7342,24 @@ mod v010_hardening_tests {
         assert!(cfg.workspace_dir.join("Weekly Client Digest.md").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod answer_source_tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_ends_with_what_the_run_really_opened() {
+        let mut l = WriteLedger::default();
+        l.read = vec!["orders.csv".into(), "Packing List.csv".into(), "tries/x.md".into()];
+        l.written = vec!["Packing List.csv".into()];
+        l.sources = vec!["the warehouse board".into()];
+        assert_eq!(with_sources("Harbor is due 2026-12-15.".into(), &l), "Harbor is due 2026-12-15.\n\nFrom: orders.csv, the warehouse board");
+        assert_eq!(with_sources("Nothing looked up.".into(), &WriteLedger::default()), "Nothing looked up.");
+        let once = with_sources("A.".into(), &l);
+        assert_eq!(with_sources(once.clone(), &l), once, "never a second From line");
+        l.sources = (1..=7).map(|n| format!("app{n}")).collect();
+        assert!(with_sources("A.".into(), &l).ends_with("From: orders.csv, app1, app2, app3, app4 and 3 more"));
     }
 }

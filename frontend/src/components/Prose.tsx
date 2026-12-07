@@ -33,7 +33,9 @@ export function Prose({ text }: { text: string }) {
   };
   let para: string[] = [];
   const endPara = () => {
-    if (para.length) blocks.push(<p key={blocks.length} className="whitespace-pre-wrap">{bold(para.join("\n"))}</p>);
+    // The "From: ..." line Ergon adds at the end of an answer: where its facts came from.
+    const source = para.length === 1 && para[0].startsWith("From: ");
+    if (para.length) blocks.push(<p key={blocks.length} className={source ? "text-xs text-ink-3" : "whitespace-pre-wrap"}>{bold(para.join("\n"))}</p>);
     para = [];
   };
   for (const line of text.split("\n")) {
