@@ -2416,7 +2416,7 @@ const OWN_RESULT_TOOLS: &[&str] = &[
     "build_tool", "delete_file", "discover_software", "emit_ui_card", "export_file",
     "file_support_ticket", "flag_decision", "suggest_improvement", "publish_website", "improve_library_item", "install_item", "list_dir",
     "list_plugins", "make_spreadsheet", "memory_recall", "memory_reflect", "memory_retain",
-    "move_file", "patch_file", "post_session_board", "publish_skill", "recall_lessons",
+    "move_file", "patch_file", "edit_cells", "post_session_board", "publish_skill", "recall_lessons",
     "record_lesson", "record_workflow", "request_checkpoint", "schedule_task", "request_it_change", "add_my_phone", "test_tool", "tool_help", "update_identity",
     "update_memory", "write_company_memory", "import_records", "write_document", "write_file",
 ];
