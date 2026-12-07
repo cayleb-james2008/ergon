@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
-import { Empty, SectionTitle, WorkFlow } from "@/parts";
+import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText, type SwarmSummary } from "@/lib/v050";
@@ -84,6 +84,24 @@ function DraftEditor({ id, text, onSaved }: { id: string; text: string; onSaved:
       <Button variant="outline" size="sm" className="mt-2" disabled={!value.trim() || value === text} onClick={() => void save()}>Save my changes</Button>
     </details>
   );
+}
+
+const LEARNED_TAGS = ["plan", "ops", "design", "research", "mint", "sky"] as const;
+
+/** A learned note can arrive as raw JSON or a quoted string: show it as plain words with an optional label. */
+function learnedParts(line: string): { label?: string; text: string } {
+  const raw = scrubUserText(line).trim();
+  let obj: unknown = null;
+  try { obj = JSON.parse(raw); } catch { /* plain text */ }
+  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+    const v = Object.entries(obj as Record<string, unknown>).filter(([, x]) => typeof x === "string" || typeof x === "number");
+    const label = v.find(([k]) => /^(kind|type|category|topic|area)$/i.test(k))?.[1];
+    const rest = v.filter(([, x]) => x !== label).map(([, x]) => String(x));
+    return { label: label ? String(label) : undefined, text: rest.join(". ") || raw };
+  }
+  const plain = raw.replace(/^["'\u201c\u2018{[]+|["'\u201d\u2019}\]]+$/g, "").replace(/\\"/g, '"').trim();
+  const m = /^([A-Za-z][\w ]{1,20}):\s+(.+)$/.exec(plain);
+  return m ? { label: m[1], text: m[2]! } : { text: plain };
 }
 
 function Section({ icon, title, count, children }: { icon: LucideIcon; title: string; count?: number; children: ReactNode }) {
@@ -323,10 +341,21 @@ export function Today({
 
               {data.learned_recently.length > 0 && (
                 <Section icon={Brain} title={`What ${agentName} learned about you`}>
-                  <ul className={`${row} flex flex-col gap-1 text-sm text-ink`}>
-                    {data.learned_recently.slice(0, 3).map((line) => (
-                      <li key={line}>{scrubUserText(line)}</li>
-                    ))}
+                  <ul className={`${row} flex flex-col gap-2 text-sm text-ink`}>
+                    {data.learned_recently.slice(0, 3).map((line) => {
+                      const { label, text } = learnedParts(line);
+                      return (
+                        <li key={line} className="flex items-start gap-2.5">
+                          <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-av-sky-bg text-av-sky-fg">
+                            <Bot className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            {label && <span className="mr-2 inline-block align-middle"><Tag k={LEARNED_TAGS[[...label].reduce((a, c) => a + c.charCodeAt(0), 0) % LEARNED_TAGS.length]!}>{label}</Tag></span>}
+                            {text}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </Section>
               )}

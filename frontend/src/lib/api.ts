@@ -4964,23 +4964,6 @@ export async function convertDelegationItem(
   });
 }
 
-export type InteractiveArtifactPayload = {
-  id: string;
-  title?: string;
-  live_url: string;
-  markdown_url: string;
-  created_ms?: number;
-};
-
-export async function publishInteractiveArtifact(payload: {
-  title: string;
-  summary?: string;
-  markdown: string;
-  source_path?: string;
-}): Promise<Res<{ ok?: boolean } & InteractiveArtifactPayload>> {
-  return call("/api/artifacts/publish-interactive", { method: "POST", body: payload });
-}
-
 export type DeliverableAnnotation = {
   id?: string;
   path: string;

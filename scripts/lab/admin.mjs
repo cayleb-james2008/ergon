@@ -29,6 +29,11 @@ await api("/api/plugins/oauth/apps", "PUT", { provider: "microsoft", client_id: 
 // People: everyone in one go, the way the page offers it.
 const me = company.people.find((x) => x.email === company.me), boss = company.people.find((x) => x.title === "Office manager");
 await p.getByRole("button", { name: /^People/ }).or(p.getByRole("link", { name: /^People/ })).first().click();
+const manage = async (what) => {
+  await p.getByRole("button", { name: `Manage ${me.name}` }).click();
+  await p.getByRole("button", { name: `${what} for ${me.name}` }).click();
+};
+await p.getByRole("button", { name: "Manage admin" }).waitFor();
 if (!(await p.getByText("has not signed in yet").count())) {
   await p.locator("#people-lines").fill(company.people.map((x) => `${x.name}, ${x.email}`).join("\n"));
   await p.getByRole("button", { name: /^Review/ }).click();
@@ -36,12 +41,12 @@ if (!(await p.getByText("has not signed in yet").count())) {
 }
 let pass = p.locator("tr", { hasText: me.email }).locator("td").nth(2);
 if (!(await pass.waitFor({ timeout: 60000 }).then(() => 1, () => 0))) {
-  await p.getByRole("button", { name: `Set a new password for ${me.name}` }).click();
+  await manage("Set a new password");
   await pass.waitFor();
 }
 pass = await pass.innerText();
 await p.screenshot({ path: path.join(SHOTS, "people.png"), fullPage: true });
-await p.getByRole("button", { name: `Add a device for ${me.name}` }).click();
+await manage("Add a device");
 await p.getByRole("button", { name: "Make a code" }).click();
 const code = await p.getByLabel(`Computer code for ${me.name}`).inputValue();
 await p.screenshot({ path: path.join(SHOTS, "add-device.png") });

@@ -189,6 +189,12 @@ export function PeoplePanel() {
   const [deviceFor, setDeviceFor] = useState<string | null>(null);
   const [network, setNetwork] = useState<string | null>(null);
 
+  // Questions, passwords and problems appear under a list that may be longer than the screen.
+  const news = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pending.length || created.length || problems.length) news.current?.scrollIntoView({ block: "nearest" });
+  }, [pending, created, problems]);
+
   const reload = useCallback(async () => {
     const [res, k, c] = await Promise.all([
       listAuthUsers(),
@@ -318,7 +324,7 @@ export function PeoplePanel() {
 
   const keyText = (u: AuthUserRecord) => {
     const k = keys[u.id];
-    if (!k?.has_key) return companyKey ? "Uses the company AI key" : "No AI key";
+    if (!k?.has_key) return companyKey ? "" : "No AI key";
     if (!k.check) return `AI key ${k.key_hint} not tested`;
     return k.check.ok ? `AI key ${k.key_hint} works` : `AI key not working${k.check.error ? `: ${k.check.error}` : ""}`;
   };
@@ -328,7 +334,8 @@ export function PeoplePanel() {
     setBusy(false);
     if (!r.ok) return toast.error(r.error || "That did not work.");
     setKeys((cur) => ({ ...cur, [r.data.user_id]: r.data }));
-    toast.success(done);
+    if (r.data.check && !r.data.check.ok) toast.error(`The AI company refused this key${r.data.check.error ? `: ${r.data.check.error}` : ""}. Check it and try again.`);
+    else toast.success(done);
   };
   const saveKey = async (e: FormEvent, u: AuthUserRecord) => {
     e.preventDefault();
@@ -369,7 +376,7 @@ export function PeoplePanel() {
                         </div>
                         <div className="flex flex-wrap items-center gap-x-1.5 text-sm break-words text-ink-2 [overflow-wrap:anywhere]">
                           <Dot className={u.disabled ? "bg-track" : u.last_login_ms ? "bg-dot-green" : "bg-dot-amber"} />
-                          {roleLabel(u.role)}, {u.last_login_ms ? `last signed in ${when(u.last_login_ms)}` : "has not signed in yet"}. {keyText(u)}
+                          {roleLabel(u.role)}, {u.last_login_ms ? `last signed in ${when(u.last_login_ms)}` : "has not signed in yet"}{keyText(u) && `. ${keyText(u)}`}
                         </div>
                       </div>
                     </div>
@@ -477,7 +484,7 @@ export function PeoplePanel() {
           </div>
         </form>
 
-        <div aria-live="polite" className="flex flex-col gap-2">
+        <div ref={news} aria-live="polite" className="flex scroll-mb-6 flex-col gap-2">
           {problems.length > 0 && (
             <ul role="alert" className="rounded-md bg-tag-dev-bg px-3 py-2 text-xs font-medium text-destructive-foreground">
               {problems.map((p) => (

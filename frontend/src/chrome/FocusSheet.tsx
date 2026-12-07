@@ -243,7 +243,7 @@ export function VaulBottomDrawer({
       {trigger && <Drawer.Trigger asChild>{trigger}</Drawer.Trigger>}
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 z-50 bg-ink/40" />
-        <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-w-xl flex-col rounded-t-panel border-t border-hairline bg-surface p-5 text-ink shadow-lift focus-visible:outline-2 focus-visible:outline-ring">
+        <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[92dvh] max-w-xl flex-col overflow-y-auto rounded-t-panel border-t border-hairline bg-surface p-5 text-ink shadow-lift focus-visible:outline-2 focus-visible:outline-ring">
           <Drawer.Handle className="mb-3 !h-1.5 !w-10 !bg-track" />
           {children}
         </Drawer.Content>

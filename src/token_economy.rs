@@ -623,10 +623,12 @@ pub fn should_fold_optional_tool(
 /// and approval tools. The rest are listed by name once a person's agent has
 /// gone a while without them, and `tool_help` gives their full description.
 const CORE_BUILTIN_TOOLS: &[&str] = &[
-    "list_dir", "read_file", "write_file", "patch_file", "move_file", "delete_file", "search_files",
+    "list_dir", "read_file", "write_file", "patch_file", "edit_cells", "move_file", "delete_file", "search_files",
     "search_vault", "fetch_url", "write_document", "make_spreadsheet", "export_file", "update_memory",
     "memory_recall", "memory_retain", "recall_lessons", "record_lesson", "flag_decision",
     "request_checkpoint", "emit_ui_card", "file_support_ticket", "delegate", "desktop_action", "run_plugin_action",
+    // The company's records and the demo's everyday asks: a model that sees these folded decides it cannot call them.
+    "query_company_db", "import_records", "board", "company_files", "query_table", "invoke_connector", "learn_task", "build_tool", "test_tool",
 ];
 static TOOL_HELP: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
@@ -1225,5 +1227,12 @@ mod tests {
         assert!(!folded.contains("- reconcile_ledger {"));
         assert!(folded.contains("tool_help {\"name\": \"...\"} — how to call one of your other built-in tools: reconcile_ledger.\n         SUBAGENTS:\n- researcher — finds things."));
         assert!(builtin_tool_help("reconcile_ledger").unwrap().contains("reconcile ledgers"));
+    }
+    #[test]
+    fn the_board_and_company_records_tools_never_fold() {
+        let prompt = "TOOLS:\n- board {\"action\": \"get\"} — the board.\n- import_records {\"table\": \"x\"} — records.\n- reconcile_ledger {} — ledgers.\n".to_string();
+        let st = TokenEconomyState { total_runs: 50, ..Default::default() };
+        let folded = fold_builtin_tools(prompt, &st, Some("move the Line C card"));
+        assert!(folded.contains("- board {") && folded.contains("- import_records {") && !folded.contains("- reconcile_ledger {"));
     }
 }

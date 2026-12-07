@@ -191,3 +191,66 @@ fn learn_example_tool_runs_as_shown() {
     assert!(std::fs::read_to_string(cfg.workspace_dir.join("weekly-sales.md")).unwrap().contains("Ben,20"));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn string_methods_named_in_the_missing_method_hint_exist() {
+    let (root, cfg) = config("rune-hint");
+    let src = r#"pub fn main() {
+        let s = " A,b ".trim();
+        let parts = s.split(",").collect::<Vec>();
+        let n = "2.5".parse::<f64>().unwrap() + 1.0;
+        let i = "3".parse::<i64>().unwrap();
+        `${parts[1]} ${s.contains("A")} ${s.starts_with("A")} ${s.ends_with("b")} ${s.replace(",", ";")} ${s.to_lowercase()} ${s.to_uppercase()} ${s.len()} ${n} ${i}`
+    }"#;
+    let out = skills::run_library_skill(&cfg, src, &[]).unwrap();
+    assert_eq!(out, "b true true true A;b a,b A,B 3 3.5 3");
+    let err = skills::run_library_skill(&cfg, r#"pub fn main() { "x".trim_start_matches("x") }"#, &[]).unwrap_err();
+    assert!(err.contains("that method does not exist"), "{err}");
+    let err = skills::run_library_skill(&cfg, "pub fn main() { let t = `x`; host_workspace_write(\"a.txt\", t); t }", &[]).unwrap_err();
+    assert!(err.contains(".clone()"), "{err}");
+    let err = skills::run_library_skill(&cfg, "pub fn main() {\n    let x = 1 2\n}", &[]).unwrap_err();
+    assert!(err.contains("line 2") && err.contains("in `let x = 1 2`"), "{err}");
+    let err = skills::run_library_skill(&cfg, "pub fn main() { let n = \"2\".parse::<f64>() * 2.0; `${n}` }", &[]).unwrap_err();
+    assert!(err.contains(".unwrap_or(0.0)"), "{err}");
+    let err = skills::run_library_skill(&cfg, "fn run() { `x` }", &[]).unwrap_err();
+    assert!(err.contains("pub fn main("), "{err}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_tool_runs_other_library_tools_so_steps_compose_into_a_workflow() {
+    let (root, cfg) = config("compose");
+    std::fs::write(cfg.workspace_dir.join("sales.csv"), "rep,amount\nAna,100.10\nBen,20\nAna,5.25\n").unwrap();
+    let mut lib = Library::load(&cfg.data_dir);
+    let step = lib.publish_skill("Weekly sales", "x", vec!["path".into()], ergon_rs::tools::LEARN_EXAMPLE.to_string(), "alice").unwrap();
+    let shout = lib.publish_skill("Shout", "x", vec!["text".into()], "pub fn main(t) { t.to_uppercase() }".to_string(), "alice").unwrap();
+    lib.save(&cfg.data_dir);
+    let day = format!(
+        r#"pub fn main(path) {{
+            let report = host_run_tool("{}", [path]);
+            if report.starts_with("error") {{ return report; }}
+            let loud = host_run_tool("{}", ["done"]);
+            `${{loud}}: ${{report.len() > 0}}`
+        }}"#,
+        step.id, shout.id
+    );
+    assert_eq!(skills::run_library_skill(&cfg, &day, &["sales.csv".into()]).unwrap(), "DONE: true");
+    assert!(std::fs::read_to_string(cfg.workspace_dir.join("weekly-sales.md")).unwrap().contains("Total: 125.35"));
+    let err = skills::run_library_skill(&cfg, r#"pub fn main() { host_run_tool("nope", []) }"#, &[]).unwrap_err();
+    assert!(err.contains("no library tool with id 'nope'"), "{err}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_coworker_is_pointed_at_the_tool_a_colleague_taught() {
+    let (root, cfg) = config("coworker-finds");
+    let mut lib = Library::load(&cfg.data_dir);
+    lib.publish_tool("month-end-billable-invoices", "Totals billable hours per client and drafts an invoice per client", vec!["path".into()], "pub fn main(path) { path }".into(), vec![], Value::Null, "pat").unwrap();
+    lib.save(&cfg.data_dir);
+    assert_eq!(lib.search("billable hours invoices")[0].name, "month-end-billable-invoices", "searched in the person's own words");
+    let prompt = ergon_rs::system_prompt_for_thread(&cfg, &[], "t1", Some("Can you do the month end invoices from the billable hours sheet?"));
+    assert!(prompt.contains("MAY ALREADY DO THIS TASK") && prompt.contains("month-end-billable-invoices"), "the coworker's prompt names it");
+    let unrelated = ergon_rs::system_prompt_for_thread(&cfg, &[], "t2", Some("Book a flight to Denver for Thursday"));
+    assert!(!unrelated.contains("MAY ALREADY DO THIS TASK"));
+    let _ = std::fs::remove_dir_all(root);
+}

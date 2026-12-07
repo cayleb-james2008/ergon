@@ -6,7 +6,8 @@ import { Empty, SectionTitle } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
-import { useStyledTool } from "@/lib/toolFrame";
+import { ToolFrame } from "@/views/ToolFrame";
+import { CompanyFiles } from "@/views/CompanyFiles";
 
 type Item = {
   id: string;
@@ -27,14 +28,13 @@ const ORIGIN_LABEL = { baseline: null, improved: "Improved by agents", learned: 
 const ICONS: Record<string, LucideIcon> = { app: Globe, skill: Sparkles, tool: Wrench, subagent: Bot };
 
 /** `files` undefined: only the shared tools (the manager page). `children` sits under the heading. */
-export function Library({ files, title = "Library", intro = "Tools your company shares. One tap to use any of them.", children }: {
+export function Library({ files, title = "Library", intro = "Tools and files your company shares.", children }: {
   files?: WorkspaceFile[]; title?: string; intro?: string; children?: ReactNode;
 }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<Item | null>(null);
-  const tool = useStyledTool(open?.url);
 
   const load = useCallback(async () => {
     const [lib, suite] = await Promise.all([
@@ -57,7 +57,9 @@ export function Library({ files, title = "Library", intro = "Tools your company 
     await load();
   };
 
-  const shared = (items ?? []).filter((i) => !i.builtin);
+  // The company's own apps (they have a page of their own) come first and open right here.
+  const apps = (items ?? []).filter((i) => !i.builtin && i.url);
+  const shared = (items ?? []).filter((i) => !i.builtin && !i.url);
   const builtin = (items ?? []).filter((i) => i.builtin);
 
   const grid = (list: Item[]) => (
@@ -71,8 +73,13 @@ export function Library({ files, title = "Library", intro = "Tools your company 
               <Icon className="size-5 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
               <h3 className="min-w-0 break-words text-ui font-medium text-ink">{scrubUserText(item.name)}</h3>
             </div>
+            {item.url && (
+              <div aria-hidden="true" inert className="pointer-events-none relative aspect-[16/10] overflow-hidden rounded-lg border border-hairline bg-canvas">
+                <ToolFrame name={`${item.name} preview`} url={item.url} className="absolute left-0 top-0 h-[400%] w-[400%] origin-top-left scale-[.25]" />
+              </div>
+            )}
             <p className="line-clamp-3 flex-1 text-sm text-ink-2">{scrubUserText(item.description)}</p>
-            {(() => { const meta = [item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(", "); return meta && <p className="text-sm text-ink-2">{meta}</p>; })()}
+            {!item.url && (() => { const meta = [item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(", "); return meta && <p className="text-sm text-ink-2">{meta}</p>; })()}
             {item.test_report?.all_passed && <p className="text-sm text-ink-2">Passed its tests</p>}
             {has ? (
               item.url ? (
@@ -92,6 +99,21 @@ export function Library({ files, title = "Library", intro = "Tools your company 
     </ul>
   );
 
+  if (open?.url) {
+    return (
+      <section aria-label={open.name} className="flex min-h-0 w-full min-w-0 flex-1 flex-col gap-2 bg-canvas p-3 sm:p-4" data-testid="company-app">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="min-w-0 truncate text-base font-medium text-ink">{scrubUserText(open.name)}</h1>
+          <Button size="sm" variant="outline" onClick={() => setOpen(null)}>
+            <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden="true" />
+            Back to library
+          </Button>
+        </div>
+        <ToolFrame name={open.name} url={open.url} className="min-h-[70vh] w-full flex-1 rounded-xl border border-hairline bg-surface" />
+      </section>
+    );
+  }
+
   return (
     <section id="library-view" aria-label="Library" className="min-h-0 w-full min-w-0 flex-1 overflow-y-auto bg-canvas px-4 py-5 sm:px-8 sm:py-8">
       <div className="mx-auto flex w-full max-w-[960px] min-w-0 flex-col gap-8">
@@ -103,21 +125,14 @@ export function Library({ files, title = "Library", intro = "Tools your company 
         </header>
         {children}
 
-        {open?.url && (
-          <section aria-label={open.name} className="flex min-w-0 flex-col gap-2" data-testid="company-app">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-medium text-ink">{scrubUserText(open.name)}</h2>
-              <Button size="sm" variant="outline" onClick={() => setOpen(null)}>
-                <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden="true" />
-                Back to library
-              </Button>
-            </div>
-            {tool.ready && <iframe
-              title={open.name}
-              {...(tool.doc !== null ? { srcDoc: tool.doc, sandbox: "allow-scripts allow-forms allow-popups" } : { src: open.url, sandbox: "allow-scripts allow-forms allow-same-origin allow-popups" })}
-              className="h-[70vh] w-full rounded-xl border border-hairline bg-surface" />}
+        {apps.length > 0 && (
+          <section aria-label="Company apps" className="flex flex-col gap-2.5">
+            <SectionTitle icon={Globe} title="Company apps" />
+            {grid(apps)}
           </section>
         )}
+
+        <CompanyFiles />
 
         <section aria-label="Shared by your company" className="flex flex-col gap-2.5">
           <SectionTitle icon={Users} title="Shared by your company" />

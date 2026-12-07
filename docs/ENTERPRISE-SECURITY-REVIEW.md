@@ -49,7 +49,7 @@ One Ergon process listens on one TCP port. It does not listen on UDP, does not o
 
 Every response carries (Verified, `http-surface.txt`):
 
-`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()`, `Cache-Control: no-store` on JSON, and **`Strict-Transport-Security: max-age=31536000; includeSubDomains`** whenever the request came over HTTPS (including when TLS ends at the proxy; this change fixed a gap where HSTS was only sent for TLS terminated by Ergon itself). There is no `Server` or `X-Powered-By` header.
+`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `Permissions-Policy: camera=(), microphone=(self), geolocation=(), payment=(), usb=()`, `Cache-Control: no-store` on JSON, and **`Strict-Transport-Security: max-age=31536000; includeSubDomains`** whenever the request came over HTTPS (including when TLS ends at the proxy; this change fixed a gap where HSTS was only sent for TLS terminated by Ergon itself). There is no `Server` or `X-Powered-By` header.
 
 The page carries a Content-Security-Policy: `default-src 'self'`, scripts only from the page itself plus two hashed inline blocks, `object-src 'none'`, `base-uri 'none'`, `frame-ancestors 'none'`, `form-action 'self'`.
 

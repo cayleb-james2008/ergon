@@ -1,5 +1,5 @@
 import { type ReactNode } from "react";
-import { Columns2, Command as CommandIcon, PanelRight, Search } from "lucide-react";
+import { PanelRight, PanelRightOpen, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -48,25 +48,22 @@ export function TopBar({
 
 
       <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+        {face === "chat" && (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button variant="ghost" size="sm" aria-label="Workspace" aria-pressed={splitPane} onClick={onToggleSplit} className={cn(splitPane && "bg-board text-ink")}>
+                  <PanelRightOpen className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="hidden sm:inline">Workspace</span>
+                </Button>
+              }
+            />
+            <TooltipContent>Watch your agent, browse files, open company apps</TooltipContent>
+          </Tooltip>
+        )}
 
         {uiMode === "advanced" && (
           <>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant={splitPane ? "secondary" : "ghost"}
-                    size="sm"
-                    onClick={onToggleSplit}
-                    className={cn("hidden xl:inline-flex", splitPane && "bg-board text-ink")}
-                  >
-                    <Columns2 className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                    <span>Split</span>
-                  </Button>
-                }
-              />
-              <TooltipContent>Split Chat and Live View side by side</TooltipContent>
-            </Tooltip>
 
             <Tooltip>
               <TooltipTrigger
@@ -89,13 +86,12 @@ export function TopBar({
                     aria-label="Open command menu"
                     onClick={onOpenCommandMenu}
                   >
-                    <Search className="size-3.5 text-icon sm:hidden" strokeWidth={1.5} aria-hidden="true" />
-                    <CommandIcon className="hidden size-3.5 text-icon sm:inline" strokeWidth={1.5} aria-hidden="true" />
-                    <Kbd className="hidden sm:inline-flex">⌘K</Kbd>
+                    <Search className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
+                    <Kbd className="hidden sm:inline-flex">Ctrl K</Kbd>
                   </Button>
                 }
               />
-              <TooltipContent>Search tasks and commands (Cmd+K)</TooltipContent>
+              <TooltipContent>Search tasks and commands (Ctrl+K)</TooltipContent>
             </Tooltip>
           </>
         )}

@@ -11,7 +11,7 @@ in for real addresses without touching anything outside:
 Nothing in here reaches a real mailbox: the real Microsoft names resolve to this process, and lab.py blocks mail ports.
 """
 import base64, datetime, hashlib, http.client, http.server, ipaddress, json, os, queue, random, re, secrets, shutil, socket, ssl, struct
-import subprocess, sys, threading, time, urllib.parse, urllib.request
+import subprocess, sys, threading, time, urllib.parse, urllib.request, zoneinfo
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -329,6 +329,18 @@ def send(me, to, subject, text):
     sent_copy(me, to, subject, text)
 
 
+EASTERN = "Eastern Standard Time"  # what Windows calls it; the one zone these companies are in
+
+
+def in_zone(e, prefer):
+    """Microsoft gives times in UTC unless the app asks for a zone."""
+    e = {**e, "originalStartTimeZone": EASTERN}
+    if f'outlook.timezone="{EASTERN}"' not in prefer:
+        return e
+    local = lambda t: datetime.datetime.fromisoformat(t["dateTime"][:19] + "+00:00").astimezone(zoneinfo.ZoneInfo("America/New_York"))
+    return {**e, **{k: {"dateTime": f"{local(e[k]):%Y-%m-%dT%H:%M:%S}.0000000", "timeZone": EASTERN} for k in ("start", "end")}}
+
+
 def first_day():
     """The mail and calendar the company already had."""
     for m in CONF.get("mail", []):
@@ -440,7 +452,7 @@ class Graph(Handler):
                 if "startDateTime" not in q or "endDateTime" not in q:
                     return self.out(400, graph_err("ErrorInvalidParameter", "This request requires a time window specified by the query string parameters StartDateTime and EndDateTime."))
                 evs = [e for e in evs if e["start"]["dateTime"][:19] < q["endDateTime"][:19] and e["end"]["dateTime"][:19] > q["startDateTime"][:19]]
-            return self.page(u, q, evs, None)
+            return self.page(u, q, [in_zone(e, self.headers.get("Prefer", "")) for e in evs], None)
         if path.startswith("/me/drive/") or path == "/me/joinedTeams":
             return self.out(200, {"value": []})
         self.out(404, graph_err("ResourceNotFound", f"Resource not found for the segment '{path}'."))
@@ -448,7 +460,11 @@ class Graph(Handler):
     def page(self, u, q, items, default_desc):
         items = list(items)
         if s := q.get("$search", "").strip('"').lower():
-            items = [m for m in items if s in json.dumps(m).lower()]
+            # Like the real one: every word has to begin a word somewhere, in any order; from: and subject: look only there.
+            def has(m, w):
+                f, _, v = w.rpartition(":")
+                return re.search(r"\b" + re.escape(v), json.dumps(m.get(f, "") if f else m, ensure_ascii=False).lower().replace("\\n", " "))
+            items = [m for m in items if all(has(m, w) for w in s.replace('"', "").split() if w != "and")]
         for field, op, v in re.findall(r"(\w+) (ge|gt|le|lt) (\S+)", q.get("$filter", "")):
             items = [m for m in items if {"ge": m[field] >= v, "gt": m[field] > v, "le": m[field] <= v, "lt": m[field] < v}[op]]
         if o := q.get("$orderby"):

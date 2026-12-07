@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarClock, Check, Clock, Globe, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, Clock, FolderOpen, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
+import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
+import type { WorkspaceFile } from "@/lib/api";
+import { Prose } from "@/components/Prose";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,16 +22,15 @@ import { PhasePill, Tag } from "@/parts";
 import { announce } from "@/lib/announce";
 import {
   adoptBreakthrough,
+  call,
   createGoal,
   getGoals,
   getPlaybookRecommendations,
-  publishInteractiveArtifact,
   quickScheduleRoutine,
   shareBreakthrough,
   stopGoal,
   tickGoal,
   type GoalLoop,
-  type InteractiveArtifactPayload,
   type PlaybookRecommendation,
 } from "@/lib/api";
 import {
@@ -39,7 +41,6 @@ import {
   type UiCardActionPayload,
 } from "@/lib/v050";
 import { cn } from "@/lib/utils";
-import { PublishedLinks } from "@/cards/PublishedLinks";
 
 const FALLBACK_STARTERS: PlaybookRecommendation[] = [
   {
@@ -125,7 +126,9 @@ export function ChatSpine({
   onUploadFiles,
   onCardAction,
   onOpenLiveView,
+  files = [],
 }: {
+  files?: WorkspaceFile[];
   threadId: string;
   identity: AgentIdentity;
   messages: ChatMessageEntry[];
@@ -165,8 +168,8 @@ export function ChatSpine({
   const [scheduleName, setScheduleName] = useState("");
   const [scheduling, setScheduling] = useState(false);
   const [scheduledIds, setScheduledIds] = useState<Record<string, string>>({});
-  const [publishingMsgId, setPublishingMsgId] = useState<string | null>(null);
-  const [publishedByMsg, setPublishedByMsg] = useState<Record<string, InteractiveArtifactPayload>>({});
+  const [savingMsgId, setSavingMsgId] = useState<string | null>(null);
+  const [savedMsgs, setSavedMsgs] = useState<Set<string>>(new Set());
 
   const [goalPanelOpen, setGoalPanelOpen] = useState(false);
   const [goals, setGoals] = useState<GoalLoop[]>([]);
@@ -245,15 +248,20 @@ export function ChatSpine({
     }
   }, [busy, thoughts.length]);
 
+  // A new answer or card: show it from the question down, so a long one starts at its first line.
+  useEffect(() => {
+    const asked = scrollRef.current?.querySelectorAll("[data-asked]");
+    asked?.[asked.length - 1]?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [messages.length, busy]);
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (e.nativeEvent.isComposing || e.keyCode === 229) {
         return;
       }
-      if (!busy && !uploading && draft.trim()) {
-        void onSend();
-      }
+      if (busy && draft.trim()) toast.info("Still working on your last ask. Press Stop to cancel it, or wait for the answer.");
+      else if (!busy && !uploading && draft.trim()) void onSend();
     }
   };
 
@@ -403,19 +411,16 @@ export function ChatSpine({
                   setActiveAction({ msgId: msg.id, mode: "schedule" });
                 };
 
-                const handlePublishInteractiveReply = async () => {
-                  setPublishingMsgId(msg.id);
-                  const res = await publishInteractiveArtifact({
-                    title: summarizeForTitle(prevUserPrompt),
-                    summary: summarizeForTitle(msg.content),
-                    markdown: msg.content,
-                  });
-                  setPublishingMsgId(null);
+                const saveReplyToCompanyFiles = async () => {
+                  setSavingMsgId(msg.id);
+                  const name = summarizeForTitle(prevUserPrompt).replace(/[^\w ()-]+/g, "").trim().slice(0, 80) || "Reply";
+                  const res = await call("/api/company/files", { method: "POST", body: { path: `${name}.md`, content: msg.content } });
+                  setSavingMsgId(null);
                   if (res.ok) {
-                    setPublishedByMsg((prev) => ({ ...prev, [msg.id]: res.data }));
-                    toast.success("Shared as a page.");
+                    setSavedMsgs((prev) => new Set(prev).add(msg.id));
+                    toast.success("Saved to the company files.");
                   } else {
-                    toast.error(res.error || "Could not share it as a page.");
+                    toast.error(res.error || "Could not save it to the company files.");
                   }
                 };
 
@@ -460,6 +465,7 @@ export function ChatSpine({
                 return (
                   <article
                     key={msg.id}
+                    data-asked={isUser || undefined}
                     className={cn(
                       "flex w-full min-w-0 max-w-full flex-col gap-2.5",
                       isUser ? "items-end" : "items-start"
@@ -474,7 +480,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {scrubUserText(msg.content)}
+                        {isUser ? scrubUserText(msg.content) : <Prose text={scrubUserText(msg.content)} />}
                       </div>
                     )}
 
@@ -501,6 +507,21 @@ export function ChatSpine({
                         ))}
                       </div>
                     )}
+
+                    {isCompletedAssistant && (() => {
+                      // Files the answer names ride along as small cards, so they open in one tap.
+                      const text = msg.content.toLowerCase();
+                      const named = files.filter((f) => f.name && text.includes(f.name.toLowerCase())).slice(0, 4);
+                      return named.length > 0 && (
+                        <ul className="flex w-full min-w-0 flex-wrap gap-2" aria-label="Files in this answer">
+                          {named.map((f) => (
+                            <li key={f.path} className="min-w-0 max-w-full rounded-xl border border-hairline bg-surface p-1">
+                              <FilePreviewTrigger file={f} />
+                            </li>
+                          ))}
+                        </ul>
+                      );
+                    })()}
 
                     {msg.mcp_app_url && (
                       <div className="w-full min-w-0 max-w-full">
@@ -546,20 +567,15 @@ export function ChatSpine({
                           <Button
                             variant="ghost"
                             size="xs"
-                            loading={publishingMsgId === msg.id}
-                            onClick={() => void handlePublishInteractiveReply()}
+                            loading={savingMsgId === msg.id}
+                            onClick={() => void saveReplyToCompanyFiles()}
                             className="h-7 gap-1.5 px-2 text-xs text-ink-2 hover:text-ink"
                           >
-                            <Globe className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                            <span>
-                              {publishedByMsg[msg.id] ? "Update shared page" : "Share as a page"}
-                            </span>
+                            <FolderOpen className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                            <span>{savedMsgs.has(msg.id) ? "Saved to company files" : "Save to company files"}</span>
                           </Button>
                         </div>
 
-                        {publishedByMsg[msg.id] && (
-                          <PublishedLinks page={publishedByMsg[msg.id]} />
-                        )}
 
                         {isSharing && (
                           <form

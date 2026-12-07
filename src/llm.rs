@@ -493,6 +493,14 @@ fn ran_on(text: &str, len_before: usize) -> bool {
         && !text[objects.byte_offset()..].trim().is_empty()
 }
 
+/// Whether a streamed reply is stuck on one short piece, over and over. Seen with a real model: 200 KB of the same
+/// tag, three minutes of waiting. What came before it is judged like any other reply.
+fn stuck(text: &str) -> bool {
+    let b = text.as_bytes();
+    let Some(tail) = b.len().checked_sub(3000).map(|from| &b[from..]) else { return false };
+    (1..=100).any(|p| tail[p..] == tail[..tail.len() - p])
+}
+
 fn finalize_sse_reply(
     content_buf: &str,
     tool_calls: &BTreeMap<usize, SseToolCallAccum>,
@@ -637,7 +645,8 @@ const QUOTA_WORDS: &[&str] = &[
 ];
 
 fn looks_like_quota_text(raw: &str) -> bool {
-    let l = raw.to_ascii_lowercase();
+    // "Rate limit exceeded" is a busy minute, not an empty plan: it clears with a wait.
+    let l = raw.to_ascii_lowercase().replace("rate limit exceeded", "");
     QUOTA_WORDS.iter().any(|w| l.contains(w))
 }
 
@@ -731,6 +740,19 @@ pub fn think_next_step(on: bool) {
     THINK.with(|t| t.set(on));
 }
 
+/// Whether a failed call is the service's passing trouble (overloaded, rate limited, unreachable).
+pub fn may_pass(friendly: &str) -> bool {
+    ["The AI model service is busy", "The AI model service is having trouble", "Ergon could not reach the AI model"]
+        .iter()
+        .any(|p| friendly.starts_with(p))
+}
+
+/// How long a task waits for a service in trouble before it gives up. A model on this computer is down, not busy.
+pub fn patience(cfg: &Config) -> std::time::Duration {
+    let secs = std::env::var("ERGON_MODEL_PATIENCE_SECS").ok().and_then(|v| v.trim().parse().ok());
+    std::time::Duration::from_secs(secs.unwrap_or(if crate::is_loopback_url(&cfg.model_base_url) { 0 } else { 120 }))
+}
+
 pub fn call_model_with_usage_streaming(
     cfg: &Config,
     session: &str,
@@ -762,11 +784,77 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
+/// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
     session: &str,
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    let out = call_in_line(cfg, session, messages, stream_target);
+    let Err(e) = &out else { return out };
+    if !(looks_like_quota_text(e) || e.contains("HTTP 402")) {
+        return out;
+    }
+    let own = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
+    crate::model_gate::mark_out_of_quota(&own);
+    match crate::model_gate::fallback_for(&own) {
+        Some((base, id, key)) => {
+            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's model instead");
+            let company = Config { model_base_url: base, model_id: id, api_key: key, ..cfg.clone() };
+            call_in_line(&company, session, messages, stream_target)
+        }
+        _ => out,
+    }
+}
+
+/// Waits its turn in the shared line for this key (fair per person: each person's data folder is their own), tells the person if it has to wait, then calls the model.
+fn call_in_line(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    let lane = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
+    let note = |done: bool, ahead: usize| {
+        if let Some(t) = stream_target {
+            t.events.publish(
+                "thought_delta",
+                t.person_id,
+                t.run_id,
+                t.thread_id,
+                json!({
+                    "run_id": t.run_id, "thread_id": t.thread_id, "agent": "ergon", "id": format!("{}-line", t.run_id),
+                    "stage": "Waiting for the AI",
+                    "text": if done { "Your turn came up.".to_string() } else {
+                        format!("Many people are using the AI right now. Yours is in line ({ahead} ahead) and will start by itself.") },
+                    "elapsed_ms": 0, "done": done, "ts_ms": crate::records::now_millis(),
+                }),
+            );
+        }
+    };
+    let mut waited = false;
+    let permit = crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
+        waited = true;
+        note(false, ahead);
+    })?;
+    if waited {
+        note(true, 0);
+    }
+    let out = call_model_inner(cfg, session, messages, stream_target, &lane);
+    if out.is_ok() {
+        crate::model_gate::calm(&lane);
+    }
+    drop(permit);
+    out
+}
+
+fn call_model_inner(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+    lane: &str,
 ) -> Result<(Value, ModelCallUsage), String> {
     if !cfg.model_configured() {
         return Err(NO_KEY_ERROR.to_string());
@@ -848,11 +936,13 @@ fn call_model_with_usage_streaming_raw(
             r
         };
         let can_retry = attempt < MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
+        // "Slow down" answers get more tries: the shared line already paces everyone.
+        let can_retry_busy = attempt < 3 * MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
         match req.send_json(payload.clone()) {
             Ok(r) => break r,
             // A 429 that says the plan is out of quota will not clear in a few
             // seconds: report it now instead of waiting through the retries.
-            Err(ureq::Error::Status(429, r)) if can_retry => {
+            Err(ureq::Error::Status(429, r)) if can_retry_busy => {
                 let retry_after = r.header("retry-after").map(str::to_string);
                 let body = r.into_string().unwrap_or_default();
                 if looks_like_quota_text(&body) {
@@ -861,7 +951,10 @@ fn call_model_with_usage_streaming_raw(
                         truncate(&body, 400)
                     ));
                 }
-                let wait = retry_delay(attempt, retry_after.as_deref());
+                // A per-minute limit needs longer than a blip: 6 s, 16 s, 36 s unless the service says. The
+                // whole key pauses for it together.
+                let wait = retry_after.as_deref().map_or(retry_delay(attempt, None) * 4, |v| retry_delay(attempt, Some(v)));
+                crate::model_gate::slow_down(lane, Some(wait));
                 crate::logging::warn(
                     "ergon::model",
                     &format!(
@@ -966,7 +1059,7 @@ fn call_model_with_usage_streaming_raw(
                     stream_target,
                 )
             };
-            if done || ran_on(&content_buf, len_before) {
+            if done || ran_on(&content_buf, len_before) || (content_buf.len() > len_before && stuck(&content_buf)) {
                 break;
             }
         }
@@ -1150,6 +1243,9 @@ fn tagged_tool_call(s: &str) -> Option<Value> {
     (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
 }
 
+/// How the error for a reply in prose starts; what the model said follows.
+pub const NOT_JSON: &str = "model reply was not a JSON object:";
+
 /// Parse one model reply: exactly one JSON object, either a tool call or
 /// done. Tolerates ```json fences or brief wrapper prose around the object.
 pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
@@ -1178,12 +1274,22 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
             }
         }
     }
-    Err(format!("model reply was not a JSON object: {}", truncate(raw, 300)))
+    Err(format!("{NOT_JSON} {}", truncate(raw, 1500)))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_model_reply, ran_on};
+    use super::{parse_model_reply, ran_on, stuck};
+
+    #[test]
+    fn a_reply_stuck_on_one_piece_is_noticed() {
+        let call = "I will fix the quote.<tool_call>patch_file<arg_key>path";
+        assert!(stuck(&format!("{call}{}", "</arg_key:6124c78e>".repeat(200))));
+        assert!(!stuck(&format!("{call}{}", "</arg_key:6124c78e>".repeat(20))), "a short repeat is still a reply");
+        let table: String = (0..400).map(|n| format!("| KS-{n} | chair | {} |\n", n * 3)).collect();
+        assert!(!stuck(&table), "rows that differ are work, not a loop");
+    }
+
     use serde_json::json;
 
     #[test]

@@ -204,10 +204,16 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
         "vcf" => open_vcf(&full()?),
         "txt" if tabular_text(&full()?) => open_csv(&full()?, b'\t'),
         "txt" | "md" => document(rel, std::fs::read_to_string(full()?).map_err(|e| e.to_string())?.split("\n\n").map(str::to_string).collect()),
-        "pdf" => {
-            let bytes = std::fs::read(full()?).map_err(|e| e.to_string())?;
-            document(rel, crate::docs::pdf_extract_pages_raw(&bytes)?)
+        // "sheet": "table" (or "table2") imports a table read off a scan, with its first row as the columns.
+        "pdf" | "png" | "jpg" | "jpeg" if sheet.is_some_and(|s| s.starts_with("table")) => {
+            let n = sheet.and_then(|s| s[5..].parse::<usize>().ok()).unwrap_or(1);
+            let mut found = crate::ocr::document_tables(&full()?)?;
+            if n == 0 || n > found.len() { return Err(format!("{rel} has {} table(s)", found.len())); }
+            let mut rows = found.swap_remove(n - 1);
+            let columns = rows.remove(0);
+            rows_from_json(&json!(columns), &json!(rows))
         }
+        "pdf" | "png" | "jpg" | "jpeg" => document(rel, crate::ocr::document_pages(&full()?)?),
         "xlsx" | "xlsm" | "json" => {
             let t = tables::load_table(cfg, rel, sheet)?;
             Ok(Table { columns: t.columns, rows: Box::new(t.rows.into_iter().map(Ok)) })
@@ -224,14 +230,16 @@ fn tabular_text(p: &Path) -> bool {
 }
 
 /// A document as rows of file, part and text: one row per PDF page, or per run of paragraphs (about 4,000 characters) in plain text.
-// shortcut: a PDF page with no text layer (a scan) becomes a row with a note, until the OCR step lands.
+// A scanned page nothing could read (no add-on installed) becomes a row with a note.
 fn document(rel: &str, parts: Vec<String>) -> Result<Table, String> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut run = String::new();
+    let low = rel.to_ascii_lowercase();
+    let prose = low.ends_with(".txt") || low.ends_with(".md");
     for part in parts {
         let part = part.trim();
-        if part.is_empty() { if !rel.ends_with(".pdf") { continue; } else { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), "[no text on this page: a scan that needs reading by OCR]".into()]); continue; } }
-        if rel.ends_with(".pdf") { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), part.into()]); continue; }
+        if part.is_empty() { if prose { continue; } else { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), "[no text on this page: a scan that needs reading by OCR]".into()]); continue; } }
+        if !prose { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), part.into()]); continue; }
         if !run.is_empty() && run.len() + part.len() > 4000 { rows.push(vec![rel.into(), (rows.len() + 1).to_string(), std::mem::take(&mut run)]); }
         if !run.is_empty() { run.push_str("\n\n"); }
         run.push_str(part);
@@ -382,6 +390,39 @@ pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args:
         }
         None => finish(root, role, author, &source, origin, rows_from_json(&args["columns"], &args["rows"])?, args["key"].as_str().map(str::trim).filter(|k| !k.is_empty())),
     }
+}
+
+/// When someone hands over a file and asks for it to be brought in, Ergon does the import itself before the agent
+/// starts, so the agent never retypes the rows. Returns what to tell the agent, or None when the message asks for no import.
+pub fn bring_in_note(cfg: &Config, root: &Path, role: Role, author: &str, message: &str) -> Option<String> {
+    let low = message.to_lowercase();
+    if !role.can_manage_clients() || !["bring in", "bring it in", "bring that in", "import", "load it", "load that", "load this", "pull in", "into the company database", "into the database"].iter().any(|k| low.contains(k)) {
+        return None;
+    }
+    const EXTS: &[&str] = &["csv", "tsv", "xlsx", "xlsm", "pdf", "txt", "md", "json", "jsonl", "mbox", "eml", "vcf"];
+    let mut files: Vec<&str> = Vec::new();
+    for tok in message.split_whitespace() {
+        let t = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | ',' | ':' | ';' | '.' | '`') && c != '/');
+        let t = t.trim_end_matches(|c: char| c == '.' || c == ',');
+        let ext = t.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if t.contains('.') && EXTS.contains(&ext.as_str()) && !files.contains(&t) && sandbox_path(&cfg.workspace_dir, t).is_ok_and(|p| p.is_file()) { files.push(t); }
+    }
+    let mut notes = Vec::new();
+    for f in files.into_iter().take(3) {
+        let stem = f.rsplit('/').next().unwrap_or(f).rsplit_once('.').map(|x| x.0).unwrap_or(f);
+        let mut source: String = stem.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        source = source.trim_matches('-').chars().take(40).collect();
+        if source.is_empty() { source = "import".into(); }
+        notes.push(match import_records(cfg, root, role, author, &json!({ "source": source, "file": f })) {
+            Ok(out) => {
+                let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
+                format!("{f} is now in the company database as source '{source}' ({} rows; columns: {}){}{}", v["rows"], v["columns"].as_array().map(|c| c.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+                    if f.to_ascii_lowercase().ends_with(".pdf") { "; a PDF comes in as page text, one row per page" } else { "" }, v["note"].as_str().map(|n| format!("; {n}")).unwrap_or_default())
+            }
+            Err(e) => format!("importing {f} did not work: {e}"),
+        });
+    }
+    (!notes.is_empty()).then(|| format!("(Ergon already did the import step: {}. Do not import or retype it again. Count and total with tally_imported or read it with query_company_db.)", notes.join(" | ")))
 }
 
 // ---------- saved sources and the schedule ----------

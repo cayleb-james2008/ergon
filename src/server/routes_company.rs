@@ -298,15 +298,7 @@ pub(super) fn try_route_company_work(
                     let tid = decision["thread_id"].as_str().unwrap_or("");
                     if !tid.is_empty() {
                         let mut store = runtime.store.lock().unwrap();
-                        store.push(
-                            tid,
-                            "step",
-                            &format!(
-                                "Decision settled — {}: {}",
-                                decision["summary"].as_str().unwrap_or(""),
-                                outcome
-                            ),
-                        );
+                        store.push(tid, "step", &settled_line(&decision, &outcome));
                         // The parked-delete note says the file is still
                         // there; once settled it must say what happened (ER1).
                         if let Some(path) = decision["path"].as_str().filter(|_| decision["kind"] == "delete") {
