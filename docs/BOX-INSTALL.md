@@ -66,7 +66,7 @@ A TCP route is not subject to the private-network rule, so only this site is pub
 
 - Ergon: Coolify, the Ergon app, Redeploy (it rebuilds from the same version). To change version, change the branch or tag there.
 - Everything of Ergon's is in the `ergon-data` volume, which Coolify keeps across redeploys. Keep the recovery code safe.
-- Running the installer again after changes is safe.
+- Running the installer again after changes is safe. With `--ref TAG` it moves Ergon to that version and finishes only when the new one is built and healthy (if the build fails, the old one keeps running).
 
 ## Tests
 

@@ -71,6 +71,21 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 
 Some problems are not fixed by changing a prompt: a confusing screen, a missing button, a bug. An agent that notices one files a **change request**: what happened, how often, what would help, and the signals behind it. It goes through the same queue, but there is nothing to replay and nothing that can switch on. An administrator can accept it, which opens a support ticket for the development team, or decline it. The agent never edits Ergon's own code. A person ships any fix as a normal release.
 
+## Fixes to Ergon itself
+
+The loop above changes a company's own wording, skills and tools. A fix to Ergon's code travels a second road (`src/ship.rs`).
+
+1. **Whose is it?** The agent says `ergon` or `company` when it files a rough edge. Wording, skills, tools, connectors and settings are always the company's. With no answer it stays in the company.
+2. **The company agrees.** Its administrator says yes. Only then does a ticket leave, over the signed support connection: area, title, what is wrong, what would help, how many times. A ticket that names a person or the company, or holds an address, a long number, a path or a key, is refused.
+3. **The operator** (the installation that releases Ergon, `ERGON_OPERATOR=1`, its administrator only) sees it on Manage as "Fixes to Ergon": write a fix (by hand or by the model from the quoted words), test it, say yes.
+4. **Rules.** Per risk: ask, or send by itself. Everything starts as ask. "Send by itself" covers only a fix that passed and is at most 40 lines. Anything touching sign-in, updates, backups, approvals, audit, the server routes, installers, dependencies or the tests always asks, twice.
+5. **Rings.** The operator's `ship/config.json` lists them (server, one PC, the rest), each with its own deploy and health commands. The first failure stops the rollout and puts the previous code back on every ring reached.
+6. **Undo** is a newer release made from the previous code, so devices need nothing new to go back. A PC whose new program never answers also swaps itself back, as before.
+
+Releases are plain files with Ed25519-signed checksums. A device accepts a private release host only with `ERGON_UPDATE_PUBKEY`; `ERGON_UPDATE_RESTART=1` lets an unattended PC restart into the new version and look every five minutes. Every step is in the same hash-chained log.
+
+**Read the change before "Test it".** Testing runs the new code on the operator's machine. It gets none of Ergon's settings or keys, but it is not sandboxed from that user's files.
+
 ## Guardrails
 
 | Risk | Guard | Status |
@@ -81,7 +96,7 @@ Some problems are not fixed by changing a prompt: a confusing screen, a missing 
 | A proposal that games the test | Held-back cases; guard cases that must always pass; a proposal cannot add or remove cases | **Built, tested** |
 | An administrator is away and cards pile up | Nothing is adopted without a yes, so waiting costs nothing. Old proposals expire | **Built** |
 | Something goes wrong anyway | A single pause switch stops all proposing, testing and rollout. Undo is always one step | **Built, tested** |
-| A bad update to Ergon itself | Handled by the update system's own swap-back and restore test, not by this loop | **Owned by the update work** |
+| A bad update to Ergon itself | Health check per ring, automatic undo, and the updater's own swap-back (see "Fixes to Ergon itself") | **Built; see `evidence/self-update/`** |
 
 ## Proof the loop makes things better
 
