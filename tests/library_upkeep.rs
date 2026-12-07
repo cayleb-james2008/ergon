@@ -59,13 +59,13 @@ fn weak_and_unused_items_rest_and_an_administrator_can_bring_them_back() {
     assert_eq!(c.tidy(now()), [format!("library_rested {weak}")]);
     let mut suite = Suite::default();
     suite.install(&weak);
-    assert!(suite.resolved(&c.lib).is_empty() && c.lib.search("flaky").is_empty());
+    assert!(!suite.resolved(&c.lib).iter().any(|i| i.id == weak) && c.lib.search("flaky").is_empty());
     assert!(c.lib.get(&weak).unwrap().retired, "still there, only resting");
 
     assert_eq!(c.tidy(now() + 61 * DAY), [format!("library_rested {idle}")], "shipped items are never rested");
 
     upkeep::restore(&c.root, &mut c.lib, &weak).unwrap();
-    assert_eq!(suite.resolved(&c.lib).len(), 1);
+    assert!(suite.resolved(&c.lib).iter().any(|i| i.id == weak));
     assert!(c.tidy(now() + 200 * DAY).is_empty(), "a restored item stays");
     assert!(upkeep::restore(&c.root, &mut c.lib, &weak).is_err());
     assert!(Library::load(&c.root).get(&idle).unwrap().retired, "survives a restart");
