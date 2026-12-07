@@ -3145,6 +3145,23 @@ fn install_then_call_in_one_run_is_credited() {
     );
 }
 
+/// A draft made through an app action is this run's work too.
+#[test]
+fn a_reply_draft_is_credited_to_the_run() {
+    let root = test_root("draft-credited");
+    let stub = start_stub_model(vec![
+        json!({"tool": "run_plugin_action", "args": {"plugin_id": "outlook-mail", "action": "draft_reply",
+            "args": {"to": "wendy@example.com", "subject": "Re: Monday", "body": "Hi Wendy"}}}).to_string(),
+        json!({"done": true, "summary": "The reply is ready for you in Reply Re Monday.md."}).to_string(),
+    ]);
+    let cfg = test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port));
+    let ws = cfg.workspace_dir.clone();
+    let (status, body) = chat(start_app(cfg), "Write Wendy a reply");
+    assert_eq!(status, 200, "{body}");
+    assert!(ws.join("Reply Re Monday.md").exists(), "{body}");
+    assert!(!body.contains("did not write"), "{body}");
+}
+
 /// F11: "today" is the person's local day, read from the host's zone
 /// file — New York flips between EST and EDT across the year.
 #[test]

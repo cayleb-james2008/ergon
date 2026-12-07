@@ -2719,6 +2719,12 @@ fn credit_writes(
                 .written
                 .extend(extract_written(result_text, &cfg.workspace_dir));
         }
+        // So do app actions that make a file here, such as a reply draft.
+        "run_plugin_action" if result_text.starts_with("wrote ") => {
+            ledger
+                .written
+                .extend(extract_written(result_text, &cfg.workspace_dir));
+        }
         // Built-in Rune skills and library skills from the person's suite:
         // credit every file named in the tool result that actually exists in
         // the workspace (deduplicated).
