@@ -2293,11 +2293,16 @@ fn system_prompt_for_session(
             format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
         }))
         .collect();
+    let send_line = if connectors::work_email_send_ready(&cfg.data_dir) {
+        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
+    } else {
+        ""
+    };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first>\"}}\n\n\

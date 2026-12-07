@@ -135,10 +135,104 @@ fn connect_email_guesses_the_server_and_only_admins_change_domains() {
     assert_eq!(ok["allowed_domains"], json!(["rhlco.com", "partner.example"]));
     let triggers = connectors::list_connectors_json(d, &ergon_rs::load_workspace_policy(d));
     assert_eq!(triggers["triggers"].as_array().unwrap().len(), 1, "reconnecting replaces, never doubles");
-    // Reading only: the screen creates no way to send.
-    assert!(!triggers.to_string().contains("smtp"));
+    // Known providers also get a send connector, always held for approval.
+    assert_eq!(triggers["outbound"][0]["smtp_config"]["host"], json!("smtp.gmail.com"));
+    assert_eq!(triggers["outbound"][0]["require_approval"], json!(true));
 
     connectors::disconnect_email(d).unwrap();
     assert_eq!(connectors::email_status(d, "")["connected"], json!(false));
+    assert!(connectors::list_connectors_json(d, &ergon_rs::load_workspace_policy(d))["outbound"].as_array().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A stand-in SMTP server that counts what it is asked to send.
+fn mock_smtp() -> (u16, Arc<Mutex<Vec<String>>>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let got: Arc<Mutex<Vec<String>>> = Arc::default();
+    let g = got.clone();
+    std::thread::spawn(move || {
+        for st in l.incoming().flatten() {
+            let (g, mut w) = (g.clone(), st.try_clone().unwrap());
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(st);
+                let _ = w.write_all(b"220 mock\r\n");
+                let (mut line, mut msg) = (String::new(), String::new());
+                loop {
+                    line.clear();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let up = line.trim_end().to_ascii_uppercase();
+                    if up.starts_with("EHLO") {
+                        let _ = w.write_all(b"250-mock\r\n250 AUTH PLAIN LOGIN\r\n");
+                    } else if up.starts_with("AUTH") {
+                        let _ = w.write_all(b"235 ok\r\n");
+                    } else if up == "DATA" {
+                        let _ = w.write_all(b"354 go\r\n");
+                        msg.clear();
+                        loop {
+                            let mut d = String::new();
+                            if r.read_line(&mut d).unwrap_or(0) == 0 || d == ".\r\n" {
+                                break;
+                            }
+                            msg.push_str(&d);
+                        }
+                        g.lock().unwrap().push(msg.clone());
+                        let _ = w.write_all(b"250 queued\r\n");
+                    } else if up == "QUIT" {
+                        let _ = w.write_all(b"221 bye\r\n");
+                        break;
+                    } else {
+                        let _ = w.write_all(b"250 ok\r\n");
+                    }
+                }
+            });
+        }
+    });
+    (port, got)
+}
+
+#[test]
+fn an_email_the_agent_writes_leaves_only_after_the_yes_button() {
+    std::env::set_var("ERGON_MAIL_SEND", "on");
+    std::env::set_var("ERGON_ALLOW_LOCAL_CONNECTORS", "1");
+    let (root, cfg) = test_cfg("send");
+    let d = &cfg.data_dir;
+    let (port, sent) = mock_smtp();
+    connectors::connect_email(d, d, &json!({"address": "cayleb@work.example", "password": "pw", "host": "imap.work.example", "smtp_host": "127.0.0.1", "smtp_security": "plain_loopback_test"}), true).unwrap();
+    // plain_loopback_test uses port 2525 unless told; point the saved connector at the stand-in.
+    let mut store: Value = serde_json::from_str(&std::fs::read_to_string(d.join("connectors.json")).unwrap()).unwrap();
+    store["outbound"][0]["smtp_config"]["port"] = json!(port);
+    std::fs::write(d.join("connectors.json"), store.to_string()).unwrap();
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let c = cfg.clone();
+    std::thread::spawn(move || {
+        let _ = ergon_rs::serve(l, c);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(80));
+
+    let mail = |subject: &str| json!({"to": "rob@rhlco.com", "subject": subject, "body": "Rob, the numbers are attached to the board."});
+    let held = |subject: &str| match connectors::invoke_connector_for_agent(&cfg, "work-email-send", &mail(subject), None, "t1").unwrap() {
+        connectors::InvokeOutcome::Held { decision_id, .. } => decision_id,
+        connectors::InvokeOutcome::Delivered(_) => panic!("an agent email went out without a yes"),
+    };
+    let (yes, no) = (held("Yes"), held("No"));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(sent.lock().unwrap().is_empty(), "nothing leaves before a button is pressed");
+
+    let post = |path: String| {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        write!(s, "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        let mut out = String::new();
+        std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+        out
+    };
+    assert!(post(format!("/api/decisions/{no}/deny")).contains(" 200 "));
+    assert!(sent.lock().unwrap().is_empty(), "denied means never sent");
+    assert!(post(format!("/api/decisions/{yes}/approve")).contains(" 200 "));
+    let got = sent.lock().unwrap().join("\n");
+    assert!(got.contains("Subject: Yes") && got.contains("rob@rhlco.com") && got.contains("From: <cayleb@work.example>") && !got.contains("Subject: No"), "{got}");
     let _ = std::fs::remove_dir_all(&root);
 }
