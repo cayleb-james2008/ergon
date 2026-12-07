@@ -72,7 +72,7 @@ const READ_PROMPT: &str = "You read an online lead email for a school and librar
 \"items\": [{\"search\": \"one plain product word such as chairs, desks, shelving, bleachers, whiteboard\", \"qty\": whole number}], \"need_by\": the date or season they need it, in their words, or \"\", \"reason\": one sentence}. \
 Use \"\" or [] when the email does not say. Never invent anything.";
 
-const OPEN_PROMPT: &str = "You write the first two or three sentences of a reply from a furniture dealer's estimator to a customer. Plain and warm, no prices, no promises beyond the facts given. \
+const OPEN_PROMPT: &str = "You write the first two or three sentences of a reply from a furniture dealer's estimator to a customer. Plain and warm, no greeting or name at the start, no prices, no promises beyond the facts given. \
 Reply with ONLY one JSON object: {\"opening\": the sentences}. If the facts list missing information, say you need it to finish the quote and do not mention it in the opening beyond that.";
 
 fn first_name(full: &str) -> &str {
@@ -113,7 +113,7 @@ pub fn handle(root: &Config, est: &Config, mail: &Mail) -> Result<Value, String>
     let email = Some(s(&facts, "email")).filter(|e| e.contains('@')).unwrap_or(&mail.from).to_string();
     let base = s(&cfg, "portal_url");
     let account = portal_get(est, base, "/api/accounts", &[("email", &email), ("org", s(&facts, "org"))]).map_err(fail)?["accounts"][0].clone();
-    st.mark("found the customer on the vendor website");
+    st.mark("looked the customer up on the vendor website");
 
     // Price every item from the customer's own price list; anything unclear becomes a question, never a guess.
     let mut lines = Vec::new();
@@ -146,6 +146,11 @@ pub fn handle(root: &Config, est: &Config, mail: &Mail) -> Result<Value, String>
     let quoting = missing.is_empty();
     let note = ask(est, OPEN_PROMPT, &json!({"customer": first, "project": facts["project"], "items": lines, "missing": missing}).to_string());
     let opening = note.as_ref().ok().and_then(|n| n["opening"].as_str()).unwrap_or("Thanks for reaching out about your project.").to_string();
+    // The template greets; a model that greets too gets its own greeting dropped.
+    let opening = match opening.split_once(',') {
+        Some((g, rest)) if ["hi ", "hello ", "dear ", "hey "].iter().any(|w| g.to_lowercase().starts_with(w)) && g.len() < 30 => rest.trim().to_string(),
+        _ => opening,
+    };
     let subject = format!("Re: {} [{id}]", mail.subject.trim_start_matches("Re: "));
     let mut body = format!("Hi {first},\n\n{opening}\n\n");
     if quoting {

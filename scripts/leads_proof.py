@@ -111,6 +111,8 @@ def main():
                 checks["reply_sent"] = len(SENT) == before_mail + 1 and (f"${total/100:,.2f}" in SENT[-1])
             else:
                 checks["asked_not_priced"] = len(SENT) == before_mail + 1 and "$" not in (SENT[-1].split("\r\n\r\n", 1)[-1])
+            first = (case.get("reply") or {}).get("body", "").lower().split("\n\n")
+            checks["greeted_once"] = len(first) < 2 or not first[1].startswith(("hi ", "hello ", "dear "))
             ok &= all(checks.values())
             results.append({"lead": label, "ready_seconds": round(ready, 1), "approve_seconds": round(approve, 1), "checks": checks, "steps": case.get("steps"), "total_cents": case.get("total_cents"), "status": case.get("status"), "reply": case.get("reply", {}).get("body")})
             print(f"{'PASS' if all(checks.values()) else 'FAIL'}  {label}: ready in {ready:.1f}s, approvals applied in {approve:.1f}s {[k for k, x in checks.items() if not x]}", flush=True)

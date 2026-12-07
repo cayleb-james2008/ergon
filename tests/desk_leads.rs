@@ -123,7 +123,7 @@ fn a_lead_becomes_a_ticket_and_a_quote_only_after_the_estimator_says_yes() {
         turn += 1;
         chat(match turn {
             1 => json!({"is_lead": true, "contact": "Karen Doyle", "email": "kdoyle@maplegrove-schools.example", "org": "Maple Grove Regional High School", "phone": "", "project": "Cafeteria whiteboards and chairs", "items": [{"search": "chairs", "qty": 40}, {"search": "whiteboard", "qty": 2}], "need_by": "August 15", "reason": "asks for a quote"}),
-            2 | 4 => json!({"opening": "Thanks for the details, we have what we need."}),
+            2 | 4 => json!({"opening": "Hi Karen, thanks for the details, we have what we need."}),
             3 => json!({"is_lead": true, "contact": "Sam Ortiz", "email": "sam@unknown-school.example", "org": "", "phone": "", "project": "New desks", "items": [{"search": "desks", "qty": 0}], "need_by": "", "reason": "asks for a quote"}),
             _ => json!({"is_lead": false, "reason": "a newsletter"}),
         })
@@ -169,7 +169,8 @@ fn a_lead_becomes_a_ticket_and_a_quote_only_after_the_estimator_says_yes() {
     let t = all["tickets"].as_array().unwrap().last().unwrap().clone();
     assert_eq!((t["id"].as_str().unwrap(), t["account_id"].as_str().unwrap(), t["total_cents"].as_i64().unwrap()), ("TKT-1001", "A-1042", 40 * 6800 + 2 * 37000));
     let mail = smtp.lock().unwrap().join("\n");
-    assert!(mail.contains("$3,460.00") || mail.contains("$3,460"), "{mail}");
+    assert!(mail.contains("$3,460.00"), "{mail}");
+    assert!(!mail.contains("Hi Karen,\r\n\r\nHi Karen"), "greeted twice: {mail}");
     let list = http(addr, "GET", "/api/desk/leads", &Value::Null).1;
     assert_eq!(list["leads"][0]["status"], "done");
 
