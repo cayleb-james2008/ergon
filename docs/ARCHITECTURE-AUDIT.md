@@ -45,6 +45,6 @@ Order of work: 3 (preset) -> 1 (registry) -> 2 (store, module by module) -> 4 ->
 Constraint: nothing merges to main before the demo bundle is built; all work is on a branch.
 
 ## Status (Dec 7)
-- Done on branch: company preset (3), tool registry (1), per-file locks for 12 modules (2).
-- Still on the old global locks (they wrap the lock in a `with_lock` helper, so each needs its callers changed): support_tickets, routines, scheduler, token_economy, goal_loops, delegation_audit, decision_log, private_evals, readiness, team_agents, self_heal, desktop_control, remote_tunnel, connectors, mcp, secret_store, company_db, library.
+- Done on branch: company preset (3), tool registry (1), per-file locks for 23 modules (2).
+- Still on process-wide locks: desktop_control, remote_tunnel, connectors, mcp, secret_store, company_db, library, plugins, plugin_registry, plugin_cloud, it_desk, it_duties, two_step, signal_triggers, model_router, self_improve, tool_builder, records, harness_steward, private_evals siblings. Each needs the same treatment (key the lock on the file, not the process).
 - Not started: desk out of core (4), catalog layers (5), god files (6).
