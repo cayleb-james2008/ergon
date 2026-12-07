@@ -14,7 +14,8 @@ A copy of the replica lab of its own (Ubuntu server installed by the real box in
 | 2nd release (0.51.9) | Server healthy; the PC step failed on a lab-script fault; automatic undo rebuilt the server and the PC installed 0.51.10 by itself | `07` |
 | 3rd release (0.51.11) | Sent by the operator's rule without a click: server healthy, PC installed it, restarted and answered | `08` |
 | One-tap undo | Server and PC on 0.51.12, previous words back | `10`, `09` |
-| Broken release (0.51.13) | Passed tests (Linux), server healthy; the PC's service never answered, the PC put its old program back itself, the check failed and the automatic undo ran (0.51.14) | `11`, `12` |
+| Broken release (0.51.13) | Passed tests (Linux), server healthy; the PC's service never answered, the PC put its old program back itself, the check failed and the automatic undo ran (0.51.14). The PC got it; the server's rebuild finished seconds after the 15-minute check gave up on a heavily loaded machine, so the card said the undo had failed | `11`, `12` |
+| One tap on that card | Undo ran again: server and PC both on 0.51.15, card said undone | `12`, `14` (full record; its chain checked out) |
 
 Testing in the lab found and fixed: a privacy check that treated the default name "You" as a leak; a patch path form the risk rules did not read (`i/`, `w/`); build and test commands inheriting the server's passwords and keys; an undo that looked finished while still running.
 
