@@ -109,11 +109,13 @@ pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
     with_header(rows)
 }
 
-/// Which of the first rows is the header: the first one nearly as full as the fullest of the first 20.
+/// Which of the first rows is the header: the first one nearly as full as the fullest of the first 20,
+/// or a row at least two cells wide that no later row out-fills (ragged data wider than its header).
 pub(crate) fn header_row(rows: &[Vec<String>]) -> usize {
     let filled = |r: &Vec<String>| r.iter().filter(|c| !c.trim().is_empty()).count();
     let widest = rows.iter().take(20).map(filled).max().unwrap_or(0);
-    rows.iter().take(20).position(|r| filled(r) * 5 >= widest * 4).unwrap_or(0)
+    let next = |i: usize| rows[i + 1..].iter().map(filled).find(|n| *n > 0).unwrap_or(0);
+    rows.iter().take(20).enumerate().position(|(i, r)| filled(r) * 5 >= widest * 4 || (filled(r) >= 2 && filled(r) >= next(i))).unwrap_or(0)
 }
 
 /// Exports often start with title lines above the real header: the header is the first row that is nearly as full as the fullest of the first 20.
