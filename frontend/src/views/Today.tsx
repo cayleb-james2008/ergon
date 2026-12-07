@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { ArrowUp, Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { ArrowUp, Bot, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -171,7 +171,11 @@ export function Today({
   };
 
   const data = brief ?? EMPTY;
-  const needs = data.pending_decisions.length + data.pending_offers.length;
+  // The morning brief and meeting notes are news, not questions: they never count as waiting on you.
+  const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep";
+  const notes = data.pending_decisions.filter(isNote);
+  const asks = data.pending_decisions.filter((d) => !isNote(d));
+  const needs = asks.length + data.pending_offers.length;
   const working = tasks.filter((t) => t.status === "running");
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -182,6 +186,39 @@ export function Today({
     if (!text || busy) return;
     setAsk("");
     onAsk(text);
+  };
+
+  const card = (d: Decision) => {
+    const look = decisionLook(d, agentName);
+    const path = `/api/decisions/${encodeURIComponent(d.id)}`;
+    const offer = d.kind === "tool_offer";
+    const tried = offer ? files.find((f) => f.path === d.path) : undefined;
+    return (
+      <ApprovalCard
+        key={d.id}
+        {...look}
+        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.summary)}
+        onYes={() => answer(`${path}/approve`)}
+        onNo={() => answer(`${path}/deny`)}
+      >
+        {tried && (
+          <div className="-mx-2 mt-1">
+            <FilePreviewTrigger file={tried} />
+          </div>
+        )}
+        {d.draft && <DraftEditor key={d.draft} id={d.id} text={d.draft} onSaved={load} />}
+        {d.steps && d.steps.length > 0 && (
+          <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
+            {d.steps.map((step) => (
+              <li key={step.id} className="flex gap-2">
+                <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Then" : "•"}</span>
+                <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </ApprovalCard>
+    );
   };
 
   return (
@@ -217,40 +254,14 @@ export function Today({
           )}
 
           <div className="flex min-w-0 flex-col gap-8">
+            {notes.length > 0 && (
+              <Section icon={Sun} title="Your day">
+                {notes.map(card)}
+              </Section>
+            )}
             <Section icon={Inbox} title="Needs your yes" count={needs}>
               {brief && needs === 0 && <Empty icon={CheckCheck} title="You're all caught up" description={`When ${agentName} needs a yes from you, it waits here.`} />}
-              {data.pending_decisions.map((d) => {
-                const look = decisionLook(d, agentName);
-                const path = `/api/decisions/${encodeURIComponent(d.id)}`;
-                const offer = d.kind === "tool_offer";
-                const tried = offer ? files.find((f) => f.path === d.path) : undefined;
-                return (
-                  <ApprovalCard
-                    key={d.id}
-                    {...look}
-                    detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.summary)}
-                    onYes={() => answer(`${path}/approve`)}
-                    onNo={() => answer(`${path}/deny`)}
-                  >
-                    {tried && (
-                      <div className="-mx-2 mt-1">
-                        <FilePreviewTrigger file={tried} />
-                      </div>
-                    )}
-                    {d.draft && <DraftEditor key={d.draft} id={d.id} text={d.draft} onSaved={load} />}
-                    {d.steps && d.steps.length > 0 && (
-                      <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
-                        {d.steps.map((step) => (
-                          <li key={step.id} className="flex gap-2">
-                            <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Then" : "•"}</span>
-                            <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </ApprovalCard>
-                );
-              })}
+              {asks.map(card)}
               {data.pending_offers.map((o) => {
                 const path = `/api/offers/${encodeURIComponent(o.id)}`;
                 return (
