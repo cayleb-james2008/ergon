@@ -481,15 +481,15 @@ pub fn recommend_for_person(
             && (owner_lc == "all" || role_lc.contains(&owner_lc) || owner_lc.contains(&role_lc))
         {
             score += 22;
-            format!("Company priority for {} · {}", person.role, bn.north_star_metric)
+            format!("A company goal for {} · {}", person.role, bn.north_star_metric)
         } else {
-            format!("Active company leverage point · {}", bn.north_star_metric)
+            format!("A company goal · {}", bn.north_star_metric)
         };
         recs.push(PlaybookRecommendation {
             id: format!("bn-{}", bn.id),
-            title: format!("Advance: {}", bn.title),
+            title: format!("Move forward: {}", bn.title),
             prompt: format!(
-                "Help advance our company leverage goal '{}' (metric: {} — current {:.1} {} vs target {:.1} {}). Inspect workspace context and propose one high-impact deliverable we can ship today.",
+                "Help with our company goal '{}' (measured by {}: now {:.1} {}, aiming for {:.1} {}). Look at my files and suggest one useful thing we can finish today.",
                 bn.title, bn.north_star_metric, bn.current_value, bn.unit, bn.target_value, bn.unit
             ),
             why_for_you: why,

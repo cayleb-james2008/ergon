@@ -260,6 +260,22 @@ pub(super) fn try_route_system(
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
+        // A one-tap link: say whose it is, then (only on the tap) sign them in.
+        ("POST", "/api/auth/invite") => {
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let client_key = client_ip.map(|ip| ip.to_string()).unwrap_or_else(|| "local".to_string());
+            match state.auth.redeem_invite(parsed["token"].as_str().unwrap_or(""), parsed["peek"] != true, &client_key) {
+                Ok((user, None)) => respond_json(stream, 200, &json!({"name": user.display_name})),
+                Ok((user, Some((raw_token, expires_at_ms)))) => {
+                    let linked_person = person_by_id(state, &user.person_id);
+                    let _ = runtime_for(state, &linked_person);
+                    let cookie = auth::session_cookie_header(&raw_token, tls_enabled, expires_at_ms.saturating_sub(crate::records::now_millis()) / 1000);
+                    let body = json!({"ok": true, "name": user.display_name, "expires_at_ms": expires_at_ms}).to_string();
+                    respond_h(stream, 200, "application/json", &body, &[("Set-Cookie", cookie)])
+                }
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
         ("POST", "/api/auth/logout") => {
             if let Some(tok) = auth::extract_bearer_token(req.authorization.as_deref())
                 .or(req.session.as_deref())

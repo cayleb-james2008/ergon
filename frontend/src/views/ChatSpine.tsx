@@ -682,7 +682,7 @@ export function ChatSpine({
                           <div className="flex w-full min-w-0 flex-col gap-2.5 rounded-lg border border-hairline bg-surface p-3 shadow-card">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-medium text-ink">
-                                Pick a recurring cadence
+                                How often?
                               </span>
                               <Button
                                 variant="ghost"
