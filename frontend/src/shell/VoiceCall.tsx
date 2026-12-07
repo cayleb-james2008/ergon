@@ -54,11 +54,14 @@ function speakable(markdown: string): string {
  */
 export function VoiceCall({
   agentName = "Ergon",
+  canStart = true,
   messages,
   busy,
   onSpeech,
 }: {
   agentName?: string;
+  /** Starting a call is offered here; a call already under way keeps its pill on every page. */
+  canStart?: boolean;
   messages: ChatMessageEntry[];
   busy: boolean;
   onSpeech: (text: string) => void;
@@ -288,7 +291,7 @@ export function VoiceCall({
             <PhoneOff className="size-4" strokeWidth={1.5} />
           </Button>
         </div>
-      ) : (
+      ) : !canStart ? null : (
         <Tooltip>
           <TooltipTrigger
             render={

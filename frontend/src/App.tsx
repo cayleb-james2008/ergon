@@ -292,6 +292,7 @@ export function App() {
               callButton={
                 <VoiceCall
                   agentName={agentName}
+                  canStart={ergon.face === "chat"}
                   messages={ergon.messages}
                   busy={ergon.busy}
                   onSpeech={(text) => void ergon.sendMessage(text)}
