@@ -24,7 +24,9 @@ export function WorkingThoughtStrip({
   busy: boolean;
   startedMs: number;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  // Open while the agent works so every step reads as it happens; the person can fold it.
+  const [folded, setFolded] = useState<boolean | null>(null);
+  const expanded = folded ?? busy;
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -47,7 +49,7 @@ export function WorkingThoughtStrip({
   return (
     <Expandable
       expanded={expanded}
-      onToggle={() => setExpanded((v) => !v)}
+      onToggle={() => setFolded(!expanded)}
       expandDirection="vertical"
       expandBehavior="push"
       className="w-full min-w-0 max-w-full rounded-lg border border-hairline bg-board"

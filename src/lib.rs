@@ -2294,11 +2294,17 @@ fn system_prompt_for_session(
             format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
         }))
         .collect();
+    let signin_line: String = task
+        .map(|t| plugins::signin_wanted(&cfg.data_dir, t))
+        .unwrap_or_default()
+        .iter()
+        .map(|(_, name)| format!("A sign-in button for {name} is already showing in your person's chat. Do not tell them it is missing and do not stop: do everything else in this ask now, and end by saying in one sentence that the {name} part waits for them to press the button; they will tell you when it is done.\n"))
+        .collect();
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first>\"}}\n\n\
@@ -2387,7 +2393,7 @@ fn system_prompt_for_session(
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Ask one short question instead of guessing at a vague ask. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -3079,7 +3085,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
                 .unwrap_or_else(|| "a connected app".to_string());
             format!("Working in {pname}")
         }
-        "list_plugins" => "Checking connected workplace apps".to_string(),
+        "list_plugins" => "Checking which apps are connected".to_string(),
         "invoke_connector" => "Preparing outbound connector delivery".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
@@ -4123,13 +4129,16 @@ fn run_loop(
             }
         } else if should_offer_setup_wizard(&tool, ok, &result_text) {
             let pid = args["plugin_id"].as_str().unwrap_or("");
-            if let Some(card) = ui_cards::setup_wizard_card_for_plugin(
+            // One button per app: the one shown at the start of the run is enough.
+            let provider = plugin_cloud::provider_for_plugin(pid);
+            let shown = ui_cards_acc.iter().any(|c| matches!(c, crate::contracts::UiCard::SetupWizardCard { plugin_id, status, .. } if status != "connected" && plugin_cloud::provider_for_plugin(plugin_id) == provider));
+            if let Some(card) = (!shown).then(|| ui_cards::setup_wizard_card_for_plugin(
                 &ctx.root_data_dir,
                 cfg,
                 &ctx.person_id,
                 pid,
                 "",
-            ) {
+            )).flatten() {
                 let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
                 ui_cards_acc.push(card.clone());
                 publish_ui_card_upsert(live, thread_id, "", &card);
@@ -5137,6 +5146,16 @@ fn run_agent_inner(
 
     let mut thoughts_acc: Vec<crate::contracts::ThoughtStep> = Vec::new();
     let mut ui_cards_acc: Vec<crate::contracts::UiCard> = Vec::new();
+    // An app the ask names that needs a sign-in: the button is in the chat before the agent starts.
+    if !is_resuming && !from_pipeline {
+        for (pid, _) in plugins::signin_wanted(&cfg.data_dir, task) {
+            if let Some(card) = ui_cards::setup_wizard_card_for_plugin(&ctx.root_data_dir, cfg, &ctx.person_id, pid, "") {
+                let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
+                ui_cards_acc.push(card.clone());
+                publish_ui_card_upsert(live_ctx, thread_id, "", &card);
+            }
+        }
+    }
     let mut loop_out = match run_loop(
         cfg,
         ctx,
