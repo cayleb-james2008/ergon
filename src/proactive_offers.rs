@@ -493,7 +493,7 @@ fn known_tools(person_data_dir: &Path, library: &Library) -> Vec<String> {
     out
 }
 
-fn build_model_messages(digest: &[Value], known_keys: &HashSet<String>, tools: &[String]) -> Vec<Value> {
+fn build_model_messages(digest: &[Value], known_keys: &HashSet<String>, tools: &[String], offered: &[String]) -> Vec<Value> {
     let mut existing: Vec<&str> = known_keys.iter().map(String::as_str).collect();
     existing.sort_unstable();
 
@@ -503,7 +503,7 @@ fn build_model_messages(digest: &[Value], known_keys: &HashSet<String>, tools: &
         "Rules:\n",
         "- Only offer when at least 2 jobs, ideally 3 or more, are clearly the same kind of job (the same steps on a new file or a new day). ",
         "Never offer for a one-off, a question, or writing that is different each time.\n",
-        "- Never reuse a key in existing_keys, and never offer what a tool in existing_tools already does.\n",
+        "- Never reuse a key in existing_keys, and never offer what a tool in existing_tools or an offer in already_offered already covers.\n",
         "- Everything you write is read by a non-technical person: plain words, never scripts, code or engine names.\n",
         "- Reply with strictly valid JSON matching ONE of these shapes:\n",
         "  {\"offer\": null}\n",
@@ -515,7 +515,7 @@ fn build_model_messages(digest: &[Value], known_keys: &HashSet<String>, tools: &
         "- Prefer build_tool whenever the jobs read a file or sheet and make a file or numbers."
     );
 
-    let user = json!({ "existing_keys": existing, "existing_tools": tools, "recent_work": digest }).to_string();
+    let user = json!({ "existing_keys": existing, "existing_tools": tools, "already_offered": offered, "recent_work": digest }).to_string();
     vec![json!({ "role": "system", "content": system }), json!({ "role": "user", "content": user })]
 }
 
@@ -531,7 +531,7 @@ fn builder_task(brief: &Value) -> String {
         "{UNASKED}A tool for {tool}\n\nYour person keeps doing this job: {what}. Nobody asked and nobody is here to answer questions. Make ONE tool that does it, so the next time is one step. \
          1. Call learn_task once for the example script and the rules; skip its step of asking questions and its step of telling your person (the jobs below are the answers). \
          2. Read the input file and the file made by the newest job below from the workspace, so the tool's test uses real numbers from them. \
-         3. Call build_tool with that test and try_on set to the newest job's input file (it is tried on a copy). If it reports an error, change only that line and call it again; stop after 3 failed builds. \
+         3. Call build_tool with that test and try_on set to the newest job's input file (it is tried on a copy). Name every file the jobs differ in (the input, and the result when they saved it under different names) as the tool's parameters, and pass them in try_args. If it reports an error, change only that line and call it again; stop after 3 failed builds. \
          Do not do the job again, do not change or delete a file, do not send anything. When build_tool says it waits for their yes, finish with done.\n\nEarlier jobs, newest first:\n{jobs}",
         tool = brief["tool_name"].as_str().unwrap_or("this job"),
         what = brief["tool_description"].as_str().unwrap_or(""),
@@ -750,7 +750,8 @@ pub fn analyze_proactive_offers(
     let mut proposed_tool: Option<Value> = None;
     if cfg.model_configured() && recent.len() >= 2 {
         let digest = digest_of(&cfg.data_dir, &recent);
-        let messages = build_model_messages(&digest, &known_after_lib, &known_tools(&cfg.data_dir, library));
+        let offered: Vec<String> = load_offers(&cfg.data_dir).iter().filter_map(|o| o["title"].as_str().map(|t| truncate(t, 120))).take(20).collect();
+        let messages = build_model_messages(&digest, &known_after_lib, &known_tools(&cfg.data_dir, library), &offered);
         match call_model_with_usage(cfg, "ergon-proactive-offers", &messages) {
             Ok((reply, _usage)) => {
                 if let Some(offer_spec) = reply.get("offer").and_then(|v| v.as_object()) {
