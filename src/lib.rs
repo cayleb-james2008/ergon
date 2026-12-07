@@ -227,8 +227,13 @@ impl WorkspacePolicy {
     }
 }
 
+/// The company's one policy file. A person's folder asks the company folder, so an Air-Gapped or Strict Client rule binds everyone's agent.
+fn workspace_policy_path(data_dir: &Path) -> PathBuf {
+    records::infer_root_data_dir(data_dir).join("workspace_policy.json")
+}
+
 pub fn load_workspace_policy(data_dir: &Path) -> WorkspacePolicy {
-    let path = data_dir.join("workspace_policy.json");
+    let path = workspace_policy_path(data_dir);
     if let Ok(text) = std::fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             let p = v["profile"].as_str().unwrap_or("fast_internal");
@@ -268,7 +273,7 @@ pub fn save_workspace_policy_with_options(
     } else if profile.is_none_or(|s| s.trim().is_empty()) {
         policy.isolate_active_engagement = current.isolate_active_engagement;
     }
-    let path = data_dir.join("workspace_policy.json");
+    let path = workspace_policy_path(data_dir);
     let body = serde_json::to_vec(&json!({
         "profile": policy.profile,
         "isolate_active_engagement": policy.isolate_active_engagement,
@@ -3668,6 +3673,7 @@ fn run_loop(
                 // Thrown-away replies cost real time and were invisible: say how long this one took.
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
+                improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
                 // Tag soup is dropped, not kept: replaying it teaches the model to write more of it.
@@ -3705,7 +3711,10 @@ fn run_loop(
                 *budget -= 1;
                 continue;
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "error", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                return Err(e);
+            }
         };
         trouble_since = None;
         if is_cancelled(live) {
