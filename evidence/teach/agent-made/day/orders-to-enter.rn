@@ -1,0 +1,14 @@
+// New orders as the Order Desk form wants them: Customer, Product code, Quantity, Our ref.
+pub fn main(orders_file) {
+    let rows = host_parse_csv(host_workspace_read(orders_file));
+    let out = "Customer,Product code,Quantity,Our ref\n";
+    let n = 0;
+    for r in rows {
+        if r[0] == "Order" || r.len() < 5 || r[4] != "new" { continue; }
+        let words = r[2].split(" ").collect::<Vec>();
+        out += `${r[1]},${words[words.len() - 1]},${r[3]},${r[0]}\n`;
+        n += 1;
+    }
+    host_workspace_write("orders-to-enter.csv", out.clone());
+    `Wrote orders-to-enter.csv (${n} new orders)\n${out}`
+}

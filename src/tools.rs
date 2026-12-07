@@ -453,6 +453,12 @@ fn pc_work_may_run(cfg: &Config, action: &str, args: &serde_json::Value) -> bool
 /// How an agent learns a task nobody built a tool for yet. Kept out of the
 /// system prompt; `learn_task` hands it over when it is needed.
 /// A working tool the model copies and changes instead of writing Rune from nothing.
+/// Slips models make in Rune that have one right answer: Rune has no `let mut` (everything is mutable),
+/// and host functions need no `import` line.
+fn tidy_rune(source: &str) -> String {
+    source.lines().filter(|l| !l.trim_start().starts_with("import ")).collect::<Vec<_>>().join("\n").replace("let mut ", "let ")
+}
+
 pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
     let spec = `{"path": "${path}", "group_by": ["rep"], "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}], "sort": {"col": "total", "dir": "desc"}}`;
     let by_rep = host_query_table(spec);
@@ -466,11 +472,12 @@ pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
 
 pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
 1. browse_library once. If a tool already does this, use it and stop here.
-2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 5 short numbered questions in plain words: which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right. Do not build in that reply.
-3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join with `text ${x}`; host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text) (pass text.clone() if you use text again); host_workspace_list(dir); split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
+2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 5 short numbered questions in plain words: which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files. Do not build in that reply.
+3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join with `text ${x}`; host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text) (pass text.clone() if you use text again); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
 4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. Save the confirmed steps with record_workflow so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which).
-6. When they correct a result later, fix the tool, not just the file: add a test that checks their correction, then improve_library_item with the fixed source, and update_memory with the preference.
+6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
+7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction, then improve_library_item with the fixed source, and update_memory with the preference.
 
 Example script (weekly sales by rep from a spreadsheet path):
 ";
@@ -1887,8 +1894,8 @@ pub fn execute_tool_full(
             let params = string_list(&args["params"]);
             let source = args["source"]
                 .as_str()
-                .ok_or("test_tool needs args.source")?
-                .replace("let mut ", "let ");
+                .ok_or("test_tool needs args.source")?;
+            let source = tidy_rune(source);
             let tests = parse_tool_tests(&args["tests"])?;
             let report =
                 tool_builder::verify_and_test_tool_for(&ctx.root_data_dir, &cfg.data_dir, &params, &source, &tests)?;
@@ -1910,15 +1917,18 @@ pub fn execute_tool_full(
             let params = string_list(&args["params"]);
             let source = args["source"]
                 .as_str()
-                .ok_or("build_tool needs args.source")?
-                // Rune has no `let mut` (everything is mutable); models write it anyway.
-                .replace("let mut ", "let ");
+                .ok_or("build_tool needs args.source")?;
+            let source = tidy_rune(source);
             let tests = parse_tool_tests(&args["tests"])?;
             let thread_id = args["_thread"].as_str().unwrap_or("");
             let try_on = string_list(&args["try_on"]);
             let try_args = string_list(&args["try_args"]);
             // A try-out on copies of the person's real files, so they see the result before any yes.
             let tried = if try_on.is_empty() && try_args.is_empty() {
+                // On a company box the person's yes is only worth something once they have seen what it makes.
+                if !params.is_empty() && crate::auth::is_shared_server(&ctx.root_data_dir) {
+                    return Err("try it before asking: call build_tool again with \"try_on\": [the person's files it reads] and \"try_args\": [the values to pass], so they see the result before saying yes (try_args alone for a tool that reads no files)".to_string());
+                }
                 None
             } else {
                 let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on)?;
@@ -3141,3 +3151,12 @@ pub fn verify_text_citations(workspace_dir: &Path, text: &str) -> CitationReport
     verify_text_citations_against(workspace_dir, text, None)
 }
 
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rune_slips_with_one_right_answer_are_tidied() {
+        let src = "import host_workspace_read;\npub fn main(p) {\n    let mut x = host_workspace_read(p);\n    x\n}";
+        assert_eq!(super::tidy_rune(src), "pub fn main(p) {\n    let x = host_workspace_read(p);\n    x\n}");
+    }
+}

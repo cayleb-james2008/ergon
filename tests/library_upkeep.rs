@@ -186,3 +186,17 @@ fn a_routine_of_shared_tools_is_shared_only_on_a_yes_and_each_step_stays_its_own
     assert_eq!((item.kind.as_str(), item.origin()), ("subagent", "learned"));
     assert_eq!(upkeep::named_tools(&c.lib, &item.instructions), [a, b]);
 }
+
+#[test]
+fn a_step_run_inside_another_tool_is_scored_on_its_own() {
+    let mut c = company("nested", &[("ann", "estimator")]);
+    let inner = c.tool("Inner step", COUNT, vec![]);
+    c.lib.save(&c.root);
+    let cfg = Config { data_dir: c.root.clone(), workspace_dir: c.root.join("w"), memory_path: c.root.join("m.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
+    cfg.ensure_dirs().unwrap();
+    std::fs::write(cfg.workspace_dir.join("t.csv"), "a\n").unwrap();
+    let outer = format!(r#"pub fn main(path) {{ host_run_tool("{inner}", [path]) }}"#);
+    ergon_rs::skills::take_nested();
+    ergon_rs::skills::run_library_skill(&cfg, &outer, &["t.csv".into()]).unwrap();
+    assert_eq!(ergon_rs::skills::take_nested(), [(inner, vec!["t.csv".to_string()], true)]);
+}

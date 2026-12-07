@@ -2215,17 +2215,26 @@ fn system_prompt_for_session(
         )
     };
     // The person's answers to the learning questions come in a later turn, and only chat text carries over.
-    let asked_in_thread = || {
+    // Some(true): this is the reply to learning questions. Some(false): a later turn of a chat that already handed work over.
+    let handover_turn = || {
         let tid = thread_id.map(str::trim).filter(|s| !s.is_empty())?;
         let history = Store::load(&cfg.data_dir.join("threads.json")).history_json(tid);
-        Some(history.iter().rev().take(6).any(|m| {
-            m["role"] == "user" && m["content"].as_str().is_some_and(is_new_recurring_work)
-        }))
+        let text = |m: &Value| m["content"].as_str().unwrap_or("").to_string();
+        let earlier: Vec<&Value> = history.iter().rev().skip_while(|m| m["role"] == "user" && Some(text(m).as_str()) == task).collect();
+        let asked = earlier.first().filter(|m| m["role"] == "assistant").is_some_and(|m| text(m).contains('?'));
+        let handed_over = |m: &&Value| m["role"] == "user" && is_new_recurring_work(&text(m));
+        if asked && earlier.get(1).is_some_and(handed_over) {
+            Some(true)
+        } else {
+            earlier.iter().any(handed_over).then_some(false)
+        }
     };
-    let learn_first = if task.is_some_and(is_new_recurring_work) || asked_in_thread() == Some(true) {
-        " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that."
-    } else {
-        ""
+    let learn_first = match handover_turn() {
+        // "From now on, put X first" after the tool exists is a correction, not new work.
+        Some(false) => " This chat already handed recurring work to you: if this message changes how it is done, fix that tool with improve_library_item (add a test for the change) and run it again; do not build a second tool or just edit the file.",
+        Some(true) => LEARN_FIRST,
+        None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
+        None => "",
     };
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
@@ -2279,7 +2288,7 @@ fn system_prompt_for_session(
          - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
          - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
-         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it, or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
+         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
          - tally_imported {{\"source\": \"gl-2024\", \"where\": {{\"Vendor\": \"Kessler\"}}, \"sum\": \"Paid\", \"group_by\": \"Status\"}} — count, total or group the rows of an imported source exactly (where, sum, group_by are all optional). Use it for every count or total over imported data; never add rows up yourself or by reading them. To bring in a file, import_records the file itself first; never retype its rows into a new file, and never write over a file you were given (use a new name).\n\
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
@@ -2331,7 +2340,7 @@ fn system_prompt_for_session(
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. Check amounts (stock, budget, hours) and say what falls short. Ask one short question instead of guessing at a vague ask. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Check amounts (stock, budget, hours) and say what falls short. Ask one short question instead of guessing at a vague ask. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2379,13 +2388,16 @@ fn system_prompt_for_session(
 }
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
+const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
+
 fn is_new_recurring_work(task: &str) -> bool {
     let t = task.to_lowercase();
     [
         "every monday", "every tuesday", "every wednesday", "every thursday", "every friday",
         "every week", "every day", "every morning", "every month", "each morning", "each day",
         "each week", "take that over", "take this over", "take it over", "from now on",
-        "learn how i do", "watch this recording",
+        "learn how i do", "watch this recording", "every saturday", "every sunday", "each month",
+        "going forward", "start doing", "learn it", "learn all of it", "learn this", "my whole day",
     ]
     .iter()
     .any(|p| t.contains(p))
@@ -3886,7 +3898,19 @@ fn run_loop(
                     }
                     tripwire::PreTool::Proceed => {
                         let t_tool = std::time::Instant::now();
+                        skills::take_nested(); // left over from a try-out on this thread
                         let res = execute_tool_full(cfg, ctx, &tool, &args);
+                        if dynamic_skills.contains(&tool) {
+                            for (id, values, worked) in skills::take_nested() {
+                                if !worked {
+                                    let params = ctx.library.lock().unwrap().get(&id).map(|i| i.params).unwrap_or_default();
+                                    let named = params.into_iter().zip(values.into_iter().map(Value::String)).collect::<serde_json::Map<_, _>>();
+                                    ledger.failed_artifacts.push((id, Value::Object(named)));
+                                } else if !ledger.used_artifacts.contains(&id) {
+                                    ledger.used_artifacts.push(id);
+                                }
+                            }
+                        }
                         tripwire::post_tool(&tool, &args, &res);
                         // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
                         let signal = improve::step_signal(res.is_err(), t_tool.elapsed().as_secs());
@@ -5615,7 +5639,11 @@ mod v010_hardening_tests {
     fn recurring_handover_asks_to_learn_first() {
         assert!(is_new_recurring_work("Every Monday I make the sales report. Take that over?"));
         assert!(is_new_recurring_work("from now on do my vendor follow-ups"));
+        assert!(is_new_recurring_work("every friday i call the no-shows. can you handle that going forward?"));
+        assert!(is_new_recurring_work("Could you start doing the monthly donor thank-you notes?"));
+        assert!(is_new_recurring_work("Every Sunday I do three things in a row. Can you learn all of it?"));
         assert!(!is_new_recurring_work("summarize sales.xlsx"));
+        assert!(!is_new_recurring_work("total the hours in this week's sheet"));
     }
 
     #[test]

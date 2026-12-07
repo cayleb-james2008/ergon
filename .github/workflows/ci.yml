@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # Never cancel a main run: a cancelled run hides whether main is green.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  # Every main commit gets its own run, so a busy night of merges never hides a red commit.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:

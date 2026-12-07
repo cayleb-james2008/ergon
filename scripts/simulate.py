@@ -97,7 +97,9 @@ def learned_tool(plan):
     return tool("build_tool", name=name, description=f"{plan['text'][:120]} (counts rows of a file that mention {kw})",
                 params=["path"], source=src,
                 tests=[{"name": "counts", "setup_files": {"t.csv": f"a\n{kw} 1\nb\n"}, "args": ["t.csv"], "expect_ok": True,
-                        "expect_output_contains": "matching:1"}])
+                        "expect_output_contains": "matching:1"}],
+                # A company box shows the try-out on the person's own file before asking for the yes.
+                try_on=[plan["file"]], try_args=[plan["file"]])
 
 
 def tool_id_from(text, name):
