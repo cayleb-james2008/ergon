@@ -2129,6 +2129,32 @@ fn delegate_runs_library_helpers_or_ones_made_on_the_spot() {
     assert!(body.contains("Delegated to Invoice checker"), "a helper made on the spot runs: {body}");
 }
 
+#[test]
+fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
+    let root = test_root("site_preview");
+    let cfg = test_config(&root, None, "http://127.0.0.1:9/v1".to_string());
+    let site = cfg.workspace_dir.join("website");
+    std::fs::create_dir_all(site.join("css")).unwrap();
+    std::fs::write(site.join("index.html"), "<h1>Hello RHL</h1>").unwrap();
+    std::fs::write(site.join("css").join("a.css"), "h1{color:red}").unwrap();
+    std::fs::write(cfg.workspace_dir.join("secret.txt"), "private").unwrap();
+    let port = start_app(cfg);
+
+    let (status, body) = http(port, "GET", "/api/site/status", None);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"exists\":true"), "{body}");
+    let (status, body) = http(port, "GET", "/api/site/preview/index.html", None);
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello RHL</h1>"));
+    let (status, body) = http(port, "GET", "/api/site/preview/", None);
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello RHL</h1>"), "a folder shows its index page");
+    assert_eq!(http(port, "GET", "/api/site/preview/css/a.css", None).0, 200);
+    for evil in ["../secret.txt", "..%2Fsecret.txt", "css/../../secret.txt", ".git/config"] {
+        let (status, body) = http(port, "GET", &format!("/api/site/preview/{evil}"), None);
+        assert!(status == 403 || status == 404, "{evil} must not be served: {status} {body}");
+        assert!(!body.contains("private"), "{evil}");
+    }
+}
+
 /// A strict workspace still asks before every delete; the tests of the
 /// approval flow run in one.
 fn use_strict_workspace(cfg: &Config) {
