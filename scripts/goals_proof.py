@@ -126,8 +126,9 @@ def run_goal(binary, key, goal, out, timeout):
         sw = e.call("GET", "/api/swarms")[1].get("swarms", [])
         workers = 0
         for sm in sw:
-            members = (e.call("GET", f"/api/swarms/{sm.get('swarm_id') or sm['id']}")[1] or {}).get("members") or []
-            workers += len([m for m in members if m.get("name") != "coordinator"])
+            members = (e.call("GET", f"/api/swarms/{sm.get('swarm_id') or sm['id']}")[1] or {}).get("members") or {}
+            names = list(members) if isinstance(members, dict) else [m.get("name") for m in members]
+            workers += len([n for n in names if n != "coordinator"])
         used_profile = any('"profile"' in s or "profile" in s.lower() for s in steps)
         res["checks"]["goal reached done by itself"] = g["status"] == "achieved"
         res["checks"]["showed milestones"] = len(g["history"]) >= 2
