@@ -45,7 +45,8 @@ const measure = () => {
     unnamed: ctl.filter((e) => !(e.getAttribute("aria-label") || e.innerText?.trim() || e.labels?.length || e.getAttribute("placeholder") || e.title)).length,
     tiny: ctl.filter((e) => { const r = e.getBoundingClientRect(); return r.height < 32 && e.type !== "checkbox" && e.type !== "radio"; }).length,
     mono: [...document.body.querySelectorAll("*")].filter((e) => vis(e) && /mono|courier/i.test(getComputedStyle(e).fontFamily) && e.tagName !== "CODE").length,
-    blank: document.getElementById("app")?.children.length === 0, text: document.body.innerText.trim().length,
+    squeezed: textEls.filter((e) => !["OPTION", "BUTTON"].includes(e.tagName) && !e.classList.contains("chip") && (() => { const n = e.nextElementSibling; if (!n || !vis(n) || !n.textContent.trim()) return false; const a = e.getBoundingClientRect(), b = n.getBoundingClientRect(); return Math.abs(a.top - b.top) < 8 && b.left - a.right < 4 && b.left >= a.left; })()).map((e) => e.textContent.trim().slice(0, 24)),
+    tall: document.documentElement.scrollHeight, blank: document.getElementById("app")?.children.length === 0, text: document.body.innerText.trim().length,
   };
 };
 for (const [w, h, label] of [[1440, 900, "desk"], [390, 844, "phone"]]) for (const scheme of ["light", "dark"]) {
@@ -63,6 +64,8 @@ for (const [w, h, label] of [[1440, 900, "desk"], [390, 844, "phone"]]) for (con
   ck(view, "controls named", m.unnamed === 0, `${m.unnamed}`);
   ck(view, "no sideways scroll", !m.overflow);
   ck(view, "tap targets 32px+", m.tiny === 0, `${m.tiny} small`);
+  ck(view, "text never runs together", !m.squeezed.length, m.squeezed.slice(0, 3).join(", "));
+  ck(view, "phone page under 4 screens", label !== "phone" || m.tall <= 3400, `${m.tall}px`);
   ck(view, "no stray mono", m.mono === 0, `${m.mono}`);
   await p.screenshot({ path: `${out}/${view}.png`, fullPage: true });
   if (view === "desk-light") { // empty data: the page must say what will appear, never show a blank

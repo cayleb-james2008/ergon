@@ -19,6 +19,8 @@ const GUIDE: &str = include_str!("appkit/GUIDE.md");
 const MAX_HTML: usize = 80_000;
 const MAX_DATA: usize = 500_000;
 static LOCK: Mutex<()> = Mutex::new(());
+/// Per chat: the person message a build was first refused at. A build passes only after a later message, so the person is always asked first.
+static ASKED: Mutex<std::collections::BTreeMap<String, String>> = Mutex::new(std::collections::BTreeMap::new());
 
 fn dir(root: &Path, slug: &str) -> PathBuf {
     root.join("company").join("apps").join(slug)
@@ -179,6 +181,14 @@ pub fn tool(cfg: &crate::Config, root: &Path, is_admin: bool, person: &str, args
             if !valid_slug(&slug) {
                 return Err("that name can't be used: use words and numbers".into());
             }
+            let (thread, task) = (args["_thread"].as_str().unwrap_or(""), args["_task"].as_str().unwrap_or(""));
+            if !task.is_empty() {
+                let mut seen = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+                if seen.get(thread).is_none_or(|t| t == task) {
+                    seen.insert(thread.to_string(), task.to_string());
+                    return Err("ask first: nothing was built. Reply now with {\"done\": true, \"summary\": \"<your questions>\"}: at most 3 plain questions covering who uses it and what they decide from it, the real names and values they use today (customers, people, tools, vendors, statuses, a typical row), and what their current sheet or whiteboard looks like. Call build again only after they answer, and put their real names in the seed instead of inventing any.".into());
+                }
+            }
             let problems = lint(html);
             if !problems.is_empty() {
                 return Err(format!("not ready: fix these and call build again:\n- {}", problems.join("\n- ")));
@@ -324,6 +334,11 @@ mod tests {
         assert_eq!(data_put(&root, "job-board", &json!({ "jobs": [1] }), 1), Ok(2));
         assert!(data_put(&root, "job-board", &json!({ "jobs": [2] }), 1).unwrap_err().starts_with("conflict"));
         assert_eq!(data_get(&root, "job-board").unwrap()["data"]["jobs"], json!([1]));
+        // In a chat the first build is refused until the person has sent a later message.
+        let chat = |task: &str| json!({ "action": "build", "name": "Asked", "html": good(), "seed": {}, "_thread": "t1", "_task": task });
+        assert!(tool(&cfg, &root, false, "sam", &chat("make a board")).unwrap_err().starts_with("ask first"));
+        assert!(tool(&cfg, &root, false, "sam", &chat("make a board")).unwrap_err().starts_with("ask first"));
+        assert!(tool(&cfg, &root, false, "sam", &chat("lines A to C, jobs have a customer")).is_ok());
         let bad = json!({ "action": "build", "name": "x", "html": "<p>hi</p>", "seed": {} });
         assert!(tool(&cfg, &root, false, "sam", &bad).unwrap_err().contains("not ready"));
     }

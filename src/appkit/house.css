@@ -32,18 +32,18 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:var(--icon);stroke-width
 /* boxed grid: one box per place or group, each with its own header and rows */
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:var(--gap);align-items:start}
 .box{border:1px solid var(--line);border-radius:var(--radius);background:var(--bg);display:flex;flex-direction:column;min-width:0}
-.box>header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
-.box>header h3{display:flex;align-items:center;gap:8px}
+.box>header{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.box>header h3{display:flex;align-items:center;gap:8px}.box>header>:last-child:not(:first-child){margin-left:auto}
 .box .rows{display:flex;flex-direction:column}
 .box .row{flex-wrap:wrap;align-items:flex-start;padding:12px 14px;border-top:1px solid var(--line)}.box .row:first-child{border-top:0}
-.box .row .main{flex:1 1 100%}.box .row .end{flex:1 1 100%;justify-content:space-between}.box .row .end select{flex:1}
-.box>footer{padding:10px 14px;border-top:1px solid var(--line)}
+.box .row .main{flex:1 1 calc(100% - 40px)}.box .row .end{flex:1 1 100%;justify-content:space-between}.box .row .end select{flex:1}
+.box>.form{padding:12px 14px}.box>footer{padding:10px 14px;border-top:1px solid var(--line)}
 .box.attn{border-color:var(--warn)}
 /* one divided list: rows of one kind, each led by a state icon */
 .list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:var(--radius);background:var(--bg)}
 .list>li,.row{display:flex;align-items:center;gap:12px;padding:14px 16px;border-top:1px solid var(--line);min-width:0}
 .list>li:first-child{border-top:0}
-.row .main{flex:1;min-width:0}.row .main b{display:block;font-weight:500;font-size:16px;line-height:24px;overflow-wrap:anywhere}
+.row .main{flex:1;min-width:0}.main b{display:block;font-weight:500;font-size:16px;line-height:24px;overflow-wrap:anywhere}.main small{display:block}
 .row .end{display:flex;align-items:center;gap:8px;flex:none}
 .card{border:1px solid var(--line);border-radius:var(--radius);padding:16px;background:var(--bg)}
 .stat{font-size:26px;line-height:32px;font-weight:500}
@@ -57,12 +57,12 @@ button,input,select,textarea{font:inherit;color:var(--ink)}
 .btn.icon,button.icon{width:36px;padding:0}
 input:not([type=checkbox]):not([type=radio]),select,textarea{width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
 textarea{min-height:72px}label{display:block;font-size:13px;line-height:18px;color:var(--ink2);margin-bottom:4px}
-.field{margin-bottom:12px}.form{display:flex;flex-wrap:wrap;gap:8px}.form>*{flex:1 1 160px;min-width:0}.form>button{flex:0 0 auto}
+.field{margin-bottom:12px}.form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}.form>*{flex:1 1 160px;min-width:0}.form>button{flex:0 0 auto}
 :focus-visible{outline:2px solid var(--info);outline-offset:2px}
 select[data-tone=ok]{color:var(--ok)}select[data-tone=warn]{color:var(--warn)}select[data-tone=bad]{color:var(--bad)}
 /* empty and message */
 .empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:32px 16px;text-align:center;color:var(--ink2)}
-.empty svg.i{width:28px;height:28px}.empty b{font-weight:500;font-size:16px;color:var(--ink)}
+.box .empty{padding:12px 8px}.empty svg.i{width:28px;height:28px}.empty b{font-weight:500;font-size:16px;color:var(--ink)}
 .msg{min-height:22px;margin-top:12px;color:var(--warn)}
 table{width:100%;border-collapse:collapse}th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:500;color:var(--ink2);font-size:13px;line-height:18px}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius)}.tablewrap td:last-child,.tablewrap th:last-child{text-align:right}

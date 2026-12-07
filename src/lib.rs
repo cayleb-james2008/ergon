@@ -4014,6 +4014,10 @@ fn run_loop(
             {
                 args["_thread"] = json!(thread_id);
             }
+            if tool == "company_app" {
+                args["_thread"] = json!(thread_id);
+                args["_task"] = json!(task);
+            }
             if tool == "request_checkpoint" {
                 args["_defer_decision"] = json!(true);
             }

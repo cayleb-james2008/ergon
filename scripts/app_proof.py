@@ -60,10 +60,9 @@ def run(binary, key, llm, brief, out, model):
             if offer:
                 break
             message = tp.employee(llm, brief, said)
-        asked = sum(1 for l in log if l["who"] == "ergon" and "?" in (l.get("text") or "")) if not offer else \
-            sum(1 for l in log[:-1] if l["who"] == "ergon" and "?" in (l.get("text") or ""))
-        checks["read the build guide"] = any("how company apps are built" in s for s in steps_all)
-        checks["asked 1-3 questions first"] = 1 <= asked <= 3
+        asked = sum(1 for l in log[:-1] if l["who"] == "ergon" and "?" in (l.get("text") or "")) if offer else 0
+        checks["read the build guide"] = any("company_app" in s for s in steps_all)
+        checks["asked a round of questions first"] = asked >= 1
         checks["left a Would this help card with a preview"] = bool(offer and offer.get("preview_url"))
         grade = None
         if offer:

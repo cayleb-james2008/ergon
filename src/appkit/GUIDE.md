@@ -13,7 +13,7 @@ A company app is ONE html page that the whole company opens inside Ergon (right 
 
 ## Data (the "model")
 - The whole app state is ONE JSON object, e.g. `{"lines":["A","B"],"jobs":[{"id":"…","line":"A","title":"…","status":"open"}]}`. Flat arrays of records with a string `id` (use `crypto.randomUUID()`), plain-word `status` values from a fixed list, ISO dates (`2026-12-07`). No nesting deeper than 2. Under ~500 KB.
-- You MUST pass `seed` to build: believable example data (6 to 15 records) so the first screen is full. The page must still work with empty arrays.
+- You MUST pass `seed` to build: example data (6 to 15 records) so the first screen is full. Use the real names, vendors, tools, customers and statuses the person told you; only invent a value they did not give, and keep it plainly generic. Never leave the person's own name or a test name in it. The page must still work with empty arrays.
 - `Ergon.mount(render)` draws `render(data)` into #app now and again when anyone changes the data. `render` returns one element and never reads the network itself.
 - `await Ergon.save(d => { d.jobs.push({...}); })` changes the LATEST data safely when two people edit at once (it re-applies your change). Then call `Ergon.redraw()`. Never save the whole old copy back.
 
@@ -29,6 +29,10 @@ A company app is ONE html page that the whole company opens inside Ergon (right 
 - Forms: `.field` (label + input), or `.form` for one inline add row. Primary action `button.primary` (one per screen), others `.btn`, small quiet `.btn.quiet.icon` with an aria-label.
 - Empty state: `empty()` that says what will appear. Never a blank box.
 
+## Keep it short
+- One add form per screen (a select for the crew or day inside it), never one form per box or row. Many empty boxes (days, lines) show one quiet line ("Nothing scheduled"), not a big empty state each; keep the big `empty()` for the whole screen.
+- A week by crews is a `.grid` of day boxes (5 columns on a desk) or one box per crew with its days as rows. Whatever the shape, the phone view stays under about 4 screens tall with the example data.
+
 ## Taste rules (the checker enforces the ones marked *)
 1. Body 15px, nothing under 12px*. Titles 26, section 16 full-ink, icon beside every section heading.
 2. Colors only through variables (`var(--ink)`, `var(--ok)`…); no hex, rgb or hsl in your CSS*. Fonts only the house font; no font-family*. Mono only for ids.
@@ -37,10 +41,10 @@ A company app is ONE html page that the whole company opens inside Ergon (right 
 5. Never alert/confirm/prompt*, innerHTML*, eval*, external links or scripts*. Deleting something removes it only; it is already kept in history by the box.
 6. Works at 390px wide (grid collapses to one column on its own) and in dark mode (colors from variables only).
 7. One reading order: what needs me, what is running, what is done.
-8. Show who and when where it matters ("Updated by Sam, 2:10 PM") using `toLocaleString`.
+8. Show who and when only where it matters, and dates as dates (`toLocaleDateString(undefined,{month:"short",day:"numeric"})`), never a time of 12:00:00 AM. Row actions are bordered `.btn`s (status changes, check in); only small icon-only buttons are `.quiet`. A `.box` that is only a form puts the `.form` straight inside it.
 
 ## Build recipe (follow in order, don't skip)
-1. Interview: ask the person at most 3 plain questions (who uses it, what do they decide from it, what does today's tool/sheet look like). If they gave a sheet or file, read it first (import with `import_records` if it is company data).
+1. Interview (the first build is refused until you have asked and they have answered): ask the person at most 3 plain questions (who uses it, what do they decide from it, what does today's tool/sheet look like). If they gave a sheet or file, read it first (import with `import_records` if it is company data).
 2. Spec in 5 lines: purpose, the one question the first screen answers, records and fields, who edits what, what "done" looks like.
 3. Data model: the JSON shape above; write the seed.
 4. Page: skeleton + patterns; chips on top, then the grid or list.
