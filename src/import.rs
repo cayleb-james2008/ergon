@@ -109,11 +109,12 @@ pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
     with_header(rows)
 }
 
-/// Which of the first rows is the header: the first one nearly as full as the fullest of the first 20.
+/// Which of the first rows is the header: title lines above it hold one cell at most, so it is the first row with two or more.
+/// A one-column file has no title block, and a header is never skipped just because later rows run wider (ragged files).
 pub(crate) fn header_row(rows: &[Vec<String>]) -> usize {
     let filled = |r: &Vec<String>| r.iter().filter(|c| !c.trim().is_empty()).count();
-    let widest = rows.iter().take(20).map(filled).max().unwrap_or(0);
-    rows.iter().take(20).position(|r| filled(r) >= widest.min(2) && filled(r) * 2 >= widest).unwrap_or(0)
+    if rows.iter().take(20).map(filled).max().unwrap_or(0) < 2 { return 0; }
+    rows.iter().take(20).position(|r| filled(r) >= 2).unwrap_or(0)
 }
 
 /// Exports often start with title lines above the real header: the header is the first row of two or more cells that is at least half as full as the fullest of the first 20.
