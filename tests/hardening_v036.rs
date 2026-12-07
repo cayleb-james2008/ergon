@@ -1061,7 +1061,8 @@ fn e3_sse_malformed_frames_early_eof_and_compaction_edge_cases() {
         },
     )
     .unwrap();
-    assert_eq!(out_huge.summary, "Oversized tool handled.");
+    // The answer ends with the file it opened.
+    assert_eq!(out_huge.summary, "Oversized tool handled.\n\nFrom: huge.txt");
     assert!(
         max_seen_msg_chars.load(Ordering::SeqCst) < 1200,
         "oversized tool result must be bounded under tight context budget, got {} chars",
