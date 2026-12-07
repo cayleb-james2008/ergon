@@ -494,6 +494,7 @@ mod routes_improve;
 #[cfg(feature = "management")]
 mod routes_manage;
 mod routes_runs;
+mod routes_spaces;
 mod routes_system;
 mod routes_workflows;
 
@@ -509,6 +510,7 @@ use routes_files::try_route_files_and_audit;
 #[cfg(feature = "management")]
 use routes_manage::try_route_manage;
 use routes_runs::try_route_runs_and_chat;
+use routes_spaces::try_route_spaces;
 use routes_system::try_route_system;
 use routes_workflows::try_route_knowledge_and_routines;
 
@@ -1423,6 +1425,8 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             principal.as_ref(),
             auth_enforced,
         ) {
+            res
+        } else if let Some(res) = try_route_spaces(stream, state, &req, &person, &runtime) {
             res
         } else if let Some(res) = crate::swarm::try_route_swarm(
             stream,

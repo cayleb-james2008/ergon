@@ -50,6 +50,8 @@ pub(crate) fn atomic_write_bytes_with_mode(
     bytes: &[u8],
     mode: Option<u32>,
 ) -> std::io::Result<()> {
+    // In a shared space, a write over someone else's newer version is held, never made.
+    crate::space_files::guard_write(full, bytes).map_err(std::io::Error::other)?;
     if let Some(parent) = full.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -81,6 +83,7 @@ pub(crate) fn atomic_write_bytes_with_mode(
         }
         return Err(e);
     }
+    crate::space_files::wrote(full, bytes);
     Ok(())
 }
 
@@ -1025,6 +1028,9 @@ fn execute_tool_with_scope(
                 })?,
             };
             let offset = args["offset"].as_u64().unwrap_or(0) as usize;
+            if let Ok(bytes) = std::fs::read(&full) {
+                crate::space_files::note_read(&full, &bytes);
+            }
             Ok(page_text(&content, rel, offset))
         }
         "write_file" => {
@@ -2094,6 +2100,7 @@ pub fn execute_tool_full(
             let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
             crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
         }
+        "space" => crate::spaces::tool(ctx, args),
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)

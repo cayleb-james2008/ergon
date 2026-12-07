@@ -16,7 +16,7 @@ const freePort = () =>
     });
   });
 
-export async function company(name) {
+export async function company(name, modelScript = "workday-model.mjs") {
   const RUN = path.join(OUT, `run-${name}`);
   const SHOTS = path.join(OUT, name);
   for (const d of [RUN, SHOTS]) fs.rmSync(d, { recursive: true, force: true });
@@ -27,7 +27,7 @@ export async function company(name) {
   const env = { PATH: "/usr/bin:/bin", HOME: path.join(RUN, "home"), TMPDIR: RUN, TZ: "UTC", LANG: "C.UTF-8" };
   const spawnLogged = (n, cmd, args, extra = {}) =>
     spawn(cmd, args, { cwd: ROOT, detached: true, stdio: ["ignore", fs.openSync(path.join(RUN, `${n}.log`), "w"), fs.openSync(path.join(RUN, `${n}.log`), "a")], env: { ...env, ...extra } });
-  const model = spawnLogged("model", process.execPath, [path.join(E2E, "fixtures/workday-model.mjs"), String(modelPort)]);
+  const model = spawnLogged("model", process.execPath, [path.join(E2E, "fixtures", modelScript), String(modelPort)]);
   // Reachable on its public address, no admin from the environment: the owner creates it on the first page.
   const server = spawnLogged("app", BIN, ["--no-open", "--host", "127.0.0.1", "--port", String(port)], {
     ERGON_DATA_DIR: path.join(RUN, "data"),
@@ -84,7 +84,7 @@ export async function company(name) {
     await p.fill("#auth-pass", pass);
     await p.getByRole("button", { name: "Sign in", exact: true }).click();
   };
-  return { BASE, stop, checks, errs, step, open, shot, signIn };
+  return { BASE, stop, checks, errs, step, open, shot, signIn, modelPort, dataDir: path.join(RUN, "data") };
 }
 
 // Words a furniture company should never have to read on the manager's screens.
