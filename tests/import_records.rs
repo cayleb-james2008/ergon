@@ -325,6 +325,11 @@ fn messy_exports_old_encodings_title_lines_and_odd_separators_still_read_right()
     assert_eq!(out["columns"], json!(["Nr", "Name", "Ort"]));
     assert_eq!(found("m%C3%BCller")["total"], 1);
 
+    // The table query skips title lines too, so the agent has no reason to retype a file.
+    std::fs::write(ws.join("report.csv"), "Open POs as of today,,\n\nPO,Vendor,Amount\nP1,Dalton,5\nP2,Dalton,7\n").unwrap();
+    let q = execute_tool_full(&cfg, &ctx, "query_table", &json!({ "path": "report.csv", "where": [{ "col": "Vendor", "op": "eq", "value": "Dalton" }], "aggregates": [{ "fn": "sum", "col": "Amount" }] })).unwrap();
+    assert!(q.contains("12"), "{q}");
+
     // Excel's "Unicode Text": UTF-16 with a byte-order mark and tabs.
     let mut u: Vec<u8> = vec![0xFF, 0xFE];
     for unit in "id\tnote\n1\tcaf\u{e9} order\n2\tplain\n".encode_utf16() { u.extend_from_slice(&unit.to_le_bytes()); }

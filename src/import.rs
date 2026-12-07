@@ -109,13 +109,19 @@ pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
     with_header(rows)
 }
 
+/// Which of the first rows is the header: the first one nearly as full as the fullest of the first 20.
+pub(crate) fn header_row(rows: &[Vec<String>]) -> usize {
+    let filled = |r: &Vec<String>| r.iter().filter(|c| !c.trim().is_empty()).count();
+    let widest = rows.iter().take(20).map(filled).max().unwrap_or(0);
+    rows.iter().take(20).position(|r| filled(r) * 5 >= widest * 4).unwrap_or(0)
+}
+
 /// Exports often start with title lines above the real header: the header is the first row that is nearly as full as the fullest of the first 20.
 fn with_header(mut rows: impl Iterator<Item = Row> + 'static) -> Result<Table, String> {
     let mut head: Vec<Vec<String>> = Vec::new();
     for r in rows.by_ref().take(20) { head.push(r?); }
-    let filled = |r: &Vec<String>| r.iter().filter(|c| !c.trim().is_empty()).count();
-    let widest = head.iter().map(filled).max().ok_or("the file is empty")?;
-    let at = head.iter().position(|r| filled(r) * 5 >= widest * 4).unwrap_or(0);
+    if head.is_empty() { return Err("the file is empty".into()); }
+    let at = header_row(&head);
     let mut it = head.into_iter().skip(at);
     let columns = it.next().ok_or("the file is empty")?.into_iter().map(|c| c.trim_start_matches('\u{feff}').to_string()).collect();
     Ok(Table { columns, rows: Box::new(it.map(Ok).chain(rows)) })
@@ -203,7 +209,7 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
         }
         "xlsx" | "xlsm" | "json" => {
             let t = tables::load_table(cfg, rel, sheet)?;
-            with_header(std::iter::once(t.columns).chain(t.rows).map(Ok))
+            Ok(Table { columns: t.columns, rows: Box::new(t.rows.into_iter().map(Ok)) })
         }
         _ => Err(format!("cannot read .{ext} files. Supported: csv, tsv, xlsx, json, jsonl, mbox, eml, vcf, pdf, txt, md. For anything else (an app, a screen), read it with your other tools and pass columns + rows, or call learn_task")),
     }
