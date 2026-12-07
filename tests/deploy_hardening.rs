@@ -7,7 +7,19 @@ use std::time::{Duration, Instant};
 
 static TEST_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Earlier runs left about 0.5 GB each in the temp folder; folders older than 10 minutes are from a finished run.
+fn sweep_old_roots() {
+    let old = Duration::from_secs(600);
+    for e in std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        let stale = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > old);
+        if stale && e.file_name().to_string_lossy().starts_with("ergon-deploy-hardening-") {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 fn test_root(tag: &str) -> PathBuf {
+    sweep_old_roots();
     let n = TEST_SEQ.fetch_add(1, Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!(
         "ergon-deploy-hardening-{}-{tag}-{n}",

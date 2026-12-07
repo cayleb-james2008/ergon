@@ -244,6 +244,8 @@ pub fn load_table(
         });
     }
 
+    // Title lines above the real header (a report's name, a blank row) are dropped.
+    raw_rows.drain(..crate::import::header_row(&raw_rows));
     let mut columns = raw_rows.remove(0);
     let max_row_width = raw_rows.iter().map(Vec::len).max().unwrap_or(0);
     let width = columns.len().max(max_row_width);
@@ -693,7 +695,7 @@ fn run_table_pipeline(
                 .to_ascii_lowercase();
             let op = match op_str.as_str() {
                 "eq" | "=" | "==" => FilterOp::Eq,
-                "neq" | "!=" | "<>" => FilterOp::Neq,
+                "neq" | "ne" | "!=" | "<>" => FilterOp::Neq,
                 "contains" => FilterOp::Contains,
                 "gt" | ">" => FilterOp::Gt,
                 "gte" | ">=" => FilterOp::Gte,

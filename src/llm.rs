@@ -637,7 +637,8 @@ const QUOTA_WORDS: &[&str] = &[
 ];
 
 fn looks_like_quota_text(raw: &str) -> bool {
-    let l = raw.to_ascii_lowercase();
+    // "Rate limit exceeded" is a busy minute, not an empty plan: it clears with a wait.
+    let l = raw.to_ascii_lowercase().replace("rate limit exceeded", "");
     QUOTA_WORDS.iter().any(|w| l.contains(w))
 }
 
@@ -929,8 +930,10 @@ fn call_model_inner(
                         truncate(&body, 400)
                     ));
                 }
-                let said = retry_after.as_deref().and_then(|v| v.trim().parse::<f64>().ok()).filter(|s| s.is_finite() && *s >= 0.0);
-                let wait = crate::model_gate::slow_down(lane, said.map(std::time::Duration::from_secs_f64));
+                // A per-minute limit needs longer than a blip: 6 s, 16 s, 36 s unless the service says. The
+                // whole key pauses for it together.
+                let wait = retry_after.as_deref().map_or(retry_delay(attempt, None) * 4, |v| retry_delay(attempt, Some(v)));
+                crate::model_gate::slow_down(lane, Some(wait));
                 crate::logging::warn(
                     "ergon::model",
                     &format!(

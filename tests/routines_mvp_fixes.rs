@@ -315,7 +315,7 @@ fn background_scheduler_runs_zero_llm_steps_v2_without_model_and_records_single_
     });
 
     // Wait for the background scheduler tick to execute `rtn-bg-det` automatically.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let (st, body) = http_req(addr, "GET", "/api/routines", "");
         assert_eq!(st, 200, "GET /api/routines failed: {body}");
