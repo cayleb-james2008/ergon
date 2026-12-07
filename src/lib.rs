@@ -3678,10 +3678,7 @@ fn run_loop(
             });
         }
         let tool = match reply["tool"].as_str() {
-            // A good reply earns the next slip its own reminders: a weaker model that forgets the
-            // wrapper twice in a long task should be nudged again, not have the task fail.
             Some(t) if !t.trim().is_empty() => {
-                json_retries = 0;
                 last_tool = t.to_string();
                 t.to_string()
             }
