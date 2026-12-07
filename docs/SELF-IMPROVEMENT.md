@@ -75,7 +75,7 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
                       "did not help"     "no"        "pause/undo"   auto-undo if worse
 ```
 
-1. **Proposed.** By an agent that noticed a pattern, by the loop that reads the signals, or by a person. It names the thing to change, the new version, the reason, and the signals behind it.
+1. **Proposed.** By an agent that noticed a pattern, by the loop that reads the signals, or by a person. It names the thing to change, the new version, the reason, and the signals behind it. When the loop writes the new wording itself, the model sees the current wording, the counts and the rules every practice case shares, never a held-back case.
 2. **Tested.** The current version and the proposed version both run over the recorded cases for that thing. Some cases are kept back and never used to write the proposal, so the proposal cannot just memorize its homework. A proposal passes only if it improves the score, breaks no check that used to pass, and also passes the **guard cases** (things that must never happen, such as sending without approval).
 3. **Waiting for a person.** A passing proposal becomes one ordinary card for administrators on their Today list, and one row in the proposal queue on the Company page. A failing proposal is kept, marked "tested, did not help", and cannot be approved.
 4. **Staged rollout.** A yes starts it for a small share of people (20% by default). Everyone else keeps the old version, which gives a fair comparison.
@@ -85,7 +85,7 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 
 ### Proposals about Ergon itself
 
-Some problems are not fixed by changing a prompt: a confusing screen, a missing button, a bug. An agent that notices one files a **change request**: what happened, how often, what would help, and the signals behind it. It goes through the same queue, but there is nothing to replay and nothing that can switch on. An administrator can accept it, which opens a support ticket for the development team, or decline it. The agent never edits Ergon's own code. A person ships any fix as a normal release.
+Some problems are not fixed by changing a prompt: a confusing screen, a missing button, a bug. An agent that notices one files a **change request**: what happened, how often, what would help, and the signals behind it. The agent files it with `suggest_improvement`, also when a person reports the problem in chat. It goes through the same queue, but there is nothing to replay and nothing that can switch on. A small one opens a support ticket for the development team at once, by the rule below; a large one gets an administrator's card, to accept or decline. The agent never edits Ergon's own code. A person ships any fix as a normal release.
 
 ### Scope and automatic approval
 
@@ -97,7 +97,7 @@ Every proposal carries a **scope**, set by a fixed rule from its kind and target
 Rules by scope:
 
 - A **company** proposal is approved by a rule, with no person, only if all hold: the target is a prompt or a tool description, the replay passed, there are no regressions and no guard failures, and at least 8 recorded cases stand behind it. It then starts the usual 20% rollout, logged as actor `auto-rule`, and can be undone like any other. Anything else waits for the administrator's card.
-- An **ergon** proposal is never applied to the running binary. It cannot be replayed here, so no rule approves it. The administrator accepts it, which records it as a change request and opens a support ticket; it can then leave the box as an anonymous pattern (`export_patterns`, scrubbed, refused on any leak). The receiving company imports it as an ordinary proposal that still needs its own yes.
+- An **ergon** proposal is never applied to the running binary. It cannot be replayed here. A small one is accepted by the rule below and a large one by the administrator; either way it is recorded as a change request with a support ticket; it can then leave the box as an anonymous pattern (`export_patterns`, scrubbed, refused on any leak). The receiving company imports it as an ordinary proposal that still needs its own yes.
 - An administrator can switch automatic approval off per scope (`POST /api/improve/auto-approve`, `{"scope", "on"}`). Safety areas stay unproposable at both scopes.
 
 ### How a fix reaches every company (small, large, bug)
@@ -121,7 +121,7 @@ Built and tested with a scripted model standing in (`tests/improve_scope.rs`): c
 |---|---|---|
 | An agent proposes something harmful | Proposals cannot touch protected areas: approval rules, sign-in, access, backups, the audit trail, the loop itself. Such proposals are refused on arrival | **Built, tested** |
 | A proposal hides a secret or a private path | Text is scanned on arrival; proposals containing keys, passwords or file paths are refused | **Built, tested** |
-| The loop runs away (too many changes) | A cap on open proposals and on adoptions per target per week; a cool-down after any undo | **Built, tested** |
+| The loop runs away (too many changes) | A cap on open proposals and on adoptions per target per week; a cool-down after an undo or a failed replay | **Built, tested** |
 | A proposal that games the test | Held-back cases; guard cases that must always pass; a proposal cannot add or remove cases | **Built, tested** |
 | An administrator is away and cards pile up | Nothing is adopted without a yes, so waiting costs nothing. Old proposals expire | **Built** |
 | Something goes wrong anyway | A single pause switch stops all proposing, testing and rollout. Undo is always one step | **Built, tested** |
