@@ -33,9 +33,10 @@ fn sample() -> Value {
         ("Q", "Eastside Law, conference table", "", "ready"),
     ];
     let jobs: Vec<Value> = rows.iter().enumerate().map(|(i, (line, title, details, status))| {
-        json!({"id": format!("sample-{}", i + 1), "line": line, "title": title, "details": details, "initials": "", "status": status, "revision": 1, "updated_by": "", "updated_ms": 0})
+        json!({"id": format!("sample-{}", i + 1), "line": line, "title": title, "details": details, "initials": (["MR", "KD", "TS", "AL"][i % 4]), "status": status, "revision": 1, "updated_by": "", "updated_ms": 0})
     }).collect();
-    json!({"jobs": jobs})
+    // `brand` is optional and only shown by the page: a company's name, logo (data: URIs) and the colour of each person's initials.
+    json!({"jobs": jobs, "brand": {"legend": {"MR": "blue", "KD": "pink", "TS": "orange", "AL": "green"}}})
 }
 
 fn load(root: &Config) -> Value {
@@ -56,7 +57,7 @@ fn view(b: &Value) -> Value {
         let code = c.to_string();
         json!({"line": code, "jobs": jobs.iter().filter(|j| s(j, "line") == code).collect::<Vec<_>>()})
     }).collect();
-    json!({"ok": true, "sample_data": jobs.iter().any(|j| s(j, "id").starts_with("sample-")), "job_count": jobs.len(), "lines": lines})
+    json!({"ok": true, "sample_data": jobs.iter().any(|j| s(j, "id").starts_with("sample-")), "job_count": jobs.len(), "lines": lines, "brand": b["brand"]})
 }
 
 /// One board action: get, find, save, set_status or remove. Writes name who made them.
