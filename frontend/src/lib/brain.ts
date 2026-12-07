@@ -62,7 +62,6 @@ const COMPANY_KINDS: Kind[] = [
   { id: "person", label: "People", color: "var(--tag-design-fg)", thing: true },
   { id: "client", label: "Clients", color: "var(--tag-mint-fg)", thing: true },
   { id: "group", label: "Groups", color: "var(--icon)", thing: true },
-  { id: "work", label: "Recent work", color: "var(--ink-2)" },
   { id: "data", label: "Imported data", color: "var(--tag-dev-fg)" },
 ];
 const ROLES: Record<string, string> = { admin: "Admins", pm: "Project managers", ae: "Account execs", office: "Office", installer: "Installers", member: "Members" };
@@ -150,11 +149,11 @@ const rows = async (table: string, limit: number) => {
 };
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
-/** What the whole company knows: shared memory, people, clients, recent work and imported data. */
+/** What the whole company knows: shared notes, people, clients and imported data. Not what each person asked: that stays in their own chats. */
 export async function loadCompany(): Promise<Brain | string> {
   const mem = await call<{ entries?: CompanyEntry[]; can_write?: boolean }>("/api/company/memory");
   if (!mem.ok) return mem.error || "Could not read the company's shared memory.";
-  const [people, clients, work, data] = await Promise.all([rows("people", 200), rows("clients", 200), rows("work", 120), rows("imports", 60)]);
+  const [people, clients, data] = await Promise.all([rows("people", 200), rows("clients", 200), rows("imports", 60)]);
   const nodes: GNode[] = [];
   const links: GLink[] = [];
   const add = (n: Pick<GNode, "id" | "kind" | "label"> & Partial<GNode>) => nodes.push({ text: undefined, tags: [], facts: [], deg: 0, r: 0, ...n });
@@ -171,13 +170,11 @@ export async function loadCompany(): Promise<Brain | string> {
       tie(`p:${str(p.id)}`, `r:${str(p.role)}`);
     }
   }
-  const clientOf = new Map<string, string>();
   for (const c of clients.rows ?? []) {
     add({ id: `c:${str(c.id)}`, kind: "client", label: str(c.name) || str(c.id), facts: [str(c.payment_terms)].filter(Boolean) });
     scopes.push({ value: `client:${str(c.id)}`, label: `${str(c.name) || str(c.id)} only` });
   }
   for (const e of clients.engagements ?? []) {
-    clientOf.set(str(e.id), str(e.client_id));
     tie(`c:${str(e.client_id)}`, `p:${str(e.person_id)}`);
   }
   for (const e of mem.data.entries ?? []) {
@@ -196,12 +193,6 @@ export async function loadCompany(): Promise<Brain | string> {
     links.push({ a: e.id, b: target, kind: "tie", w: 1 });
     if (e.author_person_id) tie(e.id, `p:${e.author_person_id}`);
   }
-  (work.rows ?? []).forEach((w, i) => {
-    add({ id: `w:${i}`, kind: "work", label: clip(str(w.task), 70), text: str(w.task), facts: [w.finished ? "Finished" : "Not finished", typeof w.ts === "number" ? ago(w.ts) : ""].filter(Boolean) });
-    tie(`w:${i}`, `p:${str(w.person_id)}`);
-    const client = clientOf.get(str(w.engagement_id));
-    if (client) tie(`w:${i}`, `c:${client}`);
-  });
   for (const d of data.rows ?? []) {
     add({ id: `d:${str(d.source)}`, kind: "data", label: str(d.source), facts: [`${Number(d.rows ?? 0).toLocaleString()} rows`, typeof d.imported_ms === "number" ? `Brought in ${ago(d.imported_ms)}` : ""].filter(Boolean) });
     tie(`d:${str(d.source)}`, "g:company");

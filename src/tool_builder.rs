@@ -22,6 +22,10 @@ fn with_tool_pkg_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
 }
 
 fn parse_string_map(v: &Value) -> BTreeMap<String, String> {
+    // Some models send a list of {"path" (or "name"), "content"} instead of {path: content}; dropping it hid the file.
+    if let Some(list) = v.as_array() {
+        return list.iter().filter_map(|f| Some((f["path"].as_str().or_else(|| f["name"].as_str())?.to_string(), f["content"].as_str()?.to_string()))).collect();
+    }
     v.as_object()
         .map(|map| {
             map.iter()
@@ -769,6 +773,13 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn sample_files_given_as_a_list_are_not_dropped() {
+        let v = serde_json::json!({"name": "n", "setup_files": [{"path": "a.csv", "content": "x"}, {"name": "b.csv", "content": "y"}]});
+        let t = ToolTestCase::from_json(&v).unwrap();
+        assert_eq!((t.setup_files.len(), t.setup_files["a.csv"].as_str()), (2, "x"));
+    }
 
     fn temp_env(label: &str) -> (PathBuf, PathBuf, Config) {
         let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);

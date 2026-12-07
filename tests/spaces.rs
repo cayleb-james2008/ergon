@@ -289,6 +289,10 @@ fn a_guests_own_agent_works_in_the_hosts_folder_and_each_change_is_named_and_can
     wait("the undo answer", || state(addr, &c.host, &id)["messages"].as_array().unwrap().iter().any(|m| m["content"].as_str().unwrap_or("").contains("Put back plan.md")).then_some(()));
     let chat = state(addr, &c.host, &id)["messages"].to_string();
     assert!(!chat.contains("this run wrote"), "putting a file back is not a file the run failed to write: {chat}");
+    // A reply that copies the "[Bob's agent]" label from the history loses it; other brackets stay.
+    let tidy = ergon_rs::spaces::tidy_reply;
+    assert_eq!((tidy("[Agent] Left it alone.".into()), tidy("[Bob's agent] Done.".into())), ("Left it alone.".to_string(), "Done.".to_string()));
+    assert_eq!((tidy("[1] first, [2] second".into()), tidy("No label.".into())), ("[1] first, [2] second".to_string(), "No label.".to_string()));
     // The next agent in the space is told what was put back, so it does not offer to redo it.
     let team = [Person { id: c.ids[1].clone(), name: "Carol".into(), role: "pm".into() }, Person { id: c.ids[2].clone(), name: "Bob".into(), role: "installer".into() }];
     let told = ergon_rs::spaces::history(&env.cfg.data_dir, &ergon_rs::spaces::store(&env.cfg.data_dir, &id), &id, &team);

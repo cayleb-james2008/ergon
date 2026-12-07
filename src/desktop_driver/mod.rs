@@ -14,6 +14,8 @@ use std::sync::{Arc, Mutex};
 
 pub mod linux;
 pub mod sim;
+pub mod ui;
+pub mod ui_windows;
 pub mod windows;
 
 /// Valid 4x4 slate-blue PNG for simulated/privacy-blanked screenshots.
@@ -564,6 +566,16 @@ pub fn execute_native_or_sim(
     args: &Value,
     sim_state: Option<&mut sim::VirtualDesktop>,
 ) -> Result<Value, String> {
+    // `ui.*` is background computer use: it never touches the person's mouse, keyboard or focus.
+    if let Some(method) = action.strip_prefix("ui.") {
+        if should_use_sim(driver_hint) {
+            return sim::background(method, args);
+        }
+        #[cfg(target_os = "windows")]
+        return ui_windows::execute(method, args);
+        #[cfg(not(target_os = "windows"))]
+        return Err("working in apps in the background needs a Windows computer".to_string());
+    }
     if should_use_sim(driver_hint) {
         if let Some(st) = sim_state {
             return sim::execute_action(st, action, args);

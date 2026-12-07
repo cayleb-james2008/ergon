@@ -590,6 +590,14 @@ fn joint_role(root: &Path, a: &str, b: &str) -> Result<Role, String> {
 }
 
 /// The conversation so far for the model, each line naming who said it.
+/// A model that has read "[Bob's agent] ..." lines in the history sometimes starts its own reply the same way.
+pub fn tidy_reply(summary: String) -> String {
+    match summary.trim_start().strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((tag, rest)) if tag.len() <= 40 && tag.to_lowercase().ends_with("agent") => rest.trim_start().to_string(),
+        _ => summary,
+    }
+}
+
 pub fn history(root: &Path, store: &SharedStore, id: &str, people: &[Person]) -> Vec<Value> {
     let _ = root;
     let st = store.lock().unwrap_or_else(|p| p.into_inner());

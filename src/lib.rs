@@ -2644,13 +2644,15 @@ fn with_sources(summary: String, ledger: &WriteLedger) -> String {
         let words: &[&str] = match n.as_str() {
             "the warehouse board" => &["board"],
             "the company database" => &["database", "company record", "company data"],
+            "the price book" => &["price", "quote", "estimate", "cost"],
             "company files" => &["company file", "shared file"],
             _ => &[],
         };
         low.contains(&n) || (stem.len() >= 4 && low.contains(stem)) || words.iter().any(|w| low.contains(w))
     };
     let used: Vec<&str> = named.iter().copied().filter(|n| spoken(n)).collect();
-    let named = if used.is_empty() { named.into_iter().take(3).collect() } else { used };
+    // An answer that names none of them cites only a lone source: a guess among several would point at the wrong one.
+    let named = if used.is_empty() && named.len() == 1 { named } else { used };
     if named.is_empty() {
         return summary;
     }
@@ -2707,6 +2709,10 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
     };
     let path = text("path");
     match (tool, text("action")) {
+        ("desktop_action", action) if desktop_control::BACKGROUND_ACTIONS.contains(&action) => {
+            let asked = result_text.split_once("): ").map_or(result_text, |(_, rest)| rest);
+            (asked.split(" Do the rest").next().unwrap_or(asked).to_string(), None)
+        }
         ("desktop_action", "write_file") => {
             (format!("Save {} on your computer?", name(path)), Some(path.to_string()))
         }
@@ -2736,6 +2742,10 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
     }
 }
 
+fn found_nothing(result_text: &str) -> bool {
+    serde_json::from_str::<Value>(result_text).is_ok_and(|v| v["total"] == 0 || ["rows", "files"].iter().any(|k| v[*k].as_array().is_some_and(Vec::is_empty)))
+}
+
 fn credit_writes(
     ledger: &mut WriteLedger,
     cfg: &Config,
@@ -2747,9 +2757,11 @@ fn credit_writes(
     credit_reads(ledger, args);
     let looked_in = match tool {
         "board" => Some("the warehouse board".to_string()),
+        // A lookup that found nothing was looked at, but is nothing the answer came from.
+        "query_company_db" | "tally_imported" | "company_files" if found_nothing(result_text) => None,
+        "query_company_db" if args["table"].as_str() == Some("prices") => Some("the price book".to_string()),
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
-        // An empty shelf was looked at but is nothing the answer came from.
-        "company_files" if !result_text.contains("\"files\":[]") => Some("company files".to_string()),
+        "company_files" => Some("company files".to_string()),
         "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(str::to_string),
         _ => None,
     };
@@ -3952,6 +3964,7 @@ fn run_loop(
             if thoughts_acc.is_empty() || raw_done_thought.is_some() {
                 thoughts_acc.push(done_step);
             }
+            let summary = if space_files::current().is_some() { spaces::tidy_reply(summary) } else { summary };
             return Ok(LoopOutcome {
                 summary: if live.is_some() && allow_delegate { with_sources(without_card_repeats(summary, ui_cards_acc), ledger) } else { summary },
                 steps,
@@ -7551,11 +7564,28 @@ mod answer_source_tests {
         assert_eq!(with_sources("Nothing looked up.".into(), &WriteLedger::default()), "Nothing looked up.");
         let once = with_sources("A.".into(), &l);
         assert_eq!(with_sources(once.clone(), &l), once, "never a second From line");
-        // Only what the answer speaks of; when it names none, the first three opened.
+        // Only what the answer speaks of; when it names none, a lone source or nothing.
         l.read = vec!["orders.csv".into(), "meeting.md".into(), "receiving.md".into()];
         let said = with_sources("Harbor is due 2026-12-15 per orders.csv; the meeting note agrees.".into(), &l);
         assert!(said.ends_with("From: orders.csv, meeting.md"), "{said}");
         l.sources = (1..=7).map(|n| format!("app{n}")).collect();
-        assert!(with_sources("A.".into(), &l).ends_with("From: orders.csv, meeting.md, receiving.md"));
+        assert_eq!(with_sources("A.".into(), &l), "A.", "no guessing among several");
+        l.read = vec![];
+        l.sources = vec!["the price book".into()];
+        assert_eq!(with_sources("40 chairs come to $1,820.".into(), &l), "40 chairs come to $1,820.\n\nFrom: the price book");
+    }
+
+    #[test]
+    fn a_lookup_that_found_nothing_is_not_a_source() {
+        let cfg = Config { workspace_dir: std::env::temp_dir(), memory_path: std::env::temp_dir().join("m.md"), data_dir: std::env::temp_dir(), model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let looked = |tool: &str, result: &str| {
+            let mut l = WriteLedger::default();
+            credit_writes(&mut l, &cfg, tool, &json!({"table": "work"}), result, &Default::default());
+            l.sources
+        };
+        assert!(looked("company_files", r#"{"files":[]}"#).is_empty());
+        assert!(looked("query_company_db", r#"{"table":"work","total":0,"limit":50,"rows":[]}"#).is_empty());
+        assert_eq!(looked("company_files", r#"{"files":[{"path":"a.txt"}]}"#), ["company files"]);
+        assert_eq!(looked("query_company_db", r#"{"table":"work","total":2,"rows":[{"id":1},{"id":2}]}"#), ["the company database"]);
     }
 }

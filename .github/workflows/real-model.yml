@@ -15,9 +15,10 @@ permissions:
   contents: read
   actions: read
 
+# A run in progress is never cancelled by a newer push: the newer one waits, and is skipped if the one before it just ran.
 concurrency:
   group: real-model
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   real-model:
@@ -43,8 +44,9 @@ jobs:
           fi
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             since=$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-            recent=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow real-model.yml --limit 20 --json createdAt,databaseId \
-              --jq "[.[] | select(.createdAt > \"$since\" and .databaseId != $GITHUB_RUN_ID)] | length")
+            # Counts runs that ran (or are running): not cancelled, and not the few-second runs that only skipped themselves.
+            recent=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow real-model.yml --limit 30 --json createdAt,updatedAt,status,conclusion,databaseId \
+              --jq "[.[] | select(.createdAt > \"$since\" and .databaseId != $GITHUB_RUN_ID and .conclusion != \"cancelled\" and (.status != \"completed\" or ((.updatedAt | fromdate) - (.createdAt | fromdate)) > 180))] | length")
             if [ "$recent" -gt 0 ]; then
               echo "A real-model run started in the last three hours, so this one was skipped to keep the cost down." >> "$GITHUB_STEP_SUMMARY"
               exit 0

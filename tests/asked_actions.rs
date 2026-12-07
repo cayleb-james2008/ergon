@@ -865,3 +865,19 @@ fn asked_for_routines_are_scheduled_and_stopped_and_unknown_apps_say_stop() {
     let err = execute_tool_full(&cfg, &ctx, "run_plugin_action", &json!({"plugin_id": "dentrix", "action": "list_patients"})).unwrap_err();
     assert!(err.contains("stop trying"), "{err}");
 }
+
+#[test]
+fn pressing_send_in_an_app_waits_even_when_the_model_says_it_was_confirmed() {
+    use ergon_rs::desktop_control::{mint_pair_token, pair_node_with_token};
+    let o = office(
+        "pc-app",
+        "Reports API",
+        vec![on_pc(json!({"action": "click", "window": "1", "element": "e2", "confirmed": "Press \"Send\" in New message - Mail?"}))],
+    );
+    let token = mint_pair_token(&o.data, "default", "default", "pc", None).unwrap();
+    pair_node_with_token(&o.data, token["token"].as_str().unwrap(), "pc", "windows", "x86_64", Some("sim")).unwrap();
+    let reply: Value = serde_json::from_str(&o.say("Send the message")).unwrap();
+    assert_eq!(o.waiting("pc_work"), 1);
+    let card = reply["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().unwrap().clone()).next().expect("a card");
+    assert_eq!(card["summary"], "Press \"Send\" in New message - Mail?");
+}

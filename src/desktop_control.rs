@@ -995,6 +995,35 @@ pub struct DesktopActionOutput {
 /// The longest a program the assistant starts on a paired computer may run.
 const PC_WORK_TIMEOUT_MS: u64 = 30_000;
 
+/// The latest picture of the app each person's assistant is working in, for Live View.
+static LIVE: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+
+pub fn live_frame(person_id: &str) -> Value {
+    let live = LIVE.lock().unwrap_or_else(|p| p.into_inner());
+    live.iter().find(|(p, _)| p == person_id).map_or(Value::Null, |(_, frame)| frame.clone())
+}
+
+/// Takes the picture out of a result: it is for the person's screen, not the model.
+fn keep_frame(person_id: &str, result: &mut Value) {
+    let Some(png) = result.as_object_mut().and_then(|o| o.remove("frame")).filter(Value::is_string) else { return };
+    let mut live = LIVE.lock().unwrap_or_else(|p| p.into_inner());
+    live.retain(|(p, _)| p != person_id);
+    live.push((person_id.to_string(), json!({"image_base64": png, "ts_ms": now_millis()})));
+}
+
+/// The steps the assistant may take in apps, none of which touch the mouse, keyboard or focus.
+pub const BACKGROUND_ACTIONS: [&str; 7] = ["windows", "open_app", "read_window", "click", "type_text", "press", "screenshot"];
+
+fn background_params(args: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    for key in ["window", "element", "text", "key", "append", "program", "args", "confirmed"] {
+        if !args[key].is_null() {
+            out.insert(key.to_string(), args[key].clone());
+        }
+    }
+    Value::Object(out)
+}
+
 /// Programs running now on someone's own computer: (person, computer).
 static PC_RUNNING: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
@@ -1112,6 +1141,7 @@ pub fn settle_pc_work(root_data_dir: &Path, person_id: &str, decision: &Value, a
         return "Declined — nothing was done on your computer.".to_string();
     }
     let payload = &decision["payload"];
+    let background = payload["action"].as_str().is_some_and(|a| a.starts_with("ui."));
     match execute_desktop_action(
         root_data_dir,
         person_id,
@@ -1123,6 +1153,9 @@ pub fn settle_pc_work(root_data_dir: &Path, person_id: &str, decision: &Value, a
         Ok(out) => {
             let said = |key: &str| truncate(out.result[key].as_str().unwrap_or("").trim(), 300);
             match payload["action"].as_str() {
+                _ if background && out.result["needs_yes"].is_string() => {
+                    "The app changed since you were asked, so nothing was pressed.".to_string()
+                }
                 Some("write_file" | "put_file") => {
                     format!("Saved {} on your computer.", payload["path"].as_str().unwrap_or("the file"))
                 }
@@ -1137,6 +1170,13 @@ pub fn settle_pc_work(root_data_dir: &Path, person_id: &str, decision: &Value, a
 }
 
 fn summarize_action_params(action: &str, args: &Value) -> String {
+    if action.starts_with("ui.") {
+        let text = |k: &str| args[k].as_str().unwrap_or("");
+        return truncate(
+            &format!("window={} element={} key={} program={} len={}", text("window"), text("element"), text("key"), text("program"), text("text").len()),
+            160,
+        );
+    }
     match action {
         "exec.run" => truncate(
             &format!("{} {}", args["command"].as_str().unwrap_or(""), args["args"]),
@@ -1332,7 +1372,8 @@ pub fn execute_desktop_action(
     args: &Value,
 ) -> Result<DesktopActionOutput, DesktopActionErr> {
     let clean_action = action.trim().to_ascii_lowercase();
-    if !matches!(
+    let background = clean_action.strip_prefix("ui.").is_some_and(|a| BACKGROUND_ACTIONS.contains(&a));
+    if !background && !matches!(
         clean_action.as_str(),
         "screenshot"
             | "screen.capture"
@@ -1372,7 +1413,8 @@ pub fn execute_desktop_action(
     let pc_params = pc_work
         .then(|| pc_work_params(exec_action, args))
         .transpose()
-        .map_err(DesktopActionErr::BadRequest)?;
+        .map_err(DesktopActionErr::BadRequest)?
+        .or_else(|| background.then(|| background_params(args)));
     let args = pc_params.as_ref().unwrap_or(args);
 
     let (idx, node_id, owner, driver, is_admin_remote, use_remote_tunnel) = {
@@ -1427,7 +1469,7 @@ pub fn execute_desktop_action(
 
         // Nobody's agent runs programs or opens files on someone else's
         // computer, administrators included.
-        if pc_work && owner != caller_person_id {
+        if (pc_work || background) && owner != caller_person_id {
             return Err(DesktopActionErr::Forbidden(
                 "403 forbidden: programs and files are only for your own computer".to_string(),
             ));
@@ -1467,14 +1509,15 @@ pub fn execute_desktop_action(
             caller_person_id,
             actor_role,
             None,
-            if pc_work { PC_WORK_TIMEOUT_MS + 5_000 } else { 10_000 },
+            if pc_work || background { PC_WORK_TIMEOUT_MS + 5_000 } else { 10_000 },
         );
         drop(running);
         let _g = DESKTOP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let mut nodes_store = NodesStore::load(root_data_dir);
         let mut sessions_store = SessionsStore::load(root_data_dir);
         return match rpc_res {
-            Ok(result) => {
+            Ok(mut result) => {
+                keep_frame(caller_person_id, &mut result);
                 if let Some(n) = nodes_store.nodes.iter_mut().find(|n| n.id == node_id) {
                     n.last_seen_ms = now_millis();
                     n.status = "online".to_string();
@@ -1535,7 +1578,9 @@ pub fn execute_desktop_action(
             "that computer is not connected right now".to_string(),
         ))
     } else if sim {
-        if exec_action == "a11y_tree" {
+        if let Some(method) = exec_action.strip_prefix("ui.") {
+            desktop_driver::sim::background(method, args).map_err(DesktopActionErr::BadRequest)
+        } else if exec_action == "a11y_tree" {
             let mut vd = desktop_driver::sim::VirtualDesktop {
                 cursor_x: nodes_store.nodes[idx].sim_state.cursor_x,
                 cursor_y: nodes_store.nodes[idx].sim_state.cursor_y,
@@ -1555,7 +1600,8 @@ pub fn execute_desktop_action(
     };
 
     match res {
-        Ok(result) => {
+        Ok(mut result) => {
+            keep_frame(caller_person_id, &mut result);
             nodes_store.nodes[idx].last_seen_ms = now_millis();
             nodes_store.nodes[idx].status = "online".to_string();
             nodes_store
