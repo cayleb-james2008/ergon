@@ -29,7 +29,7 @@ pub(super) fn try_route_desk(
             "text/html; charset=utf-8",
             desk::board::PAGE.as_bytes(),
             &[
-                ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'".to_string()),
+                ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'self'".to_string()),
                 ("X-Content-Type-Options", "nosniff".to_string()),
                 ("X-Frame-Options", "SAMEORIGIN".to_string()),
             ],
