@@ -1,4 +1,4 @@
-//! With ERGON_REASONING_EFFORT=auto a thinking model thinks while planning and right after reading data,
+//! Hy4 models (and any model with ERGON_REASONING_EFFORT=auto) think while planning and right after reading data,
 //! and answers straight away otherwise. Its own test binary: the setting is process-wide.
 
 use ergon_rs::Config;
@@ -26,7 +26,7 @@ fn body_of(stream: &TcpStream) -> String {
 
 #[test]
 fn auto_thinks_to_plan_and_after_reading_only() {
-    std::env::set_var("ERGON_REASONING_EFFORT", "auto");
+    std::env::remove_var("ERGON_REASONING_EFFORT"); // the hy4 default
     std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
     let replies = [
         json!({"tool": "read_file", "args": {"path": "stock.csv"}}),

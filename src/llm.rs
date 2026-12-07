@@ -788,12 +788,15 @@ fn call_model_with_usage_streaming_raw(
         if stream_target.is_some() {
             p["stream"] = json!(true);
         }
-        if cfg.model_base_url.contains(":11434") {
+        if cfg.model_base_url.contains(":11434") || std::env::var("ERGON_JSON_MODE").is_ok_and(|v| v == "1") {
             p["response_format"] = json!({"type": "json_object"});
         }
         // How long a thinking model thinks before each step ("none" answers far faster). "auto" thinks only
         // where the agent loop asks for it: planning the task and making sense of what it just read.
-        if let Some(effort) = std::env::var("ERGON_REASONING_EFFORT").ok().filter(|e| !e.trim().is_empty()) {
+        // Hy4 models think hard on every step unless told otherwise; "auto" halved real-model waits (48 s to 23 s)
+        // with the same answers.
+        let default = cfg.model_id.to_ascii_lowercase().contains("hy4").then(|| "auto".to_string());
+        if let Some(effort) = std::env::var("ERGON_REASONING_EFFORT").ok().filter(|e| !e.trim().is_empty()).or(default) {
             let effort = match effort.trim() {
                 "auto" if THINK.with(|t| t.get()) => "high",
                 "auto" => "none",

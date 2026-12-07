@@ -203,15 +203,15 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                         ("PUT", p) if p.starts_with("/v4/spreadsheets/") => (200, json!({ "updatedCells": 2 })),
                         // Microsoft Graph endpoints
                         // Mail history, two pages; the first links to the second and holds a draft.
-                        ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages?$top=100") && p.contains("skiptoken=p2") => (
+                        ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages?$top=50") && p.contains("skiptoken=p2") => (
                             200,
-                            json!({ "value": [{ "subject": "Old PO 17", "from": { "emailAddress": { "address": "vendor@contoso.test" } }, "toRecipients": [], "receivedDateTime": "2025-01-02T10:00:00Z", "bodyPreview": "PO 17 shipped", "isDraft": false }] }),
+                            json!({ "value": [{ "id": "m3", "subject": "Old PO 17", "from": { "emailAddress": { "address": "vendor@contoso.test" } }, "toRecipients": [], "receivedDateTime": "2025-01-02T10:00:00Z", "bodyPreview": "PO 17 shipped", "isDraft": false }] }),
                         ),
-                        ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages?$top=100") => (
+                        ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages?$top=50") => (
                             200,
                             json!({ "@odata.nextLink": format!("http://127.0.0.1:{}{}&skiptoken=p2", addr.port(), p), "value": [
-                                { "subject": "Bleacher quote for Dist 4", "from": { "emailAddress": { "address": "pat@school.test" } }, "toRecipients": [{ "emailAddress": { "address": "alice@contoso.test" } }, { "emailAddress": { "address": "bids@contoso.test" } }], "receivedDateTime": "2026-12-01T09:00:00Z", "bodyPreview": "Please quote 12 rows", "isDraft": false },
-                                { "subject": "Unsent draft", "from": { "emailAddress": { "address": "alice@contoso.test" } }, "toRecipients": [], "receivedDateTime": "2026-12-02T09:00:00Z", "bodyPreview": "never sent", "isDraft": true }] }),
+                                { "id": "m1", "ccRecipients": [{ "emailAddress": { "address": "boss@contoso.test" } }], "hasAttachments": true, "uniqueBody": { "content": "Please quote 12 rows. LONGTAIL" }, "subject": "Bleacher quote for Dist 4", "from": { "emailAddress": { "address": "pat@school.test" } }, "toRecipients": [{ "emailAddress": { "address": "alice@contoso.test" } }, { "emailAddress": { "address": "bids@contoso.test" } }], "receivedDateTime": "2026-12-01T09:00:00Z", "bodyPreview": "Please quote 12 rows", "isDraft": false },
+                                { "id": "m2", "subject": "Unsent draft", "from": { "emailAddress": { "address": "alice@contoso.test" } }, "toRecipients": [], "receivedDateTime": "2026-12-02T09:00:00Z", "bodyPreview": "never sent", "isDraft": true }] }),
                         ),
                         ("GET", p) if p.starts_with("/me/mailFolders/inbox/messages") => (
                             200,
@@ -885,9 +885,16 @@ fn outlook_mail_history_comes_in_read_only_and_only_from_the_signed_in_persons_o
     assert_ne!(listed["sources"][0]["saved"]["person"], json!("someone-else"));
     let (_, hit, _) = http_req(addr, "GET", "/api/company/db?table=imported&query=bleacher", "");
     assert_eq!(hit["rows"][0]["to"], "alice@contoso.test; bids@contoso.test");
-    assert_eq!(hit["rows"][0]["body"], "Please quote 12 rows");
+    assert_eq!(hit["rows"][0]["body"], "Please quote 12 rows. LONGTAIL");
+    assert_eq!(hit["rows"][0]["cc"], "boss@contoso.test");
     assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=po%2017", "").1["total"], 1, "second page followed");
     assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=unsent", "").1["total"], 0);
+
+    // A refresh asks only for mail since the last good run, and keeps what is already there.
+    assert!(!mock.hits.lock().unwrap().iter().any(|h| h.path.contains("$filter")), "first run asks for everything");
+    assert_eq!(http_req(addr, "POST", "/api/import/sources/mail/run", "").0, 200);
+    assert!(mock.hits.lock().unwrap().iter().any(|h| h.path.contains("$filter=receivedDateTime")), "second run is incremental");
+    assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=po%2017", "").1["total"], 1, "no duplicates");
 
     // Only reading: nothing but GETs left for the mailbox.
     let writes: Vec<String> = mock.hits.lock().unwrap().iter().filter(|h| h.path.starts_with("/me") && h.method != "GET").map(|h| format!("{} {}", h.method, h.path)).collect();

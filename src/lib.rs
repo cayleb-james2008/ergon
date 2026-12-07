@@ -125,7 +125,7 @@ use std::sync::{Arc, Mutex};
 pub const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 pub const NO_KEY_ERROR: &str =
     "no model key configured: set ERGON_MODEL_API_KEY so the agent can reach its model. Ergon will not fabricate an answer without one.";
-pub const STEP_CAP: usize = 24;
+pub const STEP_CAP: usize = 48;
 pub const DEFAULT_CONTEXT_BUDGET_CHARS: usize = 120_000; // about 30k tokens, instructions included
 pub const MAX_COMPACTED_STEPS: usize = 48;
 
@@ -1714,15 +1714,16 @@ impl Store {
             t.messages
                 .iter()
                 .rev()
-                .filter(|m| m.role == "user" || m.role == "assistant")
+                .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
                 .take(13)
                 .any(|m| m.outside)
         })
     }
 
     /// The conversation so far, as model messages: the last 12
-    /// user/assistant turns (step and error lines are the ledger, not
-    /// conversation), each truncated. Without this the agent saw only
+    /// user/assistant turns (step lines are the ledger, not conversation),
+    /// each truncated. A request that failed shows how it ended: left
+    /// unanswered, the agent took it up again whatever was asked next. Without this the agent saw only
     /// the current task — a thread was a log, not a conversation, and
     /// "now change it" had nothing to refer to.
     pub fn history_json(&self, thread_id: &str) -> Vec<Value> {
@@ -1732,7 +1733,7 @@ impl Store {
         let turns: Vec<&ChatMessage> = t
             .messages
             .iter()
-            .filter(|m| m.role == "user" || m.role == "assistant")
+            .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
             .collect();
         turns
             .iter()
@@ -1740,7 +1741,11 @@ impl Store {
             .map(|m| {
                 json!({
                     "role": if m.role == "user" { "user" } else { "assistant" },
-                    "content": truncate(&m.content, 1500),
+                    "content": if m.role == "error" {
+                        format!("{}\n(That request ended here. Go back to it only if asked.)", truncate(&m.content, 1500))
+                    } else {
+                        truncate(&m.content, 1500)
+                    },
                 })
             })
             .collect()
@@ -2273,7 +2278,7 @@ fn system_prompt_for_session(
          - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
          - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
-         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it (admin, pm, ae, office).\n\
+         - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it, or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
          - test_tool {{\"params\": [\"p1\"], \"source\": \"<script>\", \"tests\": [{{\"name\": \"...\", \"setup_files\": {{}}, \"args\": [\"...\"], \"expect_ok\": true, \"expect_output_contains\": \"...\", \"expect_files\": {{}}}}]}} — compile-check and execute real sandboxed test cases for a tool before staging it.\n\
@@ -3520,8 +3525,7 @@ fn run_loop(
     let mut steps: Vec<String> = prior_steps.to_vec();
 
     // Two caps, both enforced: this loop's own step cap, and the
-    // whole run's shared model-call budget (STEP_CAP by default, or up to
-    // MAX_COMPACTED_STEPS = 48 when compacted multi-step execution is enabled).
+    // whole run's shared model-call budget (STEP_CAP unless the caller asks for fewer).
     let mut local_steps = 0usize;
     let mut json_retries = 0usize;
     let mut claim_checked = false;
@@ -3574,10 +3578,13 @@ fn run_loop(
             step_index: local_steps,
         });
         llm::think_next_step(local_steps == 1 || matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
+        let call_t0 = std::time::Instant::now();
         let (reply, call_usage) =
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
             Err(e) if e.starts_with("model reply was not a JSON object:") && json_retries < 2 => {
+                // Thrown-away replies cost real time and were invisible: say how long this one took.
+                crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
                 messages.push(json!({
                     "role": "user",
@@ -3590,6 +3597,7 @@ fn run_loop(
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
+        crate::logging::info("ergon::model", &format!("step {local_steps}: {} ms, {} tokens out", call_t0.elapsed().as_millis(), call_usage.completion_tokens));
         let price = records::resolve_model_price(pricing, &call_usage.model_id);
         let call_cost = records::compute_call_cost_usd(
             &price,
@@ -4254,6 +4262,11 @@ fn run_loop(
         if let Some(nudge) = loop_nudge {
             spotlighted.push_str("\n\n");
             spotlighted.push_str(&nudge);
+        }
+        // Work that stops at the limit gives the person nothing, so the agent hears it coming.
+        let steps_left = (step_cap - local_steps).min(total_budget_cap.saturating_sub(*budget));
+        if steps_left == 8 || steps_left == 2 {
+            spotlighted.push_str(&format!("\n\nNote: {steps_left} steps left. Make what was asked from what you have, then reply done and say plainly what is finished and what is missing."));
         }
         messages.push(json!({
             "role": "user",

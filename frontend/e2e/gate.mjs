@@ -139,6 +139,22 @@ await step("live updates come back by themselves after the server was away for a
   }
 });
 
+// Two versions can answer for a moment during an update: the new page asks the old one for a part it does not have.
+await step("a page that got half of an update says so and loads again by itself", async () => {
+  const ctx = await b.newContext();
+  try {
+    const p = await ctx.newPage();
+    let missing = 0;
+    await p.route("**/chunks/shared-*.js", (r) => (missing++ ? r.continue() : r.fulfill({ status: 404, body: "not found" })));
+    await p.goto(CHAT());
+    await p.getByText("Ergon is being updated").waitFor({ timeout: 5000 });
+    await p.locator("#composer-input").waitFor({ timeout: 15000 });
+    return { pass: missing > 1, detail: `tries ${missing}` };
+  } finally {
+    await ctx.close();
+  }
+});
+
 // 2. Chat spine: boot, composer, a real run through the stub model, and the reply actions.
 await reset();
 {
