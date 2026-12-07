@@ -33,7 +33,7 @@ fn fake_calendar(attendee: &str) -> SocketAddr {
                 let mut h = String::new();
                 if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" { break; }
             }
-            let body = json!({"value": [{"id": "ev-1", "subject": "Library walk-through", "attendees": [
+            let body = json!({"unreadItemCount": 4, "value": [{"id": "ev-1", "subject": "Library walk-through", "attendees": [
                 {"emailAddress": {"address": attendee}}, {"emailAddress": {"address": "ada@x.example"}}]}]}).to_string();
             let _ = (&st).write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
         }
@@ -299,6 +299,11 @@ fn the_brief_waits_for_morning_and_says_what_today_holds() {
 
     records::append_work(&cfg, "Tidy the delivery list", "Done.", &[], "", true);
     ergon_rs::routines::create_routine(&w.admin_dir, "Send the stock count", "Count stock", "every 1h", None).unwrap();
+    // Made just before the brief, whatever time of day the test runs.
+    let path = ergon_rs::routines::routines_path(&w.admin_dir);
+    let mut saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    saved["routines"][0]["created_ms"] = json!(early);
+    std::fs::write(&path, saved.to_string()).unwrap();
     let graph = fake_calendar("kdoyle@maplegrove-schools.example");
     plugin_cloud::save_oauth_app_config(&w.cfg.data_dir, &json!({"provider": "microsoft", "client_id": "app-1", "api_base_url": format!("http://{graph}")})).unwrap();
     secret_store::set_secret(&w.admin_dir, "plugin_oauth:microsoft:access_token", "stand-in-token").unwrap();
@@ -310,8 +315,7 @@ fn the_brief_waits_for_morning_and_says_what_today_holds() {
     assert!(briefs().is_empty(), "nobody is pinged in the night");
     go(early + 7 * 3_600_000);
     let lines = briefs()[0]["steps"].to_string();
-    for want in ["Finished for you since yesterday: 1", "Tidy the delivery list", "Due today: Send the stock count", "Meeting today: Library walk-through"] {
+    for want in ["Finished for you since yesterday: 1", "Tidy the delivery list", "Due today: Send the stock count", "Meeting today: Library walk-through", "Unread mail: 4"] {
         assert!(lines.contains(want), "{want} missing: {lines}");
     }
-    assert!(!lines.contains("Unread mail"), "nothing it could not read is guessed: {lines}");
 }

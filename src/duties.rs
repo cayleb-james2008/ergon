@@ -220,7 +220,8 @@ fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue
         lines.push(format!("Finished for you since yesterday: {}", finished.len()));
         lines.extend(finished.iter().take(3).map(|e| format!("  {}", crate::truncate(s(e, "task"), 100))));
     }
-    lines.extend(due_today(ctx, p, now));
+    let (meetings, routine) = due_today(ctx, p, now);
+    lines.extend(meetings);
     if admin && !invoices.is_empty() {
         lines.push(format!("Unpaid invoices past due: {}", invoices.len()));
         lines.extend(invoices.iter().take(3).map(|o| format!("  {}", o.plain)));
@@ -229,8 +230,10 @@ fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue
         lines.push(format!("Quotes with no answer yet: {}", quotes.len()));
         lines.extend(quotes.iter().take(3).map(|o| format!("  {}", o.plain)));
     }
-    // One suggestion, only beside real news: an offer alone already has its own card.
+    // Unread mail, jobs that run every day and the one suggestion only travel with real news: alone they
+    // would put a brief on the list every single morning.
     if !lines.is_empty() {
+        lines.extend(routine);
         if let Some(o) = records::load_offers(&dir).iter().find(|o| o["status"] == "pending") {
             lines.push(format!("One idea: {}", s(o, "title")));
         }
@@ -238,9 +241,10 @@ fn brief_lines(ctx: &Ctx, p: &Person, now: u64, admin: bool, invoices: &[Overdue
     lines
 }
 
-/// What today holds: scheduled jobs, and from a connected account, meetings and unread mail. Read only;
-/// anything that cannot be read is left out, never guessed.
-fn due_today(ctx: &Ctx, p: &Person, now: u64) -> Vec<String> {
+/// What today holds: meetings, then scheduled jobs and unread mail. Read only; anything that cannot be
+/// read is left out, never guessed.
+fn due_today(ctx: &Ctx, p: &Person, now: u64) -> (Vec<String>, Vec<String>) {
+    let mut meetings = Vec::new();
     let cfg = ctx.root.person_config(p);
     let today = records::date_string_local(now);
     let mut lines: Vec<String> = crate::routines::list_routines(&cfg.data_dir)
@@ -254,14 +258,14 @@ fn due_today(ctx: &Ctx, p: &Person, now: u64) -> Vec<String> {
     let end = now + DAY_MS - local % DAY_MS;
     let q = format!("/me/calendarView?startDateTime={}&endDateTime={}&$select=subject&$orderby=start/dateTime&$top=5", iso(now), iso(end));
     if let Ok(Some((page, _))) = plugin_cloud::graph_get(&cfg, &q) {
-        lines.extend(page["value"].as_array().into_iter().flatten().map(|ev| format!("Meeting today: {}", crate::truncate(s(ev, "subject"), 100))));
+        meetings.extend(page["value"].as_array().into_iter().flatten().map(|ev| format!("Meeting today: {}", crate::truncate(s(ev, "subject"), 100))));
     }
     if let Ok(Some((inbox, _))) = plugin_cloud::graph_get(&cfg, "/me/mailFolders/inbox?$select=unreadItemCount") {
         if let Some(n) = inbox["unreadItemCount"].as_u64().filter(|n| *n > 0) {
             lines.push(format!("Unread mail: {n}"));
         }
     }
-    lines
+    (meetings, lines)
 }
 
 /// Facts about one contact from the desk and the invoices, for meeting prep.
