@@ -383,7 +383,7 @@ await reset();
       await p.waitForSelector("#companion-name", { timeout: 8000 });
       await p.waitForTimeout(400);
       await p.locator("#companion-name").fill("Wren");
-      await p.getByRole("button", { name: "Save companion" }).click();
+      await p.getByRole("button", { name: "Save agent" }).click();
       await p.getByText("Saved Wren.").first().waitFor({ state: "visible", timeout: 8000 });
       await p.keyboard.press("Escape");
       await p.waitForTimeout(600);
@@ -393,6 +393,18 @@ await reset();
       }));
       const pass = /Wren/.test(r.heading) && r.composer === "Message Wren";
       return { pass, detail: JSON.stringify(r) };
+    });
+
+    await step("right-clicking the Chat tab opens a small menu where the agent is renamed and given a picture", async () => {
+      await p.locator('nav[aria-label="Primary workspace navigation"]').getByRole("button", { name: "Chat", exact: true }).click({ button: "right" });
+      await p.getByRole("menu", { name: /^Customize / }).waitFor({ timeout: 5000 });
+      await p.getByLabel("Name", { exact: true }).fill("Ada");
+      await p.keyboard.press("Enter");
+      await p.getByText("Saved Ada.").first().waitFor({ timeout: 8000 });
+      await p.locator('nav[aria-label="Primary workspace navigation"]').getByRole("button", { name: "Chat", exact: true }).click({ button: "right" });
+      await p.getByRole("menu").getByRole("button", { name: "rocket" }).click();
+      await p.getByText("Saved Ada.").first().waitFor({ timeout: 8000 });
+      return { pass: (await p.getByRole("menu").count()) === 0 };
     });
 
     await step("Help sheet files an IT ticket and confirms", async () => {

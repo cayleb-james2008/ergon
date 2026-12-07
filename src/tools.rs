@@ -2002,6 +2002,7 @@ pub fn execute_tool_full(
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::import_records(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
         }
+        "date_math" => date_math(&args),
         "board" => {
             let root = Config {
                 data_dir: ctx.root_data_dir.clone(),
@@ -3363,5 +3364,48 @@ mod tests {
     fn rune_slips_with_one_right_answer_are_tidied() {
         let src = "import host_workspace_read;\npub fn main(p) {\n    let mut x = host_workspace_read(p);\n    x\n}";
         assert_eq!(super::tidy_rune(src), "pub fn main(p) {\n    let x = host_workspace_read(p);\n    x\n}");
+    }
+}
+
+/// Calendar maths done in code: models miscount days between dates.
+fn date_math(args: &Value) -> Result<String, String> {
+    const DAY_MS: i64 = 86_400_000;
+    let days_of = |v: &Value, name: &str| -> Result<i64, String> {
+        // A missing date means today.
+        let text = v.as_str().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string).unwrap_or_else(|| records::date_string_local(records::now_millis()));
+        let p: Vec<i64> = text.split('-').filter_map(|x| x.parse().ok()).collect();
+        match p[..] {
+            [y, m, d] if (1..=12).contains(&m) && (1..=31).contains(&d) => Ok(scheduler::days_from_civil(y, m as u32, d as u32)),
+            _ => Err(format!("date_math: {name} must be a date like 2026-12-15, got \"{text}\"")),
+        }
+    };
+    let name = |days: i64| {
+        let day = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"][days.rem_euclid(7) as usize];
+        format!("{day} {}", records::date_string((days.max(0) * DAY_MS) as u64))
+    };
+    let from = days_of(&args["from"], "from")?;
+    if let Some(n) = args["add_days"].as_i64() {
+        return Ok(format!("{} days after {} is {}.", n, name(from), name(from + n)));
+    }
+    let to = days_of(&args["to"], "to")?;
+    let n = to - from;
+    let (count, word) = (n.abs(), if n < 0 { "before" } else { "after" });
+    Ok(format!("{} is {count} day{} {word} {}.", name(to), if count == 1 { "" } else { "s" }, name(from)))
+}
+
+#[cfg(test)]
+mod date_math_tests {
+    use super::date_math;
+    use serde_json::json;
+
+    #[test]
+    fn counts_days_and_names_weekdays() {
+        let r = date_math(&json!({"from": "2026-12-07", "to": "2026-12-15"})).unwrap();
+        assert_eq!(r, "Tuesday 2026-12-15 is 8 days after Monday 2026-12-07.");
+        let r = date_math(&json!({"from": "2026-12-30", "add_days": 5})).unwrap();
+        assert_eq!(r, "5 days after Wednesday 2026-12-30 is Monday 2027-01-04.");
+        let r = date_math(&json!({"from": "2026-12-15", "to": "2026-12-14"})).unwrap();
+        assert_eq!(r, "Monday 2026-12-14 is 1 day before Tuesday 2026-12-15.");
+        assert!(date_math(&json!({"from": "soon", "to": "2026-12-14"})).is_err());
     }
 }

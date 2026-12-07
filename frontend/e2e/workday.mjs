@@ -86,8 +86,9 @@ try {
   await step("Marcus signs in with the sheet and asks his agent for a quote; it waits for his yes", async () => {
     await signIn(m, marcus[1], marcus[2]);
     await m.waitForSelector("#today-view h1", { timeout: 15000 });
-    await m.getByLabel(/^Ask /).fill("Put together the quote for Harbor Dental, 12 task chairs");
-    await m.getByRole("button", { name: "Send", exact: true }).click();
+    await m.getByRole("button", { name: "Chat", exact: true }).first().click();
+    await m.locator("#composer-input").fill("Put together the quote for Harbor Dental, 12 task chairs");
+    await m.locator("#composer-input").press("Enter");
     await m.waitForSelector("#chat-spine-view", { timeout: 10000 });
     await m.getByText(/left it for your yes/).waitFor({ timeout: 30000 });
     await shot(m, "04-marcus-asks-for-a-quote");
