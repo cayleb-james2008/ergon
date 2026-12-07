@@ -4,9 +4,21 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
-## Unreleased
+## 0.51.9 - 2026-12-07
+
+### Changed
+- **Today's header** is a city skyline that follows the time of day.
+- **A vague request** gets one short "which one?" question instead of a long search.
 
 ### Fixed
+- **A restart or a dropped connection in the middle of a request**: the app waits and shows the answer, instead of telling you to send it again, and the request no longer runs twice.
+- **No more "approve it to send" with nothing to approve**: with sending switched off the agent calls the email a draft; with sending on it asks for your yes right away. An email written with no email connected is called a draft too.
+- **Approval cards say who it goes to and what it says**, and an approval answered on Today or on a phone stops waiting everywhere.
+- **Today**: one unanswered question no longer empties "Done for you", finished work reads as words, and a suggestion says its piece once.
+- **Plain words**: the line under an answer names the app (for example "Outlook Mail"), a question about searching your computer names what it is looking for, the working line says only what is about to happen, the company brain shows what was imported rather than a technical label, and app list updates count the apps that only changed wording instead of listing each one.
+- **A call no longer takes room noise as something you said.**
+- **A batch of steps the model sends at once runs** instead of failing.
+- **A half-copied setup code** says to copy it again, wherever it was cut.
 - **A winner's playbook entry stays about the winner**: only the first sentence of the goal is kept, after a model packed the other ideas' numbers into it.
 
 ## 0.51.8 - 2026-12-07
