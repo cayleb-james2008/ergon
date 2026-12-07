@@ -1177,3 +1177,24 @@ pub(super) fn start_context_synthesis_thread(state: &Arc<AppState>) {
     });
 }
 
+/// Once an hour, chat older than the company's rule is deleted. Does nothing until an administrator sets one.
+pub(super) fn start_retention_thread(state: &Arc<AppState>) {
+    let weak = Arc::downgrade(state);
+    let tick_ms = std::env::var("ERGON_RETENTION_TICK_MS").ok().and_then(|s| s.trim().parse::<u64>().ok()).map_or(3_600_000, |ms| ms.clamp(250, 3_600_000));
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(tick_ms));
+        let Some(st) = weak.upgrade() else { break };
+        if shutdown_requested() {
+            break;
+        }
+        let Some(days) = crate::retention::chat_days(&st.cfg) else { continue };
+        let people = st.people.read().unwrap_or_else(|p| p.into_inner()).people.clone();
+        // Held for the sweep, so no one's chat loads from a file that is being rewritten.
+        let runtimes = st.runtimes.write().unwrap_or_else(|p| p.into_inner());
+        let open = runtimes.iter().map(|(id, rt)| (id.clone(), rt.store.clone())).collect();
+        let gone = crate::retention::sweep(&st.cfg, &people, &open, days, false);
+        if gone > 0 {
+            eprintln!("ergon: chat retention ({days} days) deleted {gone} old message(s)");
+        }
+    });
+}
