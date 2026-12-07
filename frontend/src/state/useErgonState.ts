@@ -70,6 +70,7 @@ import {
 import { visibleStreamText } from "../lib/streamText";
 import { openSharedStream } from "../lib/sharedStream";
 import { announce } from "@/lib/announce";
+import { thinkingLine } from "@/lib/thinking";
 
 // Helper re-export removed; use switchSwarmWorkerModel directly.
 
@@ -183,16 +184,6 @@ export function initialFaceFromLocation(serverMode?: "employee" | "manager"): Ap
   }
   if (serverMode === "manager") return "manage";
   return "today";
-}
-
-/** The latest finished sentence of a model's reasoning, as a short plain line (empty until one is readable). */
-export function thinkingLine(raw: string): string {
-  const sentences = raw.replace(/\s+/g, " ").match(/.+?[.!?](?=\s|$)/g) ?? [];
-  const pick = [...sentences].reverse().map((x) => x.trim()).find((x) => x.length > 12 && !/\buser\b|\bemit\b|\btools?\b|\bcalls?\b|\bcard\b|\bdone\b|\bjson\b|_|\w{2,}\d|\bexpected|\bsummarycard|["{}]/i.test(x));
-  if (!pick) return "";
-  const line = pick.replace(/^(ok(ay)?,? |so,? |now,? |hmm,? |let me |i('ll| will| need to| should| can) )/i, "").replace(/[`*_#]/g, "");
-  const out = scrubUserText(line.charAt(0).toUpperCase() + line.slice(1));
-  return out.length > 110 ? `${out.slice(0, 107)}…` : out;
 }
 
 export function useErgonState() {
@@ -333,7 +324,7 @@ export function useErgonState() {
       }
       landedRef.current = true;
       setBooted(true);
-      if (b.main_thread) {
+      if (b.main_thread && threadIdRef.current === "main") {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
           // Keep each message's id when the saved copy lands, so the streamed answer settles in place instead of remounting.
@@ -522,7 +513,7 @@ export function useErgonState() {
       const id = `thinking-${String(d.run_id || "stream")}-${Number(d.step_index ?? 0)}`;
       const text = ((thinking.get(id) ?? "") + d.delta).slice(-800);
       thinking.set(id, text);
-      const line = thinkingLine(text);
+      const line = scrubUserText(thinkingLine(text));
       const step: ThoughtStep = { id, agent: "ergon", stage: "Thinking", text: line ? `Thinking: ${line}` : "Thinking…", elapsed_ms: 0, done: false, ts_ms: Date.now() };
       setThoughts((prev) => {
         const i = prev.findIndex((t) => t.id === id);
@@ -564,6 +555,12 @@ export function useErgonState() {
       const d = parseData(ev);
       if (!d || !d.card || typeof d.card !== "object") return;
       upsertCardInMessages(d.card as UiCard, typeof d.message_id === "string" ? d.message_id : undefined);
+    };
+
+    // Answered somewhere else (Today, a phone): update the card if this chat holds it, and add nothing if not.
+    const handleUiCardSettled = (ev: MessageEvent) => {
+      const card = parseData(ev)?.card as UiCard | undefined;
+      if (card) setMessages((prev) => prev.map((m) => (m.cards?.some((c) => c.id === card.id) ? { ...m, cards: m.cards.map((c) => (c.id === card.id ? card : c)) } : m)));
     };
 
     const handleSwarmBoardMsg = (ev: MessageEvent) => {
@@ -705,7 +702,7 @@ export function useErgonState() {
           agent_tool_activity: handleAgentToolActivity,
           file_written: handleFileWritten,
           ui_card_upsert: handleUiCard,
-          ui_card_resolve: handleUiCard,
+          ui_card_resolve: handleUiCardSettled,
           swarm_board_msg: handleSwarmBoardMsg,
           swarm_member_state: handleSwarmMemberState,
           swarm_plan_updated: handleSwarmPlanUpdated,
@@ -1154,7 +1151,23 @@ export function useErgonState() {
     return null;
   }, []);
 
+  /** Open one of the person's chats (the sidebar's Chat list), or start a new one. */
+  const openThread = useCallback(async (id: string) => {
+    const r = await call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`);
+    if (!r.ok) { toast.error("That chat did not open. Please try again."); return; }
+    threadIdRef.current = id;
+    setThreadId(id);
+    setMessages(savedChatMessages(r.data.messages ?? []));
+  }, []);
+  const newChat = useCallback(async () => {
+    const r = await call<{ id?: string }>("/api/threads", { method: "POST", body: {} });
+    if (r.ok && r.data.id) await openThread(r.data.id);
+    else toast.error("Could not start a new chat. Please try again.");
+  }, [openThread]);
+
   return {
+    openThread,
+    newChat,
     auth,
     authLoading,
     reloadAuth: loadBootstrap,

@@ -95,10 +95,7 @@ fn test_and_offer(state: &AppState, runtime: &Arc<PersonRuntime>, person: &Perso
     let id = text(p, "id");
     let run = crate::duties::model_runner(&runtime.cfg);
     let tested = improve::test(&state.cfg, id, &run).unwrap_or_else(|e| json!({"id": id, "status": "proposed", "note": e}));
-    let tested = if text(&tested, "status") == "ready" { improve::auto_decide(&state.cfg, id).unwrap_or(tested) } else { tested };
-    if text(&tested, "status") == "accepted" {
-        improve::open_ticket(&state.cfg, &runtime.cfg.data_dir, person, id);
-    }
+    let tested = improve::settle_by_rule(&state.cfg, &runtime.cfg.data_dir, person, tested);
     if text(&tested, "status") == "ready" {
         let admins: Vec<PathBuf> = state
             .auth

@@ -6,6 +6,13 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
+### Fixed
+- **A winner's playbook entry stays about the winner**: only the first sentence of the goal is kept, after a model packed the other ideas' numbers into it.
+
+## 0.51.8 - 2026-12-07
+
+### Highlights
 - The office desk is no longer in everyone's sidebar. It is a company app that a company's preset adds to its Library, so a new company never sees it.
 - Today: the greeting follows the clock, a small sky drawing changes with the hour, finished jobs get a short title instead of the raw request, and a yes asked in your own chat is answered in that chat.
 - The agent's work line is quiet and collapsed: it says what is being done, with the full detail one click away.
@@ -23,6 +30,14 @@ itself from the newest release (see README, "Versions and updates").
 - **Stops going in circles**: when one step keeps giving the same answer (the same failure four times, or the same unchanged look about six times), the agent is told to stop and ask. If it repeats the step anyway, the run ends with what it tried and one question, and a goal, workflow step or routine that ends this way is not marked finished. Waiting on a helper and repeated clicks or key presses do not count.
 - **Long jobs keep your request in view**: the request stays word for word after older turns are summarised, and is repeated when few steps remain.
 - **A job that cannot finish tells you:** when a tracked job runs out of steps or breaks off, the main chat now says so, instead of only the job's own thread.
+
+### Fixed
+- **An idea test's budget now holds when a company spending allowance is set** (before, the allowance replaced the budget and a test spent about three times it). A test also stops when another step the size of the last one would go over. A first step, or one bigger than the one before, can still pass the budget by that step.
+- **One test, one card**: your agent is told the results are final, so it does not start a second test by itself to retry an idea that had nothing to measure.
+- **Only your yes shares an idea**: while ideas are being tested, none of them can put itself in the company playbook.
+- **A colleague hears about a winner**: asking about the same goal, their agent is told what was already tested here, without having to look for it. The winner now carries the goal it was tested for.
+- **A small bug you report reaches the team**: before, your agent filed it and nobody saw it. A small one now opens a ticket with the suggested change; a bigger one goes on the administrator's list.
+- **Better wording gets a fair try**: Ergon's own rewrite now learns the rules its practice cases share, and waits a few days after a failed try instead of trying again at once.
 
 ## 0.51.7 - 2026-12-07
 

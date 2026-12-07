@@ -2649,13 +2649,16 @@ pub fn execute_tool_full(
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                         .unwrap_or_default();
+                    let id = args["experiment_id"].as_str().ok_or("needs experiment_id")?;
+                    // An idea tested in a batch reaches the playbook only by the person's yes on its card.
+                    let batched = crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().any(|e| e.id == id && e.batch_id.is_some());
                     let exp = crate::growth_engine::record_experiment_outcome(
                         &ctx.root_data_dir,
-                        args["experiment_id"].as_str().ok_or("needs experiment_id")?,
+                        id,
                         args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
                         args["verdict"].as_str().unwrap_or("winner"),
                         deliverables,
-                        args["promote_to_playbook"].as_bool().unwrap_or(false),
+                        !batched && args["promote_to_playbook"].as_bool().unwrap_or(false),
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
@@ -2697,6 +2700,9 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "recommendations": recs.iter().map(|r| r.to_json()).collect::<Vec<_>>() })
                 }
                 "share_breakthrough" => {
+                    if crate::growth_engine::in_batch() {
+                        return Err("an experiment run cannot share its own idea; the person decides on the card".to_string());
+                    }
                     let roles: Vec<String> = args["target_roles"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2904,13 +2910,18 @@ pub fn execute_tool_full(
             crate::tailnet::add_device(&user, args["code"].as_str().unwrap_or(""))
         }
         "suggest_improvement" => {
-            // An agent that notices a bug or a rough edge in Ergon itself files a change request. A person reviews it; nothing changes by itself.
+            // A bug or rough edge in Ergon itself becomes a change request. A small one goes to the team by the rule,
+            // a bigger one waits for an administrator's card; nothing on this box changes.
             let root_cfg = Config { data_dir: ctx.root_data_dir.clone(), workspace_dir: ctx.root_data_dir.join("workspace"), memory_path: ctx.root_data_dir.join("memory.md"), model_base_url: cfg.model_base_url.clone(), model_id: cfg.model_id.clone(), api_key: cfg.api_key.clone() };
             let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
             let target = format!("screen:{}", text("where").to_lowercase().replace(' ', "-"));
             let p = crate::improve::propose(&root_cfg, &format!("agent:{}", ctx.person_id), "app_change", &target, &text("title"), &text("why"), &text("suggestion"), &[])?;
             let p = crate::improve::test(&root_cfg, p["id"].as_str().unwrap_or(""), &|_: &str, _: &str| Err(String::new()))?;
-            Ok(format!("filed as {}; an administrator will see it and decide. Continue with the rest of the task.", p["id"].as_str().unwrap_or("a change request")))
+            let person = PeopleState::load(&root_cfg).people.into_iter().find(|x| x.id == ctx.person_id)
+                .unwrap_or_else(|| crate::Person { id: ctx.person_id.clone(), name: ctx.person_id.clone(), role: "member".to_string() });
+            let p = crate::improve::settle_by_rule(&root_cfg, &cfg.data_dir, &person, p);
+            let next = if p["status"] == "accepted" { "sent to the team that builds Ergon; a fix arrives with an Ergon update" } else { "an administrator will see it and decide" };
+            Ok(format!("filed as {}; {next}. Continue with the rest of the task.", p["id"].as_str().unwrap_or("a change request")))
         }
         "file_support_ticket" => {
             let root_cfg = Config {

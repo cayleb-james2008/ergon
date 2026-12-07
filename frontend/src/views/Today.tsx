@@ -8,8 +8,10 @@ import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
+import { SkyArt } from "@/views/SkyArt";
 import { workTitle } from "@/lib/words";
-import { flatTables, scrubUserText, type SwarmSummary } from "@/lib/v050";
+import { flatTables } from "@/lib/flat";
+import { scrubUserText, type SwarmSummary } from "@/lib/v050";
 
 type ChangeStep = { id: string; text: string; later: boolean };
 export type Decision = {
@@ -68,7 +70,8 @@ export function decisionLook(d: Decision, agent: string) {
   if (d.kind === "delete") return { icon: Trash2, title: "Delete a file?", yes: "Delete it", no: "Keep it", hold: true };
   if (d.kind === "tool_offer") return { icon: Wrench, title: "Would this help?", yes: "Yes, use it", no: "No thanks", hold: false };
   if (/mail|send|message/.test(d.kind)) return { icon: Send, title: "Send this?", yes: "Send it", no: "Not now", hold: false };
-  return { icon: ShieldQuestion, title: `Can ${agent} go ahead?`, yes: "Yes", no: "No", hold: false };
+  // A parked send brings its own question and buttons.
+  return { icon: d.yes === "Send it" ? Send : ShieldQuestion, title: d.title ?? `Can ${agent} go ahead?`, yes: d.yes ?? "Yes", no: d.no ?? "No", hold: false };
 }
 
 function DraftEditor({ id, text, onSaved }: { id: string; text: string; onSaved: () => Promise<void> }) {
@@ -158,28 +161,6 @@ function ConnectMail({ agentName }: { agentName: string }) {
 
 const row = "min-w-0 rounded-xl border border-hairline bg-surface p-4";
 
-// A small ASCII sky that matches the hour and drifts every few seconds. Decoration only: hidden from screen readers, still when motion is reduced.
-const SKY: Record<"day" | "dusk" | "night", string[]> = {
-  day: ["  \\ | /     .--.\n -- O --  (    ).\n  / | \\  (______)", "  \\ | /      .--.\n -- O --   (    ).\n  / | \\   (______)"],
-  dusk: ["   .-.     _ _\n  (   ) __(   )_\n ~~~~~~~~~~~~~~~~", "   .-.      _ _\n  (   ) _(   )__\n ~~~~~~~~~~~~~~~~"],
-  night: ["  *   .  _   *\n .   *  ( (  .\n   *     ` `   *", " .   *  _   .  *\n  *   . ( (   .\n .    *  ` `  *"],
-};
-
-function SkyArt({ hour }: { hour: number }) {
-  const [frame, setFrame] = useState(0);
-  useEffect(() => {
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-    const t = setInterval(() => setFrame((f) => f + 1), 2500);
-    return () => clearInterval(t);
-  }, []);
-  const frames = SKY[hour >= 6 && hour < 17 ? "day" : hour >= 17 && hour < 21 ? "dusk" : "night"];
-  return (
-    <pre aria-hidden="true" className="mb-2 select-none font-mono text-[12px] leading-[14px] text-ink-3">
-      {frames[frame % frames.length]}
-    </pre>
-  );
-}
-
 export function Today({
   personName,
   agentName,
@@ -240,7 +221,7 @@ export function Today({
       <ApprovalCard
         key={d.id}
         {...look}
-        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.summary)}
+        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.kind === "plugin_action" && d.detail ? d.detail : d.summary)}
         onYes={() => answer(`${path}/approve`)}
         choices={d.kind === "checkpoint" && d.input_mode === "choice" ? d.choices : undefined}
         onPick={(choice) => answer(`${path}/approve`, { choice })}
@@ -271,7 +252,7 @@ export function Today({
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-8">
         <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-6">
           <header>
-            <SkyArt hour={hour} />
+            <SkyArt />
             <h1 className="text-title font-medium text-ink">
               {greeting}
               {personName === "You" ? "" : `, ${personName.split(" ")[0]}`}

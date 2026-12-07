@@ -98,7 +98,7 @@ export function ApprovalCard({
         </span>
         <div className="min-w-0 flex-1">
           <h3 id={titleId} className="text-ui font-medium text-ink">{title}</h3>
-          <p className="mt-0.5 break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{detail}</p>
+          <p className="mt-0.5 whitespace-pre-line break-words text-sm text-ink-2 [overflow-wrap:anywhere]">{detail}</p>
         </div>
       </div>
       {children}

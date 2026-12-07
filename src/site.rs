@@ -8,6 +8,9 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Command;
 
+const VERCEL_API: &str = "https://api.vercel.com";
+const MAX_SITE_BYTES: u64 = 200 * 1024 * 1024;
+
 pub const KIND: &str = "site_publish";
 
 fn site_dir(cfg: &Config) -> Result<PathBuf, String> {
@@ -66,12 +69,158 @@ pub fn settle(cfg: &Config, decision: &Value, approve: bool) -> Option<String> {
         Ok(d) => d,
         Err(e) => return Some(format!("Approved, but nothing was published: {e}")),
     };
-    let sent = git(&dir, &["add", "-A"]).and_then(|_| git(&dir, &["commit", "-m", "Website update approved in Ergon"])).and_then(|_| git(&dir, &["push", "origin", "HEAD"]));
+    let has_remote = git(&dir, &["remote"]).is_ok_and(|r| !r.trim().is_empty());
+    let sent = git(&dir, &["add", "-A"]).and_then(|_| git(&dir, &["commit", "-m", "Website update approved in Ergon"])).and_then(|_| if has_remote { git(&dir, &["push", "origin", "HEAD"]) } else { Ok(String::new()) });
     if let Err(e) = sent {
-        return Some(format!("Approved, but the changes could not be sent to the site's repository: {e}"));
+        return Some(format!("Approved, but the changes could not be saved: {e}"));
+    }
+    if let Some(conf) = vercel_config(cfg) {
+        return Some(match deploy_vercel(&dir, &conf) {
+            Ok(url) if conf.production => format!("Published. The live site is updating: {url}"),
+            Ok(url) => format!("Published as a preview, the live site is untouched: {url}"),
+            Err(e) => format!("Approved and saved, but Vercel did not take it: {e}"),
+        });
     }
     Some(match decision["deploy_connector"].as_str().filter(|c| !c.is_empty()) {
         None => "Published. The changes are in the site's repository.".to_string(),
         Some(c) => format!("Published. {}", connectors::settle_delivery_decision(cfg, &json!({"connector_id": c, "payload": {}}))),
     })
+}
+
+/// Where the site lives on Vercel. Set in `company/site.json`; the token is the vault secret `vercel_token`.
+/// Edits go out as a preview unless `production` is true, so the live site only changes when a company chooses so.
+pub struct Vercel {
+    pub project: String,
+    pub team: String,
+    pub production: bool,
+    pub api: String,
+    token: String,
+}
+
+pub fn vercel_config(cfg: &Config) -> Option<Vercel> {
+    let v: Value = serde_json::from_slice(&std::fs::read(cfg.data_dir.join("company/site.json")).ok()?).ok()?;
+    let project = v["vercel_project"].as_str().filter(|p| !p.is_empty())?.to_string();
+    let token = crate::secret_store::get_secret(&cfg.data_dir, "vercel_token").ok().flatten().filter(|t| !t.is_empty())?;
+    Some(Vercel {
+        project,
+        team: v["vercel_team"].as_str().unwrap_or("").to_string(),
+        production: v["production"] == true,
+        api: v["api"].as_str().unwrap_or(VERCEL_API).trim_end_matches('/').to_string(),
+        token,
+    })
+}
+
+fn site_files(dir: &std::path::Path, base: &std::path::Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
+    for e in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        let t = e.file_type().map_err(|e| e.to_string())?;
+        if t.is_symlink() || name == ".git" || name == "node_modules" {
+            continue;
+        }
+        if t.is_dir() {
+            site_files(&p, base, out)?;
+        } else {
+            out.push((p.strip_prefix(base).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/"), p));
+        }
+    }
+    Ok(())
+}
+
+fn sha1_hex(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Uploads every file, then asks Vercel for a deployment of exactly that folder. Returns the deployment's address.
+pub fn deploy_vercel(dir: &std::path::Path, v: &Vercel) -> Result<String, String> {
+    let mut files = Vec::new();
+    site_files(dir, dir, &mut files)?;
+    let mut total = 0u64;
+    let mut listed = Vec::new();
+    let team = if v.team.is_empty() { String::new() } else { format!("teamId={}", v.team) };
+    for (name, path) in &files {
+        let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+        total += bytes.len() as u64;
+        if total > MAX_SITE_BYTES {
+            return Err("the site is larger than 200 MB".to_string());
+        }
+        let sha = sha1_hex(&bytes);
+        ureq::post(&format!("{}/v2/files?{team}", v.api))
+            .set("Authorization", &format!("Bearer {}", v.token))
+            .set("x-vercel-digest", &sha)
+            .set("Content-Type", "application/octet-stream")
+            .send_bytes(&bytes)
+            .map_err(|e| format!("could not upload {name}: {e}"))?;
+        listed.push(json!({"file": name, "sha": sha, "size": bytes.len()}));
+    }
+    let mut body = json!({"name": v.project, "project": v.project, "files": listed, "projectSettings": {"framework": null}});
+    if v.production {
+        body["target"] = json!("production");
+    }
+    let r: Value = ureq::post(&format!("{}/v13/deployments?skipAutoDetectionConfirmation=1&{team}", v.api))
+        .set("Authorization", &format!("Bearer {}", v.token))
+        .send_json(body)
+        .map_err(|e| format!("could not create the deployment: {e}"))?
+        .into_json()
+        .map_err(|e| e.to_string())?;
+    r["url"].as_str().map(|u| format!("https://{u}")).ok_or_else(|| "Vercel did not say where the deployment is".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A stand-in Vercel that records each request line and body size, and answers like the real one.
+    fn stub() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("http://{}", l.local_addr().unwrap());
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                loop {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    buf.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&buf).to_string();
+                    if let Some(h) = text.find("\r\n\r\n") {
+                        let len = text[..h].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
+                        if buf.len() >= h + 4 + len {
+                            log.lock().unwrap().push(text);
+                            break;
+                        }
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let body = r#"{"url":"rhl-concept-abc.vercel.app"}"#;
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        (addr, seen)
+    }
+
+    #[test]
+    fn a_site_goes_to_vercel_as_a_preview_unless_the_company_says_production() {
+        let dir = std::env::temp_dir().join(format!("ergon-site-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("index.html"), "<h1>Hi</h1>").unwrap();
+        std::fs::write(dir.join("assets/a.txt"), "a").unwrap();
+        let (api, seen) = stub();
+        let mut v = Vercel { project: "rhl-concept".into(), team: "team_x".into(), production: false, api, token: "t".into() };
+        let url = deploy_vercel(&dir, &v).unwrap();
+        assert_eq!(url, "https://rhl-concept-abc.vercel.app");
+        let log = seen.lock().unwrap().clone();
+        assert_eq!(log.iter().filter(|r| r.starts_with("POST /v2/files?teamId=team_x")).count(), 2);
+        let dep = log.iter().find(|r| r.starts_with("POST /v13/deployments")).unwrap();
+        assert!(dep.contains("\"index.html\"") && dep.contains("\"assets/a.txt\"") && !dep.contains("production"));
+        v.production = true;
+        deploy_vercel(&dir, &v).unwrap();
+        assert!(seen.lock().unwrap().iter().filter(|r| r.starts_with("POST /v13/deployments")).last().unwrap().contains("production"));
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    }
 }

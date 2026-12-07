@@ -112,6 +112,28 @@ function summarizeForTitle(text: string): string {
   return `${first.slice(0, 53).trimEnd()}…`;
 }
 
+/** The first sentence, by the browser's own splitter, joined past titles like "Dr." that it stops after. */
+function firstSentence(text: string): string {
+  const parts = [...new Intl.Segmenter("en", { granularity: "sentence" }).segment(text)].map((p) => p.segment);
+  let out = parts[0] ?? "";
+  for (let i = 1; i < parts.length && /\b(Mr|Mrs|Ms|Dr|St|Jr|Sr|vs)\.\s*$/.test(out); i++) out += parts[i];
+  return out.trim();
+}
+
+/** An answer that has a summary card keeps its first sentence up front; the rest is one tap away, never cut. */
+function FoldedAnswer({ text, folded }: { text: string; folded: boolean }) {
+  const [more, setMore] = useState(false);
+  // The browser's own sentence splitter knows "84 in." and "1." are not sentence ends.
+  const first = folded ? firstSentence(text) : "";
+  if (!folded || more || first.length === 0 || text.length - first.length < 40) return <Prose text={text} />;
+  return (
+    <>
+      <Prose text={first} />
+      <button type="button" onClick={() => setMore(true)} className="focus-ring mt-1 rounded text-sm text-ink-2 underline underline-offset-2 hover:text-ink">More detail</button>
+    </>
+  );
+}
+
 export function ChatSpine({
   threadId,
   identity,
@@ -528,7 +550,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {isUser ? scrubUserText(msg.content) : <Prose text={scrubUserText(msg.content)} />}
+                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer text={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
                       </div>
                     )}
 

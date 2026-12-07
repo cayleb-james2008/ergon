@@ -901,15 +901,18 @@ pub fn execute_plugin_action(
         crate::trust::take(&cfg.data_dir, k, &summary)
     });
     if act_spec.requires_approval && !asked && !trusted {
-        let preview = crate::truncate(&serde_json::to_string(args).unwrap_or_default(), 320);
-        let summary = format!(
-            "{} · {} ({})",
-            spec.name, act_spec.label, resolved_mode
-        );
-        let detail = format!(
-            "Plugin \"{}\" wants to execute \"{}\" ({} mode). Approve on /phone or Today to run. Payload: {}",
-            spec.name, act_spec.description, resolved_mode, preview
-        );
+        // The person is asked in words: one line for lists, the whole message on the card.
+        let to = crate::ui_cards::words(&args["to"]);
+        let sending = act_spec.name.starts_with("send") && !to.is_empty();
+        let what = if act_spec.name == "send_mail" { "email" } else { "message" };
+        let summary = if sending {
+            let subject = crate::ui_cards::words(&args["subject"]);
+            let about = if subject.is_empty() { subject } else { format!(": {subject}") };
+            crate::truncate(&format!("{} to {to}{about}", if what == "email" { "Email" } else { "Message" }), 200)
+        } else {
+            format!("{} in {}", act_spec.label, spec.name)
+        };
+        let detail = crate::ui_cards::plain_args(args);
         let decision_id = records::add_decision_with(
             &cfg.data_dir,
             "plugin_action",
@@ -918,6 +921,9 @@ pub fn execute_plugin_action(
             thread_id,
             json!({
                 "detail": detail,
+                "title": sending.then(|| format!("Send this {what}?")),
+                "yes": sending.then_some("Send it"),
+                "no": sending.then_some("Not now"),
                 "severity": "warning",
                 "plugin_id": spec.id,
                 "plugin_name": spec.name,

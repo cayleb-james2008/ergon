@@ -2228,7 +2228,7 @@ fn system_prompt_for_session(
         harness_steward::render_overlay_for_prompt(&cfg.data_dir, task),
         context_synthesis::render_context_digest_for_prompt(&cfg.data_dir),
         growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
-    );
+    ) + &playbooks::render_for_prompt(&root_dir, task);
     let method_pack_block = library::render_method_pack_for_prompt();
     let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
         Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
@@ -2359,6 +2359,8 @@ fn system_prompt_for_session(
         .collect();
     let send_line = if connectors::work_email_send_ready(&cfg.data_dir) {
         "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
+    } else if mailbox_line.is_empty() {
+        "\nTheir email is not connected, so nothing can be sent from Ergon yet: call an email you write a draft, never \"ready to send\", and say once that connecting their email in Settings, under Connections, lets you send it after their yes."
     } else {
         ""
     };
@@ -2384,7 +2386,7 @@ fn system_prompt_for_session(
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2588,6 +2590,8 @@ pub struct WriteLedger {
     pub sources: Vec<String>,
     /// The run was learning a task: its plan names files that do not exist yet, which is not a false claim.
     pub learning: bool,
+    /// Everything the person said and every tool returned this run: what a figure in the answer can be checked against.
+    pub seen: String,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -2617,46 +2621,31 @@ fn names_a_file(r: &str) -> bool {
     file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-/// A summary card already shows its fields: keep only the sentences that add something (email drafts keep their whole text).
-fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> String {
-    let mut vals: Vec<String> = Vec::new();
-    for c in cards {
-        if let crate::contracts::UiCard::SummaryCard { topic, title, fields, .. } = c {
-            if topic == "email" {
-                return summary;
-            }
-            vals.push(title.to_lowercase());
-            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).map(str::to_lowercase));
+/// Adds one plain line when the answer states a figure the run never saw, so a made-up number is not read as fact.
+fn with_unseen_note(summary: String, ledger: &WriteLedger) -> String {
+    let odd = unseen_figures(&summary, &ledger.seen);
+    if odd.is_empty() { summary } else { format!("{summary}\n\nNot found in what I read, so check before relying on it: {}.", odd.join(", ")) }
+}
+
+/// Dollar amounts and reference codes (PO-4425, job-9) in the answer that nothing the run read or was told contains.
+fn unseen_figures(summary: &str, seen: &str) -> Vec<String> {
+    let flat = seen.replace(',', "");
+    let mut out: Vec<String> = Vec::new();
+    for raw in summary.split(|c: char| c.is_whitespace() || "()[]:;\"'".contains(c)) {
+        let t = raw.trim_matches(|c: char| ".,!?".contains(c));
+        let money = t.strip_prefix('$').filter(|d| d.chars().next().is_some_and(|c| c.is_ascii_digit()));
+        let code = t.split_once('-').filter(|(a, b)| (2..=4).contains(&a.len()) && a.chars().all(|c| c.is_ascii_alphabetic()) && b.len() >= 3 && b.chars().all(|c| c.is_ascii_digit()));
+        let ok = match (money, code) {
+            (Some(d), _) => { let d = d.replace(',', ""); let d = d.strip_suffix(".00").unwrap_or(&d).to_string(); flat.contains(&d) }
+            (_, Some(_)) => seen.contains(&t.to_lowercase()),
+            _ => true,
+        };
+        if !ok && !out.iter().any(|o| o == t) {
+            out.push(t.to_string());
         }
     }
-    vals.retain(|v| v.len() >= 3);
-    if vals.is_empty() {
-        return summary;
-    }
-    let says_card = |s: &str| { let s = s.to_lowercase(); vals.iter().any(|v| s.contains(v.as_str())) };
-    // A sentence ends at . ! ? followed by a space or the end, so "$5,720.00" and "Quote.docx" stay whole.
-    let sentences = |p: &str| -> Vec<String> {
-        let (mut out, mut cur, mut it) = (Vec::new(), String::new(), p.chars().peekable());
-        while let Some(c) = it.next() {
-            cur.push(c);
-            if matches!(c, '.' | '!' | '?') && it.peek().is_none_or(|n| n.is_whitespace()) {
-                out.push(std::mem::take(&mut cur).trim().to_string());
-            }
-        }
-        out.push(cur.trim().to_string());
-        out.into_iter().filter(|x| !x.is_empty()).collect()
-    };
-    let paras: Vec<String> = summary
-        .split('\n')
-        .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
-        .filter(|l| !l.is_empty())
-        .collect();
-    // Sentences left after the trim: the opening one comes back only when what is left would point at nothing, or is empty.
-    let first = sentences(&summary).into_iter().next().unwrap_or_default();
-    let rest = paras.join("\n");
-    let lead = rest.split_whitespace().next().unwrap_or("").trim_matches(|c: char| !c.is_alphanumeric() && c != '\'').to_lowercase();
-    let dangling = ["that", "this", "it", "its", "those", "these", "they", "both", "also", "there's", "one", "so", "but", "and", "then"].contains(&lead.as_str());
-    if first.is_empty() || rest.starts_with(&first) { rest } else if rest.is_empty() || dangling { if rest.is_empty() { first } else { format!("{first}\n{rest}") } } else { rest }
+    out.truncate(4);
+    out
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -2769,6 +2758,17 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
         ("publish_website", _) => ("Publish the website?".to_string(), None),
+        ("run_plugin_action" | "invoke_connector", _) => {
+            let inner = ["args", "payload"].iter().find_map(|k| args.get(*k).filter(|v| v.is_object()));
+            let mut call = inner.unwrap_or(args).clone();
+            // Without an inner object the call itself is read, minus what only names the route.
+            if let (None, Some(map)) = (inner, call.as_object_mut()) {
+                for k in ["action", "plugin_id", "connector_id", "id", "method"] {
+                    map.remove(k);
+                }
+            }
+            (ui_cards::plain_args(&call), None)
+        }
         // The agent's own words for what it wants a yes on, not the note it was handed back.
         ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
         _ => {
@@ -3779,9 +3779,12 @@ fn run_loop(
     let mut claim_checked = false;
     let mut last_tool = String::new();
     let mut lookups = 0usize;
+    let mut reads = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
     let mut trouble_since: Option<std::time::Instant> = None;
+    // What the last model call cost: a hard cap stops before a call that size would pass it.
+    let mut next_cost = 0.0_f64;
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -3794,7 +3797,8 @@ fn run_loop(
                 return Err("run stopped early: this experiment is behind the others".to_string());
             }
             let total_spent = gate.prior_spent_usd + run_usage.cost_usd;
-            if gate.hard_cap && total_spent >= gate.retainer_budget_usd {
+            // Calls already lined up are paid for, so only a new model call is held to the estimate.
+            if gate.hard_cap && (total_spent >= gate.retainer_budget_usd || (queued.is_empty() && total_spent + next_cost > gate.retainer_budget_usd + 1e-9)) {
                 return Ok(LoopOutcome {
                     summary: format!(
                         "Stopped at its spend cap (${:.4} of ${:.4}).",
@@ -3921,8 +3925,8 @@ fn run_loop(
             })).collect();
             reply = json!({ "calls": calls });
         }
-        // {"tool": "calls", "args": {"calls": [...]}} is the same list; a call with its settings beside "tool" has them moved into args.
-        if reply["tool"] == json!("calls") {
+        // {"tool": "calls" (or "multi"), "args": {"calls": [...]}} is the same list; a call with its settings beside "tool" has them moved into args.
+        if matches!(reply["tool"].as_str(), Some("calls" | "multi")) {
             if let Some(c) = reply["args"]["calls"].as_array().cloned() {
                 reply = json!({ "calls": c });
             }
@@ -3964,6 +3968,9 @@ fn run_loop(
             call_usage.latency_ms,
             call_cost,
         );
+        if call_cost > 0.0 {
+            next_cost = call_cost;
+        }
         let step_usage_json = call_usage.to_json(call_cost);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -4045,7 +4052,7 @@ fn run_loop(
             }
             let summary = if space_files::current().is_some() { spaces::tidy_reply(summary) } else { summary };
             return Ok(LoopOutcome {
-                summary: if live.is_some() && allow_delegate { with_sources(without_card_repeats(summary, ui_cards_acc), ledger) } else { summary },
+                summary: if live.is_some() && allow_delegate { with_sources(with_unseen_note(summary, ledger), ledger) } else { summary },
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
@@ -4053,6 +4060,9 @@ fn run_loop(
                 thoughts: thoughts_acc.clone(),
                 ui_cards: ui_cards_acc.clone(),
             });
+        }
+        if reply["tool"] == json!("patch") {
+            reply["tool"] = json!("patch_file");
         }
         // A reply with no "tool" name still says what it means: the name inside args, or the shape of the args.
         if reply["tool"].as_str().is_none_or(|t| t.trim().is_empty()) {
@@ -4269,6 +4279,10 @@ fn run_loop(
             ledger.ok_steps += 1;
         } else if ok {
             ledger.ok_steps += 1;
+            if ledger.seen.len() < 400_000 {
+                ledger.seen.push(' ');
+                ledger.seen.push_str(&format!("{result_text} {args}").to_lowercase());
+            }
             credit_writes(ledger, cfg, &tool, &args, &result_text, dynamic_skills);
             // A skill installed mid-run is callable from the very
             // next step (the dispatcher re-reads the suite) — so the
@@ -4453,7 +4467,7 @@ fn run_loop(
                 "run_plugin_action" | "invoke_connector" => (
                     "Sends information outside Ergon.".to_string(),
                     "high",
-                    Some(truncate(&args.to_string(), 600)),
+                    None,
                 ),
                 "run_cli_adapter" => (
                     "Runs a program.".to_string(),
@@ -4474,7 +4488,7 @@ fn run_loop(
             let (question, detail) = plain_ask(&tool, &args, &result_text);
             let card = ui_cards::permission_gate_card(
                 &decision_id,
-                &tool,
+                if tool == "run_plugin_action" && args["action"] == "send_mail" { "send_mail" } else { &tool },
                 path_opt,
                 &question,
                 &impact,
@@ -4672,6 +4686,12 @@ fn run_loop(
         lookups = if looked { lookups + 1 } else { 0 };
         if lookups == 6 {
             spotlighted.push_str("\n\nNote: you have looked in 6 places in a row. If it isn't there, stop searching: tell your person what you checked and ask where it is.");
+        }
+        // Finding things and still reading on: with a vague ask only the person can settle it.
+        let reading = looked || matches!(tool.as_str(), "read_file" | "query_table" | "aggregate_vault" | "query_company_db" | "board" | "company_files" | "browse_library");
+        reads = if reading { reads + 1 } else { 0 };
+        if reads == 8 && lookups != 6 {
+            spotlighted.push_str("\n\nNote: 8 looks in a row and nothing made yet. If you have enough, answer or make it now. If the ask could mean more than one thing, ask which in one short question that names the choices, and do not write a summary file first.");
         }
         // Work that stops at the limit gives the person nothing, so the agent hears it coming.
         let steps_left = (step_cap - local_steps).min(total_budget_cap.saturating_sub(*budget));
@@ -5320,6 +5340,7 @@ fn run_agent_inner(
     let max_steps = options.max_steps.clamp(1, MAX_COMPACTED_STEPS);
     let mut ledger = WriteLedger {
         ok_steps: prior_steps.len(),
+        seen: task.to_lowercase(),
         ..WriteLedger::default()
     };
     let mut budget = 0usize;
@@ -5380,7 +5401,12 @@ fn run_agent_inner(
             hard_cap: true,
             stop_early: options.stop_early.clone(),
         });
-    let budget_gate_cfg = allowance_gate.or(cap_gate).or_else(|| active_eng.as_ref().and_then(|(e, _)| {
+    // The tighter limit stops first: a company allowance must not switch off an experiment's own cap.
+    let spend_gate = match (allowance_gate, cap_gate) {
+        (Some(a), Some(c)) if c.retainer_budget_usd <= a.retainer_budget_usd - a.prior_spent_usd => Some(c),
+        (a, c) => a.or(c),
+    };
+    let budget_gate_cfg = spend_gate.or_else(|| active_eng.as_ref().and_then(|(e, _)| {
         if e.retainer_budget_usd <= 0.0 {
             return None;
         }
@@ -6101,21 +6127,12 @@ mod v010_hardening_tests {
     use super::*;
 
     #[test]
-    fn answer_lines_repeating_the_card_are_dropped() {
-        let card = |topic: &str| crate::contracts::UiCard::SummaryCard { id: "c".into(), topic: topic.into(), title: "T".into(), status: None, summary: None, fields: vec![json!({"label": "Price", "value": "$410"})], link_url: None, link_label: None };
-        let text = "Price is now $410.\nConfirm the old list first.".to_string();
-        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
-        assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
-        assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
-        let money = "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.".to_string();
-        assert_eq!(without_card_repeats(money, &[card("change")]), "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.");
-        assert_eq!(without_card_repeats("It is $410 now. That is up from before.".into(), &[card("change")]), "It is $410 now.\nThat is up from before.");
-        let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
-        assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
-        // Dots inside a price or a file name are not the end of a sentence.
-        let whole = "Added the delivery line, $85.00, to quote-1042.md. Price is now $410. Total is $1,325.50.".to_string();
-        assert_eq!(without_card_repeats(whole, &[card("change")]), "Added the delivery line, $85.00, to quote-1042.md. Total is $1,325.50.");
+    fn a_figure_nothing_read_contains_is_called_out() {
+        let seen = "po-4425 total 5,720.00 and 12 chairs";
+        assert!(unseen_figures("PO-4425 totals $5,720.00 (PO-4425).", seen).is_empty());
+        assert_eq!(unseen_figures("The total is $5,900 on PO-9999.", seen), vec!["$5,900", "PO-9999"]);
     }
+
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;
@@ -7699,6 +7716,15 @@ mod v010_hardening_tests {
 #[cfg(test)]
 mod answer_source_tests {
     use super::*;
+
+    #[test]
+    fn a_send_card_reads_as_words_not_the_raw_call() {
+        let args = json!({"_thread": "main", "action": "send_mail", "plugin_id": "outlook-mail",
+            "args": {"body": "Hello,\nSee you Friday.", "subject": "Delivery", "to": "pat@demo.example"}});
+        let (question, extra) = plain_ask("run_plugin_action", &args, "parked for your person's approval (decision d1-1): x");
+        assert_eq!(question, "To: pat@demo.example\nSubject: Delivery\n\nHello,\nSee you Friday.");
+        assert_eq!(extra, None);
+    }
 
     #[test]
     fn an_answer_ends_with_what_the_run_really_opened() {

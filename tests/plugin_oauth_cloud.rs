@@ -655,6 +655,9 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     );
     assert_eq!(st_reg, 200, "{raw_reg}");
 
+    // With no email connected the agent is told a draft cannot go out yet.
+    assert!(ergon_rs::system_prompt(&td.cfg, &[]).contains("never \"ready to send\""));
+
     let (st_s, s_json, _) = http_req(
         addr,
         "POST",
@@ -675,6 +678,7 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     // The agent is told whose mailbox it can look in.
     let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
     assert!(prompt.contains("(alice@contoso.test)") && prompt.contains("outlook-mail search_mail"), "{prompt}");
+    assert!(!prompt.contains("never \"ready to send\""), "{prompt}");
 
     // Read actions across Outlook Mail, Outlook Calendar, OneDrive, and Teams
     let (st_om, res_om, raw_om) = http_req(
