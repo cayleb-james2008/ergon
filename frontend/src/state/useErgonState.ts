@@ -67,6 +67,7 @@ import {
   type UiCard,
   type UiCardActionPayload,
 } from "@/lib/v050";
+import { answerAfterCutOff } from "@/lib/cutOff";
 import { visibleStreamText } from "../lib/streamText";
 import { openSharedStream } from "../lib/sharedStream";
 import { announce } from "@/lib/announce";
@@ -787,6 +788,25 @@ export function useErgonState() {
         });
       }
 
+      // No reply from Ergon itself (link dropped, or the proxy answered for a restarting server).
+      if (!res.ok && (res.status === 0 || (res.status >= 502 && res.status <= 504) || (res.status === 404 && !res.error))) {
+        setThoughts((prev) => prev.map((t) => ({ ...t, text: "The connection dropped. Checking on it..." })));
+        const chat = await answerAfterCutOff(
+          async () => {
+            const r = await call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(threadId)}`);
+            return r.ok ? (r.data.messages ?? []) : null;
+          },
+          text,
+          messages.filter((m) => m.role === "user" && m.content === text).length,
+        );
+        if (chat) {
+          setMessages(savedChatMessages(chat));
+          setBusy(false);
+          setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+          return;
+        }
+      }
+
       if (!res.ok) {
         setBusy(false);
         setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
@@ -820,7 +840,7 @@ export function useErgonState() {
         announce("Agent reply ready");
       }
     },
-    [attachments, draft, threadId]
+    [attachments, draft, messages, threadId]
   );
 
   // Signed in from a chat card: pick the task back up, no need to ask again.
