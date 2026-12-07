@@ -35,7 +35,6 @@ import {
 import { toast } from "sonner";
 import { AnimatedBackground } from "@/components/ui/animated-background";
 import { BorderTrail } from "@/components/ui/border-trail";
-import { Illo } from "@/components/illos/Illo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SlidingNumber } from "@/components/ui/sliding-number";
@@ -524,7 +523,7 @@ export function ManageApp({
           <ApprovalCard
             key={t.id}
             icon={LifeBuoy}
-            title={`${t.person_name || "An employee"} needs help`}
+            title={t.person_name === "You" ? "You asked for help" : `${t.person_name || "Someone"} needs help`}
             detail={scrubUserText(t.title || t.summary || t.id)}
             yes="Fix it for them"
             no="Open"
@@ -543,7 +542,8 @@ export function ManageApp({
         />
         {people.length <= 1 ? (
           <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-hairline p-6">
-            <Illo name="team">Add your team and each person gets their own agent.</Illo>
+            <Users className="size-6 text-icon" strokeWidth={1.75} aria-hidden="true" />
+            <p className="text-center text-[15px] leading-[22px] text-ink-2">Add your team and each person gets their own agent.</p>
             <Button size="sm" onClick={() => onSelectSection?.("people")}>
               <UserPlus className="size-4" strokeWidth={1.75} aria-hidden="true" />
               Add people
