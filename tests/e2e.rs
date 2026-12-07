@@ -1807,6 +1807,14 @@ fn mention_matching_edges() {
         &[],
     );
     assert!(missing.is_empty(), "brackets and quotes around a name are not part of it: {missing:?}");
+    std::fs::create_dir_all(cfg.workspace_dir.join("From my computer")).unwrap();
+    std::fs::write(cfg.workspace_dir.join("From my computer/Price list 2026.xlsx"), "x").unwrap();
+    let (missing, unwritten) = ergon_rs::check_mentions("Priced from the current Price list 2026.xlsx.", &cfg.workspace_dir, &[], &[]);
+    assert!(missing.is_empty(), "a name with spaces is found in a folder: {missing:?}");
+    for read in ["S:\\Price list 2026.xlsx", "From my computer/Price list 2026.xlsx#Sheet1"] {
+        let left = ergon_rs::drop_files_this_run_read(unwritten.clone(), &[read.to_string()]);
+        assert!(left.is_empty(), "{read} is a source, not a claim: {left:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -576,7 +576,9 @@ fn a_waiting_save_carries_the_finished_file() {
         ],
     );
     pair_own_computer(&o, "default");
-    let answer: Value = serde_json::from_str(&o.say("Look at my note and make the quote")).unwrap();
+    let answer = o.say("Look at my note and make the quote");
+    assert!(answer.contains("Saving quote.txt on your computer"), "a long path shows as the file's name: {answer}");
+    let answer: Value = serde_json::from_str(&answer).unwrap();
     assert!(!pc.join("jobs").exists(), "it waits");
     assert_eq!(o.waiting("pc_work"), 2, "one question for each file");
     let cards = answer["messages"]

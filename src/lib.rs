@@ -2572,7 +2572,8 @@ pub struct WriteLedger {
 /// the "named but not written by this run" list.
 pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<String> {
     let base = |p: &str| {
-        p.rsplit('/')
+        let p = docs::split_sheet(p).0;
+        p.rsplit(['/', '\\'])
             .next()
             .unwrap_or(p)
             .trim()
@@ -2967,6 +2968,14 @@ struct LoopOutcome {
     ui_cards: Vec<crate::contracts::UiCard>,
 }
 
+/// One line for a person, cut with an ellipsis.
+fn short(s: &str, max_chars: usize) -> String {
+    match s.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}…", s[..end].trim_end()),
+        None => s.to_string(),
+    }
+}
+
 fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&str>) -> String {
     if let Some(raw) = raw_thought.map(str::trim).filter(|s| !s.is_empty()) {
         let looks_like_json = raw.starts_with('{') || raw.starts_with('[');
@@ -2974,7 +2983,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             let clean = crate::contracts::scrub_user_text(&tripwire::redact(raw));
             let single_line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
             if !single_line.is_empty() {
-                return truncate(&single_line, 140);
+                return short(&single_line, 140);
             }
         }
     }
@@ -2988,20 +2997,20 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         .or_else(|| args["source_file"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s.rsplit(['/', '\\']).next().filter(|_| s.chars().count() > 48).unwrap_or(s), 48));
     let query_label = args["query"]
         .as_str()
         .or_else(|| args["topic"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s, 48));
 
     // A new document is named in its row: the chat shows no other line for it.
     let title_label = args["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s, 48));
 
     let msg = match tool {
         "list_dir" => "Checking workspace files".to_string(),

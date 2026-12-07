@@ -383,10 +383,9 @@ pub fn check_mentions(
         }
         // Basename presence anywhere in the workspace also counts as
         // present (a summary naming "Report.md" for docs/Report.md).
-        let base_present = workspace_has_basename(workspace, &basename(&shortest), 0);
-        if base_present {
-            if !unwritten.contains(&shortest) {
-                unwritten.push(shortest);
+        if let Some(found) = cands.iter().find(|c| workspace_has_basename(workspace, &basename(c), 0)) {
+            if !unwritten.contains(found) {
+                unwritten.push(found.clone());
             }
             continue;
         }
