@@ -2392,7 +2392,7 @@ fn system_prompt_for_session(
          - post_message {{\"channel\": \"optional\", \"text\": \"@worker ...\"}} — post a wakeup message or handoff onto the active swarm board.\n\
          - read_board {{\"since\": 0, \"channel\": \"optional\", \"status\": false}} — read swarm board posts or member states.\n\
          - swarm_wait {{\"since\": 0, \"mentions_only\": true}} — park cleanly at zero token burn until an `@mention` or board message arrives.\n\
-         - emit_ui_card {{\"card\": {{\"kind\": \"DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard\", ...}}}} — render a validated inline interactive card in chat (no HTML/script).\n\
+         - emit_ui_card {{\"card\": {{\"kind\": \"DataOutputCard|DeliverableCard|QuickChoiceCard|SetupWizardCard|PermissionGateCard|SupportTicketCard|SwarmProgressCard|SummaryCard\", ...}}}} — render a validated inline interactive card in chat (no HTML/script). Use SummaryCard so an answer reads at a glance: {{\"kind\":\"SummaryCard\",\"id\":\"...\",\"topic\":\"job|email|estimate|change|website\",\"title\":\"...\",\"status\":\"short chip\",\"summary\":\"one line\",\"fields\":[{{\"label\":\"To\",\"value\":\"...\",\"before\":\"old value, for a changed record\"}}],\"link_url\":\"preview link\",\"link_label\":\"Open preview\"}} — for a board job's status, an email draft (To, Subject, first lines), a quote (lines and total), a record you changed (before and after) or a website change with its preview link.\n\
          - update_identity {{\"name\": \"optional\", \"tagline\": \"optional\", \"tone\": \"warm|crisp|playful|analytical\", \"personality\": \"optional\", \"traits\": [...], \"add_traits\": [...], \"greeting\": \"optional\", \"source\": \"user|agent\"}} — shape your own evolving name, tagline, tone, or personality traits, or persist a name/vibe your user gave you.\n\
          - harness_steward {{\"action\": \"reconcile|status|radar|reflect\"}} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills.
          - growth_loop {{\"action\": \"list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|list_playbooks|share_breakthrough\", ...}} — inspect or advance company economic leverage bottlenecks, log rapid experiments with measured lift, or browse/share Company Playbook breakthroughs.{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
@@ -3690,13 +3690,18 @@ fn run_loop(
         let (reply, call_usage) =
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
-            Err(e) if e.starts_with("model reply was not a JSON object:") && json_retries < 2 => {
+            Err(e) if e.starts_with(llm::NOT_JSON) && json_retries < 4 => {
                 // Thrown-away replies cost real time and were invisible: say how long this one took.
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
+                // Kept, so it goes on from what it worked out instead of working it out again.
+                let said = e[llm::NOT_JSON.len()..].trim();
+                if !said.is_empty() {
+                    messages.push(json!({ "role": "assistant", "content": said }));
+                }
                 messages.push(json!({
                     "role": "user",
-                    "content": "Protocol reminder: reply with ONLY one valid JSON object — either {\"tool\": \"<name>\", \"args\": {...}} (e.g. {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}) or {\"done\": true, \"summary\": \"...\"}."
+                    "content": "Protocol reminder: that reply did nothing. Go on from it: reply with ONLY one valid JSON object — either {\"tool\": \"<name>\", \"args\": {...}} (e.g. {\"tool\": \"write_file\", \"args\": {\"path\": \"...\", \"content\": \"...\"}}) or {\"done\": true, \"summary\": \"...\"}."
                 }));
                 continue;
             }

@@ -1269,6 +1269,9 @@ fn tagged_tool_call(s: &str) -> Option<Value> {
     (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
 }
 
+/// How the error for a reply in prose starts; what the model said follows.
+pub const NOT_JSON: &str = "model reply was not a JSON object:";
+
 /// Parse one model reply: exactly one JSON object, either a tool call or
 /// done. Tolerates ```json fences or brief wrapper prose around the object.
 pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
@@ -1297,7 +1300,7 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
             }
         }
     }
-    Err(format!("model reply was not a JSON object: {}", truncate(raw, 300)))
+    Err(format!("{NOT_JSON} {}", truncate(raw, 1500)))
 }
 
 #[cfg(test)]
