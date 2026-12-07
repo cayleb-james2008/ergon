@@ -2620,7 +2620,14 @@ fn names_a_file(r: &str) -> bool {
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
-fn with_sources(summary: String, ledger: &WriteLedger) -> String {
+fn with_sources(mut summary: String, ledger: &WriteLedger) -> String {
+    // A model copies this line from earlier answers, internal app id and all: drop it and write the real one.
+    if let Some((body, line)) = summary.rsplit_once("\n\nFrom: ") {
+        let catalog = plugin_registry::embedded_baseline();
+        if line.trim().split(", ").all(|id| plugin_registry::find_in_catalog(&catalog, id).is_some()) {
+            summary = body.to_string();
+        }
+    }
     let named: Vec<&str> = ledger
         .read
         .iter()
@@ -7688,6 +7695,8 @@ mod answer_source_tests {
         let mut l = WriteLedger::default();
         credit_writes(&mut l, &cfg, "run_plugin_action", &json!({"plugin_id": "outlook-mail", "action": "read_inbox"}), "{}", &Default::default());
         assert_eq!(l.sources, ["Outlook Mail"]);
+        // Seen by screen: the model copied the old line, internal id and all, and that one was kept.
+        assert_eq!(with_sources("Drafted.\n\nFrom: outlook-mail".into(), &l), "Drafted.\n\nFrom: Outlook Mail");
     }
 
     #[test]
