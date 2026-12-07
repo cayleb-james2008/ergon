@@ -1030,14 +1030,11 @@ pub fn execute_plugin_action(
         }
         ("office-word-pdf", "draft_document")
         | ("google-docs", "draft_doc")
-        | ("google-slides", "draft_outline")
-        | ("google-gmail", "draft_reply")
-        | ("outlook-mail", "draft_reply") => {
+        | ("google-slides", "draft_outline") => {
             let title = args["title"]
                 .as_str()
                 .unwrap_or(match spec.id.as_str() {
                     "google-slides" => "Deck Outline",
-                    "google-gmail" | "outlook-mail" => "Email Reply Draft",
                     _ => "Workspace Draft",
                 });
             let sections = if args.get("sections").is_some() {
@@ -1053,6 +1050,22 @@ pub fn execute_plugin_action(
                 "write_document",
                 &json!({ "title": title, "sections": sections }),
             )?
+        }
+        ("google-gmail" | "outlook-mail", "draft_reply") => {
+            let text = |key: &str| args[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let body = text("body").or_else(|| text("content")).ok_or("draft_reply needs args.body, the words of the reply")?;
+            let (to, subject) = (text("to").unwrap_or(""), text("subject").unwrap_or(""));
+            // Named after the mail, so a second reply does not replace the first.
+            let about: String = [subject, to].into_iter().find(|s| !s.is_empty()).unwrap_or("")
+                .chars().map(|c| if c.is_alphanumeric() || " -.,&'@".contains(c) { c } else { ' ' }).take(80).collect();
+            let title = format!("Reply {}", about.split_whitespace().collect::<Vec<_>>().join(" "));
+            let head = format!("To: {to}\n\nSubject: {subject}");
+            let wrote = crate::tools::execute_tool(
+                cfg,
+                "write_document",
+                &json!({ "title": title.trim(), "sections": [head, body] }),
+            )?;
+            format!("{wrote}. This draft is only here in Ergon: it is not in their mailbox and nothing is attached to it.")
         }
         ("crm-billing", "list_clients") => {
             let root = records::infer_root_data_dir(&cfg.data_dir);
