@@ -411,7 +411,7 @@ fn experience_memory_recall_prompt_injection_secret_rejection_and_http_routes() 
     assert!(prompt.contains("invoice-rollup-totals"));
     assert!(prompt.contains("CORE WORKFLOW & QUALITY DEFAULTS"));
     assert!(prompt.contains("recall_lessons"));
-    assert!(prompt.contains("inspect_library_item"));
+    assert!(prompt.contains("browse_library (item_id)"));
     assert!(prompt.contains("improve_library_item"));
 
     // 5. HTTP GET/POST /api/company/lessons + auth + secret rejection
