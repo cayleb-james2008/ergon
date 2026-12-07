@@ -2189,7 +2189,9 @@ pub fn execute_tool_full(
                 .ok_or("build_tool needs args.source")?;
             let source = tidy_rune(source);
             let tests = parse_tool_tests(&args["tests"])?;
-            let thread_id = args["_thread"].as_str().unwrap_or("");
+            // A tool Ergon makes by itself has no chat to carry on in after the yes, and is never turned on unasked.
+            let unasked = tool_builder::is_unasked();
+            let thread_id = if unasked { "" } else { args["_thread"].as_str().unwrap_or("") };
             let try_on = string_list(&args["try_on"]);
             let mut try_args = string_list(&args["try_args"]);
             // A try-out on the person's files that forgot to say what to pass: pass the files themselves, in order.
@@ -2199,7 +2201,7 @@ pub fn execute_tool_full(
             // A try-out on copies of the person's real files, so they see the result before any yes.
             let tried = if try_on.is_empty() && try_args.is_empty() {
                 // On a company box the person's yes is only worth something once they have seen what it makes.
-                if !params.is_empty() && crate::auth::is_shared_server(&ctx.root_data_dir) {
+                if !params.is_empty() && (unasked || crate::auth::is_shared_server(&ctx.root_data_dir)) {
                     return Err("try it before asking: call build_tool again with \"try_on\": [the person's files it reads] and \"try_args\": [the values to pass], so they see the result before saying yes (try_args alone for a tool that reads no files)".to_string());
                 }
                 None
@@ -2231,7 +2233,8 @@ pub fn execute_tool_full(
             // On one person's own computer, a tool the task needed turns on
             // as soon as its tests pass. Anyone else's would reach colleagues,
             // so a shared server and a strict workspace still offer it.
-            if !crate::auth::is_shared_server(&ctx.root_data_dir)
+            if !unasked
+                && !crate::auth::is_shared_server(&ctx.root_data_dir)
                 && crate::load_workspace_policy(&cfg.data_dir).profile == "fast_internal"
                 && crate::tripwire::tool_may_turn_on(&pkg.name, &pkg.source)
             {
