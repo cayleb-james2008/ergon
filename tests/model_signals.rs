@@ -1,5 +1,5 @@
 //! What goes wrong with the model itself is counted, so the weekly report can say it: a reply Ergon could not read
-//! and had to ask for again, and a call that failed outright.
+//! and had to ask for again, and a call that failed outright. Box Health reads the same counts.
 
 use ergon_rs::{improve, Config};
 use serde_json::json;
@@ -76,6 +76,8 @@ fn a_reply_that_had_to_be_asked_for_again_is_counted() {
     assert!(raw.contains("Hello back."), "{raw}");
     assert_eq!(counted(&cfg, "garbled"), 1);
     assert_eq!(counted(&cfg, "error"), 0);
+    let day = ergon_rs::model_gate::replies_last_day(); // Box Health reads these
+    assert!(day[0] >= 1 && day[1] >= 1, "one reply read fine and one asked again: {day:?}");
     let report = improve::weekly_report(&cfg, ergon_rs::records::now_millis());
     assert!(report["text"].as_str().unwrap().contains("garbled: model:hy4-flash (1 times)"), "{report}");
 }
@@ -84,4 +86,5 @@ fn a_reply_that_had_to_be_asked_for_again_is_counted() {
 fn a_failed_model_call_is_counted() {
     let (cfg, _) = chat_with_model("failed", (401, json!({"error": {"message": "bad key"}}).to_string()));
     assert_eq!(counted(&cfg, "error"), 1);
+    assert!(ergon_rs::model_gate::replies_last_day()[2] >= 1, "the failed call reaches Box Health");
 }

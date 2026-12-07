@@ -48,6 +48,12 @@ pub(super) fn try_route_improve(
     let who = person.id.as_str();
     Some(match (req.method.as_str(), path) {
         ("GET", "") => respond_json(stream, 200, &improve::overview(root, now)),
+        ("GET", "/library") => respond_json(stream, 200, &library_view(state)),
+        ("POST", "/library/run") => respond_json(stream, 200, &json!({"changes": library_cycle(state, now, true)})),
+        ("POST", "/library/restore") => {
+            let r = crate::upkeep::restore(&root.data_dir, &mut state.library.lock().unwrap(), text(&body, "id"));
+            done(stream, r.map(|_| library_view(state)))
+        }
         ("GET", "/report") => respond_json(stream, 200, &improve::weekly_report(root, now)),
         ("POST", "/cases") => {
             let r = improve::add_case(root, text(&body, "target"), text(&body, "id"), text(&body, "input"), body["checks"].clone(), text(&body, "split"), body["gold"].as_str());
@@ -100,4 +106,44 @@ fn test_and_offer(state: &AppState, runtime: &Arc<PersonRuntime>, person: &Perso
         improve::post_cards(&state.cfg, id, &admins);
     }
     tested
+}
+
+/// What the library did on its own, and what an administrator can put back.
+fn library_view(state: &AppState) -> Value {
+    let st = crate::upkeep::state(&state.cfg.data_dir);
+    let lib = state.library.lock().unwrap();
+    let resting: Vec<Value> = lib.items.iter().filter(|i| i.retired).map(|i| json!({"id": i.id, "name": i.name})).collect();
+    let shared: Vec<Value> = lib.items.iter().filter(|i| st["shared"][&i.id].is_object()).map(|i| json!({"id": i.id, "name": i.name})).collect();
+    json!({"changes": st["changes"].as_array().cloned().unwrap_or_default(), "resting": resting, "shared": shared})
+}
+
+/// The shared library's own housekeeping: hourly (or when an administrator asks), never while
+/// improvements are paused. The parts that use the model also need automatic proposals switched on.
+pub(super) fn library_cycle(st: &AppState, now: u64, asked: bool) -> Vec<Value> {
+    static LAST: std::sync::Mutex<Option<(std::path::PathBuf, u64)>> = std::sync::Mutex::new(None);
+    if crate::improve::paused(&st.cfg) {
+        return Vec::new();
+    }
+    {
+        let mut last = LAST.lock().unwrap();
+        if !asked && last.as_ref().is_some_and(|(d, t)| *d == st.cfg.data_dir && now < t + 3_600_000) {
+            return Vec::new();
+        }
+        *last = Some((st.cfg.data_dir.clone(), now));
+    }
+    let people = st.people.read().unwrap().people.clone();
+    let dirs: Vec<(Person, std::path::PathBuf)> = people.iter().map(|p| (p.clone(), runtime_for(st, p).cfg.data_dir.clone())).collect();
+    // A failing tool gets its rewrite before anything decides to set it aside.
+    if crate::improve::auto_propose_on(&st.cfg) {
+        let root = effective_cfg(st, &runtime_for(st, &Person { id: "default".into(), name: String::new(), role: String::new() }));
+        if root.model_configured() {
+            crate::upkeep::fix_failing(&root, &st.library);
+            for (p, dir) in &dirs {
+                if crate::upkeep::due_for_a_look(&st.cfg.data_dir, &p.id, dir, now) {
+                    super::routes_company::analyze_and_stage(st, &runtime_for(st, p), &p.id);
+                }
+            }
+        }
+    }
+    crate::upkeep::run(&st.cfg.data_dir, &dirs, &mut st.library.lock().unwrap(), now, crate::upkeep::UNUSED_DAYS)
 }

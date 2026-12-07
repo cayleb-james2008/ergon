@@ -6,10 +6,9 @@
 //! the same way, seeding the base score from the fusion rank) and causal links (an LLM writes them).
 
 use crate::hindsight_memory::{cosine_sim, embed_256d, tokenize, HindsightItem, EMBED_DIM, SEMANTIC_LINK_MIN, TEMPORAL_WINDOW_MS};
-use crate::scheduler::{civil_from_days, days_from_civil};
+use crate::hindsight_dates::{date_span, event_date, in_window, recency};
 use std::collections::{HashMap, HashSet};
 
-const DAY_MS: u64 = 86_400_000;
 const RRF_K: f64 = 60.0;
 /// Each arm keeps its best this many before fusion, so one arm cannot crowd out the others.
 const ARM_CAP: usize = 100;
@@ -28,7 +27,6 @@ const TEMPORAL_NEIGHBOURS: usize = 10;
 const RECENCY_ALPHA: f64 = 0.2;
 const TEMPORAL_ALPHA: f64 = 0.2;
 const PROOF_ALPHA: f64 = 0.1;
-const RECENCY_WINDOW_DAYS: f64 = 365.0;
 
 /// Memories that answer `query`, best first. Only memories some arm matched are returned.
 pub(crate) fn rank(items: Vec<HindsightItem>, query: &str, now: u64, cap: usize) -> Vec<HindsightItem> {
@@ -46,7 +44,7 @@ pub(crate) fn rank(items: Vec<HindsightItem>, query: &str, now: u64, cap: usize)
     let word_hits = best_first(&words, |i| words[i] > 0.0);
     let seeds: Vec<usize> = semantic.iter().copied().take(GRAPH_SEEDS).collect();
     let graph = graph_arm(&items, &vecs, &seeds);
-    let (time_hits, proximity) = match time_window(query, now) {
+    let (time_hits, proximity) = match date_span(query, now) {
         Some(window) => temporal_arm(&items, &sims, window),
         None => (Vec::new(), HashMap::new()),
     };
@@ -81,8 +79,7 @@ pub(crate) fn rank(items: Vec<HindsightItem>, query: &str, now: u64, cap: usize)
 /// year, floor 0.1), how close it sits to the time the question names (0.5 when it names none), and how many
 /// times it was proven (`ln(proof_count) / 10` above neutral).
 fn boosts(it: &HindsightItem, proximity: f64, now: u64) -> f64 {
-    let age_days = now.saturating_sub(it.updated_ms.max(it.created_ms)) as f64 / DAY_MS as f64;
-    let recency = (1.0 - age_days / RECENCY_WINDOW_DAYS).clamp(0.1, 1.0);
+    let recency = recency(it, now);
     let proof = (0.5 + f64::from(it.proof_count.max(1)).ln() / 10.0).clamp(0.0, 1.0);
     (1.0 + RECENCY_ALPHA * (recency - 0.5)) * (1.0 + TEMPORAL_ALPHA * (proximity - 0.5)) * (1.0 + PROOF_ALPHA * (proof - 0.5))
 }
@@ -136,30 +133,30 @@ fn graph_arm(items: &[HindsightItem], vecs: &[[f32; EMBED_DIM]], seeds: &[usize]
     best_first(&scores, |j| scores[j] > 0.0)
 }
 
-/// Time arm: memories made inside the window the question names, scored by how close they sit to its
-/// middle, plus what was made within a day of them (one hop, each hop worth 70%).
+/// Time arm: memories whose event (or mention) falls inside the window the question names, scored by how close
+/// they sit to its middle, plus what happened within a day of them (one hop, each hop worth 70%).
 /// Returns the ranked indices and each one's proximity (0.5 is neutral).
 fn temporal_arm(items: &[HindsightItem], sims: &[f32], (start, end): (u64, u64)) -> (Vec<usize>, HashMap<usize, f64>) {
     let half = (end.saturating_sub(start) as f64 / 2.0).max(1.0);
     let mid = (start + end) as f64 / 2.0;
     let proximity = |ms: u64| 1.0 - ((ms as f64 - mid).abs() / half).min(1.0);
-    let inside: Vec<usize> = (0..items.len()).filter(|&i| items[i].created_ms >= start && items[i].created_ms < end).collect();
+    let inside: Vec<usize> = (0..items.len()).filter(|&i| in_window(&items[i], start, end)).collect();
     // shortcut: a question that is only about when ("what happened yesterday") resembles nothing, so all of the window enters.
     let like: Vec<usize> = inside.iter().copied().filter(|&i| sims[i] >= TEMPORAL_ENTRY_MIN).collect();
     let entries = if like.is_empty() { inside } else { like };
-    let mut score: HashMap<usize, f64> = entries.into_iter().map(|i| (i, proximity(items[i].created_ms))).collect();
+    let mut score: HashMap<usize, f64> = entries.into_iter().map(|i| (i, proximity(event_date(&items[i])))).collect();
     let entry_scores: Vec<(usize, f64)> = score.iter().map(|(&i, &s)| (i, s)).collect();
     for (e, parent) in entry_scores {
         let mut near: Vec<(usize, u64)> = (0..items.len())
             .filter(|&j| j != e)
-            .map(|j| (j, items[j].created_ms.abs_diff(items[e].created_ms)))
+            .map(|j| (j, event_date(&items[j]).abs_diff(event_date(&items[e]))))
             .filter(|(_, gap)| *gap <= TEMPORAL_WINDOW_MS)
             .collect();
         near.sort_by_key(|(_, gap)| *gap);
         for (j, gap) in near.into_iter().take(TEMPORAL_NEIGHBOURS) {
             let link = (1.0 - gap as f64 / TEMPORAL_WINDOW_MS as f64).max(0.3);
             let spread = parent * link * TEMPORAL_HOP_DECAY;
-            let own = proximity(items[j].created_ms);
+            let own = proximity(event_date(&items[j]));
             let combined = own.max(spread);
             let slot = score.entry(j).or_insert(0.0);
             *slot = slot.max(combined);
@@ -169,99 +166,12 @@ fn temporal_arm(items: &[HindsightItem], sims: &[f32], (start, end): (u64, u64))
     (best_first(&flat, |i| score.contains_key(&i)), score)
 }
 
-fn month_span(year: i64, month: u32) -> (u64, u64) {
-    let (ny, nm) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
-    (day_start(days_from_civil(year, month, 1)), day_start(days_from_civil(ny, nm, 1)))
-}
-
-fn day_start(days: i64) -> u64 {
-    days.max(0) as u64 * DAY_MS
-}
-
-const MONTHS: [&str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-
-fn month_number(word: &str) -> Option<u32> {
-    let abbr = matches!(word, "jan" | "feb" | "apr" | "jun" | "jul" | "aug" | "sep" | "sept" | "oct" | "nov" | "dec");
-    MONTHS.iter().position(|m| *m == word || (abbr && m.starts_with(&word[..3]))).map(|p| p as u32 + 1)
-}
-
-fn count_word(word: &str) -> Option<i64> {
-    match word {
-        "a" | "an" | "one" => Some(1),
-        "two" => Some(2),
-        "three" => Some(3),
-        "four" => Some(4),
-        "five" => Some(5),
-        "six" => Some(6),
-        _ => word.parse().ok().filter(|n| *n > 0 && *n < 1000),
-    }
-}
-
-/// The span of time a question is about ("yesterday", "last week", "3 days ago", "in March", "in 2025"), UTC.
-/// Hindsight reads these with a query analyser; this reads the common phrasings by rule.
-pub(crate) fn time_window(query: &str, now_ms: u64) -> Option<(u64, u64)> {
-    let q = query.to_lowercase();
-    let w: Vec<&str> = q.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty()).collect();
-    let today = (now_ms / DAY_MS) as i64;
-    let (cy, cm, _) = civil_from_days(today);
-    let this_week = today - (today + 3).rem_euclid(7);
-    for (i, word) in w.iter().enumerate() {
-        let next = w.get(i + 1).copied().unwrap_or("");
-        let prev = if i > 0 { w[i - 1] } else { "" };
-        match (*word, next) {
-            ("today", _) => return Some((day_start(today), day_start(today + 1))),
-            ("yesterday", _) => return Some((day_start(today - 1), day_start(today))),
-            ("this" | "last", "week") => {
-                let s = this_week - if *word == "last" { 7 } else { 0 };
-                return Some((day_start(s), day_start(s + 7)));
-            }
-            ("this" | "last", "month") => {
-                let back = i64::from(*word == "last");
-                let m = i64::from(cm) - 1 - back;
-                return Some(month_span(cy + m.div_euclid(12), m.rem_euclid(12) as u32 + 1));
-            }
-            ("this" | "last", "year") => {
-                let y = cy - i64::from(*word == "last");
-                return Some((day_start(days_from_civil(y, 1, 1)), day_start(days_from_civil(y + 1, 1, 1))));
-            }
-            _ => {}
-        }
-        if let (Some(n), true) = (count_word(word), w.get(i + 2) == Some(&"ago")) {
-            let unit = next.trim_end_matches('s');
-            return match unit {
-                "day" => Some((day_start(today - n), day_start(today - n + 1))),
-                "week" => Some((day_start(today - 7 * n - 3), day_start(today - 7 * n + 4))),
-                "month" => {
-                    let m = i64::from(cm) - 1 - n;
-                    Some(month_span(cy + m.div_euclid(12), m.rem_euclid(12) as u32 + 1))
-                }
-                "year" => Some((day_start(days_from_civil(cy - n, 1, 1)), day_start(days_from_civil(cy - n + 1, 1, 1)))),
-                _ => None,
-            };
-        }
-        if let Some(m) = month_number(word) {
-            // "may" is also a verb: only read it as a month after in/during/of or before a year or day.
-            let dated = (next.len() == 4 && next.chars().all(|c| c.is_ascii_digit())) || next.parse::<u32>().is_ok_and(|d| (1..=31).contains(&d));
-            if *word != "may" || matches!(prev, "in" | "during" | "of") || dated {
-                let year = next.parse::<i64>().ok().filter(|y| (1900..2100).contains(y)).unwrap_or(if m > cm { cy - 1 } else { cy });
-                return Some(month_span(year, m));
-            }
-        }
-        if let (true, Ok(y)) = (matches!(prev, "in" | "during" | "of" | "from"), word.parse::<i64>()) {
-            if (1900..2100).contains(&y) {
-                return Some((day_start(days_from_civil(y, 1, 1)), day_start(days_from_civil(y + 1, 1, 1))));
-            }
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn day(y: i64, m: u32, d: u32) -> u64 {
-        day_start(days_from_civil(y, m, d))
+        crate::scheduler::days_from_civil(y, m, d) as u64 * crate::hindsight_dates::DAY_MS
     }
 
     // 2026-12-07 12:00 UTC, a Monday.
@@ -269,22 +179,8 @@ mod tests {
         day(2026, 12, 7) + 12 * 3_600_000
     }
 
-    #[test]
-    fn questions_name_the_span_they_are_about() {
-        assert_eq!(time_window("what did we do yesterday?", now()), Some((day(2026, 12, 6), day(2026, 12, 7))));
-        assert_eq!(time_window("notes from last week", now()), Some((day(2026, 11, 30), day(2026, 12, 7))));
-        assert_eq!(time_window("3 days ago", now()), Some((day(2026, 12, 4), day(2026, 12, 5))));
-        assert_eq!(time_window("what happened last month", now()), Some((day(2026, 11, 1), day(2026, 12, 1))));
-        assert_eq!(time_window("orders in March", now()), Some((day(2026, 3, 1), day(2026, 4, 1))));
-        assert_eq!(time_window("the January 2025 audit", now()), Some((day(2025, 1, 1), day(2025, 2, 1))));
-        assert_eq!(time_window("what happened in 2025", now()), Some((day(2025, 1, 1), day(2026, 1, 1))));
-        assert_eq!(time_window("two months ago", now()), Some((day(2026, 10, 1), day(2026, 11, 1))));
-        assert_eq!(time_window("you may need the board", now()), None);
-        assert_eq!(time_window("which line is free", now()), None);
-    }
-
     fn mem(id: &str, content: &str, entities: &[&str], age_days: f64, now: u64) -> HindsightItem {
-        let at = now - (age_days * DAY_MS as f64) as u64;
+        let at = now - (age_days * crate::hindsight_dates::DAY_MS as f64) as u64;
         HindsightItem {
             id: id.into(),
             kind: "world".into(),
@@ -294,6 +190,8 @@ mod tests {
             proof_count: 1,
             source_session_id: "main".into(),
             superseded_by: None,
+            occurred_start_ms: None,
+            occurred_end_ms: None,
             created_ms: at,
             updated_ms: at,
         }

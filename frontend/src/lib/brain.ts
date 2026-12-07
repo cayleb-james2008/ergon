@@ -102,7 +102,16 @@ function assemble(mode: Mode, kinds: Kind[], nodes: GNode[], links: GLink[], can
   return { mode, kinds, nodes, links: kept, byId, adj, canWrite, scopes };
 }
 
-type Mem = { id: string; kind: string; content: string; entities?: string[]; confidence?: number; proof_count?: number; source_session_id?: string; superseded_by?: string | null; created_ms?: number; updated_ms?: number };
+const dayText = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** "Happened 3 Mar 2026", or the span when it ran over several days. */
+function happened(start?: number | null, end?: number | null): string {
+  if (!start) return "";
+  const last = end && end - start > 86_400_000 ? end - 1 : start;
+  return `Happened ${dayText(start)}${dayText(last) === dayText(start) ? "" : ` to ${dayText(last)}`}`;
+}
+
+type Mem = { id: string; kind: string; content: string; entities?: string[]; confidence?: number; proof_count?: number; source_session_id?: string; superseded_by?: string | null; occurred_start_ms?: number | null; occurred_end_ms?: number | null; created_ms?: number; updated_ms?: number };
 
 /** What this person's agent remembers (its Hindsight memory bank), including beliefs it has since replaced. */
 export async function loadAgent(): Promise<Brain | string> {
@@ -118,6 +127,7 @@ export async function loadAgent(): Promise<Brain | string> {
         m.superseded_by ? "Your agent changed its mind about this." : "",
         `Sure about this: ${Math.round((m.confidence ?? 0.85) * 100)}%`,
         (m.proof_count ?? 1) > 1 ? `Seen ${m.proof_count} times` : "",
+        happened(m.occurred_start_ms, m.occurred_end_ms),
         m.updated_ms ? `Learned ${ago(m.updated_ms)}` : "",
         m.source_session_id && m.source_session_id !== "main" ? "From a side job" : "",
       ].filter(Boolean),

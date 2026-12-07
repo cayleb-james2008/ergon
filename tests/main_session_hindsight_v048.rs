@@ -488,6 +488,16 @@ fn hindsight_memory_4_networks_rrf_reflect_secret_rejection_and_subchat_auto_ret
     assert_eq!((again.id.as_str(), again.proof_count, again.entities.as_slice()), (first.id.as_str(), 2, &["Cedar Row".to_string()][..]));
     assert_eq!(hindsight_memory::memory_recall(&p_cfg.data_dir, "which board lists jobs by line", Some("world"), 5).len(), 1);
 
+    // 3c. A memory is dated when it happened: what the text says ("last Friday"), or what the agent passes.
+    let said = hindsight_memory::memory_retain(&p_cfg.data_dir, &json!({ "kind": "experience", "content": "We delivered the Northwind pallets last Friday." })).unwrap();
+    let (s, e) = (said.occurred_start_ms.unwrap(), said.occurred_end_ms.unwrap());
+    assert_eq!(e - s, 86_400_000, "one day");
+    assert!(e <= said.created_ms, "it happened before it was written down");
+    let passed = hindsight_memory::memory_retain(&p_cfg.data_dir, &json!({ "kind": "experience", "content": "Audited the Kessler ledger.", "occurred": "2026-03-01..2026-03-05" })).unwrap();
+    assert_eq!(passed.occurred_end_ms.unwrap() - passed.occurred_start_ms.unwrap(), 5 * 86_400_000);
+    let found = hindsight_memory::memory_recall(&p_cfg.data_dir, "what did the Kessler audit find in March 2026", None, 5);
+    assert_eq!(found.first().map(|i| i.id.as_str()), Some(passed.id.as_str()), "{found:?}");
+
     // 4. Reflect creates mental_model and injects into both main and sub_chat prompts
     let reflected: Value = serde_json::from_str(
         &execute_tool_full(

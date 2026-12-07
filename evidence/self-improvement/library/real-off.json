@@ -1,0 +1,48 @@
+{
+ "weeks": 5,
+ "seed": 1,
+ "real_model": true,
+ "library": {
+  "furniture": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 12,
+     "solved": 6
+    },
+    {
+     "week": 2,
+     "jobs": 12,
+     "solved": 2
+    },
+    {
+     "week": 3,
+     "jobs": 12,
+     "solved": 1
+    },
+    {
+     "week": 4,
+     "jobs": 12,
+     "solved": 2
+    },
+    {
+     "week": 5,
+     "jobs": 12,
+     "solved": 4
+    }
+   ],
+   "events": {
+    "rejected": 8
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  }
+ }
+}

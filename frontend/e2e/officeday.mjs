@@ -1,6 +1,7 @@
 // officeday.mjs: a third simulated day at a made-up dealer (Cedar & Row), all on desktop computers, with
 // account execs and an office manager doing most of the work: quotes, a weekly brief, customer mail landing in
 // the wrong inbox, change requests priced for the office manager, and new customer jobs. Screenshots: .out/officeday.
+import { signIns } from "./sheet.mjs";
 import { report } from "./fixture.mjs";
 import { company, JARGON } from "./company.mjs";
 import { MEASURE } from "./measure.mjs";
@@ -40,7 +41,7 @@ try {
     await setUp("Ruth Kim, ruth@cedarrow.example", "Office");
     await setUp("Lena Ortiz, lena@cedarrow.example", "Project manager");
     await p.getByTestId("people-created").waitFor({ timeout: 15000 });
-    sheet = await p.getByTestId("people-created").locator("tbody tr").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.innerText.trim())));
+    sheet = await signIns(p);
     await shot(p, "01-people-set-up");
     return { pass: sheet.length === 5, detail: `sheet ${sheet.length}` };
   });

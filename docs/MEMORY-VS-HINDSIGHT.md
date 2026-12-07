@@ -33,7 +33,7 @@ means, with the reason. **Not ported** = left out, with the reason.
 | Observations written by a model, with the earlier state kept in brackets | Beliefs that change keep the old memory, marked as replaced and pointing at the new one (the Agent brain draws this). `memory_reflect` still writes the mental model, with a model when one is set | Adapted |
 | Memories link to each other by similarity and by time (a day, weight `1 - gap/24h`, never below 0.3) | Same, used by the Agent brain map | Same |
 | No size limit (Postgres) | 1000 per person. Full bank used to drop the oldest. Now replaced beliefs go first, then the least proven, least sure, oldest; the memory just kept stays | Adapted |
-| A model extracts facts, dates and causes from documents | The agent decides what to keep. A memory is dated when it was kept, so "in March" finds what was *kept* in March | Not ported: needs a model on every retain |
+| A model extracts facts, dates and causes from documents | The agent decides what to keep, and may pass the date of the event itself (`occurred`: a day, a month or a range). Without it, a date written in the memory ("on 4 March", "last Friday") is read by rules. Time questions and the recency boost use that event date; the day it was kept stays separate | Ported / Adapted: dates are read by rules, not by a model; facts and causes are still the agent's call |
 | Causal links (`causes`, `enables`, `prevents`) | Not built | Not ported: written by a model |
 | Directives, bank missions, templates, document chunks, attachments, webhooks | Company-wide customisation lives in the company memory and the company preset instead | Not ported |
 | Reflect as a multi-step agent over the bank | `memory_reflect` makes one mental model | Not ported |
@@ -42,11 +42,11 @@ means, with the reason. **Not ported** = left out, with the reason.
 
 - `hindsight_recall` unit tests: the question's time span is read correctly across ten phrasings; only matched memories come back and one found only through a shared name (the graph arm) does; "what happened yesterday" looks inside yesterday; boosts point the right way and stay within about a fifth.
 - `hindsight_retain` unit tests: names join the spelling the bank uses, two rooms stay two, same-batch names merge; saying a thing again adds a proof; a full bank forgets replaced, then unproven memories and never the new one.
-- `main_session_hindsight_v048` runs the real tool path: retaining the same memory twice gives one memory with two proofs and the bank's own spelling of the name.
+- `hindsight_dates` unit tests: days, months, ranges and "last Friday" are read from text; a whole-month date counts as coarse for recency; the agent's own `occurred` wins over the text.
+- `main_session_hindsight_v048` runs the real tool path: retaining the same memory twice gives one memory with two proofs and the bank's own spelling of the name; a memory about "last Friday" is dated to that Friday (before it was written down), and one the agent dates to 1-5 March is the top answer to "what did the Kessler audit find in March 2026".
 - Speed on 1000 memories: about 12 ms a recall in a release build (85 ms in a debug build); resolving four names takes under 1 ms.
 
 ## Open
 
 - Real embeddings would lift the meaning arm the most. It needs a model file on the box; the hashed vectors are the offline stand-in.
-- Date memories by when things happened, not when they were kept (needs the agent to pass a date or a model to read one).
 - Several-hop spread in the time arm, and observations that merge different facts.

@@ -6,6 +6,7 @@
 //! (`hindsight_retain`), and `memory_reflect` consolidates offline/locally.
 
 use crate::harness_memory::contains_secret_pattern;
+use crate::hindsight_dates::{event_date, occurred_span};
 use crate::hindsight_retain::{evict, find_duplicate, resolve_entities};
 use crate::records::now_millis;
 use crate::tools::{atomic_write_bytes_with_mode, truncate};
@@ -44,6 +45,9 @@ pub struct HindsightItem {
     pub proof_count: u32,
     pub source_session_id: String,
     pub superseded_by: Option<String>,
+    /// When it happened (Hindsight's `occurred_start`..`occurred_end`), apart from when it was kept (`created_ms`).
+    pub occurred_start_ms: Option<u64>,
+    pub occurred_end_ms: Option<u64>,
     pub created_ms: u64,
     pub updated_ms: u64,
 }
@@ -59,6 +63,8 @@ impl HindsightItem {
             "proof_count": self.proof_count,
             "source_session_id": self.source_session_id,
             "superseded_by": self.superseded_by,
+            "occurred_start_ms": self.occurred_start_ms,
+            "occurred_end_ms": self.occurred_end_ms,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
         })
@@ -89,6 +95,8 @@ impl HindsightItem {
             proof_count: v["proof_count"].as_u64().unwrap_or(1).clamp(1, u64::from(u32::MAX)) as u32,
             source_session_id: v["source_session_id"].as_str().unwrap_or("main").to_string(),
             superseded_by: v["superseded_by"].as_str().map(str::to_string),
+            occurred_start_ms: v["occurred_start_ms"].as_u64(),
+            occurred_end_ms: v["occurred_end_ms"].as_u64(),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
         })
@@ -282,6 +290,8 @@ pub fn memory_retain(
         .to_string();
 
     let now = now_millis();
+    // When it happened: what the agent says, else what the text says ("we shipped it yesterday"). A mental model is of now.
+    let occurred = if kind == "mental_model" { None } else { occurred_span(args["occurred"].as_str(), content, now) };
     let seq = NEXT_HM_SEQ.fetch_add(1, Ordering::SeqCst);
     let id = format!("hm-{now}-{seq}");
 
@@ -315,6 +325,8 @@ pub fn memory_retain(
             proof_count: 1,
             source_session_id,
             superseded_by: None,
+            occurred_start_ms: occurred.map(|o| o.0),
+            occurred_end_ms: occurred.map(|o| o.1),
             created_ms: now,
             updated_ms: now,
         };
@@ -411,7 +423,7 @@ pub fn memory_links(items: &[HindsightItem], per_unit: usize) -> Vec<Value> {
                 sem[i].push((j, sim));
                 sem[j].push((i, sim));
             }
-            let gap = items[i].created_ms.abs_diff(items[j].created_ms);
+            let gap = event_date(&items[i]).abs_diff(event_date(&items[j]));
             if gap <= TEMPORAL_WINDOW_MS {
                 let w = (1.0 - gap as f32 / TEMPORAL_WINDOW_MS as f32).max(0.3);
                 time[i].push((j, w));
