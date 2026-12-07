@@ -2371,6 +2371,7 @@ fn system_prompt_for_session(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
+         - Facts from records only: say a job, quote or invoice is paid, invoiced, shipped, delivered or overdue, give a date, a past price or an invoice number, only when a record you read this run says so; otherwise say \"I found no record of it\" and do not guess from a similar record.\n\
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
@@ -2622,9 +2623,11 @@ fn names_a_file(r: &str) -> bool {
 }
 
 /// Adds one plain line when the answer states a figure the run never saw, so a made-up number is not read as fact.
-fn with_unseen_note(summary: String, ledger: &WriteLedger) -> String {
-    let odd = unseen_figures(&summary, &ledger.seen);
-    if odd.is_empty() { summary } else { format!("{summary}\n\nNot found in what I read, so check before relying on it: {}.", odd.join(", ")) }
+fn with_unseen_note(summary: String, ledger: &WriteLedger, cards: &[crate::contracts::UiCard]) -> String {
+    // The cards are the answer too: what they state is checked the same way.
+    let on_cards: String = cards.iter().filter(|c| matches!(c, crate::contracts::UiCard::SummaryCard { .. })).map(|c| format!(" {}", c.to_json())).collect();
+    let odd = unseen_figures(&format!("{summary}{on_cards}"), &ledger.seen);
+    if odd.is_empty() { summary } else { format!("{summary}\n\nNot found in any record I read, so check before relying on it: {}.", odd.join(", ")) }
 }
 
 /// Dollar amounts and reference codes (PO-4425, job-9) in the answer that nothing the run read or was told contains.
@@ -2636,7 +2639,7 @@ fn unseen_figures(summary: &str, seen: &str) -> Vec<String> {
         let money = t.strip_prefix('$').filter(|d| d.chars().next().is_some_and(|c| c.is_ascii_digit()));
         let code = t.split_once('-').filter(|(a, b)| (2..=4).contains(&a.len()) && a.chars().all(|c| c.is_ascii_alphabetic()) && b.len() >= 3 && b.chars().all(|c| c.is_ascii_digit()));
         let ok = match (money, code) {
-            (Some(d), _) => { let d = d.replace(',', ""); let d = d.strip_suffix(".00").unwrap_or(&d).to_string(); flat.contains(&d) }
+            (Some(d), _) => { let d: String = d.chars().take_while(|c| c.is_ascii_digit() || matches!(c, ',' | '.')).filter(|c| *c != ',').collect(); let d = d.trim_end_matches('.'); let d = d.strip_suffix(".00").unwrap_or(d).to_string(); flat.contains(&d) }
             (_, Some(_)) => seen.contains(&t.to_lowercase()),
             _ => true,
         };
@@ -2644,7 +2647,29 @@ fn unseen_figures(summary: &str, seen: &str) -> Vec<String> {
             out.push(t.to_string());
         }
     }
-    out.truncate(4);
+    // "invoice 26142": the number alone may be a quote's, so the word and the number must sit together in a record.
+    let words: Vec<String> = summary.split(|c: char| !c.is_alphanumeric() && c != '#' && c != '-').filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    for pair in words.windows(2) {
+        let n = pair[1].trim_start_matches('#');
+        if matches!(pair[0].as_str(), "invoice" | "invoices") && n.len() >= 3 && n.chars().all(|c| c.is_ascii_digit()) {
+            let near = |hay: &str| hay.contains(&format!("invoice {n}")) || hay.contains(&format!("invoice #{n}")) || hay.contains(&format!("inv-{n}")) || hay.contains(&format!("invoice_{n}"));
+            if !near(seen) {
+                let t = format!("invoice {n}");
+                if !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+        }
+    }
+    // A status said about the work must be a status a record uses, as a whole word ("unpaid" is not "paid").
+    for st in ["paid", "invoiced", "shipped", "delivered", "overdue"] {
+        let said = words.iter().any(|w| w == st);
+        let read = seen.split(|c: char| !c.is_alphanumeric()).any(|w| w == st);
+        if said && !read && !out.iter().any(|o| o == st) {
+            out.push(st.to_string());
+        }
+    }
+    out.truncate(5);
     out
 }
 
@@ -4033,7 +4058,7 @@ fn run_loop(
             }
             let summary = if space_files::current().is_some() { spaces::tidy_reply(summary) } else { summary };
             return Ok(LoopOutcome {
-                summary: if live.is_some() && allow_delegate { with_sources(with_unseen_note(summary, ledger), ledger) } else { summary },
+                summary: if live.is_some() && allow_delegate { with_sources(with_unseen_note(summary, ledger, ui_cards_acc), ledger) } else { summary },
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
@@ -4255,7 +4280,7 @@ fn run_loop(
             ledger.ok_steps += 1;
         } else if ok {
             ledger.ok_steps += 1;
-            if ledger.seen.len() < 400_000 {
+            if ledger.seen.len() < 400_000 && tool != "emit_ui_card" {
                 ledger.seen.push(' ');
                 ledger.seen.push_str(&format!("{result_text} {args}").to_lowercase());
             }
@@ -6117,6 +6142,9 @@ mod v010_hardening_tests {
         let seen = "po-4425 total 5,720.00 and 12 chairs";
         assert!(unseen_figures("PO-4425 totals $5,720.00 (PO-4425).", seen).is_empty());
         assert_eq!(unseen_figures("The total is $5,900 on PO-9999.", seen), vec!["$5,900", "PO-9999"]);
+        assert_eq!(unseen_figures("Both are paid, see invoice 26142.", "quote 26142 is unpaid"), vec!["invoice 26142", "paid"]);
+        assert!(unseen_figures("It is overdue.", "status: overdue").is_empty());
+        assert!(unseen_figures("Chairs are $245/ea.", "245.00").is_empty());
     }
 
     use crate::server::{host_allowed, read_request, refusal, Request};
