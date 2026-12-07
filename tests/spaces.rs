@@ -88,6 +88,8 @@ fn script(ask: &str, task: &str, after: &str) -> Value {
         ("company-write", false) => done(if after.contains("not changed from a shared space") { "denied".into() } else { format!("UNEXPECTED {after}") }),
         ("company-memory", true) => call("write_company_memory", json!({"note": "from a space"})),
         ("company-memory", false) => done(if after.contains("not changed from a shared space") { "denied".into() } else { format!("UNEXPECTED {after}") }),
+        ("reshare", true) => call("space", json!({"action": "share", "title": "Mine now", "who": "Alice", "role": "drive"})),
+        ("reshare", false) => done(if after.contains("from your own chat") { "denied".into() } else { format!("UNEXPECTED {after}") }),
         ("undo", true) => call("space", json!({"action": "revert", "who": "Bob"})),
         ("undo", false) => done("Put back plan.md.".into()),
         _ => done(format!("no script for {ask}")),
@@ -384,6 +386,8 @@ fn a_guests_agent_never_reaches_private_files_accounts_or_company_data_the_host_
     assert_eq!(reply_of("peek"), "blocked", "the host's other files are out of reach");
     assert_eq!(reply_of("peek-own"), "blocked", "so are the guest's own files: the space is its own world");
     assert_eq!(reply_of("mail"), "denied", "nobody's mail or accounts are reachable from a space");
+    assert_eq!(reply_of("reshare"), "denied", "a note in the folder cannot make a guest's agent share their own folders from here");
+    assert_eq!(http(addr, "GET", "/api/spaces", None, Some(&c.admin)).json()["spaces"].as_array().unwrap().len(), 0, "no new space appeared");
 
     // An empty company drive was looked at, but nothing came from it, so the answer does not cite it.
     let empty = reply_of("company");

@@ -561,6 +561,10 @@ pub fn gate(tool: &str, args: &Value, ctx: &ToolCtx) -> Gate {
     if company_write {
         return Gate::Deny("the company's files and memory are not changed from a shared space: keep the work in this folder, and your person can save it to the company files from their own chat".into());
     }
+    // A note inside a shared folder must not be able to make someone's agent put their own folders in front of others.
+    if tool == "space" && matches!(args["action"].as_str().unwrap_or(""), "share" | "join") {
+        return Gate::Deny("sharing a folder and joining by link are done from your own chat: here the agent only works on this space".into());
+    }
     let reads_only = match tool {
         "company_files" => matches!(args["action"].as_str().unwrap_or("list"), "list" | "read"),
         "space" => matches!(args["action"].as_str().unwrap_or(""), "changes" | "list" | "audit" | "state"),
@@ -589,7 +593,6 @@ fn joint_role(root: &Path, a: &str, b: &str) -> Result<Role, String> {
     }
 }
 
-/// The conversation so far for the model, each line naming who said it.
 /// A model that has read "[Bob's agent] ..." lines in the history sometimes starts its own reply the same way.
 pub fn tidy_reply(summary: String) -> String {
     match summary.trim_start().strip_prefix('[').and_then(|r| r.split_once(']')) {
@@ -598,6 +601,7 @@ pub fn tidy_reply(summary: String) -> String {
     }
 }
 
+/// The conversation so far for the model, each line naming who said it.
 pub fn history(root: &Path, store: &SharedStore, id: &str, people: &[Person]) -> Vec<Value> {
     let _ = root;
     let st = store.lock().unwrap_or_else(|p| p.into_inner());
