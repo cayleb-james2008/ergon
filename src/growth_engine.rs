@@ -17,6 +17,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static BN_SEQ: AtomicU64 = AtomicU64::new(1);
 static EXP_SEQ: AtomicU64 = AtomicU64::new(1);
+/// Experiments report from parallel runs: one writer at a time, or a report is lost.
+static EXP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn exp_lock() -> std::sync::MutexGuard<'static, ()> {
+    EXP_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 #[derive(Clone, Debug)]
 pub struct GrowthBottleneck {
@@ -97,6 +103,10 @@ pub struct GrowthExperiment {
     pub swarm_id: Option<String>,
     pub deliverables: Vec<String>,
     pub promoted_breakthrough_id: Option<String>,
+    /// What this experiment's run spent on the model, in dollars.
+    pub cost_usd: f64,
+    /// Experiments launched together share a batch.
+    pub batch_id: Option<String>,
     pub created_by: String,
     pub created_ms: u64,
     pub updated_ms: u64,
@@ -119,6 +129,8 @@ impl GrowthExperiment {
             "swarm_id": self.swarm_id,
             "deliverables": self.deliverables,
             "promoted_breakthrough_id": self.promoted_breakthrough_id,
+            "cost_usd": self.cost_usd,
+            "batch_id": self.batch_id,
             "created_by": self.created_by,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
@@ -146,6 +158,8 @@ impl GrowthExperiment {
             swarm_id: v["swarm_id"].as_str().map(str::to_string),
             deliverables: str_array(&v["deliverables"]),
             promoted_breakthrough_id: v["promoted_breakthrough_id"].as_str().map(str::to_string),
+            cost_usd: v["cost_usd"].as_f64().unwrap_or(0.0),
+            batch_id: v["batch_id"].as_str().map(str::to_string),
             created_by: v["created_by"].as_str().unwrap_or("").to_string(),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
@@ -480,10 +494,13 @@ pub fn create_experiment(
         swarm_id: swarm_id.map(str::to_string),
         deliverables: Vec::new(),
         promoted_breakthrough_id: None,
+        cost_usd: 0.0,
+        batch_id: None,
         created_by: created_by.trim().to_string(),
         created_ms: now,
         updated_ms: now,
     };
+    let _g = exp_lock();
     let mut list = load_experiments(root_data_dir);
     list.push(exp.clone());
     save_experiments(root_data_dir, &list)?;
@@ -496,6 +513,7 @@ pub fn attach_experiment_swarm(
     experiment_id: &str,
     swarm_id: &str,
 ) -> Result<GrowthExperiment, String> {
+    let _g = exp_lock();
     let mut list = load_experiments(root_data_dir);
     let exp = list
         .iter_mut()
@@ -535,6 +553,7 @@ pub fn record_experiment_outcome(
         }
     }
 
+    let _g = exp_lock();
     let mut list = load_experiments(root_data_dir);
     let exp = list
         .iter_mut()
@@ -868,4 +887,191 @@ mod tests {
         assert_eq!(pulse.coordination_overlaps.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+
+// ---------------------------------------------------------------------------
+// Parallel idea tests under a spend cap
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static IN_BATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn money(v: f64) -> String {
+    format!("${v:.4}")
+}
+
+fn experiment_snapshot(root: &Path, ids: &[String]) -> Vec<GrowthExperiment> {
+    let all = load_experiments(root);
+    ids.iter()
+        .filter_map(|id| all.iter().find(|e| &e.id == id).cloned())
+        .collect()
+}
+
+/// Test several ideas at once. Each idea runs as its own agent run, all at the same time, each
+/// with an equal share of `budget_usd` as a hard ceiling. A run reports what it measured through
+/// `growth_loop record_experiment_result`; once two have reported, any run measuring less than half
+/// the best lift is stopped. The best positive lift becomes one approval card ("growth_winner");
+/// nothing reaches the company playbook until the person says yes.
+pub fn run_batch(
+    cfg: &crate::Config,
+    ctx: &crate::ToolCtx,
+    goal: &str,
+    metric_name: &str,
+    metric_before: f64,
+    ideas: Vec<String>,
+    budget_usd: f64,
+) -> Result<Value, String> {
+    if IN_BATCH.with(|c| c.get()) {
+        return Err("an experiment run cannot start more experiments".to_string());
+    }
+    let ideas: Vec<String> = ideas.into_iter().map(|i| i.trim().to_string()).filter(|i| !i.is_empty()).collect();
+    if !(2..=8).contains(&ideas.len()) {
+        return Err("give between 2 and 8 ideas to test".to_string());
+    }
+    if !budget_usd.is_finite() || budget_usd <= 0.0 {
+        return Err("a spend cap in dollars (budget_usd) is required".to_string());
+    }
+    let goal = check_clean("goal", goal)?;
+    let metric = check_clean("metric_name", metric_name)?;
+    let root = &ctx.root_data_dir;
+    let batch_id = format!("batch-{}-{}", now_millis(), EXP_SEQ.fetch_add(1, Ordering::SeqCst));
+    let per_cap = budget_usd / ideas.len() as f64;
+
+    let mut ids = Vec::new();
+    for idea in &ideas {
+        let title: String = idea.chars().take(60).collect();
+        let exp = create_experiment(root, "", &title, idea, "workflow", vec![idea.clone()], Some(&metric), Some(metric_before), None, &ctx.person_id)?;
+        ids.push(exp.id);
+    }
+    {
+        let _g = exp_lock();
+        let mut all = load_experiments(root);
+        for e in all.iter_mut().filter(|e| ids.contains(&e.id)) {
+            e.batch_id = Some(batch_id.clone());
+            e.verdict = "running".to_string();
+        }
+        save_experiments(root, &all)?;
+    }
+
+    let store: crate::SharedStore = std::sync::Arc::new(std::sync::Mutex::new(crate::Store::default()));
+    let stops: Vec<std::sync::Arc<std::sync::atomic::AtomicBool>> =
+        ids.iter().map(|_| Default::default()).collect();
+    let threads: Vec<String> = ids.iter().map(|_| store.lock().unwrap().create_thread()).collect();
+    let live = std::sync::atomic::AtomicUsize::new(ids.len());
+    std::thread::scope(|sc| {
+        for (i, id) in ids.iter().enumerate() {
+            let (store, tid, stop, live) = (&store, &threads[i], stops[i].clone(), &live);
+            let task = format!(
+                "Growth experiment {id} (goal: {goal}). Test this idea: {idea}\n\
+                 Measure {metric} (baseline {metric_before}) with your tools. When you have a measured number, call growth_loop \
+                 record_experiment_result with experiment_id \"{id}\", metric_after, verdict \"running\" and promote_to_playbook false, \
+                 then finish. Stay inside your budget of {cap}.",
+                idea = ideas[i],
+                cap = money(per_cap),
+            );
+            sc.spawn(move || {
+                IN_BATCH.with(|c| c.set(true));
+                let ctx = crate::ToolCtx { library: ctx.library.clone(), root_data_dir: ctx.root_data_dir.clone(), person_id: ctx.person_id.clone() };
+                let opts = crate::AgentLoopOptions {
+                    spend_cap_usd: Some(per_cap),
+                    stop_early: Some(stop),
+                    ..crate::AgentLoopOptions::default()
+                };
+                let _ = crate::run_agent_with_options(cfg, &ctx, store, tid, &task, &[], None, opts);
+                live.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+        while live.load(Ordering::SeqCst) > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let seen = experiment_snapshot(root, &ids);
+            let lifts: Vec<Option<f64>> = seen.iter().map(|e| e.lift_pct).collect();
+            if lifts.iter().flatten().count() >= 2 {
+                let best = lifts.iter().flatten().cloned().fold(f64::MIN, f64::max);
+                for (i, l) in lifts.iter().enumerate() {
+                    if l.is_some_and(|l| l < best / 2.0) {
+                        stops[i].store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+        }
+    });
+
+    // Close out: cost from the usage ledger, a verdict for each, one card for the person.
+    let ledger = crate::records::load_usage_ledger(&cfg.data_dir);
+    let _g = exp_lock();
+    let mut all = load_experiments(root);
+    let mut winner: Option<String> = None;
+    let mut best = 0.0_f64;
+    let mut spent = 0.0_f64;
+    for (i, id) in ids.iter().enumerate() {
+        let Some(e) = all.iter_mut().find(|e| &e.id == id) else { continue };
+        e.cost_usd = ledger.iter().filter(|l| l.thread_id == threads[i]).map(|l| l.usage.cost_usd).sum();
+        spent += e.cost_usd;
+        e.verdict = match e.lift_pct {
+            None => "stopped",
+            Some(_) => "reverted",
+        }
+        .to_string();
+        if e.lift_pct.is_some_and(|l| l > best) {
+            best = e.lift_pct.unwrap_or(0.0);
+            winner = Some(id.clone());
+        }
+        e.updated_ms = now_millis();
+    }
+    if let Some(w) = all.iter_mut().find(|e| Some(&e.id) == winner.as_ref()) {
+        w.verdict = "proposed".to_string();
+    }
+    save_experiments(root, &all)?;
+    drop(_g);
+    let done = experiment_snapshot(root, &ids);
+
+    let mut lines = vec![format!(
+        "Tested {} ideas for {goal} on {metric} (baseline {metric_before}), all at once.",
+        done.len()
+    )];
+    for (i, e) in done.iter().enumerate() {
+        let how = match (e.lift_pct, e.verdict.as_str()) {
+            (Some(l), "proposed") => format!("best, {l:+.1}%"),
+            (Some(l), _) if stops[i].load(Ordering::SeqCst) => format!("{l:+.1}%, stopped early"),
+            (Some(l), _) => format!("{l:+.1}%, not chosen"),
+            (None, _) => "stopped before it measured anything".to_string(),
+        };
+        lines.push(format!("- {}: {how} ({})", e.hypothesis, money(e.cost_usd)));
+    }
+    lines.push(format!("Spent {} of your {} cap.", money(spent), money(budget_usd)));
+    lines.push(match &winner {
+        Some(_) => "Approve to add the best idea to the company playbook.".to_string(),
+        None => "None of them beat the baseline, so nothing is proposed.".to_string(),
+    });
+    let summary = lines.join("\n");
+    let decision_id = crate::records::add_decision_with(
+        &cfg.data_dir,
+        if winner.is_some() { "growth_winner" } else { "growth_result" },
+        &summary,
+        None,
+        "main",
+        json!({ "experiment_id": winner, "batch_id": batch_id }),
+    );
+    Ok(json!({
+        "ok": true,
+        "batch_id": batch_id,
+        "summary": summary,
+        "winner_experiment_id": winner,
+        "spent_usd": spent,
+        "budget_usd": budget_usd,
+        "decision_id": decision_id,
+        "experiments": done.iter().map(GrowthExperiment::to_json).collect::<Vec<_>>(),
+    }))
+}
+
+/// The person said yes to a proposed winner: record it as won and share it with the company.
+pub fn approve_winner(root_data_dir: &Path, experiment_id: &str, person_id: &str) -> Result<GrowthExperiment, String> {
+    let exp = load_experiments(root_data_dir)
+        .into_iter()
+        .find(|e| e.id == experiment_id)
+        .ok_or_else(|| format!("experiment '{experiment_id}' not found"))?;
+    let after = exp.metric_after.ok_or("that experiment never measured a result")?;
+    record_experiment_outcome(root_data_dir, experiment_id, after, "winner", Vec::new(), true, person_id, person_id)
 }
