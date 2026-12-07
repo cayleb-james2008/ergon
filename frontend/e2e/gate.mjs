@@ -580,7 +580,7 @@ await startManager();
 
     await step("manager server boots the Control Center with its six places", async () => {
       const nav = await p.locator('nav[aria-label="Management operations"]').innerText();
-      const want = ["Company", "People", "Library", "Office desk", "Help requests", "Advanced"];
+      const want = ["Company", "People", "Library", "Help requests", "Advanced"];
       const missing = want.filter((w) => !nav.includes(w));
       return { pass: missing.length === 0, detail: missing.length ? `missing ${missing.join(", ")}` : nav.replace(/\s+/g, " ").slice(0, 120) };
     });

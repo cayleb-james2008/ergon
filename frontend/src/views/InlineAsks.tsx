@@ -5,9 +5,10 @@ import { call } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
 import { decisionLook, type Decision } from "@/views/Today";
 
-/** Questions the agent asked in this chat wait for the answer right here, under the conversation. */
-export function InlineAsks({ threadId, agentName, busy }: { threadId: string; agentName: string; busy: boolean }) {
-  const [asks, setAsks] = useState<Decision[]>([]);
+/** Questions the agent asked in this chat wait for the answer right here, under the conversation, unless the conversation already holds that question as a card. */
+export function InlineAsks({ threadId, agentName, busy, shown }: { threadId: string; agentName: string; busy: boolean; shown: string[] }) {
+  const [all, setAsks] = useState<Decision[]>([]);
+  const asks = all.filter((d) => !shown.includes(d.id));
   const load = useCallback(async () => {
     const r = await call<{ pending_decisions?: Decision[] }>("/api/brief");
     if (r.ok) setAsks((r.data.pending_decisions ?? []).filter((d) => d.thread_id === threadId && d.kind !== "daily_brief" && d.kind !== "meeting_prep"));

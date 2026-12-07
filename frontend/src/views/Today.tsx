@@ -8,6 +8,7 @@ import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
+import { workTitle } from "@/lib/words";
 import { flatTables, scrubUserText, type SwarmSummary } from "@/lib/v050";
 
 type ChangeStep = { id: string; text: string; later: boolean };
@@ -347,7 +348,7 @@ export function Today({
                         <article key={`${d.ts}-${d.task}`} className="flex min-w-0 gap-3 px-4 py-3.5">
                           <CircleCheck className="mt-0.5 size-[18px] shrink-0 text-pill-active-fg" strokeWidth={1.75} aria-hidden="true" />
                           <div className="min-w-0 flex-1">
-                            <h3 className="line-clamp-1 text-ui font-medium text-ink">{scrubUserText(d.task)}</h3>
+                            <h3 className="line-clamp-1 text-ui font-medium text-ink">{workTitle(scrubUserText(d.task))}</h3>
                             <p className="mt-0.5 line-clamp-2 text-sm text-ink-2">{flatTables(scrubUserText(d.summary))}</p>
                             {d.quality_bar?.status === "accepted_good_enough" && (
                               <p className="mt-1 text-xs text-ink-2">Meets the standard you accepted</p>

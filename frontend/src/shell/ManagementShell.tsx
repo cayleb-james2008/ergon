@@ -7,7 +7,6 @@ import {
   LayoutDashboard,
   Library,
   Lock,
-  Mail,
   Menu,
   MessageSquare,
   PanelLeftClose,
@@ -46,7 +45,6 @@ export type ManagementSection =
   | "growth"
   | "library"
   | "readiness"
-  | "desk"
   | "governance";
 
 /** The pages behind "Advanced": each keeps its own screen, reached from a tab strip. */
@@ -62,7 +60,6 @@ const NAV_ITEMS: Array<{ id: ManagementSection; label: string; Icon: typeof Layo
   { id: "command", label: "Company", Icon: LayoutDashboard },
   { id: "people", label: "People", Icon: Users },
   { id: "library", label: "Library", Icon: Library },
-  { id: "desk", label: "Office desk", Icon: Mail },
   { id: "tickets", label: "Help requests", Icon: Inbox },
   { id: "delegations", label: "Advanced", Icon: Settings2 },
 ];

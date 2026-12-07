@@ -732,7 +732,7 @@ export function ChatSpine({
                 );
               })}
 
-              <InlineAsks threadId={threadId} agentName={identity.name} busy={busy} />
+              <InlineAsks threadId={threadId} agentName={identity.name} busy={busy} shown={messages.flatMap((m) => (m.cards ?? []).map((c) => c.id.replace(/^perm-/, "")))} />
 
               {busy && (
                 <div className="w-full min-w-0 max-w-full" data-answers="2">

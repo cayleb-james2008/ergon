@@ -41,9 +41,9 @@ export function WorkingThoughtStrip({
     ? Math.max(0, Math.floor((nowMs - startedMs) / 1000))
     : Math.max(0, Math.round((latest?.elapsed_ms ?? 0) / 1000));
 
-  const headline = latest
-    ? scrubUserText(latest.text || latest.stage)
-    : "Working on your request";
+  // The quiet line names what is being done; the model's own thinking stays in the expanded detail.
+  const doing = [...thoughts].reverse().find((t) => t.stage !== "Thinking");
+  const headline = doing ? scrubUserText(doing.text || doing.stage) : "Working on it…";
 
   return (
     <Expandable

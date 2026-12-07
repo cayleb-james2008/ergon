@@ -4,6 +4,7 @@
 import { signIns } from "./sheet.mjs";
 import { report } from "./fixture.mjs";
 import { company, JARGON } from "./company.mjs";
+import { registerDesk, openDesk } from "./deskapp.mjs";
 import { MEASURE } from "./measure.mjs";
 
 const { BASE, stop, errs, checks, step, open, shot, signIn } = await company("fieldday");
@@ -67,7 +68,8 @@ try {
   const login = (email) => (sheet.find((r) => r[1] === email) || ["", email, ""]).slice(1, 3);
 
   await step("on the phone the owner sets up the office desk from scratch: estimator, price list, who handles installs, and a customer job", async () => {
-    await mnav(p, "Office desk");
+    await registerDesk(octx, BASE);
+    await openDesk(p, () => mnav(p, "Library"));
     const setup = p.getByTestId("desk-setup");
     await setup.waitFor({ timeout: 10000 });
     await p.waitForTimeout(700);
@@ -98,7 +100,7 @@ try {
     const b = await send({ from: "gc@harborbuild.example", to: "ana@birch.example", subject: "Install crew delivery window Thursday", body: "What time will the crew arrive? The loading dock closes at 3." });
     await p.reload();
     await p.waitForSelector("#manage-app-view", { timeout: 15000 });
-    await mnav(p, "Office desk");
+    await openDesk(p, () => mnav(p, "Library"));
     await p.getByText("Reply drafted: send it from your mail").waitFor({ timeout: 10000 });
     await p.waitForTimeout(700);
     await shot(p, "05-desk-priced-on-phone");
@@ -122,7 +124,7 @@ try {
   });
   await step("Sam sees the site question passed on to him in plain words, no estimates, and the menu closes behind it", async () => {
     await sam.getByRole("button", { name: /menu|navigation/i }).first().click();
-    await sam.getByText("Office desk", { exact: true }).first().click();
+    await openDesk(sam, async () => { await sam.getByRole("button", { name: "Library", exact: true }).first().click(); });
     await sam.getByText("Install crew delivery window Thursday").first().waitFor({ timeout: 10000 });
     await sam.waitForTimeout(700);
     await shot(sam, "07-installer-sees-routed-mail");

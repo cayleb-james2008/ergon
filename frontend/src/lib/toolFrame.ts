@@ -22,7 +22,7 @@ hr{border:0;border-top:1px solid var(--line)}`;
  * Returns null when the page can't be read from here (then show it by address as before).
  */
 /** Pages Ergon itself serves: they look right already and need its session, so they open as they are. Nothing else gets that trust. */
-const OWN_PAGES = ["/api/desk/board/page"];
+const OWN_PAGES = ["/api/desk/board/page", "/ergon/office-desk"];
 
 export function useStyledTool(url: string | undefined): { doc: string | null; ready: boolean } {
   const [st, setSt] = useState<{ url?: string; doc: string | null }>({ doc: null });
