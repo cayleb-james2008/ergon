@@ -378,6 +378,28 @@ fn a_file_someone_gave_the_agent_is_never_written_over() {
 }
 
 #[test]
+fn a_file_handed_over_with_bring_it_in_is_imported_before_the_agent_starts() {
+    let env = TestEnv::new("import-auto");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, _pm, inst_cookie) = setup_multi_user(addr);
+    let admin = person_id_for(addr, &admin_cookie);
+    let cfg = find_person_cfg(&env.cfg, &admin);
+    let root = &env.cfg.data_dir;
+    let role = |c: &str| ergon_rs::auth::resolve_person_role(root, &person_id_for(addr, c));
+    std::fs::write(cfg.workspace_dir.join("old-jobs.csv"), "id,who\n1,Pat\n2,Lee\n").unwrap();
+    let ask = "old-jobs.csv is our old job list. Please bring it in and tell me how many jobs there are.";
+
+    let note = ergon_rs::import::bring_in_note(&cfg, root, role(&admin_cookie), &admin, ask).expect("an import was asked for");
+    assert!(note.contains("source 'old-jobs'") && note.contains("2 rows") && note.contains("Do not import or retype"), "{note}");
+    assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=lee", None, Some(&admin_cookie)).json()["total"], 1);
+
+    // No import asked for, no such file, or a role that may not import: nothing happens.
+    assert!(ergon_rs::import::bring_in_note(&cfg, root, role(&admin_cookie), &admin, "what is in old-jobs.csv?").is_none());
+    assert!(ergon_rs::import::bring_in_note(&cfg, root, role(&admin_cookie), &admin, "please import nothere.csv").is_none());
+    assert!(ergon_rs::import::bring_in_note(&cfg, root, role(&inst_cookie), &admin, ask).is_none());
+}
+
+#[test]
 fn documents_come_in_as_text_a_row_per_pdf_page_or_run_of_paragraphs() {
     let env = TestEnv::new("import-docs");
     let addr = spawn_server(env.cfg.clone());

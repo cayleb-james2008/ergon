@@ -384,6 +384,39 @@ pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args:
     }
 }
 
+/// When someone hands over a file and asks for it to be brought in, Ergon does the import itself before the agent
+/// starts, so the agent never retypes the rows. Returns what to tell the agent, or None when the message asks for no import.
+pub fn bring_in_note(cfg: &Config, root: &Path, role: Role, author: &str, message: &str) -> Option<String> {
+    let low = message.to_lowercase();
+    if !role.can_manage_clients() || !["bring in", "bring it in", "bring that in", "import", "load it", "load that", "load this", "pull in", "into the company database", "into the database"].iter().any(|k| low.contains(k)) {
+        return None;
+    }
+    const EXTS: &[&str] = &["csv", "tsv", "xlsx", "xlsm", "pdf", "txt", "md", "json", "jsonl", "mbox", "eml", "vcf"];
+    let mut files: Vec<&str> = Vec::new();
+    for tok in message.split_whitespace() {
+        let t = tok.trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | ',' | ':' | ';' | '.' | '`') && c != '/');
+        let t = t.trim_end_matches(|c: char| c == '.' || c == ',');
+        let ext = t.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if t.contains('.') && EXTS.contains(&ext.as_str()) && !files.contains(&t) && sandbox_path(&cfg.workspace_dir, t).is_ok_and(|p| p.is_file()) { files.push(t); }
+    }
+    let mut notes = Vec::new();
+    for f in files.into_iter().take(3) {
+        let stem = f.rsplit('/').next().unwrap_or(f).rsplit_once('.').map(|x| x.0).unwrap_or(f);
+        let mut source: String = stem.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        source = source.trim_matches('-').chars().take(40).collect();
+        if source.is_empty() { source = "import".into(); }
+        notes.push(match import_records(cfg, root, role, author, &json!({ "source": source, "file": f })) {
+            Ok(out) => {
+                let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
+                format!("{f} is now in the company database as source '{source}' ({} rows; columns: {}){}{}", v["rows"], v["columns"].as_array().map(|c| c.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+                    if f.to_ascii_lowercase().ends_with(".pdf") { "; a PDF comes in as page text, one row per page" } else { "" }, v["note"].as_str().map(|n| format!("; {n}")).unwrap_or_default())
+            }
+            Err(e) => format!("importing {f} did not work: {e}"),
+        });
+    }
+    (!notes.is_empty()).then(|| format!("(Ergon already did the import step: {}. Do not import or retype it again. Count and total with tally_imported or read it with query_company_db.)", notes.join(" | ")))
+}
+
 // ---------- saved sources and the schedule ----------
 
 fn sources_path(root: &Path) -> PathBuf {
