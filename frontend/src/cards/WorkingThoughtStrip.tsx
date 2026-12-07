@@ -93,7 +93,6 @@ export function WorkingThoughtStrip({
                     )}
                   />
                   <span className="min-w-0 text-ink-2">
-                    {t.stage && t.stage.toLowerCase() !== "working" && <span className="font-medium text-ink">{scrubUserText(t.stage)}: </span>}
                     {scrubUserText(t.text)}
                   </span>
                 </span>

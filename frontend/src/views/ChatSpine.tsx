@@ -368,7 +368,7 @@ export function ChatSpine({
                           >
                             <div className="flex w-full min-w-0 flex-col gap-1">
                               <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                                <span className="truncate text-ui font-medium text-ink">
+                                <span className="line-clamp-2 min-w-0 text-ui font-medium text-ink">
                                   {scrubUserText(item.title)}
                                 </span>
                                 <Play
