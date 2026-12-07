@@ -745,6 +745,35 @@ thread_local! {
     static THINK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
+thread_local! {
+    static AGENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// One step of the chat agent's loop. It is the only caller that marks its call as the agent's, so
+/// `ERGON_JSON_MODE=chat` can ask for a strict JSON answer there and leave every other AI feature alone.
+pub fn agent_step(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    AGENT.with(|a| a.set(true));
+    let out = call_model_with_usage_streaming(cfg, session, messages, stream_target);
+    AGENT.with(|a| a.set(false));
+    out
+}
+
+/// Whether the model is asked to answer in strict JSON: always for a model on this computer, for every call with
+/// `ERGON_JSON_MODE=1`, for the chat agent's steps only with `ERGON_JSON_MODE=chat`.
+fn wants_json_mode(cfg: &Config) -> bool {
+    cfg.model_base_url.contains(":11434")
+        || match std::env::var("ERGON_JSON_MODE").as_deref() {
+            Ok("1") => true,
+            Ok("chat") => AGENT.with(|a| a.get()),
+            _ => false,
+        }
+}
+
 /// Whether this thread's next model call is worth thinking through (used by `ERGON_REASONING_EFFORT=auto`).
 pub fn think_next_step(on: bool) {
     THINK.with(|t| t.set(on));
@@ -891,7 +920,7 @@ fn call_model_inner(
         if stream_target.is_some() {
             p["stream"] = json!(true);
         }
-        if cfg.model_base_url.contains(":11434") || std::env::var("ERGON_JSON_MODE").is_ok_and(|v| v == "1") {
+        if wants_json_mode(cfg) {
             p["response_format"] = json!({"type": "json_object"});
         }
         // How long a thinking model thinks before each step ("none" answers far faster). "auto" thinks only
