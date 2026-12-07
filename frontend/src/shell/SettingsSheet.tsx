@@ -450,7 +450,7 @@ export function SettingsSheet({
           <ConnectionsPanel />
           <TrustPanel />
           {auth?.user && <ModelKeyPanel />}
-          {auth?.user && <PasswordPanel />}
+          {auth?.user && (auth.user as { has_password?: boolean }).has_password !== false && <PasswordPanel />}
           {auth?.user && <TwoStepPanel />}
           {auth?.user?.role === "admin" && <BackupsPanel />}
           {auth?.user?.role === "admin" && <ImportPanel />}

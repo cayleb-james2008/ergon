@@ -2044,7 +2044,7 @@ impl AuthStore {
             .iter()
             .find(|i| i["sha256"] == hash.as_str() && i["expires_at_ms"].as_u64().unwrap_or(0) > now_millis())
             .and_then(|i| self.find_by_id(i["user_id"].as_str().unwrap_or("")))
-            .filter(|u| !u.disabled);
+            .filter(|u| !u.disabled && u.oidc_sub.is_none());
         let Some(user) = user else {
             self.failed_logins.lock().unwrap().entry(link_key).or_default().push(now_millis());
             return Err((401, "This link has expired or was already used. Ask for a new one.".to_string()));

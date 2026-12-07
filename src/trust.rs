@@ -16,7 +16,7 @@ const ENOUGH: u64 = 5;
 /// The most messages one rule sends in a day before it asks again.
 const PER_DAY: usize = 10;
 const KEEP: usize = 200;
-const MONEY: [&str; 23] = ["usd", "invoice", "payment", "gift card", "venmo", "paypal", "crypto", "iban", "routing", "account", "price", "quote", "refund", "bank", "wire", "transfer", "deposit", "payroll", "salary", "contract", "password"];
+const MONEY: &[&str] = &["usd", "invoice", "payment", "gift card", "venmo", "paypal", "crypto", "iban", "routing", "account", "price", "quote", "refund", "bank", "wire", "transfer", "deposit", "payroll", "salary", "contract", "password"];
 
 static LOCK: Mutex<()> = Mutex::new(());
 

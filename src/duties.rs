@@ -308,7 +308,8 @@ fn meeting_prep(ctx: &Ctx, now: u64, notify: &mut impl FnMut(&str, &str, &str)) 
     let mut n = 0;
     let q = format!("/me/calendarView?startDateTime={}&endDateTime={}&$select=id,subject,start,attendees&$orderby=start/dateTime&$top=25", iso(now), iso(now + DAY_MS));
     let everyone = people(ctx);
-    for p in &everyone {
+    let off = turned_off(ctx);
+    for p in everyone.iter().filter(|p| !off.contains(&p.id)) {
         let cfg = ctx.root.person_config(p);
         let Ok(Some((page, account))) = plugin_cloud::graph_get(&cfg, &q) else { continue };
         for ev in page["value"].as_array().into_iter().flatten() {
