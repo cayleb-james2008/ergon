@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
 
-pub const PAGE: &str = include_str!("../../assets/board.html");
+pub const PAGE: &str = include_str!("board.html");
 const LINES: &str = "ABCDEFGHIJKLMNOPQRS";
 const STATUSES: [&str; 4] = ["open", "hold", "ready", "done"];
 
