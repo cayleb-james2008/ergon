@@ -11,10 +11,8 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 const MAX_LESSONS: usize = 500;
-static LESSON_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_LESSON_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn experience_library_path(root_data_dir: &Path) -> PathBuf {
@@ -204,7 +202,7 @@ pub fn record_lesson(
         created_ms: now,
     };
 
-    let _g = LESSON_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(experience_library_path(root_data_dir));
     let mut items = load_unlocked(root_data_dir);
     // Deduplicate identical (domain, slug, cue, lesson) if re-recorded
     if let Some(existing) = items.iter_mut().find(|l| {
@@ -246,7 +244,7 @@ fn tokenize(text: &str) -> Vec<String> {
 }
 
 pub fn all_lessons(root_data_dir: &Path) -> Vec<ExperienceLesson> {
-    let _g = LESSON_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(experience_library_path(root_data_dir));
     load_unlocked(root_data_dir)
 }
 
@@ -256,7 +254,7 @@ pub fn recall_lessons(
     domain_filter: Option<&str>,
     top: usize,
 ) -> Vec<ExperienceLesson> {
-    let _g = LESSON_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(experience_library_path(root_data_dir));
     let mut items = load_unlocked(root_data_dir);
     let dom = domain_filter
         .map(str::trim)

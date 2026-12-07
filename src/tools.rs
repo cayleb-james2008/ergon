@@ -1776,7 +1776,7 @@ pub fn execute_tool_full(
                     item.name
                 ));
             }
-            let installed_now = library::with_suite_lock(|| {
+            let installed_now = library::with_suite_lock(&cfg.data_dir, || {
                 let mut suite = library::load_suite(&cfg.data_dir);
                 let changed = suite.install(id);
                 if changed {
@@ -1896,7 +1896,15 @@ pub fn execute_tool_full(
                 model_id: cfg.model_id.clone(),
                 api_key: cfg.api_key.clone(),
             };
-            crate::desk::board::run(&root, &ctx.person_id, &args).map(|v| v.to_string())
+            crate::desk::board::run(&root, &ctx.person_id, &args).map(|mut v| {
+                // The logo and colours are for the page, not for the model.
+                if let Some(o) = v.as_object_mut() { o.remove("brand"); }
+                v.to_string()
+            })
+        }
+        "voice_words" => {
+            let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
+            crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
         }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
@@ -2420,11 +2428,26 @@ pub fn execute_tool_full(
                         args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
                         args["verdict"].as_str().unwrap_or("winner"),
                         deliverables,
-                        args["promote_to_playbook"].as_bool().unwrap_or(true),
+                        args["promote_to_playbook"].as_bool().unwrap_or(false),
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
                     json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "run_experiments" => {
+                    let ideas: Vec<String> = args["ideas"]
+                        .as_array()
+                        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                        .unwrap_or_default();
+                    crate::growth_engine::run_batch(
+                        cfg,
+                        ctx,
+                        args["goal"].as_str().ok_or("run_experiments needs goal")?,
+                        args["metric_name"].as_str().ok_or("run_experiments needs metric_name")?,
+                        args["metric_before"].as_f64().unwrap_or(0.0),
+                        ideas,
+                        args["budget_usd"].as_f64().unwrap_or(0.0),
+                    )?
                 }
                 "list_playbooks" => {
                     let people = crate::PeopleState::load(cfg);

@@ -13,9 +13,7 @@ use crate::tools::atomic_write_bytes_with_mode;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
-static AGENT_LOCK: Mutex<()> = Mutex::new(());
 static AGENT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub fn team_agents_path(root_data_dir: &Path) -> PathBuf {
@@ -148,8 +146,8 @@ impl TeamAgent {
     }
 }
 
-fn with_agent_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = AGENT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_agent_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(team_agents_path(dir));
     f()
 }
 
@@ -219,7 +217,7 @@ fn clean_text(field: &str, raw: &str, max_len: usize) -> Result<String, String> 
 }
 
 pub fn list_team_agents(root_data_dir: &Path, caller_person_id: &str, is_admin: bool) -> Vec<TeamAgent> {
-    with_agent_lock(|| load_agents_unlocked(root_data_dir))
+    with_agent_lock(root_data_dir, || load_agents_unlocked(root_data_dir))
         .into_iter()
         .filter(|a| {
             is_admin
@@ -286,7 +284,7 @@ pub fn create_team_agent(
         updated_ms: now_ms,
     };
 
-    with_agent_lock(|| {
+    with_agent_lock(root_data_dir, || {
         let mut agents = load_agents_unlocked(root_data_dir);
         agents.push(agent.clone());
         save_agents_unlocked(root_data_dir, &agents)?;
@@ -330,7 +328,7 @@ pub fn update_team_agent_policy(
     }
 
     let aid = agent_id.trim();
-    with_agent_lock(|| {
+    with_agent_lock(root_data_dir, || {
         let mut agents = load_agents_unlocked(root_data_dir);
         let agent = agents
             .iter_mut()
@@ -388,7 +386,7 @@ pub fn join_team_agent(
     is_admin: bool,
 ) -> Result<TeamAgent, (u16, String)> {
     let aid = agent_id.trim();
-    with_agent_lock(|| {
+    with_agent_lock(root_data_dir, || {
         let mut agents = load_agents_unlocked(root_data_dir);
         let agent = agents
             .iter_mut()

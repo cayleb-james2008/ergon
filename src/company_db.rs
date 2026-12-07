@@ -21,18 +21,16 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 const MAX_MEMORY_CONTENT_CHARS: usize = 2000;
 const MAX_PROMPT_MEMORY_ENTRIES: usize = 25;
 const DEFAULT_QUERY_LIMIT: usize = 50;
 const MAX_QUERY_LIMIT: usize = 200;
 
-static COMPANY_LOCK: Mutex<()> = Mutex::new(());
 static MEMORY_SEQ: AtomicU64 = AtomicU64::new(0);
 
-fn with_company_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = COMPANY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+fn with_company_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(company_memory_path(dir));
     f()
 }
 
@@ -245,7 +243,7 @@ fn save_company_memory_unlocked(
 
 /// Load all persisted company memory entries without role filtering.
 pub fn load_company_memory(root_data_dir: &Path) -> Vec<CompanyMemoryEntry> {
-    with_company_lock(|| load_company_memory_unlocked(root_data_dir, false))
+    with_company_lock(root_data_dir, || load_company_memory_unlocked(root_data_dir, false))
 }
 
 /// Determine whether a principal with `role` and `allowed_client_ids` may read `entry`.
@@ -307,7 +305,7 @@ pub fn add_company_memory(
     let scope = normalize_scope(scope)?;
     let content = validate_memory_content(content)?;
 
-    with_company_lock(|| {
+    with_company_lock(root_data_dir, || {
         let mut entries = load_company_memory_unlocked(root_data_dir, true);
         let now = now_millis();
         let seq = MEMORY_SEQ.fetch_add(1, Ordering::SeqCst);
@@ -350,7 +348,7 @@ pub fn delete_company_memory(
     if !valid_entity_id(id) {
         return Ok(false);
     }
-    with_company_lock(|| {
+    with_company_lock(root_data_dir, || {
         let mut entries = load_company_memory_unlocked(root_data_dir, true);
         let before = entries.len();
         entries.retain(|e| e.id != id);
@@ -816,6 +814,18 @@ pub fn query_company_db(
                     }
                     rows.extend(crate::desk::leads::cases(root_cfg));
                 }
+            }
+            // Say what each state means in words, so answers never repeat internal codes or guess.
+            for r in rows.iter_mut() {
+                let plain = match r["status"].as_str() {
+                    Some("reply_sent") => "reply sent",
+                    Some("reply_held") => "reply written, waiting for the estimator's approval",
+                    Some("reply_ready") => "reply written, to be sent by a person",
+                    Some("reply_denied") => "reply not sent, the estimator said no",
+                    Some("needs_review") => "needs the estimator to look",
+                    _ => continue,
+                };
+                r["status_plain"] = json!(plain);
             }
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "mail", "total": total, "limit": limit, "rows": rows }))

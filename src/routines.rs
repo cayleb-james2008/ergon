@@ -7,17 +7,13 @@
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 use crate::records;
 
 static ROUTINE_SEQ: AtomicU64 = AtomicU64::new(0);
-static ROUTINES_LOCK: Mutex<()> = Mutex::new(());
 
-fn with_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = ROUTINES_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+fn with_lock<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(routines_path(dir));
     f()
 }
 
@@ -42,11 +38,11 @@ fn save_raw(path: &Path, items: &[Value]) -> Result<(), String> {
 }
 
 pub fn list_routines(person_data_dir: &Path) -> Vec<Value> {
-    with_lock(|| load_raw(&routines_path(person_data_dir)))
+    with_lock(person_data_dir, || load_raw(&routines_path(person_data_dir)))
 }
 
 pub fn get_routine(person_data_dir: &Path, id: &str) -> Option<Value> {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         load_raw(&routines_path(person_data_dir))
             .into_iter()
             .find(|r| r["id"].as_str() == Some(id))
@@ -269,7 +265,7 @@ pub fn create_pipeline_routine_with_tz(
         .map(|s| s.trim().chars().take(64).collect::<String>())
         .filter(|s| !s.is_empty());
 
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let path = routines_path(person_data_dir);
         let mut items = load_raw(&path);
         let ts = records::now_millis();
@@ -324,7 +320,7 @@ pub fn set_routine_steps_v2(
     id: &str,
     steps_v2: &[crate::pipelines::PipelineStepSpec],
 ) -> Result<Option<Value>, String> {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let path = routines_path(person_data_dir);
         let mut items = load_raw(&path);
         let Some(idx) = items.iter().position(|r| r["id"].as_str() == Some(id)) else {
@@ -357,7 +353,7 @@ pub fn patch_routine(
         Some(v) if v.as_array().is_some_and(|a| a.is_empty()) => Some(Vec::new()),
         Some(v) => Some(crate::pipelines::parse_steps_v2(v)?),
     };
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let path = routines_path(person_data_dir);
         let mut items = load_raw(&path);
         let Some(idx) = items.iter().position(|r| r["id"].as_str() == Some(id)) else {
@@ -381,7 +377,7 @@ pub fn patch_routine(
 }
 
 pub fn delete_routine(person_data_dir: &Path, id: &str) -> Result<bool, String> {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let path = routines_path(person_data_dir);
         let mut items = load_raw(&path);
         let before = items.len();
@@ -406,7 +402,7 @@ pub fn update_routine(
     prompt: Option<&str>,
     skill_id: Option<Option<&str>>,
 ) -> Result<Option<Value>, String> {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let path = routines_path(person_data_dir);
         let mut items = load_raw(&path);
         let Some(idx) = items.iter().position(|r| r["id"].as_str() == Some(id)) else {
@@ -462,7 +458,7 @@ pub fn record_run(
     thread_id: &str,
     status: &str,
 ) -> Option<Value> {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let path = routines_path(person_data_dir);
         let mut items = load_raw(&path);
         let idx = items.iter().position(|r| r["id"].as_str() == Some(id))?;

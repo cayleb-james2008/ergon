@@ -3,7 +3,7 @@ import { Toaster } from "sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar } from "@/shell/Sidebar";
 import { TopBar } from "@/shell/TopBar";
-import { VoiceDrawer } from "@/shell/VoiceDrawer";
+import { VoiceCall } from "@/shell/VoiceCall";
 import { ManagementShell, type ManagementSection } from "@/shell/ManagementShell";
 import { CommandMenu } from "@/shell/CommandMenu";
 import { AuthGate } from "@/shell/AuthGate";
@@ -283,10 +283,11 @@ export function App() {
               onOpenCommandMenu={() => setCommandOpen(true)}
               onOpenInspector={() => setInspectorOpen(true)}
               callButton={
-                <VoiceDrawer
-                  threadId={ergon.threadId}
+                <VoiceCall
                   agentName={agentName}
-                  onTranscriptSent={() => void ergon.reloadAuth()}
+                  messages={ergon.messages}
+                  busy={ergon.busy}
+                  onSpeech={(text) => void ergon.sendMessage(text)}
                 />
               }
             />
@@ -296,7 +297,7 @@ export function App() {
               {ergon.face === "live" ? (
                 liveEl
               ) : ergon.face === "library" ? (
-                <Library files={ergon.files} />
+                <Library files={ergon.files} user={ergon.auth?.user?.id} />
               ) : ergon.face === "today" ? (
                 <Today
                   personName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || "You"}
