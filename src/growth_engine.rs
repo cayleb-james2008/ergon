@@ -107,6 +107,8 @@ pub struct GrowthExperiment {
     pub cost_usd: f64,
     /// Experiments launched together share a batch.
     pub batch_id: Option<String>,
+    /// What the batch was for, in the person's terms. Empty for a single experiment.
+    pub goal: String,
     pub created_by: String,
     pub created_ms: u64,
     pub updated_ms: u64,
@@ -131,6 +133,7 @@ impl GrowthExperiment {
             "promoted_breakthrough_id": self.promoted_breakthrough_id,
             "cost_usd": self.cost_usd,
             "batch_id": self.batch_id,
+            "goal": self.goal,
             "created_by": self.created_by,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
@@ -160,6 +163,7 @@ impl GrowthExperiment {
             promoted_breakthrough_id: v["promoted_breakthrough_id"].as_str().map(str::to_string),
             cost_usd: v["cost_usd"].as_f64().unwrap_or(0.0),
             batch_id: v["batch_id"].as_str().map(str::to_string),
+            goal: v["goal"].as_str().unwrap_or("").to_string(),
             created_by: v["created_by"].as_str().unwrap_or("").to_string(),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
@@ -496,6 +500,7 @@ pub fn create_experiment(
         promoted_breakthrough_id: None,
         cost_usd: 0.0,
         batch_id: None,
+        goal: String::new(),
         created_by: created_by.trim().to_string(),
         created_ms: now,
         updated_ms: now,
@@ -581,8 +586,10 @@ pub fn record_experiment_outcome(
     }
 
     if promote_to_playbook && norm_verdict == "winner" {
+        // The goal is in the summary so a colleague asking in those words finds it.
+        let aim = if exp.goal.is_empty() { String::new() } else { format!(" for \"{}\"", exp.goal) };
         let summary = format!(
-            "Verified {} experiment lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
+            "Verified {} experiment{aim} lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
             exp.channel, exp.metric_name, exp.metric_before, metric_after, rounded_lift, exp.hypothesis
         );
         let prompt_template = format!(
@@ -955,6 +962,7 @@ pub fn run_batch(
         let mut all = load_experiments(root);
         for e in all.iter_mut().filter(|e| ids.contains(&e.id)) {
             e.batch_id = Some(batch_id.clone());
+            e.goal = goal.clone();
             e.verdict = "running".to_string();
         }
         save_experiments(root, &all)?;

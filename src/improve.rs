@@ -894,7 +894,15 @@ pub fn propose_from_signals(root: &Config, now: u64, defaults: &[(&str, &str)], 
         }
         let current = active_value(root, &target).unwrap_or_else(|| default.to_string());
         let summary = format!("{bad} of {total} uses in the last two weeks were turned down, fixed by hand, retried or left unanswered");
-        let Some(after) = rewrite(&current, &summary).filter(|a| a.trim() != current.trim()) else { continue };
+        // The rewriter also learns the rules every practice ("train") case shares, or it can only guess what good looks like.
+        // A rule only some cases have (a customer's name) stays behind, and the held-back cases are never shown.
+        let practice: Vec<Value> = cases(root, &target).into_iter().filter(|c| s(c, "split") == "train").collect();
+        let rules: Vec<String> = practice.first().and_then(|c| c["checks"].as_array()).into_iter().flatten()
+            .filter(|rule| practice.iter().all(|c| c["checks"].as_array().is_some_and(|all| all.contains(rule))))
+            .map(Value::to_string)
+            .collect();
+        let brief = if rules.is_empty() { summary.clone() } else { format!("{summary}\n\nEvery answer is checked against these rules, so the instructions should lead to answers that pass them all: {}", rules.join(" ")) };
+        let Some(after) = rewrite(&current, &brief).filter(|a| a.trim() != current.trim()) else { continue };
         if let Ok(p) = propose(root, "signals", "prompt", &target, &format!("Better wording for {}", target.split_once(':').map_or(target.as_str(), |x| x.1).replace('_', " ")), &summary, &after, &[format!("{bad} negative signals"), format!("{total} uses")]) {
             set_baseline(root, s(&p, "id"), &current);
             made.push(s(&p, "id").to_string());

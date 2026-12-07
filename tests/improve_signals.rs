@@ -99,6 +99,10 @@ fn a_prompt_people_keep_turning_down_becomes_a_proposal_that_still_has_to_pass_i
     let hot = improve::hotspots(&c, now);
     assert_eq!(hot, vec![(t.to_string(), 5, 8)]);
 
+    // Rules every practice case shares tell the rewriter what good looks like; one customer's own rule does not travel.
+    for (id, name) in [("t1", "Belmont"), ("t2", "Harbor")] {
+        improve::add_case(&c, t, id, "INV-1", json!([{"type": "max_words", "n": 90}, {"type": "output_contains", "value": name}]), "train", None).unwrap();
+    }
     let seen = std::cell::RefCell::new(String::new());
     let rewrite = |current: &str, summary: &str| {
         *seen.borrow_mut() = format!("{current}|{summary}");
@@ -110,6 +114,8 @@ fn a_prompt_people_keep_turning_down_becomes_a_proposal_that_still_has_to_pass_i
     assert!(seen.borrow().contains(old) && seen.borrow().contains("5 of 8 uses"), "{}", seen.borrow());
     let p = improve::get(&c, &made[0]).unwrap();
     assert_eq!((p["status"].as_str(), p["source"].as_str()), (Some("proposed"), Some("signals")));
+    assert!(seen.borrow().contains("max_words") && !seen.borrow().contains("Belmont") && !seen.borrow().contains("Harbor"), "{}", seen.borrow());
+    assert!(!p["why"].as_str().unwrap().contains("max_words"), "the administrator's card stays in plain words");
     // Nothing is adopted untested, and no second proposal piles up while one is open.
     assert!(improve::approve(&c, &made[0], "admin").is_err());
     assert!(improve::propose_from_signals(&c, now, &[(t, old)], &rewrite).is_empty());

@@ -113,7 +113,7 @@ fn serve_model() -> (u16, Model) {
                     if body.contains("Tested 4 ideas") {
                         json!({"done": true, "summary": "Tested all four."})
                     } else {
-                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow signups", "metric_name": "weekly signups", "metric_before": 10, "budget_usd": 0.18, "ideas": IDEAS}})
+                        json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership", "metric_name": "weekly signups", "metric_before": 10, "budget_usd": 0.18, "ideas": IDEAS}})
                     }
                 } else if body.contains("What growth playbooks") {
                     if body.contains("recommendations") {
@@ -239,7 +239,7 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     switch(&bob);
     // Asked in plain words, the winner is in front of the agent without it knowing to look for playbooks.
     let before = model.seen.lock().unwrap().len();
-    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Has anyone found a way to get more weekly signups?", "thread_id": "main"}).to_string()));
+    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Has anyone found a way to get more loyalty club members?", "thread_id": "main"}).to_string()));
     assert_eq!(st, 200, "{b}");
     assert!(model.seen.lock().unwrap()[before].contains("IDEA-A referral credit"), "Bob's agent was not told about the winner");
     let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "What growth playbooks do we have?", "thread_id": "main"}).to_string()));
