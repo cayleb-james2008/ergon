@@ -1,0 +1,115 @@
+//! Background computer use: the agent works in the employee's apps without the
+//! mouse, the keyboard or the focus. This file is the part every platform shares:
+//! which windows stay closed and which steps wait for the person.
+
+use serde_json::{json, Value};
+
+/// Shells, system tools and Ergon itself (the agent must not press its own approval).
+const CLOSED_APPS: &[&str] = &[
+    "cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "wt", "openconsole", "conhost", "wsl",
+    "bash", "regedit", "mmc", "wscript", "cscript", "mshta", "rundll32", "ergon", "ergon-desktop",
+    "python", "pythonw", "py", "node", "perl", "ruby", "java", "javaw", "schtasks", "reg",
+];
+
+/// What an app may be started with: a web address or a document, never switches or scripts.
+pub fn may_open_with(arg: &str) -> bool {
+    let low = arg.to_ascii_lowercase();
+    if low.starts_with("https://") || low.starts_with("http://") {
+        return true;
+    }
+    const DOCUMENTS: &[&str] = &["txt", "md", "csv", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "png", "jpg", "jpeg"];
+    !low.starts_with(['-', '/'])
+        && low.rsplit_once('.').is_some_and(|(_, ext)| DOCUMENTS.contains(&ext))
+        && !super::is_sensitive_fs_path(std::path::Path::new(arg))
+}
+
+/// Why a window or program is closed to the agent, if it is.
+pub fn closed(title: &str, app: &str) -> Option<&'static str> {
+    let stem = app.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
+    let stem = stem.strip_suffix(".exe").unwrap_or(&stem);
+    if CLOSED_APPS.contains(&stem) {
+        return Some("system tools and Ergon stay closed");
+    }
+    if title.to_ascii_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| w == "ergon") {
+        return Some("Ergon's own windows stay closed");
+    }
+    super::is_sensitive_window(title, app).map(|_| "passwords and sign-in prompts stay closed")
+}
+
+// shortcut: English labels only, add the company's language when a non-English PC is paired.
+const RISKY_WORDS: &[&str] = &[
+    "send", "delete", "remove", "discard", "erase", "format", "pay", "payment", "buy", "purchase", "order",
+    "checkout", "transfer", "submit", "post", "publish", "share", "upload", "install", "uninstall", "run",
+    "confirm", "approve", "accept", "agree", "allow", "sign", "yes", "ok", "reply", "forward",
+];
+
+fn risky_name(name: &str) -> bool {
+    name.to_ascii_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| RISKY_WORDS.contains(&w))
+}
+
+/// The step as a question for the person, when it has to wait for their yes.
+/// `role` is "document" only for a real multi-line text box; a web page is "page".
+/// `method` is click, type_text or press; `role` and `name` are read from the real
+/// control at the moment of acting, never taken from the model.
+pub fn needs_yes(method: &str, role: &str, name: &str, window: &str, args: &Value) -> Option<String> {
+    let key = args["key"].as_str().unwrap_or("").to_ascii_lowercase();
+    let ask = match method {
+        // A button nobody can name could be anything.
+        "click" if name.trim().is_empty() => Some(format!("Press an unlabelled {role} in {window}?")),
+        "click" if risky_name(name) => Some(format!("Press \"{name}\" in {window}?")),
+        // Outside a document, a new line is the Enter that sends or submits.
+        "type_text" if role != "document" && args["text"].as_str().is_some_and(|t| t.contains('\n')) => {
+            Some(format!("Type and press Enter in {window}?"))
+        }
+        "press" if matches!(key.as_str(), "enter" | "space" | "delete") && !matches!(role, "document" | "edit") => {
+            Some(format!("Press {key} in {window}?"))
+        }
+        "press" if key == "enter" && role == "edit" => Some(format!("Press Enter to submit in {window}?")),
+        _ => None,
+    };
+    ask
+}
+
+/// The answer the node gives instead of acting. `confirm` goes back on the
+/// approved call, so a yes covers exactly this step.
+pub fn waiting(question: &str) -> Value {
+    json!({"ok": false, "needs_yes": question})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn risky_steps_wait_and_plain_ones_do_not() {
+        let none = json!({});
+        assert!(needs_yes("click", "button", "Send (Ctrl+Enter)", "Mail", &none).is_some());
+        assert!(needs_yes("click", "button", "", "Mail", &none).is_some());
+        assert!(needs_yes("click", "button", "Bold", "Word", &none).is_none());
+        assert!(needs_yes("click", "button", "Posters", "Word", &none).is_none(), "whole words only");
+        assert!(needs_yes("press", "edit", "Name", "Form", &json!({"key": "Enter"})).is_some());
+        assert!(needs_yes("press", "document", "Text", "Notepad", &json!({"key": "enter"})).is_none());
+        assert!(needs_yes("type_text", "edit", "Message", "Chat", &json!({"text": "hi\n"})).is_some());
+        assert!(needs_yes("type_text", "document", "Text", "Notepad", &json!({"text": "a\nb"})).is_none());
+    }
+
+    #[test]
+    fn a_web_page_is_not_a_text_box_and_apps_take_documents_only() {
+        assert!(needs_yes("press", "page", "Order", "Form", &json!({"key": "enter"})).is_some());
+        assert!(needs_yes("type_text", "page", "Chat", "Chat", &json!({"text": "hi\n"})).is_some());
+        assert!(may_open_with("https://example.com/a") && may_open_with("C:\\Users\\me\\Quote.docx"));
+        for bad in ["-c", "/c", "import os", "C:\\x\\run.bat", "--remote-debugging-port=1", "a.ps1"] {
+            assert!(!may_open_with(bad), "{bad}");
+        }
+        assert!(closed("", "python.exe").is_some());
+    }
+
+    #[test]
+    fn shells_ergon_and_password_prompts_are_closed() {
+        assert!(closed("Administrator: x", "C:\\Windows\\System32\\cmd.exe").is_some());
+        assert!(closed("Ergon - Google Chrome", "chrome.exe").is_some());
+        assert!(closed("Windows Security", "x.exe").is_some());
+        assert!(closed("Untitled - Notepad", "Notepad.exe").is_none());
+        assert!(closed("Ergonomics.docx - Word", "winword.exe").is_none());
+    }
+}

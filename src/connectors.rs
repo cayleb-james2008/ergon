@@ -4963,6 +4963,10 @@ pub fn load_connector_kind(person_data_dir: &Path, connector_id: &str) -> Option
         .map(|c| c.kind)
 }
 
+/// Id prefix of connectors made on the fly for a web app's own route. Their sends are always held: the address
+/// came from the model, so the person's own words never stand in for the Approve button.
+pub(crate) const ROUTE_PREFIX: &str = "route-";
+
 /// Execute or park an outbound connector delivery according to workspace policy.
 pub fn invoke_connector(
     cfg: &Config,
@@ -5050,6 +5054,7 @@ fn invoke_connector_as(
     let method = if connector.kind == "smtp_relay" { "send" } else { connector.method.as_str() };
     // A send the person asked for in their own words needs no second yes.
     let effective_require_approval = policy.profile == "strict_client"
+        || connector.id.starts_with(ROUTE_PREFIX)
         || (from_agent && connector.kind == "smtp_relay")
         || (connector.require_approval
             && !(policy.profile == "fast_internal"

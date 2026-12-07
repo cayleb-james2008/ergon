@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { CheckCircle2, Circle, Loader2, PanelRight, Target } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { CheckCircle2, Circle, Loader2, Monitor, PanelRight, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ProgressCircle } from "@/components/ProgressCircle/ProgressCircle";
 import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
@@ -12,6 +12,7 @@ import {
   type SwarmSummary,
   type ThoughtStep,
 } from "@/lib/v050";
+import { fetchDesktopLive } from "@/lib/api";
 import type { UiMode } from "@/state/useErgonState";
 import { TeamView } from "@/views/team/TeamView";
 import { CheckChips, NeedsYourCall, openQuestions, VisualProgress } from "@/views/team/ProgressParts";
@@ -41,6 +42,15 @@ export function LiveAgentView({
   onKillSwarm: (swarmId: string) => Promise<void>;
   onOpenInspector: () => void;
 }) {
+  const [appFrame, setAppFrame] = useState("");
+
+  useEffect(() => {
+    const look = () => void fetchDesktopLive().then((r) => r.ok && setAppFrame(r.data?.image_base64 ?? ""));
+    look();
+    const timer = window.setInterval(look, 2000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const swarm = activeSwarm?.swarm;
   const plan = activeSwarm?.plan;
   const members = activeSwarm?.members ?? [];
@@ -103,6 +113,13 @@ export function LiveAgentView({
                 </li>
               ))}
             </ul>
+          </section>
+        )}
+
+        {appFrame && (
+          <section className="flex flex-col gap-2.5">
+            <SectionTitle icon={Monitor} title="On your computer" />
+            <img src={`data:image/png;base64,${appFrame}`} alt="The app your agent is working in" className="max-h-80 w-full rounded-card border border-hairline bg-surface object-contain shadow-card" />
           </section>
         )}
 

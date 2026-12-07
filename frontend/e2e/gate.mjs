@@ -194,6 +194,7 @@ await reset();
       await p.getByRole("button", { name: /Delete it/ }).first().waitFor({ timeout: 8000 });
       const today = await p.locator("#today-view").innerText();
       await place(p, "Library");
+      await p.getByRole("tab", { name: "Files" }).click();
       await p.locator('[data-thing^="file:"]').first().waitFor({ timeout: 8000 });
       const files = await p.locator('[data-thing^="file:"]').count();
       const named = await p.evaluate(() => [...document.querySelectorAll("button")].filter((e) => e.getBoundingClientRect().width > 0).every((e) => (e.getAttribute("aria-label") || e.innerText || "").trim()));
@@ -282,6 +283,7 @@ await reset();
 
     await step("file preview sheet opens a workspace CSV with rows and a download link", async () => {
       await place(p, "Library");
+      await p.getByRole("tab", { name: "Files" }).click();
       await p.locator('[data-thing="file:Q1 budget.csv"]').first().click();
       await p.waitForSelector('[role="dialog"]', { timeout: 8000 });
       await p.waitForTimeout(700);
@@ -584,6 +586,7 @@ await startManager();
     await step("Library lists what the company's agents share", async () => {
       await p.getByRole("button", { name: "Library", exact: true }).first().click();
       await p.waitForSelector("#manage-app-view h3", { timeout: 8000 });
+      await p.getByRole("tab", { name: /^Tools/ }).click();
       const heads = await p.locator("h1,h2,h3").allInnerTexts();
       return { pass: heads.includes("Company library") && heads.includes("Shared by your company"), detail: heads.slice(0, 4).join("|") };
     });

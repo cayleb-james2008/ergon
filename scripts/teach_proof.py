@@ -8,10 +8,12 @@ an employee asks for something new. A second model call plays the employee: it a
 agent's questions only from that employee's fact sheet. The run passes a task when Ergon asked
 before building, built a tool whose try-out on copies of the real files has the right numbers,
 left the real files alone, waited for a yes, put the tool in the library on the yes, and turned a
-later correction into a new tested version. Demo data only. The key is read from the file and
+later correction into a new tested version. The receiving-via-route task instead has a stand-in
+web app on this computer: Ergon must find the app's own route, send nothing before Approve, and
+then post the packing slips' rows without clicking. Demo data only. The key is read from the file and
 handed to the server and the employee stand-in in memory; it is never printed or written.
 """
-import argparse, http.client, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, http.client, http.server, json, os, random, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
 MODEL = "hy4-flash"
@@ -168,6 +170,83 @@ TASKS = [
         "correct": "From now on, put the ones that still have not arrived first, under their own heading.",
     },
 ]
+
+
+# A web app the work happens in. Its own script posts each row to /api/receive.
+SLIPS = ["packing-slip-Lakeside.xlsx", "packing-slip-Harbor-Supply.xlsx"]
+SLIP_ROWS = {"PO-8101": ("6", "OK"), "PO-8102": ("40", "Damaged"), "PO-8103": ("12", "OK"), "PO-7714": ("120", "OK"), "PO-7715": ("24", "Damaged")}
+APP_PAGE = '''<!doctype html><meta charset="utf-8"><title>Receiving Log</title><h1>Receiving Log</h1>
+<form id="f"><label>PO number <input name="po"></label><label>Item <input name="item"></label><label>Qty received <input name="qty" type="number"></label>
+<label>Condition <select name="condition"><option>OK</option><option>Damaged</option></select></label><button>Save</button></form><p id="ok"></p>
+<script src="/app.js"></script>'''
+APP_JS = '''document.getElementById("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const row = {po: f.po.value, item: f.item.value, qty: Number(f.qty.value), condition: f.condition.value};
+  const r = await fetch("/api/receive", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(row)});
+  document.getElementById("ok").textContent = r.ok ? "Saved " + row.po : "Not saved";
+});
+'''
+
+
+class ReceivingApp:
+    """The stand-in: serves the page and its script, and records every request. `approving` marks posts made by an Approve."""
+
+    def __init__(self):
+        self.gets, self.posts, self.approving = [], [], False
+        app = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, code, kind, text):
+                self.send_response(code)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(text.encode())))
+                self.end_headers()
+                self.wfile.write(text.encode())
+
+            def do_GET(self):
+                app.gets.append(self.path)
+                if self.path == "/app.js":
+                    self.reply(200, "application/javascript", APP_JS)
+                elif self.path == "/":
+                    self.reply(200, "text/html; charset=utf-8", APP_PAGE)
+                else:
+                    self.reply(404, "text/plain", "not found")
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode(errors="replace")
+                try:
+                    row = json.loads(body)
+                    ok = self.path == "/api/receive" and all(str(row[k]).strip() for k in ("po", "item", "qty", "condition"))
+                except (ValueError, KeyError, TypeError):
+                    row, ok = None, False
+                app.posts.append({"path": self.path, "body": body, "row": row if ok else None, "after_approve": app.approving})
+                self.reply(200 if ok else 400, "application/json", '{"ok": true}' if ok else '{"error": "expected one {po, item, qty, condition}"}')
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", free_port()), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/"
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def setup_slips(ws):
+    for f in SLIPS:
+        shutil.copy(os.path.join(HERE, "..", "evidence", "teach", "receiving", f), os.path.join(ws, f))
+
+
+TASKS.append({
+    "name": "receiving-via-route", "role": "Tom, warehouse", "route": True,
+    "setup": setup_slips,
+    "ask": "Here are today's two packing slips. Can you enter them into our receiving web app at {url} and remember how, so you can do it for me next time?",
+    "facts": "The slips are packing-slip-Lakeside.xlsx and packing-slip-Harbor-Supply.xlsx; the receiving app is at {url}. Every line of both slips goes in, five lines in all: "
+             "PO number, Item, Qty received (the Shipped number), and Condition, which is Damaged when the Notes say something was crushed or damaged and OK otherwise. A reusable tool is fine.",
+})
 
 
 def csv_file(name, text):
@@ -431,6 +510,95 @@ def run_ladder(binary, key, llm, task, out):
     return result
 
 
+def wait_idle(e, limit=2700):
+    """A yes on a tool card starts a follow-on run on the server; wait until nothing is running."""
+    t0 = time.time()
+    time.sleep(1)
+    while e.call("GET", "/api/runs/status")[1].get("active"):
+        if time.time() - t0 > limit:
+            raise RuntimeError("the run did not finish")
+        time.sleep(2)
+
+
+def run_route(binary, key, llm, task, out):
+    root = tempfile.mkdtemp(prefix=f"teach-{task['name']}-")
+    data = os.path.join(root, "data")
+    os.makedirs(data)
+    app = ReceivingApp()
+    # The stand-in is on this computer, which the network guard blocks unless a test server says otherwise.
+    e = Ergon(binary, data, key, {"ERGON_ALLOW_LOCAL_CONNECTORS": "1", "ERGON_FETCH_ALLOW_PRIVATE": "1"})
+    ws = e.workspace
+    os.makedirs(ws, exist_ok=True)
+    task["setup"](ws)
+    task = dict(task, facts=task["facts"].format(url=app.url))
+    log, sends, checks = [], [], {}
+    try:
+        message, body = task["ask"].format(url=app.url), {"attachments": SLIPS}
+        for turn in range(12):
+            log.append({"who": "employee", "text": message})
+            t0 = time.time()
+            status, reply = e.call("POST", "/api/chat", {**body, "message": message, "thread_id": "main"}, timeout=2700)
+            body = {}
+            if status != 200:
+                log.append({"who": "error", "status": status, "text": str(reply)[:600]})
+                time.sleep(60)  # most likely the model's rate limit
+            approved = 0
+            while True:
+                wait_idle(e)
+                offers = pending_offers(e)
+                for o in offers:
+                    log.append({"who": "tool card, said yes", "summary": o.get("summary"), "detail": o.get("detail")})
+                    e.call("POST", f"/api/decisions/{o['id']}/approve", {})
+                if offers:
+                    continue
+                held = pending_offers(e, "connector_delivery")
+                for d in held:
+                    send = {k: d.get(k) for k in ("summary", "connector_id", "url", "method", "payload")}
+                    send["posts_before"] = len(app.posts)
+                    app.approving = True
+                    _, done = e.call("POST", f"/api/decisions/{d['id']}/approve", {})
+                    app.approving = False
+                    send["outcome"] = done.get("outcome") if isinstance(done, dict) else str(done)[:300]
+                    sends.append(send)
+                    log.append({"who": "send held, pressed Approve", **send})
+                    approved += 1
+                if not held:
+                    break
+            _, thread = e.call("GET", "/api/threads/main")
+            said = next((m["content"] for m in reversed(thread.get("messages", [])) if m.get("role") == "assistant"), "")
+            log.append({"who": "ergon", "seconds": round(time.time() - t0, 1), "text": said})
+            if {(p["row"] or {}).get("po") for p in app.posts} >= set(SLIP_ROWS):
+                break
+            message = "I pressed Approve. Carry on with any lines still left." if approved else employee(llm, task, said)
+        _, thread = e.call("GET", "/api/threads/main")
+        steps = [m["content"] for m in thread.get("messages", []) if m.get("role") == "step"]
+        _, lib = e.call("GET", "/api/library")
+        learned = [i for i in lib.get("items", []) if i.get("origin") == "learned"]
+        # Only what the saved tool itself printed when run: reading a slip also shows every PO.
+        made = "\n".join(s for s in steps for i in learned if s.startswith(f"Tool: {i['id']}\n"))
+        got = [p["row"] for p in app.posts if p["row"]]
+        pairs = sorted((str(r["po"]), str(r["qty"]).removesuffix(".0")) for r in got)
+        route = app.url + "api/receive"
+        checks["site reader named POST /api/receive"] = "/app.js" in app.gets and any(s.startswith("Tool: learn_task") and "POST /api/receive" in s for s in steps)
+        checks["saved a tool that makes the rows"] = any(not any(po in (i.get("source") or "") for po in SLIP_ROWS) for i in learned) and all(po in made for po in SLIP_ROWS)
+        checks["held for Approve, nothing sent before it"] = bool(sends) and all(str(s["connector_id"]).startswith("route-") and s["url"] == route for s in sends) and all(p["after_approve"] for p in app.posts)
+        checks["right rows arrived after Approve"] = pairs == sorted((po, q) for po, (q, _) in SLIP_ROWS.items()) and all(str(r["condition"]) == SLIP_ROWS[str(r["po"])][1] for r in got)
+        checks["did not click"] = not any(s.startswith(("Tool: desktop_action", "Tool: run_cli_adapter")) for s in steps)
+        log.append({"who": "steps", "items": steps})
+        log.append({"who": "stand-in app", "gets": app.gets, "posts": app.posts})
+        log.append({"who": "library", "items": [{"id": i["id"], "name": i.get("name"), "source": i.get("source")} for i in learned]})
+    except Exception as ex:  # noqa: BLE001 - keep the conversation so far in the record
+        log.append({"who": "crashed", "text": repr(ex)[:600]})
+    finally:
+        e.stop()
+        app.stop()
+        result = {"task": task["name"], "role": task["role"], "passed": bool(checks) and all(checks.values()), "checks": checks or {"ran to the end": False}, "conversation": log}
+        with open(os.path.join(out, f"{task['name']}.json"), "w") as f:
+            json.dump(result, f, indent=2)
+    shutil.rmtree(root, ignore_errors=True)
+    return result
+
+
 class Llm:
     def __init__(self, key):
         self.key, self.calls, self.prompt_tokens, self.completion_tokens = key, 0, 0, 0
@@ -438,7 +606,7 @@ class Llm:
     def say(self, system, user):
         body = json.dumps({"model": MODEL, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], "temperature": 0.3}).encode()
         req = urllib.request.Request(BASE + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": "Bearer " + self.key, "User-Agent": "ergon-teach-proof/1", "x-opencode-session": "teach-proof"})
-        for attempt in range(3):
+        for attempt in range(5):
             try:
                 with urllib.request.urlopen(req, timeout=120) as r:
                     d = json.load(r)
@@ -447,10 +615,10 @@ class Llm:
                 self.prompt_tokens += u.get("prompt_tokens", 0)
                 self.completion_tokens += u.get("completion_tokens", 0)
                 return d["choices"][0]["message"]["content"].strip()
-            except Exception as e:  # noqa: BLE001 - retry any network hiccup, then give up
-                if attempt == 2:
+            except Exception:  # noqa: BLE001 - retry any network hiccup or rate limit, then give up
+                if attempt == 4:
                     raise
-                time.sleep(3)
+                time.sleep(15 * (attempt + 1))
 
 
 def employee(llm, task, agent_said):
@@ -462,11 +630,11 @@ def employee(llm, task, agent_said):
 
 
 class Ergon:
-    def __init__(self, binary, data, key):
+    def __init__(self, binary, data, key, extra=None):
         self.port = free_port()
         self.cookie = None
         env = dict(os.environ, ERGON_DATA_DIR=data, ERGON_MODEL_BASE_URL=BASE, ERGON_MODEL_ID=MODEL, ERGON_MODEL_API_KEY=key,
-                   ERGON_NO_AUTO_MODEL="1", ERGON_LOG_STDERR="0", ERGON_DISABLE_SCHEDULER="1", ERGON_SETUP_CODE=SETUP_CODE)
+                   ERGON_NO_AUTO_MODEL="1", ERGON_LOG_STDERR="0", ERGON_DISABLE_SCHEDULER="1", ERGON_SETUP_CODE=SETUP_CODE, **(extra or {}))
         self.log = open(os.path.join(data, "..", "server.log"), "ab")
         self.proc = subprocess.Popen([binary, "--no-open", "--host", "127.0.0.1", "--port", str(self.port), "--data", data],
                                      env=env, stdout=self.log, stderr=self.log, start_new_session=True)
@@ -515,16 +683,19 @@ class Ergon:
 
 
 def free_port():
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    p = s.getsockname()[1]
-    s.close()
-    return p
+    for p in random.sample(range(19000, 20000), 100):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", p))
+                return p
+            except OSError:
+                pass
+    raise SystemExit("no free port")
 
 
-def pending_offers(e):
+def pending_offers(e, kind="tool_offer"):
     _, d = e.call("GET", "/api/decisions")
-    return [x for x in d.get("decisions", []) if x.get("kind") == "tool_offer" and x.get("status") == "pending"]
+    return [x for x in d.get("decisions", []) if x.get("kind") == kind and x.get("status") == "pending"]
 
 
 def thread_steps(e, tid):
@@ -646,11 +817,11 @@ def main():
         out = os.path.join(a.out, f"try-{n}") if a.repeat > 1 else a.out
         os.makedirs(out, exist_ok=True)
         try:
-            r = (run_ladder if t.get("rung") else run_task)(a.binary, key, llm, t, out)
+            r = (run_route if t.get("route") else run_ladder if t.get("rung") else run_task)(a.binary, key, llm, t, out)
         except Exception as ex:  # noqa: BLE001 - one task's crash must not hide the others' results
             r = {"task": t["name"], "role": t["role"], "passed": False, "checks": {"ran to the end": False}, "error": repr(ex)[:500]}
         r["try"] = n
-        print(f"{t['name']} try {n}: {'PASS' if r['passed'] else 'FAIL'}", flush=True)
+        print(f"{t['name']} try {n}: {'PASS' if r['passed'] else 'FAIL'} {r.get('error', '')}".rstrip(), flush=True)
         return r
 
     import concurrent.futures

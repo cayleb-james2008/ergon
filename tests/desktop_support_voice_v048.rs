@@ -751,18 +751,8 @@ fn pillar2_desktop_control_isolation_admin_remote_and_cli_pair() {
         root_data_dir: env.cfg.data_dir.clone(),
         person_id: "bob".to_string(),
     };
-    let bob_tool: Value = serde_json::from_str(
-        &execute_tool_full(
-            &bob_cfg,
-            &bob_ctx,
-            "desktop_action",
-            &json!({ "action": "focus_window", "window": "Terminal" }),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(bob_tool["ok"], json!(true));
-    assert_eq!(bob_tool["is_admin_remote"], json!(false));
+    let bob_tool = execute_tool_full(&bob_cfg, &bob_ctx, "desktop_action", &json!({ "action": "windows" })).unwrap();
+    assert!(bob_tool.contains("mail.exe"), "{bob_tool}");
 
     let bob_screen = http_req(
         addr,
