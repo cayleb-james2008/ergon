@@ -39,7 +39,7 @@ import {
 
 const PANEL_KEY = "ergon.panel.width";
 const PANEL_MIN = 320;
-const PANEL_MAX = 960;
+const PANEL_MAX = 720;
 
 export function App() {
   const [theme, setTheme] = useThemeSetting();

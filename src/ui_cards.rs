@@ -156,6 +156,8 @@ pub fn validate_and_emit_from_args(
     thread_id: &str,
     args: &Value,
 ) -> Result<UiCard, String> {
+    // A model sometimes wraps the card once more in "args": take it from there.
+    let args = args.get("args").filter(|a| a.is_object()).unwrap_or(args);
     let mut card_val = if args.get("card").is_some_and(|v| v.is_object()) {
         args["card"].clone()
     } else {

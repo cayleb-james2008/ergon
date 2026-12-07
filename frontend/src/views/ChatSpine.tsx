@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarClock, Check, Clock, FolderOpen, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, Clock, FolderOpen, PanelsTopLeft, Paperclip, Play, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import type { WorkspaceFile } from "@/lib/api";
@@ -181,9 +181,10 @@ export function ChatSpine({
   const [savingMsgId, setSavingMsgId] = useState<string | null>(null);
   const [savedMsgs, setSavedMsgs] = useState<Set<string>>(new Set());
 
-  const [goalPanelOpen, setGoalPanelOpen] = useState(false);
+  // Goal mode: the composer turns blue and the next send runs as a background goal ("/goal ..." does the same).
+  const [goalMode, setGoalMode] = useState(false);
+  const [trayOpen, setTrayOpen] = useState<boolean | null>(null);
   const [goals, setGoals] = useState<GoalLoop[]>([]);
-  const [goalObjective, setGoalObjective] = useState("");
   const [savingGoal, setSavingGoal] = useState(false);
 
   const groupedSuggestions = useMemo(() => {
@@ -232,29 +233,33 @@ export function ChatSpine({
     return () => window.clearInterval(t);
   }, [anyGoalActive, onGoalFinished]);
 
-  const handleCreateGoal = async (e: FormEvent) => {
-    e.preventDefault();
-    const objective = goalObjective.trim();
-    if (!objective || busy || uploading) return;
+  const startGoal = async (text: string) => {
+    const objective = text.replace(/^\/goal\s+/i, "").trim();
+    if (!objective || uploading) return;
     setSavingGoal(true);
     const res = await createGoal({
       title: Array.from(objective).slice(0, 120).join(""),
       objective,
       finish_criteria: [{ metric: "Completed", target: 1, current: 0 }],
     });
-    setSavingGoal(false);
-    if (res.ok) {
-      setGoals((prev) => [res.data.goal, ...prev]);
-      setGoalObjective("");
-      const run = await startGoalRun(res.data.goal.id, objective);
-      if (run.ok) {
-        void getGoals().then((r) => r.ok && setGoals(r.data.goals));
-        toast.success("Your assistant is on it in the background. Keep chatting.");
-      } else toast.error(run.error || "Could not start this work.");
-    } else {
-      toast.error(res.error || "Could not track this work.");
+    if (!res.ok) {
+      setSavingGoal(false);
+      toast.error(res.error || "Could not start this goal.");
+      return;
     }
+    setGoals((prev) => [res.data.goal, ...prev]);
+    setDraft("");
+    setGoalMode(false);
+    setTrayOpen(true);
+    const run = await startGoalRun(res.data.goal.id, objective);
+    setSavingGoal(false);
+    if (run.ok) {
+      void getGoals().then((r) => r.ok && setGoals(r.data.goals));
+      toast.success("Your assistant is on it in the background. Keep chatting.");
+    } else toast.error(run.error || "Could not start this goal.");
   };
+  const asGoal = goalMode || /^\/goal\s+\S/i.test(draft);
+  const submit = () => void (asGoal ? startGoal(draft) : onSend());
 
   // Progressive fallback for browsers without CSS scroll-initial-target
   useEffect(() => {
@@ -291,8 +296,9 @@ export function ChatSpine({
       if (e.nativeEvent.isComposing || e.keyCode === 229) {
         return;
       }
-      if (busy && draft.trim()) toast.info("Still working on your last ask. Press Stop to cancel it, or wait for the answer.");
-      else if (!busy && !uploading && draft.trim()) void onSend();
+      if (asGoal && draft.trim() && !uploading) submit();
+      else if (busy && draft.trim()) toast.info("Still working on your last ask. Press Stop to cancel it, or wait for the answer.");
+      else if (!busy && !uploading && draft.trim()) submit();
     }
   };
 
@@ -744,97 +750,78 @@ export function ChatSpine({
       </div>
       {messages.length > 3 && <ScrollProgress containerRef={scrollRef} className="absolute inset-x-0 top-0 z-20 h-0.5 bg-blue" />}
 
-      {/* Calm Track-Until-Done Goal Card Panel */}
-      {goalPanelOpen && (
-        <div className="w-full min-w-0 shrink-0 border-t border-hairline bg-board px-3 py-3 sm:px-6">
-          <div className="mx-auto flex w-full min-w-0 max-w-[760px] flex-col gap-3 rounded-lg border border-hairline bg-surface p-3.5 shadow-card">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Target className="size-4 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                <span className="text-sm font-medium text-ink">Track work</span>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Close work tracker"
-                onClick={() => setGoalPanelOpen(false)}
-              >
-                <X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-              </Button>
-            </div>
-
-            <form onSubmit={(e) => void handleCreateGoal(e)} className="flex flex-col gap-2">
-              <label htmlFor="tracked-work" className="text-sm font-medium text-ink">What would you like help with?</label>
-              <p className="text-xs text-ink-2">Your assistant plans it, brings in helpers where that is faster, and keeps working in the background. You can keep chatting, and it asks you before anything that sends or changes something.</p>
-              <Input id="tracked-work" value={goalObjective} onChange={(e) => setGoalObjective(e.target.value)}
-                placeholder="For example, prepare a quote for the cabinet repair" maxLength={400} />
-              <div className="flex justify-end">
-                <Button type="submit" size="sm" loading={savingGoal} disabled={!goalObjective.trim() || busy || uploading}>
-                  <Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  Start goal
-                </Button>
-              </div>
-            </form>
-
-            {goals.length > 0 && (
-              <ul className="flex max-h-48 flex-col gap-2 overflow-y-auto border-t border-hairline pt-2.5">
-                {goals.map((g) => (
-                  <li
-                    key={g.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-board px-3 py-2 text-xs"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium text-ink">{scrubUserText(g.title)}</span>
-                        <PhasePill
-                          phase={g.status}
-                          tone={g.status === "achieved" ? "active" : g.status === "active" ? "info" : "inactive"}
-                        />
-                      </div>
-                      <p className="mt-0.5 text-ink-2">
-                        {scrubUserText(g.history?.at(-1)?.note || (g.status === "active" ? "Getting started…" : g.objective))}
-                      </p>
-                    </div>
-                    {g.status === "active" && (
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {g.thread_id && (
-                          <Button variant="outline" size="xs" onClick={() => onOpenLiveView(g.thread_id!)}>Watch</Button>
-                        )}
-                        {!g.thread_id && g.finish_criteria.length === 1 && g.finish_criteria[0].metric === "Completed" && (
-                          <Button variant="outline" size="xs" onClick={async () => {
-                            const r = await tickGoal(g.id, { current_values: { Completed: 1 }, cost_usd: 0, note: "Marked done after review." });
-                            if (r.ok) {
-                              setGoals((prev) => prev.map((x) => (x.id === g.id ? r.data.goal : x)));
-                              toast.success("Marked as done.");
-                            } else toast.error(r.error || "Could not update this work.");
-                          }}>Mark done</Button>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={async () => {
-                            const r = await stopGoal(g.id);
-                            if (r.ok) {
-                              setGoals((prev) => prev.map((x) => (x.id === g.id ? r.data.goal : x)));
-                              toast.success("Tracking stopped.");
-                            }
-                          }}
-                        >
-                          Stop
-                        </Button>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Single floating COSS InputGroup composer */}
       <div className="w-full min-w-0 shrink-0 px-3 pt-2 pb-4 sm:px-6 sm:pb-5">
         <div className="mx-auto w-full min-w-0 max-w-[760px]">
+          {goals.length > 0 && (
+            <div className="mb-2 overflow-hidden rounded-card border border-hairline bg-surface shadow-card" data-testid="goal-tray">
+              <button
+                type="button"
+                aria-expanded={trayOpen ?? anyGoalActive}
+                onClick={() => setTrayOpen(!(trayOpen ?? anyGoalActive))}
+                className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-[15px] font-medium text-ink transition-colors hover:bg-board focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Target className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
+                Background goals
+                <span className="rounded-full bg-board px-2 text-[13px] font-normal tabular-nums text-ink-2">
+                  {goals.filter((g) => g.status === "active").length} running · {goals.filter((g) => g.status !== "active").length} done
+                </span>
+                <ChevronDown className={cn("ml-auto size-4 text-icon transition-transform", (trayOpen ?? anyGoalActive) && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              {(trayOpen ?? anyGoalActive) && (
+                <ul className="flex max-h-40 flex-col divide-y sm:max-h-56 divide-hairline overflow-y-auto border-t border-hairline">
+            {goals.map((g) => (
+              <li
+                key={g.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[15px]"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-ink">{scrubUserText(g.title)}</span>
+                    <PhasePill
+                      phase={g.status}
+                      tone={g.status === "achieved" ? "active" : g.status === "active" ? "info" : "inactive"}
+                    />
+                  </div>
+                  <p className="mt-0.5 text-[13px] text-ink-2">
+                    {scrubUserText(g.history?.at(-1)?.note || (g.status === "active" ? "Getting started…" : g.objective))}
+                  </p>
+                </div>
+                {g.status === "active" && (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {g.thread_id && (
+                      <Button variant="outline" size="xs" onClick={() => onOpenLiveView(g.thread_id!)}>Watch</Button>
+                    )}
+                    {!g.thread_id && g.finish_criteria.length === 1 && g.finish_criteria[0].metric === "Completed" && (
+                      <Button variant="outline" size="xs" onClick={async () => {
+                        const r = await tickGoal(g.id, { current_values: { Completed: 1 }, cost_usd: 0, note: "Marked done after review." });
+                        if (r.ok) {
+                          setGoals((prev) => prev.map((x) => (x.id === g.id ? r.data.goal : x)));
+                          toast.success("Marked as done.");
+                        } else toast.error(r.error || "Could not update this work.");
+                      }}>Mark done</Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={async () => {
+                        const r = await stopGoal(g.id);
+                        if (r.ok) {
+                          setGoals((prev) => prev.map((x) => (x.id === g.id ? r.data.goal : x)));
+                          toast.success("Goal stopped.");
+                        }
+                      }}
+                    >
+                      Stop
+                    </Button>
+                  </div>
+                )}
+              </li>
+            ))}
+                </ul>
+              )}
+            </div>
+          )}
           {attachHint && attachments.length === 0 && (
             <p className="mb-1.5 px-1 text-xs text-ink-2">
               Select one or more files from your device to attach to this task.
@@ -856,13 +843,13 @@ export function ChatSpine({
             </div>
           )}
 
-          <InputGroup className="box-border w-full min-w-0 max-w-full rounded-panel border border-hairline bg-surface p-1.5 shadow-card">
+          <InputGroup className={cn("box-border w-full min-w-0 max-w-full rounded-panel border bg-surface p-1.5 shadow-card transition-colors", asGoal ? "border-blue bg-blue/5 ring-2 ring-blue/30" : "border-hairline")}>
             <InputGroupTextarea
               ref={textareaRef}
               id="composer-input"
               data-composer-input="1"
               aria-label={`Message ${agentName}`}
-              placeholder={`Ask ${agentName} for anything…`}
+              placeholder={asGoal ? "Describe the goal. It runs in the background while you keep chatting…" : `Ask ${agentName} for anything…`}
               rows={2}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -880,19 +867,16 @@ export function ChatSpine({
                 {uploading && <span role="status" className="text-xs text-ink-2">Attaching…</span>}
 
                 <Button
-                  variant="ghost"
+                  variant={asGoal ? "secondary" : "ghost"}
                   size="xs"
-                  aria-label="Track work"
-                  onClick={() => setGoalPanelOpen((v) => !v)}
-                  className="h-7 gap-1 px-2 text-xs text-ink-2 hover:text-ink"
+                  aria-pressed={asGoal}
+                  aria-label="Goal mode"
+                  title="Run this as a background goal (or type /goal)"
+                  onClick={() => { if (/^\/goal\s/i.test(draft)) setDraft(draft.replace(/^\/goal\s+/i, "")); setGoalMode(!asGoal); }}
+                  className={cn("h-7 gap-1 px-2 text-xs hover:text-ink", asGoal ? "text-blue" : "text-ink-2")}
                 >
-                  <Target className="size-3.5 text-icon" strokeWidth={1.5} aria-hidden="true" />
-                  <span className="hidden sm:inline">Track work</span>
-                  {goals.filter((g) => g.status === "active").length > 0 && (
-                    <span className="rounded-chip bg-track px-1.5 text-xs text-ink tabular-nums">
-                      {goals.filter((g) => g.status === "active").length}
-                    </span>
-                  )}
+                  <Target className={cn("size-3.5", asGoal ? "text-blue" : "text-icon")} strokeWidth={1.5} aria-hidden="true" />
+                  Goal
                 </Button>
               </div>
 
@@ -905,11 +889,12 @@ export function ChatSpine({
                 <Button
                   variant="default"
                   size="sm"
+                  loading={savingGoal}
                   disabled={!draft.trim() || uploading}
-                  onClick={() => void onSend()}
+                  onClick={submit}
                 >
                   <Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  Send task
+                  {asGoal ? "Start goal" : "Send task"}
                 </Button>
               )}
             </InputGroupAddon>

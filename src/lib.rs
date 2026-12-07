@@ -2375,6 +2375,7 @@ fn system_prompt_for_session(
          - Recall First: Check recall_lessons, memory_recall, and browse_library before reinventing solutions; record verified discoveries with record_lesson (for the company) or update_memory (for this person).\n\
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused work to helpers: pick one from the shared library (browse_library) or write a new one on the spot with delegate instructions. There is no fixed team, so choose or make the right specialist for each job, and fix shared tools/skills in place via browse_library (item_id) -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
+         - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
@@ -2609,19 +2610,30 @@ fn names_a_file(r: &str) -> bool {
     file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-/// A summary card already shows its fields: drop answer lines that only say them again (email drafts keep the whole text).
+/// A summary card already shows its fields: keep only the sentences that add something (email drafts keep their whole text).
 fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> String {
     let mut vals: Vec<String> = Vec::new();
     for c in cards {
-        if let crate::contracts::UiCard::SummaryCard { topic, fields, .. } = c {
+        if let crate::contracts::UiCard::SummaryCard { topic, title, fields, .. } = c {
             if topic == "email" {
                 return summary;
             }
-            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).filter(|v| v.len() >= 4).map(str::to_lowercase));
+            vals.push(title.to_lowercase());
+            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).map(str::to_lowercase));
         }
     }
-    let kept: Vec<&str> = summary.lines().filter(|l| { let l = l.to_lowercase(); !vals.iter().any(|v| l.contains(v.as_str())) }).collect();
-    if vals.is_empty() || kept.iter().all(|l| l.trim().is_empty()) { summary } else { kept.join("\n").trim().to_string() }
+    vals.retain(|v| v.len() >= 3);
+    if vals.is_empty() {
+        return summary;
+    }
+    let says_card = |s: &str| { let s = s.to_lowercase(); vals.iter().any(|v| s.contains(v.as_str())) };
+    let sentences = |p: &str| -> Vec<String> { p.split_inclusive(&['.', '!', '?'][..]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect() };
+    let paras: Vec<String> = summary
+        .split('\n')
+        .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
+        .filter(|l| !l.is_empty())
+        .collect();
+    if paras.is_empty() { sentences(&summary).into_iter().next().unwrap_or(summary) } else { paras.join("\n") }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -5969,6 +5981,8 @@ mod v010_hardening_tests {
         assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
         assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
         assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
+        let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
+        assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
     }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};

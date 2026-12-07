@@ -3713,7 +3713,7 @@ pub fn csp_for_html_with_origins(html: &str, allowed_frame_origins: &[String], l
         }
     }
     format!(
-        "default-src 'self'; script-src 'self' {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'{}; frame-src {}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+        "default-src 'self'; script-src 'self' {}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'{}; frame-src {}; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         hashes.join(" "),
         if local_apps { " http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*" } else { "" },
         frame_sources.join(" ")

@@ -35,7 +35,8 @@ export function encodeMonoPcm16Wav(samples: Float32Array, sampleRate = 16000): B
 // Fallback when the browser cannot open a 16 kHz audio context: averaging each span of input
 // samples acts as a low-pass filter, so loud highs do not fold back into the voice as noise.
 export function resampleTo16k(input: Float32Array, sourceRate: number): Float32Array {
-  if (sourceRate === 16000 || input.length === 0) return input;
+  // The browser reuses the microphone buffer after each callback, so even at 16 kHz the samples must be copied.
+  if (sourceRate === 16000 || input.length === 0) return input.slice();
   const ratio = sourceRate / 16000;
   const targetLen = Math.max(1, Math.floor(input.length / ratio));
   const out = new Float32Array(targetLen);
