@@ -3778,7 +3778,7 @@ fn run_loop(
             // Names and numbers about the company's customers or orders with no lookup behind them were made up (the demo test).
             if steps.is_empty() && !claim_checked && summary.chars().any(|c| c.is_ascii_digit()) {
                 let ask = task.to_lowercase();
-                if ["customer", "order", "invoice", "client", "quote", "vendor", "supplier", "board", "line "].iter().any(|w| ask.contains(w)) {
+                if ask.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w.trim_end_matches('s'), "customer" | "order" | "invoice" | "client" | "quote" | "vendor" | "supplier" | "board" | "card")) {
                     claim_checked = true;
                     messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
                     messages.push(json!({
