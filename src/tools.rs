@@ -582,9 +582,11 @@ pub fn html_to_text(html: &str) -> String {
 fn html_attr(tag: &str, name: &str) -> Option<String> {
     let low = tag.to_ascii_lowercase();
     let at = low.find(&format!("{name}="))? + name.len() + 1;
-    let q = tag[at..].chars().next().filter(|c| *c == '"' || *c == '\'')?;
-    let rest = &tag[at + 1..];
-    Some(rest[..rest.find(q)?].to_string())
+    let rest = &tag[at..];
+    match rest.chars().next()? {
+        q @ ('"' | '\'') => Some(rest[1..][..rest[1..].find(q)?].to_string()),
+        _ => Some(rest[..rest.find(|c: char| c.is_whitespace() || c == '>').unwrap_or(rest.len())].to_string()),
+    }
 }
 
 /// The first quoted string in `s`.
@@ -642,9 +644,18 @@ pub fn inspect_site(cfg: &Config, url: &str) -> String {
         let w = &js[i..js.len().min(i + 400)];
         let Some(path) = first_quoted(&w[6..]) else { continue };
         let method = w.find("method").and_then(|m| first_quoted(&w[m + 6..])).unwrap_or_else(|| "GET".into()).to_uppercase();
-        let keys = w.find("JSON.stringify({").map(|k| {
-            let body = &w[k + 16..];
-            body[..body.find('}').unwrap_or(body.len())].split(',').filter_map(|p| p.split(':').next().map(|n| n.trim().to_string())).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(", ")
+        // The body is an object written in place, or a variable that was set to one earlier.
+        let object_keys = |body: &str| body[..body.find('}').unwrap_or(body.len())].split(',').filter_map(|p| p.split(':').next().map(|n| n.trim().to_string())).filter(|n| !n.is_empty()).collect::<Vec<_>>().join(", ");
+        let keys = w.find("JSON.stringify(").and_then(|k| {
+            let arg = &w[k + 15..];
+            match arg.strip_prefix('{') {
+                Some(body) => Some(object_keys(body)),
+                None => {
+                    let var: String = arg.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                    let def = js[..i].rfind(&format!("{var} = {{")).or_else(|| js[..i].rfind(&format!("{var}={{")))?;
+                    Some(object_keys(&js[def..][js[def..].find('{')? + 1..]))
+                }
+            }
         });
         calls.push(format!("call: {method} {path}{}", keys.map(|k| format!(" JSON fields: {k}")).unwrap_or_default()));
     }

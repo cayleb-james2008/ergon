@@ -13,9 +13,9 @@ fn site() -> String {
             let n = st.read(&mut buf).unwrap_or(0);
             let path = String::from_utf8_lossy(&buf[..n]).split_whitespace().nth(1).unwrap_or("/").to_string();
             let (kind, body) = if path == "/app.js" {
-                ("application/javascript", "async function save(po){ await fetch('/api/receive', {method: 'POST', headers: {}, body: JSON.stringify({po, item, qty, condition})}); }")
+                ("application/javascript", "const row = {po, item, qty, condition}; async function save(){ await fetch('/api/receive', {method: 'POST', body: JSON.stringify(row)}); }")
             } else {
-                ("text/html", "<form method=\"post\" action=\"/legacy\"><input name=\"po\"><input name=\"qty\"></form><script src=\"/app.js\"></script>")
+                ("text/html", "<form method=\"post\" action=\"/legacy\"><input name=\"po\"><input name=\"qty\"></form><script src=/app.js></script>")
             };
             let _ = write!(st, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
