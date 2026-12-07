@@ -1,4 +1,4 @@
-//! Several looks in one reply cost one model call, not one each.
+//! Several calls in one reply cost one model call, not one each, and all of them run.
 
 use ergon_rs::{library, run_agent_with_options, sse, AgentLoopOptions, Config, LiveRuns, Store, ToolCtx};
 use serde_json::{json, Value};
@@ -61,7 +61,7 @@ fn two_files_one_model_call(name: &str, first: Value) {
     assert!(out.summary.contains("From: a.txt, b.txt"), "{}", out.summary);
     assert_eq!(asked.load(Ordering::SeqCst), 2, "one call for the two looks, one for the answer");
     assert!(*seen_both.lock().unwrap(), "the answer step saw both files");
-    assert!(!cfg.workspace_dir.join("no.txt").exists(), "only looks are batched, never writes");
+    assert!(cfg.workspace_dir.join("no.txt").exists(), "every call in the reply runs, in order");
 }
 
 #[test]

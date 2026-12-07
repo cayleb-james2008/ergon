@@ -3880,10 +3880,10 @@ fn run_loop(
             reply = json!({ "calls": calls });
         }
         if let Some(calls) = reply["calls"].as_array() {
-            const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table", "query_company_db", "date_math"];
-            let mut looks = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| LOOKS.contains(&t))).take(4).cloned();
-            if let Some(first) = looks.next() {
-                queued.extend(looks);
+            // All the calls run, in order, one step each with every usual guard; a failed step drops the rest.
+            let mut all = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| !t.is_empty())).take(6).cloned();
+            if let Some(first) = all.next() {
+                queued.extend(all);
                 reply = first;
             }
         }
@@ -4198,6 +4198,9 @@ fn run_loop(
                 }
             }
         };
+        if !ok {
+            queued.clear();
+        }
         if ok && held {
             ledger.ok_steps += 1;
         } else if ok {
