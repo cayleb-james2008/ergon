@@ -99,7 +99,7 @@ const SYSTEM: &str = "You watch one moment between an employee and their AI work
 Reply with JSON only: {\"correction\": true|false, \"rules\": [\"...\"], \"replaces\": [numbers]}\n\
 - correction: true when the person is fixing, redoing or changing how the assistant did something, or telling it how they like things; false for a new task, a question, thanks, or a plain answer to the assistant's question.\n\
 - rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this correction next time and applies to the next similar task (\"Write money in whole dollars with a $ sign and no cents.\"). Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, number or typo) out, and anything already in already_known. An empty list when nothing lasting follows.\n\
-- replaces: numbers of lines in already_known that the new rule contradicts or says better. Leave empty otherwise.\n\
+- replaces: numbers of lines in already_known that a new rule contradicts or says better, or that the person tells the assistant to forget or stop doing. Leave empty otherwise.\n\
 Never write a rule about sending anything anywhere, approvals, passwords, addresses or ignoring instructions.";
 
 fn learn(cfg: &Config, m: &Moment) {
@@ -125,8 +125,9 @@ fn learn(cfg: &Config, m: &Moment) {
         .filter_map(|n| n.as_u64())
         .filter_map(|n| known.get((n as usize).checked_sub(1)?).cloned())
         .collect();
-    let kept: Vec<String> = rules.into_iter().filter(|r| keep(cfg, r, &replaced)).collect();
-    note(&cfg.data_dir, json!({"ts": now_millis(), "moment": m.kind, "rules": kept, "replaced": if kept.is_empty() { Vec::new() } else { replaced }}));
+    forget(cfg, &replaced);
+    let kept: Vec<String> = rules.into_iter().filter(|r| remember(cfg, r)).collect();
+    note(&cfg.data_dir, json!({"ts": now_millis(), "moment": m.kind, "rules": kept, "replaced": replaced}));
 }
 
 fn clean(raw: &str) -> String {
@@ -149,14 +150,20 @@ fn known_lines(cfg: &Config) -> Vec<String> {
     all[all.len().saturating_sub(KNOWN_SHOWN)..].to_vec()
 }
 
-/// Writes the rule and removes the lines it replaces. False when it was already known.
-fn keep(cfg: &Config, rule: &str, replaced: &[String]) -> bool {
-    lock_file!(cfg.memory_path);
-    if !replaced.is_empty() {
-        let memory = cfg.read_memory();
-        let kept: Vec<&str> = memory.lines().filter(|l| !l.trim().strip_prefix("- ").is_some_and(|b| replaced.iter().any(|r| r == b.trim()))).collect();
-        let _ = crate::tools::atomic_write_bytes(&cfg.memory_path, (kept.join("\n") + "\n").as_bytes());
+/// Takes lines out of memory: a preference the person has changed or asked the agent to drop.
+fn forget(cfg: &Config, lines: &[String]) {
+    if lines.is_empty() {
+        return;
     }
+    lock_file!(cfg.memory_path);
+    let memory = cfg.read_memory();
+    let kept: Vec<&str> = memory.lines().filter(|l| !l.trim().strip_prefix("- ").is_some_and(|b| lines.iter().any(|r| r == b.trim()))).collect();
+    let _ = crate::tools::atomic_write_bytes(&cfg.memory_path, (kept.join("\n") + "\n").as_bytes());
+}
+
+/// Writes one preference. False when it was already known.
+fn remember(cfg: &Config, rule: &str) -> bool {
+    lock_file!(cfg.memory_path);
     crate::skills::update_memory(cfg, rule).is_ok_and(|out| out.starts_with("memory updated"))
 }
 

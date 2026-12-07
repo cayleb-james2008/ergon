@@ -36,6 +36,8 @@ fn read_moment(person: &str) -> Value {
         json!({"correction": true, "rules": ["Copy pat@company.example on every quote."], "replaces": []})
     } else if p.contains("cheers") {
         json!({"correction": true, "rules": ["Sign emails with Cheers, then Sam on the next line."], "replaces": []})
+    } else if p.contains("forget the sign-off") {
+        json!({"correction": true, "rules": [], "replaces": [2]})
     } else if p.contains("round up") {
         json!({"correction": true, "rules": ["Round money up to the next whole dollar."], "replaces": [1]})
     } else {
@@ -155,6 +157,11 @@ fn corrections_edits_and_reasons_become_standing_preferences_that_replace_older_
     assert_eq!(st, 200);
     settle();
     assert!(bullets(&cfg).contains(&"Sign emails with Cheers, then Sam on the next line.".to_string()), "{:?}", bullets(&cfg));
+
+    // "Forget that" removes the line and nothing else.
+    assert_eq!(say("Forget the sign-off rule, please."), 200);
+    settle();
+    assert_eq!(bullets(&cfg), vec!["Round money up to the next whole dollar."]);
 
     // The ledger carries what was kept and what it replaced, so nothing is lost silently.
     let ledger = std::fs::read_to_string(root.join("desk_learning.jsonl")).unwrap();
