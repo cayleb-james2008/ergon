@@ -46,6 +46,8 @@ pub mod growth_engine;
 pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_memory;
+pub mod hindsight_recall;
+pub mod hindsight_retain;
 pub mod duties;
 pub mod import;
 mod import_db;
