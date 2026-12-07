@@ -34,7 +34,9 @@ pub(super) fn start_run(state: &Arc<AppState>, runtime: &Arc<PersonRuntime>, per
         let task = if suggest {
             format!("[{asker}] {msg}\n\n(You are only suggesting. Look at what you need but change nothing, and reply with the specific change you would make and why, in a few sentences.)")
         } else if let Some(why) = offline {
-            format!("[{asker}] {msg}\n\n[Space status: {why}. If this needs a change to the files, say that it cannot be saved right now, and stop.]")
+            // The computer is the host's: a guest's agent must not call it "your PC".
+            let whose = if pid == space.host { String::new() } else { format!(" (that is {}'s computer, not {asker}'s)", people.iter().find(|p| p.id == space.host).map_or("the host", |p| p.name.as_str())) };
+            format!("[{asker}] {msg}\n\n[Space status: {why}{whose}. If this needs a change to the files, say that it cannot be saved right now, and stop.]")
         } else {
             format!("[{asker}] {msg}")
         };

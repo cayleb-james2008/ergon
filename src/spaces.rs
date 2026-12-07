@@ -698,6 +698,7 @@ pub fn history(root: &Path, store: &SharedStore, id: &str, people: &[Person]) ->
             let content = match (m.role.as_str(), who) {
                 ("user", Some(n)) => format!("[{n}] {}", crate::truncate(&m.content, 1500)),
                 ("assistant", Some(n)) => format!("[{n}'s agent] {}", crate::truncate(&m.content, 1500)),
+                ("step", _) if m.content.contains(" put back ") => format!("[Space note] {}. That was on purpose: do not redo it, or offer to, unless someone asks.", crate::truncate(&m.content, 300)),
                 ("step", _) => format!("[Space note] {}", crate::truncate(&m.content, 300)),
                 _ => crate::truncate(&m.content, 1500),
             };
