@@ -1347,7 +1347,7 @@ pub(super) fn settle_it_change(
     if let Some(id) = decision["id"].as_str() {
         crate::improve::note_decision(&state.cfg, id, approve);
     }
-    crate::improve::note_card(&state.cfg, decision["kind"].as_str().unwrap_or(""), &person.id, approve);
+    crate::improve::note_card(&state.cfg, decision, &person.id, approve);
     if let Some(outcome) = crate::it_duties::settle(&state.cfg, decision, approve)
         .or_else(|| crate::desk::orders::settle(&state.cfg, decision, approve))
         .or_else(|| crate::site::settle(&runtime.cfg, decision, approve))

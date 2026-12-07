@@ -3849,6 +3849,7 @@ fn run_loop(
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
                 improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), task, &[last_tool.as_str()]);
                 model_gate::note_reply(1);
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
@@ -4693,6 +4694,7 @@ fn run_loop(
             let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
         if let Some(token_economy::Stuck::Stop(times)) = stuck {
+            improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[tool.as_str()]);
             return Ok(LoopOutcome {
                 summary: stuck_reply(&tool, &args, ok, &result_text, times, &ledger.written),
                 steps,
@@ -4704,6 +4706,7 @@ fn run_loop(
             });
         }
     }
+    improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[last_tool.as_str()]);
     Err(format!(
         "I worked on this for {} steps without finishing. What I have so far is saved. Ask me to carry on, or give me one part of it at a time.",
         if *budget >= total_budget_cap { total_budget_cap } else { step_cap }

@@ -868,8 +868,10 @@ pub(super) fn try_route_runs_and_chat(
                 list.into_iter().map(|(_, rid, tid)| (rid, tid)).collect()
             };
             // Stopping a run mid-way says the work was heading the wrong way.
-            for _ in &matched {
+            for (_, thread) in &matched {
                 improve::signal_in(&root_cfg.data_dir, "retry", "chat", &person.id);
+                let asked = runtime.store.lock().unwrap().thread_json(thread).and_then(|t| t["messages"].as_array().and_then(|m| m.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str().map(str::to_string))));
+                improve::mistakes::note_in(&root_cfg.data_dir, "stop", "chat", &asked.unwrap_or_default(), &[]);
             }
             let mut candidate_pipes = pipelines::list_runs(&runtime.cfg.data_dir, Some("running"), 50);
             if id != "active" && !id.is_empty() {

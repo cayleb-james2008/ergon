@@ -17,6 +17,8 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+pub mod mistakes;
+
 static LOCK: Mutex<()> = Mutex::new(());
 
 const DAY_MS: u64 = 86_400_000;
@@ -171,10 +173,14 @@ pub fn track_draft(root: &Config, decision_id: &str, target: &str, arm: &str, pe
 
 /// The person changed a held draft before sending it: a quiet "no, not quite" that says how much.
 pub fn note_edit(root: &Config, decision_id: &str, before: &str, after: &str) {
+    if before == after {
+        return;
+    }
     let t = read(root, "drafts.json", json!({}))[decision_id].clone();
-    if t.is_object() && before != after {
+    if t.is_object() {
         let _ = record_signal(root, "edit", s(&t, "target"), s(&t, "person"), Some(s(&t, "arm")), Some(edit_ratio(before, after)), None, "");
     }
+    mistakes::note(root, "edit", if t.is_object() { s(&t, "target") } else { "draft" }, "", &[], mistakes::edit_checks(before, after));
 }
 
 /// Call when a decision is settled. Scores a tracked draft; anything else is ignored.
@@ -267,6 +273,9 @@ pub fn check(check: &Value, out: &str) -> bool {
         "max_words" => word_count(out) <= check["n"].as_u64().unwrap_or(0) as usize,
         "min_words" => word_count(out) >= check["n"].as_u64().unwrap_or(0) as usize,
         "no_placeholder" => !has_placeholder(out),
+        "output_any" => v.split('|').any(|w| low.contains(&w.to_lowercase())),
+        "readable" => mistakes::readable(out),
+        "no_give_up" => mistakes::answered(out),
         _ => false,
     }
 }
@@ -427,7 +436,7 @@ pub fn test(root: &Config, id: &str, run: Runner) -> Result<Value, String> {
         return Ok(out);
     }
     let target = s(&p, "target");
-    let cs = cases(root, target);
+    let cs = mistakes::with_standing_checks(root, target, cases(root, target));
     if !cs.iter().any(|c| s(c, "split") == "holdout") {
         return Err("there are no held-back cases for this target yet, so it cannot be tested".into());
     }
@@ -789,9 +798,13 @@ pub fn step_signal(failed: bool, secs: u64) -> Option<&'static str> {
 }
 
 /// Every settled card is a yes or a no about that kind of card.
-pub fn note_card(root: &Config, kind: &str, person_id: &str, approved: bool) {
+pub fn note_card(root: &Config, card: &Value, person_id: &str, approved: bool) {
+    let kind = s(card, "kind");
     if kind != KIND {
         let _ = record_signal(root, if approved { "approve" } else { "deny" }, &format!("card:{kind}"), person_id, None, None, None, "");
+        if !approved {
+            mistakes::note(root, "deny", &format!("card:{kind}"), s(card, "summary"), &[], Vec::new());
+        }
     }
 }
 
@@ -801,6 +814,7 @@ pub fn note_request(root: &Config, person_id: &str, text: &str) {
     if norm.is_empty() {
         return;
     }
+    mistakes::learn(root, text);
     let key = sha256_hex(format!("{person_id}|{norm}").as_bytes());
     let now = now_millis();
     let repeat = locked(|| {
@@ -816,6 +830,7 @@ pub fn note_request(root: &Config, person_id: &str, text: &str) {
     });
     if repeat {
         let _ = record_signal(root, "retry", "chat", person_id, None, None, None, "");
+        mistakes::note(root, "retry", "chat", text, &[], Vec::new());
     }
 }
 
@@ -1017,12 +1032,16 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     for (k, n) in friction.iter().take(5) {
         lines.push(format!("Still rough: {k} ({n} times)."));
     }
+    let (kept, fresh, runnable) = mistakes::counts(root, now);
+    if fresh > 0 {
+        lines.push(format!("Kept {fresh} new mistake(s) from this week as permanent tests, {kept} in all. They are checked again before any change reaches you."));
+    }
     if waiting > 0 {
         lines.push(format!("{waiting} suggestion(s) are waiting for your decision."));
     }
     json!({"generated_ms": now, "proposed": count("proposed"), "adopted": count("adopted"), "denied": count("denied"), "undone": count("undone"), "auto_undone": count("auto_undo"),
         "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "changes": changes,
-        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "text": lines.join("\n")})
+        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "mistakes": {"kept": kept, "new": fresh, "runnable": runnable}, "text": lines.join("\n")})
 }
 
 /// The weekly page, plus a line when Ergon's own real-AI check is red (`ai_check` is the updater's view of it).
