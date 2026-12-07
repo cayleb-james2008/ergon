@@ -277,4 +277,14 @@ fn the_company_drive_is_shared_by_agents_and_people_with_role_limits_and_undo() 
     assert_eq!(http_req(addr, "DELETE", "/api/company/files?path=logos/mark.bin", None, Some(&admin)).status, 200);
     assert_eq!(http_req(addr, "GET", "/api/company/files/content?path=logos/mark.bin", None, Some(&admin)).status, 404);
     assert!(env.cfg.data_dir.join("company/files-versions/logos/mark.bin").exists());
+
+    // Every file is also filed under a category by itself; a person can pick another, and made-up ones are refused.
+    let pick = |who: &str, body: Value| http_req(addr, "POST", "/api/company/files/category", Some(&body.to_string()), Some(who));
+    let picked = pick(&pm, json!({ "path": "pricing/2026/bleacher-prices.txt", "category": "products" }));
+    assert_eq!((picked.status, picked.json()["category"].clone()), (200, json!("Products & prices")), "{}", picked.body);
+    let listed = http_req(addr, "GET", "/api/company/files?category=products", None, Some(&inst)).json();
+    assert_eq!(listed["files"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed["categories"].as_array().unwrap().len(), 12);
+    assert_eq!(pick(&pm, json!({ "path": "pricing/2026/bleacher-prices.txt", "category": "Spaceships" })).status, 400);
+    assert_eq!(pick(&inst, json!({ "path": "finance/margins.txt", "category": "Other" })).status, 404, "a file you cannot see cannot be filed by you");
 }

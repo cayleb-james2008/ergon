@@ -42,6 +42,7 @@ pub mod desktop_control;
 pub mod desktop_driver;
 pub mod docs;
 pub mod file_history;
+pub mod filing;
 pub mod goal_loops;
 pub mod growth_engine;
 pub mod harness_memory;
@@ -3186,6 +3187,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "date_math" => "Checking the dates".to_string(),
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
+            Some("categorize") => "Filing a company file".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
             _ => "Looking through the company files".to_string(),
         },

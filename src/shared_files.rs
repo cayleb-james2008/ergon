@@ -7,6 +7,7 @@
 //! the old copy in `<root>/company/files-versions/`, so nothing a person's agent does is final.
 
 use crate::auth::Role;
+use crate::import;
 use crate::tripwire::now_ms;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -89,7 +90,7 @@ fn keep_old(root: &Path, path: &str, full: &Path) {
 fn row(path: &str, e: &Value) -> Value {
     json!({ "path": path, "name": path.rsplit('/').next().unwrap_or(path), "size": e["size"], "mtime_ms": e["updated_ms"],
             "ext": path.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default(),
-            "author": e["author"], "roles": e["roles"] })
+            "author": e["author"], "roles": e["roles"], "category": e["category"] })
 }
 
 /// Files this person may see, newest first; `q` filters on the path.
@@ -144,7 +145,12 @@ pub fn write(root: &Path, role: Role, person: &str, path: &str, bytes: &[u8], ro
     }
     crate::tools::atomic_write_bytes(&full, bytes).map_err(|e| format!("save file: {e}"))?;
     let author = old.as_ref().map(|o| o["author"].clone()).unwrap_or(json!(person));
-    let e = json!({ "author": author, "roles": new_roles, "size": bytes.len(), "updated_ms": now_ms(), "updated_by": person });
+    let mut e = json!({ "author": author, "roles": new_roles, "size": bytes.len(), "updated_ms": now_ms(), "updated_by": person });
+    for k in ["category", "cat_by"] {
+        if let Some(v) = old.as_ref().and_then(|o| o.get(k)) {
+            e[k] = v.clone(); // a file saved over keeps its category
+        }
+    }
     idx.insert(path.clone(), e.clone());
     save(root, &idx)?;
     Ok(row(&path, &e))
@@ -166,11 +172,81 @@ pub fn delete(root: &Path, role: Role, person: &str, path: &str) -> Result<(), S
     save(root, &idx)
 }
 
-/// Agent tool `company_files`: list | read | write | save | get | delete.
+/// Paths still waiting for a category; `retry` also takes those filed by name while the model was out of reach.
+/// A file a person put in a category themselves is never listed.
+pub(crate) fn unsorted(root: &Path, retry: bool) -> Vec<String> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    load(root).into_iter().filter(|(_, e)| e["category"].is_null() || (retry && e["cat_by"] == "rules")).map(|(p, _)| p).collect()
+}
+
+/// The opening words of a file, for sorting it. Nothing for a file limited to some roles, a file too big to read
+/// cheaply or one that is not text, so those are judged by name alone.
+pub(crate) fn opening(root: &Path, path: &str) -> String {
+    let open = {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        load(root).get(path).is_some_and(|e| roles_of(e).is_empty() && e["size"].as_u64().unwrap_or(0) <= 5 << 20)
+    };
+    if !open {
+        return String::new();
+    }
+    let full = base(root).join("files").join(path);
+    let text = match crate::docs::doc_kind(path) {
+        Some(kind) => crate::docs::extract(&full, kind, None).map(|x| x.text).unwrap_or_default(),
+        None => std::fs::read(&full).ok().and_then(|b| String::from_utf8(b).ok()).unwrap_or_default(),
+    };
+    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect()
+}
+
+/// The filing clerk's choice. A category a person picked is never overwritten, and a file deleted meanwhile is skipped.
+pub(crate) fn set_category(root: &Path, path: &str, category: &str, by: &str) {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut idx = load(root);
+    if let Some(e) = idx.get_mut(path).filter(|e| e["cat_by"] != "person") {
+        e["category"] = json!(category);
+        e["cat_by"] = json!(by);
+        let _ = save(root, &idx);
+    }
+}
+
+/// A person's (or their agent's) category for a file they can see; `None` gives it back to the filing clerk.
+pub fn categorize(root: &Path, role: Role, person: &str, path: &str, category: Option<&str>) -> Result<Value, String> {
+    let path = clean_path(path)?;
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut idx = load(root);
+    let e = idx.get_mut(&path).filter(|e| can_see(e, role, person)).ok_or("no such file in the company files")?;
+    match category {
+        Some(c) => {
+            e["category"] = json!(c);
+            e["cat_by"] = json!("person");
+        }
+        None => {
+            e["category"] = Value::Null;
+            e["cat_by"] = Value::Null;
+        }
+    }
+    let r = row(&path, e);
+    save(root, &idx)?;
+    Ok(r)
+}
+
+/// What the Files screen and the agent's `list` show: the files this person may see, the imported tables
+/// (for roles that may read imported data), and the categories, optionally narrowed to one.
+pub fn listing(root: &Path, role: Role, person: &str, q: &str, category: &str) -> Value {
+    let want = crate::filing::pick(category);
+    let same = |c: &Value| category.trim().is_empty() || c.as_str() == want;
+    let files: Vec<Value> = list(root, role, person, q).into_iter().filter(|f| same(&f["category"])).collect();
+    let ql = q.trim().to_lowercase();
+    let tables: Vec<Value> = import::query(root, role, "imports", (!ql.is_empty()).then_some(ql.as_str()), 10_000)
+        .map(|(_, rows)| rows).unwrap_or_default().into_iter().filter(|t| same(&t["category"]))
+        .map(|t| json!({ "source": t["source"], "rows": t["rows"], "category": t["category"], "imported_ms": t["imported_ms"] })).collect();
+    json!({ "files": files, "tables": tables, "categories": crate::filing::CATEGORIES })
+}
+
+/// Agent tool `company_files`: list | read | write | save | get | delete | categorize.
 pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &Value) -> Result<String, String> {
     let path = args["path"].as_str().unwrap_or("");
     match args["action"].as_str().unwrap_or("list") {
-        "list" => Ok(json!({ "files": list(root, role, person, args["q"].as_str().unwrap_or("")) }).to_string()),
+        "list" => Ok(listing(root, role, person, args["q"].as_str().unwrap_or(""), args["category"].as_str().unwrap_or("")).to_string()),
         "read" => {
             let (row, bytes) = read(root, role, person, path)?;
             let rel = row["path"].as_str().unwrap_or("");
@@ -185,13 +261,17 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
         }
         "write" => {
             let content = args["content"].as_str().ok_or("write needs args.content (use action \"save\" to file a workspace file)")?;
-            write(root, role, person, path, content.as_bytes(), args.get("roles")).map(|r| json!({ "saved": r }).to_string())
+            let saved = write(root, role, person, path, content.as_bytes(), args.get("roles")).map(|r| json!({ "saved": r }).to_string());
+            crate::filing::kick(cfg, root);
+            saved
         }
         "save" => {
             let file = crate::tables::validate_workspace_rel_path(args["file"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
             let bytes = std::fs::read(cfg.workspace_dir.join(&file)).map_err(|_| format!("no workspace file \"{file}\""))?;
             let dest = if path.is_empty() { file.as_str() } else { path };
-            write(root, role, person, dest, &bytes, args.get("roles")).map(|r| json!({ "saved": r }).to_string())
+            let saved = write(root, role, person, dest, &bytes, args.get("roles")).map(|r| json!({ "saved": r }).to_string());
+            crate::filing::kick(cfg, root);
+            saved
         }
         "get" => {
             let (row, bytes) = read(root, role, person, path)?;
@@ -201,6 +281,15 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             Ok(json!({ "copied_to": dest.strip_prefix(&cfg.workspace_dir).unwrap_or(&dest).to_string_lossy() }).to_string())
         }
         "delete" => delete(root, role, person, path).map(|_| json!({ "deleted": path }).to_string()),
-        other => Err(format!("unknown action \"{other}\": use list, read, write, save, get or delete")),
+        "categorize" => {
+            let choice = crate::filing::parse_choice(args["category"].as_str().unwrap_or(""))?;
+            let filed = match args["table"].as_str() {
+                Some(source) => import::categorize(root, role, source, choice),
+                None => categorize(root, role, person, path, choice),
+            };
+            crate::filing::kick(cfg, root);
+            filed.map(|r| json!({ "filed": r }).to_string())
+        }
+        other => Err(format!("unknown action \"{other}\": use list, read, write, save, get, delete or categorize")),
     }
 }

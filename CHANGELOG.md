@@ -6,6 +6,9 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Added
+- **Company files sort themselves**: every file and every table brought in from an old system is filed under one of twelve plain categories (Quotes & estimates, Invoices & payments, Orders & purchasing, Customers & contacts, and so on) without anyone doing anything, and the Files screen shows them grouped that way. Ergon reads each item's name and opening words (a table's name and column names, never its rows; a file limited to some roles by name only) and a standing check files anything that arrived while no one was looking. Nothing is moved, renamed or shown to anyone new: the category is only a label, so links and pins keep working. Pick another category from the icon on a row, or ask your agent ("put the Lakeside quote under Contracts"); a pick by hand is never overruled, and "Let Ergon decide" hands it back. Without a model the name decides, and the model files them again once it is back. Proof: `tests/filing.rs`, `frontend/e2e/files.mjs`, `tests/filing_real_model.rs` (real model).
+
 ### Fixed
 - **A winner's playbook entry stays about the winner**: only the first sentence of the goal is kept, after a model packed the other ideas' numbers into it.
 

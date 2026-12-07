@@ -1,0 +1,168 @@
+//! The filing clerk: every company file and imported table gets a category by itself, a person's
+//! pick always wins, and nothing is moved or shown to anyone new. The model is a stand-in that
+//! answers by keyword and writes down what it was sent.
+
+use ergon_rs::auth::Role;
+use ergon_rs::{filing, import, shared_files, Config};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// A model that files by keyword (or fails when `broken`). Returns its address, what it was sent and how many calls it got.
+fn clerk(broken: bool) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", l.local_addr().unwrap());
+    let (seen, calls) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)));
+    let (s, c) = (seen.clone(), calls.clone());
+    std::thread::spawn(move || {
+        for st in l.incoming().flatten() {
+            let mut r = BufReader::new(st.try_clone().unwrap());
+            let mut len = 0usize;
+            loop {
+                let mut h = String::new();
+                if r.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" { break; }
+                if let Some(v) = h.to_lowercase().strip_prefix("content-length:") { len = v.trim().parse().unwrap_or(0); }
+            }
+            let mut body = vec![0u8; len];
+            let _ = r.read_exact(&mut body);
+            let sent: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let list = sent["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or("").to_string();
+            s.lock().unwrap().push(list.clone());
+            c.fetch_add(1, Ordering::SeqCst);
+            let items: Vec<String> = list.split("\n").fold(Vec::new(), |mut v, line| {
+                if line.chars().next().is_some_and(|c| c.is_ascii_digit()) { v.push(line.to_lowercase()); } else if let Some(last) = v.last_mut() { last.push_str(&line.to_lowercase()); }
+                v
+            });
+            let cats: Vec<&str> = items.iter().map(|t| if t.contains("quote") { "Quotes & estimates" } else if t.contains("payroll") { "people and hr" } else if t.contains("invoice") { "Invoices & payments" } else { "Reports & notes" }).collect();
+            let out = if broken { "oops".to_string() } else {
+                json!({"choices": [{"message": {"role": "assistant", "content": json!({"categories": cats}).to_string()}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string()
+            };
+            let code = if broken { "500 Internal Server Error" } else { "200 OK" };
+            let _ = (&st).write_all(format!("HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());
+        }
+    });
+    (url, seen, calls)
+}
+
+fn env(tag: &str, model: Option<&str>) -> (Config, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("ergon-filing-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let cfg = Config {
+        data_dir: root.join("data"),
+        workspace_dir: root.join("w"),
+        memory_path: root.join("data/memory.md"),
+        model_base_url: model.unwrap_or("http://127.0.0.1:9/v1").to_string(),
+        model_id: "stub".into(),
+        api_key: model.map(|_| "k".to_string()),
+    };
+    cfg.ensure_dirs().unwrap();
+    let data = cfg.data_dir.clone();
+    (cfg, data)
+}
+
+fn category_of(root: &std::path::Path, role: Role, path: &str) -> Value {
+    shared_files::list(root, role, "ada", path).first().map(|f| f["category"].clone()).unwrap_or(Value::Null)
+}
+
+#[test]
+fn files_are_filed_by_the_model_and_a_persons_pick_sticks() {
+    let (url, seen, _) = clerk(false);
+    let (cfg, root) = env("model", Some(&url));
+    let admin = Role::Admin;
+    shared_files::write(&root, admin, "ada", "Lakeside-bleachers.txt", b"Quote for 12 rows of bleachers", None).unwrap();
+    shared_files::write(&root, admin, "ada", "payroll-nov.txt", b"SECRET-SALARY-DATA", Some(&json!(["office"]))).unwrap();
+    shared_files::write(&root, admin, "ada", "misc/notes.txt", b"thoughts about the warehouse", None).unwrap();
+    assert!(category_of(&root, admin, "notes").is_null(), "a new file starts unsorted");
+
+    assert_eq!(filing::sweep(&cfg, &root), 3);
+    assert_eq!(category_of(&root, admin, "Lakeside"), "Quotes & estimates");
+    assert_eq!(category_of(&root, admin, "payroll"), "People & HR", "an answer like \"people and hr\" is read as the category");
+    assert_eq!(category_of(&root, admin, "notes"), "Reports & notes");
+    let sent = seen.lock().unwrap().join("\n");
+    assert!(sent.contains("payroll-nov.txt") && !sent.contains("SECRET-SALARY-DATA"), "a role-limited file is judged by name alone: {sent}");
+    assert!(sent.contains("12 rows of bleachers"), "an open file is judged by its opening words");
+    assert_eq!(shared_files::list(&root, admin, "ada", "").len(), 3, "nothing was moved or lost");
+
+    // A person's pick sticks, even over a later clerk run and a save over the file.
+    shared_files::categorize(&root, admin, "ada", "misc/notes.txt", filing::parse_choice("customers").unwrap()).unwrap();
+    shared_files::write(&root, admin, "ada", "misc/notes.txt", b"new quote text", None).unwrap();
+    filing::sweep(&cfg, &root);
+    assert_eq!(category_of(&root, admin, "notes"), "Customers & contacts");
+    // Clearing it hands the file back to the clerk.
+    shared_files::categorize(&root, admin, "ada", "misc/notes.txt", None).unwrap();
+    assert!(category_of(&root, admin, "notes").is_null());
+    filing::sweep(&cfg, &root);
+    assert_eq!(category_of(&root, admin, "notes"), "Quotes & estimates");
+
+    // Only a person who can see a file can file it, and only real categories are accepted.
+    assert!(shared_files::categorize(&root, Role::Member, "bob", "payroll-nov.txt", Some("Other")).is_err());
+    assert!(filing::parse_choice("Spaceships").is_err());
+}
+
+#[test]
+fn without_a_model_names_decide_and_the_model_files_them_again_later() {
+    let (cfg, root) = env("rules", None);
+    shared_files::write(&root, Role::Admin, "ada", "invoice-0042.txt", b"quote total due", None).unwrap();
+    shared_files::write(&root, Role::Admin, "ada", "scan-0007.txt", b"nothing helpful", None).unwrap();
+    assert_eq!(filing::sweep(&cfg, &root), 2);
+    assert_eq!(category_of(&root, Role::Admin, "invoice"), "Invoices & payments");
+    assert_eq!(category_of(&root, Role::Admin, "scan"), "Other");
+
+    let (url, _, _) = clerk(false);
+    let (with_model, _) = env("rules2", Some(&url));
+    filing::sweep(&with_model, &root);
+    assert_eq!(category_of(&root, Role::Admin, "invoice"), "Quotes & estimates", "the model reads the content and takes over from the name rules");
+    assert_eq!(category_of(&root, Role::Admin, "scan"), "Reports & notes");
+}
+
+#[test]
+fn a_model_that_fails_files_by_name_and_is_asked_once_not_for_every_file() {
+    let (url, _, calls) = clerk(true);
+    let (cfg, root) = env("broken", Some(&url));
+    for i in 0..25 {
+        shared_files::write(&root, Role::Admin, "ada", &format!("report-{i}.txt"), b"x", None).unwrap();
+    }
+    filing::sweep(&cfg, &root);
+    // One batch is tried (the model layer retries it a few times); 25 files would be three batches.
+    assert!(calls.load(Ordering::SeqCst) < 8, "stops at the first failing batch, asked {} times", calls.load(Ordering::SeqCst));
+    assert_eq!(category_of(&root, Role::Admin, "report-0"), "Reports & notes", "filed by name meanwhile");
+}
+
+#[test]
+fn imported_tables_are_filed_by_name_and_columns_and_keep_their_category() {
+    let (url, seen, _) = clerk(false);
+    let (cfg, root) = env("tables", Some(&url));
+    std::fs::write(cfg.workspace_dir.join("old.csv"), "invoice no,customer,total\nINV-1,Maple Grove,SECRET-ROW-VALUE\n").unwrap();
+    import::import_records(&cfg, &root, Role::Admin, "ada", &json!({"source": "old-books", "file": "old.csv"})).unwrap();
+    filing::sweep(&cfg, &root);
+
+    let table = |role| import::query(&root, role, "imports", None, 10).unwrap().1.into_iter().find(|t| t["source"] == "old-books").unwrap();
+    assert_eq!(table(Role::Admin)["category"], "Invoices & payments");
+    let sent = seen.lock().unwrap().join("\n");
+    assert!(sent.contains("invoice no, customer, total") && !sent.contains("SECRET-ROW-VALUE"), "only the name and columns are sent: {sent}");
+
+    let listed = shared_files::listing(&root, Role::Admin, "ada", "", "invoices");
+    assert_eq!(listed["tables"][0]["source"], "old-books");
+    assert!(shared_files::listing(&root, Role::Installer, "bob", "", "")["tables"].as_array().unwrap().is_empty(), "roles that cannot read imported data never see its tables");
+
+    import::categorize(&root, Role::Admin, "old-books", Some("Customers & contacts")).unwrap();
+    import::import_records(&cfg, &root, Role::Admin, "ada", &json!({"source": "old-books", "file": "old.csv"})).unwrap();
+    filing::sweep(&cfg, &root);
+    assert_eq!(table(Role::Admin)["category"], "Customers & contacts", "a person's pick survives importing the table again");
+    assert!(import::categorize(&root, Role::Installer, "old-books", None).is_err());
+}
+
+#[test]
+fn the_agent_tool_lists_categories_and_files_on_request() {
+    let (cfg, root) = env("tool", None);
+    shared_files::write(&root, Role::Admin, "ada", "price-list.txt", b"2026 prices", None).unwrap();
+    filing::sweep(&cfg, &root);
+    let ask = |args: Value| shared_files::tool(&cfg, &root, Role::Admin, "ada", &args).map(|s| serde_json::from_str::<Value>(&s).unwrap());
+    assert_eq!(ask(json!({"action": "list"})).unwrap()["files"][0]["category"], "Products & prices");
+    ask(json!({"action": "categorize", "path": "price-list.txt", "category": "Contracts and legal"})).unwrap();
+    assert_eq!(ask(json!({"action": "list", "category": "contracts"})).unwrap()["files"][0]["path"], "price-list.txt");
+    assert!(ask(json!({"action": "list", "category": "orders"})).unwrap()["files"].as_array().unwrap().is_empty());
+    assert!(ask(json!({"action": "categorize", "path": "price-list.txt", "category": "Spaceships"})).is_err());
+}
