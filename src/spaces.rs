@@ -535,6 +535,11 @@ fn share_from_computer(w: &Who, args: &Value, path: &str) -> Result<Value, Strin
     let (node, name) = crate::desktop_control::connected_computer_of(w.root, w.me).ok_or("your computer is not connected to Ergon right now: open Ergon on it, then share again")?;
     let found = crate::remote_tunnel::rpc_call_from_control(&node, "fs.list", json!({"path": path}), w.me, "employee", None, 20_000).map_err(|e| format!("could not open {path} on {name}: {e}"))?;
     let real = found["root"].as_str().unwrap_or(path).trim_start_matches(r"\\?\").to_string();
+    // A copy this big would take minutes and fill the box: ask for a smaller folder before anything is copied.
+    let bytes: u64 = found["files"].as_array().into_iter().flatten().filter_map(|f| f["bytes"].as_u64()).sum();
+    if found["complete"].as_bool() != Some(true) || bytes > 200 * 1024 * 1024 {
+        return Err(format!("{real} is too big to share (more than 5,000 files or 200 MB): pick a smaller folder inside it"));
+    }
     let leaf = real.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or("").to_string();
     let title = crate::truncate(args["title"].as_str().unwrap_or("").trim(), 80);
     let title = if title.is_empty() { if leaf.is_empty() { "Shared space".to_string() } else { leaf.clone() } } else { title };
@@ -545,13 +550,13 @@ fn share_from_computer(w: &Who, args: &Value, path: &str) -> Result<Value, Strin
             let id = format!("sp-{}", crate::new_thread_id());
             let s = Space { id: id.clone(), title, host: w.me.to_string(), folder: slug(&leaf), members: BTreeMap::new(), link: None, created_ms: now_millis(), closed: false, device: Some(crate::space_device::Home { node, path: real.clone(), name: name.clone() }) };
             std::fs::create_dir_all(dir(w.root, &id)).map_err(|e| e.to_string())?;
-            save(w.root, &s)?;
-            if let Err(e) = crate::space_device::pull(w.root, &s, true) {
+            // The space is only recorded once the copy is whole: the background sync must never find a half-made one.
+            if let Err(e) = crate::space_device::pull(w.root, &s, true).and_then(|_| save(w.root, &s)) {
                 let _ = std::fs::remove_dir_all(dir(w.root, &id));
                 return Err(format!("could not copy {real} from {name}: {e}"));
             }
             let _ = store(w.root, &id);
-            audit(w.root, &id, w.me, "shared", &format!("a folder on {name}"));
+            audit(w.root, &id, w.me, "shared", &format!("the folder {leaf} on {name}"));
             s
         }
     };
@@ -605,7 +610,8 @@ pub fn state(w: &Who, id: &str) -> Result<Value, String> {
     let recent: Vec<Value> = all[all.len().saturating_sub(40)..].iter().rev().map(|c| named(c, w.people)).collect();
     let link = s.link.as_ref().map(|(t, a)| if s.host == w.me { json!({"role": a.as_str(), "path": format!("#space={id}&t={t}")}) } else { json!({"role": a.as_str()}) });
     Ok(json!({"space": {"id": s.id, "title": s.title, "host": s.host, "host_name": name_of(w.people, &s.host), "folder": s.folder, "you": w.me, "you_can": level.as_str(), "you_host": s.host == w.me, "link": link,
-        "computer": s.device.as_ref().map(|h| json!({"name": h.name, "online": crate::space_device::online(&s), "synced_ms": crate::space_device::synced_ms(w.root, id), "path": (s.host == w.me).then_some(&h.path)}))},
+        "computer": s.device.as_ref().map(|h| json!({"name": h.name, "online": crate::space_device::online(&s), "synced_ms": crate::space_device::synced_ms(w.root, id), "path": (s.host == w.me).then_some(&h.path),
+            "folder": h.path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next(), "left_out": crate::space_device::left_out(w.root, id)}))},
         "members": members, "messages": messages, "changes": recent, "conflicts": files::conflicts(&sdir), "files": files::files(&folder)}))
 }
 

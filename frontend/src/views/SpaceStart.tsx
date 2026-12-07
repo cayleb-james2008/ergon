@@ -18,6 +18,7 @@ export function SpaceStart({ files, onShared, onCancel }: { files: WorkspaceFile
   const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
   const [picks, setPicks] = useState<Record<string, "" | SpaceRole>>({});
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
 
   useEffect(() => {
     void coworkers().then((r) => r.ok && setPeople(r.data.people));
@@ -27,9 +28,11 @@ export function SpaceStart({ files, onShared, onCancel }: { files: WorkspaceFile
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
+    setProblem("");
     const made = await spaceAct<{ space: string }>({ action: "share", title: title.trim() || undefined, folder: (where === "computer" ? onPc : folder.trim()) || undefined });
     if (!made.ok) {
       setBusy(false);
+      setProblem(made.error || "Could not share that folder.");
       toast.error(made.error || "Could not share that folder.");
       return;
     }
@@ -101,9 +104,13 @@ export function SpaceStart({ files, onShared, onCancel }: { files: WorkspaceFile
           <p className="mt-2 text-xs text-ink-2">Look: read and watch. Suggest: their agent proposes and you accept. Edit: their agent changes the files.</p>
         </div>
 
-        <div className="flex gap-2">
-          <Button type="submit" loading={busy} disabled={where === "computer" && !onPc}>Share</Button>
-          <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
+        <div className="flex flex-col gap-3">
+          {problem && <p role="alert" className="rounded-lg bg-board px-4 py-3 text-sm text-ink">{problem.charAt(0).toUpperCase() + problem.slice(1)}</p>}
+          {busy && where === "computer" && <p className="text-sm text-ink-2" aria-live="polite">Copying the folder from your computer. A big folder can take a minute.</p>}
+          <div className="flex gap-2">
+            <Button type="submit" loading={busy} disabled={where === "computer" && !onPc}>Share</Button>
+            <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
+          </div>
         </div>
       </form>
     </section>
@@ -150,7 +157,7 @@ function ComputerPicker({ onPick }: { onPick: (path: string) => void }) {
         <p className="min-w-0 truncate text-sm text-ink" title={dir.path}>{here ? tail(dir.path) : `Folders on ${dir.computer}`}</p>
         <div className="flex shrink-0 items-center gap-1">
           {dir.parent && <Button type="button" size="sm" variant="ghost" onClick={() => void open(dir.parent!)} className="gap-1.5 text-sm font-normal text-ink-2"><ChevronUp className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />Up</Button>}
-          {here && dir.path !== picked && <Button type="button" size="sm" variant="outline" onClick={() => use(dir.path)}>Use this folder</Button>}
+          {!dir.wide && dir.path !== picked && <Button type="button" size="sm" variant="outline" onClick={() => use(dir.path)}>Use this folder</Button>}
         </div>
       </div>
       {dir.dirs.length === 0 ? (
@@ -167,7 +174,7 @@ function ComputerPicker({ onPick }: { onPick: (path: string) => void }) {
         </ul>
       )}
       <p className="flex items-center gap-2 border-t border-hairline px-4 py-2.5 text-sm text-ink-2" aria-live="polite">
-        {picked ? <><Check className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /><span className="min-w-0 truncate" title={picked}>Sharing <span className="font-medium text-ink">{tail(picked)}</span> on {dir.computer}</span></> : "Open folders, then choose the one to share."}
+        {picked ? <><Check className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /><span className="min-w-0 truncate" title={picked}>Sharing <span className="font-medium text-ink">{tail(picked)}</span> on {dir.computer}</span></> : dir.wide && here ? "That folder holds too much to share. Open a folder inside it." : "Open folders, then choose the one to share."}
       </p>
     </div>
   );

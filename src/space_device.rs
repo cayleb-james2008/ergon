@@ -101,8 +101,14 @@ fn load(sdir: &Path) -> BTreeMap<String, Mark> {
 fn save(sdir: &Path, s: &Space, marks: &BTreeMap<String, Mark>, synced: bool) {
     let old: Value = std::fs::read_to_string(record_path(sdir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let files: serde_json::Map<String, Value> = marks.iter().map(|(k, m)| (k.clone(), json!({"sha": m.sha, "bytes": m.bytes, "remote": m.remote_mtime, "local": m.local_mtime}))).collect();
-    let v = json!({"host": s.host, "files": files, "synced_ms": if synced { json!(now_millis()) } else { old["synced_ms"].clone() }});
+    let v = json!({"host": s.host, "files": files, "left_out": old["left_out"], "synced_ms": if synced { json!(now_millis()) } else { old["synced_ms"].clone() }});
     let _ = atomic_write_bytes(&record_path(sdir), v.to_string().as_bytes());
+}
+
+/// Files on the computer that are not shared because they are too big to copy, so the screen can say so.
+pub fn left_out(root: &Path, id: &str) -> Vec<String> {
+    let v: Value = std::fs::read_to_string(record_path(&spaces::dir(root, id))).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    v["left_out"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect()
 }
 
 pub fn synced_ms(root: &Path, id: &str) -> u64 {
@@ -175,6 +181,14 @@ pub fn pull(root: &Path, s: &Space, first: bool) -> Result<usize, String> {
         }
     }
     save(&sdir, s, &marks, true);
+    if complete {
+        let too_big: Vec<&String> = remote.iter().filter(|(_, v)| v.0 > MAX_SYNC_FILE).map(|(k, _)| k).collect();
+        let mut rec: Value = std::fs::read_to_string(record_path(&sdir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        if rec["left_out"] != json!(too_big) {
+            rec["left_out"] = json!(too_big);
+            let _ = atomic_write_bytes(&record_path(&sdir), rec.to_string().as_bytes());
+        }
+    }
     if first {
         files::begin(&sdir, &mirror);
     } else {
@@ -323,6 +337,13 @@ pub fn after_tool() -> Result<(), String> {
 pub fn watch(root: PathBuf) {
     static UP: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
     let _ = std::thread::Builder::new().name("ergon-space-sync".to_string()).spawn(move || {
+        // A share that was cut off (the box stopped mid-copy) leaves a folder with no record: nothing can show it, so clear it.
+        for e in std::fs::read_dir(root.join("spaces")).into_iter().flatten().flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|a| a > std::time::Duration::from_secs(3600)));
+            if old && e.path().is_dir() && !e.path().join("space.json").exists() {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
         let mut last: HashMap<String, std::time::Instant> = HashMap::new();
         while !crate::server::shutdown_requested() {
             std::thread::sleep(std::time::Duration::from_secs(2));

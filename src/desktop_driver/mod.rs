@@ -441,12 +441,15 @@ fn within_root(args: &Value) -> Result<Value, String> {
 pub fn run_fs_list(args: &Value) -> Result<Value, String> {
     const MAX_LISTED: usize = 5000;
     let root = folder_here(args["path"].as_str().unwrap_or(""))?;
+    if let Some(what) = too_wide(&root) {
+        return Err(format!("{} is {what}: share a folder inside it instead", shown(&root)));
+    }
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let (mut files, mut stack, mut complete) = (Vec::new(), vec![root.clone()], true);
     while let Some(dir) = stack.pop() {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
-            if e.file_name().to_string_lossy().starts_with('.') || meta.file_type().is_symlink() || is_sensitive_fs_path(&e.path()) {
+            if e.file_name().to_string_lossy().starts_with('.') || hidden_by_system(&meta) || meta.file_type().is_symlink() || is_sensitive_fs_path(&e.path()) {
                 continue;
             }
             if meta.is_dir() {
@@ -482,9 +485,48 @@ fn folder_here(raw: &str) -> Result<std::path::PathBuf, String> {
 /// The folders inside one folder (home to begin with), for choosing what to share.
 pub fn run_fs_dirs(args: &Value) -> Result<Value, String> {
     let here = folder_here(args["path"].as_str().filter(|p| !p.trim().is_empty()).unwrap_or("~"))?;
-    let mut dirs: Vec<String> = std::fs::read_dir(&here).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.') && !is_sensitive_fs_path(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut dirs: Vec<String> = std::fs::read_dir(&here).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.') && !e.metadata().is_ok_and(|m| hidden_by_system(&m)) && !is_sensitive_fs_path(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     dirs.sort_by_key(|d| d.to_lowercase());
-    Ok(json!({"ok": true, "path": shown(&here), "parent": here.parent().map(shown), "dirs": dirs}))
+    Ok(json!({"ok": true, "path": shown(&here), "parent": here.parent().map(shown), "dirs": dirs, "wide": too_wide(&here)}))
+}
+
+/// Folders too wide to share: a whole drive, your user folder or anything above it, other accounts' folders, system folders.
+/// Anything inside your own user folder is fine, wherever that sits.
+fn too_wide(path: &Path) -> Option<&'static str> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).and_then(|h| Path::new(&h).canonicalize().ok());
+    too_wide_for(path, home.as_deref())
+}
+
+fn too_wide_for(path: &Path, home: Option<&Path>) -> Option<&'static str> {
+    if let Some(h) = home {
+        if h.starts_with(path) {
+            return Some("your whole user folder, or above it");
+        }
+        if path.starts_with(h) {
+            return None;
+        }
+        // Beside the user folder, under /home or C:\Users (not directly under a drive root).
+        if h.parent().is_some_and(|p| p.components().any(|c| matches!(c, std::path::Component::Normal(_)))) && h.parent() == path.parent() {
+            return Some("another account's folder");
+        }
+    }
+    let names: Vec<String> = path.components().filter_map(|c| match c { std::path::Component::Normal(n) => Some(n.to_string_lossy().to_lowercase()), _ => None }).collect();
+    match names.first().map(String::as_str) {
+        None => Some("a whole drive"),
+        Some("windows" | "program files" | "program files (x86)" | "programdata" | "$recycle.bin" | "system volume information" | "bin" | "boot" | "dev" | "etc" | "lib" | "lib64" | "proc" | "root" | "run" | "sbin" | "sys" | "usr" | "var") => Some("a system folder"),
+        _ => None,
+    }
+}
+
+/// Windows hides folders such as AppData with an attribute, not a dot.
+#[cfg(windows)]
+fn hidden_by_system(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    meta.file_attributes() & 0x6 != 0
+}
+#[cfg(not(windows))]
+fn hidden_by_system(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Takes a file out of a shared folder without losing it: it moves to the folder's `.ergon-removed`.
@@ -721,6 +763,23 @@ mod tests {
         assert_eq!(shown(Path::new(r"\\?\UNC\office\share\Quotes")), r"\\office\share\Quotes");
         assert_eq!(shown(Path::new("/home/dana/Quotes")), "/home/dana/Quotes");
         assert!(is_sensitive_fs_path(Path::new(r"C:\Users\Dana\.ssh\config")) && !is_sensitive_fs_path(Path::new(r"C:\Users\Dana\Quotes\a.txt")));
+    }
+
+    #[test]
+    fn a_whole_drive_the_users_folder_and_system_folders_cannot_be_shared() {
+        let home = Path::new("/home/dana");
+        let wide = |p: &str| too_wide_for(Path::new(p), Some(home));
+        for p in ["/", "/home", "/home/dana", "/home/bob", "/usr", "/etc/ssh", "/var/log"] {
+            assert!(wide(p).is_some(), "{p} should be too wide");
+        }
+        for p in ["/home/dana/Quotes", "/home/dana/Work/Quotes", "/data/quotes", "/srv"] {
+            assert!(wide(p).is_none(), "{p} should be fine: {:?}", wide(p));
+        }
+        // Where the user folder itself sits under a system-looking name, what is inside it is still theirs.
+        assert!(too_wide_for(Path::new("/root/Quotes"), Some(Path::new("/root"))).is_none());
+        assert!(too_wide_for(Path::new("/root"), Some(Path::new("/root"))).is_some());
+        let err = run_fs_list(&json!({"path": "/"})).unwrap_err();
+        assert!(err.contains("share a folder inside it"), "{err}");
     }
 
     #[test]

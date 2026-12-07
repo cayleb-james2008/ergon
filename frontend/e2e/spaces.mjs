@@ -171,6 +171,12 @@ try {
     await dana.getByRole("button", { name: "Share another folder" }).click();
     await dana.getByRole("heading", { name: "Share a folder", level: 1 }).waitFor({ timeout: 15000 });
     await dana.getByRole("button", { name: "On my computer" }).click();
+    // Her whole user folder and the folder above it can be looked through, never shared.
+    await dana.getByText("Open folders, then choose the one to share.").waitFor({ timeout: 10000 });
+    await dana.getByRole("button", { name: "Up", exact: true }).click();
+    await dana.getByText("That folder holds too much to share.").waitFor({ timeout: 10000 });
+    if (await dana.getByRole("button", { name: "Use this folder" }).count()) throw new Error("a folder above her own could be chosen");
+    await dana.getByRole("button", { name: path.basename(home), exact: true }).click(); // and back down to her own
     await dana.getByRole("button", { name: "Jobs", exact: true }).click();
     await dana.getByRole("button", { name: "26142", exact: true }).click();
     await dana.getByText("No folders inside.").waitFor({ timeout: 10000 }); // the folder has opened

@@ -93,7 +93,7 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
             {space.computer && (
               <p className="flex items-center gap-1.5 truncate text-sm text-ink-2" data-testid="space-computer">
                 <Laptop className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
-                <span className="truncate">Kept on {space.computer.name}</span>
+                <span className="truncate">Kept on {space.computer.name}{space.computer.folder ? ` · ${space.computer.folder}` : ""}</span>
                 <span className={cn("size-2 shrink-0 rounded-full", space.computer.online ? "bg-dot-green" : "bg-track")} aria-hidden="true" />
                 <span className="shrink-0">{space.computer.online ? "connected" : "off right now"}</span>
               </p>
@@ -343,19 +343,28 @@ function Files({ st, nameOf }: { st: SpaceState; nameOf: (id: string | null | un
   return (
     <section aria-label="Files">
       <h2 className="flex items-center gap-2 pb-2.5 text-ui font-medium text-ink"><FolderOpen className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Files<Count n={st.files.length} /></h2>
+      {!!st.space.computer?.left_out?.length && (
+        <p className="mb-2.5 text-sm text-ink-2">
+          {st.space.computer.left_out.length === 1 ? "1 file is over 10 MB, so it stays" : `${st.space.computer.left_out.length} files are over 10 MB, so they stay`} on {st.space.computer.name} and {st.space.computer.left_out.length === 1 ? "is" : "are"} not shared here: {st.space.computer.left_out.slice(0, 3).join(", ")}{st.space.computer.left_out.length > 3 ? " and more" : ""}.
+        </p>
+      )}
       {st.files.length === 0 ? (
         <Empty icon={FolderOpen} title="No files yet" description={`Files in ${st.space.folder} show here.`} />
       ) : (
         <ul className="divide-y divide-hairline rounded-lg border border-hairline bg-surface">
-          {st.files.map((f) => (
+          {st.files.map((f) => {
+            const name = f.path.split("/").pop() ?? f.path;
+            const where = f.path.slice(0, f.path.length - name.length).replace(/\/$/, "");
+            return (
             <li key={f.path} className="flex items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-ink">{f.path}</p>
-                <p className="text-xs text-ink-2 tabular-nums">{kb(f.size)}{last.get(f.path) ? ` · changed by ${nameOf(last.get(f.path)!.by)}` : ""}</p>
+                <p className="truncate text-sm font-medium text-ink" title={f.path}>{name}</p>
+                <p className="truncate text-xs text-ink-2 tabular-nums" title={f.path}>{where ? `${where} · ` : ""}{kb(f.size)}{last.get(f.path) ? ` · changed by ${nameOf(last.get(f.path)!.by)}` : ""}</p>
               </div>
               <a href={`/api/spaces/${st.space.id}/file?path=${encodeURIComponent(f.path)}`} download={f.path.split("/").pop()} className="focus-ring shrink-0 rounded-md px-2 py-1 text-sm text-ink-2 hover:bg-board hover:text-ink">Download</a>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </section>

@@ -614,6 +614,7 @@ fn share_from_pc(env: &Env, addr: SocketAddr, c: &Crew) -> (Pc, PathBuf, String)
     std::fs::write(folder.join("price.txt"), "price 100").unwrap();
     std::fs::write(folder.join("Jobs/a.txt"), "job a").unwrap();
     std::fs::write(folder.join(".hidden"), "not shared").unwrap();
+    std::fs::File::create(folder.join("video.bin")).unwrap().set_len(11 * 1024 * 1024).unwrap(); // too big to copy
     let shared = act(addr, &c.host, json!({"action": "share", "title": "Quotes", "folder": folder.to_string_lossy(), "who": "Bob", "role": "drive"}));
     assert_eq!(shared.status, 200, "{}", shared.body);
     (pc, folder, shared.json()["space"].as_str().unwrap().to_string())
@@ -627,6 +628,7 @@ fn a_folder_on_the_hosts_own_computer_is_shared_and_what_guests_do_reaches_it() 
     let s = state(addr, &c.guest, &id);
     assert_eq!((s["space"]["computer"]["name"].as_str(), s["space"]["computer"]["online"].as_bool()), (Some("Desk PC"), Some(true)), "{s}");
     assert!(s["space"]["computer"]["path"].is_null(), "only the host sees where it is on their computer");
+    assert_eq!((s["space"]["computer"]["folder"].as_str(), s["space"]["computer"]["left_out"][0].as_str()), (Some("pc-quotes"), Some("video.bin")), "the folder is named, and a file too big to copy is said so: {s}");
     let seen: Vec<&str> = s["files"].as_array().unwrap().iter().filter_map(|f| f["path"].as_str()).collect();
     assert_eq!(seen, ["Jobs/a.txt", "price.txt"], "visible files only, hidden ones stay on the computer");
     assert!(!person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces").exists(), "nothing was made in the host's workspace on the box");
@@ -649,6 +651,27 @@ fn a_folder_on_the_hosts_own_computer_is_shared_and_what_guests_do_reaches_it() 
     wait("the file to leave the computer's folder", || (!folder.join("plan.md").exists()).then_some(()));
     assert_eq!(std::fs::read_dir(folder.join(".ergon-removed")).unwrap().count(), 1);
     assert_eq!(std::fs::read_to_string(folder.join("price.txt")).unwrap(), "price 120", "their own edit stays");
+}
+
+#[test]
+fn a_whole_drive_a_user_folder_or_a_huge_folder_is_refused_before_anything_is_copied() {
+    let (env, addr) = start("pc-wide");
+    let c = people(addr);
+    let _pc = pair_pc(&env, &c.ids[1]);
+    let spaces_before = std::fs::read_dir(env.cfg.data_dir.join("spaces")).map_or(0, |d| d.count());
+    for (path, why) in [("/", "share a folder inside it"), ("~", "share a folder inside it"), ("/etc", "system folder")] {
+        let r = act(addr, &c.host, json!({"action": "share", "folder": path}));
+        assert_eq!(r.status, 400, "{path}: {}", r.body);
+        assert!(r.body.contains(why), "{path}: {}", r.body);
+    }
+    let big = env.root.join("pc-big");
+    std::fs::create_dir_all(&big).unwrap();
+    std::fs::File::create(big.join("video.bin")).unwrap().set_len(201 * 1024 * 1024).unwrap();
+    let r = act(addr, &c.host, json!({"action": "share", "folder": big.to_string_lossy()}));
+    assert!(r.status == 400 && r.body.contains("too big to share"), "{}: {}", r.status, r.body);
+    // Nothing was made on the box, not even a half-copied folder.
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(std::fs::read_dir(env.cfg.data_dir.join("spaces")).map_or(0, |d| d.count()), spaces_before);
 }
 
 #[test]

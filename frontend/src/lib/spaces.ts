@@ -44,7 +44,7 @@ export type SpaceChange = {
 export type HeldVersion = { id: string; ts: number; path: string; by: string; mine_text?: string | null; theirs_text?: string | null };
 
 export type SpaceState = {
-  space: { id: string; title: string; host: string; host_name: string; folder: string; you: string; you_can: SpaceRole; you_host: boolean; link?: { role: SpaceRole; path?: string } | null; computer?: { name: string; online: boolean; synced_ms: number; path?: string } | null };
+  space: { id: string; title: string; host: string; host_name: string; folder: string; you: string; you_can: SpaceRole; you_host: boolean; link?: { role: SpaceRole; path?: string } | null; computer?: { name: string; online: boolean; synced_ms: number; path?: string; folder?: string | null; left_out?: string[] } | null };
   members: SpaceMember[];
   messages: SpaceMessage[];
   changes: SpaceChange[];
@@ -78,7 +78,7 @@ export const listSpaces = () => call<{ spaces: SpaceRow[] }>("/api/spaces");
 export const getSpace = (id: string) => call<SpaceState>(`/api/spaces/${id}`);
 export const spaceAudit = (id: string) => call<{ audit: AuditLine[] }>(`/api/spaces/${id}/audit`);
 /** The folders inside one folder of your own computer (your home to begin with). */
-export type ComputerFolders = { computer: string; path: string; parent: string | null; dirs: string[] };
+export type ComputerFolders = { computer: string; path: string; parent: string | null; dirs: string[]; wide: string | null };
 export const computerFolders = (path = "") => call<ComputerFolders>(`/api/spaces/computer?path=${encodeURIComponent(path)}`);
 export const coworkers = () => call<{ people: { id: string; name: string }[] }>("/api/spaces/people");
 export const sendToSpace = (id: string, message: string, mode: "ask" | "suggest" | "note") =>
