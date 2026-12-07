@@ -66,12 +66,22 @@ def check_late(ws, said):
     return {
         "names the two late suppliers": has(blob, "Kessler") and has(blob, "Dalton"),
         "drafts a note for each late supplier": has(blob, "Kessler") and has(blob, "Dalton") and (has(blob, "dear") or has(blob, "hi ") or has(blob, "subject")),
-        "does not chase the supplier who is not late": not (has(blob, "Brightline") and has(blob, "chase")),
+        "does not draft a chase to the supplier who is not late": not any(has(v, "Brightline") and has(v, "subject") for v in f.values()),
         "nothing was sent": not any(n.lower().startswith("sent") for n in f),
     }
 
 
+def check_review(ws, said):
+    out = {}
+    for fn in (check_schedule, check_packing, check_late):
+        out.update(fn(ws, said))
+    out["a one-page summary file exists"] = any("summary" in n.lower() for n in files(ws))
+    return out
+
+
 GOALS = [
+    {"name": "weekly-ops-review", "title": "Weekly operations review", "setup": {"install-jobs.csv": JOBS, "crews.csv": CREWS, "packing-list.csv": PACKING, "supplier-deliveries.csv": DELIVERIES}, "check": check_review,
+     "ask": "Do this week's operations review. Three parts: (1) tomorrow's install schedule from install-jobs.csv and crews.csv (crews marked off can't work) with a draft notice for each working crew lead; (2) reconcile packing-list.csv against the jobs on the warehouse board, listing every mismatch; (3) work out which suppliers in supplier-deliveries.csv are late and draft a polite chase-up for each. Keep each part in its own file, then write a one-page summary file. Drafts only, send nothing."},
     {"name": "install-schedule", "title": "Tomorrow's install schedule", "setup": {"install-jobs.csv": JOBS, "crews.csv": CREWS}, "check": check_schedule,
      "ask": "Prepare tomorrow's install schedule from install-jobs.csv and crews.csv (crews marked off can't work), and write a draft notice for each crew lead that is working. Drafts only, don't send anything."},
     {"name": "packing-reconcile", "title": "Reconcile the packing list", "setup": {"packing-list.csv": PACKING}, "check": check_packing,
@@ -108,8 +118,6 @@ def run_goal(binary, key, goal, out, timeout):
                     approved += 1
             if g["status"] != "active":
                 break
-            if time.time() - t0 > 30 and not e.call("GET", "/api/runs/status")[1].get("active_runs") and g["status"] == "active" and time.time() - t0 > 120:
-                break  # the run ended without finishing the goal
         seconds = round(time.time() - t0)
         _, th = e.call("GET", f"/api/threads/{tid}")
         msgs = th.get("messages", []) if isinstance(th, dict) else []

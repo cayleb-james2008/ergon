@@ -442,6 +442,17 @@ pub fn note_helper(person_data_dir: &Path, thread_id: &str, helper: &str) {
     });
 }
 
+/// Progress the harness sees for itself (a file written, a helper started), so milestones
+/// show even when the model forgets to report them.
+pub fn note_by_thread(person_data_dir: &Path, thread_id: &str, note: &str) {
+    if thread_id.is_empty() {
+        return;
+    }
+    if let Some(g) = list_goals(person_data_dir).into_iter().find(|g| g.thread_id == thread_id && g.status == "active") {
+        let _ = note_goal(person_data_dir, &g.id, note, false);
+    }
+}
+
 pub fn get_goal(person_data_dir: &Path, goal_id: &str) -> Option<GoalCard> {
     list_goals(person_data_dir).into_iter().find(|g| g.id == goal_id)
 }

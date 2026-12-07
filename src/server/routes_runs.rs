@@ -1236,7 +1236,11 @@ pub(super) fn try_route_runs_and_chat(
                 let rt_bg = runtime.clone();
                 let ctx_bg = ctx.clone();
                 let tid_bg = thread_id.clone();
-                let msg_bg = message.clone();
+                // The goal's rules ride with the request, where the model reads them first.
+                let msg_bg = match &goal_id {
+                    Some(gid) => format!("{message}\n\n(Tracked goal {gid}, running in the background. First write a short plan, then report each milestone with goal_progress, and start helpers with swarm add for parts that can run side by side. Finish with goal_progress done:true.)"),
+                    None => message.clone(),
+                };
                 let hist_bg = history.clone();
                 let rid_bg = run_id.clone();
                 let goal_bg = goal_id.clone();

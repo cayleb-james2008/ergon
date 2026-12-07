@@ -4087,6 +4087,9 @@ fn run_loop(
                     }
                     goal_loops::note_helper(&cfg.data_dir, thread_id, id);
                 }
+                if ok && args["action"].as_str() == Some("add") {
+                    goal_loops::note_by_thread(&cfg.data_dir, thread_id, &format!("Started helper {}", args["name"].as_str().unwrap_or("")));
+                }
             }
             if dynamic_skills.contains(&tool)
                 && !ledger.used_artifacts.iter().any(|a| a == &tool)
@@ -4292,6 +4295,9 @@ fn run_loop(
             }
         }
 
+        for p in &ledger.written[prev_written_len..] {
+            goal_loops::note_by_thread(&cfg.data_dir, thread_id, &format!("Wrote {}", p.rsplit('/').next().unwrap_or(p)));
+        }
         if let Some(lctx) = live {
             let newly_written: Vec<String> = ledger.written[prev_written_len..].to_vec();
             for p in &newly_written {
