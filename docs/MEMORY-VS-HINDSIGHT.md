@@ -52,7 +52,7 @@ Memory meaning-search uses `minishlab/potion-base-8M` once its three files (31 M
 
 - Licence: MIT. Distilled from BAAI/bge-base-en-v1.5 (MIT) on C4 (ODC-BY, and Common Crawl's terms of use apply to its content). Not checked: Common Crawl's terms in full, and what the teacher itself was trained on (its card does not list the English pairs). The other candidate, blink-8M, is also MIT but was tuned afterwards on pairs that include MS MARCO, which is licensed for non-commercial research, so it was not chosen; it scored within noise of this one.
 - Files are fetched once from one fixed commit and kept only if their size and SHA-256 match (`PINS` in `embed_model.rs`).
-- Measured on 52 invented company questions worded differently from the memories (`tests/fixtures/memory_recall_bench.json`, `cargo test real_model -- --ignored`): the right memory first 77% of the time (hashed vectors: 62%), in the top three 85% (79%), top five 90% (81%).
+- Measured on 52 invented company questions worded differently from the memories (`tests/fixtures/memory_recall_bench.json`, `cargo test real_model -- --ignored`): the right memory first 79% of the time (hashed vectors: 62%), in the top three 85% (79%), top five 88% (81%).
 
 ## Open
 
