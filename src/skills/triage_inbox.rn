@@ -104,7 +104,9 @@ fn classify_item(sender, subject, body) {
             next_step = "Validate line items against budget/contract and route for sign-off";
         }
     }
-    if combined.contains("please send") || combined.contains("can you") || combined.contains("could you") || combined.contains("need your") || combined.contains("review") || combined.contains("feedback") || combined.contains("schedule") || combined.contains("meeting") || combined.contains("follow up") || combined.contains("ticket") || combined.contains("bug") || subject.contains("?") || body.contains("?") {
+    // A request asked of the reader keeps a mail in Action even under a newsletter or FYI subject.
+    let asked = combined.contains("please send") || combined.contains("please confirm") || combined.contains("confirm by") || combined.contains("can you") || combined.contains("could you") || combined.contains("need your") || combined.contains("let me know") || combined.contains("rsvp") || combined.contains("reply by");
+    if asked || combined.contains("review") || combined.contains("feedback") || combined.contains("schedule") || combined.contains("meeting") || combined.contains("follow up") || combined.contains("ticket") || combined.contains("bug") || subject.contains("?") || body.contains("?") {
         has_action = true;
         score = score + 20;
         reasons.push("direct request/question");
@@ -118,8 +120,8 @@ fn classify_item(sender, subject, body) {
     }
 
     // FYI dampening triggers
-    if combined.contains("newsletter") || combined.contains("digest") || combined.contains("no-reply") || combined.contains("noreply") || combined.contains("automated notification") || combined.contains("release notes") || combined.contains("fyi:") || combined.contains("[fyi]") || combined.contains("weekly update") {
-        if !has_urgent {
+    if combined.contains("newsletter") || combined.contains("digest") || combined.contains("no-reply") || combined.contains("noreply") || combined.contains("automated notification") || combined.contains("release notes") || combined.contains("fyi:") || combined.contains("[fyi]") || combined.contains("just fyi") || combined.contains("for your information") || combined.contains("weekly update") {
+        if !has_urgent && !asked {
             has_action = false;
             score = 15;
             reasons.push("informational/automated");
@@ -249,7 +251,14 @@ fn parse_text_items(normalized) {
                 cur_body = String::new();
             }
             cur_cite = `[L${line_no}]`;
-            cur_subject = line.replace("### ", "").replace("## ", "").trim();
+            let heading = line.replace("### ", "").replace("## ", "").trim();
+            // "## From: Name <mail>" opens a message from that sender.
+            if heading.to_lowercase().starts_with("from:") {
+                cur_sender = match heading.split_once(":") { Some((_, v)) => v.trim(), None => "Unknown" };
+                cur_subject = "";
+            } else {
+                cur_subject = heading;
+            }
             has_cur = true;
             continue;
         }

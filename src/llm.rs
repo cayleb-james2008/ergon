@@ -493,6 +493,14 @@ fn ran_on(text: &str, len_before: usize) -> bool {
         && !text[objects.byte_offset()..].trim().is_empty()
 }
 
+/// Whether a streamed reply is stuck on one short piece, over and over. Seen with a real model: 200 KB of the same
+/// tag, three minutes of waiting. What came before it is judged like any other reply.
+fn stuck(text: &str) -> bool {
+    let b = text.as_bytes();
+    let Some(tail) = b.len().checked_sub(3000).map(|from| &b[from..]) else { return false };
+    (1..=100).any(|p| tail[p..] == tail[..tail.len() - p])
+}
+
 fn finalize_sse_reply(
     content_buf: &str,
     tool_calls: &BTreeMap<usize, SseToolCallAccum>,
@@ -730,6 +738,19 @@ thread_local! {
 /// Whether this thread's next model call is worth thinking through (used by `ERGON_REASONING_EFFORT=auto`).
 pub fn think_next_step(on: bool) {
     THINK.with(|t| t.set(on));
+}
+
+/// Whether a failed call is the service's passing trouble (overloaded, rate limited, unreachable).
+pub fn may_pass(friendly: &str) -> bool {
+    ["The AI model service is busy", "The AI model service is having trouble", "Ergon could not reach the AI model"]
+        .iter()
+        .any(|p| friendly.starts_with(p))
+}
+
+/// How long a task waits for a service in trouble before it gives up. A model on this computer is down, not busy.
+pub fn patience(cfg: &Config) -> std::time::Duration {
+    let secs = std::env::var("ERGON_MODEL_PATIENCE_SECS").ok().and_then(|v| v.trim().parse().ok());
+    std::time::Duration::from_secs(secs.unwrap_or(if crate::is_loopback_url(&cfg.model_base_url) { 0 } else { 120 }))
 }
 
 pub fn call_model_with_usage_streaming(
@@ -1038,7 +1059,7 @@ fn call_model_inner(
                     stream_target,
                 )
             };
-            if done || ran_on(&content_buf, len_before) {
+            if done || ran_on(&content_buf, len_before) || (content_buf.len() > len_before && stuck(&content_buf)) {
                 break;
             }
         }
@@ -1255,7 +1276,17 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_model_reply, ran_on};
+    use super::{parse_model_reply, ran_on, stuck};
+
+    #[test]
+    fn a_reply_stuck_on_one_piece_is_noticed() {
+        let call = "I will fix the quote.<tool_call>patch_file<arg_key>path";
+        assert!(stuck(&format!("{call}{}", "</arg_key:6124c78e>".repeat(200))));
+        assert!(!stuck(&format!("{call}{}", "</arg_key:6124c78e>".repeat(20))), "a short repeat is still a reply");
+        let table: String = (0..400).map(|n| format!("| KS-{n} | chair | {} |\n", n * 3)).collect();
+        assert!(!stuck(&table), "rows that differ are work, not a loop");
+    }
+
     use serde_json::json;
 
     #[test]

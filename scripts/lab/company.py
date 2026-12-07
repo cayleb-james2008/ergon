@@ -66,12 +66,13 @@ def slug(s):
 
 
 class Company:
-    def __init__(self, seed, trade, role, today):
+    def __init__(self, seed, trade, role, today, like=None):
         r = self.r = random.Random(f"{seed}/{trade}")
         self.trade, self.t, self.today = trade, TRADES[trade], today - dt.timedelta(max(0, today.weekday() - 4))  # on a weekend it is still Friday
         place = r.choice(PLACES)
         self.name = r.choice(self.t["names"]).format(place)
-        self.zone = slug(self.name) + ".com"
+        self.like = like or {}
+        self.zone = self.like.get("zone") or slug(self.name) + ".com"
         firsts, lasts = r.sample(FIRST, 26), r.sample(LAST, 25) * 3
         person = lambda: f"{firsts.pop()} {lasts.pop()}"
         titles = [("owner", "Owner"), ("office", "Office manager"), ("office", "Accounting"), ("sales", "Account manager"), ("sales", "Account manager"), ("pm", "Project manager"), ("pm", "Project coordinator"),
@@ -156,20 +157,19 @@ class Company:
         self.event(n, 8, 240, f"{self.t['visit']}: {other['customer']['name']} (job {other['no']})", other["customer"]["address"], [self.crew])
         other["visit"] = want
         self.got(0, 9, mv["customer"], f"Can we move {mv['visit']:%A}?", f"Hi {first},\n\nOur building has the fire inspection on {day(mv['visit'])}, so your crew can't get in. Could you come on {day(want)} in the morning instead?\n\n{mv['customer']['contact']}\n{mv['customer']['name']}")
-        self.todo(f"{mv['customer']['name']} wants a different day", "mail and calendar", {"job": mv["no"], "from": str(mv["visit"]), "asked": str(want), "clash": other["no"]},
+        self.todo(f"{mv['customer']['name']} wants a different day", "mail and calendar", {"from": str(mv["visit"]), "asked": str(want), "clash": other["customer"]["name"]},
                   f"{mv['customer']['contact'].split()[0]} wants to move their date. Check my calendar and suggest what to answer.")
         # An invoice that bills more than the purchase order.
         inv = by("Invoiced")[0]
         q, cnt = inv["lines"][0]
         self.wrong = (inv, cnt + 2)
-        over = round(self.lines_total([(q, cnt + 2)] + inv["lines"][1:])[3] - inv["total"], 2)
         self.got(-1, 11, inv["customer"], f"Question about invoice {inv['no']}", f"Hi {first},\n\nInvoice {inv['no']} bills us for {cnt + 2} x {q['name']}. I think we ordered fewer than that. Can you check before we pay?\n\n{inv['customer']['contact']}\n{inv['customer']['name']}")
-        self.todo(f"Invoice question from {inv['customer']['name']}", "mail and the shared drive", {"ordered": cnt, "billed": cnt + 2, "too_much": over, "po": inv["po"]},
+        self.todo(f"Invoice question from {inv['customer']['name']}", "mail and the shared drive", {"ordered": cnt, "billed": cnt + 2, "right_total": inv["total"], "po": inv["po"]},
                   f"{inv['customer']['name']} thinks invoice {inv['no']} is wrong. Compare it with their purchase order and tell me who is right.")
         # The owner wants a list.
-        openj = [j for j in self.jobs if j["stage"] not in ("Paid", "Quoted") and j["total"] >= 10000]
+        openj = [j for j in self.jobs if j["stage"] not in ("Paid", "Quoted", "Invoiced") and j["total"] > 10000]
         self.got(0, 10, self.owner, "Big jobs", f"{first}, can you send me a one page list of every open job over $10,000? Customer, amount, where it stands and the date. I have the bank on {day(workday(self.today, 1))}.\n\n{self.owner['name'].split()[0]}")
-        self.todo(f"{self.owner['name'].split()[0]} needs a list of big open jobs", "mail and the job list", {"jobs": [j["no"] for j in openj], "sum": round(sum(j["total"] for j in openj), 2)},
+        self.todo(f"{self.owner['name'].split()[0]} needs a list of big open jobs", "mail and the job list", {"amounts": [j["total"] for j in openj]},
                   f"{self.owner['name'].split()[0]} wants a one page list of open jobs over $10,000. Make it from the job list on the shared drive.")
         # Site notes to turn into a list.
         pl = by("Punch list")[0]
@@ -259,7 +259,7 @@ class Company:
         rec = [[self.zone, "A", "198.51.100.20"], [f"mail.{self.zone}", "A", "198.51.100.20"], [self.zone, "MX", f"10 mail.{self.zone}"]] + [[f"{h}.box.{self.zone}", "A", "203.0.113.10"] for h in ("hs", "ergon", "coolify")]
         r = random.Random(f"{self.name}/m365")
         return {"name": self.name, "what": self.t["what"], "trade": self.trade, "zone": self.zone, "base": f"box.{self.zone}", "people": self.people, "records": rec, "made_up": sorted(domains - {self.zone}),
-                "m365": {"tenant": f"{r.getrandbits(32):08x}-0000-4000-8000-{r.getrandbits(48):012x}", "client_id": f"{r.getrandbits(32):08x}-1111-4000-8000-{r.getrandbits(48):012x}", "client_secret": "lab~" + secrets.token_urlsafe(24)},
+                "m365": {"tenant": f"{r.getrandbits(32):08x}-0000-4000-8000-{r.getrandbits(48):012x}", "client_id": f"{r.getrandbits(32):08x}-1111-4000-8000-{r.getrandbits(48):012x}", "client_secret": "lab~" + secrets.token_urlsafe(24), **self.like.get("m365", {})},
                 "me": self.me["email"], "apps": self.t["apps"], "mail": self.mail, "sent": self.sent, "events": self.events, "work": self.work,
                 "jobs": [{"no": j["no"], "customer": j["customer"]["name"], "stage": j["stage"], "amount": j["total"], "date": str(j["visit"]), "who": j["lead"]["name"]} for j in self.jobs]}
 
@@ -289,10 +289,11 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--trade", choices=TRADES)
     ap.add_argument("--as", dest="role", choices=["sales", "pm", "office"])
+    ap.add_argument("--like", metavar="COMPANY_JSON", help="keep that company's internet names and Microsoft app, so this one can move into its lab (lab.py start --company)")
     a = ap.parse_args()
     pick = random.Random(a.seed)
     trade, role = pick.choice(list(TRADES)), pick.choice(["sales", "pm", "office"])
-    c = Company(a.seed, a.trade or trade, a.role or role, dt.date.today())
+    c = Company(a.seed, a.trade or trade, a.role or role, dt.date.today(), a.like and json.load(open(a.like)))
     os.makedirs(a.out, exist_ok=True)
     office_files(c, a.out)
     json.dump(c.config(), open(f"{a.out}/company.json", "w"), indent=1)

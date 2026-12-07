@@ -727,6 +727,11 @@ pub(super) fn serve_inner(
                 .name("ergon-boot-resume".to_string())
                 .stack_size(2 * 1024 * 1024)
                 .spawn(move || {
+                    // The job is told about the person's files only if their computer is back.
+                    if let Some((person, _)) = queue.first() {
+                        let patience = std::time::Duration::from_secs(45);
+                        crate::desktop_control::wait_for_computer(&st_bg.cfg.data_dir, &person.id, patience);
+                    }
                     for (person, claimed) in queue {
                         let _ = execute_resumed_run(&st_bg, &person, &claimed);
                     }

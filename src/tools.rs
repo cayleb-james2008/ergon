@@ -258,7 +258,7 @@ pub fn sandbox_path_resolving(
 /// is "Research - <topic>.md"), so a whitespace tokenizer cannot
 /// represent them — instead each extension occurrence expands
 /// leftwards over filename characters (letters, digits, spaces, and
-/// `. _ - /`), and every word-boundary suffix is a candidate, longest
+/// `. _ - / & , ( ) ' # +`, as in "Garza & Sons.md"), and every word-boundary suffix is a candidate, longest
 /// first: "wrote Weekly Report.md" yields ["wrote Weekly Report.md",
 /// "Weekly Report.md", "Report.md"]. Callers resolve candidates
 /// against the files that actually exist / were written; the longest
@@ -285,24 +285,26 @@ pub fn mention_candidates(text: &str) -> Vec<Vec<String>> {
                 let mut start = i;
                 while start > 0 {
                     let c = chars[start - 1];
-                    if c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '/') {
+                    if c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '/' | '&' | ',' | '(' | ')' | '\'' | '#' | '+') {
                         start -= 1;
                     } else {
                         break;
                     }
                 }
                 let raw_full: String = chars[start..end].iter().collect();
-                // A URL is not a workspace file: the expansion abuts
-                // a scheme colon ("https://…") or begins with "//".
-                let is_url = raw_full.starts_with("//")
+                // Neither a URL nor a path on the person's computer is a
+                // workspace file: the expansion abuts a scheme colon
+                // ("https://…") or a backslash ("S:\\Jobs\\…"), or begins with "//".
+                let is_elsewhere = raw_full.starts_with("//")
                     || raw_full.contains("://")
-                    || (start > 0 && chars[start - 1] == ':');
-                let raw = raw_full.trim().trim_start_matches(['.', '/']).to_string();
-                if !raw.is_empty() && !is_url {
+                    || (start > 0 && matches!(chars[start - 1], ':' | '\\'));
+                let lead = |s: &str| s.trim_start_matches(['.', '/', '(', '\'', ',', '&', '#', '+', ' ']).to_string();
+                let raw = lead(raw_full.trim());
+                if !raw.is_empty() && !is_elsewhere {
                     let mut cands = vec![raw.clone()];
                     for (j, ch) in raw.char_indices() {
                         if ch == ' ' {
-                            let suffix = raw[j + 1..].trim_start().to_string();
+                            let suffix = lead(&raw[j + 1..]);
                             if !suffix.is_empty() {
                                 cands.push(suffix);
                             }
@@ -382,10 +384,9 @@ pub fn check_mentions(
         }
         // Basename presence anywhere in the workspace also counts as
         // present (a summary naming "Report.md" for docs/Report.md).
-        let base_present = workspace_has_basename(workspace, &basename(&shortest), 0);
-        if base_present {
-            if !unwritten.contains(&shortest) {
-                unwritten.push(shortest);
+        if let Some(found) = cands.iter().find(|c| workspace_has_basename(workspace, &basename(c), 0)) {
+            if !unwritten.contains(found) {
+                unwritten.push(found.clone());
             }
             continue;
         }
@@ -885,7 +886,7 @@ fn execute_tool_with_scope(
             let full = sandbox_path(&cfg.workspace_dir, rel)?;
             let _ = file_history::record_revision(&cfg.data_dir, &cfg.workspace_dir, rel, "write_file");
             atomic_write_bytes(&full, content.as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;
-            Ok(format!("wrote {rel} ({} bytes)", content.len()))
+            Ok(format!("wrote {rel} ({} bytes){}", content.len(), crate::tables::check_sums(content)))
         }
         "patch_file" => {
             let raw_rel = args["path"].as_str().ok_or("patch_file needs args.path")?;
@@ -942,11 +943,12 @@ fn execute_tool_with_scope(
                 file_history::CheckedWriteErr::Conflict { message, .. } => message,
             })?;
             Ok(format!(
-                "patched {} ({} replacement{}, {} bytes)",
+                "patched {} ({} replacement{}, {} bytes){}",
                 outcome.rel,
                 outcome.applied,
                 if outcome.applied == 1 { "" } else { "s" },
-                outcome.new_text.len()
+                outcome.new_text.len(),
+                crate::tables::check_sums(&outcome.new_text)
             ))
         }
         "query_table" => {
@@ -1857,6 +1859,17 @@ pub fn execute_tool_full(
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::import_records(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
         }
+        "board" => {
+            let root = Config {
+                data_dir: ctx.root_data_dir.clone(),
+                workspace_dir: ctx.root_data_dir.join("workspace"),
+                memory_path: ctx.root_data_dir.join("memory.md"),
+                model_base_url: cfg.model_base_url.clone(),
+                model_id: cfg.model_id.clone(),
+                api_key: cfg.api_key.clone(),
+            };
+            crate::desk::board::run(&root, &ctx.person_id, &args).map(|v| v.to_string())
+        }
         "tally_imported" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::import::tally(&ctx.root_data_dir, role, &args).map(|v| v.to_string())
@@ -2454,6 +2467,7 @@ pub fn execute_tool_full(
                 .ok_or("desktop_action needs args.action")?;
             let node_id = args["node_id"].as_str().map(str::trim).filter(|s| !s.is_empty());
             let mut args = args.clone();
+            let thread = args.as_object_mut().and_then(|o| o.remove("_thread"));
             if action == "put_file" {
                 let from = args["from"].as_str().ok_or("put_file needs args.from, a workspace file")?;
                 let bytes = std::fs::read(sandbox_path(&cfg.workspace_dir, from)?).map_err(|e| format!("put_file {from}: {e}"))?;
@@ -2479,7 +2493,7 @@ pub fn execute_tool_full(
                     "pc_work",
                     &format!("{verb} on your computer: {}", truncate(&what, 120)),
                     None,
-                    args["_thread"].as_str().unwrap_or(""),
+                    thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
                     serde_json::json!({
                         "payload": {
                             "node_id": node_id,
@@ -2488,6 +2502,7 @@ pub fn execute_tool_full(
                             "args": args["args"],
                             "cwd": args["cwd"],
                             "path": args["path"],
+                            "from": args["from"],
                             "query": args["query"],
                             "content": args["content"],
                             "content_base64": args["content_base64"],
@@ -2724,8 +2739,13 @@ pub(crate) fn parse_tool_tests(v: &Value) -> Result<Vec<tool_builder::ToolTestCa
     }
     let mut out = Vec::with_capacity(arr.len());
     for (idx, item) in arr.iter().enumerate() {
-        let tc = tool_builder::ToolTestCase::from_json(item)
-            .ok_or_else(|| format!("tests[{idx}] must be an object with a string 'name'"))?;
+        // A nameless test is still a test: name it by its place.
+        let mut item = item.clone();
+        if let Some(o) = item.as_object_mut().filter(|o| !o.get("name").is_some_and(Value::is_string)) {
+            o.insert("name".into(), Value::String(format!("test {}", idx + 1)));
+        }
+        let tc = tool_builder::ToolTestCase::from_json(&item)
+            .ok_or_else(|| format!("tests[{idx}] must be an object like {{\"name\": \"...\", \"args\": [...], \"expect_output_contains\": \"...\"}}"))?;
         out.push(tc);
     }
     Ok(out)
@@ -3152,6 +3172,12 @@ pub fn verify_text_citations(workspace_dir: &Path, text: &str) -> CitationReport
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_nameless_test_is_named_by_its_place() {
+        let tests = super::parse_tool_tests(&serde_json::json!([{"args": ["a.csv"], "expect_output_contains": "x"}])).unwrap();
+        assert_eq!(tests[0].name, "test 1");
+    }
+
     #[test]
     fn rune_slips_with_one_right_answer_are_tidied() {
         let src = "import host_workspace_read;\npub fn main(p) {\n    let mut x = host_workspace_read(p);\n    x\n}";

@@ -111,11 +111,82 @@ pub struct ImapTarget {
     pub username_secret_key: String,
     pub password_secret_key: String,
     pub subject_filter: Option<String>,
+    /// Only mail from these sender domains (and their subdomains) is ever kept. Empty means no filter.
+    pub allowed_domains: Vec<String>,
+}
+
+/// The work domain the "Connect email" screen starts with; an admin can change it.
+pub const WORK_DOMAIN: &str = "rhlco.com";
+
+/// Lowercase, de-duplicated domains from a JSON list or comma-separated text; anything that is not a domain is dropped.
+pub fn clean_domains(v: &Value) -> Vec<String> {
+    let items: Vec<String> = match v {
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        Value::String(t) => t.split([',', ' ', ';', '\n']).map(str::to_string).collect(),
+        _ => Vec::new(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for d in items {
+        let d = d.trim().trim_start_matches('@').trim_start_matches("*.").to_ascii_lowercase();
+        let ok = d.contains('.')
+            && !d.starts_with(['.', '-'])
+            && !d.ends_with(['.', '-'])
+            && d.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+        if ok && !out.contains(&d) {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// Every address in a From header (quoted display names ignored). Empty when there is none.
+fn from_addresses(from: &str) -> Vec<String> {
+    let (mut plain, mut quoted, mut escaped) = (String::new(), false, false);
+    for c in from.chars() {
+        match (quoted, escaped, c) {
+            (true, true, _) => escaped = false,
+            (true, false, '\\') => escaped = true,
+            (true, false, '"') => quoted = false,
+            (true, false, _) => {}
+            (false, _, '"') => quoted = true,
+            (false, _, c) => plain.push(c),
+        }
+    }
+    plain
+        .split(',')
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(|m| match (m.rfind('<'), m.rfind('>')) {
+            (Some(l), Some(r)) if l < r => m[l + 1..r].trim().to_ascii_lowercase(),
+            _ => m.to_ascii_lowercase(),
+        })
+        .collect()
+}
+
+/// True only when every sender on the message belongs to an allowed domain.
+fn sender_allowed(from: &str, domains: &[String]) -> bool {
+    let addrs = from_addresses(from);
+    !addrs.is_empty()
+        && addrs.iter().all(|a| {
+            let Some((local, host)) = a.rsplit_once('@') else { return false };
+            !local.is_empty()
+                && !a.contains(|c: char| c.is_whitespace() || c.is_control() || c == '<' || c == '>')
+                && domains.iter().any(|d| host == d || host.ends_with(&format!(".{d}")))
+        })
+}
+
+/// IMAP search keys that make the server itself return only mail from these domains (nested OR).
+fn from_search(domains: &[String]) -> String {
+    match domains {
+        [] => String::new(),
+        [d] => format!(" FROM \"{d}\""),
+        [d, rest @ ..] => format!(" OR FROM \"{d}\"{}", from_search(rest)),
+    }
 }
 
 impl ImapTarget {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "host": self.host,
             "port": self.port,
             "security": self.security,
@@ -125,7 +196,12 @@ impl ImapTarget {
             "username_secret_key": self.username_secret_key,
             "password_secret_key": self.password_secret_key,
             "subject_filter": self.subject_filter,
-        })
+        });
+        // Left out when there is no filter, so what is saved reads back the same.
+        if !self.allowed_domains.is_empty() {
+            v["allowed_domains"] = json!(self.allowed_domains);
+        }
+        v
     }
 
     fn from_json(v: &Value) -> Option<Self> {
@@ -187,6 +263,11 @@ impl ImapTarget {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
+        let allowed_domains = clean_domains(&obj.get("allowed_domains").cloned().unwrap_or(Value::Null));
+        // A filter that was given but holds no usable domain must not turn into "allow everyone".
+        if obj.get("allowed_domains").is_some_and(|v| !v.is_null()) && allowed_domains.is_empty() {
+            return None;
+        }
         Some(Self {
             host,
             port,
@@ -197,6 +278,7 @@ impl ImapTarget {
             username_secret_key,
             password_secret_key,
             subject_filter,
+            allowed_domains,
         })
     }
 }
@@ -2016,6 +2098,92 @@ pub fn rotate_webhook_secret(
             "hook_token": new_wh.hook_token,
             "hook_path": hook_path,
         }))
+    })
+}
+
+const EMAIL_TRIGGER: &str = "Work email";
+const EMAIL_USER_KEY: &str = "work_email_user";
+const EMAIL_PASS_KEY: &str = "work_email_pass";
+
+/// The mail server for the big providers, from the address alone.
+fn mail_host(address: &str) -> Option<&'static str> {
+    Some(match address.rsplit_once('@')?.1.to_ascii_lowercase().as_str() {
+        "gmail.com" | "googlemail.com" => "imap.gmail.com",
+        "outlook.com" | "hotmail.com" | "live.com" | "msn.com" => "outlook.office365.com",
+        "icloud.com" | "me.com" | "mac.com" => "imap.mail.me.com",
+        "yahoo.com" | "ymail.com" | "rocketmail.com" => "imap.mail.yahoo.com",
+        _ => return None,
+    })
+}
+
+fn email_trigger(person_data_dir: &Path) -> Option<TriggerRule> {
+    with_connectors_lock(|| ConnectorsStore::load_unlocked(person_data_dir).triggers)
+        .into_iter()
+        .find(|t| t.name == EMAIL_TRIGGER && t.kind == "imap_poll")
+}
+
+/// What the "Connect email" screen shows. `address` is what is being typed, to guess its mail server.
+pub fn email_status(person_data_dir: &Path, address: &str) -> Value {
+    let imap = email_trigger(person_data_dir).and_then(|t| t.imap_config);
+    let saved = load_connector_secrets(person_data_dir).ok().and_then(|s| s.secrets.get(EMAIL_USER_KEY).cloned());
+    json!({
+        "connected": imap.is_some(),
+        "address": saved,
+        "host": imap.as_ref().map(|i| i.host.clone()),
+        "allowed_domains": imap.map_or_else(|| vec![WORK_DOMAIN.to_string()], |i| i.allowed_domains),
+        "guess_host": mail_host(address.trim()),
+    })
+}
+
+/// Connect a personal mailbox for reading only, keeping mail from the allowed work domains.
+/// Only an admin can change the domains; everyone else keeps what is set (first time: the work domain).
+/// No send connector is created, so nothing can be sent from it.
+pub fn connect_email(person_data_dir: &Path, root_data_dir: &Path, body: &Value, is_admin: bool) -> Result<Value, (u16, String)> {
+    let address = body["address"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+    let password: String = body["password"].as_str().unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
+    if address.matches('@').count() != 1 || address.starts_with('@') || address.ends_with('@') || address.contains(char::is_whitespace) {
+        return Err((400, "Type your full email address.".to_string()));
+    }
+    if password.is_empty() {
+        return Err((400, "Paste the app password from your email provider.".to_string()));
+    }
+    let host = body["host"].as_str().map(str::trim).filter(|h| !h.is_empty()).map(str::to_string).or_else(|| mail_host(&address).map(str::to_string));
+    let Some(host) = host else {
+        return Err((400, "I do not know this email provider yet. Type its mail server, for example imap.example.com.".to_string()));
+    };
+    let existing = email_trigger(person_data_dir);
+    let mut domains = existing.as_ref().and_then(|t| t.imap_config.as_ref()).map_or_else(|| vec![WORK_DOMAIN.to_string()], |i| i.allowed_domains.clone());
+    if is_admin && body.get("allowed_domains").is_some() {
+        domains = clean_domains(&body["allowed_domains"]);
+        if domains.is_empty() {
+            return Err((400, "Type at least one company email domain, for example rhlco.com.".to_string()));
+        }
+    }
+    let trigger = json!({
+        "name": EMAIL_TRIGGER, "kind": "imap_poll",
+        "imap_config": {
+            "host": host, "security": "imaps", "folder": "INBOX", "poll_interval_secs": 120, "mark_seen": false,
+            "username_secret_key": EMAIL_USER_KEY, "password_secret_key": EMAIL_PASS_KEY, "allowed_domains": domains,
+        },
+        "secrets": { EMAIL_USER_KEY: address, EMAIL_PASS_KEY: password },
+    });
+    let created = create_trigger(person_data_dir, root_data_dir, &trigger)?;
+    if let Some(old) = existing {
+        let _ = delete_trigger(person_data_dir, &old.id);
+    }
+    Ok(json!({"connected": true, "created": created["trigger"]["id"], "allowed_domains": domains}))
+}
+
+/// Stop reading the mailbox and forget the password. Mail already kept stays.
+pub fn disconnect_email(person_data_dir: &Path) -> Result<(), String> {
+    if let Some(t) = email_trigger(person_data_dir) {
+        delete_trigger(person_data_dir, &t.id)?;
+    }
+    with_connectors_lock(|| {
+        let mut secrets = ConnectorSecretsStore::load_result_unlocked(person_data_dir)?;
+        secrets.secrets.remove(EMAIL_USER_KEY);
+        secrets.secrets.remove(EMAIL_PASS_KEY);
+        secrets.save_unlocked(person_data_dir)
     })
 }
 
@@ -4502,10 +4670,12 @@ fn poll_one_imap_trigger(cfg: &Config, trg: &TriggerRule) -> Result<Vec<ImapInge
             .map_err(|e| format!("IMAP SELECT write: {e}"))?;
         let _ = read_imap_tagged(&mut reader, "A003", deadline)?;
 
+        // Mail that is only read, never marked, would stay "unseen" forever, so look at all of it (newest 25) and let the manifest skip repeats.
+        let scope = if imap.mark_seen || imap.allowed_domains.is_empty() { "UNSEEN" } else { "ALL" };
         reader.get_ref().apply_deadline(deadline, "IMAP")?;
         reader
             .get_mut()
-            .write_all(b"A004 UID SEARCH UNSEEN\r\n")
+            .write_all(format!("A004 UID SEARCH {}{}\r\n", scope, from_search(&imap.allowed_domains)).as_bytes())
             .and_then(|_| reader.get_mut().flush())
             .map_err(|e| format!("IMAP SEARCH write: {e}"))?;
         let (search_lines, _) = read_imap_tagged(&mut reader, "A004", deadline)?;
@@ -4522,7 +4692,8 @@ fn poll_one_imap_trigger(cfg: &Config, trg: &TriggerRule) -> Result<Vec<ImapInge
 
         let mut events = Vec::new();
         let mut seq_num = 5u32;
-        for uid in uids.into_iter().take(MAX_IMAP_MESSAGES_PER_POLL) {
+        let skip = if scope == "ALL" { uids.len().saturating_sub(MAX_IMAP_MESSAGES_PER_POLL) } else { 0 };
+        for uid in uids.into_iter().skip(skip).take(MAX_IMAP_MESSAGES_PER_POLL) {
             let tag = format!("A{seq_num:03}");
             seq_num += 1;
             let fetch_cmd = format!("{tag} UID FETCH {uid} BODY.PEEK[]\r\n");
@@ -4538,6 +4709,11 @@ fn poll_one_imap_trigger(cfg: &Config, trg: &TriggerRule) -> Result<Vec<ImapInge
             };
             let raw_sha = tripwire::sha256_hex(&raw_msg);
             let parsed = parse_rfc5322_email(&raw_msg);
+
+            // Work-only: an outside sender is dropped here, before anything is written, indexed or shown to a model.
+            if !imap.allowed_domains.is_empty() && !sender_allowed(&parsed.from, &imap.allowed_domains) {
+                continue;
+            }
 
             if let Some(filter) = imap.subject_filter.as_deref() {
                 if !parsed

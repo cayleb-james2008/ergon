@@ -2012,6 +2012,24 @@ pub(crate) fn system_prompt_for(
     system_prompt_for_session(cfg, ctx, suite_items, task, None)
 }
 
+/// With no computer paired, the desktop_action lines only lead to failed calls:
+/// one line says why files on their PC are out of reach instead.
+fn without_pc_tools(prompt: String) -> String {
+    let mut out = String::with_capacity(prompt.len());
+    let mut noted = false;
+    for line in prompt.split_inclusive('\n') {
+        if line.trim_start().starts_with("- desktop_action ") {
+            if !noted {
+                out.push_str("- (desktop_action is off: this person has no computer paired to Ergon yet, so files and programs on their PC are out of reach. Say so if a task needs them.)\n");
+                noted = true;
+            }
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
 fn system_prompt_for_session(
     cfg: &Config,
     ctx: Option<&ToolCtx>,
@@ -2112,6 +2130,23 @@ fn system_prompt_for_session(
         "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
         &kept_tools,
     );
+    // What a coworker taught lives in the company library, not this person's suite: name the closest matches so it gets reused, not redone by hand.
+    // Only an existing library: loading a missing one would write the seed file from a prompt build.
+    if let Some(t) = task.filter(|t| !t.trim().is_empty() && library::Library::path(&root_dir).is_file()) {
+        let lib = library::Library::load(&root_dir);
+        let matches: Vec<&library::LibraryItem> = lib
+            .ranked(t)
+            .into_iter()
+            .filter(|(n, i)| *n >= 2 && !i.builtin && !suite_items.iter().any(|s| s.id == i.id))
+            .take(3)
+            .map(|(_, i)| i)
+            .collect();
+        format_suite_items(
+            &mut suite_block,
+            "\n         COMPANY LIBRARY TOOLS THAT MAY ALREADY DO THIS TASK (install_item, then call by id, before doing it by hand):\n",
+            &matches,
+        );
+    }
     let caller_role = auth::resolve_person_role(&root_dir, &person_id);
     let allowed_clients =
         company_db::allowed_client_ids_for_memory(&root_dir, &person_id, caller_role);
@@ -2248,15 +2283,22 @@ fn system_prompt_for_session(
     let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
         .iter()
         .find(|n| remote_tunnel::is_node_connected(&n.id))
-        .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
+        .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. Before you make a quote, an invoice or another paper this company makes often, find and read their own written rules and template for it (find_files \"quote\") and follow them: discounts, delivery charges and terms are there, not in the price list. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
         .unwrap_or_default();
+    let mailbox_line: String = [("microsoft", "outlook-mail search_mail or read_inbox, outlook-calendar list_events"), ("google", "google-gmail read_inbox, google-calendar list_events")]
+        .iter()
+        .filter_map(|(suite, how)| plugin_cloud::connected_account_label(&cfg.data_dir, suite).map(|account| {
+            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
+        }))
+        .collect();
     let economy = token_economy::load_state(&cfg.data_dir);
+    let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
-            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}\n\
+            "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words, and only what the tool results show was done>\"}}\n\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words, and only what the tool results show was done. If something you made is wrong, correct it first>\"}}\n\n\
          TOOLS:\n\
          - list_dir {{\"path\": \".\"}} — list files in the workspace (paths are relative to the workspace root).\n\
          - read_file {{\"path\": \"notes.txt\"}} — read a workspace file. It also reads PDF, Word (.docx), PowerPoint (.pptx) and Excel (.xlsx: one sheet as CSV; \"book.xlsx#Sheet2\" for another). Long files arrive in windows: pass \"offset\" as the result says to read on.\n\
@@ -2287,8 +2329,9 @@ fn system_prompt_for_session(
          - publish_skill {{\"name\": \"...\", \"description\": \"...\", \"params\": [\"entry\"], \"source\": \"<workflow script>\"}} — contribute a reusable skill you wrote to the company library, so every person's agent can use it. Library skills are workflow scripts whose main takes the declared params as strings in order and returns a string (or \"file:<name>\" after writing a file through host_workspace_write). A script that does not compile is refused.\n\
          - read_company_memory {{\"query\": \"optional\"}} — read authorized company-wide shared memory entries (separate from this person's private memory.md).\n\
          - write_company_memory {{\"category\": \"fact|procedure|preference|policy\", \"scope\": \"company|role:<role>|client:<client_id>\", \"content\": \"...\"}} — add a shared entry to company memory (admin, pm, ae, office roles only; never include secrets or host paths).\n\
-         - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role.\n\
+         - query_company_db {{\"table\": \"people|roles|clients|work|receipts|tools|outcomes|memory|mail|imports|imported|summary\", \"query\": \"optional\", \"limit\": 50}} — query company-wide structured database tables scoped to your role. mail holds the office desk emails, quotes and website leads: look there first when asked what a customer wrote or where a quote stands.\n\
          - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
+         - board {{\"action\": \"get|find|save|set_status|remove\", \"line\": \"A\", \"title\": \"...\", \"details\": \"...\", \"status\": \"open|hold|ready|done\", \"id\": \"...\", \"text\": \"...\"}} — read or change the warehouse board (production lines A to S, each holding jobs). get shows every line; find filters by text, line or status; save adds a job (line and title) or edits one (id); set_status moves a job between open, hold, ready and done; remove deletes a job and only when asked to. Read before you change, and pass expected_revision from what you read when editing so you never overwrite someone else's change. Say \"line\", never \"bay\".\n\
          - tally_imported {{\"source\": \"gl-2024\", \"where\": {{\"Vendor\": \"Kessler\"}}, \"sum\": \"Paid\", \"group_by\": \"Status\"}} — count, total or group the rows of an imported source exactly (where, sum, group_by are all optional). Use it for every count or total over imported data; never add rows up yourself or by reading them. To bring in a file, import_records the file itself first; never retype its rows into a new file, and never write over a file you were given (use a new name).\n\
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
@@ -2297,7 +2340,7 @@ fn system_prompt_for_session(
          - learn_task {{\"task\": \"what your person wants done\", \"video\": \"optional recording in their files\"}} — call this when no tool fits a task your person will want again, or when they show you a video of doing it: it watches the video and tells you how to learn, build and keep the task.\n\
          - delegate {{\"subagent\": \"researcher\", \"task\": \"...\"}} — hand a focused sub-task to a specialist subagent from the suite; it works with the same tools and returns its result to you.\n\
          - delete_file {{\"path\": \"old.txt\"}} — deletes the file at once when it can be put back (your person gets an Undo button). Otherwise it parks the deletion as a decision for your person; the result says which. Never claim a file was deleted when it was only parked.\n\
-         - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make.\n\
+         - flag_decision {{\"summary\": \"...\"}} — raise a question as a decision in your person's inbox when a choice is genuinely theirs to make. Not for a question they just asked you: answer that in your reply.\n\
          - request_checkpoint {{\"prompt\": \"...\", \"input_mode\": \"approve_reject|choice|text\", \"choices\": [...], \"inspect_files\": [...]}} — pause this run cleanly at a structured human checkpoint so your person can inspect files and provide a decision or answer, after which the run resumes automatically.\n\
          - schedule_task {{\"task\": \"what to do each time, in your person's words\", \"when\": \"daily 08:30|weekdays 08:30|weekly mon 08:30|every 2h|off\"}} — when your person asks for something to happen regularly, set it up so it runs on its own (\"off\" stops it; asking again about the same task changes it, and \"replaces\": \"old task text\" names which one).\n\
          - record_workflow {{\"title\": \"...\", \"trigger_pattern\": \"...\", \"steps\": [\"...\"], \"conventions\": [\"...\"], \"approved_commands\": [\"...\"]}} — save a recurring multi-step workflow and this employee's naming/formatting conventions so you adapt seamlessly without nagging.\n\
@@ -2340,7 +2383,7 @@ fn system_prompt_for_session(
          - Reuse & Debug Shared Suite: Install shared items with install_item, delegate focused checks to specialist subagents (researcher, verifier, toolsmith, communicator), and fix shared tools/skills in place via inspect_library_item -> improve_library_item with regression tests.\n\
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Check amounts (stock, budget, hours) and say what falls short. Ask one short question instead of guessing at a vague ask. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. When you build something reusable, publish it to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Ask one short question instead of guessing at a vague ask. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -2353,6 +2396,7 @@ fn system_prompt_for_session(
             program_tools = program_tools,
             software_charter = software_charter
         );
+        let full = if has_pc { full } else { without_pc_tools(full) };
         token_economy::fold_builtin_tools(full, &economy, task)
     };
     let mut mem_s = memory;
@@ -2530,7 +2574,8 @@ pub struct WriteLedger {
 /// the "named but not written by this run" list.
 pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<String> {
     let base = |p: &str| {
-        p.rsplit('/')
+        let p = docs::split_sheet(p).0;
+        p.rsplit(['/', '\\'])
             .next()
             .unwrap_or(p)
             .trim()
@@ -2658,7 +2703,8 @@ fn credit_writes(
                 ledger.consumed.push(p.to_string());
             }
         }
-        "desktop_action" if !result_text.starts_with("parked ") => {
+        // A save that still waits for a yes has its own card.
+        "desktop_action" => {
             if let Some(name) = args["path"].as_str().and_then(|p| p.rsplit(['/', '\\']).next()) {
                 ledger.consumed.push(name.to_string());
             }
@@ -2679,6 +2725,12 @@ fn credit_writes(
         // The Rune skills name the file they produced in their
         // result text.
         "write_document" | "make_spreadsheet" | "research" | "export_file" => {
+            ledger
+                .written
+                .extend(extract_written(result_text, &cfg.workspace_dir));
+        }
+        // So do app actions that make a file here, such as a reply draft.
+        "run_plugin_action" if result_text.starts_with("wrote ") => {
             ledger
                 .written
                 .extend(extract_written(result_text, &cfg.workspace_dir));
@@ -2919,6 +2971,14 @@ struct LoopOutcome {
     ui_cards: Vec<crate::contracts::UiCard>,
 }
 
+/// One line for a person, cut with an ellipsis.
+fn short(s: &str, max_chars: usize) -> String {
+    match s.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}…", s[..end].trim_end()),
+        None => s.to_string(),
+    }
+}
+
 fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&str>) -> String {
     if let Some(raw) = raw_thought.map(str::trim).filter(|s| !s.is_empty()) {
         let looks_like_json = raw.starts_with('{') || raw.starts_with('[');
@@ -2926,7 +2986,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             let clean = crate::contracts::scrub_user_text(&tripwire::redact(raw));
             let single_line = clean.split_whitespace().collect::<Vec<_>>().join(" ");
             if !single_line.is_empty() {
-                return truncate(&single_line, 140);
+                return short(&single_line, 140);
             }
         }
     }
@@ -2940,20 +3000,20 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         .or_else(|| args["source_file"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s.rsplit(['/', '\\']).next().filter(|_| s.chars().count() > 48).unwrap_or(s), 48));
     let query_label = args["query"]
         .as_str()
         .or_else(|| args["topic"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s, 48));
 
     // A new document is named in its row: the chat shows no other line for it.
     let title_label = args["title"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty() && !harness_memory::contains_secret_pattern(s))
-        .map(|s| truncate(s, 48));
+        .map(|s| short(s, 48));
 
     let msg = match tool {
         "list_dir" => "Checking workspace files".to_string(),
@@ -3021,6 +3081,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "learn_task" => "Learning how you do this".to_string(),
         "import_records" => "Importing older company data".to_string(),
         "tally_imported" => "Adding up imported data".to_string(),
+        "board" => "Checking the warehouse board".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")
@@ -3548,6 +3609,7 @@ fn run_loop(
     let mut lookups = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
     let mut read_cache = token_economy::SessionReadCache::default();
+    let mut trouble_since: Option<std::time::Instant> = None;
     loop {
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
@@ -3608,8 +3670,34 @@ fn run_loop(
                 }));
                 continue;
             }
+            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
+                // The next step takes this line's place.
+                publish_thought_delta(
+                    live,
+                    thread_id,
+                    &crate::contracts::ThoughtStep {
+                        id: format!("th-{}-{local_steps}", if session_tag.is_empty() { "main" } else { session_tag }),
+                        agent: label.unwrap_or("ergon").to_string(),
+                        stage: "working".to_string(),
+                        text: "The AI service is busy. Trying again".to_string(),
+                        elapsed_ms: run_t0.elapsed().as_millis() as u64,
+                        done: false,
+                        ts_ms: records::now_millis(),
+                    },
+                );
+                for _ in 0..20 {
+                    if is_cancelled(live) {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+                local_steps -= 1;
+                *budget -= 1;
+                continue;
+            }
             Err(e) => return Err(e),
         };
+        trouble_since = None;
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -3869,6 +3957,7 @@ fn run_loop(
                     | "file_support_ticket"
                     | "request_it_change"
                     | "manage_box"
+                    | "desktop_action"
             ) || tool.starts_with("mcp.")
             {
                 args["_thread"] = json!(thread_id);
@@ -4365,11 +4454,10 @@ fn run_delegation(
             None,
         );
     }
-    let Some(profile) = suite_items
-        .iter()
-        .find(|i| i.id == sub_id && i.kind == "subagent")
-        .cloned()
-    else {
+    let is_it = |i: &&library::LibraryItem| i.id == sub_id && i.kind == "subagent";
+    // Or one installed a moment ago, in this same run.
+    let now = || library::load_suite(&cfg.data_dir).resolved(&ctx.library.lock().unwrap());
+    let Some(profile) = suite_items.iter().find(is_it).cloned().or_else(|| now().iter().find(is_it).cloned()) else {
         return (
             format!(
                 "error: no subagent '{sub_id}' in this person's suite — delegate only to a subagent the suite carries"
@@ -5027,7 +5115,7 @@ fn run_agent_inner(
 
     let mut thoughts_acc: Vec<crate::contracts::ThoughtStep> = Vec::new();
     let mut ui_cards_acc: Vec<crate::contracts::UiCard> = Vec::new();
-    let loop_out = match run_loop(
+    let mut loop_out = match run_loop(
         cfg,
         ctx,
         store,
@@ -5118,6 +5206,8 @@ fn run_agent_inner(
             return Err(e);
         }
     };
+    let replaced = records::refresh_waiting_saves(cfg, thread_id);
+    loop_out.ui_cards.retain(|c| !matches!(c, contracts::UiCard::PermissionGateCard { decision_id, .. } if replaced.contains(decision_id)));
     let summary = tripwire::redact(&loop_out.summary);
     let steps = loop_out.steps;
     if let Some(bg_id) = loop_out.budget_gate_decision_id {

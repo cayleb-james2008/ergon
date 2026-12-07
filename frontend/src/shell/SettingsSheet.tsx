@@ -35,6 +35,7 @@ import { FocusSheet, openThing } from "@/chrome/FocusSheet";
 import { ConfirmMorph } from "@/chrome/ConfirmMorph";
 import { PhasePill, Tag } from "@/parts";
 import { BackupsPanel } from "@/shell/BackupsPanel";
+import { EmailPanel } from "@/shell/EmailPanel";
 import { ImportPanel } from "@/shell/ImportPanel";
 import { ConnectionsPanel } from "@/views/ConnectionsPanel";
 import { ModelKeyPanel } from "@/shell/ModelKeyPanel";
@@ -424,6 +425,7 @@ export function SettingsSheet({
             </div>
           </div>
 
+          <EmailPanel admin={!auth?.user || auth.user.role === "admin"} />
           <Expandable
             expanded={moreOpen}
             onToggle={() => setMoreOpen((v) => !v)}
