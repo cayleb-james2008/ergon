@@ -1312,6 +1312,12 @@ fn dsml_call(s: &str) -> Option<Value> {
         args.insert(key.to_string(), if plain { json!(v) } else { serde_json::from_str(v).unwrap_or(json!(v)) });
         rest = &rest[close..];
     }
+    // parameter name="args" holding the whole argument object: those are the arguments.
+    if args.len() == 1 {
+        if let Some(inner) = args.get("args").and_then(|v| v.as_object()).cloned() {
+            args = inner;
+        }
+    }
     (!name.is_empty()).then(|| json!({ "tool": name, "args": args }))
 }
 
@@ -1354,7 +1360,17 @@ fn object_in(text: &str) -> Option<Value> {
             return Some(v);
         }
     }
-    if let Some(v) = tagged_tool_call(text).or_else(|| extract_first_json_object(text)) {
+    if let Some(v) = tagged_tool_call(text) {
+        return Some(v);
+    }
+    // Two calls written back to back: both count, in order.
+    if let Some(a) = text.find('{') {
+        let calls: Vec<Value> = serde_json::Deserializer::from_str(&text[a..]).into_iter::<Value>().map_while(Result::ok).take_while(|v| v["tool"].is_string()).collect();
+        if calls.len() >= 2 {
+            return Some(json!({ "calls": calls }));
+        }
+    }
+    if let Some(v) = extract_first_json_object(text) {
         return Some(v);
     }
     let (a, b) = (text.find('{')?, text.rfind('}')?);
@@ -1431,6 +1447,19 @@ mod tests {
         let v = parse_model_reply("<｜DSML｜invoke name=\"read_file\"><｜DSML｜parameter name=\"path\" string=\"true\">a.md</｜DSML｜parameter></｜DSML｜invoke><｜DSML｜invoke name=\"date_math\"><｜DSML｜parameter name=\"op\" string=\"true\">add</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
         let calls = v["calls"].as_array().unwrap();
         assert_eq!((calls[0]["tool"].as_str(), calls[0]["args"]["path"].as_str(), calls[1]["tool"].as_str()), (Some("read_file"), Some("a.md"), Some("date_math")));
+    }
+
+    #[test]
+    fn two_json_calls_back_to_back_both_come_through() {
+        let v = parse_model_reply(r#"{"tool":"read_file","args":{"path":"a"}}
+{"tool":"read_file","args":{"path":"b"}}"#).unwrap();
+        assert_eq!(v["calls"].as_array().map(|c| c.len()), Some(2));
+    }
+
+    #[test]
+    fn a_dsml_args_parameter_holding_the_whole_object_is_flattened() {
+        let v = parse_model_reply("<｜DSML｜invoke name=\"query_table\"><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!(v["args"]["path"].as_str(), Some("a.xlsx"));
     }
 
     #[test]
