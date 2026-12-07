@@ -62,3 +62,13 @@ What Ergon said back:
 ## Not proven
 
 No 20% rollout was left running long enough to be adopted. The Ergon ticket stays on this box; no release or pull request follows from it by itself.
+
+## Every attempt on 2026-12-07
+
+Added by hand. `deepseek-v4.1-flash`, oldest first; the report above is the last one.
+
+| Attempt | DeepSeek | What missed | Then |
+|---|---|---|---|
+| 1 | 3 of 9 | Its wording asked for [placeholders] and was refused by the replay. | `hy4-flash` got 7 of 9: the Ergon bug was filed but nothing happened to it. Fixed. |
+| 2 | 6 of 9 | Its wording broke one practice case and was refused. | Fixed: the rewriter is told what every practice case requires. |
+| 3, 4, 5 | 9 of 9 | Nothing. | |
