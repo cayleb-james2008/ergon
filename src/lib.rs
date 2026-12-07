@@ -342,7 +342,9 @@ pub fn redact_host_paths(input: &str) -> String {
 // ---------------------------------------------------------------------------
 
 pub const DEFAULT_MODEL_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
-pub const DEFAULT_MODEL_ID: &str = "hy4-flash";
+pub const DEFAULT_MODEL_ID: &str = "deepseek-v4.1-flash";
+/// Takes over for a minute when the default model is rate limited.
+pub const FALLBACK_MODEL_ID: &str = "hy4-flash";
 pub const DEFAULT_ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 pub const DEFAULT_ANTHROPIC_MODEL_ID: &str = "claude-sonnet-4-20250514";
 
@@ -3051,6 +3053,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             _ => "Looking through the company files".to_string(),
         },
         "board" => "Checking the warehouse board".to_string(),
+        "query_company_db" => "Looking through the company records".to_string(),
         "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
@@ -4412,7 +4415,7 @@ fn run_delegation(
             None,
         );
     };
-    let delegated_line = format!("Delegated to {}: {}", profile.name, truncate(task, 300));
+    let delegated_line = format!("Delegated to {}", profile.name);
     push_live_step(live, delegated_line.clone());
     store.lock().unwrap().push(thread_id, "step", &delegated_line);
     if !profile.builtin && !ledger.used_artifacts.iter().any(|a| a == &profile.id) {

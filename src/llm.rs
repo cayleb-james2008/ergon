@@ -5,6 +5,7 @@
 
 use crate::{parse_url_host_port, truncate, Config, BROWSER_UA, NO_KEY_ERROR};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::io::BufRead as _;
 
@@ -784,6 +785,16 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
+static MAIN_MODEL_BUSY_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+fn has_fallback_model(cfg: &Config) -> bool {
+    cfg.model_id == crate::DEFAULT_MODEL_ID && cfg.model_base_url == crate::DEFAULT_MODEL_BASE_URL && std::env::var_os("ERGON_NO_MODEL_FALLBACK").is_none()
+}
+
+fn fallback_model(cfg: &Config) -> Config {
+    Config { model_id: crate::FALLBACK_MODEL_ID.to_string(), ..cfg.clone() }
+}
+
 /// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
@@ -791,6 +802,21 @@ fn call_model_with_usage_streaming_raw(
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
 ) -> Result<(Value, ModelCallUsage), String> {
+    // The default model is fast to answer but strict about rate limits: when it is busy, the smaller one takes the work for a minute.
+    if has_fallback_model(cfg) {
+        if crate::records::now_millis() < MAIN_MODEL_BUSY_UNTIL.load(Ordering::Relaxed) {
+            return call_in_line(&fallback_model(cfg), session, messages, stream_target);
+        }
+        let out = call_in_line(cfg, session, messages, stream_target);
+        return match &out {
+            Err(e) if e.contains("HTTP 429") && !looks_like_quota_text(e) => {
+                MAIN_MODEL_BUSY_UNTIL.store(crate::records::now_millis() + 60_000, Ordering::Relaxed);
+                crate::logging::warn("ergon::model", "ergon: the main model is rate limited; using the smaller one for a minute");
+                call_in_line(&fallback_model(cfg), session, messages, stream_target)
+            }
+            _ => out,
+        };
+    }
     let out = call_in_line(cfg, session, messages, stream_target);
     let Err(e) = &out else { return out };
     if !(looks_like_quota_text(e) || e.contains("HTTP 402")) {
@@ -945,7 +971,7 @@ fn call_model_inner(
             Err(ureq::Error::Status(429, r)) if can_retry_busy => {
                 let retry_after = r.header("retry-after").map(str::to_string);
                 let body = r.into_string().unwrap_or_default();
-                if looks_like_quota_text(&body) {
+                if looks_like_quota_text(&body) || has_fallback_model(cfg) {
                     return Err(format!(
                         "model endpoint returned HTTP 429: {}",
                         truncate(&body, 400)

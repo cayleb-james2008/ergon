@@ -118,6 +118,20 @@ pub(super) fn try_route_company_work(
                 None => {
                     return Some(respond_err(stream, 404, "not found"))}
             };
+            // Estimates wait in the estimator's own list; an administrator or project manager settles them from the Office desk.
+            let estimator_rt;
+            let runtime = {
+                let own = records::load_decisions(&runtime.cfg.data_dir).iter().any(|d| d["id"].as_str() == Some(id.as_str()));
+                let estimator = crate::desk::estimator_id(root_cfg);
+                let who = state.people.read().unwrap().people.iter().find(|p| p.id == estimator).cloned();
+                match who {
+                    Some(who) if !own && principal.is_some_and(|p| p.role.is_admin() || p.role == auth::Role::Pm) => {
+                        estimator_rt = runtime_for(state, &who);
+                        &estimator_rt
+                    }
+                    _ => runtime,
+                }
+            };
             if action == "edit" {
                 let body = serde_json::from_slice::<Value>(&req.body).ok().and_then(|v| v["body"].as_str().map(str::to_string)).unwrap_or_default();
                 if body.trim().is_empty() || crate::improve::has_placeholder(&body) {

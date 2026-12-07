@@ -71,6 +71,21 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 
 Some problems are not fixed by changing a prompt: a confusing screen, a missing button, a bug. An agent that notices one files a **change request**: what happened, how often, what would help, and the signals behind it. It goes through the same queue, but there is nothing to replay and nothing that can switch on. An administrator can accept it, which opens a support ticket for the development team, or decline it. The agent never edits Ergon's own code. A person ships any fix as a normal release.
 
+### Scope and automatic approval
+
+Every proposal carries a **scope**, set by a fixed rule from its kind and target (`improve::scope_of`), never by the agent:
+
+- **ergon**: the product that goes to every company. Kinds `app_change` and `connector`, and targets starting `screen:`, `app:`, `harness:`, `connector:` or `builtin:`.
+- **company**: this company's own wording and settings (prompts, tool descriptions, subagent instructions, skills, preferences).
+
+Rules by scope:
+
+- A **company** proposal is approved by a rule, with no person, only if all hold: the target is a prompt or a tool description, the replay passed, there are no regressions and no guard failures, and at least 8 recorded cases stand behind it. It then starts the usual 20% rollout, logged as actor `auto-rule`, and can be undone like any other. Anything else waits for the administrator's card.
+- An **ergon** proposal is never applied to the running binary. It cannot be replayed here, so no rule approves it. The administrator accepts it, which records it as a change request and opens a support ticket; it can then leave the box as an anonymous pattern (`export_patterns`, scrubbed, refused on any leak). The receiving company imports it as an ordinary proposal that still needs its own yes.
+- An administrator can switch automatic approval off per scope (`POST /api/improve/auto-approve`, `{"scope", "on"}`). Safety areas stay unproposable at both scopes.
+
+Built and tested with a scripted model standing in (`tests/improve_scope.rs`): classification, rule approval on strong evidence, no approval on weak evidence, a broken guard, a switch turned off or a target off the allow-list, ergon-scope waiting, export and import of an ergon pattern, protected targets refused, undo, and an intact audit chain. **Not built:** an ergon-level rule (nothing can test a product change on the box, so there is none), any automatic code change or release of Ergon itself, and a second company receiving a pattern. The scope is in the API and queue data; the Company page does not yet show it.
+
 ## Guardrails
 
 | Risk | Guard | Status |
@@ -120,7 +135,7 @@ Existing, tested pieces: outcome scoring, versioned artifacts, replay checks, au
 
 ## What is deliberately not built
 
-- Agents changing Ergon's own code or settings of the box without a person.
+- Agents changing Ergon's own code or settings of the box without a person (ergon-level changes stay requests; the owner's goal of fully automatic low-risk product updates is not met until a test-and-release path exists).
 - Changing approval, sign-in, backup or audit rules by proposal.
 - A model that rewrites its own test cases.
 - Anything that sends private data out of a company, even anonymized, without an administrator's yes.

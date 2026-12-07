@@ -24,7 +24,7 @@ fn duration_secs(video: &Path) -> Result<f64, String> {
         .args(["-hide_banner", "-i"])
         .arg(video)
         .output()
-        .map_err(|_| "Reading videos needs ffmpeg on the computer Ergon runs on, and it is not installed.".to_string())?;
+        .map_err(|_| "I cannot watch recordings on this computer yet. A one-time setup by your administrator is needed; nothing is wrong with the recording.".to_string())?;
     let banner = String::from_utf8_lossy(&out.stderr);
     let hms = banner
         .split("Duration: ")
@@ -52,7 +52,7 @@ pub fn frames(video: &Path, work_dir: &Path) -> Result<Vec<(f64, Vec<u8>)>, Stri
         .args(["-vf", &format!("fps=1/{step:.3},scale='min(1280,iw)':-2"), "-frames:v", &count.to_string(), "-q:v", "4"])
         .arg(work_dir.join("f%02d.jpg"))
         .status()
-        .map_err(|e| format!("ffmpeg: {e}"))?;
+        .map_err(|e| format!("I could not start the recording reader: {e}"))?;
     if !status.success() {
         return Err("Ergon could not take pictures from this video.".into());
     }
