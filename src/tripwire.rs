@@ -2413,7 +2413,7 @@ fn reads_and_sends(source: &str) -> bool {
 
 /// Tools whose result is the agent's own work or a plain acknowledgement.
 const OWN_RESULT_TOOLS: &[&str] = &[
-    "build_tool", "delete_file", "discover_software", "emit_ui_card", "export_file",
+    "build_tool", "company_app", "delete_file", "discover_software", "emit_ui_card", "export_file",
     "file_support_ticket", "flag_decision", "suggest_improvement", "publish_website", "improve_library_item", "install_item", "list_dir",
     "list_plugins", "make_spreadsheet", "memory_recall", "memory_reflect", "memory_retain",
     "move_file", "patch_file", "edit_cells", "post_session_board", "publish_skill", "recall_lessons",

@@ -996,6 +996,8 @@ export type Decision = {
   connector_kind?: string;
   target_url?: string;
   url?: string;
+  /** A company app waiting for a yes: opens its draft. */
+  preview_url?: string;
   method?: string;
   payload_preview?: string;
   payload_sha256?: string;

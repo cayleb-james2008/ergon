@@ -23,11 +23,12 @@ hr{border:0;border-top:1px solid var(--line)}`;
  */
 /** Pages Ergon itself serves: they look right already and need its session, so they open as they are. Nothing else gets that trust. */
 const OWN_PAGES = ["/api/desk/board/page"];
+const ownPage = (url: string) => OWN_PAGES.includes(url) || url.startsWith("/api/company/apps/");
 
 export function useStyledTool(url: string | undefined): { doc: string | null; ready: boolean } {
   const [st, setSt] = useState<{ url?: string; doc: string | null }>({ doc: null });
   useEffect(() => {
-    if (!url || OWN_PAGES.includes(url)) return;
+    if (!url || ownPage(url)) return;
     let live = true;
     fetch(url, { credentials: "omit" })
       .then((r) => (r.ok && /html/i.test(r.headers.get("content-type") ?? "") ? r.text() : null))
@@ -39,5 +40,5 @@ export function useStyledTool(url: string | undefined): { doc: string | null; re
       });
     return () => { live = false; };
   }, [url]);
-  return url && OWN_PAGES.includes(url) ? { doc: null, ready: true } : { doc: st.url === url ? st.doc : null, ready: st.url === url };
+  return url && ownPage(url) ? { doc: null, ready: true } : { doc: st.url === url ? st.doc : null, ready: st.url === url };
 }

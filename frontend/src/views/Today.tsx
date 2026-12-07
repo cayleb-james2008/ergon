@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
+import { ToolFrame } from "@/views/ToolFrame";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
 import { scrubUserText, type SwarmSummary } from "@/lib/v050";
@@ -27,6 +28,8 @@ type Decision = {
   /** A new tool: what it does and what its try-out on the person's files made. */
   detail?: string;
   path?: string;
+  /** A new company app: its draft page, shown on the card before the yes. */
+  preview_url?: string;
 };
 type Offer = { id: string; title: string; detail: string };
 type Done = {
@@ -250,6 +253,7 @@ export function Today({
                     onYes={() => answer(`${path}/approve`)}
                     onNo={() => answer(`${path}/deny`)}
                   >
+                    {d.preview_url && <ToolFrame name={d.summary} url={d.preview_url} className="mt-2 h-72 w-full rounded-xl border border-hairline bg-surface" />}
                     {tried && (
                       <div className="-mx-2 mt-1">
                         <FilePreviewTrigger file={tried} />

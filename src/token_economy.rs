@@ -628,7 +628,7 @@ const CORE_BUILTIN_TOOLS: &[&str] = &[
     "memory_recall", "memory_retain", "recall_lessons", "record_lesson", "flag_decision",
     "request_checkpoint", "emit_ui_card", "file_support_ticket", "delegate", "desktop_action", "run_plugin_action",
     // The company's records and the demo's everyday asks: a model that sees these folded decides it cannot call them.
-    "query_company_db", "import_records", "board", "company_files", "query_table", "invoke_connector", "learn_task", "build_tool", "test_tool",
+    "query_company_db", "import_records", "board", "company_files", "company_app", "query_table", "invoke_connector", "learn_task", "build_tool", "test_tool",
 ];
 static TOOL_HELP: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 

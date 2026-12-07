@@ -9,6 +9,7 @@
 //! the document-writing and memory-update skills.
 
 pub mod agent_identity;
+pub mod appkit;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
@@ -2353,6 +2354,7 @@ fn system_prompt_for_session(
          - import_records {{\"source\": \"quickbooks-2023\", \"file\": \"export.csv\"}} or {{\"source\": \"...\", \"columns\": [...], \"rows\": [[...]]}} — put a company's older data (csv/xlsx/json/pdf/txt export, a scanned PDF or photo of a table with \"sheet\": \"table\", or rows you read from any other app or database) into the shared company database for everyone's agents; importing a source again replaces it. When someone asks you to bring a file in, call import_records on that file yourself first, even if you only need one answer from it; a PDF comes in as its page text, so read it from there instead of retyping its lines into a new file. Or add \"key\": \"<id column>\" to update changed rows and add new ones, keeping the rest (admin, pm, ae, office).\n\
          - board {{\"action\": \"get|find|save|set_status|remove\", \"line\": \"A\", \"title\": \"...\", \"details\": \"...\", \"status\": \"open|hold|ready|done\", \"id\": \"...\", \"text\": \"...\"}} — read or change the warehouse board (production lines A to S, each holding jobs). get shows every line; find filters by text, line or status; save adds a job (line and title) or edits one (id); set_status moves a job between open, hold, ready and done; remove deletes a job and only when asked to. Read before you change, and pass expected_revision from what you read when editing so you never overwrite someone else's change. Say \"line\", never \"bay\".\n\
          - company_files {{\"action\": \"list|read|write|save|get|delete\", \"path\": \"estimates/2026/bleachers.pdf\", \"q\": \"search words\", \"content\": \"text to file\", \"file\": \"workspace file to save\", \"as\": \"workspace name\", \"roles\": [\"pm\", \"office\"]}} — the company's shared drive, on the Ergon box, for every person's agent. list finds files (q filters by name); read gives a file's text (PDF, Word, Excel too); write files text you wrote; save files one of your workspace files (file); get copies a company file into your workspace (as) so other tools can use it; delete takes it off the shelf. Anyone who can see a file can replace it, and the old copy is kept. Leave out roles so everyone can see a file; list roles only when it should be limited to them. Put finished work the whole company needs here, and look here before asking a person for a file.\n\
+         - company_app {{\"action\": \"guide|example|build\", \"name\": \"Vendor portal\", \"description\": \"one line\", \"html\": \"the whole page\", \"seed\": {{\"items\": []}}}} — build a screen the whole company opens inside Ergon (a board, tracker, portal, checklist). Call guide first and follow its recipe: ask the person up to 3 plain questions, write the data and page with the house style and kit, then call build; it checks the page, fixes you list problems to correct and call again, and when it passes the person gets a \"Would this help?\" card with a preview. example gives a finished page to copy the structure from. Use this instead of write_file for anything people will open and click.\n\
          - tally_imported {{\"source\": \"gl-2024\", \"where\": {{\"Vendor\": \"Kessler\"}}, \"sum\": \"Paid\", \"group_by\": \"Status\"}} — count, total or group the rows of an imported source exactly (where, sum, group_by are all optional). Use it for every count or total over imported data; never add rows up yourself or by reading them. To bring in a file, import_records the file itself first; never retype its rows into a new file, and never write over a file you were given (use a new name).\n\
          - list_plugins {{\"suite\": \"google|microsoft|business|local\"}} — inspect the default workplace app plugin library (Google Workspace, Microsoft 365/Outlook, Business Apps, On-Device Local) and see whether each plugin is ready locally or connected to cloud.\n\
          - run_plugin_action {{\"plugin_id\": \"office-excel\", \"action\": \"inspect_workbook\", \"mode\": \"auto|local|cloud\", \"args\": {{...}}}} — run a capability on any enabled app plugin; consequential external writes automatically park for human approval.\n\
@@ -3109,6 +3111,10 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             _ => "Looking through the company files".to_string(),
         },
         "board" => "Checking the warehouse board".to_string(),
+        "company_app" => match args["action"].as_str() {
+            Some("build") => "Building a company app".to_string(),
+            _ => "Looking up how company apps are built".to_string(),
+        },
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
             format!("Delegating sub-task to {sub}")
@@ -3953,6 +3959,7 @@ fn run_loop(
                     | "write_company_memory"
                     | "import_records"
                     | "build_tool"
+                    | "company_app"
                     | "test_tool"
                     | "improve_library_item"
                     | "record_lesson"
