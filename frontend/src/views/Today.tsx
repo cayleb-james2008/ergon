@@ -9,7 +9,8 @@ import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
 import { workTitle } from "@/lib/words";
-import { flatTables, scrubUserText, type SwarmSummary } from "@/lib/v050";
+import { flatTables } from "@/lib/flat";
+import { scrubUserText, type SwarmSummary } from "@/lib/v050";
 
 type ChangeStep = { id: string; text: string; later: boolean };
 export type Decision = {
