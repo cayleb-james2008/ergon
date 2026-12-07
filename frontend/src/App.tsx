@@ -297,7 +297,7 @@ export function App() {
               {ergon.face === "live" ? (
                 liveEl
               ) : ergon.face === "library" ? (
-                <Library files={ergon.files} />
+                <Library files={ergon.files} user={ergon.auth?.user?.id} />
               ) : ergon.face === "today" ? (
                 <Today
                   personName={ergon.auth?.user?.display_name || ergon.auth?.user?.username || "You"}

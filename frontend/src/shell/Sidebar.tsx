@@ -1,10 +1,12 @@
 import { PLACES } from "@/shell/PhoneNav";
 import { useEffect, useState } from "react";
-import { Menu, PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
+import { Globe, Menu, PanelLeftClose, PanelLeftOpen, Pin as PinIcon, Sparkles, Wrench } from "lucide-react";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ErgonLogo } from "@/shell/ErgonLogo";
+import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
+import { usePins, requestOpenApp } from "@/lib/pins";
 import { DeskSheet } from "@/shell/DeskSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
@@ -40,6 +42,35 @@ type SidebarProps = {
     includeScreen: boolean;
   }) => Promise<SupportTicket | null>;
 };
+
+/** What the person pinned: one click opens it. */
+function Pinned({ user, onAsk, onNavigate, close, collapsed }: { user?: string; onAsk: (text: string) => void; onNavigate: (next: AppFace) => void; close?: () => void; collapsed?: boolean }) {
+  const { pins } = usePins(user);
+  if (pins.length === 0) return null;
+  const row = "h-9 w-full justify-start gap-2.5 text-sm font-normal text-ink-2";
+  return (
+    <section aria-label="Pinned" className="mt-4">
+      {!collapsed && <h2 className="flex items-center gap-2 px-2.5 pb-1 text-sm font-medium text-ink"><PinIcon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Pinned</h2>}
+      <ul>
+        {pins.map((p) => (
+          <li key={`${p.kind}-${p.id}`}>
+            {p.kind === "file" && p.path ? (
+              <FilePreviewTrigger company collapsed={collapsed} file={{ path: p.path, name: p.name, size: 0, mtime_ms: 0, ext: p.ext ?? "" }} />
+            ) : (
+              <Button variant="ghost" size="sm" aria-label={p.name} className={cn(row, collapsed && "justify-center px-0")} onClick={() => {
+                close?.();
+                if (p.kind === "app") { onNavigate("library"); requestOpenApp(p); } else onAsk(`Use ${p.name}.`);
+              }}>
+                {p.kind === "app" ? <Globe className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /> : <Wrench className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />}
+                {!collapsed && <span className="min-w-0 truncate">{p.name}</span>}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 /** The person's own skills: one tap hands the agent the job. */
 function Skills({ onAsk, close }: { onAsk: (text: string) => void; close?: () => void }) {
@@ -141,6 +172,7 @@ function SidebarInner({
             </li>
           ))}
         </ul>
+        <Pinned user={auth?.user?.id} onAsk={onAsk} onNavigate={onNavigate} close={closeMenu} collapsed={collapsed} />
         {!collapsed && <Skills onAsk={onAsk} close={closeMenu} />}
       </nav>
 
