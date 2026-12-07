@@ -322,6 +322,14 @@ pub(super) fn try_route_company_work(
                             let _ = pipelines::resume_pipeline(env, &linked_run.run_id, &resume_body, true);
                         }
                     }
+                    // The same card may be open in chat, here or on another computer: it stops asking.
+                    if let Some(mut stored) = ui_cards::get_card(&runtime.cfg.data_dir, &format!("perm-{id}")) {
+                        if let crate::contracts::UiCard::PermissionGateCard { status, .. } = &mut stored.card {
+                            *status = if action == "approve" { "approved" } else { "denied" }.to_string();
+                            let _ = ui_cards::upsert_card(&runtime.cfg.data_dir, &stored.thread_id, "", &stored.card);
+                            state.events.publish("ui_card_resolve", &person.id, "", &stored.thread_id, json!({"card": stored.card.to_json()}));
+                        }
+                    }
                     // The outcome reports back into the thread the
                     // decision came from, so the record is complete
                     // where the work happened.
