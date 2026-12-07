@@ -2076,7 +2076,7 @@ pub fn handle_node_rpc_request(
         | "double_click" | "type_text" | "hotkey" | "scroll" => {
             desktop_driver::execute_native_or_sim(driver_hint, method, params, Some(sim_state))
         }
-        m if m.starts_with("input.") => {
+        m if m.starts_with("input.") || m.starts_with("ui.") => {
             desktop_driver::execute_native_or_sim(driver_hint, m, params, Some(sim_state))
         }
         "exec.run" => run_bounded_exec(params, tracker, driver_hint),

@@ -221,7 +221,7 @@ fn push_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
 }
 
-fn encode_rgb_png(width: u32, height: u32, rgb_rows: &[u8]) -> Vec<u8> {
+pub(super) fn encode_rgb_png(width: u32, height: u32, rgb_rows: &[u8]) -> Vec<u8> {
     let stride = (width as usize) * 3;
     let mut raw = Vec::with_capacity((stride + 1) * (height as usize));
     for y in 0..height as usize {
