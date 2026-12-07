@@ -1298,7 +1298,9 @@ fn tagged_tool_call(s: &str) -> Option<Value> {
 /// Every call in a DeepSeek reply, in order: one call as itself, several as {"calls": [...]}.
 fn dsml_calls(s: &str) -> Option<Value> {
     let marks: Vec<usize> = s.match_indices("invoke name=\"").map(|(i, _)| i).collect();
-    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| dsml_call(&s[a..*marks.get(n + 1).unwrap_or(&s.len())])).collect();
+    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| dsml_call(&s[a..*marks.get(n + 1).unwrap_or(&s.len())]))
+        .flat_map(|c| match c["calls"].as_array() { Some(list) => list.clone(), None => vec![c] }) // a "calls" wrapper among other calls is just its list
+        .collect();
     match calls.len() {
         0 => None,
         1 => calls.into_iter().next(),
@@ -1500,7 +1502,9 @@ mod tests {
         let a = parse_model_reply("<｜DSML｜invoke name=\"calls\">[{\"tool\":\"list_dir\",\"args\":{\"path\":\"a\"}},{\"tool\":\"list_dir\",\"args\":{\"path\":\"b\"}}]</｜DSML｜invoke>").unwrap();
         assert_eq!(a["calls"].as_array().map(|c| c.len()), Some(2));
         let b = parse_model_reply("<｜DSML｜invoke name=\"calls\"><｜DSML｜parameter name=\"list_dir\" string=\"false\">{\"path\":\"a\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
-        assert_eq!(b["calls"][0]["tool"].as_str(), Some("list_dir"));
+        assert_eq!(b["tool"].as_str(), Some("list_dir"));
+        let m = parse_model_reply("<｜DSML｜invoke name=\"calls\"><｜DSML｜parameter name=\"list_dir\" string=\"false\">{\"path\":\"a\"}</｜DSML｜parameter></｜DSML｜invoke><｜DSML｜invoke name=\"read_file\"><｜DSML｜parameter name=\"path\" string=\"true\">b</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!((m["calls"][0]["tool"].as_str(), m["calls"][1]["args"]["path"].as_str()), (Some("list_dir"), Some("b")));
         let c = parse_model_reply("<｜DSML｜invoke name=\"x\"><｜DSML｜parameter name=\"tool\" string=\"true\">query_table</｜DSML｜parameter><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
         assert_eq!((c["tool"].as_str(), c["args"]["path"].as_str()), (Some("query_table"), Some("a.xlsx")));
     }
