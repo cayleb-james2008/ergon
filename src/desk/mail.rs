@@ -96,7 +96,7 @@ pub fn route(root: &Config, mail: &Mail, hops: i64) -> Result<Value, String> {
     let (owner, action, reason, matched, unsure) = match (recipient, best) {
         (Some(r), Some(b)) if s(b.0, "id") != s(r, "id") && hops == 0 && b.1 >= 3 && b.1 - rscore >= 2 && b.1 > second => {
             let area = if s(b.0, "area").is_empty() { "This" } else { s(b.0, "area") };
-            (Some(b.0), "routed", format!("{area} is {}'s job (matched: {}), so {}'s agent handed it over.", s(b.0, "name"), b.2.join(", "), s(r, "name")), b.2.clone(), false)
+            (Some(b.0), "routed", format!("{area} is {}'s job, so {}'s agent handed it over.", s(b.0, "name"), s(r, "name")), b.2.clone(), false)
         }
         (Some(r), Some(b)) => {
             let doubt = s(b.0, "id") != s(r, "id") && b.1 > rscore && hops == 0;
@@ -104,7 +104,7 @@ pub fn route(root: &Config, mail: &Mail, hops: i64) -> Result<Value, String> {
             (Some(r), "kept", msg, b.2.clone(), doubt)
         }
         (Some(r), None) => (Some(r), "kept", format!("Nothing here points elsewhere. Left with {}.", s(r, "name")), vec![], false),
-        (None, Some(b)) => (Some(b.0), "routed", format!("Sent to an unknown mailbox; {} owns this (matched: {}).", s(b.0, "name"), b.2.join(", ")), b.2.clone(), false),
+        (None, Some(b)) => (Some(b.0), "routed", format!("Sent to an address nobody uses here, so it went to {}, who owns this.", s(b.0, "name")), b.2.clone(), false),
         (None, None) => (None, "unowned", "No one in the directory matches this message.".to_string(), vec![], true),
     };
     let owner_id = owner.map(|o| s(o, "id").to_string());

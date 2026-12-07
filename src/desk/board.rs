@@ -105,7 +105,7 @@ pub fn run(root: &Config, who: &str, args: &Value) -> Result<Value, String> {
                         return Err("set_status needs a status".to_string());
                     }
                     for (k, v) in [("title", title), ("details", details), ("initials", initials)] {
-                        if let Some(v) = v.filter(|v| action == "save" && (k != "title" || !v.is_empty())) { j[k] = json!(v) }
+                        if let Some(v) = v.filter(|v| (action == "save" || (action == "set_status" && k != "title")) && (k != "title" || !v.is_empty())) { j[k] = json!(v) }
                     }
                     if action == "save" && !line.is_empty() { j["line"] = json!(line) }
                     if let Some(t) = status { j["status"] = json!(t) }

@@ -79,7 +79,7 @@ export function Library({ files, title = "Library", intro = "Tools and files you
               </div>
             )}
             <p className="line-clamp-3 flex-1 text-sm text-ink-2">{scrubUserText(item.description)}</p>
-            {!item.url && (() => { const meta = [item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : item.proof === "not_yet_proven" ? "Not yet proven" : null].filter(Boolean).join(", "); return meta && <p className="text-sm text-ink-2">{meta}</p>; })()}
+            {!item.url && (() => { const meta = [item.origin && ORIGIN_LABEL[item.origin], item.proof === "built" ? "Built and tested" : null].filter(Boolean).join(", "); return meta && <p className="text-sm text-ink-2">{meta}</p>; })()}
             {item.test_report?.all_passed && <p className="text-sm text-ink-2">Passed its tests</p>}
             {has ? (
               item.url ? (

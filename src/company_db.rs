@@ -817,6 +817,18 @@ pub fn query_company_db(
                     rows.extend(crate::desk::leads::cases(root_cfg));
                 }
             }
+            // Say what each state means in words, so answers never repeat internal codes or guess.
+            for r in rows.iter_mut() {
+                let plain = match r["status"].as_str() {
+                    Some("reply_sent") => "reply sent",
+                    Some("reply_held") => "reply written, waiting for the estimator's approval",
+                    Some("reply_ready") => "reply written, to be sent by a person",
+                    Some("reply_denied") => "reply not sent, the estimator said no",
+                    Some("needs_review") => "needs the estimator to look",
+                    _ => continue,
+                };
+                r["status_plain"] = json!(plain);
+            }
             let (total, rows) = filter_and_cap(rows, q, limit);
             Ok(json!({ "table": "mail", "total": total, "limit": limit, "rows": rows }))
         }
