@@ -348,6 +348,10 @@ pub fn redact_host_paths(input: &str) -> String {
     out
 }
 
+fn id_is_bridge(args: &Value) -> bool {
+    args["plugin_id"].as_str() == Some("local-mcp-bridge")
+}
+
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------
@@ -2342,7 +2346,7 @@ fn system_prompt_for_session(
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
          - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
-         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
+         - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
          {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
@@ -2623,13 +2627,15 @@ fn with_sources(summary: String, ledger: &WriteLedger) -> String {
         let words: &[&str] = match n.as_str() {
             "the warehouse board" => &["board"],
             "the company database" => &["database", "company record", "company data"],
+            "the price book" => &["price", "quote", "estimate", "cost"],
             "company files" => &["company file", "shared file"],
             _ => &[],
         };
         low.contains(&n) || (stem.len() >= 4 && low.contains(stem)) || words.iter().any(|w| low.contains(w))
     };
     let used: Vec<&str> = named.iter().copied().filter(|n| spoken(n)).collect();
-    let named = if used.is_empty() { named.into_iter().take(3).collect() } else { used };
+    // An answer that names none of them cites only a lone source: a guess among several would point at the wrong one.
+    let named = if used.is_empty() && named.len() == 1 { named } else { used };
     if named.is_empty() {
         return summary;
     }
@@ -2726,6 +2732,7 @@ fn credit_writes(
     credit_reads(ledger, args);
     let looked_in = match tool {
         "board" => Some("the warehouse board".to_string()),
+        "query_company_db" if args["table"].as_str() == Some("prices") => Some("the price book".to_string()),
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
         "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(str::to_string),
@@ -3131,7 +3138,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
                         .join(" ")
                 })
                 .unwrap_or_else(|| "a connected app".to_string());
-            format!("Working in {pname}")
+            if id_is_bridge(args) { "Using your connected tools".to_string() } else { format!("Working in {pname}") }
         }
         "list_plugins" => "Checking which apps are connected".to_string(),
         "invoke_connector" => "Sending it to the connected app".to_string(),
@@ -3163,7 +3170,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "memory_retain" | "record_lesson" | "update_memory" => "Saving learned note".to_string(),
         "update_identity" => "Updating agent name and personality".to_string(),
         "memory_reflect" => "Consolidating workspace insights".to_string(),
-        "emit_ui_card" => "Preparing interactive card".to_string(),
+        "emit_ui_card" => "Putting the answer on a card".to_string(),
         "harness_steward" => "Updating personal workspace skills".to_string(),
         "discover_software" | "run_cli_adapter" => "Checking local tool".to_string(),
         "desktop_action" => match (args["action"].as_str().unwrap_or(""), path_label) {
@@ -7516,11 +7523,14 @@ mod answer_source_tests {
         assert_eq!(with_sources("Nothing looked up.".into(), &WriteLedger::default()), "Nothing looked up.");
         let once = with_sources("A.".into(), &l);
         assert_eq!(with_sources(once.clone(), &l), once, "never a second From line");
-        // Only what the answer speaks of; when it names none, the first three opened.
+        // Only what the answer speaks of; when it names none, a lone source or nothing.
         l.read = vec!["orders.csv".into(), "meeting.md".into(), "receiving.md".into()];
         let said = with_sources("Harbor is due 2026-12-15 per orders.csv; the meeting note agrees.".into(), &l);
         assert!(said.ends_with("From: orders.csv, meeting.md"), "{said}");
         l.sources = (1..=7).map(|n| format!("app{n}")).collect();
-        assert!(with_sources("A.".into(), &l).ends_with("From: orders.csv, meeting.md, receiving.md"));
+        assert_eq!(with_sources("A.".into(), &l), "A.", "no guessing among several");
+        l.read = vec![];
+        l.sources = vec!["the price book".into()];
+        assert_eq!(with_sources("40 chairs come to $1,820.".into(), &l), "40 chairs come to $1,820.\n\nFrom: the price book");
     }
 }

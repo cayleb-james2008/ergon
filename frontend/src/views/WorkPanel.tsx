@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, Eye, FolderOpen, Globe, LayoutGrid, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Empty } from "@/parts";
@@ -46,8 +46,8 @@ export function WorkPanel({ watch, files }: { watch: ReactNode; files: Workspace
           </Button>
         ))}
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {tab === "watch" && watch}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {tab === "watch" && <div className="flex min-h-full flex-1 flex-col bg-canvas"><Suspense fallback={null}>{watch}</Suspense></div>}
         {tab === "files" && (
           <div className="p-3">
             {files.length === 0 ? (

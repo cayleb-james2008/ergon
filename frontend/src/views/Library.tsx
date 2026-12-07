@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { ArrowLeft, Check, FileText, Globe, Package, Search, Share2, Users } from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Empty, SectionTitle } from "@/parts";
@@ -39,6 +40,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<Item | null>(null);
   const [q, setQ] = useState("");
+  const [tab, setTab] = useState<"apps" | "tools" | "files" | "builtin">("apps");
 
   const load = useCallback(async () => {
     const [lib, suite] = await Promise.all([
@@ -78,6 +80,9 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
   const apps = found.filter((i) => !i.builtin && i.url);
   const shared = found.filter((i) => !i.builtin && !i.url);
   const builtin = found.filter((i) => i.builtin);
+
+  // Open on the first section that has something in it.
+  useEffect(() => { if (items && !items.some((i) => !i.builtin && i.url)) setTab((t) => (t === "apps" ? "tools" : t)); }, [items]);
 
   const grid = (list: Item[]) => (
     <ul className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -150,32 +155,41 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
           <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search the library" placeholder="Search apps, tools and files" className="pl-9" />
         </div>
 
+        {!needle && (
+          <div role="tablist" aria-label="Library sections" className="-mt-3 flex flex-wrap gap-2">
+            {([["apps", "Apps", apps.length], ["tools", "Tools", shared.length], ["files", "Files", null], ["builtin", "Built in", builtin.length]] as const).map(([id, label, n]) => (
+              <Button key={id} role="tab" aria-selected={tab === id} size="sm" variant="ghost" onClick={() => setTab(id)}
+                className={cn("rounded-full border border-hairline px-3 text-sm font-normal text-ink-2", tab === id && "border-transparent bg-board font-medium text-ink")}>
+                {label}{n ? <span className="ml-1.5 tabular-nums text-ink-2">{n}</span> : null}
+              </Button>
+            ))}
+          </div>
+        )}
+
         {needle && apps.length + shared.length + builtin.length === 0 && (
           <Empty icon={Search} title="Nothing matches" description="Try another word, like quote, mail or board." />
         )}
 
-        {apps.length > 0 && (
+        {(needle || tab === "apps") && apps.length > 0 && (
           <section aria-label="Company apps" className="flex flex-col gap-2.5">
             <SectionTitle icon={Globe} title="Company apps" />
             {grid(apps)}
           </section>
         )}
 
-        <CompanyFiles user={user} query={q} />
-
-        {(!needle || shared.length > 0) && <section aria-label="Shared by your company" className="flex flex-col gap-2.5">
+        {(needle ? shared.length > 0 : tab === "tools") && <section aria-label="Shared by your company" className="flex flex-col gap-2.5">
           <SectionTitle icon={Users} title="Shared by your company" />
           {items && shared.length === 0 ? <Empty icon={Share2} title="Nothing shared yet" description="Tools your company shares with everyone show up here." /> : grid(shared)}
         </section>}
 
-        {builtin.length > 0 && (
+        {builtin.length > 0 && (needle || tab === "builtin") && (
           <section aria-label="Built in" className="flex flex-col gap-2.5">
             <SectionTitle icon={Package} title="Built in" />
             {grid(builtin)}
           </section>
         )}
 
-        {files && !needle && (
+        {files && !needle && tab === "files" && (
         <section aria-label="Your files" className="flex flex-col gap-2.5">
           <SectionTitle icon={FileText} title="Your files" />
           {files!.length === 0 ? (
@@ -191,6 +205,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
           )}
         </section>
         )}
+        {(needle || tab === "files") && <CompanyFiles user={user} query={q} />}
       </div>
     </section>
   );

@@ -51,7 +51,7 @@ export function EmailPanel({ admin }: { admin: boolean }) {
   };
 
   if (!status) return null;
-  const kept = status.allowed_domains.join(", ");
+  const kept = status.allowed_domains.map((d) => d.trim()).filter(Boolean).join(", ");
   const guess = status.guess_host;
   const needsHost = address.includes("@") && !guess;
 
