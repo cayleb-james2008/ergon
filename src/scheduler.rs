@@ -638,7 +638,7 @@ pub fn parse_cadence_or_interval_with_tz(
 }
 
 /// Howard Hinnant's exact civil date -> days since 1970-01-01 (UTC).
-fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+pub(crate) fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = (y - era * 400) as u64;
