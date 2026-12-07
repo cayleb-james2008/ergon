@@ -435,9 +435,13 @@ window.onSetupEvent = function(ev) {
       document.getElementById("progressMsg").textContent = "All Ergon components have been uninstalled.";
       document.getElementById("uninstallBtn").classList.add("hidden");
     } else {
+      // No code typed and none from before: it installed, but it is not the company's yet.
+      const alone = ev.edition !== "management" && !ev.connected;
       document.getElementById("progressTitle").textContent =
-        ev.edition === "management" ? "Ergon Management Console is ready" : "Ergon is ready";
-      document.getElementById("progressMsg").textContent = "You'll find Ergon on your desktop and in the Start menu.";
+        ev.edition === "management" ? "Ergon Management Console is ready" : alone ? "Installed, but not connected to your company" : "Ergon is ready";
+      document.getElementById("progressMsg").textContent = alone
+        ? "Ergon is on your desktop. Were you sent a code? Close this window, open the setup file again and paste it in."
+        : "You'll find Ergon on your desktop and in the Start menu.";
       document.getElementById("installBtn").classList.add("hidden");
       document.getElementById("launchBtn").textContent =
         ev.edition === "management" ? "Open Control Center" : "Open Ergon";
