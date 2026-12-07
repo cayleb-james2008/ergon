@@ -72,18 +72,16 @@ fn a_new_person_signs_in_with_one_tap_and_the_link_dies_after() {
     assert_eq!(mint(&pat_id, &admin).0, 400, "no link into an account already in use");
     assert_eq!(mint(&pat_id, &pat).0, 403, "an employee cannot make links for people");
 
-    // Pat opens it on their phone; a password reset by the admin ends an unused link.
-    let (st, v, _) = http(port, "POST", "/api/auth/invite/mine", &json!({}), &pat);
-    assert_eq!(st, 200, "{v}");
-    let phone = v["token"].as_str().unwrap().to_string();
-    assert_eq!(http(port, "POST", "/api/auth/invite/mine", &json!({}), "").0, 401);
-    assert_eq!(http(port, "POST", "/api/auth/invite/mine", &json!({}), &admin).0, 403, "no link into an administrator");
-    let (_, newer, _) = http(port, "POST", "/api/auth/invite/mine", &json!({}), &pat);
-    assert_eq!(http(port, "POST", "/api/auth/invite", &json!({"token": phone, "peek": true}), "").0, 401, "a newer link replaces the older");
-    let phone = newer["token"].as_str().unwrap().to_string();
-    let path = format!("/api/auth/users/{}", pat_id.as_str().unwrap());
+    // A password reset by the administrator ends a link nobody used yet.
+    let (st, v, _) = http(port, "POST", "/api/auth/users", &json!({"username": "sam", "password": "SamPassword123", "role": "member"}), &admin);
+    assert!(st == 200 || st == 201, "{v}");
+    let sam_id = v["user"]["id"].clone();
+    let first = mint(&sam_id, &admin).1["token"].as_str().unwrap().to_string();
+    let second = mint(&sam_id, &admin).1["token"].as_str().unwrap().to_string();
+    assert_eq!(http(port, "POST", "/api/auth/invite", &json!({"token": first, "peek": true}), "").0, 401, "a newer link replaces the older");
+    let path = format!("/api/auth/users/{}", sam_id.as_str().unwrap());
     assert_eq!(http(port, "PATCH", &path, &json!({"password": "Another-Password-9"}), &admin).0, 200);
-    assert_eq!(http(port, "POST", "/api/auth/invite", &json!({"token": phone}), "").0, 401, "a reset ends open links");
+    assert_eq!(http(port, "POST", "/api/auth/invite", &json!({"token": second}), "").0, 401, "a reset ends open links");
 }
 
 #[test]

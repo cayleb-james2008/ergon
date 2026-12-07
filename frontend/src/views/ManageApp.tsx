@@ -160,6 +160,7 @@ export function ManageApp({
   section = "command",
   signedInName,
   onSelectSection,
+  onSetUpByChat,
   nodes,
   tickets,
   auditEntries,
@@ -187,6 +188,7 @@ export function ManageApp({
   signedInName?: string;
   section?: ManagementSection;
   onSelectSection?: (s: ManagementSection) => void;
+  onSetUpByChat?: () => void;
   nodes: ManagementNode[];
   tickets: SupportTicket[];
   auditEntries: ManagementAuditEntry[];
@@ -548,6 +550,7 @@ export function ManageApp({
               <UserPlus className="size-4" strokeWidth={1.75} aria-hidden="true" />
               Add people
             </Button>
+            {onSetUpByChat && <Button size="sm" variant="ghost" onClick={onSetUpByChat}>Or set up by chatting</Button>}
           </div>
         ) : (
           <ul className="flex min-w-0 flex-col divide-y divide-hairline rounded-xl border border-hairline bg-surface">

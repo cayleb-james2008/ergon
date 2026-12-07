@@ -276,18 +276,6 @@ pub(super) fn try_route_system(
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
-        // "Open this on my phone": a short-lived link for the person already signed in.
-        ("POST", "/api/auth/invite/mine") => {
-            let Some(p) = principal.filter(|p| p.api_key_scopes.is_none()) else { return Some(respond_err(stream, 401, "sign in first")) };
-            // A link skips the password and the authenticator code, so the accounts that need those most don't get one.
-            if p.role.is_admin() || crate::two_step::enabled(&root_cfg.data_dir, &p.user_id) {
-                return Some(respond_err(stream, 403, "sign in on your phone with your password"));
-            }
-            match state.auth.mint_invite(&p.user_id, 10 * 60_000) {
-                Ok((token, expires_at_ms)) => respond_json(stream, 200, &json!({"token": token, "expires_at_ms": expires_at_ms, "public_url": state.public_url})),
-                Err(e) => respond_err(stream, 500, &e),
-            }
-        }
         ("POST", "/api/auth/logout") => {
             if let Some(tok) = auth::extract_bearer_token(req.authorization.as_deref())
                 .or(req.session.as_deref())
