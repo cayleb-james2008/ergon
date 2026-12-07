@@ -681,7 +681,7 @@ pub fn resolve_decision(
             if kind == "connector_delivery" {
                 "You said no — outbound delivery was cancelled.".to_string()
             } else if kind == "budget_gate" {
-                "You said no — retainer budget gate remains active.".to_string()
+                "You said no — the budget limit stays in place.".to_string()
             } else {
                 "You said no — nothing was done.".to_string()
             }
@@ -722,7 +722,7 @@ pub fn resolve_decision(
         } else if kind == "connector_delivery" {
             "Approved — executing outbound delivery...".to_string()
         } else if kind == "budget_gate" {
-            "Approved — retainer budget gate lifted for the next run on this engagement."
+            "Approved — the budget limit is lifted for the next run."
                 .to_string()
         } else {
             "Approved.".to_string()
@@ -1082,7 +1082,7 @@ pub fn build_today(cfg: &Config) -> Value {
                 "allow_host" => "an address to allow",
                 "memory_note" => "a memory note",
                 "publish_skill" => "a library skill",
-                "budget_gate" => "a retainer budget gate",
+                "budget_gate" => "a budget limit",
                 _ => "a decision",
             };
             events.push(json!({
