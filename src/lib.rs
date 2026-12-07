@@ -2647,7 +2647,7 @@ fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> 
     // The opening sentence is the answer in words; the card only shows the facts.
     let first = sentences(&summary).into_iter().next().unwrap_or_default();
     let rest = paras.join("\n");
-    if rest.starts_with(&first) || first.is_empty() { rest } else if rest.is_empty() { first } else { format!("{first}\n{rest}") }
+    if rest.starts_with(&first) || first.is_empty() || (first.len() > 110 && !rest.is_empty()) { rest } else if rest.is_empty() { first } else { format!("{first}\n{rest}") }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -3891,7 +3891,7 @@ fn run_loop(
                 reply = json!({ "calls": c });
             }
         }
-        if let Some(list) = reply["calls"].as_array_mut() {
+        if let Some(list) = reply.get_mut("calls").and_then(|c| c.as_array_mut()) {
             for c in list.iter_mut().filter(|c| c.get("args").is_none()) {
                 if let Some(o) = c.as_object_mut() {
                     let tool = o.remove("tool");
