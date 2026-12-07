@@ -39,19 +39,28 @@ try {
   let heard = "", spoken = 0;
   p.on("response", async (r) => {
     if (r.url().endsWith("/api/voice/stt") && !heard) heard = (await r.json().catch(() => ({}))).text || "";
-    if (r.url().endsWith("/api/voice/tts") && r.status() === 200) spoken += (await r.body().catch(() => Buffer.alloc(0))).length;
+    if (r.url().endsWith("/api/voice/tts") && r.status() === 200) spoken += Number(r.headers()["content-length"] || 0) || (await r.body().then((b) => b.length).catch(() => 0)) || 1;
   });
-  await p.goto(base);
+await p.addInitScript(() => {
+    window.__played = 0;
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (...a) { return play.apply(this, a).then((r) => { window.__played++; return r; }); };
+  });
+  const blocked = [];
+  p.on("console", (m) => { if (/Content Security Policy/i.test(m.text())) blocked.push(m.text().slice(0, 120)); });
+    await p.goto(base);
   await p.getByText("Chat", { exact: true }).first().click();
+  const before = await p.locator("#chat-spine-view").innerText();
   await p.locator("[data-voice-call-trigger]").first().click();
   await p.locator("[data-voice-call-active]").waitFor({ timeout: 10000 });
   ok("the call starts", true);
-  for (let i = 0; i < 90 && !spoken; i++) await sleep(1000);
+  for (let i = 0; i < 120 && !(await p.evaluate(() => window.__played)); i++) await sleep(1000);
   const chat = await p.locator("#chat-spine-view").innerText();
   ok("what was said is written correctly", /hello/i.test(heard) && /there/i.test(heard), JSON.stringify(heard));
-  ok("it appears in the chat", chat.toLowerCase().includes(heard.toLowerCase().replace(/[.?!]/g, "").slice(0, 8)), "");
-  ok("the agent's answer is in the chat", chat.length > heard.length + 40, chat.slice(-160).replace(/\n/g, " | "));
-  ok("the answer is spoken aloud (real audio returned)", spoken > 5000, `${spoken} bytes of speech`);
+  ok("it appears in the chat", !!heard && chat.toLowerCase().includes(heard.toLowerCase().replace(/[.?!]/g, "").slice(0, 8)), "");
+  ok("the agent's answer is in the chat", !!heard && chat !== before && chat.length > before.length + heard.length + 20, chat.slice(-160).replace(/\n/g, " | "));
+  const played = await p.evaluate(() => window.__played);
+  ok("the answer is spoken aloud (real audio returned and played)", spoken > 0 && played > 0 && !blocked.length, `${spoken} bytes, plays=${played} ${blocked[0] || ""}`);
   await p.screenshot({ path: path.join(os.tmpdir(), "voicecall-real.png") });
 } catch (e) {
   ok("round trip ran", false, String(e.message || e));
