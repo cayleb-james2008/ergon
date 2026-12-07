@@ -1,5 +1,9 @@
+import { useState } from "react";
 import { ArrowRight, Briefcase, ExternalLink, Globe, Mail, Receipt, Replace, type LucideIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tag } from "@/parts";
+import { ToolFrame } from "@/views/ToolFrame";
 import { scrubUserText, type SummaryCardData } from "@/lib/v050";
 
 const ICON: Record<SummaryCardData["topic"], LucideIcon> = { job: Briefcase, email: Mail, estimate: Receipt, change: Replace, website: Globe };
@@ -7,6 +11,7 @@ const ICON: Record<SummaryCardData["topic"], LucideIcon> = { job: Briefcase, ema
 /** One answer at a glance: a job, an email draft, a quote, a changed record or a website change. */
 export function SummaryCard({ card }: { card: SummaryCardData }) {
   const Icon = ICON[card.topic] ?? Replace;
+  const [open, setOpen] = useState(false);
   return (
     <section aria-label={scrubUserText(card.title)} className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-hairline bg-surface p-4">
       <div className="flex items-center justify-between gap-2">
@@ -36,10 +41,18 @@ export function SummaryCard({ card }: { card: SummaryCardData }) {
         </dl>
       )}
       {card.link_url && (
-        <a href={card.link_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg border border-input bg-surface px-3 text-sm font-medium text-ink hover:bg-board">
-          <ExternalLink className="size-3.5 text-icon" strokeWidth={1.75} aria-hidden="true" />
-          {scrubUserText(card.link_label || "Open")}
-        </a>
+        <>
+          <Button variant="outline" size="sm" className="mt-3" onClick={() => setOpen(true)}>
+            <ExternalLink className="size-3.5 text-icon" strokeWidth={1.75} aria-hidden="true" />
+            {scrubUserText(card.link_label || "Open")}
+          </Button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent className="flex h-[85vh] max-w-4xl flex-col gap-3 p-4">
+              <DialogTitle className="pr-8 text-base font-medium text-ink">{scrubUserText(card.title)}</DialogTitle>
+              <ToolFrame name={card.title} url={card.link_url} className="min-h-0 w-full flex-1 rounded-lg border border-hairline bg-surface" />
+            </DialogContent>
+          </Dialog>
+        </>
       )}
     </section>
   );
