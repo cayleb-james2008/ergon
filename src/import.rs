@@ -11,7 +11,7 @@ use crate::tools::{atomic_write_bytes_with_mode, sandbox_path};
 use crate::secret_store::{delete_secret, set_secret};
 use crate::{import_db, import_mail, import_web, tables, Config};
 use serde_json::{json, Map, Value};
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const MAX_ROWS: usize = 1_000_000;
@@ -46,7 +46,8 @@ impl<R: Read> Iterator for Csv<R> {
     type Item = Row;
     fn next(&mut self) -> Option<Row> {
         let (mut row, mut field, mut quoted, mut seen) = (Vec::new(), Vec::new(), false, false);
-        let done = |row: &mut Vec<String>, field: &mut Vec<u8>| row.push(String::from_utf8_lossy(&std::mem::take(field)).into_owned());
+        // Old exports are often Windows-1252, not UTF-8: a cell that is not valid UTF-8 is read byte for byte as Latin-1.
+        let done = |row: &mut Vec<String>, field: &mut Vec<u8>| row.push(String::from_utf8(std::mem::take(field)).unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect()));
         loop {
             let b = match self.bytes.next() {
                 None if !seen => return None,
@@ -76,12 +77,54 @@ impl<R: Read> Iterator for Csv<R> {
     }
 }
 
+fn outside_quotes(b: &[u8]) -> impl Iterator<Item = &u8> {
+    let mut q = false;
+    b.iter().filter(move |c| { if **c == b'"' { q = !q; } !q })
+}
+
 pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
-    let f = std::fs::File::open(path).map_err(|e| format!("could not open file: {e}"))?;
-    let mut rows = Csv { bytes: BufReader::new(f).bytes().peekable(), delim };
-    let columns = rows.next().ok_or("the file is empty")??
-        .into_iter().map(|c| c.trim_start_matches('\u{feff}').to_string()).collect();
-    Ok(Table { columns, rows: Box::new(rows) })
+    let mut f = std::fs::File::open(path).map_err(|e| format!("could not open file: {e}"))?;
+    let mut bom = [0u8; 2];
+    let n = f.read(&mut bom).map_err(|e| e.to_string())?;
+    f.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    // shortcut: a UTF-16 file (Excel's "Unicode Text") is read whole into memory, so it must stay under 200 MB.
+    let src: Box<dyn Read> = match (n, bom) {
+        (2, [0xFF, 0xFE]) | (2, [0xFE, 0xFF]) => {
+            let mut raw = Vec::new();
+            f.take(200 << 20).read_to_end(&mut raw).map_err(|e| e.to_string())?;
+            let le = raw[0] == 0xFF;
+            let units: Vec<u16> = raw[2..].chunks_exact(2).map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) }).collect();
+            Box::new(std::io::Cursor::new(String::from_utf16_lossy(&units).into_bytes()))
+        }
+        _ => Box::new(f),
+    };
+    // The separator is whichever of , ; tab | the first 8 KB uses most (a ".csv" from a European system often uses ;).
+    let mut sample = vec![0u8; 8192];
+    let mut got = 0;
+    let mut src = src;
+    while got < sample.len() { match src.read(&mut sample[got..]).map_err(|e| e.to_string())? { 0 => break, k => got += k } }
+    sample.truncate(got);
+    let delim = [b',', b';', b'\t', b'|'].into_iter().max_by_key(|d| (outside_quotes(&sample).filter(|b| *b == d).count(), *d == delim)).unwrap_or(delim);
+    let mut rows = Csv { bytes: BufReader::new(std::io::Cursor::new(sample).chain(src)).bytes().peekable(), delim };
+    with_header(rows)
+}
+
+/// Which of the first rows is the header: the first one nearly as full as the fullest of the first 20.
+pub(crate) fn header_row(rows: &[Vec<String>]) -> usize {
+    let filled = |r: &Vec<String>| r.iter().filter(|c| !c.trim().is_empty()).count();
+    let widest = rows.iter().take(20).map(filled).max().unwrap_or(0);
+    rows.iter().take(20).position(|r| filled(r) * 5 >= widest * 4).unwrap_or(0)
+}
+
+/// Exports often start with title lines above the real header: the header is the first row that is nearly as full as the fullest of the first 20.
+fn with_header(mut rows: impl Iterator<Item = Row> + 'static) -> Result<Table, String> {
+    let mut head: Vec<Vec<String>> = Vec::new();
+    for r in rows.by_ref().take(20) { head.push(r?); }
+    if head.is_empty() { return Err("the file is empty".into()); }
+    let at = header_row(&head);
+    let mut it = head.into_iter().skip(at);
+    let columns = it.next().ok_or("the file is empty")?.into_iter().map(|c| c.trim_start_matches('\u{feff}').to_string()).collect();
+    Ok(Table { columns, rows: Box::new(it.map(Ok).chain(rows)) })
 }
 
 fn text(v: &Value) -> String {
@@ -158,6 +201,7 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
         "mbox" => open_mbox(&full()?),
         "eml" => { let raw = std::fs::read_to_string(full()?).map_err(|e| e.to_string())?; Ok(mail_table(Box::new(std::iter::once(Ok(mail_row(&raw)))))) }
         "vcf" => open_vcf(&full()?),
+        "txt" if tabular_text(&full()?) => open_csv(&full()?, b'\t'),
         "txt" | "md" => document(rel, std::fs::read_to_string(full()?).map_err(|e| e.to_string())?.split("\n\n").map(str::to_string).collect()),
         "pdf" => {
             let bytes = std::fs::read(full()?).map_err(|e| e.to_string())?;
@@ -169,6 +213,13 @@ pub fn open_file(cfg: &Config, rel: &str, sheet: Option<&str>) -> Result<Table, 
         }
         _ => Err(format!("cannot read .{ext} files. Supported: csv, tsv, xlsx, json, jsonl, mbox, eml, vcf, pdf, txt, md. For anything else (an app, a screen), read it with your other tools and pass columns + rows, or call learn_task")),
     }
+}
+
+/// A .txt that is really a table: UTF-16 (Excel's "Unicode Text") or tab-separated lines.
+fn tabular_text(p: &Path) -> bool {
+    let mut b = [0u8; 4096];
+    let n = std::fs::File::open(p).and_then(|mut f| f.read(&mut b)).unwrap_or(0);
+    n >= 2 && (b[..2] == [0xFF, 0xFE] || b[..2] == [0xFE, 0xFF] || String::from_utf8_lossy(&b[..n]).lines().take(3).all(|l| l.contains('\t')))
 }
 
 /// A document as rows of file, part and text: one row per PDF page, or per run of paragraphs (about 4,000 characters) in plain text.
@@ -302,7 +353,16 @@ pub fn import_records(cfg: &Config, root: &Path, role: Role, author: &str, args:
         Some(f) => {
             let table = open_file(cfg, f, args["sheet"].as_str())?;
             let key = args["key"].as_str().map(str::trim).filter(|k| !k.is_empty());
-            let out = finish(root, role, author, &source, origin, table, key)?;
+            let mut out = finish(root, role, author, &source, origin, table, key)?;
+            if args["sheet"].as_str().is_none() && f.to_ascii_lowercase().ends_with(".xlsx") {
+                let names: Vec<String> = tables::validate_workspace_rel_path(f).ok().and_then(|r| std::fs::read(cfg.workspace_dir.join(r)).ok())
+                    .and_then(|b| crate::docs::xlsx_sheets(&b).ok()).map(|s| s.into_iter().map(|s| s.name).collect()).unwrap_or_default();
+                if names.len() > 1 {
+                    let mut v: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
+                    v["note"] = json!(format!("Only the first sheet was imported. The workbook has {} sheets: {}. Check this is the one wanted, or import another with \"sheet\": name (its own source name).", names.len(), names.join(", ")));
+                    out = v.to_string();
+                }
+            }
             if let Some(h) = args["every_hours"].as_u64() {
                 if !role.is_admin() { return Err("forbidden: only an administrator can schedule a refresh".into()); }
                 save_source(root, &source, json!({ "kind": "file", "file": f, "key": key, "every_hours": h.clamp(1, 24 * 90) }))?;
@@ -522,6 +582,56 @@ pub fn query(root: &Path, role: Role, table: &str, q: Option<&str>, limit: usize
         }
     }
     Ok((total, out))
+}
+
+/// "1,234.50", "1.234,50", "$ 300", "(12)" as a number; None when there are no digits.
+fn number(s: &str) -> Option<f64> {
+    let neg = s.contains('-') || (s.trim().starts_with('(') && s.trim().ends_with(')'));
+    let t: String = s.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',')).collect();
+    if !t.bytes().any(|b| b.is_ascii_digit()) { return None; }
+    let dec = match (t.rfind('.'), t.rfind(',')) {
+        (Some(d), Some(c)) => Some(d.max(c)),
+        (None, Some(c)) if t.len() - c - 1 != 3 || t.matches(',').count() == 1 && t.len() - c - 1 <= 2 => Some(c),
+        (Some(d), None) if t.matches('.').count() == 1 => Some(d),
+        _ => None,
+    };
+    let n: f64 = t.char_indices().filter_map(|(i, c)| match c { '0'..='9' => Some(c), _ if Some(i) == dec => Some('.'), _ => None }).collect::<String>().parse().ok()?;
+    Some(if neg { -n } else { n })
+}
+
+/// Counts, totals or groups the rows of imported data, so an agent never has to add up rows by hand.
+/// `where` keeps rows whose column equals the value (ignoring case); `sum` totals a column; `group_by` splits by a column (50 largest).
+pub fn tally(root: &Path, role: Role, args: &Value) -> Result<Value, String> {
+    if !role.can_manage_clients() { return Err("forbidden: role cannot read imported company data".into()); }
+    let source = clean_source(args["source"].as_str().ok_or("tally_imported needs a source")?)?;
+    let f = std::fs::File::open(dir(root).join(format!("{source}.jsonl"))).map_err(|_| format!("no imported data called '{source}'"))?;
+    let filters: Vec<(String, String)> = args["where"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), text(v).trim().to_lowercase())).collect();
+    let (sum_col, group) = (args["sum"].as_str(), args["group_by"].as_str());
+    let have: Vec<String> = meta(root, &source).map(|m| serde_json::from_value(m["columns"].clone()).unwrap_or_default()).unwrap_or_default();
+    if let Some(bad) = filters.iter().map(|(k, _)| k.as_str()).chain(sum_col).chain(group).find(|c| !have.iter().any(|h| h == c)) {
+        return Err(format!("'{bad}' is not a column of {source}. Columns: {}", have.join(", ")));
+    }
+    let (mut rows, mut sum, mut groups) = (0u64, 0f64, std::collections::BTreeMap::<String, (u64, f64)>::new());
+    for line in BufReader::new(f).lines().map_while(Result::ok) {
+        let Ok(Value::Object(o)) = serde_json::from_str(&line) else { continue };
+        if filters.iter().any(|(k, v)| o.get(k).map(|x| text(x).trim().to_lowercase()) != Some(v.clone())) { continue; }
+        let amount = sum_col.and_then(|c| o.get(c)).and_then(|v| number(&text(v))).unwrap_or(0.0);
+        rows += 1;
+        sum += amount;
+        if let Some(g) = group {
+            let e = groups.entry(o.get(g).map(text).unwrap_or_default()).or_default();
+            e.0 += 1;
+            e.1 += amount;
+        }
+    }
+    let mut out = json!({ "source": source, "rows": rows });
+    if sum_col.is_some() { out["sum"] = json!((sum * 100.0).round() / 100.0); }
+    if group.is_some() {
+        let mut g: Vec<_> = groups.into_iter().collect();
+        g.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        out["groups"] = json!(g.into_iter().take(50).map(|(k, (n, s))| json!({ "value": k, "rows": n, "sum": (s * 100.0).round() / 100.0 })).collect::<Vec<_>>());
+    }
+    Ok(out)
 }
 
 pub fn count(root: &Path) -> usize {
