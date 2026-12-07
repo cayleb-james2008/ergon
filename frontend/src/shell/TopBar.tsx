@@ -96,7 +96,7 @@ export function TopBar({
           </>
         )}
 
-        {face === "chat" && callButton}
+        {callButton}
       </div>
     </header>
   );
