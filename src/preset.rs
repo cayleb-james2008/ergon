@@ -27,6 +27,7 @@ pub const PORTABLE: &[&str] = &[
     "company/files.json",
     "identity.json",
     "company/desk/mail.json",
+    "company/site.json",
 ];
 
 /// Whole folders a preset may also carry (the shared drive's files, imported company records), as base64.
@@ -63,6 +64,10 @@ fn read(root: &Path, rel: &str) -> Option<Value> {
 fn safe(rel: &str, mut v: Value) -> Value {
     if rel.ends_with("estimating/config.json") && v["default_mode"] == "auto" {
         v["default_mode"] = Value::from("draft");
+    }
+    // A preset never switches a live site on: edits stay previews until the company chooses production here.
+    if rel.ends_with("company/site.json") {
+        v["production"] = Value::Bool(false);
     }
     v
 }
