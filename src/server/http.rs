@@ -730,6 +730,15 @@ pub fn parked_note(path: &str) -> String {
     format!("Note: {path} has NOT been deleted yet; the deletion is waiting for your approval in Decisions.")
 }
 
+/// What the thread says once a decision is settled. Work on the person's computer
+/// already reads as a sentence of its own.
+pub(super) fn settled_line(decision: &Value, outcome: &str) -> String {
+    if decision["kind"] == "pc_work" {
+        return outcome.to_string();
+    }
+    format!("Decision settled — {}: {outcome}", decision["summary"].as_str().unwrap_or(""))
+}
+
 /// Whether a Host header names this machine (DNS-rebinding guard).
 pub(super) fn host_name(host: &str) -> String {
     match host.strip_prefix('[') {

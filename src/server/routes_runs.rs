@@ -149,15 +149,7 @@ fn settle_decision_for_card_action(
     let tid = decision["thread_id"].as_str().unwrap_or("");
     if !tid.is_empty() {
         let mut store = runtime.store.lock().unwrap();
-        store.push(
-            tid,
-            "step",
-            &format!(
-                "Decision settled — {}: {}",
-                decision["summary"].as_str().unwrap_or(""),
-                outcome
-            ),
-        );
+        store.push(tid, "step", &settled_line(&decision, &outcome));
         if let Some(path) = decision["path"]
             .as_str()
             .filter(|_| decision["kind"] == "delete")

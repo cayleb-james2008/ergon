@@ -593,6 +593,10 @@ fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
     let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), Some("{}"));
     assert_eq!(status, 200, "{body}");
     assert_eq!(std::fs::read_to_string(pc.join("elsewhere").join("out.txt")).unwrap(), "copied");
+    let (_, body) = http(o.app, "GET", "/api/threads/main", None);
+    let thread: Value = serde_json::from_str(&body).unwrap();
+    let last = thread["messages"].as_array().unwrap().last().unwrap()["content"].clone();
+    assert_eq!(last, format!("Saved {other} on your computer."));
 
     // Answered from Today, the saved card must not come back asking again.
     for path in ["/api/threads/main", "/api/session/bootstrap"] {
