@@ -4,7 +4,8 @@
 // Priya joins by link, then Dana turns her to look-only; Marcus works from a phone. Screenshots: .out/spaces.
 import fs from "node:fs";
 import path from "node:path";
-import { report } from "./fixture.mjs";
+import { spawn } from "node:child_process";
+import { report, ROOT } from "./fixture.mjs";
 import { company } from "./company.mjs";
 
 const { BASE, stop, errs, checks, step, open, shot, signIn, modelPort, dataDir } = await company("spaces", "spaces-model.mjs");
@@ -49,7 +50,7 @@ try {
     await dana.getByRole("button", { name: "Share a folder" }).first().click();
     await dana.getByRole("heading", { name: "Share a folder", level: 1 }).waitFor({ timeout: 15000 });
     await dana.getByLabel("Name", { exact: true }).fill("Quote 1042");
-    await dana.getByLabel("Folder", { exact: true }).fill("Quotes");
+    await dana.getByLabel("Folder in your workspace").fill("Quotes");
     await dana.getByLabel("What Marcus Bell can do").selectOption({ label: "Edit" });
     await dana.getByLabel("What Lena Ortiz can do").selectOption({ label: "Suggest" });
     await shot(dana, "01-share-a-folder");
@@ -63,10 +64,12 @@ try {
     await openSpace(marcus, "marcus");
     await say(marcus, "ASK:edit add the delivery line");
     const landed = await until(() => text() === "load plan v2 by marcus");
+    const t0 = Date.now();
     await dana.getByText(/Marcus Bell changed plan\.md/).first().waitFor({ timeout: 20000 });
+    const instant = Date.now() - t0;
     await marcus.getByText(/You changed plan\.md/).first().waitFor({ timeout: 20000 });
     await shot(dana, "02-dana-sees-marcus-change");
-    return { pass: landed, detail: text() };
+    return { pass: landed && instant < 4000, detail: `${text()}; Dana's screen took ${instant} ms (no timer waited for)` };
   });
 
   await step("Dana puts Marcus's change back with one button, and the file is the way it was", async () => {
@@ -136,6 +139,81 @@ try {
     await ph.getByText(/Dana Whitfield|You/).first().waitFor({ timeout: 10000 });
     await shot(ph, "07-phone-changes");
     return { pass: Boolean(box) && box.y + box.height <= 844 && fits, detail: JSON.stringify(box) };
+  });
+
+
+  // ---- a folder on Dana's own computer (a real node-agent connected to the box over the real tunnel) ----
+  const BIN = path.join(process.env.CARGO_TARGET_DIR || path.join(ROOT, "target"), "debug/ergon");
+  const RUN = path.dirname(dataDir);
+  const home = path.join(RUN, "home");
+  const pcFolder = path.join(home, "Jobs", "26142");
+  fs.mkdirSync(pcFolder, { recursive: true });
+  fs.writeFileSync(path.join(pcFolder, "plan.md"), "load plan v1");
+  fs.writeFileSync(path.join(pcFolder, "price-list.md"), "list v1");
+  const pcText = (f) => fs.readFileSync(path.join(pcFolder, f), "utf8");
+  const danaCookie = (await post("/api/auth/login", { username: "dana", password: PASS })).cookie;
+  let agent;
+  const startPc = (token) => {
+    const args = ["node-agent", "--hub", BASE.slice(0, -1), "--name", "Dana's PC", "--data", path.join(RUN, "pc-node"), ...(token ? ["--token", token] : [])];
+    agent = spawn(BIN, args, { cwd: ROOT, detached: true, stdio: ["ignore", fs.openSync(path.join(RUN, "pc.log"), "a"), fs.openSync(path.join(RUN, "pc.log"), "a")], env: { PATH: "/usr/bin:/bin", HOME: home, LANG: "C.UTF-8" } });
+  };
+  const stopPc = () => { try { process.kill(-agent.pid, "SIGTERM"); } catch {} };
+  const pcUp = async () => (await fetch(BASE.slice(0, -1) + "/api/spaces/computer", { headers: { cookie: danaCookie } })).ok;
+  process.on("exit", stopPc);
+  await step("Dana's computer connects to the box the way it does for real", async () => {
+    const t = await post("/api/desktop/pair-token", { label: "Dana's PC" }, danaCookie);
+    startPc(t.js.token);
+    return { pass: await until(pcUp, 40000), detail: String(t.js.token).slice(0, 8) };
+  });
+  const card = (p) => p.getByRole("button", { name: /Job 26142/ }).first();
+  await step("Dana shares a folder from her own computer by opening folders: Marcus can edit it", async () => {
+    await dana.getByRole("button", { name: "Share another folder" }).click();
+    await dana.getByRole("heading", { name: "Share a folder", level: 1 }).waitFor({ timeout: 15000 });
+    await dana.getByRole("button", { name: "On my computer" }).click();
+    await dana.getByRole("button", { name: "Jobs", exact: true }).click();
+    await dana.getByRole("button", { name: "26142", exact: true }).click();
+    await dana.getByText(/Sharing .*26142 on Dana's PC/).waitFor({ timeout: 10000 });
+    await dana.getByLabel("Name", { exact: true }).fill("Job 26142");
+    await dana.getByLabel("What Marcus Bell can do").selectOption({ label: "Edit" });
+    await shot(dana, "08-share-from-my-computer");
+    await dana.getByRole("button", { name: "Share", exact: true }).click();
+    await room(dana).getByRole("heading", { name: "Job 26142", level: 1 }).waitFor({ timeout: 20000 });
+    const badge = await dana.getByTestId("space-computer").innerText();
+    await shot(dana, "09-space-kept-on-my-computer");
+    return { pass: /Kept on Dana's PC/.test(badge) && /connected/.test(badge) && /price-list\.md/.test(await dana.getByRole("tab", { name: "Files" }).click().then(() => room(dana).innerText())), detail: badge.replace(/\s+/g, " ") };
+  });
+  await step("Marcus's agent edits it and the change is in the real folder on Dana's computer, in his name", async () => {
+    await card(marcus).click();
+    await marcus.getByRole("heading", { name: "Job 26142", level: 1 }).waitFor({ timeout: 15000 });
+    await say(marcus, "ASK:edit add the delivery line");
+    const landed = await until(() => pcText("plan.md") === "load plan v2 by marcus");
+    await dana.getByRole("tab", { name: "Changes" }).click().catch(() => {});
+    await dana.getByText(/Marcus Bell changed plan\.md/).first().waitFor({ timeout: 20000 });
+    return { pass: landed, detail: pcText("plan.md") };
+  });
+  await step("a file saved on the computer shows up in the space on its own", async () => {
+    fs.writeFileSync(path.join(pcFolder, "notes.md"), "Dana wrote this on her computer");
+    await marcus.getByRole("tab", { name: "Files" }).click().catch(() => {});
+    await marcus.getByText("notes.md").first().waitFor({ timeout: 30000 });
+    await dana.getByText(/(You|Dana Whitfield) (added|changed) notes\.md|added notes\.md/).first().waitFor({ timeout: 30000 }).catch(() => {});
+    return { pass: true };
+  });
+  await step("when the computer goes off both screens say so, the agent cannot save, and nothing is half-saved", async () => {
+    stopPc();
+    await marcus.getByText(/Dana's PC is off or not connected/).waitFor({ timeout: 30000 });
+    await dana.getByText(/Dana's PC is off or not connected/).waitFor({ timeout: 30000 });
+    const side = await marcus.getByRole("button", { name: /Job 26142/ }).first().innerText();
+    await shot(marcus, "10-computer-off");
+    await say(marcus, "ASK:offline try anyway");
+    await marcus.getByText("Could not save: the computer is off.").first().waitFor({ timeout: 30000 });
+    return { pass: pcText("plan.md") === "load plan v2 by marcus" && /off/.test(side), detail: side.replace(/\s+/g, " ") };
+  });
+  await step("when it is back both screens follow without a reload, and saving works again", async () => {
+    startPc();
+    await dana.getByText(/Dana's PC is off or not connected/).waitFor({ state: "detached", timeout: 60000 });
+    await marcus.getByText(/Dana's PC is off or not connected/).waitFor({ state: "detached", timeout: 30000 });
+    await say(marcus, "ASK:again save it now");
+    return { pass: await until(() => pcText("plan.md") === "load plan v5 by marcus"), detail: pcText("plan.md") };
   });
 
   await step("a stale or looked-at screen never shows internal words", async () => {

@@ -650,6 +650,9 @@ pub(super) fn serve_inner(
     let voice = voice_engine::VoiceManager::new(&cfg.data_dir);
     let mgmt_allow_ips =
         parse_mgmt_allow_ips(&std::env::var("ERGON_MGMT_ALLOW_IPS").unwrap_or_default());
+    let events = sse::RunEventBus::new();
+    space_events::attach(&cfg.data_dir, &events);
+    space_device::watch(cfg.data_dir.clone());
     let state = Arc::new(AppState {
         cfg,
         model_cfg,
@@ -667,7 +670,7 @@ pub(super) fn serve_inner(
         runtimes: Arc::new(RwLock::new(HashMap::new())),
         live_runs: Arc::new(Mutex::new(HashMap::new())),
         live_runs_recovered,
-        events: sse::RunEventBus::new(),
+        events,
         search_cache: search::SearchCache::new(),
         sessions: Arc::new(RwLock::new(HashMap::new())),
         updater,

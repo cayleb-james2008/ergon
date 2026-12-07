@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Activity, FileText, FolderOpen, History, Link2, MessageSquare, Send, Share2, Undo2, Users, type LucideIcon } from "lucide-react";
+import { Activity, FileText, FolderOpen, History, Laptop, Link2, MessageSquare, Send, Share2, Undo2, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,7 +9,7 @@ import { Count, Empty, initialsOf, PersonAvatar, TONES } from "@/parts";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { postUiCardAction, scrubUserText, type UiCard } from "@/lib/v050";
 import {
-  ago, coworkers, fullLink, getSpace, ROLE_WORDS, sendToSpace, spaceAct, spaceAudit,
+  ago, coworkers, fullLink, getSpace, onSpaceChanged, ROLE_WORDS, sendToSpace, spaceAct, spaceAudit,
   type AuditLine, type HeldVersion, type SpaceChange, type SpaceMember, type SpaceMessage, type SpaceRole, type SpaceState,
 } from "@/lib/spaces";
 import { cn } from "@/lib/utils";
@@ -48,18 +48,19 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
     else setProblem(r.error || "Could not reach this space.");
   }, [spaceId]);
 
-  // Someone's agent working: look again quickly. Otherwise every few seconds, and not at all while the tab is hidden.
+  // The server says at once when anything here changes. The timer only covers a dropped stream and keeps "here" fresh.
   useEffect(() => {
     let stop = false;
     let timer = 0;
     setSt(null);
     const loop = async () => {
       if (!document.hidden) await refresh();
-      if (!stop) timer = window.setTimeout(() => void loop(), busyRef.current ? 2000 : 5000);
+      if (!stop) timer = window.setTimeout(() => void loop(), busyRef.current ? 4000 : 12000);
     };
     void loop();
-    return () => { stop = true; window.clearTimeout(timer); };
-  }, [refresh]);
+    const hear = onSpaceChanged(spaceId, () => void refresh());
+    return () => { stop = true; window.clearTimeout(timer); hear(); };
+  }, [refresh, spaceId]);
 
   if (!st) {
     return <div className="grid min-h-0 flex-1 place-items-center text-sm text-ink-2" role="status">{problem || "Opening the space…"}</div>;
@@ -89,6 +90,14 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
             <p className="truncate text-sm text-ink-2">
               {space.you_host ? "Shared by you" : `Shared by ${space.host_name}`} · you can {ROLE_WORDS[space.you_can].label.toLowerCase()}
             </p>
+            {space.computer && (
+              <p className="flex items-center gap-1.5 truncate text-sm text-ink-2" data-testid="space-computer">
+                <Laptop className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+                <span className="truncate">Kept on {space.computer.name}</span>
+                <span className={cn("size-2 shrink-0 rounded-full", space.computer.online ? "bg-dot-green" : "bg-track")} aria-hidden="true" />
+                <span className="shrink-0">{space.computer.online ? "connected" : "off right now"}</span>
+              </p>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-3">
             <ul aria-label="Here now" className="flex items-center gap-2">
@@ -103,6 +112,12 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
           </div>
         </div>
       </header>
+
+      {space.computer && !space.computer.online && (
+        <p role="status" className="shrink-0 bg-board px-6 py-2 text-sm text-ink-2">
+          {space.computer.name} is off or not connected. You can read the last copy{space.computer.synced_ms ? ` (from ${ago(space.computer.synced_ms)})` : ""}, but nothing can be saved until it is back.
+        </p>
+      )}
 
       {problem && <p role="alert" className="shrink-0 bg-board px-6 py-2 text-sm text-ink-2">{problem} Showing the last view.</p>}
 
@@ -437,8 +452,9 @@ function ActivityList({ spaceId }: { spaceId: string }) {
   useEffect(() => {
     const load = () => void spaceAudit(spaceId).then((r) => r.ok && setLines([...r.data.audit].reverse()));
     load();
-    const t = window.setInterval(load, 8000);
-    return () => window.clearInterval(t);
+    const t = window.setInterval(load, 30000);
+    const hear = onSpaceChanged(spaceId, load);
+    return () => { window.clearInterval(t); hear(); };
   }, [spaceId]);
   return (
     <section aria-label="Activity">

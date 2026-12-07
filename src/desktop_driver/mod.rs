@@ -407,7 +407,101 @@ pub fn is_sensitive_fs_path(path: &Path) -> bool {
         || s.contains("/etc/shadow")
 }
 
+/// A file inside a shared folder: `rel` must be a plain relative path of visible names, and nothing on the way may
+/// lead out of `root` (a link, say). Used when a shared space keeps a copy of a folder on this computer.
+fn confined(root: &str, rel: &str) -> Result<std::path::PathBuf, String> {
+    use std::path::Component;
+    let base = Path::new(root).canonicalize().ok().filter(|b| b.is_dir()).ok_or_else(|| format!("no folder {root} on this computer"))?;
+    let plain = !rel.is_empty() && Path::new(rel).components().all(|c| matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with('.')));
+    if !plain {
+        return Err(format!("{rel} is not a file inside the shared folder"));
+    }
+    let full = base.join(rel);
+    let mut near = full.clone();
+    while !near.exists() && near.pop() {}
+    if !near.canonicalize().is_ok_and(|c| c.starts_with(&base)) || std::fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{rel} leads out of the shared folder"));
+    }
+    if is_sensitive_fs_path(&full) {
+        return Err("forbidden: sensitive credential or key path is blocked".to_string());
+    }
+    Ok(full)
+}
+
+/// `args` with `path` made the full path of a file inside `root`, when a `root` is given.
+fn within_root(args: &Value) -> Result<Value, String> {
+    let Some(root) = args["root"].as_str().filter(|r| !r.trim().is_empty()) else { return Ok(args.clone()) };
+    let mut a = args.clone();
+    a["path"] = json!(confined(root, args["path"].as_str().unwrap_or(""))?.to_string_lossy());
+    Ok(a)
+}
+
+/// Every file under `path` (visible ones only, no links, nothing sensitive) with its size and time, so a shared
+/// space can tell what changed. Hashes come from reading a file, not from the list.
+pub fn run_fs_list(args: &Value) -> Result<Value, String> {
+    const MAX_LISTED: usize = 5000;
+    let root = folder_here(args["path"].as_str().unwrap_or(""))?;
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let (mut files, mut stack, mut complete) = (Vec::new(), vec![root.clone()], true);
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(meta) = std::fs::symlink_metadata(e.path()) else { continue };
+            if e.file_name().to_string_lossy().starts_with('.') || meta.file_type().is_symlink() || is_sensitive_fs_path(&e.path()) {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(e.path());
+            } else if files.len() >= MAX_LISTED || std::time::Instant::now() > until {
+                complete = false;
+            } else if let Ok(rel) = e.path().strip_prefix(&root) {
+                let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+                files.push(json!({"path": rel.to_string_lossy().replace('\\', "/"), "bytes": meta.len(), "mtime_ms": mtime}));
+            }
+        }
+    }
+    Ok(json!({"ok": true, "root": root.to_string_lossy(), "files": files, "complete": complete}))
+}
+
+/// A folder on this computer, `~` meaning the person's home.
+fn folder_here(raw: &str) -> Result<std::path::PathBuf, String> {
+    let raw = raw.trim();
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
+    let path = match (raw.strip_prefix('~'), &home) {
+        (Some(rest), Some(h)) => h.join(rest.trim_start_matches(['/', '\\'])),
+        _ => Path::new(raw).to_path_buf(),
+    };
+    path.canonicalize().ok().filter(|p| !raw.is_empty() && p.is_dir()).ok_or_else(|| format!("there is no folder {raw} on this computer"))
+}
+
+/// The folders inside one folder (home to begin with), for choosing what to share.
+pub fn run_fs_dirs(args: &Value) -> Result<Value, String> {
+    let here = folder_here(args["path"].as_str().filter(|p| !p.trim().is_empty()).unwrap_or("~"))?;
+    let mut dirs: Vec<String> = std::fs::read_dir(&here).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()) && !e.file_name().to_string_lossy().starts_with('.') && !is_sensitive_fs_path(&e.path())).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    dirs.sort_by_key(|d| d.to_lowercase());
+    Ok(json!({"ok": true, "path": here.to_string_lossy(), "parent": here.parent().map(|p| p.to_string_lossy().into_owned()), "dirs": dirs}))
+}
+
+/// Takes a file out of a shared folder without losing it: it moves to the folder's `.ergon-removed`.
+pub fn run_fs_remove(args: &Value) -> Result<Value, String> {
+    let (root, rel) = (args["root"].as_str().unwrap_or(""), args["path"].as_str().unwrap_or(""));
+    let full = confined(root, rel)?;
+    let bytes = std::fs::read(&full).map_err(|_| format!("{rel} is not there"))?;
+    if let Some(expected) = args["expected_sha256"].as_str().filter(|s| !s.is_empty()) {
+        let actual = sha256_hex(&bytes);
+        if actual != expected {
+            return Err(format!("conflict: expected sha256 {expected}, got {actual}"));
+        }
+    }
+    let dest = Path::new(root).canonicalize().map_err(|e| e.to_string())?.join(".ergon-removed").join(format!("{}.{}", rel.replace('/', "__"), now_millis()));
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("could not make the removed-files folder: {e}"))?;
+    }
+    std::fs::rename(&full, &dest).map_err(|e| format!("could not take {rel} out: {e}"))?;
+    Ok(json!({"ok": true, "path": rel, "moved_to": dest.to_string_lossy()}))
+}
+
 pub fn run_fs_read(args: &Value) -> Result<Value, String> {
+    let args = &within_root(args)?;
     let raw = args["path"]
         .as_str()
         .map(str::trim)
@@ -514,6 +608,7 @@ pub fn run_fs_find(args: &Value) -> Result<Value, String> {
 }
 
 pub fn run_fs_write(args: &Value) -> Result<Value, String> {
+    let args = &within_root(args)?;
     let raw = args["path"]
         .as_str()
         .map(str::trim)

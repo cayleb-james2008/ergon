@@ -644,6 +644,11 @@ export function useErgonState() {
       void loadHarness();
     };
 
+    const handleSpaceChanged = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (d?.space) window.dispatchEvent(new CustomEvent("ergon:space-changed", { detail: { space: String(d.space) } }));
+    };
+
     const handleIdentityUpdated = (ev: MessageEvent) => {
       const d = parseData(ev);
       if (!d || !d.identity) return;
@@ -709,6 +714,7 @@ export function useErgonState() {
           node_status: handleNodeStatus,
           harness_updated: handleHarnessUpdated,
           identity_updated: handleIdentityUpdated,
+          space_changed: handleSpaceChanged,
           run_finished: handleRunFinished,
         },
       });

@@ -85,6 +85,7 @@ impl RunGuard {
         });
         ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).push(run.clone());
         CURRENT.with(|c| *c.borrow_mut() = Some(run.clone()));
+        crate::space_events::touch_dir(sdir, "run", &[]);
         RunGuard(run)
     }
 }
@@ -94,6 +95,7 @@ impl Drop for RunGuard {
         CURRENT.with(|c| *c.borrow_mut() = None);
         let _ = sweep(&self.0.sdir, &self.0.folder, Some(&*self.0));
         ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).retain(|r| !Arc::ptr_eq(r, &self.0));
+        crate::space_events::touch_dir(&self.0.sdir, "run", &[]);
     }
 }
 
@@ -192,7 +194,7 @@ pub fn sweep(sdir: &Path, folder: &Path, by: Option<&ActiveRun>) -> Vec<Value> {
             Some(b) if b.touched.lock().unwrap_or_else(|p| p.into_inner()).contains(rel) => (Some(b.person.clone()), b.batch.clone()),
             _ => match sole {
                 Some(b) => (Some(b.person.clone()), b.batch.clone()),
-                None => (None, "outside".to_string()),
+                None => (outside_as(sdir), "outside".to_string()),
             },
         }
     };
@@ -237,6 +239,12 @@ pub fn sweep(sdir: &Path, folder: &Path, by: Option<&ActiveRun>) -> Vec<Value> {
         save_manifest(sdir, &man);
     }
     made
+}
+
+/// A space kept from someone's own computer: changes nobody's agent made there are that person's own edits.
+fn outside_as(sdir: &Path) -> Option<String> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(sdir.join("device.json")).ok()?).ok()?;
+    v["host"].as_str().map(str::to_string)
 }
 
 /// Starts keeping a folder: everything in it now is the first state, with no changes yet.
@@ -298,16 +306,34 @@ pub fn guard_write(full: &Path, bytes: &[u8]) -> Result<(), String> {
         if now_sha == base {
             return Ok(());
         }
-        let mine = sha256_hex(bytes);
-        keep(&run.sdir, &mine, bytes);
-        if let (Some(sha), Some(b)) = (&now_sha, &now) {
-            keep(&run.sdir, sha, b);
-        }
-        let id = format!("cf-{}-{}", now_millis(), crate::new_thread_id());
-        let rec = json!({"id": id, "ts": now_millis(), "path": rel, "by": run.person, "mine": mine, "theirs": now_sha, "status": "open"});
-        let _ = atomic_write_bytes(&run.sdir.join("conflicts").join(format!("{id}.json")), rec.to_string().as_bytes());
-        Err(format!("held: someone else changed {rel} since you read it, so your version of {rel} was NOT saved over theirs. It is kept beside theirs for the people in this space to pick from. Read {rel} again and redo your change on top of the current version."))
+        Err(hold(&run.sdir, &rel, &run.person, bytes, now.as_deref()))
     })
+}
+
+/// Keeps an agent's version beside the one that is there now, for the people in the space to pick from, and says so
+/// in words the agent can act on.
+pub fn hold(sdir: &Path, rel: &str, by: &str, mine: &[u8], theirs: Option<&[u8]>) -> String {
+    let mine_sha = sha256_hex(mine);
+    keep(sdir, &mine_sha, mine);
+    let theirs_sha = theirs.map(sha256_hex);
+    if let (Some(sha), Some(b)) = (&theirs_sha, theirs) {
+        keep(sdir, sha, b);
+    }
+    let id = format!("cf-{}-{}", now_millis(), crate::new_thread_id());
+    let rec = json!({"id": id, "ts": now_millis(), "path": rel, "by": by, "mine": mine_sha, "theirs": theirs_sha, "status": "open"});
+    let _ = atomic_write_bytes(&sdir.join("conflicts").join(format!("{id}.json")), rec.to_string().as_bytes());
+    crate::space_events::touch_dir(sdir, "held", &[]);
+    format!("held: someone else changed {rel} since you read it, so your version of {rel} was NOT saved over theirs. It is kept beside theirs for the people in this space to pick from. Read {rel} again and redo your change on top of the current version.")
+}
+
+/// A state of a file kept earlier (None when it was too large to keep).
+pub fn kept(sdir: &Path, sha: &str) -> Option<Vec<u8>> {
+    std::fs::read(blob(sdir, sha)).ok()
+}
+
+/// The folder (`<root>/spaces/<id>`) of the space the agent on this thread is working in.
+pub fn current_dir() -> Option<PathBuf> {
+    CURRENT.with(|c| c.borrow().as_ref().map(|r| r.sdir.clone()))
 }
 
 /// Called after a write went through.

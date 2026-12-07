@@ -111,6 +111,8 @@ pub use server::{
 };
 pub mod skill_catalog;
 pub mod skills;
+pub mod space_device;
+pub mod space_events;
 pub mod space_files;
 pub mod spaces;
 pub mod sse;
@@ -1449,6 +1451,7 @@ impl Store {
             "threads": self.threads.iter().map(thread_to_json).collect::<Vec<_>>(),
         });
         let _ = atomic_write_bytes(path, v.to_string().as_bytes());
+        space_events::saved(path);
     }
 }
 
@@ -4138,6 +4141,11 @@ fn run_loop(
                             spaces::Gate::Allow => execute_tool_full(cfg, ctx, &tool, &args),
                             spaces::Gate::As(narrowed) => execute_tool_full(cfg, &narrowed, &tool, &args),
                             spaces::Gate::Deny(why) => Err(why),
+                        };
+                        // In a space kept on someone's computer a change counts only once it has reached that computer.
+                        let res = match (res, space_device::after_tool()) {
+                            (Ok(_), Err(e)) => Err(e),
+                            (r, _) => r,
                         };
                         if dynamic_skills.contains(&tool) {
                             for (id, values, worked) in skills::take_nested() {

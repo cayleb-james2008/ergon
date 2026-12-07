@@ -340,6 +340,11 @@ pub fn wait_for_computer(root_data_dir: &Path, person_id: &str, patience: std::t
     }
 }
 
+/// (id, name) of a computer paired to this person that is connected right now.
+pub fn connected_computer_of(root_data_dir: &Path, person_id: &str) -> Option<(String, String)> {
+    NodesStore::load(root_data_dir).nodes.into_iter().find(|n| n.owner_person_id == person_id && crate::remote_tunnel::is_node_connected(&n.id)).map(|n| (n.id, n.name))
+}
+
 #[derive(Default)]
 struct NodesStore {
     nodes: Vec<DesktopNode>,

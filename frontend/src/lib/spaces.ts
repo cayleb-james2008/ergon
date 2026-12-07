@@ -14,6 +14,8 @@ export type SpaceRow = {
   here: string[];
   working: string[];
   created_ms: number;
+  /** Set when the folder lives on the sharer's own computer. */
+  computer?: { name: string; online: boolean } | null;
 };
 
 export type SpaceMember = { person: string; name: string; role: SpaceRole; host: boolean; here: boolean; working: boolean };
@@ -42,7 +44,7 @@ export type SpaceChange = {
 export type HeldVersion = { id: string; ts: number; path: string; by: string; mine_text?: string | null; theirs_text?: string | null };
 
 export type SpaceState = {
-  space: { id: string; title: string; host: string; host_name: string; folder: string; you: string; you_can: SpaceRole; you_host: boolean; link?: { role: SpaceRole; path?: string } | null };
+  space: { id: string; title: string; host: string; host_name: string; folder: string; you: string; you_can: SpaceRole; you_host: boolean; link?: { role: SpaceRole; path?: string } | null; computer?: { name: string; online: boolean; synced_ms: number; path?: string } | null };
   members: SpaceMember[];
   messages: SpaceMessage[];
   changes: SpaceChange[];
@@ -51,6 +53,18 @@ export type SpaceState = {
 };
 
 export type AuditLine = { ts: number; by: string; name: string; action: string; detail: string };
+
+/** Calls `fn` soon after the server says something changed in this space (any space when no id is given). */
+export function onSpaceChanged(spaceId: string | null, fn: () => void): () => void {
+  let timer = 0;
+  const heard = (e: Event) => {
+    const d = (e as CustomEvent<{ space?: string }>).detail;
+    if (spaceId && d?.space !== spaceId) return;
+    if (!timer) timer = window.setTimeout(() => { timer = 0; fn(); }, 120);
+  };
+  window.addEventListener("ergon:space-changed", heard);
+  return () => { window.clearTimeout(timer); window.removeEventListener("ergon:space-changed", heard); };
+}
 
 export const ROLE_WORDS: Record<SpaceRole, { label: string; hint: string }> = {
   view: { label: "Look", hint: "Can read everything and watch." },
@@ -63,6 +77,9 @@ export const spaceAct = <T = Record<string, unknown>>(body: Record<string, unkno
 export const listSpaces = () => call<{ spaces: SpaceRow[] }>("/api/spaces");
 export const getSpace = (id: string) => call<SpaceState>(`/api/spaces/${id}`);
 export const spaceAudit = (id: string) => call<{ audit: AuditLine[] }>(`/api/spaces/${id}/audit`);
+/** The folders inside one folder of your own computer (your home to begin with). */
+export type ComputerFolders = { computer: string; path: string; parent: string | null; dirs: string[] };
+export const computerFolders = (path = "") => call<ComputerFolders>(`/api/spaces/computer?path=${encodeURIComponent(path)}`);
 export const coworkers = () => call<{ people: { id: string; name: string }[] }>("/api/spaces/people");
 export const sendToSpace = (id: string, message: string, mode: "ask" | "suggest" | "note") =>
   call<{ ok: boolean }>(`/api/spaces/${id}/send`, { method: "POST", body: { message, mode } });

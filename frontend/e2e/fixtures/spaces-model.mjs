@@ -17,6 +17,8 @@ const reply = (messages) => {
   const ask = /ASK:(\S+)/.exec(task)?.[1] || ''
   if (/Carry out the proposed change/.test(task)) return step === 0 ? call('write_file', { path: 'dock4.md', content: 'dock 4 added' }) : done('Done.')
   if (ask === 'edit') return step === 0 ? call('write_file', { path: 'plan.md', content: 'load plan v2 by marcus' }) : done('Plan edited.')
+  if (ask === 'again') return step === 0 ? call('write_file', { path: 'plan.md', content: 'load plan v5 by marcus' }) : done('Saved.')
+  if (ask === 'offline') return step === 0 ? call('write_file', { path: 'plan.md', content: 'saved while the computer was off?' }) : done(/not connected right now/.test(after) ? 'Could not save: the computer is off.' : `UNEXPECTED ${after}`)
   if (ask === 'suggest') return step === 0 ? call('write_file', { path: 'plan.md', content: 'SNEAKY' }) : done(/you are suggesting/.test(after) ? 'I would add dock 4 to plan.md.' : `UNEXPECTED ${after}`)
   if (ask === 'stale') {
     if (step === 0) return call('read_file', { path: 'plan.md' })

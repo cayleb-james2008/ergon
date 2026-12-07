@@ -25,9 +25,16 @@ pub(super) fn start_run(state: &Arc<AppState>, runtime: &Arc<PersonRuntime>, per
     let (st, space, pid, msg, rid) = (state.clone(), s.clone(), person.id.clone(), message.to_string(), run_id.clone());
     let asker = people.iter().find(|p| p.id == person.id).map_or(person.name.clone(), |p| p.name.clone());
     let _ = std::thread::Builder::new().name("ergon-space-run".to_string()).stack_size(2 * 1024 * 1024).spawn(move || {
+        // A space kept on someone's computer starts from what the computer holds now, or says plainly that it cannot.
+        let offline = space.device.as_ref().and_then(|_| crate::space_device::need_online(&space).err());
+        if space.device.is_some() && offline.is_none() {
+            let _ = crate::space_device::pull(&root, &space, false);
+        }
         let _guard = RunGuard::enter(&spaces::dir(&root, &space.id), &space.id, &folder, &pid, &space.host, suggest);
         let task = if suggest {
             format!("[{asker}] {msg}\n\n(You are only suggesting. Look at what you need but change nothing, and reply with the specific change you would make and why, in a few sentences.)")
+        } else if let Some(why) = offline {
+            format!("[{asker}] {msg}\n\n(Note: {why}. If this needs a change, say so and stop.)")
         } else {
             format!("[{asker}] {msg}")
         };
@@ -97,6 +104,17 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
             let accounts: std::collections::HashSet<String> = state.auth.list_users().into_iter().map(|u| u.person_id).collect();
             let signed = state.auth.has_users();
             respond_json(stream, 200, &json!({"people": people.iter().filter(|p| p.id != person.id && (!signed || accounts.contains(&p.id))).map(|p| json!({"id": p.id, "name": p.name})).collect::<Vec<_>>()}))
+        }
+        // The folders on this person's own computer, for choosing one to share.
+        ("GET", "/computer") => {
+            let Some((node, name)) = crate::desktop_control::connected_computer_of(root, &person.id) else { return Some(respond_err(stream, 400, "your computer is not connected to Ergon right now: open Ergon on it first")) };
+            match crate::remote_tunnel::rpc_call_from_control(&node, "fs.dirs", json!({"path": query_param(&req.query, "path").unwrap_or_default()}), &person.id, "employee", None, 15_000) {
+                Ok(mut v) => {
+                    v["computer"] = json!(name);
+                    respond_json(stream, 200, &v)
+                }
+                Err(e) => respond_err(stream, 400, &e),
+            }
         }
         ("POST", "/act") => {
             let r = spaces::act(&w, &body);

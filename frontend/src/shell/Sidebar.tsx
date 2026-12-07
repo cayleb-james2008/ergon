@@ -14,7 +14,7 @@ import { DeskSheet } from "@/shell/DeskSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
-import { listSpaces, type SpaceRow } from "@/lib/spaces";
+import { listSpaces, onSpaceChanged, type SpaceRow } from "@/lib/spaces";
 import { call, type AuthMePayload, type Status, type SupportTicket } from "@/lib/api";
 import { scrubUserText, type AgentIdentity, type SwarmSummary } from "@/lib/v050";
 import type { AppFace, ThemeSetting, UiMode } from "@/state/useErgonState";
@@ -122,12 +122,14 @@ function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; o
         const r = await listSpaces();
         if (!stop && r.ok) setRows(r.data.spaces);
       }
-      if (!stop) timer = window.setTimeout(() => void load(), 8000);
+      if (!stop) timer = window.setTimeout(() => void load(), 60000);
     };
     void load();
     const again = () => void load();
     window.addEventListener("ergon:spaces-changed", again);
-    return () => { stop = true; window.clearTimeout(timer); window.removeEventListener("ergon:spaces-changed", again); };
+    // The server says at once when a space changes; the slow timer only covers a dropped stream.
+    const hear = onSpaceChanged(null, again);
+    return () => { stop = true; window.clearTimeout(timer); window.removeEventListener("ergon:spaces-changed", again); hear(); };
   }, []);
   return (
     <section aria-label="Spaces" className="mt-4">
@@ -140,7 +142,7 @@ function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; o
               <span className={cn("size-2 shrink-0 rounded-full", s.working.length > 0 ? "bg-blue" : s.here.length > 0 ? "bg-dot-green" : "bg-track")} aria-hidden="true" />
               <span className="min-w-0">
                 <span className="block truncate text-ink">{s.title}</span>
-                <span className="block truncate text-[13px] text-ink-2">{s.working.length > 0 ? `${s.working[0]}'s agent is working` : s.here.length > 0 ? `${s.here.join(", ")} here` : `Shared by ${s.host_name}`}</span>
+                <span className="block truncate text-[13px] text-ink-2">{s.working.length > 0 ? `${s.working[0]}'s agent is working` : s.computer && !s.computer.online ? `${s.computer.name} is off` : s.here.length > 0 ? `${s.here.join(", ")} here` : `Shared by ${s.host_name}`}</span>
               </span>
             </Button>
           </li>

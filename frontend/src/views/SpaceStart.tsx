@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Share2, Users } from "lucide-react";
+import { ChevronUp, Folder, Laptop, Share2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { WorkspaceFile } from "@/lib/api";
-import { coworkers, ROLE_WORDS, spaceAct, type SpaceRole } from "@/lib/spaces";
+import { computerFolders, coworkers, ROLE_WORDS, spaceAct, type ComputerFolders, type SpaceRole } from "@/lib/spaces";
+import { cn } from "@/lib/utils";
 
 const CHOICES: ("" | SpaceRole)[] = ["", "view", "comment", "drive"];
 
@@ -12,6 +13,8 @@ const CHOICES: ("" | SpaceRole)[] = ["", "view", "comment", "drive"];
 export function SpaceStart({ files, onShared, onCancel }: { files: WorkspaceFile[]; onShared: (id: string) => void; onCancel: () => void }) {
   const [title, setTitle] = useState("");
   const [folder, setFolder] = useState("");
+  const [where, setWhere] = useState<"workspace" | "computer">("workspace");
+  const [onPc, setOnPc] = useState("");
   const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
   const [picks, setPicks] = useState<Record<string, "" | SpaceRole>>({});
   const [busy, setBusy] = useState(false);
@@ -24,7 +27,7 @@ export function SpaceStart({ files, onShared, onCancel }: { files: WorkspaceFile
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    const made = await spaceAct<{ space: string }>({ action: "share", title: title.trim() || undefined, folder: folder.trim() || undefined });
+    const made = await spaceAct<{ space: string }>({ action: "share", title: title.trim() || undefined, folder: (where === "computer" ? onPc : folder.trim()) || undefined });
     if (!made.ok) {
       setBusy(false);
       toast.error(made.error || "Could not share that folder.");
@@ -55,11 +58,24 @@ export function SpaceStart({ files, onShared, onCancel }: { files: WorkspaceFile
             Name
             <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Quote 1042" maxLength={80} />
           </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-ink">
-            Folder
-            <Input value={folder} onChange={(e) => setFolder(e.target.value)} list="space-folders" placeholder="Leave empty to start a new folder" />
-            <datalist id="space-folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
-          </label>
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="pb-1.5 text-sm font-medium text-ink">Folder</legend>
+            <div role="group" aria-label="Where the folder is" className="flex gap-1.5">
+              {([["workspace", "In my workspace", Folder], ["computer", "On my computer", Laptop]] as const).map(([id, label, Icon]) => (
+                <Button key={id} type="button" size="sm" variant="outline" aria-pressed={where === id} onClick={() => setWhere(id)} className={cn("gap-2 text-sm font-normal", where === id && "border-ink bg-board font-medium")}>
+                  <Icon className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />{label}
+                </Button>
+              ))}
+            </div>
+            {where === "workspace" ? (
+              <>
+                <Input value={folder} onChange={(e) => setFolder(e.target.value)} list="space-folders" placeholder="Leave empty to start a new folder" aria-label="Folder in your workspace" />
+                <datalist id="space-folders">{folders.map((f) => <option key={f} value={f} />)}</datalist>
+              </>
+            ) : (
+              <ComputerPicker onPick={setOnPc} />
+            )}
+          </fieldset>
         </div>
 
         <div>
@@ -86,10 +102,53 @@ export function SpaceStart({ files, onShared, onCancel }: { files: WorkspaceFile
         </div>
 
         <div className="flex gap-2">
-          <Button type="submit" loading={busy}>Share</Button>
+          <Button type="submit" loading={busy} disabled={where === "computer" && !onPc}>Share</Button>
           <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
         </div>
       </form>
     </section>
+  );
+}
+
+/** Choose a folder on your own computer: open folders until you are in the one to share. */
+function ComputerPicker({ onPick }: { onPick: (path: string) => void }) {
+  const [dir, setDir] = useState<ComputerFolders | null>(null);
+  const [home, setHome] = useState("");
+  const [problem, setProblem] = useState("");
+  // Where you start (your home folder) is only the place to look from: sharing all of it is never one click.
+  const open = async (path: string) => {
+    const r = await computerFolders(path);
+    if (!r.ok) return setProblem(r.error || "Could not look at your computer.");
+    const first = !home;
+    if (first) setHome(r.data.path);
+    setDir(r.data);
+    setProblem("");
+    onPick(first || r.data.path === home ? "" : r.data.path);
+  };
+  useEffect(() => { void open(""); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (problem) return <p role="alert" className="rounded-lg bg-board px-4 py-3 text-sm text-ink-2">{problem}</p>;
+  if (!dir) return <p className="text-sm text-ink-2">Looking at your computer…</p>;
+  const sep = dir.path.includes("\\") ? "\\" : "/";
+  const chosen = dir.path !== home;
+  return (
+    <div className="rounded-lg border border-hairline bg-surface">
+      <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-2.5">
+        <p className="min-w-0 truncate text-sm text-ink" title={dir.path}>{chosen ? <>Sharing <span className="font-medium">{dir.path}</span> on {dir.computer}</> : <>Open a folder on {dir.computer} to share it</>}</p>
+        {dir.parent && <Button type="button" size="sm" variant="ghost" onClick={() => void open(dir.parent!)} className="gap-1.5 text-sm font-normal text-ink-2"><ChevronUp className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />Up</Button>}
+      </div>
+      {dir.dirs.length === 0 ? (
+        <p className="px-4 py-3 text-sm text-ink-2">{chosen ? "No folders inside. This is the one that will be shared." : "There are no folders here."}</p>
+      ) : (
+        <ul className="max-h-[220px] divide-y divide-hairline overflow-y-auto" aria-label="Folders here">
+          {dir.dirs.map((d) => (
+            <li key={d}>
+              <button type="button" onClick={() => void open(`${dir.path.replace(/[\\/]$/, "")}${sep}${d}`)} className="focus-ring flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-ui text-ink hover:bg-board">
+                <Folder className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{d}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
