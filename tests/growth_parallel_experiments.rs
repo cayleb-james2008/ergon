@@ -214,6 +214,9 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     assert!(d["cost_usd"].as_f64().unwrap() <= 0.045 + 1e-9, "{d}");
     assert!(model.calls.lock().unwrap()["IDEA-D"] <= 4, "the capped idea kept calling the model");
 
+    // The result tells the agent it is final: a real model re-ran the batch to retry an idea with no data.
+    assert!(model.seen.lock().unwrap().iter().any(|r| r.contains("do not start another test unless your person asks")), "nothing told the agent the result is final");
+
     // All four ran at the same time: the winner cannot report until B and C have, and B and C keep
     // working until the winner's report stops them, so they overlapped; D burned calls throughout.
     assert_eq!(model.calls.lock().unwrap().len(), 4);

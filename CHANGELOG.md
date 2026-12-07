@@ -12,6 +12,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Fixed
 - **An idea test's budget now holds when a company spending allowance is set** (before, the allowance replaced the budget and a test spent about three times it). A test also stops when another step the size of the last one would go over. A first step, or one bigger than the one before, can still pass the budget by that step.
+- **One test, one card**: your agent is told the results are final, so it does not start a second test by itself to retry an idea that had nothing to measure.
 - **Only your yes shares an idea**: while ideas are being tested, none of them can put itself in the company playbook.
 - **A colleague hears about a winner**: asking about the same goal, their agent is told what was already tested here, without having to look for it. The winner now carries the goal it was tested for.
 - **A small bug you report reaches the team**: before, your agent filed it and nobody saw it. A small one now opens a ticket with the suggested change; a bigger one goes on the administrator's list.

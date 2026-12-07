@@ -1075,6 +1075,7 @@ pub fn run_batch(
         "spent_usd": spent,
         "budget_usd": budget_usd,
         "decision_id": decision_id,
+        "next": "These results are final and the card is posted: tell your person what happened. An idea with no number had nothing to measure, so do not start another test unless your person asks.",
         "experiments": done.iter().map(GrowthExperiment::to_json).collect::<Vec<_>>(),
     }))
 }
