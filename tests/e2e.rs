@@ -1164,7 +1164,7 @@ fn shell_accessibility_and_contrast_pins() {
     // Navigation & thread actions render as keyboard-reachable <button> elements and show busy working state.
     assert!(bundle_text.contains("\"button\"") || bundle_text.contains("type:\"button\""), "interactive controls must render real buttons");
     assert!(
-        bundle_text.contains("Working on your request") || bundle_text.contains("Working on task"),
+        bundle_text.contains("Working on it…") || bundle_text.contains("Working on task"),
         "the working line must show while a run is in flight"
     );
     assert!(bundle_text.contains("Working"), "the busy state must say it is working");
