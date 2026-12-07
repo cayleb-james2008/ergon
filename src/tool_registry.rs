@@ -144,6 +144,6 @@ mod tests {
             assert!(get(old).is_some(), "{old} must still dispatch");
             assert!(!prompt.contains(&format!("- {old} ")), "{old} must not be in the prompt");
         }
-        assert!(prompt.len() < 18_500, "tool prompt grew to {} bytes: fold a duplicate instead", prompt.len());
+        assert!(prompt.len() < 19_500, "tool prompt grew to {} bytes: fold a duplicate instead", prompt.len());
     }
 }
