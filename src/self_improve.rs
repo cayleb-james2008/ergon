@@ -1065,6 +1065,90 @@ pub fn increment_edits_for_run(
     })
 }
 
+pub fn outcomes(root_data_dir: &Path) -> Vec<OutcomeRecord> {
+    with_evolution_lock(|| load_outcomes_unlocked(root_data_dir))
+}
+
+/// Library upkeep's changes go in the same log as every other change to an item.
+pub fn log_library_event(root_data_dir: &Path, event: &str, id: &str, kind: &str, version: u32, detail: &str) {
+    let entry = EvolutionLogEntry {
+        ts_ms: now_millis(),
+        event: event.to_string(),
+        artifact_id: id.to_string(),
+        kind: kind.to_string(),
+        from_version: version,
+        to_version: version,
+        champion_score: 0.0,
+        candidate_score: 0.0,
+        detail: detail.to_string(),
+    };
+    let _ = with_evolution_lock(|| append_log_unlocked(root_data_dir, &entry));
+}
+
+/// A real run of a library script that ended in an error counts against that version.
+pub fn record_failure(root_data_dir: &Path, library: &mut Library, item_id: &str, person_id: &str, run_id: &str) -> Option<OutcomeSummary> {
+    let item = library.get(item_id)?;
+    let rec = OutcomeRecord::from_json(&json!({
+        "artifact_id": item.id, "artifact_kind": item.kind, "artifact_version": item.version.max(1),
+        "person_id": person_id, "run_id": run_id, "approved": false, "feedback": "it stopped with an error",
+    }))?;
+    Some(record_outcome(root_data_dir, Some(library), rec))
+}
+
+/// The examples an item is judged on: those stored for it, or the tests it was published with.
+fn stored_cases(root_data_dir: &Path, item: &crate::library::LibraryItem) -> Vec<ReplayCase> {
+    let mut cases = with_evolution_lock(|| load_replay_cases_unlocked(root_data_dir));
+    cases.retain(|c| c.artifact_id == item.id);
+    let tests = item.tests.iter().enumerate().filter_map(|(i, t)| {
+        let name = t["name"].as_str().map(str::to_string).unwrap_or_else(|| i.to_string());
+        tool_test_value_to_replay_case(&item.id, &item.kind, &format!("{}-test-{name}", item.id), t)
+    });
+    for t in tests {
+        if !cases.iter().any(|c| c.case_id == t.case_id) {
+            cases.push(t);
+        }
+    }
+    cases
+}
+
+/// Keeps one example of the latest failing input, alongside the tests, so a fix is judged on both.
+pub fn add_failure_case(root_data_dir: &Path, item: &crate::library::LibraryItem, setup_files: BTreeMap<String, String>, args: Vec<String>) {
+    let mut cases = stored_cases(root_data_dir, item);
+    cases.push(ReplayCase {
+        case_id: format!("{}-failure", item.id),
+        artifact_id: item.id.clone(),
+        artifact_kind: item.kind.clone(),
+        setup_files,
+        args,
+        prompt_or_input: "an input it failed on".to_string(),
+        checks: vec![ReplayCheck::ExpectOk],
+    });
+    for case in cases {
+        let _ = add_replay_case(root_data_dir, case);
+    }
+}
+
+/// Runs the version in use and the one it replaced on the stored examples; goes back if the earlier
+/// one does better. Scripts only, so it needs no model.
+pub fn undo_if_worse(root_data_dir: &Path, library: &mut Library, item_id: &str) -> bool {
+    let Some(item) = library.get(item_id).filter(|i| matches!(i.kind.as_str(), "skill" | "tool")) else {
+        return false;
+    };
+    let versions = with_evolution_lock(|| load_versions_unlocked(root_data_dir));
+    let Some(prev) = versions.iter().find(|a| a.id == item_id).and_then(|a| {
+        let v = a.previous_stable_version?;
+        a.versions.iter().find(|e| e.version == v)
+    }) else {
+        return false;
+    };
+    let cases = stored_cases(root_data_dir, &item);
+    let passed = |source: &str, params: &[String]| -> usize {
+        cases.iter().map(|c| run_script_case(root_data_dir, source, params, c).into_iter().filter(|ok| *ok).count()).sum()
+    };
+    passed(&prev.content, &prev.params) > passed(&item.source, &item.params)
+        && manual_rollback(root_data_dir, Some(library), item_id).is_ok()
+}
+
 pub fn score_summary(root_data_dir: &Path) -> Value {
     with_evolution_lock(|| {
         let versions = load_versions_unlocked(root_data_dir);

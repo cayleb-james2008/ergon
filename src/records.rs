@@ -24,7 +24,7 @@ use std::sync::Mutex;
 ///
 /// The lock is per person: one person's saves never wait on another's.
 /// Invoices and time entries span people, so they share one key (`""`).
-fn with_records_lock<T>(key: &Path, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_records_lock<T>(key: &Path, f: impl FnOnce() -> T) -> T {
     let lock = crate::tools::path_lock(key);
     let _guard = lock.lock().unwrap_or_else(|p| p.into_inner());
     f()
@@ -735,7 +735,7 @@ const STOPWORDS: [&str; 16] = [
 /// meant that family could never earn an offer. A task with fewer
 /// than two significant words gets no key: a lone verb would group
 /// unrelated work.
-fn pattern_key(task: &str) -> String {
+pub(crate) fn pattern_key(task: &str) -> String {
     let mut words: Vec<String> = Vec::new();
     for w in task.to_lowercase().split(|c: char| !c.is_alphanumeric()) {
         if w.is_empty() || STOPWORDS.contains(&w) {

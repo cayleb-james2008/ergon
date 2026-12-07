@@ -570,6 +570,7 @@ pub fn analyze_proactive_offers(
 
         for item in &library.items {
             if item.author == person_id
+                || item.retired
                 || item.builtin
                 || suite.installed.iter().any(|id| id == &item.id)
                 || !matches!(item.kind.as_str(), "tool" | "skill")

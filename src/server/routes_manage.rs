@@ -72,6 +72,37 @@ fn watch_inputs(state: &AppState) -> watch::Inputs {
     }
 }
 
+/// The shared library's own housekeeping: hourly (or when an administrator asks), never while
+/// improvements are paused. The parts that use the model also need automatic proposals switched on.
+pub(super) fn library_cycle(st: &AppState, now: u64, asked: bool) -> Vec<Value> {
+    static LAST: std::sync::Mutex<Option<(std::path::PathBuf, u64)>> = std::sync::Mutex::new(None);
+    if crate::improve::paused(&st.cfg) {
+        return Vec::new();
+    }
+    {
+        let mut last = LAST.lock().unwrap();
+        if !asked && last.as_ref().is_some_and(|(d, t)| *d == st.cfg.data_dir && now < t + 3_600_000) {
+            return Vec::new();
+        }
+        *last = Some((st.cfg.data_dir.clone(), now));
+    }
+    let people = st.people.read().unwrap().people.clone();
+    let dirs: Vec<(Person, std::path::PathBuf)> = people.iter().map(|p| (p.clone(), runtime_for(st, p).cfg.data_dir.clone())).collect();
+    let changes = crate::upkeep::run(&st.cfg.data_dir, &dirs, &mut st.library.lock().unwrap(), now, crate::upkeep::UNUSED_DAYS);
+    if crate::improve::auto_propose_on(&st.cfg) {
+        let root = effective_cfg(st, &runtime_for(st, &Person { id: "default".into(), name: String::new(), role: String::new() }));
+        if root.model_configured() {
+            crate::upkeep::fix_failing(&root, &st.library);
+            for (p, dir) in &dirs {
+                if crate::upkeep::due_for_a_look(&st.cfg.data_dir, &p.id, dir, now) {
+                    super::routes_company::analyze_and_stage(st, &runtime_for(st, p), &p.id);
+                }
+            }
+        }
+    }
+    changes
+}
+
 /// Every few minutes: look at the box, test the newest backup, and tell the admins what turned amber or red.
 pub(super) fn start_watch_thread(state: &Arc<AppState>) {
     let weak = Arc::downgrade(state);
@@ -109,6 +140,7 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
             }
         });
         crate::duties::improve_cycle(&office, now);
+        library_cycle(&st, now, false);
         crate::import::sync_due(&st.cfg.data_dir, now, |title, body| {
             for u in &admins {
                 let person = st.people.read().unwrap().people.iter().find(|p| p.id == u.person_id).cloned();

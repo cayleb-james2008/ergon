@@ -48,6 +48,12 @@ pub(super) fn try_route_improve(
     let who = person.id.as_str();
     Some(match (req.method.as_str(), path) {
         ("GET", "") => respond_json(stream, 200, &improve::overview(root, now)),
+        ("GET", "/library") => respond_json(stream, 200, &library_view(state)),
+        ("POST", "/library/run") => respond_json(stream, 200, &json!({"changes": super::routes_manage::library_cycle(state, now, true)})),
+        ("POST", "/library/restore") => {
+            let r = crate::upkeep::restore(&root.data_dir, &mut state.library.lock().unwrap(), text(&body, "id"));
+            done(stream, r.map(|_| library_view(state)))
+        }
         ("GET", "/report") => respond_json(stream, 200, &improve::weekly_report(root, now)),
         ("POST", "/cases") => {
             let r = improve::add_case(root, text(&body, "target"), text(&body, "id"), text(&body, "input"), body["checks"].clone(), text(&body, "split"), body["gold"].as_str());
@@ -92,4 +98,13 @@ fn test_and_offer(state: &AppState, runtime: &Arc<PersonRuntime>, p: &Value) -> 
         improve::post_cards(&state.cfg, id, &admins);
     }
     tested
+}
+
+/// What the library did on its own, and what an administrator can put back.
+fn library_view(state: &AppState) -> Value {
+    let st = crate::upkeep::state(&state.cfg.data_dir);
+    let lib = state.library.lock().unwrap();
+    let resting: Vec<Value> = lib.items.iter().filter(|i| i.retired).map(|i| json!({"id": i.id, "name": i.name})).collect();
+    let shared: Vec<Value> = lib.items.iter().filter(|i| st["shared"][&i.id].is_object()).map(|i| json!({"id": i.id, "name": i.name})).collect();
+    json!({"changes": st["changes"].as_array().cloned().unwrap_or_default(), "resting": resting, "shared": shared})
 }
