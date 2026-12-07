@@ -3775,6 +3775,19 @@ fn run_loop(
                     continue;
                 }
             }
+            // Names and numbers about the company's customers or orders with no lookup behind them were made up (the demo test).
+            if steps.is_empty() && !claim_checked && summary.chars().any(|c| c.is_ascii_digit()) {
+                let ask = task.to_lowercase();
+                if ["customer", "order", "invoice", "client", "quote", "vendor", "supplier", "board", "line "].iter().any(|w| ask.contains(w)) {
+                    claim_checked = true;
+                    messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
+                    messages.push(json!({
+                        "role": "user",
+                        "content": "You called no tool, so those names and numbers did not come from the company's records. Look them up now with query_company_db (or import_records, board, query_table) and answer only from what it returns; if nothing is there, say so."
+                    }));
+                    continue;
+                }
+            }
             if !missing.is_empty() && !claim_checked {
                 claim_checked = true;
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
