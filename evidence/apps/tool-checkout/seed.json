@@ -1,0 +1,76 @@
+{
+ "tools": [
+  {
+   "due": "2026-12-08",
+   "holder": "Miguel Santos",
+   "id": "tool-nailgun-01",
+   "tag": "NG-01",
+   "tool": "Nail gun",
+   "updatedAt": "2026-12-07T08:15:00.000Z",
+   "updatedBy": "Miguel Santos"
+  },
+  {
+   "due": "",
+   "holder": "",
+   "id": "tool-nailgun-02",
+   "tag": "NG-02",
+   "tool": "Nail gun",
+   "updatedAt": "2026-12-07T07:40:00.000Z",
+   "updatedBy": "Returned by Priya Shah"
+  },
+  {
+   "due": "2026-12-08",
+   "holder": "Dana Lee",
+   "id": "tool-circular-saw",
+   "tag": "CS-04",
+   "tool": "Circular saw",
+   "updatedAt": "2026-12-07T08:02:00.000Z",
+   "updatedBy": "Dana Lee"
+  },
+  {
+   "due": "",
+   "holder": "",
+   "id": "tool-miter-saw",
+   "tag": "MS-02",
+   "tool": "Miter saw",
+   "updatedAt": "2026-12-06T16:20:00.000Z",
+   "updatedBy": "Returned by Chris Bell"
+  },
+  {
+   "due": "2026-12-09",
+   "holder": "Jordan Kim",
+   "id": "tool-recip-saw",
+   "tag": "RS-03",
+   "tool": "Reciprocating saw",
+   "updatedAt": "2026-12-07T07:55:00.000Z",
+   "updatedBy": "Jordan Kim"
+  },
+  {
+   "due": "",
+   "holder": "",
+   "id": "tool-drill-01",
+   "tag": "CD-07",
+   "tool": "Cordless drill",
+   "updatedAt": "2026-12-06T17:10:00.000Z",
+   "updatedBy": "Returned by Ana Ruiz"
+  },
+  {
+   "due": "2026-12-08",
+   "holder": "Sam Patel",
+   "id": "tool-impact-01",
+   "tag": "ID-05",
+   "tool": "Impact driver",
+   "updatedAt": "2026-12-07T08:25:00.000Z",
+   "updatedBy": "Sam Patel"
+  },
+  {
+   "due": "",
+   "holder": "",
+   "id": "tool-grinder-01",
+   "tag": "AG-02",
+   "tool": "Angle grinder",
+   "updatedAt": "2026-12-05T15:45:00.000Z",
+   "updatedBy": "Returned by Luis Ortiz"
+  }
+ ]
+}

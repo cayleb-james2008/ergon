@@ -1,0 +1,53 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open PO Tracker</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page">
+<div class="head"><div><h1>Open PO Tracker</h1><p class="sub">Open purchase orders for vendors. Anyone can add a PO or mark one confirmed or late; edits show up for everyone.</p></div>
+<form class="tools" id="newpo"><input name="po" placeholder="PO number" maxlength="40" aria-label="New PO number"><input name="vendor" placeholder="Vendor" maxlength="120" aria-label="New PO vendor"><input name="due" type="date" aria-label="New PO due date"><button class="btn primary" type="submit">Add PO</button></form></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p>
+</main><script>
+const { el, icon, chip, empty, heading, save, mount } = Ergon;
+const STATUS = { open: ["Open", "info"], confirmed: ["Confirmed", "ok"], late: ["Late", "bad"] };
+const fmtDate = (s) => { if (!s) return "No due date"; const d = new Date(s + "T12:00:00"); return Number.isNaN(d.getTime()) ? s : d.toLocaleDateString(); };
+const fmtWhen = (s) => { if (!s) return ""; const d = new Date(s); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString(); };
+const redo = () => Ergon.redraw();
+function poRow(p) {
+  const sel = el("select", { "aria-label": "Status of PO " + p.po, "data-tone": STATUS[p.status] ? STATUS[p.status][1] : "info" },
+    Object.entries(STATUS).map(([k, [t]]) => el("option", { value: k, selected: k === p.status }, t)));
+  sel.onchange = async () => {
+    const status = sel.value;
+    await save(d => { const r = d.pos.find(x => x.id === p.id); if (r) { r.status = status; r.updatedBy = "Office"; r.updatedAt = new Date().toISOString(); } });
+    Ergon.say("PO " + p.po + " marked " + STATUS[status][0].toLowerCase() + "."); redo();
+  };
+  const detail = [p.vendor, "Due " + fmtDate(p.due), p.note].filter(Boolean).join(" · ");
+  const updated = p.updatedAt ? "Updated by " + (p.updatedBy || "Office") + ", " + fmtWhen(p.updatedAt) : "";
+  return el("li", null,
+    el("span", { class: "state " + (STATUS[p.status] ? STATUS[p.status][1] : "") }, icon(p.status === "confirmed" ? "check-circle" : p.status === "late" ? "alert" : "clock")),
+    el("div", "main", el("b", null, "PO " + p.po), el("small", null, detail), updated ? el("small", null, updated) : null),
+    el("div", "end", sel));
+}
+function group(title, iconName, rows, tone, note) {
+  return el("section", { class: "box" + (tone === "bad" && rows.length ? " attn" : "") },
+    el("header", null, el("h3", null, icon(iconName), title), chip(rows.length + (rows.length === 1 ? " PO" : " POs"))),
+    note ? el("p", "sub", note) : null,
+    rows.length ? el("ul", "list", rows.map(poRow)) : empty("package", "No " + title.toLowerCase(), "Purchase orders in this state appear here."));
+}
+const nf = document.getElementById("newpo");
+fns = {};
+nf.onsubmit = async (e) => {
+  e.preventDefault();
+  const po = nf.po.value.trim(); const vendor = nf.vendor.value.trim(); const due = nf.due.value;
+  if (!po || !vendor) { Ergon.say("Enter a PO number and vendor."); return; }
+  await save(d => { d.pos.push({ id: crypto.randomUUID(), po, vendor, due, note: "", status: "open", updatedBy: "Office", updatedAt: new Date().toISOString() }); });
+  nf.reset(); Ergon.say("Added PO " + po + "."); redo();
+};
+mount(d => {
+  const by = s => d.pos.filter(p => p.status === s);
+  const open = by("open"), confirmed = by("confirmed"), late = by("late");
+  return el("div", null,
+    el("div", "chips", chip("open", open.length ? "info" : "", open.length), chip("confirmed", confirmed.length ? "ok" : "", confirmed.length), chip("late", late.length ? "bad" : "", late.length)),
+    el("div", "grid",
+      group("Needs attention", "alert", late, "bad", "Vendors may be asking about these."),
+      group("Open", "clock", open, "info", "Not confirmed yet."),
+      group("Confirmed", "check-circle", confirmed, "ok", "Ready to tell vendors their PO is confirmed.")));
+});
+</script></body></html>

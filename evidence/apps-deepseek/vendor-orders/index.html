@@ -1,0 +1,122 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Purchase orders</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page">
+<div class="head"><div><h1>Purchase orders</h1><p class="sub">Where every purchase order stands: vendor, job and due date. Find a PO by number or vendor, then mark it confirmed or late.</p></div></div>
+<div id="app"></div>
+<p id="msg" class="msg" role="status"></p>
+</main>
+<script>
+(function(){
+var E=window.Ergon;
+var LABEL={open:'Open',confirmed:'Confirmed',late:'Late',received:'Received'};
+var MARK={open:'clock',confirmed:'check-circle',late:'alert',received:'package'};
+var RANK={late:0,open:1,confirmed:2,received:3};
+var state={filter:'all',query:'',draft:{po:'',vendor:'',job:'',expected:''}};
+var refocus=null;
+function newId(){if(window.crypto&&crypto.randomUUID){return crypto.randomUUID();}return 'po-'+Date.now()+'-'+Math.floor(Math.random()*1000);}
+function fmt(iso){var p=String(iso||'').split('-');if(p.length!==3){return 'date to confirm';}return p[1]+'/'+p[2]+'/'+p[0];}
+function hit(p){var q=state.query.trim().toLowerCase();if(!q){return true;}return [p.po,p.vendor,p.job,p.note].join(' ').toLowerCase().indexOf(q)>=0;}
+function save(fn,msg){return E.save(fn).then(function(){if(msg){E.say(msg);}E.redraw();}).catch(function(err){E.say('Could not save that: '+(err&&err.message?err.message:'try again'));});}
+function setStatus(id,status,po){return save(function(d){var list=d.pos||[];for(var i=0;i<list.length;i++){if(list[i].id===id){list[i].status=status;list[i].updated_by='office';list[i].updated_ms=Date.now();}}},po+' marked '+LABEL[status].toLowerCase()+'.');}
+function removePo(id,po){return save(function(d){d.pos=(d.pos||[]).filter(function(x){return x.id!==id;});},po+' removed.');}
+function addPo(){
+var d=state.draft;
+var po=(d.po||'').trim();
+var vendor=(d.vendor||'').trim();
+if(!po||!vendor){E.say('A PO number and a vendor are needed before adding.');return;}
+var rec={id:newId(),po:po,vendor:vendor,job:(d.job||'').trim()||'Office stock',expected:d.expected||'',note:'',status:'open',updated_by:'office',updated_ms:Date.now()};
+E.save(function(dd){if(!dd.pos){dd.pos=[];}dd.pos.push(rec);}).then(function(){state.draft={po:'',vendor:'',job:'',expected:''};E.say(po+' added as Open.');E.redraw();}).catch(function(err){E.say('Could not add that PO: '+(err&&err.message?err.message:'try again'));});
+}
+function rowEl(p){
+var li=E.el('li');
+li.appendChild(E.icon(MARK[p.status]||'clipboard'));
+var main=E.el('div','main');
+main.appendChild(E.el('b','',(p.po||'No number')+' · '+(p.vendor||'No vendor')));
+var detail=(p.job||'No job')+' · due '+fmt(p.expected);
+if(p.status==='received'){detail=(p.job||'No job')+' · received '+fmt(p.expected);}
+main.appendChild(E.el('small','',detail));
+if(p.note){main.appendChild(E.el('small','',p.note));}
+if(p.updated_ms){main.appendChild(E.el('small','','Updated by '+(p.updated_by||'office')+', '+new Date(p.updated_ms).toLocaleString()));}
+li.appendChild(main);
+var end=E.el('div','end');
+['confirmed','late','received'].forEach(function(s){
+if(p.status===s){return;}
+var b=E.el('button','btn quiet',LABEL[s]);
+b.type='button';
+b.setAttribute('aria-label','Mark '+p.po+' as '+LABEL[s].toLowerCase());
+b.onclick=function(){setStatus(p.id,s,p.po);};
+end.appendChild(b);
+});
+var del=E.el('button','btn quiet icon');
+del.type='button';
+del.setAttribute('aria-label','Remove '+p.po+' from the list');
+del.appendChild(E.icon('trash'));
+del.onclick=function(){removePo(p.id,p.po);};
+end.appendChild(del);
+li.appendChild(end);
+return li;
+}
+function render(data){
+var pos=(data.pos||[]).slice();
+var root=E.el('div');
+var counts={open:0,confirmed:0,late:0,received:0};
+pos.forEach(function(p){if(counts[p.status]!==undefined){counts[p.status]++;}});
+var chips=E.el('div','chips');
+function put(label,tone,n){chips.appendChild(n>0?E.chip(label,tone,n):E.chip(label,tone));}
+put('Late','bad',counts.late);
+put('Open','',counts.open);
+put('Confirmed','ok',counts.confirmed);
+put('Received','info',counts.received);
+root.appendChild(chips);
+var bar=E.el('div','form');
+var find=E.el('input',{type:'search',placeholder:'Find a PO: number, vendor or job'});
+find.setAttribute('aria-label','Find a purchase order by number, vendor or job');
+find.setAttribute('data-focus','find');
+find.value=state.query;
+find.oninput=function(){state.query=find.value;refocus='find';E.redraw();};
+bar.appendChild(find);
+var sel=E.el('select',{});
+sel.setAttribute('aria-label','Show purchase orders by status');
+[['all','All statuses'],['late','Late'],['open','Open'],['confirmed','Confirmed'],['received','Received']].forEach(function(o){sel.appendChild(E.el('option',{value:o[0]},o[1]));});
+sel.value=state.filter;
+sel.onchange=function(){state.filter=sel.value;E.redraw();};
+bar.appendChild(sel);
+root.appendChild(bar);
+var shown=pos.filter(hit).filter(function(p){return state.filter==='all'||p.status===state.filter;});
+shown.sort(function(a,b){var ra=RANK[a.status]===undefined?9:RANK[a.status];var rb=RANK[b.status]===undefined?9:RANK[b.status];if(ra!==rb){return ra-rb;}return String(a.expected||'9999-99-99').localeCompare(String(b.expected||'9999-99-99'));});
+var sec=E.el('section','section');
+sec.appendChild(E.heading('clipboard','Purchase orders',shown.length));
+if(!shown.length){
+sec.appendChild(E.empty('clipboard','Nothing here right now','Clear the find box or pick another status, or add a purchase order below.'));
+}else{
+var ul=E.el('ul','list');
+shown.forEach(function(p){ul.appendChild(rowEl(p));});
+sec.appendChild(ul);
+}
+root.appendChild(sec);
+var add=E.el('section','section box');
+add.appendChild(E.el('header','',E.el('h3','','Add a purchase order')));
+var form=E.el('div','form');
+function fld(key,label,type){
+var i=E.el('input',{type:type||'text',placeholder:label});
+i.setAttribute('aria-label',label);
+i.value=state.draft[key]||'';
+i.oninput=function(){state.draft[key]=i.value;};
+return i;
+}
+form.appendChild(fld('po','PO number'));
+form.appendChild(fld('vendor','Vendor'));
+form.appendChild(fld('job','Job or description'));
+form.appendChild(fld('expected','Expected date','date'));
+var addBtn=E.el('button','primary','Add purchase order');
+addBtn.type='button';
+addBtn.onclick=addPo;
+form.appendChild(addBtn);
+add.appendChild(form);
+root.appendChild(add);
+setTimeout(function(){if(!refocus){return;}var t=document.querySelector('[data-focus="'+refocus+'"]');refocus=null;if(t){t.focus();}},0);
+return root;
+}
+E.mount(render);
+})();
+</script></body></html>

@@ -1,0 +1,31 @@
+{
+  "app": "tool-checkout",
+  "role": "Hank, shop foreman at a framing crew",
+  "passed": false,
+  "checks": {
+    "read the build guide": false,
+    "asked 1-3 questions first": false,
+    "left a Would this help card with a preview": true,
+    "page and example data are served": true,
+    "passes the browser grade": true,
+    "in the company library after yes": true,
+    "live page served after yes": true
+  },
+  "grade": "42/42 checks passed",
+  "conversation": [
+    {
+      "who": "employee",
+      "text": "guys keep walking off with the nail guns and saws and nobody knows who has what. can you build a thing for checking tools in and out"
+    },
+    {
+      "who": "ergon",
+      "seconds": 17.7,
+      "tools": [
+        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\n## Page skeleton (always start from this)\n```\n<",
+        "Tool: company_app\n<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Job board</title>\n<link rel=\"stylesheet\" href=\"/api/company/appkit/house.css\">\n<script src=\"/api/company/appkit/kit.js\"></script>\n</head><body><main",
+        "Tool: company_app\nbuilt \"Tool Checkout Tracker\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/tool-checkout-tracker/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows."
+      ],
+      "text": "Built a Tool Checkout Tracker preview. It shows which nail guns, saws, and other tools are available, who has each checked-out tool, due dates, and one-click check-in. It is not shared with the company until you approve the \u201cWould this help?\u201d card."
+    }
+  ]
+}

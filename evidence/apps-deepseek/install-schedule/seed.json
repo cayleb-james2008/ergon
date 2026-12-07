@@ -1,0 +1,114 @@
+{
+ "crews": [
+  {
+   "id": "c1",
+   "lead": "Dave R. and Mike T.",
+   "name": "Crew 1"
+  },
+  {
+   "id": "c2",
+   "lead": "Sam O. and Luis P.",
+   "name": "Crew 2"
+  },
+  {
+   "id": "c3",
+   "lead": "Ray K. and Tom B.",
+   "name": "Crew 3"
+  },
+  {
+   "id": "c4",
+   "lead": "Ana M. and Chris D.",
+   "name": "Crew 4"
+  }
+ ],
+ "jobs": [
+  {
+   "crew": "c1",
+   "date": "2026-12-07",
+   "id": "j1",
+   "note": "Panels short by 2, check with supplier",
+   "status": "onsite",
+   "title": "Harbor Dental, 14 workstations"
+  },
+  {
+   "crew": "c2",
+   "date": "2026-12-07",
+   "id": "j2",
+   "note": "Load at 6:30",
+   "status": "planned",
+   "title": "Riverside Library, 40 chairs"
+  },
+  {
+   "crew": "c1",
+   "date": "2026-12-08",
+   "id": "j3",
+   "note": "Delivery Friday",
+   "status": "planned",
+   "title": "Maple Street School, 22 desks"
+  },
+  {
+   "crew": "c3",
+   "date": "2026-12-08",
+   "id": "j4",
+   "note": "Fabric on hold, waiting on the mill",
+   "status": "attention",
+   "title": "Northgate Clinic, waiting room"
+  },
+  {
+   "crew": "c2",
+   "date": "2026-12-09",
+   "id": "j5",
+   "note": "",
+   "status": "onsite",
+   "title": "City Credit Union, teller line"
+  },
+  {
+   "crew": "c4",
+   "date": "2026-12-09",
+   "id": "j6",
+   "note": "",
+   "status": "planned",
+   "title": "Union Hall, 120 stackable chairs"
+  },
+  {
+   "crew": "c1",
+   "date": "2026-12-10",
+   "id": "j7",
+   "note": "Elevator booked 8am",
+   "status": "planned",
+   "title": "Pine Ridge Offices, 3rd floor"
+  },
+  {
+   "crew": "c2",
+   "date": "2026-12-10",
+   "id": "j8",
+   "note": "Customer changed 6 chairs",
+   "status": "attention",
+   "title": "Lakeview Hotel, lobby seating"
+  },
+  {
+   "crew": "c4",
+   "date": "2026-12-11",
+   "id": "j9",
+   "note": "",
+   "status": "planned",
+   "title": "Eastside Law, conference table"
+  },
+  {
+   "crew": "c3",
+   "date": "2026-12-11",
+   "id": "j10",
+   "note": "",
+   "status": "done",
+   "title": "Oakwood Church, pews"
+  },
+  {
+   "crew": "",
+   "date": "2026-12-09",
+   "id": "j11",
+   "note": "Needs a crew before Thursday",
+   "status": "attention",
+   "title": "Riverside Library, returns desk"
+  }
+ ]
+}
