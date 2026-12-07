@@ -793,6 +793,61 @@ pub(super) fn try_route_files_and_audit(
                 );
             })
         }
+        // The website the agent is editing, shown inside Ergon. The page runs sandboxed (no access to the app).
+        ("GET", "/api/site/status") => {
+            let dir = runtime.cfg.workspace_dir.join("website");
+            let exists = dir.join("index.html").is_file();
+            respond_json(stream, 200, &json!({ "exists": exists, "preview": "/api/site/preview/index.html" }))
+        }
+        ("GET", path) if path.starts_with("/api/site/preview/") => {
+            let rel = path.trim_start_matches("/api/site/preview/");
+            let rel = if rel.is_empty() || rel.ends_with('/') { format!("{rel}index.html") } else { rel.to_string() };
+            if rel.len() > 200
+                || rel.contains(['\0', '\\', ':'])
+                || rel.chars().any(|c| c.is_control())
+                || rel.to_ascii_lowercase().contains("%2e")
+                || rel.split('/').any(|seg| seg.is_empty() || seg.starts_with('.'))
+            {
+                return Some(respond_err(stream, 403, "path escapes the website"));
+            }
+            let full = match sandbox_path_resolving(&runtime.cfg.workspace_dir, &format!("website/{rel}"), true) {
+                Ok(p) => p,
+                Err(e) => return Some(respond_err(stream, 403, &e)),
+            };
+            let bytes = match std::fs::metadata(&full) {
+                Ok(m) if m.is_file() && m.len() <= 8 * 1024 * 1024 => std::fs::read(&full).unwrap_or_default(),
+                _ => return Some(respond_err(stream, 404, "page not found")),
+            };
+            let ext = rel.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+            let mime = match ext.as_str() {
+                "html" | "htm" => "text/html; charset=utf-8",
+                "css" => "text/css; charset=utf-8",
+                "js" | "mjs" => "application/javascript; charset=utf-8",
+                "json" => "application/json",
+                "svg" => "image/svg+xml",
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "gif" => "image/gif",
+                "webp" => "image/webp",
+                "ico" => "image/x-icon",
+                "woff2" => "font/woff2",
+                "txt" => "text/plain; charset=utf-8",
+                _ => "application/octet-stream",
+            };
+            respond_bytes(
+                stream,
+                200,
+                mime,
+                &bytes,
+                &[
+                    ("X-Content-Type-Options", "nosniff".to_string()),
+                    ("X-Frame-Options", "SAMEORIGIN".to_string()),
+                    ("Content-Security-Policy", "sandbox allow-scripts allow-forms".to_string()),
+                    ("Cross-Origin-Resource-Policy", "cross-origin".to_string()),
+                    ("Cache-Control", "no-store".to_string()),
+                ],
+            )
+        }
         ("GET", "/api/files/content") => {
             let rel = query_param(&req.query, "path").unwrap_or_default();
             let rel = rel.trim().to_string();
