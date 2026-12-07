@@ -39,7 +39,7 @@ fn two_files_one_model_call(name: &str, first: Value) {
                 first.clone()
             } else {
                 *seen_bg.lock().unwrap() = all.contains("alpha-fact") && all.contains("bravo-fact");
-                json!({"done": true, "summary": "Both read."})
+                json!({"done": true, "summary": "Both read: a.txt and b.txt."})
             };
             let payload = json!({"choices": [{"message": {"role": "assistant", "content": reply.to_string()}}]}).to_string();
             let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
@@ -57,7 +57,7 @@ fn two_files_one_model_call(name: &str, first: Value) {
     let live: LiveRuns = Arc::new(Mutex::new(HashMap::new()));
     let bus = sse::RunEventBus::new();
     let out = run_agent_with_options(&cfg, &ctx, &store, &tid, "Read a.txt and b.txt", &[], Some((&live, &bus, "default")), AgentLoopOptions { max_steps: 6, ..AgentLoopOptions::default() }).unwrap();
-    assert!(out.summary.starts_with("Both read."), "{}", out.summary);
+    assert!(out.summary.starts_with("Both read"), "{}", out.summary);
     assert!(out.summary.contains("From: a.txt, b.txt"), "{}", out.summary);
     assert_eq!(asked.load(Ordering::SeqCst), 2, "one call for the two looks, one for the answer");
     assert!(*seen_both.lock().unwrap(), "the answer step saw both files");
