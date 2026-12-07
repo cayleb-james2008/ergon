@@ -48,6 +48,7 @@ type Brief = {
   pending_decisions: Decision[];
   pending_offers: Offer[];
   learned_recently: string[];
+  learning?: { this_week: { corrections: number }; last_week: { corrections: number } };
 };
 
 // Setup notes written for the agent (tool names, folders, "helpers") are not something a person learned about themselves.
@@ -349,6 +350,11 @@ export function Today({
 
               {data.learned_recently.filter((l) => !agentNote(l)).length > 0 && (
                 <Section icon={Brain} title={`What ${agentName} learned about you`}>
+                  {(data.learning?.this_week.corrections || data.learning?.last_week.corrections) ? (
+                    <p className="text-sm text-ink-2">
+                      You corrected {agentName} {data.learning.this_week.corrections} {data.learning.this_week.corrections === 1 ? "time" : "times"} this week, {data.learning.last_week.corrections} last week.
+                    </p>
+                  ) : null}
                   <ul className={`${row} flex flex-col gap-2 text-sm text-ink`}>
                     {data.learned_recently.filter((l) => !agentNote(l)).slice(0, 3).map((line) => {
                       const { label, text } = learnedParts(line);
