@@ -2217,9 +2217,12 @@ fn system_prompt_for_session(
     let asked_in_thread = || {
         let tid = thread_id.map(str::trim).filter(|s| !s.is_empty())?;
         let history = Store::load(&cfg.data_dir.join("threads.json")).history_json(tid);
-        Some(history.iter().rev().take(6).any(|m| {
-            m["role"] == "user" && m["content"].as_str().is_some_and(is_new_recurring_work)
-        }))
+        // Only a reply to learning questions: the agent's last message asked, and the ask before it handed over recurring work.
+        let text = |m: &Value| m["content"].as_str().unwrap_or("").to_string();
+        let mut earlier = history.iter().rev().skip_while(|m| m["role"] == "user" && Some(text(m).as_str()) == task);
+        let asked = earlier.next().filter(|m| m["role"] == "assistant").is_some_and(|m| text(m).contains('?'));
+        let handed_over = earlier.next().filter(|m| m["role"] == "user").is_some_and(|m| is_new_recurring_work(&text(m)));
+        Some(asked && handed_over)
     };
     let learn_first = if task.is_some_and(is_new_recurring_work) || asked_in_thread() == Some(true) {
         " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that."
