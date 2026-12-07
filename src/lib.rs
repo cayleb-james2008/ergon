@@ -2644,7 +2644,10 @@ fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> 
         .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
         .filter(|l| !l.is_empty())
         .collect();
-    if paras.is_empty() { sentences(&summary).into_iter().next().unwrap_or(summary) } else { paras.join("\n") }
+    // The opening sentence is the answer in words; the card only shows the facts.
+    let first = sentences(&summary).into_iter().next().unwrap_or_default();
+    let rest = paras.join("\n");
+    if rest.starts_with(&first) || first.is_empty() { rest } else if rest.is_empty() { first } else { format!("{first}\n{rest}") }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -3810,7 +3813,7 @@ fn run_loop(
         let (mut reply, call_usage) = if let Some(next) = queued.pop_front() {
             (next, llm::ModelCallUsage::default())
         } else {
-            match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
+            match llm::agent_step(cfg, &session, &messages, stream_target) {
             Ok(v) => {
                 model_gate::note_reply(0);
                 v
@@ -3879,11 +3882,26 @@ fn run_loop(
             })).collect();
             reply = json!({ "calls": calls });
         }
+        // {"tool": "calls", "args": {"calls": [...]}} is the same list; a call with its settings beside "tool" has them moved into args.
+        if reply["tool"] == json!("calls") {
+            if let Some(c) = reply["args"]["calls"].as_array().cloned() {
+                reply = json!({ "calls": c });
+            }
+        }
+        if let Some(list) = reply["calls"].as_array_mut() {
+            for c in list.iter_mut().filter(|c| c.get("args").is_none()) {
+                if let Some(o) = c.as_object_mut() {
+                    let tool = o.remove("tool");
+                    let rest = Value::Object(std::mem::take(o));
+                    *c = json!({ "tool": tool, "args": rest });
+                }
+            }
+        }
         if let Some(calls) = reply["calls"].as_array() {
-            const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table", "query_company_db", "date_math"];
-            let mut looks = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| LOOKS.contains(&t))).take(4).cloned();
-            if let Some(first) = looks.next() {
-                queued.extend(looks);
+            // All the calls run, in order, one step each with every usual guard; a failed step drops the rest.
+            let mut all = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| !t.is_empty())).take(6).cloned();
+            if let Some(first) = all.next() {
+                queued.extend(all);
                 reply = first;
             }
         }
@@ -4000,6 +4018,9 @@ fn run_loop(
         }
         // A reply with no "tool" name still says what it means: the name inside args, or the shape of the args.
         if reply["tool"].as_str().is_none_or(|t| t.trim().is_empty()) {
+            if reply["card"].is_object() {
+                reply = json!({ "tool": "emit_ui_card", "args": { "card": reply["card"].clone() } });
+            }
             let a = &reply["args"];
             let guess = if let Some(t) = a["tool"].as_str() { Some(t.to_string()) }
                 else if a["card"].is_object() || a["kind"].is_string() { Some("emit_ui_card".to_string()) }
@@ -4198,6 +4219,9 @@ fn run_loop(
                 }
             }
         };
+        if !ok {
+            queued.clear();
+        }
         if ok && held {
             ledger.ok_steps += 1;
         } else if ok {
@@ -6000,13 +6024,13 @@ mod v010_hardening_tests {
     fn answer_lines_repeating_the_card_are_dropped() {
         let card = |topic: &str| crate::contracts::UiCard::SummaryCard { id: "c".into(), topic: topic.into(), title: "T".into(), status: None, summary: None, fields: vec![json!({"label": "Price", "value": "$410"})], link_url: None, link_label: None };
         let text = "Price is now $410.\nConfirm the old list first.".to_string();
-        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
+        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Price is now $410.\nConfirm the old list first.");
         assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
         assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
         let money = "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.".to_string();
         assert_eq!(without_card_repeats(money, &[card("change")]), "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.");
         let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
-        assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
+        assert_eq!(without_card_repeats(mixed, &[card("change")]), "It is $410 now.\nCost stays the same, but check the sheet.");
     }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};

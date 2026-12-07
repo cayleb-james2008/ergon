@@ -1001,6 +1001,17 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
         "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "text": lines.join("\n")})
 }
 
+/// The weekly page, plus a line when Ergon's own real-AI check is red (`ai_check` is the updater's view of it).
+pub fn with_ai_check(mut report: Value, ai_check: &Value) -> Value {
+    if ai_check["passed"] == false {
+        let on = ai_check["at"].as_str().and_then(|a| a.get(..10)).unwrap_or("?");
+        let line = format!("Ergon's own AI check failed on {on}, so its newest changes are not proven yet. Hold off on updating until it passes.");
+        report["text"] = json!(format!("{}\n{line}", s(&report, "text")));
+        report["ai_check_red"] = json!(true);
+    }
+    report
+}
+
 /// Queue plus the latest report, for the Company page.
 pub fn overview(root: &Config, now: u64) -> Value {
     let mut q: Vec<Value> = proposals(root);

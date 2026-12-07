@@ -47,14 +47,18 @@ pub(super) fn try_route_improve(
     let now = records::now_millis();
     let who = person.id.as_str();
     Some(match (req.method.as_str(), path) {
-        ("GET", "") => respond_json(stream, 200, &improve::overview(root, now)),
+        ("GET", "") => {
+            let mut o = improve::overview(root, now);
+            o["report"] = improve::with_ai_check(o["report"].take(), &state.updater.snapshot()["ai_check"]);
+            respond_json(stream, 200, &o)
+        }
         ("GET", "/library") => respond_json(stream, 200, &library_view(state)),
         ("POST", "/library/run") => respond_json(stream, 200, &json!({"changes": library_cycle(state, now, true)})),
         ("POST", "/library/restore") => {
             let r = crate::upkeep::restore(&root.data_dir, &mut state.library.lock().unwrap(), text(&body, "id"));
             done(stream, r.map(|_| library_view(state)))
         }
-        ("GET", "/report") => respond_json(stream, 200, &improve::weekly_report(root, now)),
+        ("GET", "/report") => respond_json(stream, 200, &improve::with_ai_check(improve::weekly_report(root, now), &state.updater.snapshot()["ai_check"])),
         ("POST", "/cases") => {
             let r = improve::add_case(root, text(&body, "target"), text(&body, "id"), text(&body, "input"), body["checks"].clone(), text(&body, "split"), body["gold"].as_str());
             done(stream, r.map(|_| json!({"ok": true})))

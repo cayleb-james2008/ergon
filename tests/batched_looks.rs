@@ -1,4 +1,4 @@
-//! Several looks in one reply cost one model call, not one each.
+//! Several calls in one reply cost one model call, not one each, and all of them run.
 
 use ergon_rs::{library, run_agent_with_options, sse, AgentLoopOptions, Config, LiveRuns, Store, ToolCtx};
 use serde_json::{json, Value};
@@ -61,7 +61,7 @@ fn two_files_one_model_call(name: &str, first: Value) {
     assert!(out.summary.contains("From: a.txt, b.txt"), "{}", out.summary);
     assert_eq!(asked.load(Ordering::SeqCst), 2, "one call for the two looks, one for the answer");
     assert!(*seen_both.lock().unwrap(), "the answer step saw both files");
-    assert!(!cfg.workspace_dir.join("no.txt").exists(), "only looks are batched, never writes");
+    assert!(cfg.workspace_dir.join("no.txt").exists(), "every call in the reply runs, in order");
 }
 
 #[test]
@@ -123,4 +123,13 @@ fn a_reply_with_the_path_and_content_but_no_tool_name_still_writes() {
     run_agent_with_options(&cfg, &ctx, &store, &tid, "Write quote.md", &[], Some((&live, &bus, "default")), AgentLoopOptions { max_steps: 6, ..AgentLoopOptions::default() }).unwrap();
     assert_eq!(std::fs::read_to_string(cfg.workspace_dir.join("quote.md")).unwrap(), "hello");
     assert_eq!(asked.load(Ordering::SeqCst), 2, "no protocol reminder round trip");
+}
+
+#[test]
+fn calls_with_their_settings_beside_the_tool_name_run_too() {
+    two_files_one_model_call("beside", json!({"calls": [
+        {"tool": "read_file", "path": "a.txt"},
+        {"tool": "read_file", "path": "b.txt"},
+        {"tool": "write_file", "path": "no.txt", "content": "x"}
+    ]}));
 }
