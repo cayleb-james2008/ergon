@@ -1921,6 +1921,9 @@ pub fn execute_tool_full(
             } else {
                 args
             };
+            if let Some(why) = (action == "send_mail").then(|| crate::plugins::cannot_send(cfg, pid)).flatten() {
+                return Err(why);
+            }
             let (out, _mode) = crate::plugins::execute_plugin_action(
                 cfg,
                 pid,
