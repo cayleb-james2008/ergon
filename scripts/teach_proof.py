@@ -148,6 +148,78 @@ TASKS = [
 ]
 
 
+def csv_file(name, text):
+    def setup(ws):
+        with open(os.path.join(ws, name), "w") as f:
+            f.write(text)
+    return setup
+
+
+# Wider set: other trades, vaguer asks, the person's own words. Expected values are worked out by hand from the data.
+MORE_TASKS = [
+    {
+        "name": "dental-no-shows", "role": "Rosa, front desk at a dental office",
+        "setup": csv_file("appointments-week-49.csv", "Date,Time,Patient,Phone,Status\n2026-11-30,09:00,J. Park,555-0101,kept\n2026-11-30,10:30,L. Gomez,555-0102,no-show\n2026-12-01,08:00,A. Wright,555-0103,cancelled\n2026-12-02,14:00,T. Okoro,555-0104,no-show\n2026-12-03,11:00,M. Chen,555-0105,kept\n2026-12-04,15:30,R. Diaz,555-0106,no-show\n"),
+        "files": ["appointments-week-49.csv"],
+        "ask": "ugh, every friday i go through the appointments and call the no-shows to rebook. can you handle that part going forward?",
+        "facts": "The file is appointments-week-49.csv; each week has a new one with the same columns. Only Status no-show counts (cancelled ones already rebooked). "
+                 "I want a call list: patient, phone and the missed date, saved as no-show-calls.md. Never call or text anyone, I do the calls. A reusable tool is fine.",
+        "expect": ["L. Gomez", "555-0102", "T. Okoro", "R. Diaz", "2026-12-04"], "reject": ["J. Park", "A. Wright", "M. Chen"],
+        "correct": "From now on put the count of no-shows at the top of the list.",
+    },
+    {
+        "name": "law-billable-hours", "role": "Priya, office manager at a law firm",
+        "setup": csv_file("time-entries-nov.csv", "Date,Lawyer,Client,Hours,Billable\n2026-11-03,Calder,Hutton Farms,2.5,yes\n2026-11-04,Finch,Hutton Farms,1.25,yes\n2026-11-05,Calder,Rivera Estate,3,yes\n2026-11-06,Finch,Rivera Estate,0.5,no\n2026-11-10,Calder,Hutton Farms,4,yes\n2026-11-12,Finch,Lake Dental,2.75,yes\n"),
+        "files": ["time-entries-nov.csv"],
+        "ask": "Month end again. I total up billable hours per client from the time entries so the partners can bill. Could you take this over?",
+        "facts": "This month's file is time-entries-nov.csv; next month time-entries-dec.csv, same columns. Only rows with Billable yes count. "
+                 "Totals per client: Hutton Farms 7.75, Rivera Estate 3, Lake Dental 2.75, and the grand total 13.5. Save as billable-hours.md. Nothing gets sent. A reusable tool is fine.",
+        "expect": ["Hutton Farms", "7.75", "Rivera Estate", "Lake Dental", "2.75", "13.5"], "reject": [],
+        "correct": "Next time also show each lawyer's billable hours under their own heading.",
+    },
+    {
+        "name": "restaurant-reorder", "role": "Marco, kitchen manager",
+        "setup": csv_file("inventory-count.csv", "Item,On hand,Par,Unit,Supplier\nOlive oil,2,6,bottles,Sysco\nFlour,40,25,lb,Sysco\nTomatoes,8,20,lb,Valley Produce\nBasil,1,4,bunches,Valley Produce\nMozzarella,12,10,lb,Dairy Co\n"),
+        "files": ["inventory-count.csv"],
+        "ask": "After the Sunday count I work out what to reorder. Want to do that for me from now on?",
+        "facts": "The count is inventory-count.csv. Reorder anything where On hand is below Par, ordering enough to get back to Par (Par minus On hand). "
+                 "Group the list by Supplier and save it as reorder.md. Don't place any orders, I phone them in. A reusable tool is fine.",
+        "expect": ["Olive oil", "4", "Tomatoes", "12", "Basil", "3", "Sysco", "Valley Produce"], "reject": ["Flour", "Mozzarella"],
+        "correct": "Please also add the unit after each amount, like 12 lb.",
+    },
+    {
+        "name": "school-absences", "role": "Gail, school office",
+        "setup": csv_file("attendance-dec-1-5.csv", "Date,Student,Grade,Present\n2026-12-01,Ava B,3,no\n2026-12-01,Leo M,4,yes\n2026-12-02,Ava B,3,no\n2026-12-02,Noor K,4,no\n2026-12-03,Ava B,3,no\n2026-12-04,Leo M,4,no\n2026-12-05,Sam T,5,yes\n"),
+        "files": ["attendance-dec-1-5.csv"],
+        "ask": "the principal wants the absence numbers each week, can you sort that out",
+        "facts": "The file is attendance-dec-1-5.csv; every week a new attendance file with the same columns. Count absences (Present no) per grade, and list any student absent 3 or more days that week by name. "
+                 "This week: grade 3 has 3, grade 4 has 2, grade 5 has 0, and Ava B was out 3 days. Save it as absences.md. Nothing is emailed. A reusable tool is fine.",
+        "expect": ["Ava B", "3"], "reject": ["Sam T"],
+        "correct": "From now on list the students who were out 2 days too, under a 'watch' heading.",
+    },
+    {
+        "name": "pantry-donations", "role": "Dee, food pantry volunteer lead",
+        "setup": csv_file("donations-november.csv", "Date,Donor,Pounds,Kind\n2026-11-02,Greenway Market,120,produce\n2026-11-09,St. Luke's,45,canned\n2026-11-15,Greenway Market,80,produce\n2026-11-20,Rotary Club,200,canned\n2026-11-28,St. Luke's,30,canned\n"),
+        "files": ["donations-november.csv"],
+        "ask": "Could you start doing the monthly donor thank-you notes? I've been writing them by hand.",
+        "facts": "The month's log is donations-november.csv, new file each month. One short warm thank-you note per donor with their total pounds for the month, signed Dee from Riverbend Food Pantry. "
+                 "November totals: Greenway Market 200, St. Luke's 75, Rotary Club 200. Save all notes in thank-you-notes.md. Never send them; I print them. A reusable tool is fine.",
+        "expect": ["Greenway Market", "200", "St. Luke's", "75", "Rotary Club", "Dee"], "reject": [],
+        "correct": "Please also mention what kind of food they gave (produce or canned) in each note.",
+    },
+    {
+        "name": "framing-lumber-list", "role": "Hank, framing crew lead",
+        "setup": csv_file("job-112-walls.csv", "Wall,Length ft,Studs,Plates\nA,12,10,3\nB,8,7,3\nC,16,13,3\nD,10,9,3\n"),
+        "files": ["job-112-walls.csv"],
+        "ask": "need the lumber order for each job from the wall sheet. you do it",
+        "facts": "This job's sheet is job-112-walls.csv; each job has its own sheet, same columns. Studs are 2x4 8 ft; plates are 2x4 16 ft and one plate board covers 16 ft of wall per plate row, rounded up per wall "
+                 "(wall A 12 ft x 3 rows = 3 boards, B 3, C 3, D 3). Add 10% extra studs rounded up. For job 112: studs 39 plus 10% = 43, plate boards 12. Save as lumber-order.md. Do not order anything. A reusable tool is fine.",
+        "expect": ["43", "12"], "reject": [],
+        "correct": "Next time list each wall's studs too so the crew can check.",
+    },
+]
+
+
 class Llm:
     def __init__(self, key):
         self.key, self.calls, self.prompt_tokens, self.completion_tokens = key, 0, 0, 0
@@ -337,22 +409,42 @@ def main():
     ap.add_argument("--only")
     ap.add_argument("--base", default=BASE, help="OpenAI-style model service")
     ap.add_argument("--model", default=MODEL)
+    ap.add_argument("--more", action="store_true", help="also the six wider tasks")
+    ap.add_argument("--repeat", type=int, default=1, help="run each task this many times (success rate)")
+    ap.add_argument("--parallel", type=int, default=1)
     a = ap.parse_args()
     BASE, MODEL = a.base, a.model
     key = open(a.key_file).read().strip()
     os.makedirs(a.out, exist_ok=True)
     llm = Llm(key)
-    results = []
-    for t in TASKS:
-        if a.only and t["name"] != a.only:
-            continue
+    tasks = [t for t in TASKS + (MORE_TASKS if a.more else []) if not a.only or t["name"] == a.only]
+    jobs = [(t, n) for n in range(1, a.repeat + 1) for t in tasks]
+
+    def one(job):
+        t, n = job
+        out = os.path.join(a.out, f"try-{n}") if a.repeat > 1 else a.out
+        os.makedirs(out, exist_ok=True)
         try:
-            results.append(run_task(a.binary, key, llm, t, a.out))
+            r = run_task(a.binary, key, llm, t, out)
         except Exception as ex:  # noqa: BLE001 - one task's crash must not hide the others' results
-            results.append({"task": t["name"], "role": t["role"], "passed": False, "checks": {"ran to the end": False}, "error": repr(ex)[:500]})
+            r = {"task": t["name"], "role": t["role"], "passed": False, "checks": {"ran to the end": False}, "error": repr(ex)[:500]}
+        r["try"] = n
+        print(f"{t['name']} try {n}: {'PASS' if r['passed'] else 'FAIL'}", flush=True)
+        return r
+
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max(1, a.parallel)) as pool:
+        results = list(pool.map(one, jobs))
     lines = ["# Teach Ergon a task: real-model run", "", f"Model {MODEL}. {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Employee stand-in calls: {llm.calls}.", ""]
+    passed = sum(r["passed"] for r in results)
+    lines += [f"Passed {passed} of {len(results)} runs ({len(tasks)} tasks x {a.repeat}).", "", "| Task | Passed | Checks that failed |", "|---|---|---|"]
+    for t in tasks:
+        mine = [r for r in results if r["task"] == t["name"]]
+        failed = sorted({k for r in mine for k, v in r["checks"].items() if not v})
+        lines.append(f"| {t['name']} | {sum(r['passed'] for r in mine)}/{len(mine)} | {', '.join(failed) or '-'} |")
+    lines.append("")
     for r in results:
-        lines.append(f"## {r['task']} ({r['role']}): {'PASS' if r['passed'] else 'FAIL'}")
+        lines.append(f"## {r['task']} try {r['try']} ({r['role']}): {'PASS' if r['passed'] else 'FAIL'}")
         lines += [f"- {k}: {'yes' if v else 'NO'}" for k, v in r["checks"].items()]
         lines.append("")
     with open(os.path.join(a.out, "run-log.md"), "w") as f:
