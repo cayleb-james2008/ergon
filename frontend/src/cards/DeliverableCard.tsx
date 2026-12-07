@@ -1,13 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { Download, Eye, FileText, MessageSquarePlus, X } from "lucide-react";
+import { Download, Eye, FileText, FolderOpen, MessageSquarePlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tag } from "@/parts";
-import {
-  annotateDeliverable,
-  type DeliverableAnnotation,
-} from "@/lib/api";
+import { annotateDeliverable, call, type DeliverableAnnotation } from "@/lib/api";
 import { scrubUserText, type DeliverableCardData } from "@/lib/v050";
 
 export function DeliverableCard({
@@ -18,10 +15,24 @@ export function DeliverableCard({
   onOpenFile: (path: string) => void;
 }) {
   const kindLabel = card.file_kind || card.kind_label || "deliverable";
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentDraft, setCommentDraft] = useState("");
   const [savingComment, setSavingComment] = useState(false);
   const [annotations, setAnnotations] = useState<DeliverableAnnotation[]>([]);
+
+  const saveToCompanyFiles = async () => {
+    setSaving(true);
+    const res = await call("/api/company/files", { method: "POST", body: { from_workspace: card.path } });
+    setSaving(false);
+    if (res.ok) {
+      setSaved(true);
+      toast.success("Saved to the company files.");
+    } else {
+      toast.error(res.error || "Could not save it to the company files.");
+    }
+  };
 
   const handleSubmitComment = async (e: FormEvent) => {
     e.preventDefault();
@@ -74,7 +85,6 @@ export function DeliverableCard({
           ))}
         </div>
       )}
-
 
       {annotations.length > 0 && (
         <ul className="mt-2.5 flex flex-col gap-1.5">
@@ -131,6 +141,15 @@ export function DeliverableCard({
             Download
           </a>
         )}
+        <Button
+          variant="outline"
+          size="sm"
+          loading={saving}
+          onClick={() => void saveToCompanyFiles()}
+        >
+          <FolderOpen className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+          {saved ? "Saved to company files" : "Save to company files"}
+        </Button>
         <Button
           variant="ghost"
           size="sm"

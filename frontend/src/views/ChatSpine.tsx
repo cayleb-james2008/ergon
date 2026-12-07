@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarClock, Check, Clock, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, Clock, FolderOpen, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import { PhasePill, Tag } from "@/parts";
 import { announce } from "@/lib/announce";
 import {
   adoptBreakthrough,
+  call,
   createGoal,
   getGoals,
   getPlaybookRecommendations,
@@ -162,6 +163,8 @@ export function ChatSpine({
   const [scheduleName, setScheduleName] = useState("");
   const [scheduling, setScheduling] = useState(false);
   const [scheduledIds, setScheduledIds] = useState<Record<string, string>>({});
+  const [savingMsgId, setSavingMsgId] = useState<string | null>(null);
+  const [savedMsgs, setSavedMsgs] = useState<Set<string>>(new Set());
 
   const [goalPanelOpen, setGoalPanelOpen] = useState(false);
   const [goals, setGoals] = useState<GoalLoop[]>([]);
@@ -404,6 +407,19 @@ export function ChatSpine({
                   setActiveAction({ msgId: msg.id, mode: "schedule" });
                 };
 
+                const saveReplyToCompanyFiles = async () => {
+                  setSavingMsgId(msg.id);
+                  const name = summarizeForTitle(prevUserPrompt).replace(/[^\w ()-]+/g, "").trim().slice(0, 80) || "Reply";
+                  const res = await call("/api/company/files", { method: "POST", body: { path: `${name}.md`, content: msg.content } });
+                  setSavingMsgId(null);
+                  if (res.ok) {
+                    setSavedMsgs((prev) => new Set(prev).add(msg.id));
+                    toast.success("Saved to the company files.");
+                  } else {
+                    toast.error(res.error || "Could not save it to the company files.");
+                  }
+                };
+
                 const submitShare = async (e: FormEvent) => {
                   e.preventDefault();
                   if (!shareChecked || !shareTitle.trim() || !shareSummary.trim() || !shareSteps.trim()) return;
@@ -529,7 +545,18 @@ export function ChatSpine({
                             </span>
                           </Button>
 
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            loading={savingMsgId === msg.id}
+                            onClick={() => void saveReplyToCompanyFiles()}
+                            className="h-7 gap-1.5 px-2 text-xs text-ink-2 hover:text-ink"
+                          >
+                            <FolderOpen className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                            <span>{savedMsgs.has(msg.id) ? "Saved to company files" : "Save to company files"}</span>
+                          </Button>
                         </div>
+
 
                         {isSharing && (
                           <form
