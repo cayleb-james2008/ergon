@@ -503,7 +503,7 @@ class Model(Handler):
         if FAULT.get("model_down"):
             return self.out(503, {"error": {"message": "upstream overloaded"}}, Retry_After="2")
         if self.path.endswith("/models"):
-            return self.out(200, {"object": "list", "data": [{"id": "hy4-flash"}, {"id": "kimi-k2"}]})
+            return self.out(200, {"object": "list", "data": [{"id": "deepseek-v4.1-flash"}, {"id": "hy4-flash"}, {"id": "kimi-k2"}]})
         if not self.path.endswith("/chat/completions"):
             return self.out(404, {})
         if MODEL_KEY:
