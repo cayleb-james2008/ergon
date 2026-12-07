@@ -418,8 +418,9 @@ pub fn office_items() -> Vec<LibraryItem> {
              say about our own offer, called Competitor ideas.md, and save the plain facts of what changed (dated, one note per \
              competitor) with write_company_memory so every agent knows. If the ideas are worth testing, ask me once with \
              request_checkpoint, input_mode approve_reject and no choices, naming them and a $1 spend cap; if I approve, run \
-             growth_loop run_experiments with those ideas, the number each one should move as metric_name, our current value as \
-             metric_before and budget_usd 1, so I get one card to approve the winner. If nothing changed, say so in one line. \
+             growth_loop run_experiments with those ideas, the one number they should all move as metric_name (say quotes won, \
+             not a guess), its value today from our own records as metric_before (never 0 unless it truly is 0) and budget_usd \
+             1, so I get one card to approve the winner. If nothing changed, say so in one line. \
              Never sign in to anything, contact a competitor or buy anything.",
         ),
         task(

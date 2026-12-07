@@ -2621,7 +2621,7 @@ pub fn execute_tool_full(
                         ctx,
                         args["goal"].as_str().ok_or("run_experiments needs goal")?,
                         args["metric_name"].as_str().ok_or("run_experiments needs metric_name")?,
-                        args["metric_before"].as_f64().unwrap_or(0.0),
+                        args["metric_before"].as_f64().ok_or("run_experiments needs metric_before: today's value of the one number every idea should move, taken from our own records")?,
                         ideas,
                         args["budget_usd"].as_f64().unwrap_or(0.0),
                     )?

@@ -187,6 +187,7 @@ def main():
             spent = sum(e.get("cost_usd", 0) for e in exps)
             notes["3_spent_usd"] = round(spent, 4)
             checks["stayed_under_one_dollar"] = 0 < spent <= 1.0
+            checks["tests_start_from_a_real_baseline"] = len(exps) >= 2 and all(e.get("metric_before", 0) > 0 for e in exps)  # a 0 baseline makes every lift read +100%
             checks["one_card_for_the_person"] = card is not None
             notes["3_experiments"] = [{"idea": e.get("hypothesis"), "lift_pct": e.get("lift_pct"), "verdict": e.get("verdict"), "cost_usd": round(e.get("cost_usd", 0), 4)} for e in exps]
 
