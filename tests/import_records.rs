@@ -302,6 +302,82 @@ fn a_key_column_updates_changed_rows_adds_new_ones_and_removes_nothing() {
 }
 
 #[test]
+fn messy_exports_old_encodings_title_lines_and_odd_separators_still_read_right() {
+    let env = TestEnv::new("import-messy");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, _pm, _inst) = setup_multi_user(addr);
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let ctx = ToolCtx { library: lib, root_data_dir: env.cfg.data_dir.clone(), person_id: person_id_for(addr, &admin_cookie) };
+    let cfg = find_person_cfg(&env.cfg, &ctx.person_id);
+    let run = |args: Value| execute_tool_full(&cfg, &ctx, "import_records", &args).map(|s| serde_json::from_str::<Value>(&s).unwrap());
+    let found = |q: &str| http_req(addr, "GET", &format!("/api/company/db?table=imported&query={q}"), None, Some(&admin_cookie)).json();
+    let ws = &cfg.workspace_dir;
+
+    // Windows-1252 accents, a report title above the header, and ; as the separator.
+    let mut a = b"Kundenliste 2024;;\n\nNr;Name;Ort\n1;M".to_vec();
+    a.extend_from_slice(&[0xFC]); // u-umlaut in cp1252
+    a.extend_from_slice(b"ller, \"Bau, GmbH\";K");
+    a.extend_from_slice(&[0xF6]);
+    a.extend_from_slice(b"ln\n2;Lee;Bonn\n");
+    std::fs::write(ws.join("kunden.csv"), a).unwrap();
+    let out = run(json!({ "source": "kunden", "file": "kunden.csv" })).unwrap();
+    assert_eq!(out["rows"], 2, "{out}");
+    assert_eq!(out["columns"], json!(["Nr", "Name", "Ort"]));
+    assert_eq!(found("m%C3%BCller")["total"], 1);
+
+    // The table query skips title lines too, so the agent has no reason to retype a file.
+    std::fs::write(ws.join("report.csv"), "Open POs as of today,,\n\nPO,Vendor,Amount\nP1,Dalton,5\nP2,Dalton,7\n").unwrap();
+    let q = execute_tool_full(&cfg, &ctx, "query_table", &json!({ "path": "report.csv", "where": [{ "col": "Vendor", "op": "eq", "value": "Dalton" }], "aggregates": [{ "fn": "sum", "col": "Amount" }] })).unwrap();
+    assert!(q.contains("12"), "{q}");
+
+    // Excel's "Unicode Text": UTF-16 with a byte-order mark and tabs.
+    let mut u: Vec<u8> = vec![0xFF, 0xFE];
+    for unit in "id\tnote\n1\tcaf\u{e9} order\n2\tplain\n".encode_utf16() { u.extend_from_slice(&unit.to_le_bytes()); }
+    std::fs::write(ws.join("excel.txt"), u).unwrap();
+    assert_eq!(run(json!({ "source": "excel", "file": "excel.txt" })).unwrap()["rows"], 2);
+    assert_eq!(found("caf%C3%A9")["total"], 1);
+
+    // Counting and totalling is done by the tool, never by hand: European and US number styles both add up.
+    run(json!({ "source": "pay", "columns": ["Vendor", "Status", "Paid"], "rows": [["Kessler", "Offen", "1.234,50"], ["kessler ", "Erledigt", "10,25"], ["Kessler", "Offen", "$ 1,000.00"], ["Dalton", "Offen", "99"]] })).unwrap();
+    let wrong = execute_tool_full(&cfg, &ctx, "tally_imported", &json!({ "source": "pay", "where": { "vendor": "KESSLER" } })).unwrap_err();
+    assert!(wrong.contains("Columns: Vendor, Status, Paid"), "{wrong}");
+    let t: Value = serde_json::from_str(&execute_tool_full(&cfg, &ctx, "tally_imported", &json!({ "source": "pay", "where": { "Vendor": "KESSLER" }, "sum": "Paid" })).unwrap()).unwrap();
+    assert_eq!((t["rows"].clone(), t["sum"].clone()), (json!(3), json!(2244.75)), "{t}");
+    let g: Value = serde_json::from_str(&execute_tool_full(&cfg, &ctx, "tally_imported", &json!({ "source": "pay", "group_by": "Status" })).unwrap()).unwrap();
+    assert_eq!(g["groups"][0], json!({ "value": "Offen", "rows": 3, "sum": 0.0 }));
+}
+
+#[test]
+fn a_file_someone_gave_the_agent_is_never_written_over() {
+    let env = TestEnv::new("import-guard");
+    let addr = spawn_server(env.cfg.clone());
+    let (admin_cookie, _pm, _inst) = setup_multi_user(addr);
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let ctx = ToolCtx { library: lib, root_data_dir: env.cfg.data_dir.clone(), person_id: person_id_for(addr, &admin_cookie) };
+    let cfg = find_person_cfg(&env.cfg, &ctx.person_id);
+    let ws = &cfg.workspace_dir;
+    let tool = |name: &str, args: Value| execute_tool_full(&cfg, &ctx, name, &args);
+
+    // A real document is never overwritten, by writing, patching or exporting.
+    std::fs::write(ws.join("given.xlsx"), b"PK-original").unwrap();
+    for (name, args) in [("write_file", json!({ "path": "given.xlsx", "content": "mine" })), ("patch_file", json!({ "path": "given.xlsx", "find": "PK", "replace": "XX" }))] {
+        assert!(tool(name, args).unwrap_err().contains("never written over"), "{name}");
+    }
+    std::fs::write(ws.join("given.csv"), "a,b\n1,2\n").unwrap();
+    assert_eq!(std::fs::read(ws.join("given.xlsx")).unwrap(), b"PK-original");
+
+    // A plain file is the agent's to edit until an import is read from it; after that it is a source.
+    assert!(tool("write_file", json!({ "path": "given.csv", "content": "a,b\n1,2\n3,4\n" })).is_ok());
+    tool("import_records", json!({ "source": "given", "file": "given.csv" })).unwrap();
+    assert!(tool("write_file", json!({ "path": "given.csv", "content": "x" })).unwrap_err().contains("never written over"));
+    assert!(tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "given.csv" })).unwrap_err().contains("never written over"));
+    // Reports the agent regenerates are its own: exporting over an earlier export is fine.
+    assert!(tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "report.xlsx" })).is_ok());
+    assert!(tool("export_file", json!({ "path": "given.csv", "format": "xlsx", "output": "report.xlsx" })).is_ok());
+    assert!(tool("write_file", json!({ "path": "given-clean.csv", "content": "x" })).is_ok(), "a new name is fine");
+}
+
+#[test]
 fn documents_come_in_as_text_a_row_per_pdf_page_or_run_of_paragraphs() {
     let env = TestEnv::new("import-docs");
     let addr = spawn_server(env.cfg.clone());

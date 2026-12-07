@@ -155,7 +155,7 @@ try {
     await rico.waitForSelector("#today-view h1", { timeout: 15000 });
     await rico.getByRole("button", { name: /menu|navigation/i }).first().click();
     await rico.getByText("Settings", { exact: true }).first().click();
-    await rico.getByText("Account & device").first().waitFor({ timeout: 10000 });
+    await rico.getByText("You and this device").first().waitFor({ timeout: 10000 });
     await shot(rico, "10-installer-settings");
     const role = await rico.getByText("Installer", { exact: true }).count();
     await rico.keyboard.press("Escape");

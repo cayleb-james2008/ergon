@@ -396,6 +396,8 @@ export function App() {
       <Toaster
         theme={resolvedTheme}
         position="bottom-right"
+        visibleToasts={1}
+        mobileOffset={{ bottom: "calc(env(safe-area-inset-bottom) + 96px)", left: 16, right: 16 }}
         toastOptions={{
           style: {
             background: "var(--surface)",

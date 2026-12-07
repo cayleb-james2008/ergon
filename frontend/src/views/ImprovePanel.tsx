@@ -10,6 +10,22 @@ const WORDS: Record<string, string> = {
   adopted: "In use", undone: "Undone", denied: "Declined", accepted: "Sent to the Ergon team", expired: "Expired",
 };
 
+const FIRST = /^Ergon this week: (\d+) change\(s\) proposed, (\d+) adopted, (\d+) declined, (\d+) undone\.\s*/;
+const CALM = "Ergon is watching for ways to help. Nothing proposed yet.";
+/** The server's first line is a row of counts: say only the non-zero ones, in words. */
+function tidy(text: string) {
+  const m = FIRST.exec(text);
+  if (!m) return text;
+  const [proposed, adopted, declined, undone] = m.slice(1).map(Number);
+  const parts = [
+    proposed && `${proposed} ${proposed === 1 ? "change" : "changes"} proposed`,
+    adopted && `${adopted} adopted`, declined && `${declined} declined`, undone && `${undone} undone`,
+  ].filter(Boolean);
+  const rest = text.slice(m[0].length);
+  const head = parts.length ? `Ergon this week: ${parts.join(", ")}.` : CALM;
+  return [head, rest].filter(Boolean).join("\n");
+}
+
 /** "Ergon got better this week": the weekly page and the list of suggestions, with a yes, a no and an undo. */
 export function ImprovePanel() {
   const [data, setData] = useState<ImproveOverview | null>(null);
@@ -35,9 +51,9 @@ export function ImprovePanel() {
     <section aria-label="Ergon got better this week" className="flex min-w-0 flex-col gap-2" data-testid="improve-panel">
       <SectionTitle icon={Sparkles} title="Ergon got better this week" />
       <div className="min-w-0 rounded-xl border border-hairline bg-surface p-4">
-        <p className="whitespace-pre-line text-sm text-ink">{data.report.text}</p>
-        {data.report.paused && <p className="mt-2 text-xs text-ink-3">Improvements are paused.</p>}
-        <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+        <p className="whitespace-pre-line text-[15px] leading-[22px] text-ink">{tidy(data.report.text)}</p>
+        {data.report.paused && <p className="mt-2 text-sm text-ink-2">Improvements are paused.</p>}
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-ink-2">
           {data.report.auto_propose ? "Ergon looks for improvements by itself. Nothing is used without your yes." : "Ergon is not looking for improvements by itself."}
           <Button size="sm" variant="outline" onClick={() => void setAutoPropose(!data.report.auto_propose).then(load)}>
             {data.report.auto_propose ? "Turn off" : "Turn on"}
@@ -49,8 +65,8 @@ export function ImprovePanel() {
           {shown.map((p) => (
             <li key={p.id} data-status={p.status} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-hairline bg-surface p-4">
               <div className="min-w-0">
-                <p className="text-sm text-ink">{p.title}</p>
-                <p className="text-xs text-ink-3">{WORDS[p.status] ?? p.status}{p.result?.reason ? `. ${p.result.reason}` : ""}</p>
+                <p className="text-[15px] leading-[22px] text-ink">{p.title}</p>
+                <p className="text-sm text-ink-2">{WORDS[p.status] ?? p.status}{p.result?.reason ? `. ${p.result.reason}` : ""}</p>
               </div>
               <div className="flex gap-2">
                 {p.status === "ready" && (<>
