@@ -11,7 +11,7 @@ import { call, listConnections, signInWith, type Connection, type WorkspaceFile 
 import { flatTables, scrubUserText, type SwarmSummary } from "@/lib/v050";
 
 type ChangeStep = { id: string; text: string; later: boolean };
-type Decision = {
+export type Decision = {
   id: string;
   kind: string;
   summary: string;
@@ -26,6 +26,8 @@ type Decision = {
   /** A new tool: what it does and what its try-out on the person's files made. */
   detail?: string;
   path?: string;
+  /** The chat a question came from: asked in your own chat, it is answered in that chat. */
+  thread_id?: string;
   /** A paused question with named answers. */
   input_mode?: string;
   choices?: string[];
@@ -50,7 +52,7 @@ const agentNote = (l: string) => /\b[a-z]+_[a-z_]+\b|[\w-]+\/|\bhelpers?\b|\bcon
 
 const EMPTY: Brief = { finished: [], pending_decisions: [], pending_offers: [], learned_recently: [] };
 
-function decisionLook(d: Decision, agent: string) {
+export function decisionLook(d: Decision, agent: string) {
   if (d.kind === "trust_offer") return { icon: MailCheck, title: d.title ?? "Stop asking?", yes: d.yes ?? "Yes", no: d.no ?? "Keep asking me", hold: false };
   if (d.kind === "it_change") {
     const icon = d.hold ? UserMinus : /back/i.test(d.title ?? "") ? UserCheck : UserPlus;
@@ -155,6 +157,28 @@ function ConnectMail({ agentName }: { agentName: string }) {
 
 const row = "min-w-0 rounded-xl border border-hairline bg-surface p-4";
 
+// A small ASCII sky that matches the hour and drifts every few seconds. Decoration only: hidden from screen readers, still when motion is reduced.
+const SKY: Record<"day" | "dusk" | "night", string[]> = {
+  day: ["  \\ | /     .--.\n -- O --  (    ).\n  / | \\  (______)", "  \\ | /      .--.\n -- O --   (    ).\n  / | \\   (______)"],
+  dusk: ["   .-.     _ _\n  (   ) __(   )_\n ~~~~~~~~~~~~~~~~", "   .-.      _ _\n  (   ) _(   )__\n ~~~~~~~~~~~~~~~~"],
+  night: ["  *   .  _   *\n .   *  ( (  .\n   *     ` `   *", " .   *  _   .  *\n  *   . ( (   .\n .    *  ` `  *"],
+};
+
+function SkyArt({ hour }: { hour: number }) {
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const t = setInterval(() => setFrame((f) => f + 1), 2500);
+    return () => clearInterval(t);
+  }, []);
+  const frames = SKY[hour >= 6 && hour < 17 ? "day" : hour >= 17 && hour < 21 ? "dusk" : "night"];
+  return (
+    <pre aria-hidden="true" className="mb-2 select-none font-mono text-[12px] leading-[14px] text-ink-3">
+      {frames[frame % frames.length]}
+    </pre>
+  );
+}
+
 export function Today({
   personName,
   agentName,
@@ -172,6 +196,11 @@ export function Today({
 }) {
   const [brief, setBrief] = useState<Brief | null>(null);
   const [failed, setFailed] = useState(false);
+  const [hour, setHour] = useState(() => new Date().getHours());
+  useEffect(() => {
+    const t = setInterval(() => setHour(new Date().getHours()), 30_000);
+    return () => clearInterval(t);
+  }, []);
 
   const load = useCallback(async () => {
     const r = await call<Partial<Brief>>("/api/brief");
@@ -195,10 +224,10 @@ export function Today({
   // The morning brief and meeting notes are news, not questions: they never count as waiting on you.
   const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep";
   const notes = data.pending_decisions.filter(isNote);
-  const asks = data.pending_decisions.filter((d) => !isNote(d));
+  // Asked in your own chat, answered in your own chat: Today keeps only background, scheduled and company items.
+  const asks = data.pending_decisions.filter((d) => !isNote(d) && !(d.thread_id && d.thread_id === "main"));
   const needs = asks.length + data.pending_offers.length;
   const working = tasks.filter((t) => t.status === "running");
-  const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
   const card = (d: Decision) => {
@@ -241,6 +270,7 @@ export function Today({
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-8">
         <div className="mx-auto flex w-full max-w-[760px] min-w-0 flex-col gap-6">
           <header>
+            <SkyArt hour={hour} />
             <h1 className="text-title font-medium text-ink">
               {greeting}
               {personName === "You" ? "" : `, ${personName.split(" ")[0]}`}

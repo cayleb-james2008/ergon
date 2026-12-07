@@ -1053,7 +1053,7 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     let pending_decisions: Vec<Value> = decisions
         .iter()
         .filter(|d| d["status"].as_str() == Some("pending"))
-        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"], "steps": d["steps"], "title": d["title"], "yes": d["yes"], "no": d["no"], "hold": d["hold"], "draft": d["payload"]["body"], "detail": d["detail"], "path": d["path"], "input_mode": d["input_mode"], "choices": d["choices"]}))
+        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"], "steps": d["steps"], "title": d["title"], "yes": d["yes"], "no": d["no"], "hold": d["hold"], "draft": d["payload"]["body"], "detail": d["detail"], "path": d["path"], "thread_id": d["thread_id"], "input_mode": d["input_mode"], "choices": d["choices"]}))
         .collect();
     let offers = load_offers(&cfg.data_dir);
     let pending_offers: Vec<Value> = offers
