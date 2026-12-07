@@ -37,6 +37,9 @@ const REVIEW_ONLY: [&str; 2] = ["connector", "app_change"];
 const ERGON_TARGETS: [&str; 5] = ["screen:", "app:", "harness:", "connector:", "builtin:"];
 /// What an automatic rule may switch on: wording only (prompts and tool descriptions), never code or recipes.
 const AUTO_TARGETS: [&str; 2] = ["prompt:", "tool:"];
+/// A change request this small (text length and lines) is a "small fix": a bug patch or a tweak, not a rework.
+const SMALL_CHARS: usize = 1500;
+const SMALL_LINES: usize = 40;
 /// Replay cases a company-level change needs behind it before a rule may approve it.
 const MIN_AUTO_CASES: u64 = 8;
 const SIGNALS: [&str; 11] = ["approve", "deny", "edit", "retry", "error", "slow", "friction", "bug", "support", "time_saved", "abandoned"];
@@ -304,6 +307,12 @@ fn score(value: &str, cs: &[Value], run: Runner) -> Value {
 // Proposals
 // ---------------------------------------------------------------------------
 
+/// "small" (a bug patch or tweak) or "large" (a rework), from the size of the proposed text alone. The agent cannot
+/// choose it. Only small ones may be accepted by a rule; large ones always wait for an administrator.
+pub fn tier_of(after: &str) -> &'static str {
+    if after.chars().count() <= SMALL_CHARS && after.lines().count() <= SMALL_LINES { "small" } else { "large" }
+}
+
 /// Where a change belongs: "ergon" (the product, for every company) or "company" (this company's wording and settings).
 pub fn scope_of(kind: &str, target: &str) -> &'static str {
     if REVIEW_ONLY.contains(&kind) || ERGON_TARGETS.iter().any(|p| target.to_lowercase().starts_with(p)) {
@@ -380,7 +389,7 @@ pub fn propose(root: &Config, source: &str, kind: &str, target: &str, title: &st
         let id = format!("imp-{now}-{}", all.len() + 1);
         let scope = scope_of(kind, target);
         let p = json!({
-            "id": id, "scope": scope, "ts": now, "source": clip(source, 80), "kind": kind, "target": clip(target, 80),
+            "id": id, "scope": scope, "tier": tier_of(after), "ts": now, "source": clip(source, 80), "kind": kind, "target": clip(target, 80),
             "title": clip(title, 120), "why": why, "after": after, "before": active_value(root, target).unwrap_or_default(),
             "evidence": evidence.iter().take(10).map(|e| clip(e, 160)).collect::<Vec<_>>(),
             "replayable": scope == "company", "status": "proposed", "result": Value::Null,
@@ -630,9 +639,15 @@ pub fn undo(root: &Config, id: &str, admin: &str, reason: &str) -> Result<Value,
 
 /// The rule that lets low-risk company changes through without a person: wording on the allow-list that beat
 /// the current version on enough recorded cases, broke nothing and failed no guard. Anything else waits for a
-/// person (Ergon-level changes have no replay to pass, so they always wait). Returns the new state if it acted.
+/// person (a large Ergon-level change has no replay to pass, so it always waits). Returns the new state if it acted.
 pub fn auto_decide(root: &Config, id: &str) -> Option<Value> {
-    let p = get(root, id).filter(|p| s(p, "status") == "ready" && p["replayable"] == true)?;
+    let p = get(root, id).filter(|p| s(p, "status") == "ready")?;
+    if p["replayable"] != true {
+        // A small change request about Ergon itself (a bug patch, a recipe or screen fix): accepted as a request with
+        // no card, so it reaches the team at once. It changes nothing on this box; it ships in the next signed release.
+        let small = s(&p, "scope") == "ergon" && s(&p, "tier") == "small" && auto_approve_on(root, "ergon");
+        return if small { approve(root, id, "auto-rule").ok() } else { None };
+    }
     let r = &p["result"];
     let ok = auto_approve_on(root, s(&p, "scope"))
         && AUTO_TARGETS.iter().any(|t| s(&p, "target").starts_with(t))
