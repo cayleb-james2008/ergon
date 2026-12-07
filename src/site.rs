@@ -50,7 +50,8 @@ pub fn request(cfg: &Config, deploy_connector: Option<&str>, thread_id: &str) ->
         thread_id,
         json!({"title": "Publish the website?", "yes": "Publish it", "no": "Not now", "steps": steps, "deploy_connector": deploy_connector, "files": changed}),
     );
-    Ok(format!("waiting for your person's yes (decision {id}); nothing is live yet"))
+    let page = changed.iter().find(|f| f.ends_with(".html")).map(|f| f.trim_matches('"').trim_start_matches("website/").to_string()).unwrap_or_else(|| "index.html".to_string());
+    Ok(format!("waiting for your person's yes (decision {id}); nothing is live yet. Preview link for your summary card: /api/site/preview/{page}"))
 }
 
 /// The yes or no on a publish card. `None` for any other decision.
