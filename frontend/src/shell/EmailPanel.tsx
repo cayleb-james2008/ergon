@@ -63,7 +63,7 @@ export function EmailPanel({ admin }: { admin: boolean }) {
           Work email
         </h3>
         <p className="text-sm text-ink-2">
-          Ergon reads just the mail from {kept}; everything else is ignored. It can write emails for you, but only sends one after you press Approve.
+          Ergon reads just the mail from {kept || "your company's addresses"}; everything else is ignored. It can write emails for you, but only sends one after you press Approve.
         </p>
       </div>
 

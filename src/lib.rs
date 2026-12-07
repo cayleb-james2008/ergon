@@ -1818,7 +1818,7 @@ impl Store {
 
 /// Whether this successful call left something for the person to decide.
 fn offers_a_decision(tool: &str, result_text: &str) -> bool {
-    tool == "flag_decision" || tool == "request_it_change" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
+    tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
 
 /// The learned facts and preferences in a memory file: every bullet
@@ -2666,6 +2666,7 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         }
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
+        ("publish_website", _) => ("Publish the website?".to_string(), None),
         // The agent's own words for what it wants a yes on, not the note it was handed back.
         ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
         _ => {
@@ -3114,7 +3115,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {
             let sub = args["subagent"].as_str().unwrap_or("specialist");
-            format!("Delegating sub-task to {sub}")
+            format!("Asking the {sub} helper")
         }
         "flag_decision" | "request_checkpoint" => "Asking for your decision".to_string(),
         "file_support_ticket" => "Opening support ticket with diagnostics".to_string(),
@@ -3695,7 +3696,8 @@ fn run_loop(
         if compact_messages_if_needed(&mut messages, ledger, context_budget_chars, live, thread_id) {
             read_cache.forget();
         }
-        let stream_target = live.map(|lctx| ModelStreamTarget {
+        // A helper's report is for the agent, so only the main answer streams into the chat.
+        let stream_target = live.filter(|_| label.is_none()).map(|lctx| ModelStreamTarget {
             events: lctx.events,
             person_id: lctx.person_id,
             run_id: lctx.run_id,
@@ -3844,7 +3846,7 @@ fn run_loop(
                 .or_else(|| reply["intent"].as_str());
             let done_text = raw_done_thought
                 .map(|t| build_friendly_thought_text("done", &json!({}), Some(t)))
-                .unwrap_or_else(|| "Answered".to_string());
+                .unwrap_or_else(|| if label.is_some() { "Helper finished" } else { "Answered" }.to_string());
             let done_step = crate::contracts::ThoughtStep {
                 id: format!("th-{session_tag}-{local_steps}-done"),
                 agent: label.unwrap_or("ergon").to_string(),

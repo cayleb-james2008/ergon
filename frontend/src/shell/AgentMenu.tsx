@@ -43,10 +43,10 @@ export function AgentMenu({ at, identity, onSave, onClose }: { at: { x: number; 
       </div>
       <div className="flex flex-col gap-1.5">
         <span className={label}>How it talks</span>
-        <div className="flex flex-wrap gap-1">
+        <div className="flex justify-between">
           {TONES.map(([id, text]) => (
             <button key={id} type="button" aria-pressed={identity.tone === id} onClick={() => { void onSave({ tone: id }); onClose(); }}
-              className={cn("h-8 rounded-lg px-2.5 text-sm text-ink-2 hover:bg-board", identity.tone === id && "bg-board font-medium text-ink")}>{text}</button>
+              className={cn("h-8 rounded-lg px-1.5 text-sm text-ink-2 hover:bg-board", identity.tone === id && "bg-board font-medium text-ink")}>{text}</button>
           ))}
         </div>
       </div>

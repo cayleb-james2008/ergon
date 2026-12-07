@@ -121,12 +121,12 @@ export function LiveAgentView({
                 {swarm && <span className="font-mono text-xs text-ink-3">{swarm.id}</span>}
               </div>
               <h1 className="mt-2 break-words text-title font-medium text-ink [overflow-wrap:anywhere]">
-                {scrubUserText(plan?.goal.title || swarm?.title || "Current agent activity")}
+                {scrubUserText(plan?.goal.title || swarm?.title || (isRunning ? "Working on it" : "Nothing running"))}
               </h1>
               <p className="mt-1 break-words text-sm text-ink-2 [overflow-wrap:anywhere]">
                 {scrubUserText(
                   plan?.goal.line ||
-                    "Your agent is ready. Active tasks, progress milestones, and live previews appear here."
+                    (isRunning ? "Working on your request." : "Ask for something in the chat and the steps show up here.")
                 )}
               </p>
             </div>
@@ -141,7 +141,7 @@ export function LiveAgentView({
 
           <WorkingThoughtStrip thoughts={thoughts} busy={busy} startedMs={runStartedMs} />
 
-          <div className="grid min-w-0 gap-4 md:grid-cols-2">
+          {(totalTasks > 0 || latestCapture) && <div className="grid min-w-0 gap-4 md:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-hairline bg-surface p-4 shadow-card">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-ink-3">
@@ -202,7 +202,7 @@ export function LiveAgentView({
                 </div>
               )}
             </div>
-          </div>
+          </div>}
         </div>
       </section>
     );
