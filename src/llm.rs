@@ -815,6 +815,9 @@ fn call_in_line(
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
 ) -> Result<(Value, ModelCallUsage), String> {
+    if let Some(no) = crate::model_router::local_only_refusal(cfg) {
+        return Err(no.to_string());
+    }
     let lane = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
     let note = |done: bool, ahead: usize| {
         if let Some(t) = stream_target {

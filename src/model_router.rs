@@ -306,6 +306,15 @@ fn is_loopback_endpoint(url: &str) -> bool {
         || low.starts_with("https://localhost")
 }
 
+/// Why a model call must not go out: the company is set to "Local only" and this model lives somewhere else.
+pub fn local_only_refusal(cfg: &crate::Config) -> Option<&'static str> {
+    let root = crate::records::infer_root_data_dir(&cfg.data_dir);
+    let local_only = load_routing_policy(&root).sovereignty_policy == DataSovereigntyPolicy::LocalOnly.as_str();
+    (local_only && !crate::is_loopback_url(&cfg.model_base_url)).then_some(
+        "This company is set to Local only, so Ergon will not send anything to an AI model that lives somewhere else. Ask your administrator to switch AI spending back to Standard, or to point Ergon at a model on this computer.",
+    )
+}
+
 pub fn select_model_route(
     root_data_dir: &Path,
     complexity_raw: &str,
