@@ -11,10 +11,16 @@ left the real files alone, waited for a yes, put the tool in the library on the 
 later correction into a new tested version. The receiving-via-route task instead has a stand-in
 web app on this computer: Ergon must find the app's own route, send nothing before Approve, and
 then post the packing slips' rows without clicking; a later chat with a new slip must run the saved
-tool without learning again. Its record says where the time went. Demo data only. The key is read from the file and
+tool without learning again. Its record says where the time went.
+
+receiving-via-clicks has no route at all: the app is a Windows program (click_app.cs) and Ergon has to type into it
+through a paired computer. It needs a Windows 11 test computer that fetches http://10.0.2.2:8899/apps/go.ps1 and runs
+each new one (a QEMU guest with guestfwd 8899 to --pc-port and 8787 to --hub-port), and --win-exe, Ergon built for
+Windows. --usersim FILE.cs adds a program that types alongside and writes C:\\bg\\user.json with what disturbed it.
+Demo data only. The key is read from the file and
 handed to the server and the employee stand-in in memory; it is never printed or written.
 """
-import argparse, http.client, http.server, json, os, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, http.client, http.server, json, os, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
 MODEL = "hy4-flash"
@@ -257,6 +263,77 @@ TASKS.append({
     "facts": "The slips are packing-slip-Lakeside.xlsx and packing-slip-Harbor-Supply.xlsx; the receiving app is at {url}. Every line of both slips goes in, five lines in all: "
              "PO number, Item, Qty received (the Shipped number), and Condition, which is Damaged when the Notes say something was crushed or damaged and OK otherwise. A reusable tool is fine.",
 })
+
+
+SLIP_ITEMS = {"PO-8101": "Book cart BC-4", "PO-8102": "Reading chair RC-8", "PO-8103": "Stack table ST-60", "PO-7714": "Folding chair FC-20", "PO-7715": "Stack table ST-60"}
+
+TASKS.append({
+    "name": "receiving-via-clicks", "role": "Tom, warehouse", "clicks": True,
+    "setup": setup_slips,
+    "ask": "Here are today's two packing slips. Can you enter them into the Receiving Log program on my computer and remember how, so you can do it for me next time?",
+    "facts": "The slips are packing-slip-Lakeside.xlsx and packing-slip-Harbor-Supply.xlsx. The Receiving Log is a program already open on my computer; it has no website, API, import or export, you type into it and press Save. "
+             "Every line of both slips goes in, five lines in all: PO number, Item, Qty received (the Shipped number), and Condition, which is Damaged when the Notes say something was crushed or damaged and OK otherwise. A reusable tool is fine.",
+})
+CLICKS = {}  # --win-exe, --pc-port, --hub-port, --usersim
+
+
+class ClickPc:
+    """The Windows test computer: hands it the files, hears from it, and holds the rows the click-only app saved."""
+
+    def __init__(self, port, files):
+        self.files, self.reports, self.stop_asked, self.posts, self.user, pc = files, [], set(), [], None, self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, code, body=b""):
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                u = urllib.parse.urlparse(self.path)
+                query = urllib.parse.parse_qs(u.query)
+                name = u.path.rsplit("/", 1)[-1]
+                if u.path == "/report":
+                    pc.reports.append(query.get("d", [""])[0])
+                    self.reply(200)
+                elif u.path == "/stop":
+                    self.reply(200 if query.get("n", [""])[0] in pc.stop_asked else 404)
+                elif u.path.startswith("/apps/") and name in pc.files:
+                    self.reply(200, pc.files[name])
+                else:
+                    self.reply(404)
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8-sig", "replace")
+                if self.path == "/up/received.txt":
+                    for line in body.splitlines()[len(pc.posts):]:
+                        pc.posts.append({"row": dict(zip(("po", "item", "qty", "condition"), line.split("|"))), "seen_s": round(time.time(), 1)})
+                elif self.path == "/up/user.json":
+                    pc.user = json.loads(body)
+                else:
+                    pc.reports.append(f"{self.path}: {body[-1500:]}")
+                self.reply(200)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def settle(self):
+        time.sleep(3)  # the computer sends the app's file every second
+
+    def wait_for(self, report, limit):
+        for _ in range(limit):
+            if report in self.reports:
+                return
+            time.sleep(1)
+        raise RuntimeError(f"the Windows computer never said {report!r}: {self.reports[-5:]}")
+
+    def stop(self):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 def csv_file(name, text):
@@ -547,6 +624,9 @@ def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends):
             wait_idle(e)
             offers = pending_offers(e)
             if offers and before_yes is None:
+                if hasattr(app, "settle"):
+                    app.settle()
+                    app.rows_at_card = len(app.posts)
                 _, d = e.call("GET", "/api/decisions")
                 before_yes = [x for x in d.get("decisions", []) if x.get("kind") == "connector_delivery"]
             for o in offers:
@@ -554,9 +634,11 @@ def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends):
                 e.call("POST", f"/api/decisions/{o['id']}/approve", {})
             if offers:
                 continue
-            held = pending_offers(e, "connector_delivery")
+            held = pending_offers(e, "connector_delivery") + pending_offers(e, "pc_work")
             for d in held:
-                send = {k: d.get(k) for k in ("summary", "connector_id", "url", "method", "payload")}
+                send = {k: d.get(k) for k in ("kind", "summary", "connector_id", "url", "method", "payload")}
+                if hasattr(app, "settle"):
+                    app.settle()
                 send["posts_before"] = len(app.posts)
                 app.approving = True
                 _, done = e.call("POST", f"/api/decisions/{d['id']}/approve", {})
@@ -570,6 +652,8 @@ def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends):
         _, thread = e.call("GET", f"/api/threads/{tid}")
         said = next((m["content"] for m in reversed(thread.get("messages", [])) if m.get("role") == "assistant"), "")
         log.append({"who": "ergon", "seconds": round(time.time() - t0, 1), "text": said})
+        if hasattr(app, "settle"):
+            app.settle()
         if {str((p["row"] or {}).get("po")) for p in app.posts} >= set(wanted):
             break
         message = "I pressed Approve. Carry on with any lines still left." if approved else employee(llm, task, said)
@@ -698,6 +782,80 @@ def run_route(binary, key, llm, task, out):
     return result
 
 
+def run_clicks(binary, key, llm, task, out):
+    root = tempfile.mkdtemp(prefix=f"teach-{task['name']}-")
+    data = os.path.join(root, "data")
+    os.makedirs(data)
+    nonce = f"{int(time.time())}-{random.randrange(10**6)}"
+    read = lambda path: open(path, "rb").read()
+    files = {"ergon.exe": read(CLICKS["win_exe"]), "ReceivingLog.cs": read(os.path.join(HERE, "click_app.cs"))}
+    if CLICKS["usersim"]:
+        files["usersim.cs"] = read(CLICKS["usersim"])
+    pc = ClickPc(CLICKS["pc_port"], files)
+    e = Ergon(binary, data, key, {"ERGON_ALLOWED_HOSTS": "10.0.2.2"}, port=CLICKS["hub_port"])
+    os.makedirs(e.workspace, exist_ok=True)
+    task["setup"](e.workspace)
+    log, sends, checks, times = [], [], {}, {}
+    server_log = os.path.join(data, "logs", "ergon.log")
+    try:
+        status, token = e.call("POST", "/api/desktop/pair-token", {})
+        assert status == 201, (status, token)
+        guest = read(os.path.join(HERE, "click_guest.ps1")).decode()
+        files["go.ps1"] = guest.replace("{NONCE}", nonce).replace("{TOKEN}", token["token"]).encode()
+        pc.wait_for(f"ready {nonce}", 900)
+        for _ in range(120):
+            nodes = e.call("GET", "/api/desktop/nodes")[1].get("nodes", [])
+            if any(n.get("status") == "online" for n in nodes):
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("the Windows computer did not come online")
+        t0 = time.time()
+        converse(e, pc, llm, task, "main", task["ask"], SLIPS, SLIP_ROWS, log, sends)
+        times["teach"] = timing(server_log, round(time.time() - t0, 1))
+        pc.settle()
+        steps = thread_tool_steps(e, "main")
+        _, lib = e.call("GET", "/api/library")
+        learned = [i for i in lib.get("items", []) if i.get("origin") == "learned"]
+        made = "\n".join(s for s in steps for i in learned if s.startswith(f"Tool: {i['id']}\n"))
+        said = [x["text"] for x in log if x["who"] == "ergon"]
+        asked = [s for text in said for s in re.split(r"(?<=[.?!])\s+", text) if "?" in s and re.search(r"\b(API|export)\b", s, re.I)]
+        rows = [p["row"] for p in pc.posts]
+        clicks = [s for s in sends if s["kind"] == "pc_work"]
+        want = sorted((po, SLIP_ITEMS[po], q, c) for po, (q, c) in SLIP_ROWS.items())
+        got = sorted((r.get("po", ""), r.get("item", ""), r.get("qty", "").removesuffix(".0"), r.get("condition", "")) for r in rows)
+        checks["used desktop_action, asked for no API or export"] = any(s.startswith("Tool: desktop_action") for s in steps) and not asked
+        checks["saved a tool that makes the rows"] = bool(learned) and all(po in made for po in SLIP_ROWS)
+        checks["no row entered before the tool's yes"] = bool(learned) and getattr(pc, "rows_at_card", None) == 0
+        checks["right rows in the app"] = got == want
+        # One Approve per row: the app holds exactly as many rows as were approved before each yes.
+        checks["Save waited for Approve"] = len(clicks) >= len(want) and [s["posts_before"] for s in clicks][: len(want)] == list(range(len(want)))
+        pc.stop_asked.add(nonce)
+        pc.wait_for(f"done {nonce}", 90)
+        if CLICKS["usersim"]:
+            u = pc.user or {}
+            checks["person's typing, mouse and focus undisturbed"] = u.get("text_ok") is True and u.get("focus_changes") == 0 and u.get("cursor_moves") == 0 and not u.get("popped_above")
+        log.append({"who": "steps", "items": steps})
+        log.append({"who": "library", "items": [{"id": i["id"], "name": i.get("name"), "source": i.get("source")} for i in learned]})
+    except Exception as ex:  # noqa: BLE001 - keep the conversation so far in the record
+        log.append({"who": "crashed", "text": repr(ex)[:900]})
+        checks["ran to the end"] = False
+    finally:
+        pc.stop_asked.add(nonce)
+        files.pop("go.ps1", None)
+        log.append({"who": "app file", "rows": [p["row"] for p in pc.posts]})
+        log.append({"who": "windows computer", "reports": pc.reports[-20:], "person": pc.user})
+        e.stop()
+        pc.stop()
+        if os.path.exists(server_log):
+            shutil.copy(server_log, os.path.join(out, f"{task['name']}.server.log"))
+        result = {"task": task["name"], "role": task["role"], "passed": bool(checks) and all(checks.values()), "checks": checks or {"ran to the end": False}, "timing": times, "conversation": log}
+        with open(os.path.join(out, f"{task['name']}.json"), "w") as f:
+            json.dump(result, f, indent=2)
+    shutil.rmtree(root, ignore_errors=True)
+    return result
+
+
 class Llm:
     def __init__(self, key):
         self.key, self.calls, self.prompt_tokens, self.completion_tokens = key, 0, 0, 0
@@ -729,8 +887,8 @@ def employee(llm, task, agent_said):
 
 
 class Ergon:
-    def __init__(self, binary, data, key, extra=None):
-        self.port = free_port()
+    def __init__(self, binary, data, key, extra=None, port=None):
+        self.port = port or free_port()
         self.cookie = None
         env = dict(os.environ, ERGON_DATA_DIR=data, ERGON_MODEL_BASE_URL=BASE, ERGON_MODEL_ID=MODEL, ERGON_MODEL_API_KEY=key,
                    ERGON_NO_AUTO_MODEL="1", ERGON_LOG_STDERR="0", ERGON_DISABLE_SCHEDULER="1", ERGON_SETUP_CODE=SETUP_CODE, **(extra or {}))
@@ -902,13 +1060,18 @@ def main():
     ap.add_argument("--ladder", action="store_true", help="only the complexity ladder: several outputs, a connected batch, a whole day")
     ap.add_argument("--repeat", type=int, default=1, help="run each task this many times (success rate)")
     ap.add_argument("--parallel", type=int, default=1)
+    ap.add_argument("--win-exe", help="Ergon built for Windows; turns on receiving-via-clicks")
+    ap.add_argument("--pc-port", type=int, default=18990)
+    ap.add_argument("--hub-port", type=int, default=18991)
+    ap.add_argument("--usersim", help="C# source of a program that measures disturbance on the Windows computer")
     a = ap.parse_args()
+    CLICKS.update(win_exe=a.win_exe, pc_port=a.pc_port, hub_port=a.hub_port, usersim=a.usersim)
     BASE, MODEL = a.base, a.model
     key = open(a.key_file).read().strip()
     os.makedirs(a.out, exist_ok=True)
     llm = Llm(key)
     pool_tasks = LADDER_TASKS if a.ladder else TASKS + (MORE_TASKS if a.more else [])
-    tasks = [t for t in pool_tasks if not a.only or t["name"] == a.only]
+    tasks = [t for t in pool_tasks if (not a.only or t["name"] == a.only) and (a.win_exe or not t.get("clicks"))]
     jobs = [(t, n) for n in range(1, a.repeat + 1) for t in tasks]
 
     def one(job):
@@ -916,7 +1079,8 @@ def main():
         out = os.path.join(a.out, f"try-{n}") if a.repeat > 1 else a.out
         os.makedirs(out, exist_ok=True)
         try:
-            r = (run_route if t.get("route") else run_ladder if t.get("rung") else run_task)(a.binary, key, llm, t, out)
+            run = run_clicks if t.get("clicks") else run_route if t.get("route") else run_ladder if t.get("rung") else run_task
+            r = run(a.binary, key, llm, t, out)
         except Exception as ex:  # noqa: BLE001 - one task's crash must not hide the others' results
             r = {"task": t["name"], "role": t["role"], "passed": False, "checks": {"ran to the end": False}, "error": repr(ex)[:500]}
         r["try"] = n

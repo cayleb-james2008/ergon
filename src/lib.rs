@@ -2440,7 +2440,7 @@ fn is_new_recurring_work(task: &str) -> bool {
         "every week", "every day", "every morning", "every month", "each morning", "each day",
         "each week", "take that over", "take this over", "take it over", "from now on",
         "learn how i do", "watch this recording", "every saturday", "every sunday", "each month",
-        "going forward", "start doing", "learn it", "learn all of it", "learn this", "my whole day",
+        "going forward", "start doing", "learn it", "learn all of it", "learn this", "my whole day", "for me next time", "and remember how",
     ]
     .iter()
     .any(|p| t.contains(p))
@@ -6062,6 +6062,8 @@ mod v010_hardening_tests {
         assert!(is_new_recurring_work("every friday i call the no-shows. can you handle that going forward?"));
         assert!(is_new_recurring_work("Could you start doing the monthly donor thank-you notes?"));
         assert!(is_new_recurring_work("Every Sunday I do three things in a row. Can you learn all of it?"));
+        assert!(is_new_recurring_work("Enter these slips into the Receiving Log and remember how, so you can do it for me next time"));
+        assert!(!is_new_recurring_work("do you remember how much we paid them?"));
         assert!(!is_new_recurring_work("summarize sales.xlsx"));
         assert!(!is_new_recurring_work("total the hours in this week's sheet"));
     }
