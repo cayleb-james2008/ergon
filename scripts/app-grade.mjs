@@ -20,7 +20,7 @@ const srv = http.createServer((q, r) => {
   r.writeHead(200, { "content-type": "text/html", "content-security-policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'" }); r.end(html);
 }).listen(0);
 const url = `http://127.0.0.1:${srv.address().port}/api/company/apps/app/`;
-const browser = await chromium.launch();
+const browser = await chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] });
 const T = 60000; // a busy machine is slow, not broken
 const results = [];
 const ck = (view, name, ok, note = "") => results.push({ view, name, ok: !!ok, note });
@@ -86,6 +86,13 @@ for (const [w, h, label] of [[1440, 900, "desk"], [390, 844, "phone"]]) for (con
       for (const i of await f.locator("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea").all()) { const t = (await i.getAttribute("type")) || "text"; await i.fill(t === "date" ? "2026-12-20" : t === "number" ? "3" : t === "time" ? "09:30" : "Proof entry").catch(() => {}); }
       for (const s of await f.locator("select").all()) { const o = await s.locator("option").evaluateAll((x) => x.map((y) => y.value).filter(Boolean)); if (o.length) await s.selectOption(o[o.length - 1]).catch(() => {}); }
       await f.locator("[type=submit],button:not([type=button])").first().click().catch(() => {}); await a.waitForTimeout(800);
+    }
+    // Still nothing saved: press the page's own buttons (never ones that remove or clear) and see whether any of them saves.
+    for (const b of await a.locator("button:visible").all()) {
+      if (doc.revision > 1) break;
+      const label = ((await b.innerText().catch(() => "")) + (await b.getAttribute("aria-label").catch(() => ""))).toLowerCase();
+      if (/remove|delete|clear|trash|reset/.test(label) || await b.getAttribute("type") === "submit") continue;
+      await b.click({ timeout: 3000 }).catch(() => {}); await a.waitForTimeout(500);
     }
     const junk = await a.evaluate(() => /\[object Object\]|\bundefined\b|\bNaN\b|\bnull\b/.test(document.body.innerText));
     ck(view, "an edit saves", doc.revision > 1 && !ae.length, ae.join(";") || `revision ${doc.revision}`);

@@ -19,6 +19,13 @@ The tool is always `company_app`; the app's name goes in args.name (never call t
 - `Ergon.mount(render)` draws `render(data)` into #app now and again when anyone changes the data. `render` returns one element and never reads the network itself.
 - `await Ergon.save(d => { d.jobs.push({...}); })` changes the LATEST data safely when two people edit at once (it re-applies your change). Then call `Ergon.redraw()`. Never save the whole old copy back.
 
+## Make it robust (the checks that failed most often)
+- The data can be missing a list. Start `render` and every `save` change with `d.items ??= [];` for each list you use. Never assume the seed had it.
+- A grid of fixed places (crews, days, lines) is built from a list in your code and always shows, even with no records; only the records inside are empty.
+- Keep the main action visible on the first screen (check out, mark done, add): never behind a "Show all" toggle. Every list you show is a real list of rows.
+- Header of a box that holds only a form still gets padding: put the form inside `.rows > .row` or use `.box > .form`.
+- Add `aria-label` to every control that has no visible words (icons, selects without a label).
+
 ## Kit (window.Ergon)
 The helpers are NOT global. Start your script with `const { el, icon, chip, empty, heading, say, save, mount } = Ergon;` (only the ones you use) or write `Ergon.el(...)`. The checker refuses a page that calls one without this.
 `el(tag, classOrAttrs, ...children)` builds elements (text is always text, never HTML). `icon(name)`: inbox check check-circle clock circle users user package truck warehouse grid list plus x trash search pencil alert file calendar phone mail dollar wrench building pin clipboard pulse pause arrow. `chip(text, tone, count)` tone = ok | warn | bad | info | "". `empty(icon, title, line)`. `heading(icon, text, count)`. `say(message)` writes to #msg.
