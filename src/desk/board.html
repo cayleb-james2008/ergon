@@ -31,13 +31,18 @@ button{cursor:pointer;border-color:var(--line)}button:hover{background:var(--hov
 .job.is-done .name b{text-decoration:line-through;color:var(--muted)}
 .add{flex:none;border:0;background:none;color:var(--muted);white-space:nowrap}
 .dim{opacity:.35}
+.cam{flex:none;display:flex;align-items:center;justify-content:center;width:38px;padding:0;border:0;background:none;color:var(--muted)}.cam svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.boxes{flex:none;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}.short{color:var(--hold-fg);background:var(--hold);padding:0 6px;border-radius:4px}
+.found{border-top:1px solid var(--line);padding:10px 0}.found label{display:flex;gap:10px;align-items:flex-start;color:var(--ink);font-size:15px;margin:0}.found input[type=checkbox]{width:20px;min-height:20px;margin:1px 0 0;flex:none}
+.found small{display:block;color:var(--muted);font-size:13px}.warn{color:var(--hold-fg)!important}
+ul.items{margin:0 0 10px;padding:0;list-style:none;font-size:13px;color:var(--muted);max-height:30vh;overflow:auto}ul.items b{font-weight:500;color:var(--ink)}
 footer{display:flex;gap:8px;justify-content:center}#q{flex:1;max-width:420px;min-width:0}
 #msg{margin:0;color:var(--danger);text-align:center}#msg:empty{display:none}
 dialog{width:min(440px,calc(100vw - 24px));padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink)}dialog::backdrop{background:rgb(10 13 18/.6)}
 dialog h2{font-size:18px;font-weight:500;margin:0 0 12px}dialog label{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}
 dialog input,dialog select{display:block;width:100%;margin-top:2px;font-size:16px}
 .two{display:grid;grid-template-columns:1fr 1fr 90px;gap:8px}.acts{display:flex;gap:8px;margin-top:6px}#del{color:var(--danger)}#err{color:var(--danger);margin:0 0 8px}
-@media(max-width:699px){body{padding:8px}.mark{width:56px;flex-direction:column;gap:0}.mark small{line-height:16px}.row{min-height:56px}
+@media(max-width:699px){body{padding:8px}.cam{width:44px}.job .boxes{display:none}.mark{width:56px;flex-direction:column;gap:0}.mark small{line-height:16px}.row{min-height:56px}
 .jobs{flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity}.job{flex:0 0 100%;gap:4px;scroll-snap-align:start;flex-wrap:nowrap}.name{flex-direction:column;align-items:flex-start;justify-content:center;gap:0;min-height:48px}.name b,.name span{max-width:100%;flex:none}.ini{display:none}.st{padding-left:2px}.st svg{display:none}.name{padding:0 6px}.two{grid-template-columns:1fr 1fr}
 button,input,select{min-height:44px}.st select{min-height:36px}}
 </style></head><body>
@@ -49,14 +54,20 @@ button,input,select{min-height:44px}.st select{min-height:36px}}
 <h2 id="dh"></h2>
 <label>Job<input name="title" required maxlength="120"></label>
 <label>Note<input name="details" maxlength="240"></label>
+<label>Job or PO number<input name="ref" maxlength="40"></label>
+<ul class="items" id="items"></ul>
 <div class="two"><label>Line<select name="line"></select></label><label>Status<select name="status"></select></label><label>Initials<input name="initials" maxlength="6"></label></div>
 <p id="err" role="alert"></p>
 <div class="acts"><button type="button" id="del">Delete</button><span class="grow"></span><button type="button" id="cancel">Cancel</button><button class="primary">Save</button></div>
 </form></dialog>
+<dialog id="scan" aria-labelledby="sh"><h2 id="sh"></h2><div id="found" aria-live="polite"></div><p id="serr" role="alert" class="warn"></p>
+<div class="acts"><button type="button" id="again">Another photo</button><span class="grow"></span><button type="button" id="sclose">Cancel</button><button type="button" class="primary" id="apply">Add</button></div></dialog>
+<input type="file" id="photo" accept="image/*" capture="environment" hidden>
 <script>
 const API="/api/desk/board",ST={open:"Open",hold:"On hold",ready:"Ready",done:"Done"},LINES=[..."ABCDEFGHIJKLMNOPQRS"];
 const ICON={open:'<circle cx="12" cy="12" r="9"/>',hold:'<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',ready:'<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',done:'<path d="M5 12.5 10 17l9-10"/>'};
 const $=id=>document.getElementById(id),board=$("board"),msg=$("msg"),dlg=$("dlg"),f=$("f");
+const CAM='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v13H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 let data,last="",editing=null,legend={};
 async function call(body){let r,j={};try{r=await fetch(API,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});j=await r.json()}catch{}
@@ -79,21 +90,50 @@ function draw(){const b=data.brand||{};legend=b.legend||{};brand(b);
    const st=el("span","st "+j.status),sel=el("select");st.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+(ICON[j.status]||ICON.open)+'</svg>';
    sel.setAttribute("aria-label","Status of "+j.title);for(const[v,t]of Object.entries(ST))sel.add(new Option(t,v));sel.value=j.status;
    sel.onchange=async()=>{sel.blur();const r=await call({action:"set_status",id:j.id,status:sel.value,expected_revision:j.revision});last="";await load();if(r.error)msg.textContent=r.error};
-   st.append(sel);card.append(name);if(j.initials)card.append(chip("span",j.initials));card.append(st);jobs.append(card)}
+   st.append(sel);card.append(name);if(j.items?.length&&j.boxes?.length){const have=j.items.filter(i=>j.boxes.includes(i.box)).length;card.append(el("span","boxes"+(have<j.items.length?" short":""),have+"/"+j.items.length+" boxes"))}if(j.initials)card.append(chip("span",j.initials));card.append(st);jobs.append(card)}
   const add=el("button","add","+ Add job");add.type="button";add.setAttribute("aria-label","Add job on line "+l.line);add.onclick=()=>open(null,l.line);
-  jobs.append(add);row.append(mark,jobs);return row}));
+  const cam=el("button","cam");cam.type="button";cam.innerHTML=CAM;cam.title="Scan packages";cam.setAttribute("aria-label","Scan packages for line "+l.line);cam.onclick=()=>scanFor(l.line);
+  jobs.append(add);row.append(mark,jobs,cam);return row}));
  board.scrollTop=top;search()}
 function search(){const q=$("q").value.trim().toLowerCase();let first;
  for(const c of board.querySelectorAll(".job")){const hit=!q||c.dataset.text.includes(q);c.classList.toggle("dim",!hit);if(q&&hit)first??=c}
  return first}
 $("q").oninput=()=>search()?.scrollIntoView({block:"nearest",inline:"nearest"});
 function open(job,line){editing=job;f.reset();$("err").textContent="";$("del").textContent="Delete";$("del").hidden=!job;$("dh").textContent=job?"Edit job":"Add job";
- for(const k of["title","details","initials"])f.elements[k].value=job?.[k]||"";f.elements.line.value=line;f.elements.status.value=job?.status||"open";dlg.showModal();f.elements.title.focus()}
+ for(const k of["title","details","initials","ref"])f.elements[k].value=job?.[k]||"";
+ $("items").replaceChildren(...(job?.items||[]).map(i=>{const li=el("li"),seen=job.boxes?.includes(i.box);li.append(el("b",null,"Box "+i.box+(job.boxes?.length?(seen?", here":", not scanned"):"")+": "),[i.qty,i.name,i.maker&&"("+i.maker+")"].filter(Boolean).join(" "));return li}));f.elements.line.value=line;f.elements.status.value=job?.status||"open";dlg.showModal();f.elements.title.focus()}
 async function done(body){const r=await call(body);if(r.error){$("err").textContent=r.error;return}dlg.close();last="";load()}
 f.onsubmit=e=>{e.preventDefault();const v=Object.fromEntries(new FormData(f));if(!v.title.trim())return;
  done({action:"save",...v,...(editing?{id:editing.id,expected_revision:editing.revision}:{})})};
 $("del").onclick=()=>{if($("del").textContent==="Delete")$("del").textContent="Delete for good?";else done({action:"remove",id:editing.id})};
 $("cancel").onclick=()=>dlg.close();$("new").onclick=()=>open(null,"A");
+// Scanning: photograph labels, check what was found, then it goes on the line. Several photos add up.
+let scanLine="A",found=[],busy=false;const sdlg=$("scan"),photo=$("photo");
+function scanFor(line){scanLine=line;found=[];$("serr").textContent="";photo.value="";photo.click()}
+async function shrink(file){const img=await createImageBitmap(file),k=Math.min(1,1800/Math.max(img.width,img.height)),c=document.createElement("canvas");
+ c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+ let q=.9,url=c.toDataURL("image/jpeg",q);while(url.length>1e6&&q>.4)url=c.toDataURL("image/jpeg",q-=.1);return url}
+photo.onchange=async()=>{const file=photo.files[0];if(!file)return;busy=true;$("serr").textContent="";$("sh").textContent="Line "+scanLine;if(!sdlg.open)sdlg.showModal();results("Reading the photo…");
+ let r;try{const res=await fetch(API+"/scan",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({image:await shrink(file)})});r=await res.json();if(!res.ok)throw new Error(r.error)}
+ catch(e){r={found:[]};$("serr").textContent=e.message||"That photo could not be read."}
+ busy=false;for(const n of r.found){const old=n.ref&&found.find(o=>o.ref===n.ref);if(old){old.boxes=[...new Set([...old.boxes,...n.boxes])];old.sure||=n.sure}else found.push({...n,use:!!n.record&&n.sure,title:n.record?.title||[n.read.customer,n.read.item].filter(Boolean).join(", ")})}
+ results()};
+function results(wait){const box=$("found");$("apply").disabled=$("again").disabled=!!wait;if(wait){box.replaceChildren(el("p",null,wait));return}
+ box.replaceChildren(...found.map(n=>{const d=el("div","found"),lab=el("label"),ck=el("input"),body=el("span");body.className="grow";ck.type="checkbox";ck.checked=n.use;ck.onchange=()=>{n.use=ck.checked;count()};
+  if(n.record){body.append(el("b",null,n.record.title),el("small",null,[n.ref,n.record.customer,n.on_board&&(n.on_board.line===scanLine?"already on this line":"will move here from line "+n.on_board.line)].filter(Boolean).join(" · ")));
+   const all=n.record.items||[],have=all.filter(i=>n.boxes.includes(i.box)||n.on_board?.boxes?.includes(i.box)),miss=all.filter(i=>!have.includes(i));
+   if(all.length)body.append(el("small",miss.length?"warn":"",miss.length?have.length+" of "+all.length+" boxes. Missing: "+miss.map(i=>i.box+" "+i.name).join("; "):"All "+all.length+" boxes are here"));
+   if(!n.sure)body.append(el("small","warn","Check this one: the name on the label did not match."))}
+  else{const i=el("input");i.value=n.title;i.maxLength=120;i.setAttribute("aria-label","Job name");i.placeholder="Type the job name";i.oninput=()=>{n.title=i.value;ck.checked=n.use=!!i.value.trim();count()};
+   body.append(el("small","warn","Not in the job records"+(n.ref?" ("+n.ref+")":"")+". Type it in."),i)}
+  lab.append(ck,body);d.append(lab);return d}));
+ if(!found.length)box.append(el("p",null,"No labels found. Move closer, or add the job by hand."));count()}
+function count(){const n=found.filter(x=>x.use&&x.title.trim()).length;$("apply").disabled=!n;$("apply").textContent="Add to line "+scanLine+(n>1?" ("+n+")":"")}
+$("apply").onclick=async()=>{$("apply").disabled=true;for(const n of found.filter(x=>x.use&&x.title.trim())){const j=n.on_board,rec=n.record||{};
+  const r=await call({action:"save",line:scanLine,boxes:n.boxes,...(j?{id:j.id}:{title:n.title,details:rec.details||"",initials:rec.initials||"",ref:n.ref||""})});
+  if(r.error){$("serr").textContent=r.error;$("apply").disabled=false;return}n.use=false}
+ sdlg.close();last="";load()};
+$("again").onclick=()=>{if(!busy){photo.value="";photo.click()}};$("sclose").onclick=()=>sdlg.close();
 for(const l of LINES)f.elements.line.add(new Option("Line "+l,l));for(const[v,t]of Object.entries(ST))f.elements.status.add(new Option(t,v));
 load();setInterval(load,4000);
 </script></body></html>

@@ -34,6 +34,10 @@ pub(super) fn try_route_desk(
                 ("X-Frame-Options", "SAMEORIGIN".to_string()),
             ],
         ),
+        ("POST", "/api/desk/board/scan") => match desk::board::scan(root, body["image"].as_str().unwrap_or("")) {
+            Ok(v) => respond_json(stream, 200, &v),
+            Err(e) => respond_err(stream, 400, &e),
+        },
         ("GET", "/api/desk/board") => match desk::board::run(root, &person.id, &json!({"action": "get"})) {
             Ok(v) => respond_json(stream, 200, &v),
             Err(e) => respond_err(stream, 400, &e),
