@@ -2627,7 +2627,18 @@ fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> 
         return summary;
     }
     let says_card = |s: &str| { let s = s.to_lowercase(); vals.iter().any(|v| s.contains(v.as_str())) };
-    let sentences = |p: &str| -> Vec<String> { p.split_inclusive(&['.', '!', '?'][..]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect() };
+    // A sentence ends at . ! ? followed by a space or the end, so "$5,720.00" and "Quote.docx" stay whole.
+    let sentences = |p: &str| -> Vec<String> {
+        let (mut out, mut cur, mut it) = (Vec::new(), String::new(), p.chars().peekable());
+        while let Some(c) = it.next() {
+            cur.push(c);
+            if matches!(c, '.' | '!' | '?') && it.peek().is_none_or(|n| n.is_whitespace()) {
+                out.push(std::mem::take(&mut cur).trim().to_string());
+            }
+        }
+        out.push(cur.trim().to_string());
+        out.into_iter().filter(|x| !x.is_empty()).collect()
+    };
     let paras: Vec<String> = summary
         .split('\n')
         .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
@@ -5981,6 +5992,8 @@ mod v010_hardening_tests {
         assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
         assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
         assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
+        let money = "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.".to_string();
+        assert_eq!(without_card_repeats(money, &[card("change")]), "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.");
         let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
         assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
     }

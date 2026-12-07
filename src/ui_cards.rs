@@ -167,6 +167,10 @@ pub fn validate_and_emit_from_args(
         return Err("emit_ui_card requires a card JSON object".to_string());
     };
     obj.remove("_thread");
+    // A card with no kind is a summary: that is what models forget to name.
+    if !obj.contains_key("kind") && !obj.contains_key("type") {
+        obj.insert("kind".to_string(), json!("SummaryCard"));
+    }
     obj.remove("_person_id");
     let has_id = obj
         .get("id")
