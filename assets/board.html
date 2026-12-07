@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Warehouse board</title>
+<style>
+:root{color-scheme:light dark;--ink:#1f1f1e;--ink2:#4f5668;--bg:#fff;--line:#e4e2dc;--fill:#f5f4f0;--ok:#2f7d4f;--warn:#b26a00;--mute:#6b7285}
+@media(prefers-color-scheme:dark){:root{--ink:#ececea;--ink2:#b1b7c4;--bg:#1c1c1b;--line:#3a3a38;--fill:#262625;--ok:#6fcf97;--warn:#f2b24c;--mute:#959cad}}
+*{box-sizing:border-box}body{margin:0;padding:20px;font:15px/22px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+main{max-width:820px;margin:0 auto}h1{font-size:26px;line-height:32px;font-weight:500;margin:0 0 4px}
+.sub{color:var(--ink2);margin:0 0 16px}.tag{display:inline-block;margin-left:8px;padding:0 8px;border:1px solid var(--line);border-radius:999px;font-size:13px;color:var(--ink2)}
+ul{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px}li.row{display:flex;gap:14px;padding:14px 16px;border-top:1px solid var(--line)}li.row:first-child{border-top:0}
+.code{flex:none;width:64px;font-size:16px;font-weight:500}.jobs{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}.none{color:var(--ink2)}
+.job{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.job b{font-weight:500;flex:1 1 220px}.job small{color:var(--ink2);flex:1 1 100%}
+select,input,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;height:34px;padding:0 10px}
+button{cursor:pointer}button:hover{background:var(--fill)}.add{display:flex;gap:8px}.add input{flex:1;min-width:0}
+.s-ready{color:var(--ok)}.s-hold{color:var(--warn)}.s-done{color:var(--mute)}:focus-visible{outline:2px solid var(--ink2);outline-offset:2px}
+#msg{color:var(--warn);min-height:22px;margin:8px 0 0}
+</style></head><body><main>
+<h1>Warehouse board<span id="sample" class="tag" hidden>Example data</span></h1>
+<p class="sub">Each production line and the jobs on it. Changes by you or by your agent show up here within a few seconds.</p>
+<ul id="board"></ul><p id="msg" role="status"></p>
+</main><script>
+const API="/api/desk/board",ST=["open","hold","ready","done"],board=document.getElementById("board"),msg=document.getElementById("msg");
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+async function call(body){const r=await fetch(API,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
+ const j=await r.json().catch(()=>({}));if(!r.ok){msg.textContent=(j.error||"That did not work.").replace(/^[a-z_]+: /,"");return null}msg.textContent="";return j}
+let last="";function draw(d){const now=JSON.stringify(d);if(now===last)return;last=now;document.getElementById("sample").hidden=!d.sample_data;if(board.contains(document.activeElement)&&document.activeElement.tagName=="INPUT"&&document.activeElement.value)return;
+ board.replaceChildren(...d.lines.map(l=>{const li=el("li","row"),jobs=el("div","jobs");li.append(el("span","code","Line "+l.line),jobs);
+  if(!l.jobs.length)jobs.append(el("span","none","No jobs"));
+  for(const j of l.jobs){const row=el("div","job"),sel=el("select");sel.setAttribute("aria-label","Status of "+j.title);sel.className="s-"+j.status;
+   for(const s of ST){const o=el("option",null,s[0].toUpperCase()+s.slice(1));o.value=s;sel.append(o)}sel.value=j.status;
+   sel.onchange=async()=>{await call({action:"set_status",id:j.id,status:sel.value,expected_revision:j.revision});load()};
+   const rm=el("button",null,"Remove");rm.setAttribute("aria-label","Remove "+j.title);rm.onclick=async()=>{await call({action:"remove",id:j.id});load()};
+   row.append(el("b",null,j.title),sel,rm);if(j.details)row.append(el("small",null,j.details));jobs.append(row)}
+  const f=el("form","add"),i=el("input");i.placeholder="Add a job to line "+l.line;i.maxLength=120;i.setAttribute("aria-label","New job on line "+l.line);
+  const b=el("button",null,"Add");b.type="submit";f.append(i,b);f.onsubmit=async e=>{e.preventDefault();if(!i.value.trim())return;await call({action:"save",line:l.line,title:i.value});load()};
+  jobs.append(f);return li}))}
+async function load(){const d=await call();if(d)draw(d)}load();setInterval(load,4000);
+</script></body></html>
