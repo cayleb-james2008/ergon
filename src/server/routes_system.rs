@@ -2011,6 +2011,7 @@ pub(super) fn try_route_system(
                 Err(e) => respond_err(stream, e.status_code(), e.message()),
             }
         }
+        ("GET", "/api/desktop/live") => respond_json(stream, 200, &desktop_control::live_frame(&person.id)),
         ("GET", "/api/desktop/sessions") => {
             let is_admin = if auth_enforced {
                 principal.is_some_and(|p| p.role.is_admin())

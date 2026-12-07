@@ -6,6 +6,8 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- Your agent can now work in the apps on your Windows computer while you keep working: it never takes your mouse, keyboard or focus, shows the app in Live View, and asks before it sends, deletes, pays or submits.
+
 ### Changed
 - **The company brain holds company knowledge only**: it no longer draws every task anyone asked as a "Recent work" dot. It shows shared notes, rules, people, clients and imported data. What each person asks stays in their own chats and their own agent's brain.
 - A company preset now also carries the assistant's name, the website folder, and mail samples. First-time voice install on Windows no longer fails once before working; empty values no longer show as "mail from ;" or "In 's view"; a few step labels say plain words.

@@ -4117,6 +4117,11 @@ export async function fetchDesktopNodes(): Promise<Res<{ nodes: DesktopNode[] }>
   return { ok: true, data: { nodes: Array.isArray(r.data.nodes) ? r.data.nodes : [] } };
 }
 
+/** The window the agent last worked in on this person's computer. */
+export async function fetchDesktopLive(): Promise<Res<{ image_base64?: string; ts_ms?: number } | null>> {
+  return call("/api/desktop/live");
+}
+
 export async function createDesktopPairToken(
   ownerPersonId?: string
 ): Promise<Res<DesktopPairTokenPayload>> {
