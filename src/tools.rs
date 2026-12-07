@@ -612,6 +612,20 @@ fn route_connector(cfg: &Config, url: &str, method: Option<&str>) -> Result<Stri
     Ok(id)
 }
 
+/// The pending card in this chat for this very send. 6 and "6" are the same value.
+/// shortcut: two truly identical rows waiting at once become one card; add a line number to the payload if an app needs both.
+fn waiting_send(cfg: &Config, connector_id: &str, thread_id: &str, payload: &Value) -> Option<String> {
+    let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
+    let same = |held: &Value| match (held.as_object(), payload.as_object()) {
+        (Some(a), Some(b)) => a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| text(v) == text(w))),
+        _ => held == payload,
+    };
+    records::load_decisions(&cfg.data_dir)
+        .iter()
+        .find(|d| d["status"] == "pending" && d["connector_id"] == connector_id && d["thread_id"] == thread_id && same(&d["payload"]))
+        .and_then(|d| d["id"].as_str().map(str::to_string))
+}
+
 /// What a page's own forms and scripts show about how the app talks to its server: the direct route a tool can use
 /// instead of clicks. Read only (GET). shortcut: plain text scanning, not a JS parser; upgrade if sites hide calls in bundles.
 pub fn inspect_site(cfg: &Config, url: &str) -> String {
@@ -1337,6 +1351,12 @@ fn execute_tool_with_scope(
                 serde_json::json!({})
             };
             let thread_id = args["_thread"].as_str().unwrap_or("");
+            // A run carried on after a yes tends to queue the same rows again: one send, one card.
+            if connector_id.starts_with(crate::connectors::ROUTE_PREFIX) {
+                if let Some(id) = waiting_send(cfg, connector_id, thread_id, &payload) {
+                    return Ok(format!("already parked for your person's approval (decision {id}): this exact send is waiting on their Approve. Do NOT send it again."));
+                }
+            }
             match crate::connectors::invoke_connector_for_agent(
                 cfg,
                 connector_id,

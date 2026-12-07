@@ -51,8 +51,10 @@ fn a_web_apps_route_gets_the_row_only_after_approve() {
     let out = tools::execute_tool(&cfg, "invoke_connector", &args).unwrap();
     assert!(out.contains("parked for your person's approval"), "{out}");
     let id = out.split("decision ").nth(1).unwrap().split(')').next().unwrap().to_string();
-    // the same route twice reuses one connector
-    tools::execute_tool(&cfg, "invoke_connector", &args).unwrap();
+    // the same row queued again, even with the number written as text, is the same card and the same connector
+    let again = json!({"url": format!("http://{app}/api/receive"), "payload": {"po": "PO-7", "qty": "3"}, "_thread": "t1"});
+    let again = tools::execute_tool(&cfg, "invoke_connector", &again).unwrap();
+    assert!(again.starts_with("already parked") && again.contains(&id), "one card per row: {again}");
     let store: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(cfg.data_dir.join("connectors.json")).unwrap()).unwrap();
     assert_eq!(store["outbound"].as_array().unwrap().len(), 1, "one route, one connector");
     // a different address never goes out through the first one's connector
