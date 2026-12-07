@@ -2587,6 +2587,8 @@ pub struct WriteLedger {
     pub ok_steps: usize,
     /// Non-builtin library skills, tools, or subagents invoked during this run.
     pub used_artifacts: Vec<String>,
+    /// The run was learning a task: its plan names files that do not exist yet, which is not a false claim.
+    pub learning: bool,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -2730,6 +2732,7 @@ fn credit_writes(
                 ledger.consumed.push(name.to_string());
             }
         }
+        "learn_task" => ledger.learning = true,
         // A tool's try-out saves what it made under tries/.
         "build_tool" => {
             ledger.written.extend(extract_written(result_text, &cfg.workspace_dir).into_iter().filter(|f| f.starts_with("tries/")));
@@ -5537,7 +5540,7 @@ fn run_agent_inner(
         &ledger.written,
         &ledger.consumed,
     );
-    if !missing_named.is_empty() {
+    if !missing_named.is_empty() && !ledger.learning {
         store.lock().unwrap().push(
             thread_id,
             "step",
@@ -5547,7 +5550,7 @@ fn run_agent_inner(
             ),
         );
     }
-    let unwritten_named = drop_files_this_run_read(unwritten_named, &ledger.read);
+    let unwritten_named = if ledger.learning { Vec::new() } else { drop_files_this_run_read(unwritten_named, &ledger.read) };
     // A run that ends waiting on the person ("say yes and I'll run it on clients.csv") claims nothing yet.
     let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
         d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started

@@ -1491,7 +1491,7 @@ fn execute_tool_with_scope(
             if let Some(res) = skills::dispatch_builtin_skill(cfg, other, args) {
                 res
             } else {
-                Err(format!("unknown tool: {other}"))
+                Err(format!("unknown tool: {other}. A tool name is one from your TOOLS list or a tool id from your library; a test name or a sentence is not a tool, so do not call it again."))
             }
         }
     }
