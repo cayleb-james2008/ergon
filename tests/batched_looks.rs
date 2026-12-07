@@ -39,7 +39,7 @@ fn two_files_one_model_call(name: &str, first: Value) {
                 first.clone()
             } else {
                 *seen_bg.lock().unwrap() = all.contains("alpha-fact") && all.contains("bravo-fact");
-                json!({"done": true, "summary": "Both read."})
+                json!({"done": true, "summary": "Both read. a.txt and b.txt agree."})
             };
             let payload = json!({"choices": [{"message": {"role": "assistant", "content": reply.to_string()}}]}).to_string();
             let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());

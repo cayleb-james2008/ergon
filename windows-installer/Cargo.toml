@@ -1,6 +1,6 @@
 [package]
 name = "ergon-setup"
-version = "0.51.5"
+version = "0.51.7"
 edition = "2021"
 license = "MIT"
 

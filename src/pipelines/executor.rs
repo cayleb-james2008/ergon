@@ -3624,7 +3624,7 @@ pub fn park_adhoc_checkpoint_with_snapshot(
         skill_id: None,
         args: json!({}),
         prompt: Some(format!(
-            "The user answered the checkpoint (\"{}\") with: {{{{steps.checkpoint.human_answer}}}} (action: {{{{steps.checkpoint.human_action}}}}). Continue and complete the original request: {task}",
+            "{task}\n\n(Your person answered your question \"{}\" with: {{{{steps.checkpoint.human_answer}}}} (action: {{{{steps.checkpoint.human_action}}}}). Carry on and finish the request above.)",
             cp.prompt
         )),
         checkpoint: None,

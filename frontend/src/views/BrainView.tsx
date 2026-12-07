@@ -335,7 +335,7 @@ export function BrainView({ agentName }: { agentName: string }) {
           </Button>
         )}
       </div>
-      <Input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search the brain" placeholder={mode === "agent" ? "Search what your agent remembers" : "Search people, clients, rules and work"} />
+      <Input type="search" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search the brain" placeholder={mode === "agent" ? "Search what your agent remembers" : "Search people, clients and rules"} />
 
       {brain && !empty && (
         <ul className="flex flex-wrap gap-1.5" aria-label="What is on the map">
@@ -358,7 +358,7 @@ export function BrainView({ agentName }: { agentName: string }) {
         <Empty
           icon={mode === "agent" ? BrainIcon : Building2}
           title={mode === "agent" ? "Nothing remembered yet" : "The company brain is empty"}
-          description={mode === "agent" ? "As your agent finishes work and learns how you like things done, it shows up here as a map you can search." : "Shared facts, rules, people, clients and recent work show up here once your team starts using Ergon."}
+          description={mode === "agent" ? "As your agent finishes work and learns how you like things done, it shows up here as a map you can search." : "Shared facts, rules, people, clients and imported data show up here once your team starts using Ergon."}
         />
       )}
       {brain && !empty && (

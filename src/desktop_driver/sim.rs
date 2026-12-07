@@ -420,3 +420,27 @@ pub fn execute_action(
         other => Err(format!("unsupported sim desktop action '{other}'")),
     }
 }
+
+/// A stand-in app for `ui.*`: one mail window, with the same rule on what waits.
+pub fn background(method: &str, args: &Value) -> Result<Value, String> {
+    let (role, name) = match args["element"].as_str() {
+        Some("e1") => ("edit", "Subject"),
+        Some("e2") => ("button", "Send"),
+        _ => ("window", ""),
+    };
+    match method {
+        "windows" => Ok(json!({"ok": true, "screen": "1 | New message - Mail | mail.exe"})),
+        "read_window" => Ok(json!({"ok": true, "screen": "e1 edit \"Subject\"\ne2 button \"Send\""})),
+        "open_app" => Ok(json!({"ok": true, "window": "1"})),
+        "screenshot" => Ok(json!({"ok": true, "frame": super::encode_base64(super::SIM_PNG_BYTES)})),
+        "click" | "type_text" | "press" => {
+            if let Some(question) = super::ui::needs_yes(method, role, name, "New message - Mail", args) {
+                if args["confirmed"].as_str() != Some(question.as_str()) {
+                    return Ok(super::ui::waiting(&question));
+                }
+            }
+            Ok(json!({"ok": true, "did": method, "control": name, "frame": super::encode_base64(super::SIM_PNG_BYTES)}))
+        }
+        other => Err(format!("unsupported background action '{other}'")),
+    }
+}

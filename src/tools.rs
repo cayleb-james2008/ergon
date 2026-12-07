@@ -2732,7 +2732,40 @@ pub fn execute_tool_full(
                 }
                 args["content_base64"] = tripwire::base64_encode(&bytes).into();
             }
+            // Only the person's yes sets `confirmed`.
+            if let Some(o) = args.as_object_mut() {
+                o.remove("confirmed");
+            }
             let args = &args;
+            if matches!(action, "focus_window" | "double_click" | "hotkey" | "scroll" | "a11y_tree" | "list_windows") {
+                return Err(format!("{action} would take over your person's screen. Use windows, read_window, click, type_text or press."));
+            }
+            if crate::desktop_control::BACKGROUND_ACTIONS.contains(&action) {
+                let method = format!("ui.{action}");
+                let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
+                let out = crate::desktop_control::execute_desktop_action(&ctx.root_data_dir, &ctx.person_id, admin, node_id, &method, args)
+                    .map_err(|e| e.message().to_string())?;
+                if let Some(question) = out.result["needs_yes"].as_str() {
+                    let mut payload = args.clone();
+                    payload["action"] = method.into();
+                    payload["node_id"] = out.node_id.into();
+                    payload["confirmed"] = question.into();
+                    let decision_id = records::add_decision_with(
+                        &cfg.data_dir,
+                        "pc_work",
+                        question,
+                        None,
+                        thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
+                        serde_json::json!({ "payload": payload }),
+                    );
+                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} Do the rest of the task and say in one sentence what is waiting."));
+                }
+                return Ok(match out.result["screen"].as_str() {
+                    Some(screen) => screen.to_string(),
+                    None if action == "screenshot" => "Your person can now see that window in Live View. Use read_window to read it.".to_string(),
+                    None => out.result.to_string(),
+                });
+            }
             if matches!(action, "run" | "read_file" | "write_file" | "find_files" | "put_file") && !pc_work_may_run(cfg, action, args) {
                 let what = args["path"]
                     .as_str()
