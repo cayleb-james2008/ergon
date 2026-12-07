@@ -179,8 +179,8 @@ fn several_rows_go_in_one_answer_and_each_waits_for_its_own_approve() {
 #[test]
 fn a_batch_of_other_calls_runs_without_asking_the_model_again() {
     std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
-    // two look-ups run from one answer; of anything else only the first runs, so the model sees how it went
-    for (batch, ran) in [(["browse_library", "list_plugins"], 2), (["update_memory", "update_memory"], 1)] {
+    // every call in one answer runs, in order
+    for (batch, ran) in [(["browse_library", "list_plugins"], 2), (["update_memory", "update_memory"], 2)] {
         let root = std::env::temp_dir().join(format!("ergon-batch-{}-{ran}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let calls = json!({"calls": batch.map(|t| json!({"tool": t, "args": {"query": "x", "content": "- likes tea"}}))}).to_string();

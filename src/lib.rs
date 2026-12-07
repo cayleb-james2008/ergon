@@ -2627,7 +2627,18 @@ fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> 
         return summary;
     }
     let says_card = |s: &str| { let s = s.to_lowercase(); vals.iter().any(|v| s.contains(v.as_str())) };
-    let sentences = |p: &str| -> Vec<String> { p.split_inclusive(&['.', '!', '?'][..]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect() };
+    // A sentence ends at . ! ? followed by a space or the end, so "$5,720.00" and "Quote.docx" stay whole.
+    let sentences = |p: &str| -> Vec<String> {
+        let (mut out, mut cur, mut it) = (Vec::new(), String::new(), p.chars().peekable());
+        while let Some(c) = it.next() {
+            cur.push(c);
+            if matches!(c, '.' | '!' | '?') && it.peek().is_none_or(|n| n.is_whitespace()) {
+                out.push(std::mem::take(&mut cur).trim().to_string());
+            }
+        }
+        out.push(cur.trim().to_string());
+        out.into_iter().filter(|x| !x.is_empty()).collect()
+    };
     let paras: Vec<String> = summary
         .split('\n')
         .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
@@ -3869,14 +3880,10 @@ fn run_loop(
             reply = json!({ "calls": calls });
         }
         if let Some(calls) = reply["calls"].as_array() {
-            const LOOKS: &[&str] = &["read_file", "search_files", "list_dir", "query_table", "fetch_url", "browse_library", "list_plugins"];
-            let calls: Vec<Value> = calls.iter().cloned().map(llm::normalize_model_reply).collect();
-            // Up to 4 looks, and every send: a send asked for this way meets the same rules and waits for its own Approve.
-            let looks = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| LOOKS.contains(&t))).take(4);
-            let mut batch = looks.chain(calls.iter().filter(|c| c["tool"] == "invoke_connector")).cloned();
-            // Of anything else only the first runs, so the model sees how it went before going on.
-            if let Some(first) = batch.next().or_else(|| calls.first().cloned()) {
-                queued.extend(batch);
+            // All the calls run, in order, one step each with every usual guard; a failed step drops the rest.
+            let mut all = calls.iter().filter(|c| c["tool"].as_str().is_some_and(|t| !t.is_empty())).take(6).cloned();
+            if let Some(first) = all.next() {
+                queued.extend(all);
                 reply = first;
             }
         }
@@ -3989,6 +3996,17 @@ fn run_loop(
                 thoughts: thoughts_acc.clone(),
                 ui_cards: ui_cards_acc.clone(),
             });
+        }
+        // A reply with no "tool" name still says what it means: the name inside args, or the shape of the args.
+        if reply["tool"].as_str().is_none_or(|t| t.trim().is_empty()) {
+            let a = &reply["args"];
+            let guess = if let Some(t) = a["tool"].as_str() { Some(t.to_string()) }
+                else if a["card"].is_object() || a["kind"].is_string() { Some("emit_ui_card".to_string()) }
+                else if a["path"].is_string() && a["content"].is_string() { Some("write_file".to_string()) }
+                else { None };
+            if let Some(t) = guess {
+                reply["tool"] = json!(t);
+            }
         }
         let tool = match reply["tool"].as_str() {
             Some(t) if !t.trim().is_empty() => {
@@ -4179,6 +4197,9 @@ fn run_loop(
                 }
             }
         };
+        if !ok {
+            queued.clear();
+        }
         if ok && held {
             ledger.ok_steps += 1;
         } else if ok {
@@ -5989,6 +6010,8 @@ mod v010_hardening_tests {
         assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
         assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
         assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
+        let money = "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.".to_string();
+        assert_eq!(without_card_repeats(money, &[card("change")]), "Saved as Quote.docx at $5,720.00 total. Check Yusuf's list.");
         let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
         assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
     }
