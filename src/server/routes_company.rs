@@ -791,6 +791,30 @@ pub(super) fn try_route_company_work(
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
+        ("PATCH", path) if path.starts_with("/api/company/memory/") => {
+            let id = percent_decode(path.trim_start_matches("/api/company/memory/"));
+            let parsed: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Some(respond_err(stream, 400, "request body is not valid JSON")),
+            };
+            let caller_role = if auth_enforced {
+                principal.map(|p| p.role).unwrap_or(auth::Role::Member)
+            } else {
+                auth::Role::Admin
+            };
+            match company_db::update_company_memory(
+                &root_cfg.data_dir,
+                caller_role,
+                &id,
+                parsed["category"].as_str(),
+                parsed["scope"].as_str(),
+                parsed["content"].as_str(),
+            ) {
+                Ok(Some(entry)) => respond_json(stream, 200, &json!({ "entry": entry.to_json() })),
+                Ok(None) => respond_err(stream, 404, "company memory entry not found"),
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
         ("GET", "/api/company/db") => {
             let table = query_param(&req.query, "table").unwrap_or_else(|| "summary".to_string());
             let q = query_param(&req.query, "q")
@@ -1503,15 +1527,14 @@ pub(super) fn try_route_company_work(
             let top = query_param(&req.query, "top")
                 .and_then(|s| s.trim().parse::<usize>().ok())
                 .unwrap_or(20);
-            let items: Vec<Value> = hindsight_memory::memory_recall(
-                &runtime.cfg.data_dir,
-                &query,
-                kind.as_deref(),
-                top,
-            )
-            .into_iter()
-            .map(|i| i.to_json())
-            .collect();
+            let all = query_param(&req.query, "all").is_some();
+            let found = if all {
+                hindsight_memory::memory_all(&runtime.cfg.data_dir)
+            } else {
+                hindsight_memory::memory_recall(&runtime.cfg.data_dir, &query, kind.as_deref(), top)
+            };
+            let links = if all { hindsight_memory::memory_links(&found, 3) } else { Vec::new() };
+            let items: Vec<Value> = found.into_iter().map(|i| i.to_json()).collect();
             let counts = hindsight_memory::memory_counts(&runtime.cfg.data_dir);
             respond_json(
                 stream,
@@ -1519,9 +1542,18 @@ pub(super) fn try_route_company_work(
                 &json!({
                     "ok": true,
                     "items": items,
+                    "links": links,
                     "counts": counts,
                 }),
             )
+        }
+        ("DELETE", path) if path.starts_with("/api/memory/hindsight/") => {
+            let id = percent_decode(path.trim_start_matches("/api/memory/hindsight/"));
+            match hindsight_memory::memory_forget(&runtime.cfg.data_dir, &id) {
+                Ok(true) => respond_json(stream, 200, &json!({ "ok": true, "id": id })),
+                Ok(false) => respond_err(stream, 404, "memory not found"),
+                Err(e) => respond_err(stream, 500, &e),
+            }
         }
         ("POST", "/api/memory/hindsight/retain") => {
             let parsed: Value = match serde_json::from_slice(&req.body) {

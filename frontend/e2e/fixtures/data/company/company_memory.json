@@ -1,0 +1,58 @@
+{
+ "entries": [
+  {
+   "id": "cmem-seed-1",
+   "category": "policy",
+   "scope": "company",
+   "content": "Anything that deletes files or sends mail outside the company needs a person's OK first.",
+   "author_person_id": "maya-chen",
+   "created_ms": 777600000,
+   "updated_ms": 777600000
+  },
+  {
+   "id": "cmem-seed-2",
+   "category": "procedure",
+   "scope": "company",
+   "content": "Quotes go out the same day they are asked for, with the price list from the shared files.",
+   "author_person_id": "jonas-weber",
+   "created_ms": 691200000,
+   "updated_ms": 691200000
+  },
+  {
+   "id": "cmem-seed-3",
+   "category": "fact",
+   "scope": "company",
+   "content": "Fiscal quarters follow the calendar year. The Q1 budget is closed on the last Friday of March.",
+   "author_person_id": "tomas-ruiz",
+   "created_ms": 604800000,
+   "updated_ms": 604800000
+  },
+  {
+   "id": "cmem-seed-4",
+   "category": "preference",
+   "scope": "company",
+   "content": "Summaries lead with the decision and use five short bullets at most.",
+   "author_person_id": "maya-chen",
+   "created_ms": 518400000,
+   "updated_ms": 518400000
+  },
+  {
+   "id": "cmem-seed-5",
+   "category": "procedure",
+   "scope": "company",
+   "content": "Design reviews are held on Thursdays. Priya Raman keeps the calendar.",
+   "author_person_id": "priya-raman",
+   "created_ms": 432000000,
+   "updated_ms": 432000000
+  },
+  {
+   "id": "cmem-seed-6",
+   "category": "fact",
+   "scope": "company",
+   "content": "Brand files live in the company files under Brand. Use the logo from there, never from an old email.",
+   "author_person_id": "priya-raman",
+   "created_ms": 345600000,
+   "updated_ms": 345600000
+  }
+ ]
+}

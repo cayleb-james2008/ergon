@@ -2288,7 +2288,7 @@ fn system_prompt_for_session(
     let learn_first = match handover_turn() {
         // "From now on, put X first" after the tool exists is a correction, not new work.
         Some(false) => " This chat already handed recurring work to you: if this message changes how it is done, fix that tool with improve_library_item (add a test for the change) and run it again; do not build a second tool or just edit the file.",
-        Some(true) => LEARN_FIRST,
+        Some(true) => LEARN_BUILD,
         None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
         None => "",
     };
@@ -2396,6 +2396,8 @@ fn system_prompt_for_session(
 }
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
+/// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
+const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
 const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
 
 fn is_new_recurring_work(task: &str) -> bool {
@@ -2537,6 +2539,8 @@ pub struct WriteLedger {
     pub ok_steps: usize,
     /// Non-builtin library skills, tools, or subagents invoked during this run.
     pub used_artifacts: Vec<String>,
+    /// The run was learning a task: its plan names files that do not exist yet, which is not a false claim.
+    pub learning: bool,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -2680,6 +2684,7 @@ fn credit_writes(
                 ledger.consumed.push(name.to_string());
             }
         }
+        "learn_task" => ledger.learning = true,
         // A tool's try-out saves what it made under tries/.
         "build_tool" => {
             ledger.written.extend(extract_written(result_text, &cfg.workspace_dir).into_iter().filter(|f| f.starts_with("tries/")));
@@ -5515,7 +5520,7 @@ fn run_agent_inner(
         &ledger.written,
         &ledger.consumed,
     );
-    if !missing_named.is_empty() {
+    if !missing_named.is_empty() && !ledger.learning {
         store.lock().unwrap().push(
             thread_id,
             "step",
@@ -5525,7 +5530,7 @@ fn run_agent_inner(
             ),
         );
     }
-    let unwritten_named = drop_files_this_run_read(unwritten_named, &ledger.read);
+    let unwritten_named = if ledger.learning { Vec::new() } else { drop_files_this_run_read(unwritten_named, &ledger.read) };
     // A run that ends waiting on the person ("say yes and I'll run it on clients.csv") claims nothing yet.
     let waiting_on_person = records::load_decisions(&cfg.data_dir).iter().any(|d| {
         d["status"] == "pending" && d["thread_id"].as_str() == Some(thread_id) && d["ts"].as_u64().unwrap_or(0) >= run_started

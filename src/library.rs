@@ -900,7 +900,9 @@ pub struct Suite {
 /// person's correction supersedes the example it corrects.
 pub fn merge_tests(old: &[Value], new: &[Value]) -> Vec<Value> {
     let named = |t: &Value| t.get("name").and_then(Value::as_str).map(str::to_string);
-    let mut out: Vec<Value> = old.iter().filter(|o| named(o).is_none_or(|n| !new.iter().any(|t| named(t).as_deref() == Some(n.as_str())))).cloned().collect();
+    // The same input checked again is the same example with a new answer, whatever the test is called.
+    let same_input = |a: &Value, b: &Value| a.get("args").is_some_and(|x| !x.is_null()) && a.get("args") == b.get("args") && a.get("setup_files") == b.get("setup_files");
+    let mut out: Vec<Value> = old.iter().filter(|o| named(o).is_none_or(|n| !new.iter().any(|t| named(t).as_deref() == Some(n.as_str()))) && !new.iter().any(|t| same_input(o, t))).cloned().collect();
     for t in new {
         if !out.contains(t) {
             out.push(t.clone());
@@ -1214,6 +1216,15 @@ pub fn render_method_pack_for_prompt() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_new_answer_for_the_same_input_replaces_the_old_test() {
+        let old = vec![json!({"name": "a", "args": ["s.csv"], "expect_output_contains": ["OK,PO-1"]}), json!({"name": "b", "args": ["t.csv"], "expect_output_contains": ["x"]})];
+        let new = vec![json!({"name": "renamed", "args": ["s.csv"], "expect_output_contains": ["PO-1,OK"]})];
+        let merged = merge_tests(&old, &new);
+        assert_eq!(merged.len(), 2);
+        assert!(merged.iter().any(|t| t["name"] == "renamed") && merged.iter().any(|t| t["name"] == "b") && !merged.iter().any(|t| t["name"] == "a"));
+    }
+
     use super::*;
 
     #[test]
