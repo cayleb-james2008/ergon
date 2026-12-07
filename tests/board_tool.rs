@@ -44,6 +44,7 @@ fn agent_and_people_share_one_board() {
     let board = tool(json!({"action": "get"})).unwrap();
     assert_eq!(board["lines"].as_array().unwrap().len(), 19);
     assert_eq!(board["sample_data"], json!(true));
+    assert!(board["brand"].is_null(), "logo and colours are for the page, not the model");
     let hit = tool(json!({"action": "find", "text": "harbor"})).unwrap();
     assert_eq!(hit["count"], json!(1));
     let id = hit["matches"][0]["id"].as_str().unwrap().to_string();
@@ -53,6 +54,7 @@ fn agent_and_people_share_one_board() {
     let (code, _, body) = http(addr, "GET", "/api/desk/board", "");
     assert_eq!(code, 200, "{body}");
     let seen: Value = serde_json::from_str(&body).unwrap();
+    assert!(seen["brand"]["legend"].is_object());
     let job = seen["lines"][0]["jobs"].as_array().unwrap().iter().find(|j| j["id"] == json!(id)).unwrap();
     assert_eq!((job["status"].clone(), job["revision"].clone(), job["updated_by"].clone()), (json!("ready"), json!(2), json!("ray")));
 

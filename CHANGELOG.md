@@ -7,9 +7,11 @@ itself from the newest release (see README, "Versions and updates").
 ## Unreleased
 
 ### Added
+- **Scan packages onto the warehouse board**: tap the camera on a line, photograph the labels, check what was found, add it. Barcodes and QR codes are read on the Ergon computer (`zbar-tools`); printed labels without one are read by the model. Jobs come from the company's job records by their exact number, and boxes not yet seen are listed.
 - **Company files**: a fourth shared library next to skills, tools and subagents. One shared drive hosted on the Ergon box that every person and every agent can use. Agents list, read, save and fetch files with the `company_files` tool; people add, open, download and remove them on the Library screen. A file can be limited to certain roles; saving over a file keeps the old copy, and a removed file's last copy is kept too.
 
 ### Changed
+- **Warehouse board**: one row per line with job cards, colour-coded initials, a ready count, search, and a details window to edit, move or delete a job. A company can put its own logo on it.
 - **First asks no longer stall**: an ask that names Outlook, Gmail or email shows its sign-in button in the chat before the agent starts (one per app) and the agent carries on with everything else; coming back from the sign-in picks the task up again. The agent looks tables, files and apps up before asking and asks one short question with likely choices. The step list stays open while it works.
 - "Share as a page" is replaced by "Save to company files" on replies and finished work.
 

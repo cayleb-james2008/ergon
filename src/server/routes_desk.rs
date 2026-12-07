@@ -29,11 +29,15 @@ pub(super) fn try_route_desk(
             "text/html; charset=utf-8",
             desk::board::PAGE.as_bytes(),
             &[
-                ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'".to_string()),
+                ("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'self'".to_string()),
                 ("X-Content-Type-Options", "nosniff".to_string()),
                 ("X-Frame-Options", "SAMEORIGIN".to_string()),
             ],
         ),
+        ("POST", "/api/desk/board/scan") => match desk::board::scan(root, body["image"].as_str().unwrap_or("")) {
+            Ok(v) => respond_json(stream, 200, &v),
+            Err(e) => respond_err(stream, 400, &e),
+        },
         ("GET", "/api/desk/board") => match desk::board::run(root, &person.id, &json!({"action": "get"})) {
             Ok(v) => respond_json(stream, 200, &v),
             Err(e) => respond_err(stream, 400, &e),
