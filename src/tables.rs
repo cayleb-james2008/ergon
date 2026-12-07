@@ -1379,9 +1379,93 @@ pub fn execute_vault_aggregate(cfg: &Config, args: &Value) -> Result<VaultAggreg
     })
 }
 
+/// The arithmetic in a quote or an invoice the agent just wrote: each line's quantity times price, the subtotal,
+/// charges with a percentage, and the total. Models do these sums in their head. Returns what to add to the tool's
+/// result, empty when everything adds up or the text holds no such sums.
+pub fn check_sums(text: &str) -> String {
+    const CENT: i128 = DEC_SCALE / 100;
+    let money = |v: i128| format!("${}.{:02}", v.abs() / DEC_SCALE, v.abs() % DEC_SCALE / CENT);
+    let off = |a: i128, b: i128| (a - b).abs() > CENT;
+    let times = |a: i128, b: i128, per: i128| a.checked_mul(b).map(|v| (v / per + CENT / 2 * v.signum()) / CENT * CENT);
+    let mut wrong: Vec<String> = Vec::new();
+    let mut cols: Option<[usize; 3]> = None;
+    let mut items = 0;
+    // The subtotal, and the amount after the charges so far.
+    let mut open: Option<(i128, i128)> = None;
+    for line in text.lines().map(|l| l.replace("**", "")) {
+        let line = line.trim();
+        let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+        if line.starts_with('|') {
+            let col = |names: &[&str]| cells.iter().position(|c| names.contains(&c.to_lowercase().as_str()));
+            if let (Some(q), Some(e), Some(a)) = (col(&["qty", "quantity"]), col(&["each", "price", "unit price", "unit cost", "rate"]), col(&["amount", "total", "line total"])) {
+                (cols, items, open) = (Some([q, e, a]), 0, None);
+                continue;
+            }
+            let row = cols.map(|c| c.map(|i| cells.get(i).and_then(|v| parse_decimal(v))));
+            if let Some([Some(q), Some(e), Some(a)]) = row {
+                let Some(right) = times(q, e, DEC_SCALE) else { continue };
+                if off(right, a) {
+                    wrong.push(format!("{} x {} is {}, not {}", format_decimal(q, 3), money(e), money(right), money(a)));
+                }
+                items += a;
+                continue;
+            }
+        }
+        let pair = if cells.len() > 1 {
+            cells.iter().find(|c| !c.is_empty()).zip(cells.iter().rfind(|c| !c.is_empty())).map(|(a, b)| (*a, *b))
+        } else {
+            line.rsplit_once(' ')
+        };
+        let Some((label, Some(v))) = pair.map(|(l, v)| (l.trim_start_matches("- ").trim_end_matches([':', ' ']), parse_decimal(v))) else { continue };
+        let name = label.to_lowercase();
+        if name.starts_with("subtotal") {
+            if items != 0 && off(items, v) {
+                wrong.push(format!("the lines add up to {}, not {}", money(items), money(v)));
+            }
+            open = Some((v, v));
+        } else if let Some((subtotal, so_far)) = open {
+            if name.starts_with("total") || name.starts_with("grand total") {
+                if off(so_far, v) {
+                    wrong.push(format!("the total comes to {}, not {}", money(so_far), money(v)));
+                }
+                (items, open) = (0, None);
+                continue;
+            }
+            let percent = name.split_once('%').and_then(|(l, _)| parse_decimal(l.rsplit([' ', '(']).next()?));
+            let of = |base: i128| times(base, percent?, 100 * DEC_SCALE);
+            if let (Some(a), Some(b)) = (of(subtotal), of(so_far)) {
+                if off(a, v.abs()) && off(b, v.abs()) {
+                    wrong.push(format!("{label} is {} of the subtotal or {} of the amount after the lines above it, not {}", money(a), money(b), money(v)));
+                }
+            }
+            open = Some((subtotal, if name.contains("discount") { so_far - v.abs() } else { so_far + v }));
+        }
+    }
+    if wrong.is_empty() {
+        return String::new();
+    }
+    format!("\nThe numbers do not add up: {}. Correct them here and wherever you repeat them, unless you know why they differ.", wrong.join("; "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quote_that_does_not_add_up_is_noticed() {
+        let quote = |line: &str, sub: &str, delivery: &str, total: &str| {
+            format!("# Quote\n\n| Item | Qty | Each | Amount |\n| --- | --- | --- | --- |\n| Pump | 22 | 145.00 | 3,190.00 |\n| VAV box, 8 in | 12 | $760.00 | {line} |\n\nSubtotal {sub}\nDiscount (8%) -$984.80\n**Delivery (4%):** {delivery}\nTotal {total}\n\nHalf is due with the order: $5,889.11\n")
+        };
+        assert_eq!(check_sums(&quote("9,120.00", "$12,310.00", "$453.01", "$11,778.21")), "");
+        assert_eq!(check_sums(&quote("9,120.00", "$12,310.00", "$492.40", "$11,817.60")), "", "a percentage of the subtotal is fine too");
+        let says = |text: String, what: &str| assert!(check_sums(&text).contains(what), "{what}: {:?}", check_sums(&text));
+        says(quote("9,120.00", "$12,310.00", "$493.01", "$11,818.21"), "Delivery (4%) is $492.40 of the subtotal or $453.01");
+        says(quote("9,210.00", "$12,400.00", "$453.01", "$11,868.21"), "12 x $760.00 is $9120.00, not $9210.00");
+        says(quote("9,120.00", "$12,130.00", "$453.01", "$11,598.21"), "the lines add up to $12310.00, not $12130.00");
+        says(quote("9,120.00", "$12,310.00", "$453.01", "$11,788.21"), "the total comes to $11778.21, not $11788.21");
+        assert_eq!(check_sums("| Subtotal | | | 8,130.00 |\n| Discount | | | 0.00 |\n| Delivery 4% | | | 325.20 |\n| Total | | | 8,455.20 |"), "");
+        assert_eq!(check_sums("Subtotal of last year was fine.\nTotal jobs 12\n| Job | Amount |\n| 26108 | 12,227.90 |"), "");
+    }
 
     #[test]
     fn decimal_parsing_and_formatting_are_exact() {

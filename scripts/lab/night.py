@@ -2,17 +2,16 @@
 """A night of first days: each round a different made-up company moves into the lab, an employee gets Ergon the real way
 (invitation, setup, sign-in), asks for the work that is waiting, and something breaks on purpose meanwhile.
 
-  night.py NAME [--rounds 99] [--until 06:00] [--seed N] [--trouble KIND]
+  night.py NAME [--as night] [--rounds 99] [--until 06:00] [--seed N ...] [--trouble KIND]
 
 NAME is the golden copy to start from. Needs LAB_MODEL_KEY for the real model. Results: $ERGON_LAB_DIR/nights/DATE/report.md,
 results.jsonl and every model exchange. Stops when `nights/stop` appears, and never starts a round without room for it.
+Two nights run side by side when each has its own --as name.
 """
 import argparse, datetime as dt, json, os, random, re, shutil, subprocess, sys, threading, time
 import lab
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RUN = "night"
-d = lab.run_dir(RUN)
 app = "docker ps -q --filter name=$(. /opt/ergon-box/box.conf; echo $ERGON_APP)"
 
 
@@ -66,7 +65,7 @@ if (-not $p.WaitForExit(600000)) {{ 'setup never finished' }} else {{ "setup exi
 
 
 def one(out, seed, trouble):
-    co = f"{out}/company"
+    co = f"{out}/{RUN}-company"
     shutil.rmtree(co, ignore_errors=True)
     r = {"seed": seed, "trouble": trouble, "jobs": [], "wrong": []}
     t = time.time()
@@ -137,26 +136,26 @@ def room():
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("name")
+ap.add_argument("--as", dest="run", default="night")
 ap.add_argument("--rounds", type=int, default=99)
 ap.add_argument("--until", help="no new round after this time, HH:MM")
-ap.add_argument("--seed", type=int)
+ap.add_argument("--seed", type=int, nargs="+", help="these companies again, one round each")
 ap.add_argument("--trouble", choices=TROUBLE)
 a = ap.parse_args()
+RUN, d = a.run, lab.run_dir(a.run)
 out = f"{lab.LAB}/nights/{dt.date.today()}"
 os.makedirs(out, exist_ok=True)
 end = None
 if a.until:
     end = dt.datetime.combine(dt.date.today(), dt.time.fromisoformat(a.until))
     end += dt.timedelta(end < dt.datetime.now())
-rounds = [json.loads(l) for l in open(f"{out}/results.jsonl")] if os.path.exists(f"{out}/results.jsonl") else []
-for n in range(a.rounds):
+results = lambda: [json.loads(l) for l in open(f"{out}/results.jsonl")] if os.path.exists(f"{out}/results.jsonl") else []
+for seed in a.seed or [random.randrange(10**6) for _ in range(a.rounds)]:
     while not room() and not os.path.exists(f"{lab.LAB}/nights/stop") and (not end or dt.datetime.now() < end):
         time.sleep(60)
     if os.path.exists(f"{lab.LAB}/nights/stop") or (end and dt.datetime.now() > end):
         break
-    seed = a.seed if a.seed is not None and a.rounds == 1 else random.randrange(10**6)
-    r = one(out, seed, a.trouble or list(TROUBLE)[len(rounds) % len(TROUBLE)])
-    rounds.append(r)
+    r = one(out, seed, a.trouble or list(TROUBLE)[seed % len(TROUBLE)])
     open(f"{out}/results.jsonl", "a").write(json.dumps(r) + "\n")
-    report(out, rounds)
+    report(out, results())
     print(f"{dt.datetime.now():%H:%M} {r.get('company')} | {r['trouble']} | {sum(not j['missing'] and j['status'] == 200 for j in r['jobs'])}/{len(r['jobs'])} | {r['wrong']}", flush=True)

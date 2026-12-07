@@ -2287,7 +2287,7 @@ fn system_prompt_for_session(
     let mailbox_line: String = [("microsoft", "outlook-mail search_mail or read_inbox, outlook-calendar list_events"), ("google", "google-gmail read_inbox, google-calendar list_events")]
         .iter()
         .filter_map(|(suite, how)| plugin_cloud::connected_account_label(&cfg.data_dir, suite).map(|account| {
-            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records.\n", contracts::scrub_user_text(&account))
+            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
         }))
         .collect();
     let economy = token_economy::load_state(&cfg.data_dir);
@@ -2702,7 +2702,8 @@ fn credit_writes(
                 ledger.consumed.push(p.to_string());
             }
         }
-        "desktop_action" if !result_text.starts_with("parked ") => {
+        // A save that still waits for a yes has its own card.
+        "desktop_action" => {
             if let Some(name) = args["path"].as_str().and_then(|p| p.rsplit(['/', '\\']).next()) {
                 ledger.consumed.push(name.to_string());
             }
