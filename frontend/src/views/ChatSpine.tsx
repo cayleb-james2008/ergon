@@ -153,6 +153,12 @@ export function ChatSpine({
   const initialScrolledRef = useRef(false);
   const [attachHint, setAttachHint] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [companyFiles, setCompanyFiles] = useState<WorkspaceFile[]>([]);
+  // Company files can be named in an answer too, so they get cards like the person's own.
+  useEffect(() => {
+    if (busy) return;
+    void call<{ files?: WorkspaceFile[] }>("/api/company/files").then((r) => r.ok && setCompanyFiles(r.data.files ?? []));
+  }, [busy, messages.length]);
 
   const [suggestions, setSuggestions] = useState<PlaybookRecommendation[]>(FALLBACK_STARTERS);
   const [activeAction, setActiveAction] = useState<{
@@ -511,12 +517,13 @@ export function ChatSpine({
                     {isCompletedAssistant && (() => {
                       // Files the answer names ride along as small cards, so they open in one tap.
                       const text = msg.content.toLowerCase();
-                      const named = files.filter((f) => f.name && text.includes(f.name.toLowerCase())).slice(0, 4);
+                      const named = [...files.map((f) => ({ f, company: false })), ...companyFiles.filter((c) => !files.some((f) => f.name === c.name)).map((f) => ({ f, company: true }))]
+                        .filter(({ f }) => f.name && text.includes(f.name.toLowerCase())).slice(0, 4);
                       return named.length > 0 && (
                         <ul className="flex w-full min-w-0 flex-wrap gap-2" aria-label="Files in this answer">
-                          {named.map((f) => (
-                            <li key={f.path} className="min-w-0 max-w-full rounded-xl border border-hairline bg-surface p-1">
-                              <FilePreviewTrigger file={f} />
+                          {named.map(({ f, company }) => (
+                            <li key={`${company}-${f.path}`} className="min-w-0 max-w-full rounded-xl border border-hairline bg-surface p-1">
+                              <FilePreviewTrigger file={f} company={company} />
                             </li>
                           ))}
                         </ul>

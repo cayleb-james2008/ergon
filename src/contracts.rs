@@ -135,6 +135,17 @@ pub enum UiCard {
         series: Vec<Value>,
         summary: Option<String>,
     },
+    /// One answer at a glance: a job, an email draft, a quote, a changed record or a website change.
+    SummaryCard {
+        id: String,
+        topic: String, // job | email | estimate | change | website
+        title: String,
+        status: Option<String>,
+        summary: Option<String>,
+        fields: Vec<Value>, // {label, value, before?}
+        link_url: Option<String>,
+        link_label: Option<String>,
+    },
     SupportTicketCard {
         id: String,
         ticket_id: String,
@@ -189,6 +200,7 @@ impl UiCard {
             | UiCard::SwarmProgressCard { id, .. }
             | UiCard::DeliverableCard { id, .. }
             | UiCard::DataOutputCard { id, .. }
+            | UiCard::SummaryCard { id, .. }
             | UiCard::SupportTicketCard { id, .. }
             | UiCard::QuickChoiceCard { id, .. } => id,
         }
@@ -201,6 +213,7 @@ impl UiCard {
             UiCard::SwarmProgressCard { .. } => "SwarmProgressCard",
             UiCard::DeliverableCard { .. } => "DeliverableCard",
             UiCard::DataOutputCard { .. } => "DataOutputCard",
+            UiCard::SummaryCard { .. } => "SummaryCard",
             UiCard::SupportTicketCard { .. } => "SupportTicketCard",
             UiCard::QuickChoiceCard { .. } => "QuickChoiceCard",
         }
@@ -395,6 +408,38 @@ impl UiCard {
                     .filter(|s| !contains_unsafe_markup(s))
                     .map(|s| scrub_user_text(&crate::truncate(s.trim(), 300))),
             }),
+            "SummaryCard" => {
+                let text = |x: &Value, max: usize| {
+                    x.as_str()
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty() && !contains_unsafe_markup(t))
+                        .map(|t| scrub_user_text(&crate::truncate(t, max)))
+                };
+                Ok(UiCard::SummaryCard {
+                    id,
+                    topic: match v["topic"].as_str() {
+                        Some(t @ ("job" | "email" | "estimate" | "change" | "website")) => t.to_string(),
+                        _ => "change".to_string(),
+                    },
+                    title: validate_safe_text(v["title"].as_str().unwrap_or(""), 160, "title")?,
+                    status: text(&v["status"], 40),
+                    summary: text(&v["summary"], 600),
+                    fields: v["fields"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|f| {
+                                    let (label, value) = (text(&f["label"], 60)?, text(&f["value"], 400)?);
+                                    Some(json!({ "label": label, "value": value, "before": text(&f["before"], 400) }))
+                                })
+                                .take(12)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    link_url: validate_opt_safe_url(v["link_url"].as_str(), "link_url")?,
+                    link_label: text(&v["link_label"], 60),
+                })
+            }
             "SupportTicketCard" => Ok(UiCard::SupportTicketCard {
                 id,
                 ticket_id: validate_safe_text(
@@ -561,6 +606,17 @@ impl UiCard {
                 "series": series,
                 "summary": summary,
             }),
+            UiCard::SummaryCard { id, topic, title, status, summary, fields, link_url, link_label } => json!({
+                "id": id,
+                "kind": "SummaryCard",
+                "topic": topic,
+                "title": title,
+                "status": status,
+                "summary": summary,
+                "fields": fields,
+                "link_url": link_url,
+                "link_label": link_label,
+            }),
             UiCard::SupportTicketCard {
                 id,
                 ticket_id,
@@ -596,5 +652,25 @@ impl UiCard {
                 "selected_id": selected_id,
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod summary_card_tests {
+    use super::*;
+
+    #[test]
+    fn summary_card_keeps_fields_and_refuses_markup() {
+        let card = UiCard::from_json(&json!({
+            "kind": "SummaryCard", "id": "c1", "topic": "change", "title": "Price updated", "status": "Saved",
+            "fields": [{"label": "Unit price", "value": "$12", "before": "$10"}, {"label": "", "value": "dropped"}],
+            "link_url": "/apps/board", "link_label": "Open"
+        })).unwrap();
+        let j = card.to_json();
+        assert_eq!(j["kind"], "SummaryCard");
+        assert_eq!(j["fields"].as_array().unwrap().len(), 1);
+        assert_eq!(j["fields"][0]["before"], "$10");
+        assert!(UiCard::from_json(&json!({"kind": "SummaryCard", "id": "c2", "title": "<script>x</script>"})).is_err());
+        assert!(UiCard::from_json(&json!({"kind": "SummaryCard", "id": "c3", "title": "T", "link_url": "javascript:alert(1)"})).is_err());
     }
 }

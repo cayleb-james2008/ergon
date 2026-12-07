@@ -135,6 +135,18 @@ export type DataOutputCardData = {
   summary?: string | null;
 };
 
+export type SummaryCardData = {
+  id: string;
+  kind: "SummaryCard";
+  topic: "job" | "email" | "estimate" | "change" | "website";
+  title: string;
+  status?: string | null;
+  summary?: string | null;
+  fields: { label: string; value: string; before?: string | null }[];
+  link_url?: string | null;
+  link_label?: string | null;
+};
+
 export type SupportTicketCardData = {
   id: string;
   kind: "SupportTicketCard";
@@ -160,6 +172,7 @@ export type UiCard =
   | SwarmProgressCardData
   | DeliverableCardData
   | DataOutputCardData
+  | SummaryCardData
   | SupportTicketCardData
   | QuickChoiceCardData;
 
