@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ErgonLogo } from "@/shell/ErgonLogo";
-import { loginLocal, setupInitialAdmin, type AuthMePayload } from "@/lib/api";
+import { call, loginLocal,setupInitialAdmin, type AuthMePayload } from "@/lib/api";
 import { attachUserInvalidAriaSync } from "@/lib/formValidation";
 
 export function AuthGate({
@@ -23,8 +23,47 @@ export function AuthGate({
   const [error, setError] = useState("");
 
   const isSetup = Boolean(auth.needs_setup);
+  // A one-tap sign-in link carries its code after "#", which browsers never send to a server on their own.
+  const [invite] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("invite") ?? "");
+  const [invited, setInvited] = useState("");
 
   useEffect(() => attachUserInvalidAriaSync(formRef.current), []);
+
+  useEffect(() => {
+    if (!invite) return;
+    void call<{ name: string }>("/api/auth/invite", { method: "POST", body: { token: invite, peek: true } }).then((r) =>
+      r.ok ? setInvited(r.data.name) : setError(r.error || "This link did not work."),
+    );
+  }, [invite]);
+
+  const openInvite = async () => {
+    setSubmitting(true);
+    const r = await call("/api/auth/invite", { method: "POST", body: { token: invite } });
+    setSubmitting(false);
+    if (!r.ok) return setError(r.error || "This link did not work.");
+    window.history.replaceState(null, "", window.location.pathname);
+    await onAuthenticated();
+  };
+
+  if (invited) {
+    return (
+      <main className="grid min-h-dvh place-items-center bg-canvas px-4 py-10">
+        <div className="w-full max-w-sm rounded-panel border border-hairline bg-surface p-6 shadow-shell">
+          <ErgonLogo size="md" />
+          <h1 className="mt-4 text-title font-medium text-ink">Welcome, {invited.split(" ")[0]}</h1>
+          <p className="mt-1 text-sm text-ink-2">Your own assistant is ready.</p>
+          {error && (
+            <p role="alert" className="mt-3 text-sm text-destructive-foreground">
+              {error}
+            </p>
+          )}
+          <Button className="mt-5 w-full" loading={submitting} onClick={() => void openInvite()}>
+            Open Ergon
+          </Button>
+        </div>
+      </main>
+    );
+  }
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();

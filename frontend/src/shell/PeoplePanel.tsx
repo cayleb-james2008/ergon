@@ -46,7 +46,13 @@ function parseLines(text: string): Parsed[] {
 type Step = { id: string; text: string; later: boolean };
 /** A joiner, leaver or restore waiting for the admin's yes: the checklist Ergon will follow, exactly. */
 type Pending = { decision_id: string; summary: string; steps: Step[]; email?: string };
-type Created = { display_name: string; username: string; password: string };
+type Created = { display_name: string; username: string; password: string; link?: string };
+
+/** A new person's first sign-in: one tap, once, within a week. */
+async function firstLink(userId: string): Promise<string> {
+  const res = await call<{ token: string; public_url?: string | null }>("/api/management/people/invite", { method: "POST", body: { user_id: userId } });
+  return res.ok ? `${(res.data.public_url || window.location.origin).replace(/\/$/, "")}/#invite=${res.data.token}` : "";
+}
 type Change = { kind?: string; state?: string; name?: string; summary?: string; ts?: number; user_id?: string; undo_until_ms?: number };
 
 const ask = (body: Record<string, unknown>) => call<Pending>("/api/management/it/changes", { method: "POST", body });
@@ -262,7 +268,7 @@ export function PeoplePanel() {
       const all = await listAuthUsers();
       const u = all.ok ? all.data.users.find((x) => x.username === p.email) : undefined;
       const password = generatePassword();
-      if (u && (await updateAuthUser(u.id, { password })).ok) made.push({ display_name: u.display_name, username: u.username, password });
+      if (u && (await updateAuthUser(u.id, { password })).ok) made.push({ display_name: u.display_name, username: u.username, password, link: await firstLink(u.id) });
     }
     setBusy(false);
     setPending([]);
@@ -276,7 +282,7 @@ export function PeoplePanel() {
   const copySheet = () => {
     const text = [
       `Sign in at ${window.location.origin} ${where}`,
-      ...created.map((c) => `${c.display_name}\tusername: ${c.username}\tpassword: ${c.password}`),
+      ...created.map((c) => `${c.display_name}\tusername: ${c.username}\tpassword: ${c.password}${c.link ? `\tor open once: ${c.link}` : ""}`),
     ].join("\n");
     void navigator.clipboard?.writeText(text);
     toast.success("Sign-in sheet copied. Passwords are not shown again.");
@@ -286,7 +292,7 @@ export function PeoplePanel() {
     const password = generatePassword();
     const res = await updateAuthUser(u.id, { password });
     if (res.ok) {
-      addToSheet([{ display_name: u.display_name, username: u.username, password }]);
+      addToSheet([{ display_name: u.display_name, username: u.username, password, link: u.last_login_ms ? undefined : await firstLink(u.id) }]);
       toast.success(`New password set for ${u.display_name}.`);
     } else {
       toast.error(res.error || "Could not reset the password.");
@@ -504,6 +510,7 @@ export function PeoplePanel() {
                     <th className="pb-1 font-medium">Name</th>
                     <th className="pb-1 font-medium">Username</th>
                     <th className="pb-1 font-medium">Password</th>
+                    <th className="pb-1 font-medium">One-tap link</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -512,6 +519,18 @@ export function PeoplePanel() {
                       <td className="py-0.5 text-ink">{c.display_name}</td>
                       <td className="py-0.5 font-mono text-ink">{c.username}</td>
                       <td className="py-0.5 font-mono text-ink">{c.password}</td>
+                      <td className="py-0.5">
+                        {c.link && (
+                          <Button variant="ghost" size="xs" aria-label={`Copy the link for ${c.display_name}`} onClick={() => {
+                            // The link signs them in once; the password is for every time after.
+                            void navigator.clipboard?.writeText(`Tap to open Ergon (works once): ${c.link}\nLater, sign in at ${window.location.origin} with username ${c.username} and password ${c.password}`);
+                            toast.success("Message copied.");
+                          }}>
+                            <Copy className="size-3" strokeWidth={1.5} aria-hidden="true" />
+                            Copy
+                          </Button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

@@ -310,7 +310,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
         // Health & unauthenticated auth endpoints
         ("GET" | "HEAD", "/api/health") => RouteAccess::Public,
         ("GET", "/api/auth/me") => RouteAccess::Public,
-        ("POST", "/api/auth/login" | "/api/auth/logout") => RouteAccess::Public,
+        ("POST", "/api/auth/login" | "/api/auth/logout" | "/api/auth/invite") => RouteAccess::Public,
         ("GET", "/api/auth/oidc/login" | "/api/auth/oidc/callback") => RouteAccess::Public,
         ("POST", "/api/auth/setup") => RouteAccess::PublicSetupOnly,
 
@@ -1118,6 +1118,8 @@ pub struct AuthStore {
     trouble: Mutex<Vec<(u64, bool)>>,
     /// Address and account pairs that have signed in successfully since start.
     signed_in_from: Mutex<HashSet<String>>,
+    /// Guards `invites.json`, so one link can never be used twice.
+    invites: Mutex<()>,
     auth_required_env: bool,
     session_ttl_ms: u64,
 }
@@ -1204,6 +1206,7 @@ impl AuthStore {
             failed_logins: Mutex::new(HashMap::new()),
             trouble: Mutex::new(Vec::new()),
             signed_in_from: Mutex::new(HashSet::new()),
+            invites: Mutex::new(()),
             auth_required_env: env_truthy("ERGON_AUTH_REQUIRED"),
             session_ttl_ms: session_ttl_ms_from_env(),
         }
@@ -1772,6 +1775,13 @@ impl AuthStore {
         }
         self.persist_users_locked(&inner).map_err(|e| (500, e))?;
         drop(inner);
+        if revoke_sessions {
+            // A reset or a leaver also ends any sign-in link still open.
+            let _guard = self.invites.lock().unwrap_or_else(|p| p.into_inner());
+            let mut all = self.load_invites();
+            all.retain(|i| i["user_id"] != user_id.as_str());
+            let _ = self.save_invites(&all);
+        }
 
         // Keep linked Person name/role synchronized.
         let _ = Self::ensure_person_for_user(
@@ -2008,6 +2018,56 @@ impl AuthStore {
             .create_session(&user, "password")
             .map_err(|e| (500, e))?;
         Ok((user, raw_token, expires_at_ms))
+    }
+
+    /// A one-tap sign-in link for one person: it works once, until it expires, and a newer one
+    /// replaces it. Only the hash is stored.
+    pub fn mint_invite(&self, user_id: &str, ttl_ms: u64) -> Result<(String, u64), String> {
+        let raw = new_opaque_token()?;
+        let expires_at_ms = now_millis().saturating_add(ttl_ms);
+        let _guard = self.invites.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.load_invites();
+        all.retain(|i| i["user_id"] != user_id);
+        all.push(json!({"sha256": token_sha256(&raw), "user_id": user_id, "expires_at_ms": expires_at_ms}));
+        self.save_invites(&all)?;
+        Ok((raw, expires_at_ms))
+    }
+
+    /// Who a link signs in. With `take` the link is used up and a session starts; without, it only says who.
+    pub fn redeem_invite(&self, raw: &str, take: bool, client_key: &str) -> Result<(AuthUser, Option<(String, u64)>), (u16, String)> {
+        let link_key = format!("link|{client_key}");
+        self.check_rate_limit(&link_key, IP_FAIL_LIMIT, LOGIN_FAIL_WINDOW_MS)?;
+        let _guard = self.invites.lock().unwrap_or_else(|p| p.into_inner());
+        let mut all = self.load_invites();
+        let hash = token_sha256(raw.trim());
+        let user = all
+            .iter()
+            .find(|i| i["sha256"] == hash.as_str() && i["expires_at_ms"].as_u64().unwrap_or(0) > now_millis())
+            .and_then(|i| self.find_by_id(i["user_id"].as_str().unwrap_or("")))
+            .filter(|u| !u.disabled);
+        let Some(user) = user else {
+            self.failed_logins.lock().unwrap().entry(link_key).or_default().push(now_millis());
+            return Err((401, "This link has expired or was already used. Ask for a new one.".to_string()));
+        };
+        if !take {
+            return Ok((user, None));
+        }
+        all.retain(|i| i["sha256"] != hash.as_str());
+        self.save_invites(&all).map_err(|e| (500, e))?;
+        let session = self.create_session(&user, "invite").map_err(|e| (500, e))?;
+        Ok((user, Some(session)))
+    }
+
+    fn load_invites(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.root_data_dir.join("invites.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    fn save_invites(&self, all: &[Value]) -> Result<(), String> {
+        let bytes = serde_json::to_vec(all).map_err(|e| e.to_string())?;
+        crate::tools::atomic_write_bytes_with_mode(&self.root_data_dir.join("invites.json"), &bytes, Some(0o600)).map_err(|e| e.to_string())
     }
 
     pub fn create_session(&self, user: &AuthUser, auth_method: &str) -> Result<(String, u64), String> {
