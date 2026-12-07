@@ -186,7 +186,7 @@ fn valid_at(v: &Value, t: u64) -> bool {
 }
 
 /// `YYYY-MM-DDTHH:MM:SS...Z` to unix seconds (fractions dropped).
-fn rfc3339_secs(s: &str) -> Option<u64> {
+pub(crate) fn rfc3339_secs(s: &str) -> Option<u64> {
     let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
     let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
     let yy = if m <= 2 { y - 1 } else { y };

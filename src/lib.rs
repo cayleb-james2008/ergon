@@ -3810,7 +3810,7 @@ fn run_loop(
         let (mut reply, call_usage) = if let Some(next) = queued.pop_front() {
             (next, llm::ModelCallUsage::default())
         } else {
-            match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
+            match llm::agent_step(cfg, &session, &messages, stream_target) {
             Ok(v) => {
                 model_gate::note_reply(0);
                 v
