@@ -113,7 +113,8 @@ pub(crate) fn open_csv(path: &Path, delim: u8) -> Result<Table, String> {
 pub(crate) fn header_row(rows: &[Vec<String>]) -> usize {
     let filled = |r: &Vec<String>| r.iter().filter(|c| !c.trim().is_empty()).count();
     let widest = rows.iter().take(20).map(filled).max().unwrap_or(0);
-    rows.iter().take(20).position(|r| filled(r) * 5 >= widest * 4).unwrap_or(0)
+    // A title line is a blank or one-cell row: a real header with a ragged, wider data row below it stays the header.
+    rows.iter().take(20).position(|r| filled(r) >= 2 || filled(r) * 5 >= widest * 4).unwrap_or(0)
 }
 
 /// Exports often start with title lines above the real header: the header is the first row that is nearly as full as the fullest of the first 20.
