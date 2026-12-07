@@ -260,6 +260,34 @@ pub(super) fn try_route_system(
                 Err((status, msg)) => respond_err(stream, status, &msg),
             }
         }
+        // A one-tap link: say whose it is, then (only on the tap) sign them in.
+        ("POST", "/api/auth/invite") => {
+            let parsed: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let client_key = client_ip.map(|ip| ip.to_string()).unwrap_or_else(|| "local".to_string());
+            match state.auth.redeem_invite(parsed["token"].as_str().unwrap_or(""), parsed["peek"] != true, &client_key) {
+                Ok((user, None)) => respond_json(stream, 200, &json!({"name": user.display_name})),
+                Ok((user, Some((raw_token, expires_at_ms)))) => {
+                    let linked_person = person_by_id(state, &user.person_id);
+                    let _ = runtime_for(state, &linked_person);
+                    let cookie = auth::session_cookie_header(&raw_token, tls_enabled, max_age_secs);
+                    let body = json!({"ok": true, "name": user.display_name, "expires_at_ms": expires_at_ms}).to_string();
+                    respond_h(stream, 200, "application/json", &body, &[("Set-Cookie", cookie)])
+                }
+                Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        // "Open this on my phone": a short-lived link for the person already signed in.
+        ("POST", "/api/auth/invite/mine") => {
+            let Some(p) = principal.filter(|p| p.api_key_scopes.is_none()) else { return Some(respond_err(stream, 401, "sign in first")) };
+            // A link skips the password and the authenticator code, so the accounts that need those most don't get one.
+            if p.role.is_admin() || crate::two_step::enabled(&root_cfg.data_dir, &p.user_id) {
+                return Some(respond_err(stream, 403, "sign in on your phone with your password"));
+            }
+            match state.auth.mint_invite(&p.user_id, 10 * 60_000) {
+                Ok((token, expires_at_ms)) => respond_json(stream, 200, &json!({"token": token, "expires_at_ms": expires_at_ms, "public_url": state.public_url})),
+                Err(e) => respond_err(stream, 500, &e),
+            }
+        }
         ("POST", "/api/auth/logout") => {
             if let Some(tok) = auth::extract_bearer_token(req.authorization.as_deref())
                 .or(req.session.as_deref())

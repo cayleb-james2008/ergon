@@ -1722,8 +1722,8 @@ pub(super) fn enforce_api_key_scope(p: &auth::AuthPrincipal, method: &str, path:
     }
 
     // A leaked key must never become a way to take over its owner's password.
-    if path == "/api/auth/password" {
-        return Err("forbidden: API keys cannot change account passwords".to_string());
+    if path == "/api/auth/password" || path == "/api/auth/invite/mine" {
+        return Err("forbidden: API keys cannot change account passwords or make sign-in links".to_string());
     }
 
     // A scoped key reaches the inbound MCP endpoint with its own `mcp` scope.
