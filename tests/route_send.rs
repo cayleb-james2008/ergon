@@ -60,6 +60,9 @@ fn a_web_apps_route_gets_the_row_only_after_approve() {
     assert!(text.starts_with("already parked"), "the row sent as text is the same card: {text}");
     let store: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(cfg.data_dir.join("connectors.json")).unwrap()).unwrap();
     assert_eq!(store["outbound"].as_array().unwrap().len(), 1, "one route, one connector");
+    // a payload that is not fields (DeepSeek once sent `true`) never becomes a card
+    let junk = tools::execute_tool(&cfg, "invoke_connector", &json!({"url": format!("http://{app}/api/receive"), "payload": "true", "_thread": "t1"}));
+    assert!(junk.as_ref().is_err_and(|e| e.contains("fields")), "{junk:?}");
     // a different address never goes out through the first one's connector
     tools::execute_tool(&cfg, "invoke_connector", &json!({"url": format!("http://{app}/api/warehouse/inbound/receiving/entries/new?dock=2"), "payload": {"po": "PO-8"}, "_thread": "t1"})).unwrap();
     let held = std::fs::read_to_string(cfg.data_dir.join("decisions.json")).unwrap();
