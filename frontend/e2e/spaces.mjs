@@ -173,6 +173,7 @@ try {
     await dana.getByRole("button", { name: "On my computer" }).click();
     await dana.getByRole("button", { name: "Jobs", exact: true }).click();
     await dana.getByRole("button", { name: "26142", exact: true }).click();
+    await dana.getByText("No folders inside.").waitFor({ timeout: 10000 }); // the folder has opened
     await dana.getByRole("button", { name: "Share", exact: true }).isDisabled().then((d) => { if (!d) throw new Error("Share was open before a folder was chosen"); });
     await dana.getByRole("button", { name: "Use this folder" }).click();
     await dana.getByText(/Sharing .*26142 on Dana's PC/).waitFor({ timeout: 10000 });
