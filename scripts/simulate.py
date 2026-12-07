@@ -743,6 +743,7 @@ def main():
     ap.add_argument("--real-model", default="", help="URL,MODEL,KEYFILE: talk to a real model instead of the scripted one")
     ap.add_argument("--model-latency", default="0.05,0.4")
     ap.add_argument("--days", type=int, default=5, help="working days per week")
+    ap.add_argument("--library", action="store_true", help="only the shared-library scenario (see library_sim.py)")
     ap.add_argument("--strict", action="store_true", help="exit 1 on anything broken, wrong or leaking (known gaps and habits are reported only)")
     args = ap.parse_args()
     random.seed(args.seed)
@@ -751,6 +752,10 @@ def main():
     lt.model_reply = model_reply  # the mock model server answers with the scripted agent above
     lo, hi = (float(x) for x in args.model_latency.split(","))
     lt.MODEL["latency"] = (lo, hi)
+    if args.library:
+        sys.modules["simulate"] = sys.modules[__name__]
+        import library_sim
+        lt.model_reply = library_sim.model_reply
     port = lt.start_model()
     tmp = args.data or tempfile.mkdtemp(prefix="ergon-sim-")
     os.makedirs(tmp, exist_ok=True)
@@ -758,6 +763,17 @@ def main():
     companies = [Company(co, os.path.abspath(args.binary), args, port, tmp) for co in world]
     print(f"{len(companies)} companies, {sum(len(c.co['people']) for c in companies)} people, {args.weeks} weeks; data in {tmp}", flush=True)
     t0 = time.time()
+    if args.library:
+        try:
+            with cf.ThreadPoolExecutor(args.parallel) as ex:
+                results = dict(zip((c.co["slug"] for c in companies), ex.map(lambda c: library_sim.run_company(c, args.weeks), companies)))
+        finally:
+            for c in companies:
+                c.box.stop()
+        library_sim.report(results)
+        json.dump({"weeks": args.weeks, "seed": args.seed, "real_model": bool(args.real_model), "library": results}, open(args.out, "w"), indent=1)
+        print(f"wrote {args.out} in {time.time() - t0:.0f}s")
+        return
     try:
         with cf.ThreadPoolExecutor(args.parallel) as ex:
             futs = {ex.submit(c.run, args.weeks): c for c in companies}

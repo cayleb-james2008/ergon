@@ -6,7 +6,9 @@ many prompt tokens did it spend? Compares Ergon builds on the same tasks.
         --out eval.json old=/path/ergon-main new=/path/ergon-branch [--reps 2]
 
 The key is read from the file and handed to the server in its environment only;
-it is never printed or written to the output. Each build gets a fresh company,
+it is never printed or written to the output. ERGON_ settings in the shell (for example ERGON_JSON_MODE=1 or
+ERGON_REASONING_EFFORT=none) reach the server, so one build can be compared under different settings. The summary
+also counts replies Ergon could not read and model calls that failed. Each build gets a fresh company,
 five warm-up tasks (so per-person learning is active), then the tasks below.
 """
 import argparse, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
@@ -50,6 +52,17 @@ def _read(w, name):
 def _has(w, name, needles):
     text = _read(w, name)
     return bool(text) and all(n in text for n in needles)
+
+
+TROUBLE = {}
+
+
+def trouble(data):
+    """How many replies Ergon could not read, and model calls that failed, as the box recorded them."""
+    path = os.path.join(data, "company", "improve", "signals.jsonl")
+    rows = [json.loads(l) for l in open(path) if l.strip()] if os.path.exists(path) else []
+    count = lambda kind: sum(1 for r in rows if r.get("kind") == kind and str(r.get("target", "")).startswith("model:"))
+    return count("garbled"), count("error")
 
 
 def free_port():
@@ -131,6 +144,7 @@ def run_build(label, binary, key, args):
                     p = os.path.join(work, f)
                     if os.path.exists(p):
                         os.remove(p)
+        TROUBLE[label] = trouble(data)
         return results
     finally:
         proc.terminate()
@@ -159,7 +173,8 @@ def main():
         n = len(rs)
         print(f"{label}: {sum(r['ok'] for r in rs)}/{n} passed, "
               f"{sum(r['prompt_tokens'] for r in rs) // max(n, 1)} prompt tokens per task, "
-              f"{sum(r['secs'] for r in rs) / max(n, 1):.1f} s per task")
+              f"{sum(r['secs'] for r in rs) / max(n, 1):.1f} s per task, "
+              f"{TROUBLE[label][0]} unreadable replies, {TROUBLE[label][1]} model failures")
     if args.out:
         json.dump(report, open(args.out, "w"), indent=1)
 

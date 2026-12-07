@@ -46,6 +46,7 @@ pub mod goal_loops;
 pub mod growth_engine;
 pub mod harness_memory;
 pub mod harness_steward;
+pub mod hindsight_dates;
 pub mod hindsight_memory;
 pub mod hindsight_recall;
 pub mod hindsight_retain;
@@ -100,6 +101,7 @@ pub mod session_manager;
 pub mod sigstore;
 pub mod signal_triggers;
 pub mod support_tickets;
+pub mod upkeep;
 pub mod swarm;
 pub use server::{
     allowed_hosts_from, parked_note, serve, serve_with_gate, serve_with_hosts, serve_with_tls,
@@ -2549,6 +2551,8 @@ pub struct WriteLedger {
     pub ok_steps: usize,
     /// Non-builtin library skills, tools, or subagents invoked during this run.
     pub used_artifacts: Vec<String>,
+    /// Library scripts that stopped with an error this run, with what they were given.
+    pub failed_artifacts: Vec<(String, Value)>,
     /// Where a lookup went besides files: the board, the company database, a connected app.
     pub sources: Vec<String>,
     /// The run was learning a task: its plan names files that do not exist yet, which is not a false claim.
@@ -2580,6 +2584,21 @@ pub fn drop_files_this_run_read(unwritten: Vec<String>, read: &[String]) -> Vec<
 fn names_a_file(r: &str) -> bool {
     let file = r.split('#').next().unwrap_or("");
     file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// A summary card already shows its fields: drop answer lines that only say them again (email drafts keep the whole text).
+fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> String {
+    let mut vals: Vec<String> = Vec::new();
+    for c in cards {
+        if let crate::contracts::UiCard::SummaryCard { topic, fields, .. } = c {
+            if topic == "email" {
+                return summary;
+            }
+            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).filter(|v| v.len() >= 4).map(str::to_lowercase));
+        }
+    }
+    let kept: Vec<&str> = summary.lines().filter(|l| { let l = l.to_lowercase(); !vals.iter().any(|v| l.contains(v.as_str())) }).collect();
+    if vals.is_empty() || kept.iter().all(|l| l.trim().is_empty()) { summary } else { kept.join("\n").trim().to_string() }
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
@@ -3726,9 +3745,13 @@ fn run_loop(
             (next, llm::ModelCallUsage::default())
         } else {
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
-            Ok(v) => v,
+            Ok(v) => {
+                model_gate::note_reply(0);
+                v
+            }
             // After real work, plain words with no call syntax are the answer itself: no second call to say it again.
             Err(e) if !last_tool.is_empty() && e.starts_with(llm::NOT_JSON) && !e.contains(['{', '<']) && e.len() < 1500 => {
+                model_gate::note_reply(0);
                 (json!({ "done": true, "summary": e[llm::NOT_JSON.len()..].trim() }), llm::ModelCallUsage::default())
             }
             Err(e) if e.starts_with(llm::NOT_JSON) && json_retries < 4 => {
@@ -3736,6 +3759,7 @@ fn run_loop(
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
                 improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                model_gate::note_reply(1);
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
                 // Tag soup is dropped, not kept: replaying it teaches the model to write more of it.
@@ -3775,6 +3799,7 @@ fn run_loop(
             }
             Err(e) => {
                 improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "error", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                model_gate::note_reply(2);
                 return Err(e);
             }
         }};
@@ -3897,7 +3922,7 @@ fn run_loop(
                 thoughts_acc.push(done_step);
             }
             return Ok(LoopOutcome {
-                summary: if live.is_some() && allow_delegate { with_sources(summary, ledger) } else { summary },
+                summary: if live.is_some() && allow_delegate { with_sources(without_card_repeats(summary, ui_cards_acc), ledger) } else { summary },
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
@@ -4052,7 +4077,19 @@ fn run_loop(
                     }
                     tripwire::PreTool::Proceed => {
                         let t_tool = std::time::Instant::now();
+                        skills::take_nested(); // left over from a try-out on this thread
                         let res = execute_tool_full(cfg, ctx, &tool, &args);
+                        if dynamic_skills.contains(&tool) {
+                            for (id, values, worked) in skills::take_nested() {
+                                if !worked {
+                                    let params = ctx.library.lock().unwrap().get(&id).map(|i| i.params).unwrap_or_default();
+                                    let named = params.into_iter().zip(values.into_iter().map(Value::String)).collect::<serde_json::Map<_, _>>();
+                                    ledger.failed_artifacts.push((id, Value::Object(named)));
+                                } else if !ledger.used_artifacts.contains(&id) {
+                                    ledger.used_artifacts.push(id);
+                                }
+                            }
+                        }
                         tripwire::post_tool(&tool, &args, &res);
                         // Failures and slow steps are signals for the improvement loop: the name of the tool, never its input.
                         let signal = improve::step_signal(res.is_err(), t_tool.elapsed().as_secs());
@@ -4068,7 +4105,12 @@ fn run_loop(
                                 }
                                 (r, true)
                             }
-                            Err(e) => (format!("error: {e}"), false),
+                            Err(e) => {
+                                if dynamic_skills.contains(&tool) {
+                                    ledger.failed_artifacts.push((tool.clone(), args.clone()));
+                                }
+                                (format!("error: {e}"), false)
+                            }
                         }
                     }
                 }
@@ -4560,6 +4602,7 @@ fn run_delegation(
             auto_install: false,
             tests: vec![],
             test_report: None,
+            retired: false,
         }
     } else {
         let is_it = |i: &&library::LibraryItem| i.id == sub_id && i.kind == "subagent";
@@ -5747,6 +5790,9 @@ fn run_agent_inner(
             for art_id in &ledger.used_artifacts {
                 if let Some(item) = lib.get(art_id) {
                     if !item.builtin && matches!(item.kind.as_str(), "skill" | "tool" | "subagent") {
+                        // A routine is only as good as its steps: one that never got through fails the whole run.
+                        let step_failed = item.kind == "subagent"
+                            && ledger.failed_artifacts.iter().any(|(t, _)| !ledger.used_artifacts.contains(t) && item.instructions.contains(t.as_str()));
                         let rec = self_improve::OutcomeRecord {
                             id: String::new(),
                             ts_ms: records::now_millis(),
@@ -5756,7 +5802,7 @@ fn run_agent_inner(
                             artifact_version: item.version.max(1),
                             run_id: run_id.clone(),
                             task: task.to_string(),
-                            approved: None,
+                            approved: step_failed.then_some(false),
                             edits_needed: 0,
                             reruns: 0,
                             time_saved_mins: 0.0,
@@ -5781,6 +5827,13 @@ fn run_agent_inner(
                         }
                     }
                 }
+            }
+        }
+        for (art_id, args) in &ledger.failed_artifacts {
+            let sum = upkeep::note_failure(&ctx.root_data_dir, &cfg.workspace_dir, &mut lib, art_id, &ctx.person_id, &run_id, args);
+            if let Some((sum, prev_v)) = sum.and_then(|s| s.rolled_back_to.map(|v| (s, v))) {
+                rollback_events.push(json!({"artifact_id": art_id, "kind": sum.record.artifact_kind, "rolled_back_to": prev_v,
+                    "reason": sum.rollback_reason, "run_id": run_id, "person_id": ctx.person_id}));
             }
         }
         let suite_now = library::load_suite(&cfg.data_dir);
@@ -5858,6 +5911,15 @@ fn run_agent_inner(
 #[cfg(test)]
 mod v010_hardening_tests {
     use super::*;
+
+    #[test]
+    fn answer_lines_repeating_the_card_are_dropped() {
+        let card = |topic: &str| crate::contracts::UiCard::SummaryCard { id: "c".into(), topic: topic.into(), title: "T".into(), status: None, summary: None, fields: vec![json!({"label": "Price", "value": "$410"})], link_url: None, link_label: None };
+        let text = "Price is now $410.\nConfirm the old list first.".to_string();
+        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
+        assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
+        assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
+    }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;

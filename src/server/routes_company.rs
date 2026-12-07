@@ -428,60 +428,7 @@ pub(super) fn try_route_company_work(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
-        ("POST", "/api/offers/analyze") => {
-            let eff = effective_cfg(state, runtime);
-            let lib = state.library.lock().unwrap().clone();
-            let suite = library::load_suite(&runtime.cfg.data_dir);
-            let analysis = proactive_offers::analyze_proactive_offers(
-                &eff,
-                &person.id,
-                &suite,
-                &lib,
-                Some(&state.events),
-            );
-            let mut resp = analysis.to_json();
-            if let Some(ref spec) = analysis.proposed_tool {
-                let name = spec["tool_name"].as_str().unwrap_or("");
-                let description = spec["tool_description"].as_str().unwrap_or("");
-                let params = string_list(&spec["params"]);
-                let source = spec["source"].as_str().unwrap_or("").to_string();
-                match parse_tool_tests(&spec["tests"]).and_then(|tests| {
-                    tool_builder::stage_tool_for_approval(
-                        &root_cfg.data_dir,
-                        &runtime.cfg,
-                        &person.id,
-                        "",
-                        name,
-                        description,
-                        params,
-                        source,
-                        tests,
-                    )
-                }) {
-                    Ok(pkg) => {
-                        proactive_offers::emit_notification(
-                            &runtime.cfg.data_dir,
-                            Some(&state.events),
-                            &person.id,
-                            "approval_parked",
-                            &format!("Would this help? New tool: {}", pkg.name),
-                            &format!(
-                                "{}/{} sandbox tests passed. Approve to install and share.",
-                                pkg.test_report.passed, pkg.test_report.total
-                            ),
-                            "decision",
-                            &pkg.decision_id,
-                        );
-                        resp["staged_tool"] = pkg.to_json();
-                        resp["staged_decision_id"] = json!(pkg.decision_id);
-                    }
-                    Err(e) => {
-                        resp["staged_error"] = json!(e);
-                    }
-                }
-            }
-            respond_json(stream, 200, &resp)
-        }
+        ("POST", "/api/offers/analyze") => respond_json(stream, 200, &analyze_and_stage(state, runtime, &person.id)),
         ("POST", path) if path.starts_with("/api/offers/") => {
             let rest = path.trim_start_matches("/api/offers/");
             let (id, action) = match rest.rsplit_once('/') {
@@ -524,11 +471,18 @@ pub(super) fn try_route_company_work(
                         if !exists {
                             return Some(respond_err(stream, 404, "library item not found"));
                         }
+                        // A routine brings the tools its steps use.
+                        let mut ids = {
+                            let lib = state.library.lock().unwrap();
+                            lib.get(item_id).map(|i| crate::upkeep::named_tools(&lib, &i.instructions)).unwrap_or_default()
+                        };
+                        ids.push(item_id.to_string());
                         library::with_suite_lock(&runtime.cfg.data_dir, || {
                             let mut suite = library::load_suite(&runtime.cfg.data_dir);
-                            if suite.install(item_id) {
-                                library::save_suite(&runtime.cfg.data_dir, &suite);
+                            for id in &ids {
+                                suite.install(id);
                             }
+                            library::save_suite(&runtime.cfg.data_dir, &suite);
                         });
                         made = Some(json!({"installed": item_id}));
                     } else if kind == "build_tool" {
@@ -646,18 +600,33 @@ pub(super) fn try_route_company_work(
                             }
                             made = Some(json!({ "plugin_id": pid, "open_plugins": true }));
                         }
+                    } else if kind == "share_workflow" {
+                        let mut lib = state.library.lock().unwrap();
+                        match crate::upkeep::publish_workflow(&mut lib, &offer, &person.id) {
+                            Ok(item) => {
+                                lib.save(&root_cfg.data_dir);
+                                library::with_suite_lock(&runtime.cfg.data_dir, || {
+                                    let mut suite = library::load_suite(&runtime.cfg.data_dir);
+                                    suite.install(&item.id);
+                                    library::save_suite(&runtime.cfg.data_dir, &suite);
+                                });
+                                made = Some(item.to_json());
+                            }
+                            Err(e) => return Some(respond_err(stream, 400, &e)),
+                        }
                     } else if kind == "repeat_task" {
                         let template = offer["template"].as_str().unwrap_or("");
                         let short: String = template.chars().take(48).collect();
                         let name = format!("One-tap: {short}");
                         let mut lib = state.library.lock().unwrap();
-                        match lib.publish_app(
+                        let same = lib.items.iter().find(|i| i.kind == "app" && i.template == template).cloned();
+                        match same.map(Ok).unwrap_or_else(|| lib.publish_app(
                             &name,
                             "Created from an offer: work this person kept asking for, as a one-tap app.",
                             template.to_string(),
                             Vec::new(),
                             &person.id,
-                        ) {
+                        )) {
                             Ok(item) => {
                                 lib.save(&root_cfg.data_dir);
                                 library::with_suite_lock(&runtime.cfg.data_dir, || {
@@ -1921,3 +1890,45 @@ pub(super) fn try_route_company_work(
     })
 }
 
+
+/// Looks for work worth a tool; a tool the model writes is run against its own tests before anyone
+/// is asked about it.
+pub(super) fn analyze_and_stage(state: &AppState, runtime: &PersonRuntime, person_id: &str) -> Value {
+    let eff = effective_cfg(state, runtime);
+    let lib = state.library.lock().unwrap().clone();
+    let suite = library::load_suite(&runtime.cfg.data_dir);
+    let analysis = proactive_offers::analyze_proactive_offers(&eff, person_id, &suite, &lib, Some(&state.events));
+    let mut resp = analysis.to_json();
+    let Some(ref spec) = analysis.proposed_tool else { return resp };
+    let text = |k: &str| spec[k].as_str().unwrap_or("");
+    match parse_tool_tests(&spec["tests"]).and_then(|tests| {
+        tool_builder::stage_tool_for_approval(
+            &state.cfg.data_dir,
+            &runtime.cfg,
+            person_id,
+            "",
+            text("tool_name"),
+            text("tool_description"),
+            string_list(&spec["params"]),
+            text("source").to_string(),
+            tests,
+        )
+    }) {
+        Ok(pkg) => {
+            proactive_offers::emit_notification(
+                &runtime.cfg.data_dir,
+                Some(&state.events),
+                person_id,
+                "approval_parked",
+                &format!("Would this help? New tool: {}", pkg.name),
+                &format!("I tried it on {} examples and {} worked. Approve to add and share it.", pkg.test_report.total, pkg.test_report.passed),
+                "decision",
+                &pkg.decision_id,
+            );
+            resp["staged_tool"] = pkg.to_json();
+            resp["staged_decision_id"] = json!(pkg.decision_id);
+        }
+        Err(e) => resp["staged_error"] = json!(e),
+    }
+    resp
+}

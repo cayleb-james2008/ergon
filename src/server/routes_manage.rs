@@ -109,6 +109,7 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
             }
         });
         crate::duties::improve_cycle(&office, now);
+        super::routes_improve::library_cycle(&st, now, false);
         crate::import::sync_due(&st.cfg.data_dir, now, |title, body| {
             for u in &admins {
                 let person = st.people.read().unwrap().people.iter().find(|p| p.id == u.person_id).cloned();

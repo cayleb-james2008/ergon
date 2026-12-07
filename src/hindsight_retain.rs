@@ -193,6 +193,8 @@ mod tests {
             proof_count: 1,
             source_session_id: "main".into(),
             superseded_by: None,
+            occurred_start_ms: None,
+            occurred_end_ms: None,
             created_ms: updated_ms,
             updated_ms,
         }

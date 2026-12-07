@@ -1,0 +1,513 @@
+{
+ "weeks": 6,
+ "seed": 1,
+ "real_model": false,
+ "library": {
+  "dental": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 2,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 3,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 4,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 5,
+     "jobs": 12,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 12,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "law": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 2,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 3,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 4,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 5,
+     "jobs": 12,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 12,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "framing": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 2,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 3,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 4,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 5,
+     "jobs": 12,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 12,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "shop": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 2,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 3,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 4,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 5,
+     "jobs": 9,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 9,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "accounting": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 2,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 3,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 4,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 5,
+     "jobs": 9,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 9,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "school": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 2,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 3,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 4,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 5,
+     "jobs": 12,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 12,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "agency": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 2,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 3,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 4,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 5,
+     "jobs": 12,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 12,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "pantry": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 2,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 3,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 4,
+     "jobs": 9,
+     "solved": 3
+    },
+    {
+     "week": 5,
+     "jobs": 9,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 9,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "restaurant": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 2,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 3,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 4,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 5,
+     "jobs": 12,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 12,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "solo": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 3,
+     "solved": 1
+    },
+    {
+     "week": 2,
+     "jobs": 3,
+     "solved": 1
+    },
+    {
+     "week": 3,
+     "jobs": 3,
+     "solved": 1
+    },
+    {
+     "week": 4,
+     "jobs": 3,
+     "solved": 1
+    },
+    {
+     "week": 5,
+     "jobs": 3,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 3,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  },
+  "furniture": {
+   "weeks": [
+    {
+     "week": 1,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 2,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 3,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 4,
+     "jobs": 12,
+     "solved": 4
+    },
+    {
+     "week": 5,
+     "jobs": 12,
+     "solved": 0
+    },
+    {
+     "week": 6,
+     "jobs": 12,
+     "solved": 0
+    }
+   ],
+   "events": {
+    "promoted": 1
+   },
+   "built": [
+    "Old Export",
+    "Price Reader",
+    "Row Totals",
+    "Spare Helper"
+   ],
+   "resting": [],
+   "shared_with_all": [],
+   "routine_in_library": false
+  }
+ }
+}
