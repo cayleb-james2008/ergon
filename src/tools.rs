@@ -1287,6 +1287,9 @@ fn execute_tool_with_scope(
             let connector_id = match args["connector_id"].as_str().or_else(|| args["id"].as_str()).map(str::trim).filter(|s| !s.is_empty()) {
                 Some(id) => id,
                 None => {
+                    if crate::records::has_pending_tool_offer(&cfg.data_dir, args["_thread"].as_str().unwrap_or("")) {
+                        return Err("Not yet: the new tool still waits for your person's yes. Do NOT queue any entries by hand; tell them it waits on the card and finish with done. The task carries on after the yes.".to_string());
+                    }
                     route_id = route_connector(cfg, args["url"].as_str().ok_or("invoke_connector needs args.connector_id, or args.url of a web app's route")?, args["method"].as_str())?;
                     &route_id
                 }

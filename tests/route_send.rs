@@ -48,6 +48,10 @@ fn a_web_apps_route_gets_the_row_only_after_approve() {
     std::thread::sleep(std::time::Duration::from_millis(80));
 
     let args = json!({"url": format!("http://{app}/api/receive"), "payload": {"po": "PO-7", "qty": 3}, "_thread": "t1"});
+    let offer = ergon_rs::records::add_decision_with(&cfg.data_dir, "tool_offer", "Would this help? New tool: x", None, "t1", json!({"tool_name": "x"}));
+    let err = tools::execute_tool(&cfg, "invoke_connector", &args).unwrap_err();
+    assert!(err.contains("waits for your person's yes"), "{err}");
+    let _ = ergon_rs::records::resolve_decision(&cfg, &offer, false);
     let out = tools::execute_tool(&cfg, "invoke_connector", &args).unwrap();
     assert!(out.contains("parked for your person's approval"), "{out}");
     let id = out.split("decision ").nth(1).unwrap().split(')').next().unwrap().to_string();

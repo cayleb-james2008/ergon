@@ -529,6 +529,11 @@ pub fn add_decision_with(
     id
 }
 
+/// Whether this chat still has a "Would this help?" tool card nobody has answered.
+pub fn has_pending_tool_offer(person_data_dir: &Path, thread_id: &str) -> bool {
+    !thread_id.is_empty() && load_decisions(person_data_dir).iter().any(|d| d["status"] == "pending" && d["kind"] == "tool_offer" && d["thread_id"] == thread_id)
+}
+
 /// A newer try of the same tool replaces its earlier card, so the person sees one question per tool.
 pub fn replace_pending_tool_offers(person_data_dir: &Path, tool_name: &str) {
     with_records_lock(person_data_dir, || {
