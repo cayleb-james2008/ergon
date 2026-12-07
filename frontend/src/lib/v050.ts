@@ -280,6 +280,9 @@ export type SwarmSummary = {
   updated_ms?: number;
   worker_count?: number;
   active_workers?: number;
+  /** Helpers started (the lead not counted) and how many are working. */
+  member_count?: number;
+  working_count?: number;
   stage_label?: string;
 };
 

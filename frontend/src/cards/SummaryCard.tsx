@@ -49,7 +49,9 @@ export function SummaryCard({ card }: { card: SummaryCardData }) {
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogContent className="flex h-[85vh] max-w-4xl flex-col gap-3 p-4">
               <DialogTitle className="pr-8 text-base font-medium text-ink">{scrubUserText(card.title)}</DialogTitle>
-              <ToolFrame name={card.title} url={card.link_url} className="min-h-0 w-full flex-1 rounded-lg border border-hairline bg-surface" />
+              {card.link_url.startsWith("/api/site/preview/")
+                ? <iframe title={card.title} src={card.link_url} sandbox="allow-scripts allow-forms" className="min-h-0 w-full flex-1 rounded-lg border border-hairline bg-white" />
+                : <ToolFrame name={card.title} url={card.link_url} className="min-h-0 w-full flex-1 rounded-lg border border-hairline bg-surface" />}
             </DialogContent>
           </Dialog>
         </>
