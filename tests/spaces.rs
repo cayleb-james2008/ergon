@@ -276,7 +276,8 @@ fn a_guests_own_agent_works_in_the_hosts_folder_and_each_change_is_named_and_can
     });
     let answer = s["messages"].as_array().unwrap().iter().find(|m| m["role"] == "assistant").unwrap();
     assert_eq!(answer["by"], c.ids[2].as_str(), "the answer is marked as Bob's agent's");
-    let ch = s["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "plan.md").unwrap();
+    // The change is written down just after the answer is posted, so wait for it rather than assume.
+    let ch = wait("the change to be recorded", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "plan.md").cloned());
     assert_eq!((ch["op"].as_str(), ch["by"].as_str(), ch["name"].as_str()), (Some("create"), Some(c.ids[2].as_str()), Some("Bob")));
 
     // Bob's agent edits the file again; the host puts back "the last thing Bob did" in plain words.
