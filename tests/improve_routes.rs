@@ -33,7 +33,7 @@ fn a_change_request_is_filed_decided_ticketed_and_logged_and_the_pause_switch_st
     std::thread::sleep(Duration::from_millis(60));
 
     // Someone's agent notices a confusing screen and files a change request.
-    let (st, p) = call(addr, "POST", "/api/improve/proposals", &json!({"kind": "app_change", "target": "screen:invoices", "title": "The Send button is hard to find on the invoice screen", "why": "Four people asked where to send an invoice", "after": "Move Send next to Save.", "evidence": ["4 retries", "2 support requests"]}));
+    let (st, p) = call(addr, "POST", "/api/improve/proposals", &json!({"kind": "app_change", "target": "screen:invoices", "title": "The Send button is hard to find on the invoice screen", "why": "Four people asked where to send an invoice", "after": "Move Send next to Save. ".repeat(80), "evidence": ["4 retries", "2 support requests"]}));
     assert_eq!(st, 200, "{p}");
     assert_eq!(p["status"], "ready", "nothing to replay, so it goes straight to a person: {p}");
     let id = p["id"].as_str().unwrap().to_string();
