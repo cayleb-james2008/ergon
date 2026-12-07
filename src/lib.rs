@@ -3659,6 +3659,10 @@ fn run_loop(
         let (reply, call_usage) =
             match call_model_with_usage_streaming(cfg, &session, &messages, stream_target) {
             Ok(v) => v,
+            // After real work, plain words with no call syntax are the answer itself: no second call to say it again.
+            Err(e) if !last_tool.is_empty() && e.starts_with(llm::NOT_JSON) && !e.contains(['{', '<']) && e.len() < 1500 => {
+                (json!({ "done": true, "summary": e[llm::NOT_JSON.len()..].trim() }), llm::ModelCallUsage::default())
+            }
             Err(e) if e.starts_with(llm::NOT_JSON) && json_retries < 4 => {
                 // Thrown-away replies cost real time and were invisible: say how long this one took.
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
