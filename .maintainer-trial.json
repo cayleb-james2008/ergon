@@ -1,5 +1,5 @@
 {
-  "title": "Drill: a fix that is only a new test",
-  "body": "Pipeline drill with no AI in the fixing step.",
-  "inject": "evidence/maintainer/good-fix.patch"
+  "title": "A batch of calls the model names multi is refused",
+  "body": "Sometimes the model groups several tool calls under a call named multi instead of calls, either as plain JSON or in the tagged format. Ergon answers that multi is an unknown tool and the whole turn is lost. It should run the batch exactly as it runs one named calls, in both formats.",
+  "plant": "evidence/maintainer/plant-multi.patch"
 }
