@@ -56,6 +56,7 @@ pub use llm::{
 };
 pub mod logging;
 pub mod mcp;
+pub mod allowance;
 pub mod model_router;
 pub mod pipelines;
 pub mod plugin_cloud;
@@ -3468,7 +3469,7 @@ fn park_budget_gate_decision(
         .unwrap_or_else(|| {
             created = true;
             let summary = format!(
-                "Retainer budget gate reached for '{}' (${:.4} spent of ${:.2} budget)",
+                "Budget limit reached for {} (${:.4} spent of ${:.2} limit)",
                 gate.engagement_name, spent_usd, gate.retainer_budget_usd
             );
             records::add_decision_with(
@@ -3487,11 +3488,11 @@ fn park_budget_gate_decision(
             )
         });
     let msg = format!(
-        "Paused at retainer budget gate for '{}' (${:.4} spent of ${:.2} budget) — approve decision {} in Decisions to continue.",
+        "Paused at the budget limit for {} (${:.4} spent of ${:.2} limit) — approve decision {} in Decisions to continue.",
         gate.engagement_name, spent_usd, gate.retainer_budget_usd, did
     );
     let impact = format!(
-        "Retainer budget threshold reached (${:.2} limit).",
+        "Budget limit reached (${:.2}).",
         gate.retainer_budget_usd
     );
     let card = ui_cards::permission_gate_card(
@@ -5004,7 +5005,20 @@ fn run_agent_inner(
         })
         .unwrap_or(0.0);
 
-    let budget_gate_cfg = active_eng.as_ref().and_then(|(e, _)| {
+    let allowance_gate = allowance::tightest(
+        &model_router::load_routing_policy(&ctx.root_data_dir),
+        &records::load_usage_ledger(&cfg.data_dir),
+        records::now_millis(),
+    )
+    .filter(|w| !(w.reached() && records::consume_approved_budget_gate(&cfg.data_dir, "allowance").is_some()))
+    .map(|w| BudgetGateCfg {
+        engagement_id: "allowance".to_string(),
+        engagement_name: format!("your {}", w.label),
+        client_id: String::new(),
+        retainer_budget_usd: w.limit_usd,
+        prior_spent_usd: w.spent_usd,
+    });
+    let budget_gate_cfg = allowance_gate.or_else(|| active_eng.as_ref().and_then(|(e, _)| {
         if e.retainer_budget_usd <= 0.0 {
             return None;
         }
@@ -5020,7 +5034,7 @@ fn run_agent_inner(
             retainer_budget_usd: e.retainer_budget_usd,
             prior_spent_usd,
         })
-    });
+    }));
 
     let mut run_usage = records::RunUsage {
         model_id: cfg.model_id.clone(),
