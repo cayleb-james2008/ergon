@@ -149,7 +149,7 @@ TASKS = [
                  "Receiving Log is a program on my computer. For now I want a list of exactly what to type for each line, saved as receiving-to-enter.csv, and I will check it before anything is typed in. A reusable tool is fine.",
         "expect": ["PO-8101", "PO-8102", "PO-8103", "Damaged", "BC-4", "RC-8"],
         "reject": [],
-        "correct": "Please put the columns in the same order as the Receiving Log form: PO number, Item, Qty received, Condition.",
+        "correct": "Please put Condition first, then PO number, Item, Qty received, so damaged lines stand out.",
     },
     {
         "name": "late-deliveries-from-agent-video",

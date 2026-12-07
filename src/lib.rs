@@ -3783,7 +3783,7 @@ fn run_loop(
                     messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
                     messages.push(json!({
                         "role": "user",
-                        "content": "You called no tool, so those names and numbers did not come from the company's records. Look them up now with query_company_db (or import_records, board, query_table) and answer only from what it returns; if nothing is there, say so."
+                        "content": "You called no tool, so those names and numbers did not come from the company's records. Look them up now with query_company_db (or import_records, board, query_table) and answer only from what it returns; if nothing is there, say so. Do not mention this check in your answer: just give the answer."
                     }));
                     continue;
                 }
