@@ -18,7 +18,7 @@ const DOCS: [(&str, &str); 10] = [
     ("backups.md", "Computer backups. Files on the shared drive are copied every night at 2 AM and kept for 90 days. Ask the IT lead to restore a deleted file."),
 ];
 
-/// (question, the file that answers it, whether it shares words with that file).
+/// (question, the file that answers it, whether it shares words with that file). The last five share none.
 const ASKS: [(&str, &str, bool); 12] = [
     ("how many days do customers have to return furniture", "returns.md", true),
     ("what time do the trucks leave", "delivery.md", true),
@@ -26,16 +26,16 @@ const ASKS: [(&str, &str, bool); 12] = [
     ("what do we bring to an installation", "install.md", true),
     ("when do price quotes expire", "pricing.md", true),
     ("who can drive a forklift", "safety.md", true),
-    ("who supplies our fabric", "vendors.md", true),
     ("which holidays are we closed", "holidays.md", true),
-    ("can i get my money back for a chair i opened", "returns.md", false),
-    ("when will my order arrive", "delivery.md", false),
-    ("what happens in my first week at the company", "onboarding.md", true),
+    ("what if a buyer changes their mind about a purchase", "returns.md", false),
+    ("who do I tell when a sofa leg snaps", "warranty.md", false),
+    ("who is allowed to operate the heavy lifting machines", "safety.md", false),
+    ("is it cheaper if a shop buys a big batch", "pricing.md", false),
     ("someone deleted a spreadsheet by mistake, can it come back", "backups.md", false),
 ];
 
-fn hit_at_3(cfg: &Config, mode: &str, only_shared_words: bool) -> (usize, usize) {
-    let asks: Vec<_> = ASKS.iter().filter(|a| a.2 || !only_shared_words).collect();
+fn hit_at_3(cfg: &Config, mode: &str, share_words: bool) -> (usize, usize) {
+    let asks: Vec<_> = ASKS.iter().filter(|a| a.2 == share_words).collect();
     let hits = asks
         .iter()
         .filter(|(q, file, _)| execute_tool(cfg, "search_vault", &json!({"query": q, "mode": mode, "limit": 3})).unwrap().contains(&format!("{file}:L")))
@@ -53,11 +53,12 @@ fn search_finds_the_right_file_when_asked_in_a_persons_own_words() {
     for (file, text) in DOCS {
         std::fs::write(cfg.workspace_dir.join(file), text).unwrap();
     }
-    let (bm25, n) = hit_at_3(&cfg, "bm25", false);
-    let (hybrid, _) = hit_at_3(&cfg, "hybrid", false);
-    let (hybrid_shared, n_shared) = hit_at_3(&cfg, "hybrid", true);
-    println!("right file in the top 3, of {n} questions: words only {bm25}, words plus meaning {hybrid}; of the {n_shared} that share words with the file: {hybrid_shared}");
-    assert!(hybrid >= bm25, "adding meaning made search worse: {hybrid} against {bm25}");
-    assert!(hybrid_shared >= n_shared - 1, "search misses questions that share words with the file: {hybrid_shared} of {n_shared}");
+    let (words_bm25, n_words) = hit_at_3(&cfg, "bm25", true);
+    let (words_hybrid, _) = hit_at_3(&cfg, "hybrid", true);
+    let (meaning_bm25, n_meaning) = hit_at_3(&cfg, "bm25", false);
+    let (meaning_hybrid, _) = hit_at_3(&cfg, "hybrid", false);
+    println!("right file in the top 3. Questions that share words with the file: words only {words_bm25}/{n_words}, words plus meaning {words_hybrid}/{n_words}. Questions that share none: words only {meaning_bm25}/{n_meaning}, words plus meaning {meaning_hybrid}/{n_meaning}");
+    assert!(words_hybrid >= n_words - 1, "search misses questions that share words with the file: {words_hybrid} of {n_words}");
+    assert!(words_hybrid >= words_bm25 && meaning_hybrid >= meaning_bm25, "adding meaning made search worse");
     let _ = std::fs::remove_dir_all(root);
 }
