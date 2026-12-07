@@ -266,11 +266,14 @@ export function useErgonState() {
   }, []);
 
   // Back from Microsoft's or Google's sign-in page.
+  const [signedBack, setSignedBack] = useState(false);
+  const [booted, setBooted] = useState(false);
   useEffect(() => {
     const url = new URL(window.location.href);
     const connected = url.searchParams.get("plugin_connected");
     const error = url.searchParams.get("plugin_oauth_error");
     if (!connected && !error) return;
+    if (connected && url.searchParams.get("face") === "chat") setSignedBack(true);
     if (connected) toast.success(`${connected === "google" ? "Google" : "Microsoft"} is connected. Your agent can use your mail and calendar now.`);
     else toast.error("The sign-in did not finish. Please try again.", { description: scrubUserText(error ?? "") });
     url.searchParams.delete("plugin_connected");
@@ -317,6 +320,7 @@ export function useErgonState() {
         setFace((cur) => (cur === "manage" ? "today" : cur));
       }
       landedRef.current = true;
+      setBooted(true);
       if (b.main_thread) {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
@@ -776,6 +780,13 @@ export function useErgonState() {
     },
     [attachments, draft, threadId]
   );
+
+  // Signed in from a chat card: pick the task back up, no need to ask again.
+  useEffect(() => {
+    if (!signedBack || !booted) return;
+    setSignedBack(false);
+    void sendMessage("I'm signed in now. Please carry on with what I asked.");
+  }, [signedBack, booted, sendMessage]);
 
   const cancelRun = useCallback(async () => {
     if (!activeRunId) {

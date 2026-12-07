@@ -715,15 +715,35 @@ pub fn prompt_summary(person_data_dir: &Path) -> String {
             ("microsoft", "Microsoft 365 mail, calendar and files", "outlook-mail"),
             ("google", "Gmail, Google Calendar and Drive", "google-gmail"),
         ] {
-            let signed_in = arr.iter().any(|p| p["oauth_provider"] == provider && p["oauth_connected"] == true);
-            if !signed_in && plugin_cloud::is_provider_configured(&root, provider) {
+            if !oauth_signed_in(arr, provider) && plugin_cloud::is_provider_configured(&root, provider) {
                 lines.push(format!(
-                    "         - {label}: your person has NOT signed in yet. When a task needs it, call {call} read_inbox once (that shows them a sign-in button), then finish and say so."
+                    "         - {label}: your person has NOT signed in yet. When a task needs it, call {call} read_inbox once (that shows them a sign-in button), do the rest of the ask, and say in one sentence that this part waits for the button."
                 ));
             }
         }
     }
     lines.join("\n")
+}
+
+fn oauth_signed_in(plugins: &[Value], provider: &str) -> bool {
+    plugins.iter().any(|p| p["oauth_provider"] == provider && p["oauth_connected"] == true)
+}
+
+/// Apps the task names that the company has set up and this person has not signed in to yet:
+/// `(plugin id, plain name)`. The chat shows their sign-in button before the agent starts.
+pub fn signin_wanted(person_data_dir: &Path, task: &str) -> Vec<(&'static str, &'static str)> {
+    let data = list_plugins_json(person_data_dir);
+    let Some(arr) = data["plugins"].as_array() else { return Vec::new() };
+    let root = records::infer_root_data_dir(person_data_dir);
+    let low = task.to_ascii_lowercase();
+    let apps = [
+        ("microsoft", "outlook-mail", "Outlook", &["outlook", "microsoft", "m365", "office 365", "onedrive", "sharepoint", "hotmail"][..]),
+        ("google", "google-gmail", "Gmail", &["gmail", "google", "gdrive", "g suite"][..]),
+    ];
+    let set_up: Vec<_> = apps.iter().filter(|a| plugin_cloud::is_provider_configured(&root, a.0) && !oauth_signed_in(arr, a.0)).collect();
+    // "my email" with both suites open is ambiguous: wait for the person to say which.
+    let generic = set_up.len() == 1 && low.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "email" | "emails" | "mail" | "inbox" | "calendar"));
+    set_up.into_iter().filter(|a| generic || a.3.iter().any(|w| low.contains(w))).map(|a| (a.1, a.2)).collect()
 }
 
 /// The actions of one listed plugin, with what each takes.
@@ -968,7 +988,7 @@ pub fn execute_plugin_action(
         }
         return Err(match plugin_cloud::provider_for_plugin(&spec.id) {
             Some(p) if plugin_cloud::is_provider_configured(&records::infer_root_data_dir(&cfg.data_dir), p) => format!(
-                "{} is not signed in yet. Your person now sees a sign-in button in this chat: finish, and tell them in one sentence to press it and ask again.",
+                "{} is not signed in yet. Your person now sees a sign-in button in this chat: do every other part of the ask, then say in one sentence that this part waits for the button.",
                 spec.name
             ),
             _ => format!("{} is not connected, and an administrator has to set it up for the company first. Do not retry it in this task: tell your person and do the rest from their files.", spec.name),

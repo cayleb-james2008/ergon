@@ -1,17 +1,14 @@
 import { useState, type FormEvent } from "react";
-import { Download, Eye, FileText, Globe, MessageSquarePlus, X } from "lucide-react";
+import { Download, Eye, FileText, MessageSquarePlus, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tag } from "@/parts";
 import {
   annotateDeliverable,
-  publishInteractiveArtifact,
   type DeliverableAnnotation,
-  type InteractiveArtifactPayload,
 } from "@/lib/api";
 import { scrubUserText, type DeliverableCardData } from "@/lib/v050";
-import { PublishedLinks } from "@/cards/PublishedLinks";
 
 export function DeliverableCard({
   card,
@@ -21,36 +18,10 @@ export function DeliverableCard({
   onOpenFile: (path: string) => void;
 }) {
   const kindLabel = card.file_kind || card.kind_label || "deliverable";
-  const [publishing, setPublishing] = useState(false);
-  const [published, setPublished] = useState<InteractiveArtifactPayload | null>(null);
   const [commentOpen, setCommentOpen] = useState(false);
   const [commentDraft, setCommentDraft] = useState("");
   const [savingComment, setSavingComment] = useState(false);
   const [annotations, setAnnotations] = useState<DeliverableAnnotation[]>([]);
-
-  const handlePublishInteractive = async () => {
-    setPublishing(true);
-    const md = [
-      `# ${scrubUserText(card.title)}`,
-      card.summary ? scrubUserText(card.summary) : "",
-      card.citations.length > 0 ? `Sources: ${card.citations.join(", ")}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    const res = await publishInteractiveArtifact({
-      title: scrubUserText(card.title),
-      summary: scrubUserText(card.summary),
-      markdown: md,
-      source_path: card.path,
-    });
-    setPublishing(false);
-    if (res.ok) {
-      setPublished(res.data);
-      toast.success("Shared as a page.");
-    } else {
-      toast.error(res.error || "Could not share it as a page.");
-    }
-  };
 
   const handleSubmitComment = async (e: FormEvent) => {
     e.preventDefault();
@@ -104,9 +75,6 @@ export function DeliverableCard({
         </div>
       )}
 
-      {published && (
-        <div className="mt-3"><PublishedLinks page={published} /></div>
-      )}
 
       {annotations.length > 0 && (
         <ul className="mt-2.5 flex flex-col gap-1.5">
@@ -163,15 +131,6 @@ export function DeliverableCard({
             Download
           </a>
         )}
-        <Button
-          variant="outline"
-          size="sm"
-          loading={publishing}
-          onClick={() => void handlePublishInteractive()}
-        >
-          <Globe className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-          Share as a page
-        </Button>
         <Button
           variant="ghost"
           size="sm"

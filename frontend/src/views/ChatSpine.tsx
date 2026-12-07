@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
-import { CalendarClock, Check, Clock, Globe, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
+import { CalendarClock, Check, Clock, PanelsTopLeft, Paperclip, Play, Plus, Send, Share2, Sparkles, Square, Target, Users, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
@@ -22,13 +22,11 @@ import {
   createGoal,
   getGoals,
   getPlaybookRecommendations,
-  publishInteractiveArtifact,
   quickScheduleRoutine,
   shareBreakthrough,
   stopGoal,
   tickGoal,
   type GoalLoop,
-  type InteractiveArtifactPayload,
   type PlaybookRecommendation,
 } from "@/lib/api";
 import {
@@ -39,7 +37,6 @@ import {
   type UiCardActionPayload,
 } from "@/lib/v050";
 import { cn } from "@/lib/utils";
-import { PublishedLinks } from "@/cards/PublishedLinks";
 
 const FALLBACK_STARTERS: PlaybookRecommendation[] = [
   {
@@ -165,8 +162,6 @@ export function ChatSpine({
   const [scheduleName, setScheduleName] = useState("");
   const [scheduling, setScheduling] = useState(false);
   const [scheduledIds, setScheduledIds] = useState<Record<string, string>>({});
-  const [publishingMsgId, setPublishingMsgId] = useState<string | null>(null);
-  const [publishedByMsg, setPublishedByMsg] = useState<Record<string, InteractiveArtifactPayload>>({});
 
   const [goalPanelOpen, setGoalPanelOpen] = useState(false);
   const [goals, setGoals] = useState<GoalLoop[]>([]);
@@ -409,22 +404,6 @@ export function ChatSpine({
                   setActiveAction({ msgId: msg.id, mode: "schedule" });
                 };
 
-                const handlePublishInteractiveReply = async () => {
-                  setPublishingMsgId(msg.id);
-                  const res = await publishInteractiveArtifact({
-                    title: summarizeForTitle(prevUserPrompt),
-                    summary: summarizeForTitle(msg.content),
-                    markdown: msg.content,
-                  });
-                  setPublishingMsgId(null);
-                  if (res.ok) {
-                    setPublishedByMsg((prev) => ({ ...prev, [msg.id]: res.data }));
-                    toast.success("Shared as a page.");
-                  } else {
-                    toast.error(res.error || "Could not share it as a page.");
-                  }
-                };
-
                 const submitShare = async (e: FormEvent) => {
                   e.preventDefault();
                   if (!shareChecked || !shareTitle.trim() || !shareSummary.trim() || !shareSteps.trim()) return;
@@ -550,23 +529,7 @@ export function ChatSpine({
                             </span>
                           </Button>
 
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            loading={publishingMsgId === msg.id}
-                            onClick={() => void handlePublishInteractiveReply()}
-                            className="h-7 gap-1.5 px-2 text-xs text-ink-2 hover:text-ink"
-                          >
-                            <Globe className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                            <span>
-                              {publishedByMsg[msg.id] ? "Update shared page" : "Share as a page"}
-                            </span>
-                          </Button>
                         </div>
-
-                        {publishedByMsg[msg.id] && (
-                          <PublishedLinks page={publishedByMsg[msg.id]} />
-                        )}
 
                         {isSharing && (
                           <form
