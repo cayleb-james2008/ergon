@@ -454,6 +454,20 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
     Ok(context)
 }
 
+/// Rune names a missing method only by hash and a moved value only by its slot, which tells a model nothing.
+fn with_rune_hint(e: String) -> String {
+    let hint = if e.contains("Missing instance function") {
+        " (that method does not exist in Rune: strings have trim, split, contains, starts_with, ends_with, replace, to_lowercase, to_uppercase, len, parse::<f64>() and parse::<i64>(); split gives an iterator, so add .collect::<Vec>() before indexing)"
+    } else if e.contains("Cannot read, value is") || e.contains("Cannot take") {
+        " (a value was used again after it was handed to a function or loop, which moves it: pass a copy with .clone(), for example host_workspace_write(path, text.clone()) or for row in rows.clone())"
+    } else if e.contains("DISPLAY_FMT") && e.contains("Option") {
+        " (an Option cannot go into a `...${x}` string: take the value out first with x.unwrap_or(\"\") or match on Some/None)"
+    } else {
+        ""
+    };
+    format!("{e}{hint}")
+}
+
 fn format_rune_diagnostics(
     err: impl std::fmt::Display,
     diagnostics: &rune::Diagnostics,
@@ -548,17 +562,8 @@ where
         rune::alloc::limit::with(RUNE_MEMORY_LIMIT_BYTES, move || vm.call(["main"], args)),
     )
     .call()
-    .map_err(|e| {
-        let e = e.to_string();
-        // Rune names a missing method only by hash, which tells a model nothing.
-        let hint = if e.contains("Missing instance function") {
-            " (that method does not exist in Rune: strings have trim, split, contains, starts_with, ends_with, replace, to_lowercase, to_uppercase, len, parse::<f64>() and parse::<i64>(); split gives an iterator, so add .collect::<Vec>() before indexing)"
-        } else {
-            ""
-        };
-        format!("rune skill call failed: {e}{hint}")
-    })?;
-    rune::from_value::<String>(value).map_err(|e| format!("rune skill returned non-string: {e}"))
+    .map_err(|e| format!("rune skill call failed: {}", with_rune_hint(e.to_string())))?;
+    rune::from_value::<String>(value).map_err(|e| format!("rune skill returned non-string: {}", with_rune_hint(e.to_string())))
 }
 
 /// Interpret a file-writing skill's return value. Success is prefixed
