@@ -5345,6 +5345,10 @@ export function actOnProposal(id: string, action: "approve" | "deny" | "undo") {
   return call<ImproveProposal>(`/api/improve/${encodeURIComponent(id)}/${action}`, { method: "POST", body: { reason: "from the Company page" } });
 }
 
+export type LibraryCare = { changes: { ts: number; what: string; id: string; name: string; why: string }[]; resting: { id: string }[]; shared: { id: string }[] };
+export const getLibraryCare = () => call<LibraryCare>("/api/improve/library");
+export const restoreLibraryItem = (id: string) => call<LibraryCare>("/api/improve/library/restore", { method: "POST", body: { id } });
+
 export const twoStepStatus = () => call<{ enabled: boolean }>("/api/auth/two-step");
 export const twoStepBegin = () => call<{ secret: string; otpauth: string }>("/api/auth/two-step/begin", { method: "POST", body: {} });
 export const twoStepConfirm = (code: string) => call<{ enabled: boolean }>("/api/auth/two-step/confirm", { method: "POST", body: { code } });

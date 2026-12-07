@@ -88,7 +88,7 @@ pub(super) fn library_cycle(st: &AppState, now: u64, asked: bool) -> Vec<Value> 
     }
     let people = st.people.read().unwrap().people.clone();
     let dirs: Vec<(Person, std::path::PathBuf)> = people.iter().map(|p| (p.clone(), runtime_for(st, p).cfg.data_dir.clone())).collect();
-    let changes = crate::upkeep::run(&st.cfg.data_dir, &dirs, &mut st.library.lock().unwrap(), now, crate::upkeep::UNUSED_DAYS);
+    // A failing tool gets its rewrite before anything decides to set it aside.
     if crate::improve::auto_propose_on(&st.cfg) {
         let root = effective_cfg(st, &runtime_for(st, &Person { id: "default".into(), name: String::new(), role: String::new() }));
         if root.model_configured() {
@@ -100,7 +100,7 @@ pub(super) fn library_cycle(st: &AppState, now: u64, asked: bool) -> Vec<Value> 
             }
         }
     }
-    changes
+    crate::upkeep::run(&st.cfg.data_dir, &dirs, &mut st.library.lock().unwrap(), now, crate::upkeep::UNUSED_DAYS)
 }
 
 /// Every few minutes: look at the box, test the newest backup, and tell the admins what turned amber or red.

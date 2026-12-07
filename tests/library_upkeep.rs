@@ -134,6 +134,23 @@ fn a_failed_run_leaves_an_example_without_the_content_and_counts_against_the_too
 }
 
 #[test]
+fn a_fix_survives_its_own_successful_uses_and_goes_back_when_people_hit_errors() {
+    let mut c = company("live", &[("ann", "estimator")]);
+    let sandbox = Config { data_dir: c.root.clone(), workspace_dir: c.root.join("w"), memory_path: c.root.join("m.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
+    let id = c.tool("Greeter", r#"pub fn main(path) { "hello" }"#, vec![]);
+    self_improve::add_replay_case(&c.root, self_improve::ReplayCase::from_json(&json!({"artifact_id": id, "artifact_kind": "tool", "case_id": "c", "args": ["x"], "checks": [{"type": "output_contains", "value": "there"}]})).unwrap()).unwrap();
+    assert!(self_improve::evaluate_and_maybe_promote(&c.root, &sandbox, Some(&mut c.lib), &id, "tool", r#"pub fn main(path) { "hello there" }"#, vec!["path".into()], "ann", "friendlier").unwrap().promoted);
+    for who in ["ann", "bo"] {
+        let rec = OutcomeRecord::from_json(&json!({"artifact_id": id, "artifact_kind": "tool", "artifact_version": 2, "person_id": who})).unwrap();
+        assert_eq!(self_improve::record_outcome(&c.root, Some(&mut c.lib), rec).rolled_back_to, None);
+    }
+    for who in ["ann", "bo"] {
+        self_improve::record_failure(&c.root, &mut c.lib, &id, who, "run");
+    }
+    assert_eq!(c.lib.get(&id).unwrap().version, 1);
+}
+
+#[test]
 fn a_change_that_does_worse_on_the_stored_examples_is_undone() {
     let mut c = company("undo", &[("ann", "estimator")]);
     let sandbox = Config { data_dir: c.root.clone(), workspace_dir: c.root.join("w"), memory_path: c.root.join("m.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };

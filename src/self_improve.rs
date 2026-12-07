@@ -841,7 +841,9 @@ fn check_auto_rollback_unlocked(
         .count();
     let denial_rate = denials as f64 / count;
 
-    let score_regressed = mean_score < baseline - 0.10;
+    // A run nobody rated scores 0.70 when it works, so the bar can never sit above that: otherwise
+    // every fix would be undone by its own first successful uses.
+    let score_regressed = mean_score < baseline.min(0.70) - 0.10;
     let high_denial = denial_rate >= 0.50;
     if !score_regressed && !high_denial {
         return (None, None);
