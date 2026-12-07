@@ -7,6 +7,7 @@ itself from the newest release (see README, "Versions and updates").
 ## Unreleased
 
 ### Changed
+- **The company brain holds company knowledge only**: it no longer draws every task anyone asked as a "Recent work" dot. It shows shared notes, rules, people, clients and imported data. What each person asks stays in their own chats and their own agent's brain.
 - **One price book**: the agent in chat now reads the same price book the office desk quotes from (`query_company_db` table `prices`), instead of a separate spreadsheet. A company preset also carries the estimator settings and customer contracts, always arriving in draft mode.
 
 ## 0.51.5 - 2026-12-07
