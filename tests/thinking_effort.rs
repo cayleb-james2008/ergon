@@ -83,6 +83,18 @@ fn a_long_fruitless_search_is_told_to_stop_and_ask() {
 }
 
 #[test]
+fn reading_on_and_on_is_told_to_answer_or_ask() {
+    // Successful reads, each a little different: not a fruitless search and not a repeated call.
+    // The first four come as one batched reply: each still counts as a look.
+    let read = |i: u32| json!({"tool": "read_file", "args": {"path": "stock.csv", "page": i}});
+    let mut replies = vec![json!({"calls": (1..=4).map(read).collect::<Vec<_>>()})];
+    replies.extend((5..=9).map(read));
+    let bodies = run(replies, "Sort out that stock thing");
+    let told = bodies.iter().position(|b| b["messages"].to_string().contains("8 looks in a row")).expect("told to answer or ask");
+    assert_eq!(told, 5, "after the eighth look in a row, once");
+}
+
+#[test]
 fn an_app_answer_with_no_tool_behind_it_is_questioned_once() {
     let made_up = json!({"done": true, "summary": "Pulled last week's orders through Shopify. Top 5: mugs (41), tea (33)..."});
     let honest = json!({"done": true, "summary": "Shopify isn't connected, so I can't pull those orders yet."});
