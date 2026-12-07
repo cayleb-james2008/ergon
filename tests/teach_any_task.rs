@@ -143,7 +143,7 @@ fn learns_from_a_video_asks_builds_tries_keeps_and_takes_a_correction() {
     // 2. The answer: it builds, tests on their example, tries it on copies of their real file, then asks.
     let before = seen.lock().unwrap().len();
     let reply = say(app, "Yes, that's it. Refunds count too for now; this sample should come to 47.50.");
-    const LEARN: &str = "call learn_task first";
+    const LEARN: &str = "call build_tool now";
     assert!(seen.lock().unwrap()[before].contains(LEARN), "the answer to its questions still counts as learning");
     assert!(reply.contains("waiting for your yes"), "{reply}");
     assert_eq!(std::fs::read_to_string(workspace.join("orders.csv")).unwrap(), orders, "their file is untouched");
