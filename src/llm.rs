@@ -1177,6 +1177,10 @@ fn call_model_inner(
 
 pub(crate) fn normalize_model_reply(mut v: Value) -> Value {
     if let Some(obj) = v.as_object_mut() {
+        // A list of calls beats a stray "tool" beside it.
+        if obj.get("calls").is_some_and(Value::is_array) {
+            obj.remove("tool");
+        }
         // Common local-model / OpenAI-function-call aliases:
         // {"name": "write_file", "arguments": {...}} -> {"tool": "write_file", "args": {...}}
         if !obj.contains_key("tool") {
@@ -1297,7 +1301,8 @@ fn tagged_tool_call(s: &str) -> Option<Value> {
 
 /// Every call in a DeepSeek reply, in order: one call as itself, several as {"calls": [...]}.
 fn dsml_calls(s: &str) -> Option<Value> {
-    let marks: Vec<usize> = s.match_indices("invoke name=\"").map(|(i, _)| i).collect();
+    let mut marks: Vec<usize> = s.match_indices("invoke name=\"").chain(s.match_indices("result name=\"")).map(|(i, _)| i).collect();
+    marks.sort_unstable();
     let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| dsml_call(&s[a..*marks.get(n + 1).unwrap_or(&s.len())]))
         .flat_map(|c| match c["calls"].as_array() { Some(list) => list.clone(), None => vec![c] }) // a "calls" wrapper among other calls is just its list
         .collect();
@@ -1310,7 +1315,7 @@ fn dsml_calls(s: &str) -> Option<Value> {
 
 /// DeepSeek's own call format: `<｜DSML｜invoke name="x"><｜DSML｜parameter name="k" string="true">v</｜DSML｜parameter>`.
 fn dsml_call(s: &str) -> Option<Value> {
-    let a = s.find("invoke name=\"")? + 13;
+    let a = s.find("invoke name=\"").or_else(|| s.find("result name=\""))? + 13;
     let name = &s[a..a + s[a..].find('"')?];
     let (mut args, mut rest) = (serde_json::Map::new(), &s[a..]);
     while let Some(p) = rest.find("parameter name=\"") {
@@ -1322,6 +1327,12 @@ fn dsml_call(s: &str) -> Option<Value> {
         let plain = head.contains("string=\"true\"");
         args.insert(key.to_string(), if plain { json!(v) } else { serde_json::from_str(v).unwrap_or(json!(v)) });
         rest = &rest[close..];
+    }
+    // The settings written as one JSON object right inside the tag instead of as parameters.
+    if args.is_empty() {
+        if let Some(Value::Object(o)) = s[a..].find('>').map(|i| &s[a + i + 1..]).and_then(|t| t.find('{').zip(t.rfind('}')).and_then(|(x, y)| serde_json::from_str::<Value>(&t[x..=y]).ok())) {
+            args = o;
+        }
     }
     // invoke name="calls": a list written straight inside the tag, a "calls" parameter, or one parameter per call named for its tool.
     if matches!(name, "calls" | "multi") {
@@ -1507,6 +1518,16 @@ mod tests {
         assert_eq!((m["calls"][0]["tool"].as_str(), m["calls"][1]["args"]["path"].as_str()), (Some("list_dir"), Some("b")));
         let c = parse_model_reply("<｜DSML｜invoke name=\"x\"><｜DSML｜parameter name=\"tool\" string=\"true\">query_table</｜DSML｜parameter><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
         assert_eq!((c["tool"].as_str(), c["args"]["path"].as_str()), (Some("query_table"), Some("a.xlsx")));
+    }
+
+    #[test]
+    fn the_real_broken_deepseek_replies_all_read() {
+        let a = parse_model_reply("\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"calls\">\n<｜DSML｜ parameter name=\"list_dir\" string=\"false\">{\"path\": \".\"}</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n<｜DSML｜ invoke name=\"query_company_db\" string=\"false\">{\"table\": \"mail\", \"query\": \"Pike County\", \"limit\": 20}</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>").unwrap();
+        assert_eq!((a["calls"][0]["tool"].as_str(), a["calls"][1]["tool"].as_str(), a["calls"][1]["args"]["table"].as_str()), (Some("list_dir"), Some("query_company_db"), Some("mail")));
+        let b = parse_model_reply(r#"{"calls":[{"args":{"path":"a.xlsx"},"tool":"read_file"},{"args":{"path":"b.docx"},"tool":"read_file"}],"tool":"read_file"}</truncated>"#).unwrap();
+        assert_eq!(b["calls"].as_array().map(|c| c.len()), Some(2));
+        let c = parse_model_reply("<result name=\"read_file\">\n<parameter name=\"path\">a.xlsx</parameter>\n</result>").unwrap();
+        assert_eq!((c["tool"].as_str(), c["args"]["path"].as_str()), (Some("read_file"), Some("a.xlsx")));
     }
 
     #[test]

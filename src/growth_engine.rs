@@ -586,8 +586,10 @@ pub fn record_experiment_outcome(
     }
 
     if promote_to_playbook && norm_verdict == "winner" {
-        // The goal is in the summary so a colleague asking in those words finds it.
-        let aim = if exp.goal.is_empty() { String::new() } else { format!(" for \"{}\"", exp.goal) };
+        // The goal is in the summary so a colleague asking in those words finds it. Only its first sentence:
+        // a model may pack the other ideas' numbers, or anything else, into the rest.
+        let short: String = exp.goal.split(['\n', ';']).next().unwrap_or("").split(". ").next().unwrap_or("").chars().take(120).collect();
+        let aim = if short.is_empty() { String::new() } else { format!(" for \"{short}\"") };
         let summary = format!(
             "Verified {} experiment{aim} lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
             exp.channel, exp.metric_name, exp.metric_before, metric_after, rounded_lift, exp.hypothesis
