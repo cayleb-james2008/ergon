@@ -2586,6 +2586,21 @@ fn names_a_file(r: &str) -> bool {
     file.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
+/// A summary card already shows its fields: drop answer lines that only say them again (email drafts keep the whole text).
+fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> String {
+    let mut vals: Vec<String> = Vec::new();
+    for c in cards {
+        if let crate::contracts::UiCard::SummaryCard { topic, fields, .. } = c {
+            if topic == "email" {
+                return summary;
+            }
+            vals.extend(fields.iter().filter_map(|f| f["value"].as_str()).filter(|v| v.len() >= 4).map(str::to_lowercase));
+        }
+    }
+    let kept: Vec<&str> = summary.lines().filter(|l| { let l = l.to_lowercase(); !vals.iter().any(|v| l.contains(v.as_str())) }).collect();
+    if vals.is_empty() || kept.iter().all(|l| l.trim().is_empty()) { summary } else { kept.join("\n").trim().to_string() }
+}
+
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
 fn with_sources(summary: String, ledger: &WriteLedger) -> String {
     let named: Vec<&str> = ledger
@@ -3907,7 +3922,7 @@ fn run_loop(
                 thoughts_acc.push(done_step);
             }
             return Ok(LoopOutcome {
-                summary: if live.is_some() && allow_delegate { with_sources(summary, ledger) } else { summary },
+                summary: if live.is_some() && allow_delegate { with_sources(without_card_repeats(summary, ui_cards_acc), ledger) } else { summary },
                 steps,
                 paused_checkpoint: None,
                 budget_gate_decision_id: None,
@@ -5896,6 +5911,15 @@ fn run_agent_inner(
 #[cfg(test)]
 mod v010_hardening_tests {
     use super::*;
+
+    #[test]
+    fn answer_lines_repeating_the_card_are_dropped() {
+        let card = |topic: &str| crate::contracts::UiCard::SummaryCard { id: "c".into(), topic: topic.into(), title: "T".into(), status: None, summary: None, fields: vec![json!({"label": "Price", "value": "$410"})], link_url: None, link_label: None };
+        let text = "Price is now $410.\nConfirm the old list first.".to_string();
+        assert_eq!(without_card_repeats(text.clone(), &[card("change")]), "Confirm the old list first.");
+        assert_eq!(without_card_repeats(text.clone(), &[card("email")]), text);
+        assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
+    }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};
     use std::net::TcpListener;
