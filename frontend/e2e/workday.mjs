@@ -9,6 +9,7 @@ import { MEASURE } from "./measure.mjs";
 const { BASE, stop, errs, checks, step, open, shot, signIn } = await company("workday");
 try {
   const nav = (p, name) => p.locator('nav[aria-label="Management operations"] button').filter({ hasText: name }).first().click();
+  const manage = async (row, action) => { await row.getByRole("button", { name: /^Manage/ }).click(); await row.getByRole("button", { name: action, exact: true }).click(); };
   const words = (p) => p.locator("main").innerText();
 
   // ---- Day one, the owner at the office computer ----
@@ -29,6 +30,7 @@ try {
     await p.waitForTimeout(1500);
     await p.getByRole("button", { name: "Check now" }).click();
     await p.waitForTimeout(1200);
+    await p.getByRole("button", { name: "See details" }).click();
     await shot(p, "02-company-day-one");
     const t = await p.locator("#manage-app-view").innerText();
     const top = await p.locator("header").first().innerText();
@@ -59,7 +61,7 @@ try {
   });
   await step("People: the owner gives Marcus his AI key and it tests fine", async () => {
     const row = p.getByTestId("people-panel").locator("li").filter({ hasText: "Marcus Bell" });
-    await row.getByRole("button", { name: "AI key" }).click();
+    await manage(row, "AI key");
     await row.getByLabel("AI key for Marcus Bell").fill("sk-oakline-marcus-0001");
     await row.getByRole("button", { name: "Save and test" }).click();
     await row.getByText(/AI key …0001 works/).waitFor({ timeout: 15000 });
@@ -141,7 +143,7 @@ try {
   await step("Rico leaves: the owner hands his work to Lena after one checklist, and Rico can no longer sign in", async () => {
     await nav(p, "People");
     const row = p.getByTestId("people-panel").locator("li").filter({ hasText: "Rico Vance" });
-    await row.getByRole("button", { name: "Leaving" }).click();
+    await manage(row, "Leaving");
     await row.locator("select").selectOption({ label: "Lena Ortiz" });
     await row.getByRole("button", { name: "Review" }).click();
     await p.getByTestId("people-pending").waitFor({ timeout: 15000 });
