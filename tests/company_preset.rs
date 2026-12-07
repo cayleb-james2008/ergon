@@ -39,3 +39,19 @@ fn preset_moves_a_company_between_boxes_and_refuses_secrets_and_strangers() {
     assert!(preset::preview(&b, &leaky).is_err());
     assert!(preset::preview(&b, &json!({"files": {}})).is_err());
 }
+
+#[test]
+fn shared_drive_files_and_the_board_travel_too_but_nothing_outside_those_folders() {
+    let (a, b) = (box_dir("c"), box_dir("d"));
+    std::fs::create_dir_all(a.join("company/files/estimates")).unwrap();
+    std::fs::write(a.join("company/files/estimates/terms.pdf"), [0u8, 1, 2, 255, 254]).unwrap();
+    std::fs::write(a.join("company/desk/board.json"), r#"{"jobs":[{"id":"j1","title":"Library"}]}"#).unwrap();
+    let p = preset::export(&a, "acme", 1);
+    preset::apply(&b, &p).unwrap();
+    assert_eq!(std::fs::read(b.join("company/files/estimates/terms.pdf")).unwrap(), vec![0u8, 1, 2, 255, 254]);
+    assert!(std::fs::read_to_string(b.join("company/desk/board.json")).unwrap().contains("Library"));
+    let evil = json!({"ergon_preset": 1, "files": {}, "assets": {"company/files/../../auth_users.json": "AA=="}});
+    assert!(preset::apply(&b, &evil).unwrap_err().contains("may not carry"));
+    let evil = json!({"ergon_preset": 1, "files": {}, "assets": {"auth_users.json": "AA=="}});
+    assert!(preset::apply(&b, &evil).is_err());
+}
