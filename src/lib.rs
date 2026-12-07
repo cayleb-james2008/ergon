@@ -3913,8 +3913,8 @@ fn run_loop(
             })).collect();
             reply = json!({ "calls": calls });
         }
-        // {"tool": "calls", "args": {"calls": [...]}} is the same list; a call with its settings beside "tool" has them moved into args.
-        if reply["tool"] == json!("calls") {
+        // {"tool": "calls" (or "multi"), "args": {"calls": [...]}} is the same list; a call with its settings beside "tool" has them moved into args.
+        if matches!(reply["tool"].as_str(), Some("calls" | "multi")) {
             if let Some(c) = reply["args"]["calls"].as_array().cloned() {
                 reply = json!({ "calls": c });
             }

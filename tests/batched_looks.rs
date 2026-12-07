@@ -186,3 +186,13 @@ fn a_summary_card_without_a_title_gets_one_from_its_topic() {
     let card = ergon_rs::ui_cards::validate_and_emit_from_args(&dir, "t1", &json!({"card": {"kind": "SummaryCard", "topic": "job", "status": "Ready", "fields": []}})).unwrap();
     assert!(card.to_json().to_string().contains("Job status"));
 }
+
+// DeepSeek also names the batch "multi"; it was answered "unknown tool: multi" and the turn was lost.
+#[test]
+fn a_batch_the_model_calls_multi_runs_too() {
+    two_files_one_model_call("multi", json!({"tool": "multi", "args": {"calls": [
+        {"tool": "read_file", "args": {"path": "a.txt"}},
+        {"tool": "read_file", "args": {"path": "b.txt"}},
+        {"tool": "write_file", "args": {"path": "no.txt", "content": "x"}}
+    ]}}));
+}

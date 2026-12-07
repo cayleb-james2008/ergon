@@ -1324,7 +1324,7 @@ fn dsml_call(s: &str) -> Option<Value> {
         rest = &rest[close..];
     }
     // invoke name="calls": a list written straight inside the tag, a "calls" parameter, or one parameter per call named for its tool.
-    if name == "calls" {
+    if matches!(name, "calls" | "multi") {
         let inner = s.find('>').map(|i| s[i + 1..].trim()).and_then(|t| t.find('[').zip(t.rfind(']')).and_then(|(a, b)| serde_json::from_str::<Value>(&t[a..=b]).ok()));
         let list = match (args.get("calls").cloned(), inner) {
             (Some(Value::Array(a)), _) => a,
