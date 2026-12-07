@@ -1246,6 +1246,39 @@ fn tagged_tool_call(s: &str) -> Option<Value> {
 /// How the error for a reply in prose starts; what the model said follows.
 pub const NOT_JSON: &str = "model reply was not a JSON object:";
 
+/// The one JSON object in `text`: all of it, a tagged call, the first balanced object, or first `{` to last `}`.
+fn object_in(text: &str) -> Option<Value> {
+    if let Ok(v) = serde_json::from_str::<Value>(text) {
+        if v.is_object() {
+            return Some(v);
+        }
+    }
+    if let Some(v) = tagged_tool_call(text).or_else(|| extract_first_json_object(text)) {
+        return Some(v);
+    }
+    let (a, b) = (text.find('{')?, text.rfind('}')?);
+    serde_json::from_str::<Value>(text.get(a..=b)?).ok().filter(Value::is_object)
+}
+
+/// Line breaks and tabs typed inside a quoted string, written as the escapes JSON wants.
+fn escape_breaks_in_strings(text: &str) -> String {
+    let (mut out, mut in_str, mut esc) = (String::with_capacity(text.len()), false, false);
+    for c in text.chars() {
+        match (in_str, esc, c) {
+            (true, true, _) => esc = false,
+            (true, false, '\\') => esc = true,
+            (true, false, '"') => in_str = false,
+            (true, false, '\n') => { out.push_str("\\n"); continue; }
+            (true, false, '\r') => { out.push_str("\\r"); continue; }
+            (true, false, '\t') => { out.push_str("\\t"); continue; }
+            (false, _, '"') => in_str = true,
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Parse one model reply: exactly one JSON object, either a tool call or
 /// done. Tolerates ```json fences or brief wrapper prose around the object.
 pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
@@ -1256,23 +1289,9 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
         .map(|s| s.strip_suffix("```").unwrap_or(s))
         .unwrap_or(trimmed)
         .trim();
-    if let Ok(v) = serde_json::from_str::<Value>(unfenced) {
-        if v.is_object() {
-            return Ok(normalize_model_reply(v));
-        }
-    }
-    if let Some(v) = tagged_tool_call(unfenced).or_else(|| extract_first_json_object(unfenced)) {
+    // Models often write real line breaks inside the answer text: JSON refuses them, people do not.
+    if let Some(v) = object_in(unfenced).or_else(|| object_in(&escape_breaks_in_strings(unfenced))) {
         return Ok(normalize_model_reply(v));
-    }
-    // Last resort: first { .. last } slice.
-    if let (Some(a), Some(b)) = (unfenced.find('{'), unfenced.rfind('}')) {
-        if a < b {
-            if let Ok(v) = serde_json::from_str::<Value>(&unfenced[a..=b]) {
-                if v.is_object() {
-                    return Ok(normalize_model_reply(v));
-                }
-            }
-        }
     }
     Err(format!("{NOT_JSON} {}", truncate(raw, 1500)))
 }
@@ -1280,6 +1299,13 @@ pub fn parse_model_reply(raw: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::{parse_model_reply, ran_on, stuck};
+
+    #[test]
+    fn line_breaks_inside_the_answer_text_are_fine() {
+        let raw = "{\"done\":true,\"summary\":\"At risk.\n\n- Board: open\n- Orders: due 12-15\"}";
+        let v = parse_model_reply(raw).expect("a reply with real line breaks in its text");
+        assert_eq!(v["summary"], "At risk.\n\n- Board: open\n- Orders: due 12-15");
+    }
 
     #[test]
     fn a_reply_stuck_on_one_piece_is_noticed() {
