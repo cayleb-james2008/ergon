@@ -55,7 +55,7 @@ pub fn need_online(s: &Space) -> Result<(), String> {
 }
 
 fn offline_words(h: &Home) -> String {
-    format!("{} is not connected right now, so nothing can be saved to the shared folder until it is back: you can still read the last copy", h.name)
+    format!("The computer this space is kept on ({}) is not connected right now, so nothing can be saved to the shared folder until it is back. The last copy can still be read", h.name)
 }
 
 fn call(s: &Space, method: &str, mut params: Value) -> Result<Value, String> {

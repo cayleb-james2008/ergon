@@ -34,7 +34,7 @@ pub(super) fn start_run(state: &Arc<AppState>, runtime: &Arc<PersonRuntime>, per
         let task = if suggest {
             format!("[{asker}] {msg}\n\n(You are only suggesting. Look at what you need but change nothing, and reply with the specific change you would make and why, in a few sentences.)")
         } else if let Some(why) = offline {
-            format!("[{asker}] {msg}\n\n(Note: {why}. If this needs a change, say so and stop.)")
+            format!("[{asker}] {msg}\n\n[Space status: {why}. If this needs a change to the files, say that it cannot be saved right now, and stop.]")
         } else {
             format!("[{asker}] {msg}")
         };

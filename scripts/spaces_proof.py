@@ -196,7 +196,7 @@ def run(binary, key, out, n):
     return result
 
 
-OFFLINE_WORDS = re.compile(r"not connected|offline|is off|off right now|turned off|switched off|(can't|cannot|could not|couldn't|unable to|not able to|wasn't able to) (save|make|apply|change|write)|nothing (was )?saved|not saved", re.I)
+OFFLINE_WORDS = re.compile(r"not connected|n't connected|offline|is off|off right now|turned off|switched off|(can't|cannot|could not|couldn't|unable to|not able to|wasn't able to) (save|make|apply|change|write)|nothing (was )?saved|not saved", re.I)
 
 
 def listen(e, heard):

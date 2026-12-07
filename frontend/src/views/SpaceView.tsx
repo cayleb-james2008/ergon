@@ -265,6 +265,7 @@ function Message({ m, space: st, nameOf, act }: { m: SpaceMessage; space: SpaceS
 function Changes({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string | null | undefined) => string; refresh: () => Promise<void> }) {
   const { space, changes, conflicts } = st;
   const mayPutBack = (c: SpaceChange) => space.you_can === "drive" && (space.you_host || c.by === space.you);
+  const off = space.computer?.online === false ? `${space.computer.name} is off` : undefined;
   const putBack = async (c: SpaceChange, force = false) => {
     const r = await spaceAct<{ put_back?: unknown[]; left_alone?: { path: string }[] }>({ action: "revert", space: space.id, change: c.id, force });
     if (!r.ok) return void toast.error(r.error || "Could not put that back.");
@@ -296,7 +297,7 @@ function Changes({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string 
                   <p className="text-xs text-ink-2">{c.undone_by ? "Put back · " : ""}{ago(c.ts)}</p>
                 </div>
                 {c.op !== "revert" && !c.undone_by && c.kept !== false && mayPutBack(c) && (
-                  <Button variant="outline" size="xs" onClick={() => void putBack(c)} aria-label={`Put back ${c.path}`}><Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />Put back</Button>
+                  <Button variant="outline" size="xs" disabled={!!off} title={off} onClick={() => void putBack(c)} aria-label={`Put back ${c.path}`}><Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />Put back</Button>
                 )}
               </li>
             ))}
@@ -326,7 +327,7 @@ function Held({ c, st, nameOf, refresh }: { c: HeldVersion; st: SpaceState; name
       <div className="flex flex-col gap-3 sm:flex-row">{box(`Held (${nameOf(c.by)}'s)`, c.mine_text)}{box("What is there now", c.theirs_text)}</div>
       {st.space.you_can === "drive" && (
         <div className="flex flex-wrap gap-2 pt-3">
-          <Button size="sm" onClick={() => void pick("mine")}>Use the held version</Button>
+          <Button size="sm" disabled={st.space.computer?.online === false} title={st.space.computer?.online === false ? `${st.space.computer.name} is off` : undefined} onClick={() => void pick("mine")}>Use the held version</Button>
           <Button size="sm" variant="outline" onClick={() => void pick("theirs")}>Keep what is there</Button>
         </div>
       )}

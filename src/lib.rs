@@ -2630,7 +2630,18 @@ fn without_card_repeats(summary: String, cards: &[crate::contracts::UiCard]) -> 
         return summary;
     }
     let says_card = |s: &str| { let s = s.to_lowercase(); vals.iter().any(|v| s.contains(v.as_str())) };
-    let sentences = |p: &str| -> Vec<String> { p.split_inclusive(&['.', '!', '?'][..]).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect() };
+    // A sentence ends at . ! ? followed by a space or the end: never inside $85.00 or quote-1042.md.
+    let sentences = |p: &str| -> Vec<String> {
+        let (mut out, mut start, mut chars) = (Vec::new(), 0, p.char_indices().peekable());
+        while let Some((i, c)) = chars.next() {
+            if matches!(c, '.' | '!' | '?') && chars.peek().is_none_or(|&(_, n)| n.is_whitespace()) {
+                out.push(p[start..i + c.len_utf8()].trim().to_string());
+                start = i + c.len_utf8();
+            }
+        }
+        out.push(p[start..].trim().to_string());
+        out.into_iter().filter(|x| !x.is_empty()).collect()
+    };
     let paras: Vec<String> = summary
         .split('\n')
         .map(|l| sentences(l).into_iter().filter(|x| !says_card(x)).collect::<Vec<_>>().join(" "))
@@ -5991,6 +6002,9 @@ mod v010_hardening_tests {
         assert_eq!(without_card_repeats("Price is now $410.".into(), &[card("change")]), "Price is now $410.");
         let mixed = "It is $410 now. Cost stays the same, but check the sheet.".to_string();
         assert_eq!(without_card_repeats(mixed, &[card("change")]), "Cost stays the same, but check the sheet.");
+        // Dots inside a price or a file name are not the end of a sentence.
+        let whole = "Added the delivery line, $85.00, to quote-1042.md. Price is now $410. Total is $1,325.50.".to_string();
+        assert_eq!(without_card_repeats(whole, &[card("change")]), "Added the delivery line, $85.00, to quote-1042.md. Total is $1,325.50.");
     }
     use crate::server::{host_allowed, read_request, refusal, Request};
     use std::io::{Read, Write};

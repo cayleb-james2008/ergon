@@ -329,6 +329,28 @@ fn a_guests_own_agent_works_in_the_hosts_folder_and_each_change_is_named_and_can
 }
 
 #[test]
+fn putting_back_the_last_change_never_undoes_the_hosts_own_save_outside_ergon() {
+    let (env, addr) = start("latest");
+    let c = people(addr);
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Latest", "folder": "Spaces/latest", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/latest");
+    assert_eq!(say(addr, &c.guest, &id, "ASK:write-plan").status, 202);
+    wait("the plan to be recorded", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "plan.md").cloned());
+    // Later the host saves a file herself, straight in the folder: a different thing from a change an agent made.
+    std::fs::write(folder.join("notes.txt"), "the host's own save").unwrap();
+    wait("her save to be seen", || state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().find(|ch| ch["path"] == "notes.txt").cloned());
+    // "Put back the last change", with no name, is about what an agent did.
+    let back = act(addr, &c.host, json!({"action": "revert", "space": id}));
+    assert_eq!(back.status, 200, "{}", back.body);
+    assert!(!folder.join("plan.md").exists(), "the agent's change is the one put back");
+    assert_eq!(std::fs::read_to_string(folder.join("notes.txt")).unwrap(), "the host's own save", "her own save is left alone");
+    // With nothing left an agent did, it says so and still leaves her save alone.
+    let again = act(addr, &c.host, json!({"action": "revert", "space": id}));
+    assert_eq!(again.status, 400, "{}", again.body);
+    assert!(folder.join("notes.txt").exists());
+}
+
+#[test]
 fn a_comment_agent_only_proposes_and_nothing_changes_until_the_host_accepts() {
     let (env, addr) = start("suggest");
     let c = people(addr);

@@ -189,12 +189,14 @@ pub fn sweep(sdir: &Path, folder: &Path, by: Option<&ActiveRun>) -> Vec<Value> {
     let owned_elsewhere = |rel: &str| others.iter().any(|r| r.touched.lock().unwrap_or_else(|p| p.into_inner()).contains(rel));
     // A change nobody's write hook saw (a move, a helper's write) belongs to the one run that was alone in the space.
     let sole = by.filter(|_| others.is_empty());
+    // Edits made outside Ergon are never one batch with each other, so putting one back leaves the rest alone.
+    let outside = format!("outside-{}", now_millis());
     let who = |rel: &str| -> (Option<String>, String) {
         match by {
             Some(b) if b.touched.lock().unwrap_or_else(|p| p.into_inner()).contains(rel) => (Some(b.person.clone()), b.batch.clone()),
             _ => match sole {
                 Some(b) => (Some(b.person.clone()), b.batch.clone()),
-                None => (outside_as(sdir), "outside".to_string()),
+                None => (outside_as(sdir), outside.clone()),
             },
         }
     };

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { ChevronUp, Folder, Laptop, Share2, Users } from "lucide-react";
+import { Check, ChevronUp, Folder, Laptop, Share2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -58,7 +58,7 @@ export function SpaceStart({ files, onShared, onCancel }: { files: WorkspaceFile
             Name
             <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Quote 1042" maxLength={80} />
           </label>
-          <fieldset className="flex flex-col gap-1.5">
+          <fieldset className="flex min-w-0 flex-col gap-1.5">
             <legend className="pb-1.5 text-sm font-medium text-ink">Folder</legend>
             <div role="group" aria-label="Where the folder is" className="flex gap-1.5">
               {([["workspace", "In my workspace", Folder], ["computer", "On my computer", Laptop]] as const).map(([id, label, Icon]) => (
@@ -110,34 +110,51 @@ export function SpaceStart({ files, onShared, onCancel }: { files: WorkspaceFile
   );
 }
 
-/** Choose a folder on your own computer: open folders until you are in the one to share. */
+/** The end of a long path is what tells folders apart: keep the last three names. */
+const tail = (path: string) => {
+  const sep = path.includes("\\") ? "\\" : "/";
+  const parts = path.split(sep).filter(Boolean);
+  return parts.length > 3 ? `…${sep}${parts.slice(-3).join(sep)}` : path;
+};
+
+/** Choose a folder on your own computer: open folders until you are in the one to share, then say so. */
 function ComputerPicker({ onPick }: { onPick: (path: string) => void }) {
   const [dir, setDir] = useState<ComputerFolders | null>(null);
   const [home, setHome] = useState("");
+  const [picked, setPicked] = useState("");
   const [problem, setProblem] = useState("");
-  // Where you start (your home folder) is only the place to look from: sharing all of it is never one click.
+  // Where you start (your home folder) is only the place to look from, and nothing is shared until you say "Use this folder".
   const open = async (path: string) => {
     const r = await computerFolders(path);
     if (!r.ok) return setProblem(r.error || "Could not look at your computer.");
-    const first = !home;
-    if (first) setHome(r.data.path);
+    if (!home) setHome(r.data.path);
     setDir(r.data);
     setProblem("");
-    onPick(first || r.data.path === home ? "" : r.data.path);
   };
+  const use = (path: string) => { setPicked(path); onPick(path); };
   useEffect(() => { void open(""); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  if (problem) return <p role="alert" className="rounded-lg bg-board px-4 py-3 text-sm text-ink-2">{problem}</p>;
+  if (problem) {
+    return (
+      <div role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-board px-4 py-3 text-sm text-ink-2">
+        <p>{problem.charAt(0).toUpperCase() + problem.slice(1)}</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => void open("")}>Look again</Button>
+      </div>
+    );
+  }
   if (!dir) return <p className="text-sm text-ink-2">Looking at your computer…</p>;
   const sep = dir.path.includes("\\") ? "\\" : "/";
-  const chosen = dir.path !== home;
+  const here = dir.path !== home;
   return (
-    <div className="rounded-lg border border-hairline bg-surface">
+    <div className="min-w-0 overflow-hidden rounded-lg border border-hairline bg-surface">
       <div className="flex items-center justify-between gap-3 border-b border-hairline px-4 py-2.5">
-        <p className="min-w-0 truncate text-sm text-ink" title={dir.path}>{chosen ? <>Sharing <span className="font-medium">{dir.path}</span> on {dir.computer}</> : <>Open a folder on {dir.computer} to share it</>}</p>
-        {dir.parent && <Button type="button" size="sm" variant="ghost" onClick={() => void open(dir.parent!)} className="gap-1.5 text-sm font-normal text-ink-2"><ChevronUp className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />Up</Button>}
+        <p className="min-w-0 truncate text-sm text-ink" title={dir.path}>{here ? tail(dir.path) : `Folders on ${dir.computer}`}</p>
+        <div className="flex shrink-0 items-center gap-1">
+          {dir.parent && <Button type="button" size="sm" variant="ghost" onClick={() => void open(dir.parent!)} className="gap-1.5 text-sm font-normal text-ink-2"><ChevronUp className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />Up</Button>}
+          {here && dir.path !== picked && <Button type="button" size="sm" variant="outline" onClick={() => use(dir.path)}>Use this folder</Button>}
+        </div>
       </div>
       {dir.dirs.length === 0 ? (
-        <p className="px-4 py-3 text-sm text-ink-2">{chosen ? "No folders inside. This is the one that will be shared." : "There are no folders here."}</p>
+        <p className="px-4 py-3 text-sm text-ink-2">No folders inside.</p>
       ) : (
         <ul className="max-h-[220px] divide-y divide-hairline overflow-y-auto" aria-label="Folders here">
           {dir.dirs.map((d) => (
@@ -149,6 +166,9 @@ function ComputerPicker({ onPick }: { onPick: (path: string) => void }) {
           ))}
         </ul>
       )}
+      <p className="flex items-center gap-2 border-t border-hairline px-4 py-2.5 text-sm text-ink-2" aria-live="polite">
+        {picked ? <><Check className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /><span className="min-w-0 truncate" title={picked}>Sharing <span className="font-medium text-ink">{tail(picked)}</span> on {dir.computer}</span></> : "Open folders, then choose the one to share."}
+      </p>
     </div>
   );
 }

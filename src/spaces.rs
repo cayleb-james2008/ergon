@@ -405,7 +405,8 @@ fn act_inner(w: &Who, args: &Value) -> Result<Value, String> {
                     let p = find_person(w.people, name)?;
                     Some(all.iter().rev().filter(live).find(|c| c["by"] == p.id.as_str()).and_then(|c| c["batch"].as_str()).ok_or_else(|| format!("{} has no change to put back", p.name))?.to_string())
                 }
-                _ => Some(all.iter().rev().filter(live).find_map(|c| c["batch"].as_str()).ok_or("nothing has changed yet")?.to_string()),
+                // "Put back the last change" means the last change an agent made, never the person's own edit on their computer.
+                _ => Some(all.iter().rev().filter(live).filter(|c| !c["batch"].as_str().unwrap_or("").starts_with("outside")).find_map(|c| c["batch"].as_str()).ok_or("no agent has changed anything yet (to put back an edit made outside Ergon, name who made it)")?.to_string()),
             };
             let can_touch = |c: &Value| s.host == me || c["by"] == me;
             let out = files::revert(&sdir, &folder, me, &|c| can_touch(c) && match (change, &target_batch) { (Some(id), _) => c["id"] == id, (_, Some(b)) => c["batch"] == b.as_str(), _ => false }, args["force"].as_bool().unwrap_or(false))?;
@@ -426,7 +427,10 @@ fn act_inner(w: &Who, args: &Value) -> Result<Value, String> {
             if !matches!(pick, "mine" | "theirs") {
                 return Err("use must be \"mine\" (the held version) or \"theirs\" (what is there now)".into());
             }
-            crate::space_device::need_online(&s)?;
+            // Keeping what is there changes no file; keeping the held version writes it, so the computer must be there to take it.
+            if pick == "mine" {
+                crate::space_device::need_online(&s)?;
+            }
             let out = files::resolve(&sdir, &folder, args["conflict"].as_str().unwrap_or(""), pick == "mine", me)?;
             crate::space_device::push(root, &s, me)?;
             let line = format!("{} settled {}: kept {}", nm(me), out["path"].as_str().unwrap_or(""), if pick == "mine" { "the held version" } else { "the version that was there" });

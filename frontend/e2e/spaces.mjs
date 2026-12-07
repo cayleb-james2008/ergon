@@ -22,6 +22,7 @@ const until = async (fn, ms = 20000) => {
   return false;
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let killPc = () => {};
 try {
   const admin = await post("/api/auth/setup", { username: "admin", password: PASS, display_name: "Owner", email: "owner@x.example" });
   const ws = {};
@@ -158,8 +159,8 @@ try {
     agent = spawn(BIN, args, { cwd: ROOT, detached: true, stdio: ["ignore", fs.openSync(path.join(RUN, "pc.log"), "a"), fs.openSync(path.join(RUN, "pc.log"), "a")], env: { PATH: "/usr/bin:/bin", HOME: home, LANG: "C.UTF-8" } });
   };
   const stopPc = () => { try { process.kill(-agent.pid, "SIGTERM"); } catch {} };
+  killPc = stopPc;
   const pcUp = async () => (await fetch(BASE.slice(0, -1) + "/api/spaces/computer", { headers: { cookie: danaCookie } })).ok;
-  process.on("exit", stopPc);
   await step("Dana's computer connects to the box the way it does for real", async () => {
     const t = await post("/api/desktop/pair-token", { label: "Dana's PC" }, danaCookie);
     startPc(t.js.token);
@@ -172,6 +173,8 @@ try {
     await dana.getByRole("button", { name: "On my computer" }).click();
     await dana.getByRole("button", { name: "Jobs", exact: true }).click();
     await dana.getByRole("button", { name: "26142", exact: true }).click();
+    await dana.getByRole("button", { name: "Share", exact: true }).isDisabled().then((d) => { if (!d) throw new Error("Share was open before a folder was chosen"); });
+    await dana.getByRole("button", { name: "Use this folder" }).click();
     await dana.getByText(/Sharing .*26142 on Dana's PC/).waitFor({ timeout: 10000 });
     await dana.getByLabel("Name", { exact: true }).fill("Job 26142");
     await dana.getByLabel("What Marcus Bell can do").selectOption({ label: "Edit" });
@@ -223,6 +226,7 @@ try {
   await step("no page errors and no unexpected 4xx/5xx during the whole run", async () => ({ pass: errs.length === 0, detail: errs.slice(0, 4).join(" | ") }));
   await sleep(100);
 } finally {
+  killPc();
   await stop();
 }
 report("spaces", checks);
