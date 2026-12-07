@@ -1321,6 +1321,20 @@ fn dsml_call(s: &str) -> Option<Value> {
         args.insert(key.to_string(), if plain { json!(v) } else { serde_json::from_str(v).unwrap_or(json!(v)) });
         rest = &rest[close..];
     }
+    // invoke name="calls": a list written straight inside the tag, a "calls" parameter, or one parameter per call named for its tool.
+    if name == "calls" {
+        let inner = s.find('>').map(|i| s[i + 1..].trim()).and_then(|t| t.find('[').zip(t.rfind(']')).and_then(|(a, b)| serde_json::from_str::<Value>(&t[a..=b]).ok()));
+        let list = match (args.get("calls").cloned(), inner) {
+            (Some(Value::Array(a)), _) => a,
+            (_, Some(Value::Array(a))) => a,
+            _ => args.iter().map(|(k, v)| json!({ "tool": k, "args": if v.is_object() { v.clone() } else { json!({}) } })).collect(),
+        };
+        return (!list.is_empty()).then(|| json!({ "calls": list }));
+    }
+    // parameter name="tool" beside parameter name="args": the call as it was meant.
+    if let (Some(t), Some(a)) = (args.get("tool").and_then(|v| v.as_str()), args.get("args").and_then(|v| v.as_object())) {
+        return Some(json!({ "tool": t, "args": a }));
+    }
     // parameter name="args" holding the whole argument object: those are the arguments.
     if args.len() == 1 {
         if let Some(inner) = args.get("args").and_then(|v| v.as_object()).cloned() {
@@ -1479,6 +1493,16 @@ mod tests {
     fn a_dsml_args_parameter_holding_the_whole_object_is_flattened() {
         let v = parse_model_reply("<｜DSML｜invoke name=\"query_table\"><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
         assert_eq!(v["args"]["path"].as_str(), Some("a.xlsx"));
+    }
+
+    #[test]
+    fn deepseek_calls_tag_shapes_all_read() {
+        let a = parse_model_reply("<｜DSML｜invoke name=\"calls\">[{\"tool\":\"list_dir\",\"args\":{\"path\":\"a\"}},{\"tool\":\"list_dir\",\"args\":{\"path\":\"b\"}}]</｜DSML｜invoke>").unwrap();
+        assert_eq!(a["calls"].as_array().map(|c| c.len()), Some(2));
+        let b = parse_model_reply("<｜DSML｜invoke name=\"calls\"><｜DSML｜parameter name=\"list_dir\" string=\"false\">{\"path\":\"a\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!(b["calls"][0]["tool"].as_str(), Some("list_dir"));
+        let c = parse_model_reply("<｜DSML｜invoke name=\"x\"><｜DSML｜parameter name=\"tool\" string=\"true\">query_table</｜DSML｜parameter><｜DSML｜parameter name=\"args\" string=\"false\">{\"path\":\"a.xlsx\"}</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        assert_eq!((c["tool"].as_str(), c["args"]["path"].as_str()), (Some("query_table"), Some("a.xlsx")));
     }
 
     #[test]
