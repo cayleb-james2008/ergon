@@ -278,8 +278,11 @@ pub fn with_standing_checks(root: &Config, target: &str, cs: Vec<Value>) -> Vec<
     cs.into_iter()
         .map(|mut c| {
             let mut all = c["checks"].as_array().cloned().unwrap_or_default();
-            all.extend(learned.iter().filter(|k| !all.contains(k)).cloned().collect::<Vec<_>>());
-            all.dedup();
+            for k in &learned {
+                if !all.contains(k) {
+                    all.push(k.clone());
+                }
+            }
             c["checks"] = json!(all);
             c
         })

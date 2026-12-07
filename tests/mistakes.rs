@@ -203,11 +203,9 @@ fn scripted_model(replies: Vec<&'static str>) -> SocketAddr {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
     std::thread::spawn(move || {
-        let mut i = 0;
-        for mut st in l.incoming().flatten() {
+        for (i, mut st) in l.incoming().flatten().enumerate() {
             read_request(&mut st);
             let content = replies[i.min(replies.len() - 1)];
-            i += 1;
             let out = json!({"choices": [{"message": {"role": "assistant", "content": content}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string();
             let _ = st.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());
         }
@@ -245,4 +243,29 @@ fn a_reply_the_ai_garbled_and_a_run_that_goes_in_circles_each_leave_a_case_with_
     assert_eq!((l[0]["checks"].clone(), l[0]["tools"].clone()), (json!([{"type": "no_give_up"}]), json!(["read_file"])));
     assert!(!everything(&c).to_lowercase().contains("karen"));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_saved_cases_in_the_repo_are_well_formed_hold_nothing_private_and_each_fix_can_still_be_undone() {
+    let cases: Vec<Value> = serde_json::from_str(&std::fs::read_to_string("evals/regressions.json").unwrap()).unwrap();
+    assert!(cases.len() >= 10, "{} cases", cases.len());
+    let mut ids = std::collections::HashSet::new();
+    for c in &cases {
+        let id = c["id"].as_str().unwrap();
+        assert!(ids.insert(id), "two cases called {id}");
+        let ask = c["request"].as_str().unwrap();
+        assert!(!ask.trim().is_empty() && !mistakes::leaks(ask), "{id}: {ask}");
+        assert!(c["unfix"].as_array().is_some_and(|u| !u.is_empty()) && c["fix"].is_string() && c["seen"].is_string(), "{id} does not say what fixed it");
+        let checks = c["checks"].as_array().unwrap();
+        assert!(!checks.is_empty(), "{id} checks nothing");
+        for k in checks {
+            let kind = k["type"].as_str().unwrap();
+            assert!(["output_contains", "output_not_contains", "output_any", "max_words", "min_words", "no_placeholder", "readable", "no_give_up"].contains(&kind), "{id}: unknown check {kind}");
+            // A check that holds for nothing could never fail, so it would guard nothing.
+            assert!(!(k["value"].as_str() == Some("") && kind.starts_with("output")), "{id}");
+        }
+    }
+    // The text each fix is made of is still where evals/unfix.py looks for it: moving a fix without moving its undo is caught here.
+    let out = std::process::Command::new("python3").args(["-I", "evals/unfix.py", "--check", "."]).output().unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }

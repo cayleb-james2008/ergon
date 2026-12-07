@@ -1034,7 +1034,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     }
     let (kept, fresh, runnable) = mistakes::counts(root, now);
     if fresh > 0 {
-        lines.push(format!("Kept {fresh} new mistake(s) from this week as permanent tests, {kept} in all. They are checked again before any change reaches you."));
+        lines.push(format!("Kept {fresh} new mistake(s) from this week as permanent tests, {kept} in all."));
     }
     if waiting > 0 {
         lines.push(format!("{waiting} suggestion(s) are waiting for your decision."));

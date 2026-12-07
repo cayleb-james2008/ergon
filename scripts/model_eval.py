@@ -10,6 +10,11 @@ it is never printed or written to the output. ERGON_ settings in the shell (for 
 ERGON_REASONING_EFFORT=none) reach the server, so one build can be compared under different settings. The summary
 also counts replies Ergon could not read and model calls that failed. Each build gets a fresh company,
 five warm-up tasks (so per-person learning is active), then the tasks below.
+
+Mistakes kept as tests: --cases FILE runs saved cases too (evals/regressions.json, or what an administrator's
+GET /api/improve/mistakes returns), each judged by the box's own checks (POST /api/improve/check) on the reply plus
+everything the run wrote, and a case that asks for a readable reply also fails if any reply was unreadable on the way.
+--cases-only skips the six tasks above.
 """
 import argparse, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
@@ -55,6 +60,36 @@ def _has(w, name, needles):
 
 
 TROUBLE = {}
+CASES = []
+RUN = {}  # what the current task started from, for judging a saved case
+
+
+def load_cases(path):
+    data = json.load(open(path))
+    return [c for c in (data["cases"] if isinstance(data, dict) else data) if c.get("request") and c.get("checks")]
+
+
+def snapshot(work):
+    return {n: _read(work, n) for n in os.listdir(work)} if os.path.isdir(work) else {}
+
+
+def made_by_run(work):
+    """The reply's companions: every file the run wrote or changed, as text the checks can read."""
+    before = RUN.get("files", {})
+    now = snapshot(work)
+    return "".join(f"\n[wrote {n}]\n{txt}" for n, txt in now.items() if before.get(n) != txt)
+
+
+def case_check(case, admin):
+    def check(work, reply):
+        out = reply + made_by_run(work)
+        st, js = admin.req("POST", "/api/improve/check", {"checks": case["checks"], "output": out})
+        passed = js.get("passed", []) if st == 200 else []
+        wants_readable = any(k.get("type") == "readable" for k in case["checks"])
+        # A reply that had to be asked for again is the very mistake the case keeps.
+        unreadable = trouble(RUN["data"])[0] - RUN["garbled"]
+        return len(passed) == len(case["checks"]) and all(passed) and not (wants_readable and unreadable)
+    return check
 
 
 def trouble(data):
@@ -122,8 +157,12 @@ def run_build(label, binary, key, args):
         for i in range(5):
             emp.req("POST", "/api/chat", {"thread_id": "main", "message": f"Write a one-line note warmup-{i}.md that says hello."})
         results = []
-        for rep in range(args.reps):
-            for name, task, check in TASKS:
+        saved = [(f"case {c['id']}", c["request"], case_check(c, admin)) for c in CASES]
+        rounds = [] if args.cases_only else [(r, TASKS) for r in range(args.reps)]
+        rounds += [(r, saved) for r in range(args.case_reps or args.reps)]
+        for rep, tasks in rounds:
+            for name, task, check in tasks:
+                RUN.update(data=data, files=snapshot(work), garbled=trouble(data)[0])
                 ledger = os.path.join(pdir, "usage_ledger.jsonl")
                 before = len(open(ledger).read().splitlines()) if os.path.exists(ledger) else 0
                 t0 = time.time()
@@ -140,10 +179,12 @@ def run_build(label, binary, key, args):
                                 "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps})
                 print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
                       f"{results[-1]['prompt_tokens']:>7} prompt tokens, {results[-1]['calls']} calls", flush=True)
-                for f in ("vendor-totals.csv", "meeting-summary.md", "contract-check.md", "thanks-acme.md", "budget.csv"):
-                    p = os.path.join(work, f)
-                    if os.path.exists(p):
-                        os.remove(p)
+                # Back to the seeded workspace: drop what the task made, put back what it changed.
+                for f, txt in snapshot(work).items():
+                    if f not in RUN["files"]:
+                        os.remove(os.path.join(work, f))
+                    elif RUN["files"][f] != txt:
+                        open(os.path.join(work, f), "w", encoding="utf-8").write(RUN["files"][f])
         TROUBLE[label] = trouble(data)
         return results
     finally:
@@ -160,11 +201,16 @@ def main():
     ap.add_argument("--base-url", default="https://opencode.ai/inference/go/openai/v1")
     ap.add_argument("--model", default="hy4-flash")
     ap.add_argument("--reps", type=int, default=2)
+    ap.add_argument("--cases", help="JSON of saved mistakes to run as extra tasks")
+    ap.add_argument("--cases-only", action="store_true", help="run only the saved cases")
+    ap.add_argument("--case-reps", type=int, default=0, help="repeats for each saved case (default: --reps)")
+    ap.add_argument("--cases-strict", action="store_true", help="exit 1 when a saved case fails every repeat: a fixed mistake is back")
     ap.add_argument("--min-pass", type=float, default=0, help="exit 1 when any build passes less than this share of its tasks")
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
     key = open(os.path.expanduser(args.key_file)).read().strip()
+    CASES.extend(load_cases(args.cases) if args.cases else [])
     report = {}
     for b in args.builds:
         label, binary = b.split("=", 1)
@@ -176,9 +222,17 @@ def main():
               f"{sum(r['prompt_tokens'] for r in rs) // max(n, 1)} prompt tokens per task, "
               f"{sum(r['secs'] for r in rs) / max(n, 1):.1f} s per task, "
               f"{TROUBLE[label][0]} unreadable replies, {TROUBLE[label][1]} model failures")
+    back = {}
+    for label, rs in report.items():
+        for case in {r["task"] for r in rs if r["task"].startswith("case ")}:
+            mine = [r for r in rs if r["task"] == case]
+            if not any(r["ok"] for r in mine):
+                back.setdefault(label, []).append(case[5:])
+        if label in back:
+            print(f"{label}: saved cases that failed every repeat: {', '.join(sorted(back[label]))}")
     if args.out:
         json.dump(report, open(args.out, "w"), indent=1)
-    return int(any(sum(r["ok"] for r in rs) < args.min_pass * len(rs) for rs in report.values()))
+    return int(any(sum(r["ok"] for r in rs) < args.min_pass * len(rs) for rs in report.values()) or (args.cases_strict and bool(back)))
 
 
 if __name__ == "__main__":
