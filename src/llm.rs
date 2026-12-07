@@ -1254,7 +1254,18 @@ fn extract_first_json_object(s: &str) -> Option<Value> {
 
 /// Some models write calls in their own tags now and then: `<tool_call:id>write_file{"path": ...}`. The first one counts.
 fn tagged_tool_call(s: &str) -> Option<Value> {
-    arg_pair_call(s).or_else(|| dsml_call(s)).or_else(|| json_tagged_call(s))
+    arg_pair_call(s).or_else(|| dsml_calls(s)).or_else(|| json_tagged_call(s))
+}
+
+/// Every call in a DeepSeek reply, in order: one call as itself, several as {"calls": [...]}.
+fn dsml_calls(s: &str) -> Option<Value> {
+    let marks: Vec<usize> = s.match_indices("invoke name=\"").map(|(i, _)| i).collect();
+    let calls: Vec<Value> = marks.iter().enumerate().filter_map(|(n, &a)| dsml_call(&s[a..*marks.get(n + 1).unwrap_or(&s.len())])).collect();
+    match calls.len() {
+        0 => None,
+        1 => calls.into_iter().next(),
+        _ => Some(json!({ "calls": calls })),
+    }
 }
 
 /// DeepSeek's own call format: `<｜DSML｜invoke name="x"><｜DSML｜parameter name="k" string="true">v</｜DSML｜parameter>`.
@@ -1384,6 +1395,13 @@ mod tests {
     fn done_sent_as_a_tool_call_finishes() {
         let v = parse_model_reply(r#"{"tool":"done","args":{"summary":"All set."}}"#).unwrap();
         assert_eq!((v["done"].as_bool(), v["summary"].as_str()), (Some(true), Some("All set.")));
+    }
+
+    #[test]
+    fn several_calls_in_deepseeks_markup_all_come_through_in_order() {
+        let v = parse_model_reply("<｜DSML｜invoke name=\"read_file\"><｜DSML｜parameter name=\"path\" string=\"true\">a.md</｜DSML｜parameter></｜DSML｜invoke><｜DSML｜invoke name=\"date_math\"><｜DSML｜parameter name=\"op\" string=\"true\">add</｜DSML｜parameter></｜DSML｜invoke>").unwrap();
+        let calls = v["calls"].as_array().unwrap();
+        assert_eq!((calls[0]["tool"].as_str(), calls[0]["args"]["path"].as_str(), calls[1]["tool"].as_str()), (Some("read_file"), Some("a.md"), Some("date_math")));
     }
 
     #[test]
