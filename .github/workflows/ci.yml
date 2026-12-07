@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a main run: a cancelled run hides whether main is green.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -46,8 +47,13 @@ jobs:
         run: |
           cargo clippy --locked --all-targets -- -D clippy::correctness
           cargo clippy --locked --no-default-features --lib --bin ergon -- -D clippy::correctness
+      # nextest runs every test in its own process (no shared env vars) and spreads them over all cores.
+      - name: Install nextest
+        run: curl -LsSf https://get.nexte.st/latest/linux | tar zxf - -C ~/.cargo/bin
       - name: Test
-        run: cargo test --locked -- --test-threads=1
+        run: cargo nextest run --locked --no-fail-fast
+      - name: Doc tests
+        run: cargo test --locked --doc
 
   frontend-assets:
     name: Frontend build & embedded assets
