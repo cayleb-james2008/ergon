@@ -255,9 +255,8 @@ export function ChatSpine({
       if (e.nativeEvent.isComposing || e.keyCode === 229) {
         return;
       }
-      if (!busy && !uploading && draft.trim()) {
-        void onSend();
-      }
+      if (busy && draft.trim()) toast.info("Still working on your last ask. Press Stop to cancel it, or wait for the answer.");
+      else if (!busy && !uploading && draft.trim()) void onSend();
     }
   };
 

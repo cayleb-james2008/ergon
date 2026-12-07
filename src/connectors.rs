@@ -115,8 +115,14 @@ pub struct ImapTarget {
     pub allowed_domains: Vec<String>,
 }
 
-/// The work domain the "Connect email" screen starts with; an admin can change it.
-pub const WORK_DOMAIN: &str = "rhlco.com";
+/// The domain of an email address: the "Connect email" screen starts with it as the work domain; an admin can change it.
+/// Free mail providers have none: mail there is personal, so an administrator has to name the company domain.
+fn address_domain(address: &str) -> Vec<String> {
+    if mail_host(address).is_some() {
+        return Vec::new();
+    }
+    address.rsplit_once('@').map(|(_, d)| d.trim().to_ascii_lowercase()).filter(|d| d.contains('.')).into_iter().collect()
+}
 
 /// Lowercase, de-duplicated domains from a JSON list or comma-separated text; anything that is not a domain is dropped.
 pub fn clean_domains(v: &Value) -> Vec<String> {
@@ -2142,7 +2148,7 @@ pub fn email_status(person_data_dir: &Path, address: &str) -> Value {
         "connected": imap.is_some(),
         "address": saved,
         "host": imap.as_ref().map(|i| i.host.clone()),
-        "allowed_domains": imap.map_or_else(|| vec![WORK_DOMAIN.to_string()], |i| i.allowed_domains),
+        "allowed_domains": imap.map_or_else(|| address_domain(address), |i| i.allowed_domains),
         "guess_host": mail_host(address.trim()),
     })
 }
@@ -2165,12 +2171,12 @@ pub fn connect_email(person_data_dir: &Path, root_data_dir: &Path, body: &Value,
         return Err((400, "I do not know this email provider yet. Type its mail server, for example imap.example.com.".to_string()));
     };
     let existing = email_trigger(person_data_dir);
-    let mut domains = existing.as_ref().and_then(|t| t.imap_config.as_ref()).map_or_else(|| vec![WORK_DOMAIN.to_string()], |i| i.allowed_domains.clone());
+    let mut domains = existing.as_ref().and_then(|t| t.imap_config.as_ref()).map_or_else(|| address_domain(&address), |i| i.allowed_domains.clone());
     if is_admin && body.get("allowed_domains").is_some() {
         domains = clean_domains(&body["allowed_domains"]);
-        if domains.is_empty() {
-            return Err((400, "Type at least one company email domain, for example rhlco.com.".to_string()));
-        }
+    }
+    if domains.is_empty() {
+        return Err((400, if is_admin { "Type at least one company email domain, for example example.com." } else { "An administrator needs to set your company's email domain first." }.to_string()));
     }
     let trigger = json!({
         "name": EMAIL_TRIGGER, "kind": "imap_poll",

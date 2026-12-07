@@ -1977,6 +1977,26 @@ pub(super) fn try_route_runs_and_chat(
                                 Err(e) => return Some(respond_err(stream, 409, &e)),
                             }
                         }
+                        // A question the agent paused on: the chosen answer lets its run carry on.
+                        if let Some(label) = id.strip_prefix("choice-").and_then(|dec| {
+                            let label = choices.iter().find(|c| c.id == cid)?.label.clone();
+                            let run = pipelines::find_run_by_checkpoint_id(&runtime.cfg.data_dir, dec)?;
+                            Some((label, run.run_id))
+                        }) {
+                            let env = pipeline_exec_env(
+                                state,
+                                person,
+                                runtime,
+                                &ToolCtx {
+                                    library: state.library.clone(),
+                                    root_data_dir: state.cfg.data_dir.clone(),
+                                    person_id: person.id.clone(),
+                                },
+                            );
+                            if let Err((code, msg)) = pipelines::resume_pipeline(env, &label.1, &json!({"action": "answer", "choice": label.0}), true) {
+                                return Some(respond_err(stream, code, &msg));
+                            }
+                        }
                         *selected_id = Some(cid.to_string());
                     }
                     "dismiss" => {

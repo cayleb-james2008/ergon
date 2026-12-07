@@ -6,6 +6,8 @@ export function scrubUserText(raw: unknown): string {
   const text = typeof raw === "string" ? raw : String(raw);
   if (!text) return "";
   return text
+    .replace(/^Paused at human checkpoint:\s*/i, "")
+    .replace(/\s*[—-]\s*answer the checkpoint card to resume automatically\.?/i, "")
     .replace(/Rune script/gi, "workflow script")
     .replace(/Rune skill/gi, "workflow")
     .replace(/Rune VM/gi, "workflow engine")

@@ -181,8 +181,8 @@ fn update_check(u: &Value) -> Value {
     if u["dev_build"] == true {
         return check("update", "Updates", "na", "Dev build", "This is a development build, so updates are not applied.");
     }
-    if let Some(e) = u["error"].as_str() {
-        return check("update", "Updates", "warn", "Check failed", format!("The last check for updates failed: {e}"));
+    if u["error"].as_str().is_some() {
+        return check("update", "Updates", "warn", "Check failed", "Ergon could not look for updates just now. It tries again on its own.");
     }
     if let Some(v) = u["staged"].as_str() {
         return check("update", "Updates", "warn", "Restart needed", format!("Version {v} is installed and starts on the next restart. Running {cur}."));

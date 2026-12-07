@@ -126,13 +126,15 @@ fn connect_email_guesses_the_server_and_only_admins_change_domains() {
     assert_eq!(connectors::connect_email(d, d, &json!({"address": "me@work.example", "password": "x"}), true).unwrap_err().0, 400);
     assert_eq!(connectors::connect_email(d, d, &json!({"address": "nonsense", "password": "x"}), true).unwrap_err().0, 400);
 
-    let ok = connectors::connect_email(d, d, &json!({"address": "Me@Gmail.com", "password": "abcd efgh ijkl mnop", "allowed_domains": "evil.example"}), false).unwrap();
-    assert_eq!(ok["allowed_domains"], json!(["rhlco.com"]), "a non-admin cannot widen the filter");
+    let personal = json!({"address": "Me@Gmail.com", "password": "abcd efgh ijkl mnop", "allowed_domains": "evil.example"});
+    assert_eq!(connectors::connect_email(d, d, &personal, false).unwrap_err().0, 400, "a non-admin cannot name the company domain");
+    let ok = connectors::connect_email(d, d, &json!({"address": "me@acme.example", "password": "abcd efgh ijkl mnop", "host": "imap.acme.example", "allowed_domains": "evil.example"}), false).unwrap();
+    assert_eq!(ok["allowed_domains"], json!(["acme.example"]), "a non-admin cannot widen the filter; it starts as their own domain");
     let st = connectors::email_status(d, "");
-    assert_eq!((st["connected"].clone(), st["address"].clone(), st["host"].clone()), (json!(true), json!("me@gmail.com"), json!("imap.gmail.com")));
+    assert_eq!((st["connected"].clone(), st["address"].clone(), st["host"].clone()), (json!(true), json!("me@acme.example"), json!("imap.acme.example")));
 
-    let ok = connectors::connect_email(d, d, &json!({"address": "me@gmail.com", "password": "abcdefghijklmnop", "allowed_domains": "rhlco.com, @partner.example"}), true).unwrap();
-    assert_eq!(ok["allowed_domains"], json!(["rhlco.com", "partner.example"]));
+    let ok = connectors::connect_email(d, d, &json!({"address": "me@gmail.com", "password": "abcdefghijklmnop", "allowed_domains": "acme.example, @partner.example"}), true).unwrap();
+    assert_eq!(ok["allowed_domains"], json!(["acme.example", "partner.example"]));
     let triggers = connectors::list_connectors_json(d, &ergon_rs::load_workspace_policy(d));
     assert_eq!(triggers["triggers"].as_array().unwrap().len(), 1, "reconnecting replaces, never doubles");
     // Known providers also get a send connector, always held for approval.

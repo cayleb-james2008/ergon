@@ -317,7 +317,8 @@ export function PeoplePanel() {
     setBusy(false);
     if (!r.ok) return toast.error(r.error || "That did not work.");
     setKeys((cur) => ({ ...cur, [r.data.user_id]: r.data }));
-    toast.success(done);
+    if (r.data.check && !r.data.check.ok) toast.error(`The AI company refused this key${r.data.check.error ? `: ${r.data.check.error}` : ""}. Check it and try again.`);
+    else toast.success(done);
   };
   const saveKey = async (e: FormEvent, u: AuthUserRecord) => {
     e.preventDefault();
