@@ -28,6 +28,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("binary")
 ap.add_argument("--real-model", required=True)
 ap.add_argument("--runs", type=int, default=2)
+ap.add_argument("--only", type=int, default=0, help="run just ask N (1-based)")
 a = ap.parse_args()
 url, model, keyfile = a.real_model.split(",")
 tmp = tempfile.mkdtemp(prefix="ownfiles-")
@@ -43,7 +44,9 @@ try:
     for p, t in FILES.items():
         c.req("POST", "/api/files/upload", {"path": p, "content": t})
     for run in range(a.runs):
-        for ask, need in ASKS:
+        for n, (ask, need) in enumerate(ASKS, 1):
+            if a.only and n != a.only:
+                continue
             st, js = c.req("POST", "/api/threads", {})
             assert st in (200, 201), (st, js)
             tid = js.get("id") or js.get("thread", {}).get("id")
@@ -52,6 +55,9 @@ try:
             at = max((k for k, m in enumerate(msgs) if m.get("role") == "user" and m.get("content") == ask), default=-1)
             reply = "\n".join(str(m.get("content", "")) for m in msgs[at + 1:] if m.get("role") == "assistant")
             missing = [w for w in need if w.lower() not in reply.lower().replace(",", "")]
+            if not reply.strip():
+                print(f"\n!! EMPTY REPLY: status {st}, raw {str(js)[:1500]}")
+                print(open(os.path.join(tmp, "box.log"), errors="replace").read()[-2500:])
             total += 1
             fails += bool(missing)
             print(f"\n=== run {run + 1}: {ask}\n{reply[:700]}\n-> {'MISSING ' + str(missing) if missing else 'ok'}")
