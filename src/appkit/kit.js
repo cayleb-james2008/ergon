@@ -26,12 +26,15 @@
     pulse: "M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7zM3.2 12h4l1.5-3 3 6 1.8-3h4",
     pause: "M6 4h4v16H6zM14 4h4v16h-4z", arrow: "M5 12h14M12 5l7 7-7 7",
   };
+  // el(tag, "class" or {attrs}, ...children). A plain object among the children is also attributes, so el("option", "", { value: "a" }, "A") works too.
   const el = (t, a, ...kids) => {
-    const e = document.createElement(t);
-    if (typeof a === "string") e.className = a; else if (a) for (const k in a) {
-      if (k === "class") e.className = a[k]; else if (k.startsWith("on")) e[k] = a[k]; else if (a[k] === true) e.setAttribute(k, ""); else if (a[k] !== false && a[k] != null) e.setAttribute(k, a[k]);
+    const e = document.createElement(t), set = (o) => { for (const k in o) {
+      if (k === "class") e.className = o[k]; else if (k.startsWith("on")) e[k] = o[k]; else if (o[k] === true) e.setAttribute(k, ""); else if (o[k] !== false && o[k] != null) e.setAttribute(k, o[k]);
+    } };
+    if (typeof a === "string") e.className = a; else if (a) set(a);
+    for (const c of kids.flat()) {
+      if (c && typeof c === "object" && !c.nodeType) set(c); else if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
     }
-    for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
     return e;
   };
   const icon = (n) => { const s = document.createElementNS(NS, "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "i"); s.setAttribute("aria-hidden", "true");

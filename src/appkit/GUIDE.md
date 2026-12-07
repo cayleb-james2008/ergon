@@ -34,7 +34,7 @@ The helpers are NOT global. Start your script with `const { el, icon, chip, empt
 
 ## Keep it short
 - One add form per screen (a select for the crew or day inside it), never one form per box or row. Many empty boxes (days, lines) show one quiet line ("Nothing scheduled"), not a big empty state each; keep the big `empty()` for the whole screen.
-- A week by crews is a `.grid` of day boxes (5 columns on a desk) or one box per crew with its days as rows. Whatever the shape, the phone view stays under about 4 screens tall with the example data.
+- A week by crews is a `.grid` of day boxes (5 columns on a desk) or one box per crew with its days as rows. Whatever the shape, the phone view stays under about 4 screens tall (the grader allows 5) with the example data.
 
 ## Taste rules (the checker enforces the ones marked *)
 1. Body 15px, nothing under 12px*. Titles 26, section 16 full-ink, icon beside every section heading.

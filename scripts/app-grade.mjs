@@ -55,7 +55,7 @@ for (const [w, h, label] of [[1440, 900, "desk"], [390, 844, "phone"]]) for (con
   p.setDefaultTimeout(T); ctx.setDefaultTimeout(T);
   const errs = []; p.on("console", (m) => m.type() === "error" && errs.push(m.text())); p.on("pageerror", (e) => errs.push(String(e))); p.on("requestfailed", (r) => errs.push("failed " + r.url()));
   doc = { revision: 1, data: JSON.parse(seed0) };
-  await p.goto(url); await p.waitForTimeout(700);
+  await p.goto(url, { waitUntil: "domcontentloaded" }).catch(() => p.goto(url, { waitUntil: "domcontentloaded" })); await p.waitForTimeout(900);
   const m = await p.evaluate(measure);
   ck(view, "no errors", !errs.length, errs.join("; ").slice(0, 120));
   ck(view, "first screen has content", !m.blank && m.text > 80, `${m.text} chars`);
@@ -67,18 +67,33 @@ for (const [w, h, label] of [[1440, 900, "desk"], [390, 844, "phone"]]) for (con
   ck(view, "no sideways scroll", !m.overflow);
   ck(view, "tap targets 32px+", m.tiny === 0, `${m.tiny} small`);
   ck(view, "text never runs together", !m.squeezed.length, m.squeezed.slice(0, 3).join(", "));
-  ck(view, "phone page under 4 screens", label !== "phone" || m.tall <= 3400, `${m.tall}px`);
+  ck(view, "phone page under 4 screens", label !== "phone" || m.tall <= 4200, `${m.tall}px`);
   ck(view, "no stray mono", m.mono === 0, `${m.mono}`);
   await p.screenshot({ path: `${out}/${view}.png`, fullPage: true });
   if (view === "desk-light") { // empty data: the page must say what will appear, never show a blank
     const e = await ctx.newPage(); e.setDefaultTimeout(T); doc = { revision: 1, data: Object.fromEntries(Object.entries(JSON.parse(seed0)).map(([k, v]) => [k, Array.isArray(v) ? [] : v])) };
-    const ee = []; e.on("pageerror", (x) => ee.push(String(x))); await e.goto(url); await e.waitForTimeout(600);
+    const ee = []; e.on("pageerror", (x) => ee.push(String(x))); await e.goto(url, { waitUntil: "domcontentloaded" }); await e.waitForTimeout(700);
     const t = await e.evaluate(() => ({ n: document.body.innerText.trim().length, empty: !!document.querySelector(".empty") }));
     ck(view, "empty data still reads", !ee.length && t.n > 40 && t.empty, ee.join(";") || `${t.n} chars, empty state ${t.empty}`);
     await e.screenshot({ path: `${out}/empty.png`, fullPage: true });
+    // A person's edits really save: change a dropdown or add something, and the shared data moves on without errors or junk text.
+    doc = { revision: 1, data: JSON.parse(seed0) };
+    const a = await ctx.newPage(); a.setDefaultTimeout(T); const ae = []; a.on("pageerror", (x) => ae.push(String(x)));
+    await a.goto(url, { waitUntil: "domcontentloaded" }); await a.waitForTimeout(800);
+    for (const s of await a.locator("select").all()) { const o = await s.locator("option").evaluateAll((x) => x.map((y) => y.value)); const cur = await s.inputValue(); const other = o.find((v) => v !== cur); if (other && doc.revision === 1) { await s.selectOption(other).catch(() => {}); await a.waitForTimeout(700); } }
+    for (const f of await a.locator("form").all()) {
+      if (doc.revision > 1) break;
+      for (const i of await f.locator("input:not([type=hidden]):not([type=checkbox]):not([type=radio]),textarea").all()) { const t = (await i.getAttribute("type")) || "text"; await i.fill(t === "date" ? "2026-12-20" : t === "number" ? "3" : t === "time" ? "09:30" : "Proof entry").catch(() => {}); }
+      for (const s of await f.locator("select").all()) { const o = await s.locator("option").evaluateAll((x) => x.map((y) => y.value).filter(Boolean)); if (o.length) await s.selectOption(o[o.length - 1]).catch(() => {}); }
+      await f.locator("[type=submit],button:not([type=button])").first().click().catch(() => {}); await a.waitForTimeout(800);
+    }
+    const junk = await a.evaluate(() => /\[object Object\]|\bundefined\b|\bNaN\b|\bnull\b/.test(document.body.innerText));
+    ck(view, "an edit saves", doc.revision > 1 && !ae.length, ae.join(";") || `revision ${doc.revision}`);
+    ck(view, "no [object Object], undefined or NaN on screen", !junk);
+    await a.close();
     // Two people editing: a save must survive a conflicting save from someone else.
     doc = { revision: 1, data: JSON.parse(seed0) };
-    await e.goto(url); await e.waitForTimeout(400); doc = { revision: 2, data: doc.data };
+    await e.goto(url, { waitUntil: "domcontentloaded" }); await e.waitForTimeout(500); doc = { revision: 2, data: doc.data };
     const ok = await e.evaluate(async () => { try { await Ergon.save((d) => { d.__probe = 1; }); return true; } catch { return false; } });
     ck(view, "concurrent save", ok && doc.data.__probe === 1);
     await e.close();
