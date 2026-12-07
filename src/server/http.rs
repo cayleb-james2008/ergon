@@ -1216,6 +1216,13 @@ pub(super) fn effective_cfg(state: &AppState, runtime: &PersonRuntime) -> Config
         cfg.api_key = live.api_key.clone();
     }
     if let Some(ov) = crate::load_person_model_override(&runtime.cfg.data_dir) {
+        if ov.api_key.is_some() {
+            let own = crate::model_gate::lane_key(ov.model_base_url.as_deref().unwrap_or(&cfg.model_base_url), ov.api_key.as_deref());
+            crate::model_gate::note_fallback(&own, &cfg.model_base_url, &cfg.model_id, cfg.api_key.as_deref());
+            if crate::model_gate::out_of_quota(&own) {
+                return cfg; // their own plan is used up for now: the company's model carries on
+            }
+        }
         if let Some(base) = ov.model_base_url {
             cfg.model_base_url = base;
         }

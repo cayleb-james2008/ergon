@@ -20,6 +20,10 @@ struct Lane {
     queue: VecDeque<(u64, String)>,
     held: HashMap<String, usize>,
     slowed: u64,
+    /// A personal key that said its plan is used up is left alone until then.
+    out_until: Option<Instant>,
+    /// The company's model (base url, model id, key) this personal key falls back to.
+    fallback: Option<(String, String, Option<String>)>,
 }
 
 struct Gate {
@@ -60,6 +64,8 @@ fn lane<'a>(g: &'a mut Gate, key: &str) -> &'a mut Lane {
         queue: VecDeque::new(),
         held: HashMap::new(),
         slowed: 0,
+        out_until: None,
+        fallback: None,
     })
 }
 
@@ -165,6 +171,26 @@ pub fn calm(key: &str) {
     CV.notify_all();
 }
 
+/// How long a key that is out of quota is left alone before it is tried again.
+const OUT_OF_QUOTA_PAUSE: Duration = Duration::from_secs(600);
+
+pub fn mark_out_of_quota(key: &str) {
+    with(|g| lane(g, key).out_until = Some(Instant::now() + OUT_OF_QUOTA_PAUSE));
+}
+
+pub fn out_of_quota(key: &str) -> bool {
+    with(|g| lane(g, key).out_until.is_some_and(|t| Instant::now() < t))
+}
+
+/// A personal key's work falls back to the company's model (base url, model id, key) when its plan runs out.
+pub fn note_fallback(own_lane: &str, base: &str, id: &str, key: Option<&str>) {
+    with(|g| lane(g, own_lane).fallback = Some((base.into(), id.into(), key.map(str::to_string))));
+}
+
+pub fn fallback_for(own_lane: &str) -> Option<(String, String, Option<String>)> {
+    with(|g| lane(g, own_lane).fallback.clone())
+}
+
 /// Busiest lane right now, for Box Health: (running, waiting, limit, paused seconds, times slowed).
 pub fn busiest() -> Option<(usize, usize, usize, u64, u64)> {
     with(|g| {
@@ -226,6 +252,14 @@ mod tests {
         drop(hold);
         hs.into_iter().for_each(|h| h.join().unwrap());
         assert_eq!(order.lock().unwrap()[0], "quiet", "the colleague goes first despite arriving last");
+    }
+
+    #[test]
+    fn a_key_out_of_quota_is_skipped_for_a_while() {
+        let key = lane_key("http://t/quota", Some("k4"));
+        assert!(!out_of_quota(&key));
+        mark_out_of_quota(&key);
+        assert!(out_of_quota(&key));
     }
 
     #[test]

@@ -762,8 +762,32 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
-/// Waits its turn in the shared line for this key (fair per person: each person's data folder is their own), tells the person if it has to wait, then calls the model.
+/// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
 fn call_model_with_usage_streaming_raw(
+    cfg: &Config,
+    session: &str,
+    messages: &[Value],
+    stream_target: Option<ModelStreamTarget<'_>>,
+) -> Result<(Value, ModelCallUsage), String> {
+    let out = call_in_line(cfg, session, messages, stream_target);
+    let Err(e) = &out else { return out };
+    if !(looks_like_quota_text(e) || e.contains("HTTP 402")) {
+        return out;
+    }
+    let own = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
+    crate::model_gate::mark_out_of_quota(&own);
+    match crate::model_gate::fallback_for(&own) {
+        Some((base, id, key)) => {
+            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's model instead");
+            let company = Config { model_base_url: base, model_id: id, api_key: key, ..cfg.clone() };
+            call_in_line(&company, session, messages, stream_target)
+        }
+        _ => out,
+    }
+}
+
+/// Waits its turn in the shared line for this key (fair per person: each person's data folder is their own), tells the person if it has to wait, then calls the model.
+fn call_in_line(
     cfg: &Config,
     session: &str,
     messages: &[Value],
