@@ -1,17 +1,17 @@
 {
   "app": "vendor-orders",
   "role": "Luis, purchasing at a furniture maker",
-  "passed": true,
+  "passed": false,
   "checks": {
     "read the build guide": true,
     "asked a round of questions first": true,
     "left a Would this help card with a preview": true,
     "page and example data are served": true,
-    "passes the browser grade": true,
+    "passes the browser grade": false,
     "in the company library after yes": true,
     "live page served after yes": true
   },
-  "grade": "50/50 checks passed",
+  "grade": "node:internal/modules/run_main:111\n    triggerUncaughtException(\n    ^\n\npage.goto: Timeout 60000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:46627/api/company/apps/app/\", waiting until \"domcontentloaded\"\n\n    at /home/cayleb/Work/scratch/ergon-app-proof/scripts/app-grade.mjs:96:13 {\n  log: [\n    '  - navigating to \"http://127.0.0.1:46627/api/company/apps/app/\", waiting until \"domcontentloaded\"'\n  ],\n  name: 'TimeoutError'\n}\n\nNode.js v26.14.0",
   "conversation": [
     {
       "who": "employee",
@@ -19,29 +19,24 @@
     },
     {
       "who": "ergon",
-      "seconds": 14.4,
+      "seconds": 36.7,
       "tools": [
-        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam",
-        "Tool: query_company_db\n{\"limit\":50,\"rows\":[],\"table\":\"mail\",\"total\":0}",
-        "Tool: company_files\n{\"files\":[]}",
-        "Tool: list_dir\n(empty directory)",
-        "Tool: read_company_memory\n{\"count\":0,\"entries\":[],\"role\":\"office\"}"
+        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam"
       ],
-      "text": "I can build this, but the app guide requires three quick answers before the first build:\n\n- Who should be able to open and edit it \u2014 everyone, or just the office team?\n- What should the first screen answer: open POs by vendor, by due date, or by status?\n- What does your current PO list look like \u2014 a spreadsheet, emails, or another system? If it is a file, put it in the workspace or shared drive and I will read it."
+      "text": "I can build that shared Open PO Tracker, but the app workflow needs three quick answers before the first build:\n\n- Who will use it \u2014 just you, or the whole office?\n- What should the first screen answer \u2014 \u201cwhich POs are still open and needing confirmation,\u201d or something else?\n- What does today\u2019s PO list look like \u2014 is it in a file/app, and what fields should each row show (PO number, vendor, amount, due date, status, owner)?"
     },
     {
       "who": "employee",
-      "text": "Just purchasing and office people. First screen should show late POs first, with the vendor for each. I don\u2019t know what the current PO list is in."
+      "text": "Only purchasing and office people will use it, not just me.\n\nFirst screen should show late POs first, with the vendor for each. I also want one-click status changes.\n\nI don\u2019t know if today\u2019s list is in a file or app. Each row should show PO number, vendor, item ordered, promised date, and status: open, confirmed, late, or received. I don\u2019t know about amount or owner.\n\nNeed to add new POs with number, vendor, item, and promised date. Nothing should be emailed."
     },
     {
       "who": "ergon",
-      "seconds": 16.1,
+      "seconds": 211.8,
       "tools": [
         "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam",
-        "Tool: company_app\n<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Job board</title>\n<link rel=\"stylesheet\" href=\"/api/company/appkit/house.css\">\n<script src=\"/api/company/appkit/kit.js\"></script>\n</head><body><main",
         "Tool: company_app\nbuilt \"Open PO Tracker\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/open-po-tracker/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows."
       ],
-      "text": "Built a draft \u201cOpen PO Tracker\u201d for purchasing and office. It shows late POs first with the vendor, due date, description, and controls to mark each PO late, open, or confirmed; it also has an add-PO form. The preview is ready in your \u201cWould this help?\u201d card and is not shared with the company until you approve it."
+      "text": "Built the Open PO Tracker preview for purchasing and office staff. It shows late POs first with vendor, item, promised date, and status; lets anyone one-click change a PO to open, confirmed, late, or received; and lets users add new POs by number, vendor, item, and promised date. Nothing emails anyone. The preview is at /api/company/apps/open-po-tracker/?draft=1 and is not shared company-wide until the \u201cWould this help?\u201d card is approved."
     }
   ]
 }

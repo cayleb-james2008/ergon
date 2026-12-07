@@ -1,17 +1,17 @@
 {
   "app": "install-schedule",
   "role": "Dana, project coordinator at a school furniture company",
-  "passed": false,
+  "passed": true,
   "checks": {
     "read the build guide": true,
     "asked a round of questions first": true,
     "left a Would this help card with a preview": true,
     "page and example data are served": true,
-    "passes the browser grade": false,
+    "passes the browser grade": true,
     "in the company library after yes": true,
     "live page served after yes": true
   },
-  "grade": "node:internal/modules/run_main:111\n    triggerUncaughtException(\n    ^\n\npage.goto: Timeout 60000ms exceeded.\nCall log:\n  - navigating to \"http://127.0.0.1:45087/api/company/apps/app/\", waiting until \"load\"\n\n    at /home/cayleb/Work/scratch/ergon-app-proof/scripts/app-grade.mjs:81:13 {\n  log: [\n    '  - navigating to \"http://127.0.0.1:45087/api/company/apps/app/\", waiting until \"load\"'\n  ],\n  name: 'TimeoutError'\n}\n\nNode.js v26.14.0",
+  "grade": "52/52 checks passed",
   "conversation": [
     {
       "who": "employee",
@@ -19,27 +19,31 @@
     },
     {
       "who": "ergon",
-      "seconds": 20.8,
+      "seconds": 217.8,
       "tools": [
-        "Tool: learn_task\nLearning a new task: Replace the weekly install-crew whiteboard with a shared screen the whole office can see and update: planning install crews for the week\n\nDo this in order, one step per reply to your person:\n1. browse_library once. If a tool already does this, use it and stop he",
-        "Tool: browse_library\nThe company library (5 items):\n- build-company-app [app] Build a company app \u2014 Builds a screen the whole company can open (a board, tracker, portal or checklist), previews it, and shares it after your yes. (by ergon, v1, available)\n- warehouse-board [app] Warehouse board \u2014 Produ",
-        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam"
+        "Tool: learn_task\nLearning a new task: Turn the weekly whiteboard install-crew plan into a shared screen the whole office can see and change (crew roster, jobs by day, crew assignments).\n\nDo this in order, one step per reply to your person:\n1. browse_library once. If a tool already does this, use it ",
+        "Tool: browse_library\nThe company library (6 items):\n- build-company-app [app] Build a company app \u2014 Builds a screen the whole company can open (a board, tracker, portal or checklist), previews it, and shares it after your yes. (by ergon, v1, available)\n- warehouse-board [app] Warehouse board \u2014 Produ",
+        "Tool: list_dir\n(empty directory)",
+        "Tool: company_files\n{\"files\":[]}",
+        "Tool: company_files\n{\"files\":[]}",
+        "Tool: query_company_db\n{\"limit\":50,\"rows\":[{\"id\":\"default\",\"name\":\"You\",\"role\":\"\"},{\"id\":\"pat-owner\",\"name\":\"Pat Owner\",\"role\":\"admin\"},{\"id\":\"employee\",\"name\":\"Employee\",\"role\":\"office\"},{\"id\":\"coworker\",\"name\":\"Coworker\",\"role\":\"office\"}],\"table\":\"people\",\"total\":4}"
       ],
-      "text": "Good news \u2014 nothing in the library does this yet, so I'll build it as a proper Ergon screen the whole office can open and edit, instead of your whiteboard.\n\nBefore I write it, three quick questions (short answers are fine):\n\n1. Who's on it \u2014 how many install crews, and do they have fixed names or numbers (e.g. Crew 1, Crew 2, or names)?\n2. What do you decide from it each week \u2014 just \"which crew is on which job which day\", or also things like job address, job number, start time, and whether the crew is confirmed?\n3. What does the whiteboard look like today \u2014 is it crews down one side and Mon\u2013Fri across the top, and do the jobs come from a list or system you already have (a spreadsheet, the warehouse board, quotes)? If you have a file or photo of the current week's board, point me at it and I'll read it.\n\nOne thing it will not do unless you say otherwise: it won't send anything to crews or change any existing job records \u2014 it's a planning board the office edits by hand."
+      "text": "Nothing in the library does crew planning yet (there's a company-app builder I'd use to make the screen), and I found no crew, job or schedule files in your files, the company drive or the company database \u2014 so I need a few facts from you before I build it.\n\n- 1. What should the screen start from: a spreadsheet or document of jobs and installers you already have (name it and I'll take it from there), the warehouse board's jobs, or a blank week I fill as you type?\n- 2. What one real week looks like \u2014 an example with your installers' names, the days you plan across (Mon\u2013Fri, or Saturdays too), and a couple of jobs with their dates.\n- 3. Who uses it: does the whole office just look, or do the office staff move jobs and assign crews too? Crews' own phones as well, or office screens only?\n- 4. How the week rolls over: a fresh week every Monday, and do unfinished jobs carry forward by themselves?\n- 5. Anything that must never happen \u2014 for example a crew booked on two jobs the same day, or a job moved after it's started.\n\nAnswer those and I'll build the planning screen and put it in front of you for a yes."
     },
     {
       "who": "employee",
-      "text": "1. Three crews: Crew A, Crew B, Crew C.\n\n2. Which crew is on which install each weekday. I need to move an install to another day or crew, mark status (scheduled, on site, done, delayed), and add one. Each install has customer (e.g. Maple Grove High), site address, what\u2019s being installed, and status. I don\u2019t know about job numbers, start times, or confirmation.\n\n3. Yes \u2014 crews down one side and Mon\u2013Fri across the top. Each crew/day has zero to two installs. I don\u2019t know where the jobs come from today, and I don\u2019t have a file or photo to point you at.\n\nDelayed installs should stand out. Office and crew leads see it; no customer access."
+      "text": "1. Start from a blank week. I don\u2019t know of an existing jobs/installers spreadsheet or document, and I don\u2019t know about the warehouse board. The crews are Crew A, Crew B, and Crew C.\n\n2. I can\u2019t give you a real week. What I know: plan Monday\u2013Friday; each crew has zero to two installs each weekday. An install has the customer (example: Maple Grove High), site address, what\u2019s being installed, and a status: scheduled, on site, done, or delayed. I don\u2019t have installer names or specific job dates.\n\n3. The office and crew leads see it; no customer access. I want to move an install to another day or crew, mark a status, and add one. Whether all office staff should do that, I don\u2019t know. Crew phones? I don\u2019t know \u2014 you only have that office and crew leads see it.\n\n4. I don\u2019t know how the week rolls over or whether unfinished jobs carry forward. Don\u2019t assume either.\n\n5. I don\u2019t know of a must-never rule beyond no customer access. Correcting one thing: a crew can have two installs in one weekday, so don\u2019t block two jobs same day for a crew. Delayed installs should stand out."
     },
     {
       "who": "ergon",
-      "seconds": 451.1,
+      "seconds": 391.4,
       "tools": [
         "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam",
-        "Tool: company_app\nbuilt \"Install Crew Week Board\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/install-crew-week-board/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows.",
-        "Tool: update_memory\nmemory updated: - Plans install crews on a whiteboard every Monday: three crews \u2014 Crew A, Crew B and Crew C \u2014 down the side, Mon\u2013Fri across the top, zero to two installs per crew/day. Each install needs customer, site address, what is being installed, and status (scheduled, on si"
+        "Tool: company_app\nerror: not ready: fix these and call build again:\n- add the viewport meta tag so it works on a phone\n- draw the screen with Ergon.mount(render) into <div id=\"app\">, so everyone sees the same shared data\n- add <p id=\"msg\" class=\"msg\" role=\"status\"></p> so errors have somewhere to sh",
+        "Tool: company_app\nbuilt \"Crew Week Planner\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/crew-week-planner/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows.",
+        "Tool: update_memory\nmemory updated: - Plans install crews on a whiteboard each week. Crews are Crew A, Crew B and Crew C; planning runs Monday\u2013Friday; a crew may have zero to two installs per weekday (two same-day installs are allowed, never block them). An install = customer, site address, what is "
       ],
-      "text": "I built the Install Crew Week Board \u2014 a live screen for the office instead of the whiteboard. A preview card is waiting for you; approve it there and the office and crew leads can open it and change it.\n\nWhat it shows and does:\n- Crew A, Crew B and Crew C in three boxes, each listing Mon\u2013Fri with that crew's installs (a day with nothing just says \"nothing scheduled\").\n- Each install shows the day, customer, what's being installed and the site address, with its status as a coloured label: scheduled, on site, done, or delayed.\n- Delayed installs are flagged in red on the row and their whole crew box is highlighted, with a \"Running late\" line so they catch your eye.\n- To move an install: pencil button on the row, pick a new day and crew, hit Move.\n- To change status: the status dropdown on the row (scheduled / on site / done / delayed).\n- To add one: the single Add an install form at the bottom \u2014 customer, site address, what's being installed, crew and day.\n- Chips along the top count how many are scheduled, on site, done and delayed. The trash button removes an install from the board.\n\nIt's filled with example installs using your real crew names and generic customers so you can see the shape \u2014 add your own this week and the examples can be removed. No job numbers, start times or confirmation field, as you said.\n\nOne gap worth knowing: the board is its own list, it isn't fed by quotes, the warehouse board or any job system. If those jobs live somewhere I can read, tell me where and I'll have the board pull them in."
+      "text": "Your crew planning screen is built and waiting for your yes: open it from the \"Would this help?\" card in your inbox (preview: /api/company/apps/crew-week-planner/?draft=1). Nothing is shared with the office until you approve it.\n\n- Five day columns, Monday to Friday, with a week total and counts for scheduled, on site, done and delayed at the top.\n- Each install shows the customer, crew, site address and what is being installed, with its status as a coloured tag.\n- To move an install, pick a new crew and day from the drop-down on its row; to change status, press one button (Mark on site \u2192 Mark done, Reopen, Back to scheduled). Two installs on the same day for the same crew are allowed \u2014 nothing blocks them.\n- Delayed installs turn the whole day box red with a \"delayed\" flag, so they stand out.\n- One \"Add an install\" form at the top takes customer, site address, what's being installed, crew and day; new installs start as Scheduled. A small trash button removes an install.\n\nIt opens on a sample week using the names you gave plus placeholder customers (Maple Grove High, Riverside Elementary and so on) so you can see it working \u2014 replace those with real jobs as you go. I did not touch the two things you left open: the week does not roll over or carry unfinished jobs forward by itself (it stays on the week shown), and nothing is limited to certain office staff beyond the office/crew-lead audience. Tell me which way you want those and I'll set it up."
     }
   ]
 }

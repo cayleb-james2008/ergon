@@ -1,85 +1,106 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Purchase Order Tracker</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open PO Tracker</title>
 <link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
-<body><main class="page"><div class="head"><div><h1>Purchase Order Tracker</h1><p class="sub">Every PO in one place, late ones first. Purchasing and office keep the status current so vendors get a straight answer.</p></div></div>
-<div id="app"></div><p id="msg" class="msg" role="status"></p></main>
-<script>
+<body><main class="page"><div class="head"><div><h1>Open PO Tracker</h1><p class="sub">Purchase orders, late ones first — purchasing and office keep the status current.</p></div><div class="tools"><button class="btn" id="lateOnly" type="button" aria-pressed="false">Late only</button></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p></main><script>
 const { el, icon, chip, empty, heading, say, save, mount } = Ergon;
-const LABEL = { open: 'Awaiting', confirmed: 'Confirmed', late: 'Late', received: 'Received' };
-const TONE = { open: 'info', confirmed: 'ok', late: 'bad', received: '' };
-const MARK = { open: 'clock', confirmed: 'check', late: 'alert', received: 'check-circle' };
-const ORDER = { late: 0, open: 1, confirmed: 2, received: 3 };
-async function setStatus(id, status) {
-  await save(d => { const t = (d.pos || []).find(p => p.id === id); if (t) t.status = status; });
-  say('Marked ' + (LABEL[status] || status) + '.');
-  Ergon.redraw();
-}
-async function remove(id) {
-  await save(d => { d.pos = (d.pos || []).filter(p => p.id !== id); });
-  say('PO removed.');
-  Ergon.redraw();
-}
-function row(p) {
-  const st = p.status || 'open';
-  const li = el('li');
-  li.append(icon(MARK[st] || 'clock'));
-  li.append(el('div', 'main', el('b', null, p.vendor || 'Vendor'), el('small', null, (p.number || '') + ' · ' + (p.item || 'no item') + ' · promised ' + (p.promised || '—'))));
-  const end = el('div', 'end');
-  end.append(chip(LABEL[st] || st, TONE[st] || ''));
-  ['confirmed', 'late', 'received'].forEach(s => {
-    if (s === st) return;
-    const b = el('button', { class: 'btn', type: 'button' }, LABEL[s]);
-    b.addEventListener('click', () => setStatus(p.id, s));
-    end.append(b);
-  });
-  const del = el('button', { class: 'btn quiet icon', type: 'button', 'aria-label': 'Remove PO ' + (p.number || '') }, icon('trash'));
-  del.addEventListener('click', () => remove(p.id));
-  end.append(del);
-  li.append(end);
-  return li;
-}
-function render(d) {
-  const pos = (d.pos || []).slice().sort((a, b) => {
-    const o = (ORDER[a.status] ?? 1) - (ORDER[b.status] ?? 1);
-    if (o !== 0) return o;
-    return (a.promised || '').localeCompare(b.promised || '');
-  });
-  const count = s => pos.filter(p => p.status === s).length;
-  const wrap = el('div');
-  const chips = el('div', 'chips');
-  const late = count('late'), opn = count('open'), conf = count('confirmed'), rec = count('received');
-  if (late) chips.append(chip('Late', 'bad', late));
-  if (opn) chips.append(chip('Awaiting confirmation', 'info', opn));
-  if (conf) chips.append(chip('Confirmed', 'ok', conf));
-  if (rec) chips.append(chip('Received', '', rec));
-  if (!late && !opn && !conf && !rec) chips.append(chip('No POs yet', '', 0));
-  wrap.append(chips);
+const VENDORS = ['Kessler Steel','Brightline Fabrics','Northway Freight','Dalton Plastics'];
+const STATUSES = ['Open','Confirmed','Late','Received'];
+const RANK = {Late:0,Open:1,Confirmed:2,Received:3};
+const TONE = {Late:'bad',Open:'warn',Confirmed:'info',Received:'ok'};
+const ICO = {Late:'alert',Open:'clock',Confirmed:'check',Received:'check-circle'};
+const LABEL = {Open:'Open',Confirmed:'Confirm',Late:'Late',Received:'Received'};
+let onlyLate = false, vendorFilter = '';
 
-  const num = el('input', { placeholder: 'PO number', 'aria-label': 'PO number' });
-  const ven = el('input', { placeholder: 'Vendor', 'aria-label': 'Vendor' });
-  const itm = el('input', { placeholder: 'Item', 'aria-label': 'Item' });
-  const due = el('input', { type: 'date', 'aria-label': 'Promised date' });
-  const form = el('form', 'form', num, ven, itm, due, el('button', { class: 'primary', type: 'submit' }, 'Add PO'));
+function fmt(iso){ if(!iso) return 'no date'; const d = new Date(iso + 'T00:00:00'); return isNaN(d) ? iso : d.toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}); }
+function daysPast(iso){ if(!iso) return 0; const t = new Date(iso + 'T00:00:00'); if(isNaN(t)) return 0; const n = new Date(); n.setHours(0,0,0,0); return Math.round((n - t) / 86400000); }
+
+async function setStatus(id, status){
+  await save(d => { const p = (d.pos || []).find(x => x.id === id); if(p) p.status = status; });
+  say('Marked ' + status + '.');
+  Ergon.redraw();
+}
+
+function addForm(vendors){
+  const numberIn = el('input', {type:'text', placeholder:'PO-7781', 'aria-label':'PO number'});
+  const vendorSel = el('select', {'aria-label':'Vendor'});
+  vendors.forEach(v => vendorSel.appendChild(el('option', {value:v}, v)));
+  const itemIn = el('input', {type:'text', placeholder:'What we ordered', 'aria-label':'What we ordered'});
+  const dateIn = el('input', {type:'date', 'aria-label':'Promised date'});
+  const form = el('form', 'form',
+    el('label','field','PO number', numberIn),
+    el('label','field','Vendor', vendorSel),
+    el('label','field','Item', itemIn),
+    el('label','field','Promised date', dateIn),
+    el('button', {class:'primary', type:'submit'}, 'Add PO')
+  );
   form.addEventListener('submit', async e => {
     e.preventDefault();
-    const number = num.value.trim(), vendor = ven.value.trim();
-    if (!number || !vendor) { say('A PO needs at least a number and a vendor.'); return; }
-    const rec = { id: crypto.randomUUID(), number: number, vendor: vendor, item: itm.value.trim(), promised: due.value || '', status: 'open' };
-    await save(dd => { dd.pos = dd.pos || []; dd.pos.push(rec); });
-    say('Added ' + number + ' for ' + vendor + '.');
+    const number = numberIn.value.trim().toUpperCase();
+    const item = itemIn.value.trim();
+    const promised = dateIn.value;
+    if(!number || !item || !promised){ say('Add a PO number, what we ordered and the promised date.'); return; }
+    let dup = false;
+    await save(d => {
+      d.pos = d.pos || [];
+      if(d.pos.some(p => String(p.number).toUpperCase() === number)){ dup = true; return; }
+      d.pos.push({id: crypto.randomUUID(), number: number, vendor: vendorSel.value, item: item, promised: promised, status: 'Open'});
+    });
+    if(dup){ say(number + ' is already on the list.'); return; }
+    say(number + ' added as Open.');
     Ergon.redraw();
   });
-  wrap.append(el('section', 'section', heading('clipboard', 'Add a PO'), form));
+  return el('section','section box', heading('plus','Add a purchase order'), form);
+}
 
-  const listSec = el('section', 'section', heading('package', 'All purchase orders', pos.length));
-  if (!pos.length) {
-    listSec.append(empty('package', 'No purchase orders yet', 'Add the first PO above and it will show here.'));
-  } else {
-    const ul = el('ul', 'list');
-    pos.forEach(p => ul.append(row(p)));
-    listSec.append(ul);
+function render(data){
+  const pos = data.pos || [];
+  const wrap = el('div');
+
+  if(pos.length){
+    const chips = el('div','chips');
+    STATUSES.forEach(s => {
+      const n = pos.filter(p => p.status === s).length;
+      if(n) chips.appendChild(chip(n + ' ' + s.toLowerCase(), TONE[s]));
+    });
+    wrap.appendChild(chips);
   }
-  wrap.append(listSec);
+
+  const vendors = [];
+  VENDORS.concat(pos.map(p => p.vendor)).forEach(v => { if(v && vendors.indexOf(v) < 0) vendors.push(v); });
+
+  if(pos.length){
+    const fr = el('div','chips');
+    const mk = (label, val) => el('button', {class:'btn', type:'button', 'aria-pressed': vendorFilter === val ? 'true' : 'false', onclick: () => { vendorFilter = val; Ergon.redraw(); }}, label);
+    fr.appendChild(mk('All vendors',''));
+    vendors.forEach(v => fr.appendChild(mk(v, v)));
+    wrap.appendChild(fr);
+  }
+
+  const shown = pos.filter(p => (!onlyLate || p.status === 'Late') && (!vendorFilter || p.vendor === vendorFilter))
+    .slice()
+    .sort((a,b) => ((RANK[a.status] === undefined ? 9 : RANK[a.status]) - (RANK[b.status] === undefined ? 9 : RANK[b.status])) || String(a.promised || '').localeCompare(String(b.promised || '')));
+
+  const list = el('ul','list');
+  shown.forEach(p => {
+    const dp = daysPast(p.promised);
+    let detail = (p.number || '') + ' · ' + (p.item || '') + ' · promised ' + fmt(p.promised);
+    if(p.status === 'Late' && dp > 0) detail += ' · ' + dp + (dp === 1 ? ' day' : ' days') + ' past promised';
+    const end = el('div','end');
+    STATUSES.filter(s => s !== p.status).forEach(s => {
+      end.appendChild(el('button', {class:'btn', type:'button', onclick: () => setStatus(p.id, s)}, LABEL[s]));
+    });
+    list.appendChild(el('li', null, icon(ICO[p.status] || 'clock'), el('div','main', el('b', null, p.vendor || 'No vendor'), el('small', null, detail)), end));
+  });
+
+  wrap.appendChild(el('section','section',
+    heading('package','Purchase orders', shown.length),
+    shown.length ? list : empty(onlyLate ? 'check-circle' : 'package', onlyLate ? 'Nothing late right now' : 'No purchase orders yet', onlyLate ? 'Every PO on the list is on time.' : 'Add the first PO with the form below.')
+  ));
+
+  wrap.appendChild(addForm(vendors.length ? vendors : VENDORS));
   return wrap;
 }
+
+document.getElementById('lateOnly').addEventListener('click', function(){ onlyLate = !onlyLate; this.setAttribute('aria-pressed', onlyLate ? 'true' : 'false'); Ergon.redraw(); });
 mount(render);
 </script></body></html>

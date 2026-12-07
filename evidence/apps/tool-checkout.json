@@ -1,17 +1,17 @@
 {
   "app": "tool-checkout",
   "role": "Hank, shop foreman at a framing crew",
-  "passed": true,
+  "passed": false,
   "checks": {
     "read the build guide": true,
     "asked a round of questions first": true,
     "left a Would this help card with a preview": true,
     "page and example data are served": true,
-    "passes the browser grade": true,
+    "passes the browser grade": false,
     "in the company library after yes": true,
     "live page served after yes": true
   },
-  "grade": "50/50 checks passed",
+  "grade": "51/52 checks passed\nFAIL [desk-light] an edit saves revision 1",
   "conversation": [
     {
       "who": "employee",
@@ -19,25 +19,26 @@
     },
     {
       "who": "ergon",
-      "seconds": 8.8,
+      "seconds": 8.5,
       "tools": [
         "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam"
       ],
-      "text": "I can build that, but the app guide requires three quick answers before the first build:\n\n- Who will use it \u2014 just the office, or crews/foremen too?\n- What should the first screen answer \u2014 who currently has each tool, or which tools are available now?\n- What does today\u2019s tool list look like \u2014 tool names/IDs and any storage location or categories?\n\nOnce you answer, I\u2019ll build the shared tool check-in/check-out app."
+      "text": "I can build that, but the app guide requires three quick answers before the first build:\n\n- Who will use it \u2014 just the office, or crews/foremen too?\n- What should the first screen answer \u2014 who has each tool right now, or what is overdue today?\n- What does your current tool list/sheet look like \u2014 tool names, who checks out, due-back date, condition, job/site? If there\u2019s a file, point me to it."
     },
     {
       "who": "employee",
-      "text": "Crews/foremen too: Hank, Dee, Marcus, Priya. I don\u2019t know about office use.\n\nFirst screen: show what\u2019s out, who has it, what job it\u2019s on, and since when. Flag anything over 3 days.\n\nTool list: about 25 tools \u2014 nail guns, saws, ladders, levels, a laser. Each has a name and ID like T-14. No photos or barcodes. I don\u2019t have storage locations or the full ID list here."
+      "text": "Crew/foremen too: Hank, Dee, Marcus, Priya. I don\u2019t know about office.\n\nFirst screen: show what\u2019s out, who has it, and since when. Anything out more than 3 days should stand out.\n\nTool list: about 25 tools \u2014 nail guns, saws, ladders, levels, a laser. Each has a name and number like T-14. When one is taken, I type who has it and the job, like Job 112 Maple St. When it comes back, I mark it back. I don\u2019t know about due-back date or condition. No photos, no barcodes. I don\u2019t know of a file."
     },
     {
       "who": "ergon",
-      "seconds": 17.2,
+      "seconds": 30.1,
       "tools": [
         "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam",
         "Tool: company_app\n<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Job board</title>\n<link rel=\"stylesheet\" href=\"/api/company/appkit/house.css\">\n<script src=\"/api/company/appkit/kit.js\"></script>\n</head><body><main",
-        "Tool: company_app\nbuilt \"Tool Check-In/Check-Out\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/tool-check-in-check-out/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows."
+        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam",
+        "Tool: company_app\nbuilt \"Tool Checkout Board\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/tool-checkout-board/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows."
       ],
-      "text": "Built a draft shared app called Tool Check-In/Check-Out. It shows tools currently out, who has each one, the job, the check-out date, and flags anything out more than 3 days; it also has an available-tools list and controls to check tools in/out, set the job, and add tools. The preview is ready for approval, so it is not shared with the company yet."
+      "text": "Built a draft Tool Checkout Board and sent the preview card for approval. It shows tools currently out, who has each one, the job, the check-out date, and flags anything out more than 3 days; crew and foremen can check tools out and mark them back. It is not shared with the company until you approve the card."
     }
   ]
 }

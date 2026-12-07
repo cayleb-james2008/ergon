@@ -1,93 +1,75 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Weekly Install Crew Board</title>
-<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
-<body><main class="page"><div class="head"><div><h1>Weekly Install Crew Board</h1><p class="sub">Office and crew leads plan installs for Crew A, Crew B and Crew C across the week.</p></div><div class="tools"><button id="clear" class="btn">No bulk clear</button></div></div>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Install Crew Weekly Board</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head><body><main class="page">
+<div class="head"><div><h1>Install Crew Weekly Board</h1><p class="sub">Weekly install plan for office and crew leads: move installs between days and crews, set status, and add new work.</p></div></div>
 <div id="app"></div><p id="msg" class="msg" role="status"></p></main><script>
 const { el, icon, chip, empty, heading, say, save, mount } = Ergon;
-const crews = ['Crew A','Crew B','Crew C'];
-const days = ['Monday','Tuesday','Wednesday','Thursday','Friday'];
-const statuses = ['scheduled','on site','done','delayed'];
-function countBy(data, status){ return data.installs.filter(x => x.status === status).length; }
-function installCard(x, data){
-  const tone = x.status === 'delayed' ? 'bad' : x.status === 'done' ? 'ok' : x.status === 'on site' ? 'info' : '';
-  const controls = el('div','end',
-    el('select','', { 'aria-label':'Move '+x.customer+' to another crew/day', onchange:e=>moveInstall(x.id,e.target.value) }, ...slotOptions(data, x.crew, x.day)),
-    el('select','', { 'aria-label':'Change status for '+x.customer, onchange:e=>setStatus(x.id,e.target.value) }, ...statuses.map(s=>el('option','',{value:s, selected:s===x.status},s)))
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+const CREWS = ["Crew A", "Crew B", "Crew C"];
+const STATUS = { scheduled: ["Scheduled", "info"], "on site": ["On site", "ok"], done: ["Done", ""], delayed: ["Delayed", "bad"] };
+const redo = () => Ergon.redraw();
+function installCard(j) {
+  const day = el("select", { "aria-label": "Day for " + j.customer, value: j.day }, DAYS.map(d => el("option", { value: d, selected: d === j.day }, d)));
+  day.onchange = async () => { await save(d => { d.installs.find(x => x.id === j.id).day = day.value; }); redo(); };
+  const crew = el("select", { "aria-label": "Crew for " + j.customer, value: j.crew }, CREWS.map(c => el("option", { value: c, selected: c === j.crew }, c)));
+  crew.onchange = async () => { await save(d => { d.installs.find(x => x.id === j.id).crew = crew.value; }); redo(); };
+  const status = el("select", { "aria-label": "Status for " + j.customer, value: j.status, "data-tone": STATUS[j.status][1] }, Object.entries(STATUS).map(([k, [t]]) => el("option", { value: k, selected: k === j.status }, t)));
+  status.onchange = async () => { await save(d => { d.installs.find(x => x.id === j.id).status = status.value; }); redo(); };
+  return el("article", { class: "card" + (j.status === "delayed" ? " attn" : "") },
+    el("div", "main",
+      el("b", null, j.customer),
+      el("small", null, j.address),
+      el("small", null, j.item),
+      el("div", "chips", chip(STATUS[j.status][0], STATUS[j.status][1]))
+    ),
+    el("div", "end",
+      el("label", "field", el("span", null, "Day"), day),
+      el("label", "field", el("span", null, "Crew"), crew),
+      el("label", "field", el("span", null, "Status"), status)
+    )
   );
-  return el('div','card'+(x.status==='delayed'?' attn':''),
-    el('div','main',
-      el('b','',x.customer),
-      el('small','',x.address+' · '+x.item),
-      el('div','chips',chip(x.status,tone))
-    ), controls
+}
+function slot(crew, day, installs) {
+  const full = installs.length >= 2;
+  return el("section", { class: "box" + (installs.some(j => j.status === "delayed") ? " attn" : "") },
+    el("header", null, el("h3", null, icon("calendar"), crew + " · " + day), chip(installs.length + "/2")),
+    el("div", "rows", installs.length ? installs.map(installCard) : el("div", "row", el("small", null, "Nothing scheduled"))),
+    full ? el("footer", null, el("small", null, "Full: 2 installs")) : null
   );
 }
-function slotOptions(data, crew, day){
-  return crews.flatMap(c => days.map(d => el('option','',{value:c+'|'+d, selected:c===crew&&d===day},c+' — '+d)));
-}
-function moveInstall(id, value){
-  const [crew,day] = value.split('|');
-  save(d => {
-    const x = d.installs.find(i=>i.id===id); if(!x) return;
-    const count = d.installs.filter(i=>i.id!==id && i.crew===crew && i.day===day).length;
-    if(count >= 2){ say('That crew/day already has two installs.'); return; }
-    x.crew = crew; x.day = day;
-  });
-  Ergon.redraw();
-}
-function setStatus(id, status){
-  save(d => { const x=d.installs.find(i=>i.id===id); if(x) x.status=status; });
-  Ergon.redraw();
-}
-function addInstall(form){
-  const fd = new FormData(form);
-  const customer = String(fd.get('customer')||'').trim();
-  const address = String(fd.get('address')||'').trim();
-  const item = String(fd.get('item')||'').trim();
-  const crew = String(fd.get('crew')||'');
-  const day = String(fd.get('day')||'');
-  const status = String(fd.get('status')||'scheduled');
-  if(!customer || !address || !item){ say('Add customer, site address and install item.'); return; }
-  save(d => {
-    const count = d.installs.filter(i=>i.crew===crew && i.day===day).length;
-    if(count >= 2){ say('That crew/day already has two installs.'); return; }
-    d.installs.push({ id: crypto.randomUUID(), customer, address, item, crew, day, status });
-  });
-  form.reset(); say('Install added.'); Ergon.redraw();
-}
-function render(data){
-  const form = el('form','form',
-    el('label','field',el('span','','Customer'),el('input','',{name:'customer',placeholder:'Customer',required:true})),
-    el('label','field',el('span','','Site address'),el('input','',{name:'address',placeholder:'Site address',required:true})),
-    el('label','field',el('span','','Install item'),el('input','',{name:'item',placeholder:'Install item',required:true})),
-    el('label','field',el('span','','Crew'),el('select','',{name:'crew'},...crews.map(c=>el('option','',{value:c},c)))),
-    el('label','field',el('span','','Day'),el('select','',{name:'day'},...days.map(d=>el('option','',{value:d},d)))),
-    el('label','field',el('span','','Status'),el('select','',{name:'status'},...statuses.map(s=>el('option','',{value:s},s)))),
-    el('button','primary','Add install')
+function addForm() {
+  const form = el("form", "form",
+    el("label", "field", el("span", null, "Customer"), el("input", { name: "customer", placeholder: "Customer", maxlength: 120, required: true })),
+    el("label", "field", el("span", null, "Site address"), el("input", { name: "address", placeholder: "Site address", maxlength: 200, required: true })),
+    el("label", "field", el("span", null, "Install item"), el("input", { name: "item", placeholder: "What is being installed", maxlength: 200, required: true })),
+    el("label", "field", el("span", null, "Crew"), el("select", { name: "crew" }, CREWS.map(c => el("option", { value: c }, c)))),
+    el("label", "field", el("span", null, "Day"), el("select", { name: "day" }, DAYS.map(d => el("option", { value: d }, d)))),
+    el("button", { class: "btn primary", type: "submit" }, icon("plus"), "Add install")
   );
-  form.onsubmit = e => { e.preventDefault(); addInstall(form); };
-  const addBox = el('section','box',heading('plus','Add an install'),form);
-  if(!data.installs || data.installs.length === 0){
-    return el('div','',addBox,empty('grid','No installs yet','Add an install to see it in the Crew A, Crew B and Crew C week grid.'));
-  }
-  const delayed = countBy(data,'delayed');
-  const scheduled = countBy(data,'scheduled');
-  const onsite = countBy(data,'on site');
-  const done = countBy(data,'done');
-  const chips = el('div','chips',
-    chip(scheduled+' scheduled','info'), chip(onsite+' on site','info'), chip(done+' done','ok'), chip(delayed+' delayed', delayed?'bad':'warn')
-  );
-  const grid = el('div','grid',...crews.map(crew => {
-    const rows = days.map(day => {
-      const items = data.installs.filter(x=>x.crew===crew && x.day===day);
-      return el('div','row',
-        el('div','main',el('b','',day),el('small','',items.length+' of 2 installs')),
-        el('div','rows',...(items.length ? items.map(x=>installCard(x,data)) : [el('small','','Nothing scheduled')]))
-      );
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const customer = form.customer.value.trim();
+    const address = form.address.value.trim();
+    const item = form.item.value.trim();
+    if (!customer || !address || !item) return;
+    const crew = form.crew.value;
+    const day = form.day.value;
+    const ok = await save(d => {
+      if (d.installs.filter(j => j.crew === crew && j.day === day).length >= 2) return false;
+      d.installs.push({ id: crypto.randomUUID(), customer, address, item, crew, day, status: "scheduled" });
+      return true;
     });
-    return el('section','box',el('header','',el('h3','',crew),chip(data.installs.filter(x=>x.crew===crew).length)),el('div','rows',...rows));
-  }));
-  return el('div','',chips,addBox,el('section','section',heading('grid','Week by crew'),grid));
+    if (!ok) { say("That crew/day already has 2 installs. Move one first."); return; }
+    form.reset(); say("Install added."); redo();
+  };
+  return el("section", "box", heading("plus", "Add an install"), form);
 }
-document.getElementById('clear').onclick = () => { say('Use the move controls to keep existing installs; no bulk clear is provided.'); };
-mount(render);
+mount(d => {
+  const by = s => d.installs.filter(j => j.status === s).length;
+  const delayed = by("delayed");
+  return el("div", null,
+    el("div", "chips", chip("scheduled", "info", by("scheduled")), chip("on site", "ok", by("on site")), chip("done", "", by("done")), chip("delayed", delayed ? "bad" : "", delayed)),
+    addForm(),
+    d.installs.length ? el("div", "grid", CREWS.flatMap(crew => DAYS.map(day => slot(crew, day, d.installs.filter(j => j.crew === crew && j.day === day))))) : empty("calendar", "No installs scheduled", "Add an install above; it will appear under its crew and weekday.")
+  );
+});
 </script></body></html>

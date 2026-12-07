@@ -1,118 +1,131 @@
 {
- "crews": [
-  "Crew A",
-  "Crew B",
-  "Crew C"
- ],
  "installs": [
   {
-   "address": "1200 Maple Ave",
+   "address": "1200 Maple Grove Rd",
    "crew": "Crew A",
    "customer": "Maple Grove High",
-   "day": "Mon",
-   "id": "i01",
-   "scope": "Bleachers, 2 sections",
-   "status": "on site"
+   "day": "2026-12-07",
+   "id": "8f1c2a01-0001-4b11-9f01-a1b2c3d40001",
+   "status": "scheduled",
+   "work": "Whiteboards and marker trays"
   },
   {
-   "address": "455 Ridge Rd",
+   "address": "85 River Rd",
    "crew": "Crew B",
-   "customer": "Riverside Clinic",
-   "day": "Mon",
-   "id": "i02",
-   "scope": "Locker bank, 24 doors",
-   "status": "scheduled"
+   "customer": "Riverside Elementary",
+   "day": "2026-12-07",
+   "id": "8f1c2a01-0002-4b11-9f01-a1b2c3d40002",
+   "status": "on site",
+   "work": "Window blinds"
   },
   {
-   "address": "77 Summit Rd",
+   "address": "400 Northgate Dr",
    "crew": "Crew C",
-   "customer": "Summit Middle School",
-   "day": "Mon",
-   "id": "i03",
-   "scope": "Panel set, 6 pieces",
-   "status": "scheduled"
+   "customer": "Northgate Office Park",
+   "day": "2026-12-07",
+   "id": "8f1c2a01-0003-4b11-9f01-a1b2c3d40003",
+   "status": "done",
+   "work": "Casework and countertops"
   },
   {
-   "address": "88 Depot St",
+   "address": "22 Cedar Point Ln",
    "crew": "Crew A",
-   "customer": "Cedar Park Elementary",
-   "day": "Tue",
-   "id": "i04",
-   "scope": "Shade structures, 3 units",
-   "status": "scheduled"
+   "customer": "Cedar Point Apartments",
+   "day": "2026-12-08",
+   "id": "8f1c2a01-0004-4b11-9f01-a1b2c3d40004",
+   "status": "scheduled",
+   "work": "Cabinet doors"
   },
   {
-   "address": "2100 Grand Ave",
-   "crew": "Crew C",
-   "customer": "Northside Warehouse",
-   "day": "Tue",
-   "id": "i05",
-   "scope": "Shelving banks, 6 bays",
-   "status": "scheduled"
-  },
-  {
-   "address": "17 Mill Lane",
+   "address": "9 Lakeview Ave",
    "crew": "Crew B",
-   "customer": "Lakeside Office Park",
-   "day": "Wed",
-   "id": "i06",
-   "scope": "Panel set, 12 pieces",
-   "status": "scheduled"
+   "customer": "Lakeview Library",
+   "day": "2026-12-08",
+   "id": "8f1c2a01-0005-4b11-9f01-a1b2c3d40005",
+   "status": "delayed",
+   "work": "Shelving units"
   },
   {
-   "address": "305 Harbor Dr",
+   "address": "310 Summit St",
    "crew": "Crew C",
-   "customer": "Hilltop Apartments",
-   "day": "Wed",
-   "id": "i07",
-   "scope": "Storage lockers, 18 doors",
-   "status": "delayed"
+   "customer": "Summit Medical Clinic",
+   "day": "2026-12-08",
+   "id": "8f1c2a01-0006-4b11-9f01-a1b2c3d40006",
+   "status": "scheduled",
+   "work": "Acoustic ceiling panels"
   },
   {
-   "address": "640 School St",
+   "address": "1200 Maple Grove Rd",
    "crew": "Crew A",
-   "customer": "Westfield Library",
-   "day": "Thu",
-   "id": "i08",
-   "scope": "Shelving, 4 bays",
-   "status": "scheduled"
-  },
-  {
-   "address": "9 Elm Court",
-   "crew": "Crew B",
-   "customer": "Brookfield Fire Station",
-   "day": "Thu",
-   "id": "i09",
-   "scope": "Gear lockers, 8 doors",
-   "status": "done"
-  },
-  {
-   "address": "51 Park Rd",
-   "crew": "Crew C",
-   "customer": "Fairview Rec Center",
-   "day": "Thu",
-   "id": "i10",
-   "scope": "Bleachers, 1 section",
-   "status": "scheduled"
-  },
-  {
-   "address": "22 Oak St",
-   "crew": "Crew A",
-   "customer": "Oak Street Retail",
-   "day": "Fri",
-   "id": "i11",
-   "scope": "Counter units, 3 units",
-   "status": "scheduled"
-  },
-  {
-   "address": "1200 Maple Ave",
-   "crew": "Crew B",
    "customer": "Maple Grove High",
-   "day": "Fri",
-   "id": "i12",
-   "scope": "Bleachers, 1 section",
-   "status": "scheduled"
+   "day": "2026-12-09",
+   "id": "8f1c2a01-0007-4b11-9f01-a1b2c3d40007",
+   "status": "scheduled",
+   "work": "Lockers, second floor"
+  },
+  {
+   "address": "15 Fairfield Sq",
+   "crew": "Crew B",
+   "customer": "Fairfield Shop",
+   "day": "2026-12-09",
+   "id": "8f1c2a01-0008-4b11-9f01-a1b2c3d40008",
+   "status": "done",
+   "work": "Glass display cases"
+  },
+  {
+   "address": "780 Westbrook Rd",
+   "crew": "Crew C",
+   "customer": "Westbrook Warehouse",
+   "day": "2026-12-09",
+   "id": "8f1c2a01-0009-4b11-9f01-a1b2c3d40009",
+   "status": "on site",
+   "work": "Steel shelving"
+  },
+  {
+   "address": "60 Hillside Way",
+   "crew": "Crew A",
+   "customer": "Hillside Church",
+   "day": "2026-12-10",
+   "id": "8f1c2a01-0010-4b11-9f01-a1b2c3d40010",
+   "status": "scheduled",
+   "work": "Pews and altar rail"
+  },
+  {
+   "address": "3 Oak St",
+   "crew": "Crew B",
+   "customer": "Oak Street Bakery",
+   "day": "2026-12-10",
+   "id": "8f1c2a01-0011-4b11-9f01-a1b2c3d40011",
+   "status": "delayed",
+   "work": "Ovens and exhaust hood"
+  },
+  {
+   "address": "400 Northgate Dr",
+   "crew": "Crew C",
+   "customer": "Northgate Office Park",
+   "day": "2026-12-11",
+   "id": "8f1c2a01-0012-4b11-9f01-a1b2c3d40012",
+   "status": "scheduled",
+   "work": "Whiteboards, suite 210"
+  },
+  {
+   "address": "22 Cedar Point Ln",
+   "crew": "Crew A",
+   "customer": "Cedar Point Apartments",
+   "day": "2026-12-11",
+   "id": "8f1c2a01-0013-4b11-9f01-a1b2c3d40013",
+   "status": "scheduled",
+   "work": "Window blinds, building B"
+  },
+  {
+   "address": "310 Summit St",
+   "crew": "Crew B",
+   "customer": "Summit Medical Clinic",
+   "day": "2026-12-11",
+   "id": "8f1c2a01-0014-4b11-9f01-a1b2c3d40014",
+   "status": "scheduled",
+   "work": "Reception desk"
   }
  ],
- "week": "2026-12-07"
+ "weekOf": "2026-12-07"
 }

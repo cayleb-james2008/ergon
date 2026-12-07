@@ -1,17 +1,17 @@
 {
   "app": "install-schedule",
   "role": "Dana, project coordinator at a school furniture company",
-  "passed": true,
+  "passed": false,
   "checks": {
     "read the build guide": true,
     "asked a round of questions first": true,
     "left a Would this help card with a preview": true,
     "page and example data are served": true,
-    "passes the browser grade": true,
+    "passes the browser grade": false,
     "in the company library after yes": true,
     "live page served after yes": true
   },
-  "grade": "50/50 checks passed",
+  "grade": "51/52 checks passed\nFAIL [desk-light] no [object Object], undefined or NaN on screen",
   "conversation": [
     {
       "who": "employee",
@@ -19,40 +19,41 @@
     },
     {
       "who": "ergon",
-      "seconds": 8.9,
+      "seconds": 8.1,
       "tools": [
-        "Tool: learn_task\nLearning a new task: Create a shared office screen for weekly install crew planning so the whole office can see and change crew assignments, replacing the messy whiteboard process.\n\nDo this in order, one step per reply to your person:\n1. browse_library once. If a tool already does t",
-        "Tool: browse_library\nThe company library (7 items):\n- build-company-app [app] Build a company app \u2014 Builds a screen the whole company can open (a board, tracker, portal or checklist), previews it, and shares it after your yes. (by ergon, v1, available)\n- weekly-summary [app] Weekly summary \u2014 Looks t"
+        "Tool: learn_task\nLearning a new task: Build a shared office screen for weekly install crew planning, replacing a messy whiteboard, so the whole office can see and change crew assignments.\n\nDo this in order, one step per reply to your person:\n1. browse_library once. If a tool already does this, use i",
+        "Tool: browse_library\nThe company library (2 items):\n- weekly-summary [app] Weekly summary \u2014 Looks through the workspace and writes a short summary of what is there and what changed. (by ergon, v1, available)\n- build-company-app [app] Build a company app \u2014 Builds a screen the whole company can open ("
       ],
-      "text": "There is already a company-library app for this: build-company-app. It builds a screen the whole office can open, preview it, and share after your yes.\n\nBefore I build it, please answer these:\n\n1. What files or apps should it start from, if any?\n2. What should the finished screen show \u2014 please give one real example of your whiteboard layout or the crews/jobs it should hold.\n3. Where should it go, and who should be able to see and change it?\n4. How often should it be updated or reset?\n5. Anything that must never happen, e.g. overwriting existing schedules or showing private notes?"
+      "text": "There is already a company app tool that fits this: it builds a shared screen the whole office can open, change, and preview before it goes live.\n\nBefore I build it, please answer these:\n\n1. What should it start from \u2014 a current whiteboard photo/file, a spreadsheet, the warehouse board, or nothing yet?\n2. What should each row/card show? Give one real example from your whiteboard, such as crew name, job, date, status, and notes.\n3. Who should be able to see it and change it \u2014 everyone, or only certain roles?\n4. How should the week be laid out \u2014 by day and crew, by job, or something else?\n5. What must never happen \u2014 for example, no deleting jobs, no changing completed work, or no outside sending?"
     },
     {
       "who": "employee",
-      "text": "Yes, mostly. Correction: crew leads need to see it too, and customers must not. I don\u2019t know about preview/share or build-company-app.\n\n1. Files/apps: I don\u2019t know.\n\n2. Screen: a week board with columns Mon\u2013Fri and rows Crew A, Crew B, Crew C. Each crew/day cell holds 0\u20132 installs. Each install shows customer, site address, what is being installed, and status: scheduled, on site, done, or delayed. Example customer: Maple Grove High; I don\u2019t know its address or item. Delayed installs should stand out.\n\n3. Place/access: I don\u2019t know the exact place. It needs to be open to the office and crew leads. No customer access. I don\u2019t know exact edit rights; I need to move installs, mark status, and add installs.\n\n4. Updates/reset: I don\u2019t know a reset schedule. Update it when installs are added, moved, or status changes.\n\n5. Never: no customer access. I don\u2019t know about private notes or overwriting existing schedules."
+      "text": "Yes, with corrections: I don\u2019t know if there is already a company app tool, and I don\u2019t know about previewing before it goes live. It should not be open to everyone; office and crew leads see it, and customers do not.\n\n1. Start from: I don\u2019t know \u2014 whiteboard photo/file, spreadsheet, warehouse board, or nothing yet.\n\n2. Each card should show customer, site address, what is being installed, and status: scheduled, on site, done, or delayed. Its place shows crew and weekday. I don\u2019t have a real whiteboard example with details or notes. The only customer example I know is Maple Grove High, but I don\u2019t know its address, item, date, status, or notes.\n\n3. See/change: office and crew leads see it; no customer access. I don\u2019t know exact change rights, but it must allow moving an install to another day or crew, marking status, and adding one.\n\n4. Layout: by weekday Monday to Friday and crew: Crew A, Crew B, Crew C. Each crew/day has zero to two installs. Delayed ones should stand out.\n\n5. Never: no customer access. I don\u2019t know about no deleting jobs, no changing completed work, or no outside sending."
     },
     {
       "who": "ergon",
-      "seconds": 7.9,
+      "seconds": 15.9,
       "tools": [
-        "Tool: learn_task\nLearning a new task: Create a shared weekly install-crew scheduling screen for the office and crew leads (not customers). Board has Mon-Fri columns and rows Crew A, Crew B, Crew C. Each crew/day cell holds 0-2 installs. Each install shows customer, site address, item being installed",
-        "Tool: browse_library\nThe company library (7 items):\n- build-company-app [app] Build a company app \u2014 Builds a screen the whole company can open (a board, tracker, portal or checklist), previews it, and shares it after your yes. (by ergon, v1, available)\n- weekly-summary [app] Weekly summary \u2014 Looks t"
+        "Tool: learn_task\nLearning a new task: Build a shared company screen for weekly install crew planning, replacing a messy whiteboard. Access limited to office and crew leads; no customer access. Layout by weekday Monday-Friday and crews Crew A, Crew B, Crew C; each crew/day has zero to two installs. E",
+        "Tool: browse_library\nThe company library (3 items):\n- weekly-summary [app] Weekly summary \u2014 Looks through the workspace and writes a short summary of what is there and what changed. (by ergon, v1, available)\n- scheduler [subagent] Scheduler \u2014 Proposes meeting times that fit everyone's calendar. (by ",
+        "Tool: inspect_library_item\n{\"active_version\":null,\"evolution_log\":[],\"item\":{\"agent_tools_url\":\"\",\"author\":\"ergon\",\"auto_install\":false,\"builtin\":false,\"description\":\"Builds a screen the whole company can open (a board, tracker, portal or checklist), previews it, and shares it after your yes.\",\"fiel"
       ],
-      "text": "There is already a company-library app for this: build-company-app. It builds a screen the whole company can open, preview it, and share after your yes.\n\nBefore I build it, please answer these:\n\n1. What files or apps should it start from, if any?\n2. What should the finished screen show \u2014 please give one real example of your whiteboard layout or the crews/jobs it should hold.\n3. Where should it go, and who should be able to see and change it?\n4. How often should it be updated or reset?\n5. Anything that must never happen, e.g. overwriting existing schedules or showing private notes?"
+      "text": "Yes \u2014 there is a company app tool for this. It builds a shared screen, previews it, and only shares it after your yes.\n\nBefore I build it, I need 3 answers:\n\n1. Which files or apps should it start from, if any: a whiteboard photo/file, a spreadsheet, the warehouse board, or start empty?\n2. What should the finished screen show? I have the layout and fields: Monday-Friday by Crew A/B/C, with customer, site address, install item, and status. Please give one real install example with its address and item, or confirm it should start empty with no sample data.\n3. Should office and crew leads both be able to change everything, or should only office change jobs while crew leads update status?"
     },
     {
       "who": "employee",
-      "text": "No \u2014 I don\u2019t know about build-company-app, and it should not be open to the whole company. Office and crew leads see it; no customer access. I don\u2019t know about preview or share-after-yes.\n\n1. I don\u2019t know of any files or apps to start from.\n\n2. Show the week as Crew A, Crew B, Crew C by Monday\u2013Friday. Each crew/day can have 0\u20132 installs. Each install shows customer, site address, what is being installed, and status: scheduled, on site, done, or delayed. Delayed ones should stand out.\n\nExample layout: Monday / Crew A: Maple Grove High \u2014 site address not provided; install item not provided; status example: scheduled. I don\u2019t know the real address, item, or status.\n\n3. I don\u2019t know where it should go. Office and crew leads should see it. No customer access. I need to move installs, mark status, and add one. I don\u2019t know if crew leads can change it.\n\n4. I don\u2019t know how often it should be updated or reset.\n\n5. Never give customers access. Don\u2019t show private notes; they are not part of the install. Don\u2019t overwrite or lose existing installs when moving one; I don\u2019t know exact overwrite rules."
+      "text": "Yes on a shared screen for office and crew leads only; no customer access.\n\n1. I don't know which file or app to start from. No source was given.\n2. Show Monday-Friday by Crew A/B/C, with 0-2 installs per crew per day. Each install needs customer, site address, install item, and status: scheduled, on site, done, or delayed. Delayed ones should stand out. It should let me move an install to another day or crew, mark status, and add one. I don't know a real address or item, so start empty with no sample data.\n3. I don't know who should be able to change what. Office and crew leads see it; no customer access."
     },
     {
       "who": "ergon",
-      "seconds": 35.8,
+      "seconds": 27.8,
       "tools": [
         "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam",
-        "Tool: Weekly Install Crew Board\nerror: unknown tool: Weekly Install Crew Board",
+        "Tool: company_app\n<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Job board</title>\n<link rel=\"stylesheet\" href=\"/api/company/appkit/house.css\">\n<script src=\"/api/company/appkit/kit.js\"></script>\n</head><body><main",
         "Tool: company_app\nerror: not ready: fix these and call build again:\n- show an empty state with Ergon.empty(...) that says what will appear when there is no data",
-        "Tool: company_app\nbuilt \"Weekly Install Crew Board\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/weekly-install-crew-board/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows"
+        "Tool: company_app\nbuilt \"Install Crew Weekly Board\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/install-crew-weekly-board/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows"
       ],
-      "text": "Built a preview of the Weekly Install Crew Board. It shows Crew A, Crew B and Crew C across Monday\u2013Friday, with up to two installs per crew/day, customer, site address, install item, status controls for scheduled/on site/done/delayed, and delayed installs highlighted. It also has an add form and move controls that keep existing installs instead of overwriting them.\n\nThe preview is at /api/company/apps/weekly-install-crew-board/?draft=1. It is not shared yet; the \u201cWould this help?\u201d card is where you can approve it. I set it up for office and crew-lead use with no customer access, but the app tool did not expose a separate edit-rights setting, so I could not verify different permissions for crew leads."
+      "text": "Built a preview of the Install Crew Weekly Board. It shows Monday-Friday by Crew A/B/C, with each install\u2019s customer, site address, install item, and status; delayed installs stand out, and office/crew leads can add installs, move them to another day or crew, and mark status. It starts empty with no sample data and is not shared until you approve the preview card."
     }
   ]
 }

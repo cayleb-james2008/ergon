@@ -1,60 +1,113 @@
 {
+ "events": [],
  "tools": [
   {
+   "checkedOut": "2026-12-03",
    "holder": "Hank",
-   "id": "T-01",
-   "job": "Kitchen build",
+   "id": "t01",
+   "job": "Job 112 Maple St",
    "name": "Nail gun",
-   "since": "2026-12-02"
+   "number": "T-01",
+   "status": "out"
   },
   {
+   "checkedOut": "2026-12-06",
    "holder": "Dee",
-   "id": "T-02",
-   "job": "Deck repair",
-   "name": "Circular saw",
-   "since": "2026-12-05"
-  },
-  {
-   "holder": "Marcus",
-   "id": "T-03",
-   "job": "Siding",
-   "name": "Ladder",
-   "since": "2026-12-01"
-  },
-  {
-   "holder": "Priya",
-   "id": "T-04",
-   "job": "Tile layout",
-   "name": "Laser level",
-   "since": "2026-12-06"
-  },
-  {
-   "holder": "",
-   "id": "T-05",
-   "job": "",
+   "id": "t02",
+   "job": "Job 118 Oak Ave",
    "name": "Nail gun",
-   "since": ""
+   "number": "T-02",
+   "status": "out"
   },
   {
+   "checkedOut": "2026-12-01",
+   "holder": "Marcus",
+   "id": "t03",
+   "job": "Job 112 Maple St",
+   "name": "Circular saw",
+   "number": "T-03",
+   "status": "out"
+  },
+  {
+   "checkedOut": "",
    "holder": "",
-   "id": "T-06",
+   "id": "t04",
    "job": "",
-   "name": "Miter saw",
-   "since": ""
+   "name": "Circular saw",
+   "number": "T-04",
+   "status": "in"
   },
   {
+   "checkedOut": "2026-12-05",
+   "holder": "Priya",
+   "id": "t05",
+   "job": "Job 121 Cedar Rd",
+   "name": "Ladder",
+   "number": "T-05",
+   "status": "out"
+  },
+  {
+   "checkedOut": "",
    "holder": "",
-   "id": "T-07",
+   "id": "t06",
+   "job": "",
+   "name": "Ladder",
+   "number": "T-06",
+   "status": "in"
+  },
+  {
+   "checkedOut": "",
+   "holder": "",
+   "id": "t07",
    "job": "",
    "name": "Level",
-   "since": ""
+   "number": "T-07",
+   "status": "in"
   },
   {
+   "checkedOut": "2026-12-04",
+   "holder": "Dee",
+   "id": "t08",
+   "job": "Job 118 Oak Ave",
+   "name": "Laser",
+   "number": "T-08",
+   "status": "out"
+  },
+  {
+   "checkedOut": "",
    "holder": "",
-   "id": "T-08",
+   "id": "t09",
    "job": "",
-   "name": "Extension ladder",
-   "since": ""
+   "name": "Nail gun",
+   "number": "T-09",
+   "status": "in"
+  },
+  {
+   "checkedOut": "",
+   "holder": "",
+   "id": "t10",
+   "job": "",
+   "name": "Saw",
+   "number": "T-10",
+   "status": "in"
+  },
+  {
+   "checkedOut": "",
+   "holder": "",
+   "id": "t11",
+   "job": "",
+   "name": "Ladder",
+   "number": "T-11",
+   "status": "in"
+  },
+  {
+   "checkedOut": "",
+   "holder": "",
+   "id": "t12",
+   "job": "",
+   "name": "Level",
+   "number": "T-12",
+   "status": "in"
   }
  ]
 }

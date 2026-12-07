@@ -1,60 +1,60 @@
 {
  "pos": [
   {
-   "description": "Office paper and toner",
-   "due": "2026-12-03",
    "id": "po-1001",
-   "po": "PO-1001",
+   "item": "Office chairs",
+   "poNumber": "PO-1001",
+   "promisedDate": "2026-12-01",
    "status": "late",
-   "vendor": "Northline Supply"
+   "vendor": "Generic Vendor A"
   },
   {
-   "description": "Warehouse shelving",
-   "due": "2026-12-05",
    "id": "po-1002",
-   "po": "PO-1002",
+   "item": "Printer toner",
+   "poNumber": "PO-1002",
+   "promisedDate": "2026-12-03",
    "status": "late",
-   "vendor": "Mason Hardware"
+   "vendor": "Generic Vendor B"
   },
   {
-   "description": "Shipping cartons",
-   "due": "2026-12-09",
    "id": "po-1003",
-   "po": "PO-1003",
+   "item": "Warehouse shelves",
+   "poNumber": "PO-1003",
+   "promisedDate": "2026-12-08",
    "status": "open",
-   "vendor": "Bluebird Packaging"
+   "vendor": "Generic Vendor C"
   },
   {
-   "description": "Forms and labels",
-   "due": "2026-12-11",
    "id": "po-1004",
-   "po": "PO-1004",
+   "item": "Safety gloves",
+   "poNumber": "PO-1004",
+   "promisedDate": "2026-12-10",
    "status": "open",
-   "vendor": "Cedar Print Co."
+   "vendor": "Generic Vendor D"
   },
   {
-   "description": "Replacement fixtures",
-   "due": "2026-12-15",
    "id": "po-1005",
-   "po": "PO-1005",
-   "status": "open",
-   "vendor": "Harbor Electric"
+   "item": "Laptop stand",
+   "poNumber": "PO-1005",
+   "promisedDate": "2026-12-12",
+   "status": "confirmed",
+   "vendor": "Generic Vendor E"
   },
   {
-   "description": "Maintenance tools",
-   "due": "2026-12-18",
    "id": "po-1006",
-   "po": "PO-1006",
+   "item": "Shipping labels",
+   "poNumber": "PO-1006",
+   "promisedDate": "2026-12-15",
    "status": "confirmed",
-   "vendor": "Apex Tools"
+   "vendor": "Generic Vendor F"
   },
   {
-   "description": "Desk chairs",
-   "due": "2026-12-22",
    "id": "po-1007",
-   "po": "PO-1007",
-   "status": "confirmed",
-   "vendor": "Rivera Office Furniture"
+   "item": "Desk lamps",
+   "poNumber": "PO-1007",
+   "promisedDate": "2026-12-05",
+   "status": "received",
+   "vendor": "Generic Vendor G"
   }
  ]
 }
