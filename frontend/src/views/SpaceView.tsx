@@ -140,7 +140,7 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
             {four && <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-surface">{canvas}</div>}
             <aside aria-label="About this space" className={cn("flex min-h-0 flex-col bg-surface", four ? "w-[300px] shrink-0 border-l border-hairline" : "min-w-0 flex-1")}>
               <div role="tablist" aria-label="Panels" className="flex shrink-0 flex-wrap gap-1 border-b border-hairline p-2">
-                {TABS.filter((t) => t.id !== "chat" && (!four || t.id !== "live")).map(({ id, label, Icon }) => <TabButton key={id} id={id} label={label} Icon={Icon} on={side === id} set={setTab} n={id === "changes" ? needPick : 0} />)}
+                {TABS.filter((t) => t.id !== "chat" && (!four || t.id !== "live")).map(({ id, label, Icon }) => <TabButton key={id} id={id} label={label} Icon={Icon} on={side === id} set={setTab} n={id === "changes" ? needPick : 0} compact={four} />)}
               </div>
               <div className={cn("min-h-0 flex-1", side === "live" ? "overflow-hidden" : "overflow-y-auto p-4")}>{panel}</div>
             </aside>
@@ -155,11 +155,12 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
   );
 }
 
-function TabButton({ id, label, Icon, on, set, n }: { id: Tab; label: string; Icon: LucideIcon; on: boolean; set: (t: Tab) => void; n: number }) {
+/** `compact`: only the open tab shows its name, so four tabs fit a narrow panel on one row. */
+function TabButton({ id, label, Icon, on, set, n, compact = false }: { id: Tab; label: string; Icon: LucideIcon; on: boolean; set: (t: Tab) => void; n: number; compact?: boolean }) {
   return (
-    <Button role="tab" aria-selected={on} variant="ghost" size="sm" onClick={() => set(id)} className={cn("gap-2 text-sm font-normal text-ink-2", on && "bg-board font-medium text-ink")}>
+    <Button role="tab" aria-selected={on} title={compact && !on ? label : undefined} variant="ghost" size="sm" onClick={() => set(id)} className={cn("gap-2 text-sm font-normal text-ink-2", on && "bg-board font-medium text-ink")}>
       <Icon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
-      {label}
+      <span className={compact && !on ? "sr-only" : undefined}>{label}</span>
       {n > 0 && <Count n={n} />}
     </Button>
   );
@@ -173,6 +174,20 @@ const WAS: Record<string, string> = { read_file: "read", query_table: "read", wr
 const CODEY = /\.(csv|json|js|ts|py|rs|html|css|xml|ya?ml|sql|log)$/i;
 const NOT_TEXT = /\.(dwg|png|jpe?g|gif|webp|pdf|zip|xlsx?|docx?|pptx?|mp[34]|mov|exe|bin|dll)$/i;
 const SHOWN_MAX = 200_000;
+/** A document with headings or tables reads better formatted; plain notes stay as lines, where a change is exact. */
+const STRUCTURED = /^(#{1,6}\s|\s*\|.*\|\s*$)/m;
+
+/** A document cut into paragraphs, lists and tables, each with the lines it came from, so a changed one can be marked. */
+function blocksOf(lines: string[]) {
+  const out: { start: number; end: number; text: string }[] = [];
+  let start = 0;
+  for (let i = 0; i <= lines.length; i++) {
+    if (i < lines.length && lines[i].trim()) continue;
+    if (i > start) out.push({ start, end: i - 1, text: lines.slice(start, i).join("\n") });
+    start = i + 1;
+  }
+  return out;
+}
 /** A step this recent still counts as what the agent is on, so a quick write is not lost behind the read after it. */
 const RECENT_MS = 12_000;
 
@@ -182,10 +197,13 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
   const [text, setText] = useState<string | null | undefined>(undefined);
   const [fresh, setFresh] = useState<Set<number>>(new Set());
   // One line per agent is what you see at a glance; its recent steps are one click away.
+  const [raw, setRaw] = useState(false);
   const [stepsOpen, setStepsOpen] = useState<Set<string>>(new Set());
   const seen = useRef<{ path: string; lines: Set<string> } | null>(null);
-  const list = useRef<HTMLOListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const exists = (p: string) => files.some((f) => f.path === p);
+  // Following the work never lands on a file that cannot be shown here (a drawing, a huge sheet).
+  const showable = (p: string) => files.some((f) => f.path === p && f.size <= SHOWN_MAX && !NOT_TEXT.test(p));
   const now = st.now_ms ?? Date.now();
 
   const agents = members.filter((m) => m.working);
@@ -195,10 +213,10 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
       const here = d?.tool && d.path && d.since != null ? [{ tool: d.tool, path: d.path, since: d.since, live: !d.done }] : [];
       return [...here, ...(d?.earlier ?? []).map((e) => ({ ...e, live: false }))];
     })
-    .filter((s) => exists(s.path) && (s.live || now - s.since < RECENT_MS))
+    .filter((s) => showable(s.path) && (s.live || now - s.since < RECENT_MS))
     .sort((a, b) => Number(WRITES.has(b.tool)) - Number(WRITES.has(a.tool)) || b.since - a.since)[0]?.path;
-  const lastTouched = changes.find((c) => c.op !== "revert" && !c.undone_by && exists(c.path))?.path;
-  const focus = pinned && exists(pinned) ? pinned : busyOn ?? lastTouched ?? (files.find((f) => f.size <= SHOWN_MAX && !NOT_TEXT.test(f.path)) ?? files[0])?.path ?? "";
+  const lastTouched = changes.find((c) => c.op !== "revert" && !c.undone_by && showable(c.path))?.path;
+  const focus = pinned && exists(pinned) ? pinned : busyOn ?? lastTouched ?? (files.find((f) => showable(f.path)) ?? files[0])?.path ?? "";
   const entry = files.find((f) => f.path === focus);
   const stamp = entry ? `${entry.mtime_ms}-${entry.size}` : "";
   const last = changes.find((c) => c.path === focus && c.op !== "revert" && !c.undone_by);
@@ -207,6 +225,7 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
   useEffect(() => {
     if (!entry || entry.size > SHOWN_MAX) return void setText(null);
     let stop = false;
+    if (seen.current?.path !== focus) setText(undefined); // a new file's name never sits over the old file's words
     const url = `/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`;
     const get = (u: string) => fetch(u, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
     void (async () => {
@@ -218,9 +237,9 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
       // it changed (the view followed the agent there) has nothing to compare with here, so the server says what it was before.
       let before = seen.current?.path === focus ? seen.current.lines : null;
       if (!before && body !== null && changedAt) {
-        const was = await get(`${url}&before=1`);
+        const was: { was: string | null } | null = await fetch(`${url}&before=1`, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
         if (stop) return;
-        if (was !== null) before = new Set(was.split("\n"));
+        if (typeof was?.was === "string") before = new Set(was.was.split("\n"));
       }
       const added = new Set<number>();
       if (before && body !== null) lines.forEach((l, i) => l.trim() && !before.has(l) && added.add(i));
@@ -241,7 +260,17 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
   }, [fresh]);
 
   const who = (m: SpaceMember) => (m.person === space.you ? "Your agent" : `${m.name}'s agent`);
+  // The headline always says which file the agent is on: what it is doing there while it does it, "working on" it in between.
+  const named = (d: SpaceMember["doing"]) => {
+    const file = d?.path && d.tool ? d.path : d?.earlier?.[0]?.path;
+    if (d?.tool && !d.done) return <>is {DOING[d.tool] ?? "working"}{d.path ? <> <span className="break-all font-medium">{d.path}</span></> : ""}</>;
+    if (file) return <>is working on <span className="break-all font-medium">{file}</span></>;
+    return d?.done ? "is thinking about the next step" : "is getting started";
+  };
   const lines = (text ?? "").split("\n");
+  const doc = text != null && /\.md$/i.test(focus) && STRUCTURED.test(text);
+  const formatted = doc && !raw;
+  const blocks = formatted ? blocksOf(lines) : [];
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="space-canvas">
       <section aria-label="Right now" className="shrink-0 border-b border-hairline px-5 py-4">
@@ -258,7 +287,7 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
                   <span className="mt-1.5 size-2 shrink-0 rounded-full bg-dot-green motion-safe:animate-pulse" aria-hidden="true" />
                   <span className="min-w-0">
                     <span className="font-medium">{who(m)}</span>{" "}
-                    {d?.done ? "is thinking about the next step" : <>is {d?.tool ? DOING[d.tool] ?? "working" : "getting started"}{d?.path ? <> <span className="break-all font-medium">{d.path}</span></> : ""}</>}
+                    {named(d)}
                     {d?.task && <span className="block truncate text-xs text-ink-2" title={d.task}>Asked: {d.task}</span>}
                     {before.length > 0 && (
                       <button type="button" aria-expanded={stepsOpen.has(m.person)} onClick={() => setStepsOpen((o) => { const n = new Set(o); if (!n.delete(m.person)) n.add(m.person); return n; })} className="focus-ring mt-0.5 flex items-center gap-1 rounded-sm text-xs text-ink-2 hover:text-ink">
@@ -285,6 +314,13 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
                 <p className="text-xs text-ink-2">{last ? `Last changed by ${nameOf(last.by).replace(/^You$/, "you")} ${ago(last.ts)}` : changedAt ? "Being changed now" : "Not changed here yet"}{fresh.size ? " · new lines are marked" : ""}</p>
               </div>
               <div className="flex items-center gap-2">
+                {doc && (
+                  <div role="group" aria-label="How the file is shown" className="flex rounded-md border border-hairline p-0.5 text-sm">
+                    {([["Formatted", false], ["Lines", true]] as const).map(([label, to]) => (
+                      <button key={label} type="button" aria-pressed={raw === to} onClick={() => setRaw(to)} className={cn("focus-ring rounded px-2 py-1 text-ink-2 hover:text-ink", raw === to && "bg-board font-medium text-ink")}>{label}</button>
+                    ))}
+                  </div>
+                )}
                 <select aria-label="File shown" value={pinned && exists(pinned) ? pinned : ""} onChange={(e) => setPinned(e.target.value)} className="focus-ring h-9 max-w-[220px] rounded-md border border-hairline bg-surface px-2 text-sm text-ink">
                   <option value="">Follow the work</option>
                   {files.map((f) => <option key={f.path} value={f.path}>{f.path}</option>)}
@@ -297,14 +333,28 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
             ) : text === null ? (
               <p className="rounded-lg bg-board px-4 py-3 text-sm text-ink-2">This file can't be shown here (it is not plain text, or it is large). Download it to open it.</p>
             ) : (
-              <ol ref={list} aria-label="File contents" className={cn("relative min-h-[200px] flex-1 overflow-auto rounded-lg border border-hairline bg-canvas py-2 leading-6 text-ink", CODEY.test(focus) ? "font-mono text-[13px]" : "text-[15px]")}>
-                {lines.map((l, i) => (
-                  <li key={i} data-fresh={fresh.has(i) ? "" : undefined} className={cn("flex gap-3 border-l-2 px-3 whitespace-pre-wrap break-words transition-colors", fresh.has(i) ? "border-dot-green bg-board" : "border-transparent")}>
-                    <span className="w-6 shrink-0 select-none text-right text-xs leading-6 text-ink-2 tabular-nums" aria-hidden="true">{i + 1}</span>
-                    <span className="min-w-0 [overflow-wrap:anywhere]">{l || " "}</span>
-                  </li>
-                ))}
-              </ol>
+              <div ref={list} aria-label="File contents" role="group" className={cn("relative min-h-[200px] flex-1 overflow-auto rounded-lg border border-hairline bg-canvas leading-6 text-ink", formatted ? "py-3 text-[15px]" : cn("py-2", CODEY.test(focus) ? "font-mono text-[13px]" : "text-[15px]"))}>
+                {formatted ? (
+                  blocks.map((b) => {
+                    let lit = false;
+                    for (let i = b.start; i <= b.end && !lit; i++) lit = fresh.has(i);
+                    return (
+                      <div key={b.start} data-fresh={lit ? "" : undefined} className={cn("border-l-2 px-4 py-1.5 transition-colors", lit ? "border-dot-green bg-board" : "border-transparent")}>
+                        <Prose text={b.text} headings />
+                      </div>
+                    );
+                  })
+                ) : (
+                  <ol>
+                    {lines.map((l, i) => (
+                      <li key={i} data-fresh={fresh.has(i) ? "" : undefined} className={cn("flex gap-3 border-l-2 px-3 whitespace-pre-wrap break-words transition-colors", fresh.has(i) ? "border-dot-green bg-board" : "border-transparent")}>
+                        <span className="w-6 shrink-0 select-none text-right text-xs leading-6 text-ink-2 tabular-nums" aria-hidden="true">{i + 1}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{l || " "}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
             )}
           </>
         )}

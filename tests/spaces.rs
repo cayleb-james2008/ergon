@@ -523,30 +523,32 @@ fn everyone_in_a_space_can_see_which_agent_is_on_which_file_and_what_it_was_aske
         assert_eq!((d["task"].as_str(), d["tool"].as_str(), d["path"].as_str()), (Some("add the delivery line"), Some("read_file"), Some("plan.md")), "{d}");
     }
     // The file as it was is served for what is being changed now, before the change is even recorded.
-    let before = |path: &str| http(addr, "GET", &format!("/api/spaces/{id}/file?path={path}&before=1"), None, Some(&c.host));
-    assert_eq!(before("plan.md").body, "", "the file was first added as it is, so nothing came before it");
+    let before = |path: &str| http(addr, "GET", &format!("/api/spaces/{id}/file?path={path}&before=1"), None, Some(&c.host)).json()["was"].as_str().map(str::to_string);
+    assert_eq!(before("plan.md").as_deref(), Some(""), "the file was first added as it is, so nothing came before it");
     execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "plan.md", "content": "plan v2"})).unwrap();
     execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "notes.md", "content": "a new file"})).unwrap();
     let d = bob_doing(&c.host);
     assert_eq!((d["tool"].as_str(), d["path"].as_str(), d["done"].as_bool()), (Some("write_file"), Some("notes.md"), Some(false)), "{d}");
     assert_eq!((d["earlier"][0]["tool"].as_str(), d["earlier"][0]["path"].as_str()), (Some("write_file"), Some("plan.md")), "a quick step is not lost behind the next: {d}");
     assert_eq!(d["earlier"][1]["path"], "plan.md", "{d}");
-    assert_eq!(before("plan.md").body, "plan", "mid-run the screen can still tell what the agent added");
-    assert_eq!(before("notes.md").body, "", "a file that did not exist before had nothing");
+    assert_eq!(before("plan.md").as_deref(), Some("plan"), "mid-run the screen can still tell what the agent added");
+    assert_eq!(before("notes.md").as_deref(), Some(""), "a file that did not exist before had nothing");
     ergon_rs::space_files::note_done();
     assert_eq!(bob_doing(&c.host)["done"], true, "between two steps the agent is thinking, and the screen says so");
     drop(guard);
     assert!(bob_doing(&c.host).is_null(), "when the agent is done nobody is shown as working");
-    assert_eq!(before("plan.md").body, "plan", "after the run the newest change still says what it was before");
+    assert_eq!(before("plan.md").as_deref(), Some("plan"), "after the run the newest change still says what it was before");
 }
 
 #[test]
 fn someone_opening_the_space_mid_write_never_makes_an_agents_change_nobodys() {
     let (env, addr) = start("midwrite");
     let c = people(addr);
-    let id = act(addr, &c.host, json!({"action": "share", "title": "Mid", "folder": "Spaces/mid", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
     let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/mid");
+    std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("old.md"), "old").unwrap();
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Mid", "folder": "Spaces/mid", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    assert!(http(addr, "GET", &format!("/api/spaces/{id}/file?path=old.md&before=1"), None, Some(&c.host)).json()["was"].is_null(), "a file nobody changed since sharing has nothing to mark");
     let root = env.cfg.data_dir.clone();
     let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
     // A save, a move and a delete, each looked at by someone opening the space at the worst moment: after the change is on

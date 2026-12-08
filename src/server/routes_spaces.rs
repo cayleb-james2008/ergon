@@ -135,11 +135,14 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
             let id = &p[1..p.len() - 5];
             let Some(s) = spaces::load(root, id).filter(|s| s.access(&person.id).is_some()) else { return Some(respond_err(stream, 404, "there is no such space")) };
             let (folder, rel) = (spaces::folder_of(root, &s), query_param(&req.query, "path").unwrap_or_default());
-            let read = match query_param(&req.query, "before") {
-                Some(_) => crate::space_files::before_latest(&spaces::dir(root, id), &folder, &rel),
-                None => crate::space_files::read_file(&folder, &rel),
-            };
-            match read {
+            // `before`: the file's words before its newest change, as {"was": text}, or {"was": null} when there is nothing to compare.
+            if query_param(&req.query, "before").is_some() {
+                return Some(match crate::space_files::before_latest(&spaces::dir(root, id), &folder, &rel) {
+                    Ok(was) => respond_json(stream, 200, &json!({"was": was})),
+                    Err(e) => respond_err(stream, 404, &e),
+                });
+            }
+            match crate::space_files::read_file(&folder, &rel) {
                 Ok(bytes) => respond_bytes(stream, 200, "application/octet-stream", &bytes, &[("Content-Disposition", "attachment".to_string()), ("X-Content-Type-Options", "nosniff".to_string())]),
                 Err(e) => respond_err(stream, 404, &e),
             }

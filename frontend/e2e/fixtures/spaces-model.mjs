@@ -29,6 +29,7 @@ const reply = (messages) => {
     if (step === 2) { slow = 5000; return call('read_file', { path: 'notes.md' }) }
     return done('Edited line 120.')
   }
+  if (ask === 'doc') return step === 0 ? call('patch_file', { path: 'summary.md', find: '$900.00', replace: '$950.00' }) : done('Updated the panel price.')
   if (ask === 'again') return step === 0 ? call('write_file', { path: 'plan.md', content: 'load plan v5 by marcus' }) : done('Saved.')
   if (ask === 'offline') return step === 0 ? call('write_file', { path: 'plan.md', content: 'saved while the computer was off?' }) : done(/not connected right now/.test(after) ? 'Could not save: the computer is off.' : `UNEXPECTED ${after}`)
   if (ask === 'suggest') return step === 0 ? call('write_file', { path: 'plan.md', content: 'SNEAKY' }) : done(/you are suggesting/.test(after) ? 'I would add dock 4 to plan.md.' : `UNEXPECTED ${after}`)

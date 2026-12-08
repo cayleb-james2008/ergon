@@ -435,20 +435,23 @@ pub fn current_dir() -> Option<PathBuf> {
     CURRENT.with(|c| c.borrow().as_ref().map(|r| r.sdir.clone()))
 }
 
-/// The file as it was before its newest change, so the screen can mark what that change added. A change an agent is still
-/// making is not recorded yet: the record then still holds the version it started from. A file that is new comes back empty.
-pub fn before_latest(sdir: &Path, folder: &Path, rel: &str) -> Result<Vec<u8>, String> {
+/// The file's words as they were before its newest change, so the screen can mark what that change added. A change an
+/// agent is still making is not recorded yet: the record then still holds the version it started from. A file that is new
+/// has no earlier words (empty). None: nothing to compare (not changed since the space began, or not kept).
+pub fn before_latest(sdir: &Path, folder: &Path, rel: &str) -> Result<Option<String>, String> {
     let now = sha256_hex(&read_file(folder, rel)?);
     let recorded = load_manifest(sdir).get(rel).map(|e| e.sha.clone());
     let from = if recorded.as_deref() != Some(now.as_str()) {
         recorded
     } else {
-        changes(sdir).iter().rev().find(|c| c["path"] == rel && matches!(c["op"].as_str(), Some("edit" | "create")) && c["undone_by"].is_null()).and_then(|c| c["before"].as_str().map(str::to_string))
+        let all = changes(sdir);
+        let Some(newest) = all.iter().rev().find(|c| c["path"] == rel && matches!(c["op"].as_str(), Some("edit" | "create")) && c["undone_by"].is_null()) else { return Ok(None) };
+        newest["before"].as_str().map(str::to_string)
     };
-    match from {
-        None => Ok(Vec::new()),
-        Some(sha) => std::fs::read(blob(sdir, &sha)).map_err(|_| "the earlier version was not kept".to_string()),
-    }
+    Ok(match from {
+        None => Some(String::new()),
+        Some(sha) => std::fs::read(blob(sdir, &sha)).ok().and_then(|b| String::from_utf8(b).ok()),
+    })
 }
 
 /// Called after a write went through.
