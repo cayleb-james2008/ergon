@@ -514,12 +514,9 @@ def numbers(box):
 def memory_doors(box):
     erin, sam = box.person("Erin"), box.person("Sam")
     st, said = chat(erin, "Remember this for everyone at the bakery: when the flour delivery is short, photograph the pallet before signing the slip.")
-    lessons = json.dumps(box.read("company", "experience_library.json", default=[])).lower()
-    shared = lessons + json.dumps(box.read("company", "company_memory.json", default=[])).lower()
-    first = len(box.relay.calls)
+    shared = json.dumps([box.read("company", f, default=[]) for f in ("experience_library.json", "company_memory.json")]).lower()
     st2, _ = chat(erin, "Also remember, just for me: I like the morning summary in three lines.")
     own = open(os.path.join(box.data, "people", "erin", "memory.md")).read().lower()
-    before = len(box.relay.calls)
     st3, said3 = chat(sam, "The flour delivery came in short this morning. What do we do here?")
     st4, said4 = chat(sam, "Have two helpers work at once: one drafts a note to the supplier about the short flour, the other writes a short checklist for receiving deliveries. Save both as files.")
     used = [a for c in box.relay.calls for a in actions(c)]
