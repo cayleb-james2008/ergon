@@ -2809,6 +2809,14 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         }
         // The agent's own words for what it wants a yes on, not the note it was handed back.
         ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
+        // The IT desk's "waiting for your approval (decision …): <what>. Nothing has changed yet; … Checklist they see:\n- …" note: the question is <what>, the checklist is the detail.
+        _ if result_text.starts_with("waiting for your approval (decision") => {
+            let rest = result_text.split_once("): ").map_or(result_text, |(_, r)| r);
+            let (head, list) = rest.split_once("Checklist they see:").unwrap_or((rest, ""));
+            let ask = head.split(". Nothing has changed yet").next().unwrap_or(head).trim().trim_end_matches('.').to_string();
+            let list = list.trim().to_string();
+            (format!("{ask}?").replace("??", "?"), (!list.is_empty()).then_some(list))
+        }
         _ => {
             let note = result_text
                 .split_once("): ")
@@ -4547,7 +4555,20 @@ fn run_loop(
                     None,
                 ),
             };
-            let (question, detail) = plain_ask(&tool, &args, &result_text);
+            let (mut question, mut detail) = plain_ask(&tool, &args, &result_text);
+            // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
+            if tool == "request_it_change" {
+                if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    if let Some(t) = d["payload"]["title"].as_str().or_else(|| d["title"].as_str()).filter(|t| !t.trim().is_empty()) {
+                        question = t.to_string();
+                    }
+                    let lines: Vec<String> = d["payload"]["steps"].as_array().or_else(|| d["steps"].as_array()).into_iter().flatten()
+                        .map(|s| format!("- {}{}", if s["later"] == true { "Later: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
+                    if !lines.is_empty() {
+                        detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
+                    }
+                }
+            }
             let card = ui_cards::permission_gate_card(
                 &decision_id,
                 if tool == "run_plugin_action" && args["action"] == "send_mail" { "send_mail" } else { &tool },
