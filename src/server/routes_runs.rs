@@ -35,7 +35,11 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
     if mine().any(|d| d["status"] == "pending") {
         return;
     }
-    let Some(approved) = mine().filter(|d| d["status"] == "approved" || d["status"] == "denied").last().map(|d| d["status"] == "approved") else { return };
+    let Some(last) = mine().filter(|d| d["status"] == "approved" || d["status"] == "denied").last() else { return };
+    let approved = last["status"] == "approved";
+    // "Not sent" only where there was something to send; a declined update or change reads like its button.
+    let sends = matches!(last["kind"].as_str(), None | Some("connector_delivery")) || last["action"] == "send_mail";
+    let no = if sends { "Not sent" } else { "Not now" };
     for message in thread["messages"].as_array_mut().into_iter().flatten() {
         for card in message["ui_cards"].as_array_mut().into_iter().flatten() {
             let waiting = card["kind"] == "SummaryCard"
@@ -44,7 +48,7 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
                     ["waiting", "awaiting", "pending", "approval", "needs your"].iter().any(|w| s.contains(w))
                 });
             if waiting {
-                card["status"] = json!(if approved { "Approved" } else { "Not sent" });
+                card["status"] = json!(if approved { "Approved" } else { no });
             }
         }
     }
@@ -2330,5 +2334,9 @@ mod settled_card_tests {
         show_settled_cards(&mut t, &dir);
         assert_eq!(t["messages"][0]["ui_cards"][0]["status"], "Not sent");
         assert_eq!(t["messages"][0]["ui_cards"][1]["status"], "On track");
+        std::fs::write(records::decisions_path(&dir), json!({"decisions": [{"id": "d1", "kind": "it_change", "status": "denied", "thread_id": "main"}]}).to_string()).unwrap();
+        let mut t = thread();
+        show_settled_cards(&mut t, &dir);
+        assert_eq!(t["messages"][0]["ui_cards"][0]["status"], "Not now", "a declined update was never something to send");
     }
 }

@@ -21,6 +21,7 @@ itself from the newest release (see README, "Versions and updates").
 - **Library cards** no longer show a half-cut line under an app's description.
 - **A job that ends in an error says why.** Your question stays in the chat with the reason in plain words, instead of being taken off the screen with "I couldn't reach my AI" and advice to send it all again.
 - **A job that runs out of steps names the files it saved**, so you can open them or ask to carry on.
+- **Cards after an IT request read clean**: no internal approval number, and saying no to an update or change shows "Not now", not "Not sent".
 - **A chat no longer gets stuck on "working"** after you look at another chat while it answers; each chat shows its own progress and Stop.
 - **New chat is ready to type in**: the cursor lands in the message box, so typing no longer presses the button and piles up empty chats.
 - Opening a web page for you no longer leaves your browser flashing in the taskbar, and your agent cannot put up its own card to ask again for something you said no to.
