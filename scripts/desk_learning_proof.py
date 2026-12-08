@@ -306,7 +306,7 @@ class Box:
         return open(p, errors="replace").read() if os.path.exists(p) else None
 
 
-def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE):
+def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE, known=False, tag=""):
     os.makedirs(out, exist_ok=True)
     root = tempfile.mkdtemp(prefix=f"desk-learning-{arm}-")
     data = os.path.join(root, "data")
@@ -314,13 +314,17 @@ def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE):
     e = Box(binary, data, key, {"ERGON_DESK_LEARNING": arm} if arm != "learn" else {})
     llm = Llm(key)
     rng = random.Random(seed)
-    suffix = "" if edit_share == EDIT_SHARE else f"-edit{round(edit_share * 100)}"
+    suffix = ("" if edit_share == EDIT_SHARE else f"-edit{round(edit_share * 100)}") + ("-known" if known else "") + (f"-{tag}" if tag else "")
     pick = random.Random(seed * 1000 + 3)
     way = {(d, i): "edit" if pick.random() < edit_share else "chat" for d in range(1, 7) for i in range(4)}
-    result = {"arm": arm, "model": MODEL, "seed": seed, "edit_share": edit_share, "days": []}
+    result = {"arm": arm, "model": MODEL, "seed": seed, "edit_share": edit_share, "known": known, "tag": tag, "days": []}
+    if known:  # the habits are already in memory: this run measures whether the agent FOLLOWS what it knows, not whether it learns
+        mem = os.path.join(os.path.dirname(e.workspace), "memory.md")
+        with open(mem, "a") as f:
+            f.write("\n## Learned\n" + "\n".join(f"- {RULES[r][0]}" for r in RULES) + "\n")
     try:
         for day in range(1, days + 1):
-            holdout = day == days and days > 1
+            holdout = known or (day == days and days > 1)
             if day == 4:
                 e.restart()  # what was learned must survive a restart
             rec = {"day": day, "holdout": holdout, "tasks": [], "breaks": 0, "clean": 0}
@@ -342,6 +346,8 @@ def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE):
                 leak = task["kind"] in ("sales", "quote", "status") and bool(text and re.search(r"^\W*Cheers,?\W*$", text, re.M))
                 rec["leaks"] = rec.get("leaks", 0) + leak
                 item = {"leak": leak, "kind": task["kind"], "file": task["file"], "seconds": round(time.time() - t0), "first_try_broke": first, "nudges": nudges, "fixed_by": None}
+                if first and text is not None:
+                    item["file_first"] = text[:1500]
                 if first and not holdout and text is not None:
                     if way[(day, idx)] == "chat":  # Sam says it in chat, up to twice
                         item["fixed_by"] = "chat"
@@ -394,12 +400,14 @@ def main():
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "evidence", "desk-learning"))
     ap.add_argument("--seed", type=int, default=7, help="a different seed is different customers, dates and amounts")
     ap.add_argument("--edit-share", type=float, default=EDIT_SHARE, help="share of corrections Sam makes by hand-editing the file instead of telling the agent; 1.0 is a Sam who never says a word in chat")
+    ap.add_argument("--known", action="store_true", help="start with all eight habits already in memory and give no corrections: measures whether the agent follows what it knows")
+    ap.add_argument("--tag", default="", help="names the build in the result file, e.g. base or check")
     ap.add_argument("--base", default=BASE)
     ap.add_argument("--model", default=MODEL)
     a = ap.parse_args()
     BASE, MODEL = a.base, a.model
     key = open(os.path.expanduser(a.key_file)).read().strip()
-    r = run(os.path.abspath(a.binary), key, a.arm, a.days, a.out, a.seed, a.edit_share)
+    r = run(os.path.abspath(a.binary), key, a.arm, a.days, a.out, a.seed, a.edit_share, a.known, a.tag)
     print(json.dumps([{"day": d["day"], "breaks": d["breaks"], "clean_tasks": d["clean"], "tasks": len(d["tasks"]), "leaks": d.get("leaks", 0)} for d in r["days"]]))
 
 
