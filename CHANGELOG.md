@@ -42,6 +42,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Fixed
 
+- **Company servers get the screens that match the update.** A server installing a release built the screens saved in the code, which could trail the release by one change; it now builds them from the same code.
 - **The yes card for a new tool reads in plain words.** It showed the note written for the agent; it now says what the tool does, that it passed its check, and what a yes does.
 - **"Change something" really changes it.** The old version can no longer be approved from the chat, Today or your phone, and your agent gets your note and asks again.
 - **A computer on an older Ergon says so**: picking a folder on it now asks you to update Ergon there, instead of showing an internal error.
