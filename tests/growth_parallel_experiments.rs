@@ -239,7 +239,10 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     // The weekly counts, messy the way exports are. Normal 10, A 14, B 10.5, C 10.1, nothing for D.
     let (st, b) = http(app, "POST", "/api/files/upload", Some(&json!({"path": "weeks.csv", "content": "idea,signups\nnone,9\nNone ,11\nIDEA-A,13\nidea-a,15\nIDEA-B,10\nIDEA-B,11\nIDEA-C,10.1\nIDEA-C,n/a\n"}).to_string()));
     assert!(st < 300, "{st} {b}");
-    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Test these 4 ideas to grow signups", "thread_id": "main"}).to_string()));
+    // Asked from a new chat in the sidebar, not the first one.
+    let (_, b) = http(app, "POST", "/api/threads", Some("{}"));
+    let side = serde_json::from_str::<Value>(&b).unwrap()["id"].as_str().unwrap().to_string();
+    let (st, b) = http(app, "POST", "/api/chat", Some(&json!({"message": "Test these 4 ideas to grow signups", "thread_id": side}).to_string()));
     assert_eq!(st, 200, "{b}");
 
     // Spend: per-idea cap is $0.045 and each call costs a cent; the idea that never measured anything stops
@@ -277,6 +280,8 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
     let decisions: Value = serde_json::from_str(&b).unwrap();
     let cards: Vec<&Value> = decisions["decisions"].as_array().unwrap().iter().filter(|d| d["kind"] == "growth_winner").collect();
     assert_eq!(cards.len(), 1, "{decisions}");
+    // In the chat that asked: a card filed under "main" showed neither there nor on Today.
+    assert_eq!(cards[0]["thread_id"], side);
     let summary = cards[0]["summary"].as_str().unwrap();
     for needle in ["Tested 4 ideas", "+40.0%", "stopped early", "2 rows where idea is IDEA-A", "Ergon worked the numbers out itself", "of your $0.1800 cap", "Approve"] {
         assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
@@ -406,6 +411,8 @@ fn a_batch_started_over_http_reads_imported_company_data() {
             serde_json::from_str::<Value>(&b).unwrap()["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "growth_winner").cloned()
         })
         .expect("no card arrived");
+    // Started over the web, in no chat: Today shows it.
+    assert_eq!(card["thread_id"], "");
     let summary = card["summary"].as_str().unwrap();
     for needle in ["best, +50.0%", "-10.0%", "2 rows where promo is SRC-A1", "1 row where promo is SRC-B2"] {
         assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");

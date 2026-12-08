@@ -2710,7 +2710,7 @@ pub fn execute_tool_full(
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                         .unwrap_or_default();
-                    let batch = crate::growth_engine::prepare_batch(
+                    let mut batch = crate::growth_engine::prepare_batch(
                         cfg,
                         ctx,
                         args["goal"].as_str().ok_or("run_experiments needs goal")?,
@@ -2721,6 +2721,7 @@ pub fn execute_tool_full(
                         &args["baseline_where"],
                         &args["metric_before"],
                     )?;
+                    batch.thread = args["_thread"].as_str().unwrap_or("").to_string();
                     crate::growth_engine::run_batch(cfg, ctx, batch)?
                 }
                 "list_playbooks" => {
