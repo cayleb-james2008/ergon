@@ -6,7 +6,7 @@ import fs from "node:fs";
 const GATE_CHECKS = 71;
 // replay.mjs and probe-graph.mjs targeted screens that no longer exist (Today paper, Work graph) and were removed.
 // gate.mjs declares every check once (see its header), so the count below is exact.
-const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 17, leak: 1, draft: 2, itask: 1, failed: 3, switch: 3, asked: 2, fieldday: 10, officeday: 9, wizard: 2, thinking: 9, flat: 4, catalog: 2, cutoff: 5 };
+const EXPECT = { gate: GATE_CHECKS, accounts: 11, workday: 17, leak: 1, draft: 2, itask: 2, failed: 3, switch: 3, asked: 2, fieldday: 10, officeday: 9, wizard: 2, thinking: 9, flat: 4, catalog: 2, cutoff: 5 };
 const args = new Set(process.argv.slice(2));
 await stop();
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop().finally(() => process.exit(130)));

@@ -26,6 +26,12 @@ export function PermissionGateCard({
         ? "inactive"
         : "warn";
 
+  const preview = card.diff_preview && (
+    <pre className="mt-2.5 max-h-[70vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-board p-2.5 font-mono text-xs text-ink">
+      {scrubUserText(card.diff_preview)}
+    </pre>
+  );
+
   const act = async (payload: UiCardActionPayload) => {
     setSubmitting(true);
     await onAction(card.id, { ...payload, decision_id: card.decision_id });
@@ -54,11 +60,16 @@ export function PermissionGateCard({
         </p>
       )}
 
-      {card.diff_preview && (
-        <pre className="mt-2.5 max-h-[70vh] overflow-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-board p-2.5 font-mono text-xs text-ink">
-          {scrubUserText(card.diff_preview)}
-        </pre>
-      )}
+      {card.diff_preview &&
+        // A command is code: it stays one click away instead of filling the card a person reads.
+        (/^Run .+ on your computer\?/.test(card.summary) ? (
+          <details className="mt-2.5">
+            <summary className="cursor-pointer text-sm text-ink-2">Show exactly what will run</summary>
+            {preview}
+          </details>
+        ) : (
+          preview
+        ))}
 
       {pending && (
         <div className="mt-3 border-t border-hairline pt-3">

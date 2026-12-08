@@ -32,5 +32,15 @@ try {
     const raw = /decision d|taps yes or no|Checklist they see|waiting for your approval/i.exec(t)?.[0];
     return { pass: /Delete old chat\?/.test(t) && /Queued behind your yes/.test(t) && !raw, detail: raw || t.replace(/\s+/g, " ").slice(0, 200) };
   });
+  await p.locator("#composer-input").fill("Please run a check on my computer");
+  await p.locator("#composer-input").press("Enter");
+  await step("a command waits folded behind one click, not spread over the card", async () => {
+    const more = p.getByText("Show exactly what will run").first();
+    await more.waitFor({ timeout: 20000 });
+    const code = p.getByText("python -c import os,glob").first();
+    const hidden = !(await code.isVisible());
+    await more.click();
+    return { pass: hidden && (await code.isVisible()), detail: `hidden first: ${hidden}` };
+  });
 } finally { await stop(); }
 report("itask", checks);
