@@ -71,7 +71,7 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 | **Error, slow or failed task** | Task and connector logs, self-heal log | Where it breaks or crawls | **Built.** Tool failures and steps over fifteen seconds are recorded by tool name, never input (in the agent loop; no test of its own yet). Cards left a week count as abandoned |
 | **Friction and bug reports** | An agent notices something wrong with Ergon itself and says so | Product problems we would not otherwise see | **Built.** The agent tool `suggest_improvement` and `POST /api/improve/proposals` (`tests/improve_signals.rs`, `tests/improve_routes.rs`) |
 | **Support requests** | The support tickets people file | What hurts enough to ask for help | **Built.** Each new help request is a signal by category; an accepted change request opens a ticket (`tests/improve_routes.rs`) |
-| **Time saved** | Tasks finished that used to be manual, valued at a rate the company sets | The "is it worth it" number | **Partly built, modeled.** Accepted through the signal route; nothing records it by itself yet. The minutes per task are an assumption each company edits; the report labels the figure "modeled" |
+| **Time saved** | When Ergon learns a task it asks once how long it takes by hand. Every later finished run of that tool is clocked, and so is the time the person spends on the approval cards it raises | The "is it worth it" number | **Built, measured.** `improve::measured`: a run saved the by-hand minutes less the clocked run and its card time (a card left open counts at most two minutes, a card the person turned down counts the run as saved nothing). The by-hand time is what the person said, so the figure is only as good as that answer. The older signal route is still there and still labelled modeled |
 
 ## How a proposal travels
 
@@ -204,7 +204,7 @@ One page for managers, written in plain words:
 
 - How many changes were proposed, adopted, declined, undone.
 - For each adopted change: what it was, the before and after score, who approved it, and the undo button.
-- This week's approval rate against last week's, and the total time saved. Time saved is marked **modeled** whenever it comes from the company's own per-task minutes.
+- This week's approval rate against last week's, and the total time saved. Time saved is shown two ways: **measured** (clocked runs of tasks Ergon was taught, per person and for the company, less the by-hand time the person gave) and, beside it, what the by-hand times alone would claim. Anything that comes from a company's own per-task minutes without a clock stays marked **modeled**.
 - What people struggled with: the top friction reports, with a count.
 - What is waiting for a decision.
 
