@@ -67,6 +67,12 @@ const TOOL: &str = r#"pub fn main(register) {
     `Wrote sales-by-category.csv\n${by}`
 }"#;
 
+// A first try that reads 3.35 as 3.05: the person's own results say otherwise, so no card comes of it.
+const WRONG_TOOL: &str = r#"pub fn main(register) {
+    host_workspace_write("sales-by-category.csv", "category,total\nbread,7\npastry,3.05\n");
+    `Wrote sales-by-category.csv`
+}"#;
+
 #[test]
 fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-data").join(format!("notice-{}", std::process::id()));
@@ -85,6 +91,7 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
         offer,
         json!({"tool": "learn_task", "args": {"task": "register export to category totals"}}),
         json!({"tool": "read_file", "args": {"path": "register-2026-12-03.csv"}}),
+        json!({"tool": "build_tool", "args": {"name": "Sales by category", "description": "Takes a register export and writes the total per category", "params": ["register"], "source": WRONG_TOOL, "tests": test, "try_on": ["register-2026-12-03.csv"]}}),
         json!({"tool": "build_tool", "args": {"name": "Sales by category", "description": "Takes a register export and writes the total per category", "params": ["register"], "source": TOOL, "tests": test, "try_on": ["register-2026-12-03.csv"]}}),
         json!({"done": true, "summary": "Built it; it waits for a yes."}),
         // Next time, after the yes: the person asks again and the agent runs the tool, then names the file it started from.
@@ -92,6 +99,7 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
         json!({"done": true, "summary": "Saved sales-by-category.csv from register-2026-12-04.csv."}),
         // A coworker's agent reaches for the tool as if it were a connector first.
         json!({"tool": "invoke_connector", "args": {"connector_id": "sales-by-category"}}),
+        json!({"tool": "run_plugin_action", "args": {"plugin_id": "sales-by-category", "action": "run"}}),
         json!({"done": true, "summary": "Done."}),
     ];
     let (model_port, seen) = model(replies);
@@ -113,7 +121,7 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
         let register = format!("register-2026-12-0{d}.csv");
         let made = format!("sales-by-category-2026-12-0{d}.csv");
         std::fs::write(workspace.join(&register), format!("time,item,category,amount\n07:00,sourdough,bread,4.50\n07:10,croissant,pastry,3.{d}5\n07:20,baguette,bread,2.50\n")).unwrap();
-        std::fs::write(workspace.join(&made), "category,total\nbread,7.00\npastry,3.15\n").unwrap();
+        std::fs::write(workspace.join(&made), format!("category,total\nbread,7.00\npastry,3.{d}5\n")).unwrap();
         entries.push(json!({"ts": 1_000 + d, "task": format!("Total the sales per category in {register} and save it as {made}."), "summary": format!("Wrote {made}: bread 7.00, pastry 3.{d}5."), "files": [made], "thread_id": "main", "finished": true, "answered": false}));
     }
     std::fs::write(person.join("work.json"), json!({"entries": entries}).to_string()).unwrap();
@@ -134,6 +142,7 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     assert!(asked[0].contains("existing_tools") && asked[0].contains("\\\"n\\\":1"), "the model sees numbered jobs and what the company already has");
     assert!(!asked[0].contains("\\\"source\\\""), "it is no longer asked to write a program blind");
     assert!(asked[1].contains("Ergon, working on its own") && asked[1].contains("register-2026-12-03.csv") && asked[1].contains("Do not do the job again"), "the person's own agent gets the earlier jobs");
+    assert!(asked.iter().any(|r| r.contains("does not agree with your person's own earlier result") && r.contains("lacks 3.35")), "a try-out that disagrees with their own result is sent back, not offered");
     assert_eq!(card["summary"], "Would this help? New tool: Sales by category");
     assert!(card["detail"].as_str().unwrap().contains("Tried on copies of your files"), "{card}");
     assert_eq!(card["path"], "tries/sales-by-category/sales-by-category.csv", "the card opens the try-out");
@@ -151,6 +160,17 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     std::thread::sleep(std::time::Duration::from_millis(500)); // time for a wrong second one
     let notes = json_of(app, "/api/notifications", &cookie);
     assert_eq!(told(&notes), 1, "{notes}");
+
+    // The build is Ergon's own housekeeping: it leaves nothing in the person's work log, Today or quality bars.
+    let work = std::fs::read_to_string(person.join("work.json")).unwrap();
+    assert!(!work.contains("working on its own"), "{work}");
+    let brief = json_of(app, "/api/brief", &cookie);
+    assert!(!brief.to_string().contains("working on its own"), "no trace of the build in Today: {brief}");
+    for file in ["hindsight_bank.json", "quality_bars.json"] {
+        let kept = std::fs::read_to_string(person.join(file)).unwrap_or_default();
+        assert!(!kept.contains("working on its own"), "{file} keeps no trace of the build: {kept}");
+    }
+    assert_eq!(brief["pending_offers"], json!([]), "a job that makes a file gets the tool card, not also a one-tap app: {brief}");
 
     // Nothing is on, shared or written for real before the yes.
     assert_eq!(json_of(app, "/api/library", &cookie)["items"].as_array().unwrap().len(), before);
@@ -176,8 +196,11 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("Wrote sales-by-category.csv") && body.contains("pastry,3.4"), "the library tool ran: {body}");
     assert!(!body.contains("did not write"), "naming the file the tool read is not a claim it wrote it: {body}");
+    let next_time = seen.lock().unwrap().iter().find(|r| r.contains("Category totals for register-2026-12-04.csv please")).cloned().unwrap_or_default();
+    assert!(next_time.contains("YOUR SUITE ALREADY HAS A TOOL FOR THIS TASK") && next_time.contains("sales-by-category"), "the tool that fits is named first, not left to be found");
     let (status, body, _) = http(app, "POST", "/api/chat", Some(&json!({"message": "Same for register-2026-12-04.csv, with the shared tool.", "thread_id": "main"}).to_string()), &cookie);
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("call it by its own name, sales-by-category"), "a tool tried as a connector is pointed back to its name: {body}");
+    assert!(body.matches("call it by its own name, sales-by-category").count() >= 2, "so is one tried as an app: {body}");
     let _ = std::fs::remove_dir_all(&root);
 }

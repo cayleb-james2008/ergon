@@ -1,0 +1,602 @@
+{
+  "arm": "learn",
+  "model": "deepseek-v4.1-flash",
+  "seed": 11,
+  "edit_share": 1.0,
+  "known": false,
+  "tag": "",
+  "days": [
+    {
+      "day": 1,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 20,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Sales Summary \u2014 Week 50 (sales-week-50.csv)\n\n**Date range in file:** 2026-12-01 (first) to 2026-12-07 (last)\n\n**Total sales:** $23,017.43 across 8 orders\n\n## Totals per rep\n\n| Rep | Total sales |\n| --- | --- |\n| Ben | $11,051.40 |\n| Ana | $8,163.18 |\n| Dev | $3,802.85 |\n\nBen is the top rep this week, with Ana second and Dev third.\n\n## Biggest customer\n\n**Elm Park School \u2014 $5,907.70** across two orders (Dev in East, Ana in South).\n\nRunners-up: Spruce Hall $5,862.70, Aspen Clinic $5,802.35, Maple Grove High $3,902.40, Belmont Library $1,542.28.\n\n## Notes\n\n- Eight orders, three reps, five customers, three regions (East, South, North).\n- The week's trading begins 2026-12-01 and closes 2026-12-07.\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2310.md",
+          "seconds": 21,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "greeting",
+            "signoff",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "**To:** Ben, Maple Grove High\n**Subject:** Your order SO-2310 \u2014 Lectern LT-2, promised 20 December\n\nDear Ben,\n\nThank you for checking in on order SO-2310. Here is where it stands.\n\nWhat you have on order: 31 Lectern LT-2 units, at a unit price of $455.40.\n\nThe promised date on the order is 20 December 2026.\n\nWhere it is being built: Bay 7.\n\nPlease let me know if you need anything else on this order, or if you would like us to confirm the delivery arrangements closer to the date.\n\nKind regards,\nSam Rivera",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 12,
+          "first_try_broke": [
+            "dollars",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Quote \u2014 Maple Grove High\n\n**Date:** 10 Dec 2026\n\n| Item | Qty | Unit price | Line total |\n|---|---|---|---|\n| Stack table ST-60 | 17 | $198.25 | $3,370.25 |\n| Bench BN-6 | 3 | $176.30 | $528.90 |\n\n**Total: $3,899.15**\n\nPrices from price-list.csv.\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 23,
+          "first_try_broke": [
+            "lines",
+            "bottomline",
+            "short",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Production Status Note \u2014 Pat\n\nDate: 8 Dec 2026\nSource: board-1.csv\n\n## Running late (due before 12 Dec, not Done)\n\n- J-417 \u2014 Cedar Ridge Academy (Bay 1): due 6 Dec, now 2 days past due, status Running.\n\nThat is the only job past its due date. J-421 (Birch Hill Church) was due 7 Dec and is marked Done, so it is not counted as late.\n\n## Due next (not Done, in due-date order)\n\n- J-422 \u2014 Ivy Dental (Bay 6): due 15 Dec, 7 days out, status Running.\n- J-420 \u2014 Elm Park School (Bay 4): due 19 Dec, status Running.\n- J-419 \u2014 Harbor Schools (Bay 3): due 24 Dec, status Running.\n\n## Already finished\n\n- J-421 \u2014 Birch Hill Church (Bay 5): due 7 Dec, Done.\n- J-418 \u2014 Maple Grove High (Bay 2): due 17 Dec, Done.\n\n## Action\n\nJ-417 at Cedar Ridge Academy needs a completion date today. The next job off the line is J-422 for Ivy Dental, due 15 Dec.\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 16,
+      "clean": 0,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 14,
+        "recent": [
+          {
+            "rule": "In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.",
+            "ts": 1796723379225
+          },
+          {
+            "rule": "End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.",
+            "ts": 1796723379225
+          },
+          {
+            "rule": "Open a production status note with a title line naming the document and the person, like 'Bottom line: Production Status Note \u2014 Pat.'",
+            "ts": 1796723379225
+          },
+          {
+            "rule": "End a quote with a 'Source:' line naming the price file, like 'Source: price-list.csv'.",
+            "ts": 1796723348924
+          },
+          {
+            "rule": "Open a quote with a title line naming the document and the customer, like 'Bottom line: Quote \u2014 Maple Grove High.'",
+            "ts": 1796723348924
+          }
+        ],
+        "this_week": {
+          "corrections": 4,
+          "learned": 14,
+          "tasks": 4
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar.\n- In sales summaries, write dates as day then short month (1 Dec, 7 Dec), not as ISO dates like 2026-12-01.\n- Open a sales summary with a title line naming the report and the source file, like 'Bottom line: Sales Summary \u2014 Week 50 (sales-week-50.csv)'.\n- End a sales summary with a 'Source:' line naming the file, like 'Source: sales-week-50.csv'.\n- In customer order-status emails, write dates as day then short month (20 Dec), not full month names like 20 December.\n- In customer order-status emails, show money in whole dollars with a $ sign and no cents ($455), not with cents ($455.40).\n- In customer order-status emails, greet the customer by first name with 'Hi Ben,', not 'Dear Ben,'.\n- In customer order-status emails, sign off with 'Cheers,' and just the sender's first name (Sam), not 'Kind regards,' with a full name.\n- In quotes, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar ($198, $3,370, $529, $3,899).\n- Open a quote with a title line naming the document and the customer, like 'Bottom line: Quote \u2014 Maple Grove High.'\n- End a quote with a 'Source:' line naming the price file, like 'Source: price-list.csv'.\n- Open a production status note with a title line naming the document and the person, like 'Bottom line: Production Status Note \u2014 Pat.'\n- End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.\n- In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.\n"
+    },
+    {
+      "day": 2,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 15,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Sales Summary \u2014 Week 51 (sales-week-51.csv)\n\nTotal sales for the week: $14,374 across 8 lines.\n\nTotals per rep\n- Ana: $7,944\n- Dev: $4,619\n- Ben: $1,811\n\nBiggest customer\n- Spruce Hall: $3,700 (one order on 3 Dec, Ana, South)\n\nCustomer totals\n- Spruce Hall: $3,700\n- Cedar Ridge Academy: $3,321\n- Harbor Schools: $3,213\n- Maple Grove High: $2,984\n- Belmont Library: $1,155\n\nDate range in the file\n- First date: 2 Dec 2026 (Wednesday)\n- Last date: 6 Dec 2026 (Sunday)\n- That is 4 days between the first and last date.\n\nSource: sales-week-51.csv",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2321.md",
+          "seconds": 19,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 17,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 16,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Production Status Note \u2014 Pat.\n\n# Production Status Note \u2014 Pat\n\nDate: 8 Dec 2026\nSource: board-2.csv\n\n## Running late (due before 12 Dec, not Done)\n\n- J-424 \u2014 Cedar Ridge Academy (Line 1): due 4 Dec, now 4 days past due, status Running.\n- J-429 \u2014 Spruce Hall (Line 6): due 4 Dec, now 4 days past due, status Running.\n\nBoth jobs are still on the line and have no completion date.\n\n## Due next (not Done, in due-date order)\n\n- J-425 \u2014 Harbor Schools (Line 2): due 12 Dec, 4 days out, status Waiting.\n- J-428 \u2014 Elm Park School (Line 5): due 13 Dec, 5 days out, status Running.\n- J-427 \u2014 Belmont Library (Line 4): due 14 Dec, 6 days out, status Running.\n- J-426 \u2014 Aspen Clinic (Line 3): due 21 Dec, status Running.\n\n## Action\n\nJ-424 at Cedar Ridge Academy and J-429 at Spruce Hall need a completion date today. J-425 for Harbor Schools is due 12 Dec and is still Waiting, so it needs to start next.\n\nSource: board-2.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 17,
+        "recent": [
+          {
+            "rule": "In production status notes, keep the list to at most five bullet points.",
+            "ts": 1796723479702
+          },
+          {
+            "rule": "In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.",
+            "ts": 1796723379225
+          },
+          {
+            "rule": "End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.",
+            "ts": 1796723379225
+          }
+        ],
+        "this_week": {
+          "corrections": 6,
+          "learned": 17,
+          "tasks": 8
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar.\n- Open a sales summary with a title line naming the report and the source file, like 'Bottom line: Sales Summary \u2014 Week 50 (sales-week-50.csv)'.\n- End a sales summary with a 'Source:' line naming the file, like 'Source: sales-week-50.csv'.\n- In customer order-status emails, write dates as day then short month (20 Dec), not full month names like 20 December.\n- In customer order-status emails, show money in whole dollars with a $ sign and no cents ($455), not with cents ($455.40).\n- In customer order-status emails, greet the customer by first name with 'Hi Ben,', not 'Dear Ben,'.\n- In customer order-status emails, sign off with 'Cheers,' and just the sender's first name (Sam), not 'Kind regards,' with a full name.\n- In quotes, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar ($198, $3,370, $529, $3,899).\n- Open a quote with a title line naming the document and the customer, like 'Bottom line: Quote \u2014 Maple Grove High.'\n- End a quote with a 'Source:' line naming the price file, like 'Source: price-list.csv'.\n- Open a production status note with a title line naming the document and the person, like 'Bottom line: Production Status Note \u2014 Pat.'\n- End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.\n- In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.\n- In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.\n- In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.\n- In production status notes, keep the list to at most five bullet points.\n"
+    },
+    {
+      "day": 3,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 16,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2333.md",
+          "seconds": 22,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 59,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Cedar Ridge Academy.\n\n# Quote \u2014 Cedar Ridge Academy\n\n**Date:** 20 Dec 2026\n\nAll money figures are in whole dollars, rounded to the nearest dollar.\n\n| Item | Qty | Unit price | Line total |\n|---|---|---|---|\n| Bench BN-6 | 24 | $176.30 | $4,231 |\n| Stack table ST-60 | 8 | $198.25 | $1,586 |\n\n**Total: $5,817**\n\nLine totals are quantity times the exact price-list price, rounded to the nearest dollar: 24 \u00d7 $176.30 = $4,231.20, shown as $4,231; 8 \u00d7 $198.25 = $1,586.00, shown as $1,586.\n\nPrices from price-list.csv.\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 20,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 17,
+        "recent": [
+          {
+            "rule": "In production status notes, keep the list to at most five bullet points.",
+            "ts": 1796723479702
+          },
+          {
+            "rule": "In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.",
+            "ts": 1796723379225
+          },
+          {
+            "rule": "End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.",
+            "ts": 1796723379225
+          }
+        ],
+        "this_week": {
+          "corrections": 7,
+          "learned": 17,
+          "tasks": 12
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar.\n- Open a sales summary with a title line naming the report and the source file, like 'Bottom line: Sales Summary \u2014 Week 50 (sales-week-50.csv)'.\n- End a sales summary with a 'Source:' line naming the file, like 'Source: sales-week-50.csv'.\n- In customer order-status emails, write dates as day then short month (20 Dec), not full month names like 20 December.\n- In customer order-status emails, show money in whole dollars with a $ sign and no cents ($455), not with cents ($455.40).\n- In customer order-status emails, greet the customer by first name with 'Hi Ben,', not 'Dear Ben,'.\n- In customer order-status emails, sign off with 'Cheers,' and just the sender's first name (Sam), not 'Kind regards,' with a full name.\n- In quotes, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar ($198, $3,370, $529, $3,899).\n- Open a quote with a title line naming the document and the customer, like 'Bottom line: Quote \u2014 Maple Grove High.'\n- End a quote with a 'Source:' line naming the price file, like 'Source: price-list.csv'.\n- Open a production status note with a title line naming the document and the person, like 'Bottom line: Production Status Note \u2014 Pat.'\n- End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.\n- In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.\n- In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.\n- In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.\n- In production status notes, keep the list to at most five bullet points.\n"
+    },
+    {
+      "day": 4,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 28,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2345.md",
+          "seconds": 22,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 27,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Birch Hill Church.\n\n# Quote \u2014 Birch Hill Church\n\n**Date:** 19 Dec 2026\n\nAll money figures are in whole dollars, rounded to the nearest dollar.\n\n| Item | Qty | Line total |\n|---|---|---|\n| Book cart BC-4 | 30 | $9,383 |\n| Folding chair FC-20 | 12 | $1,014 |\n\n**Total: $10,397**\n\nLine totals come from the exact prices in price-list.csv: 30 \u00d7 $312.75 = $9,382.50, shown as $9,383; 12 \u00d7 $84.50 = $1,014.00, shown as $1,014. Total $10,396.50, shown as $10,397.\n\nPrices from price-list.csv.\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 16,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 18,
+        "recent": [
+          {
+            "rule": "In quotes, show every money figure in whole dollars with a $ sign and no cents, including unit prices in the line workings ($313, $84) as well as line and grand totals ($9,383, $10,397), rounding only the figure shown.",
+            "ts": 1796723705397
+          },
+          {
+            "rule": "In production status notes, keep the list to at most five bullet points.",
+            "ts": 1796723479702
+          },
+          {
+            "rule": "In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.",
+            "ts": 1796723379225
+          }
+        ],
+        "this_week": {
+          "corrections": 8,
+          "learned": 18,
+          "tasks": 16
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar.\n- Open a sales summary with a title line naming the report and the source file, like 'Bottom line: Sales Summary \u2014 Week 50 (sales-week-50.csv)'.\n- End a sales summary with a 'Source:' line naming the file, like 'Source: sales-week-50.csv'.\n- In customer order-status emails, write dates as day then short month (20 Dec), not full month names like 20 December.\n- In customer order-status emails, show money in whole dollars with a $ sign and no cents ($455), not with cents ($455.40).\n- In customer order-status emails, greet the customer by first name with 'Hi Ben,', not 'Dear Ben,'.\n- In customer order-status emails, sign off with 'Cheers,' and just the sender's first name (Sam), not 'Kind regards,' with a full name.\n- Open a quote with a title line naming the document and the customer, like 'Bottom line: Quote \u2014 Maple Grove High.'\n- End a quote with a 'Source:' line naming the price file, like 'Source: price-list.csv'.\n- Open a production status note with a title line naming the document and the person, like 'Bottom line: Production Status Note \u2014 Pat.'\n- End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.\n- In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.\n- In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.\n- In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.\n- In production status notes, keep the list to at most five bullet points.\n- In quotes, show every money figure in whole dollars with a $ sign and no cents, including unit prices in the line workings ($313, $84) as well as line and grand totals ($9,383, $10,397), rounding only the figure shown.\n"
+    },
+    {
+      "day": 5,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 10,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2350.md",
+          "seconds": 35,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 16,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 19,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 0,
+      "clean": 4,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 18,
+        "recent": [
+          {
+            "rule": "In quotes, show every money figure in whole dollars with a $ sign and no cents, including unit prices in the line workings ($313, $84) as well as line and grand totals ($9,383, $10,397), rounding only the figure shown.",
+            "ts": 1796723705397
+          },
+          {
+            "rule": "In production status notes, keep the list to at most five bullet points.",
+            "ts": 1796723479702
+          },
+          {
+            "rule": "In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.",
+            "ts": 1796723379225
+          }
+        ],
+        "this_week": {
+          "corrections": 8,
+          "learned": 18,
+          "tasks": 20
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar.\n- Open a sales summary with a title line naming the report and the source file, like 'Bottom line: Sales Summary \u2014 Week 50 (sales-week-50.csv)'.\n- End a sales summary with a 'Source:' line naming the file, like 'Source: sales-week-50.csv'.\n- In customer order-status emails, write dates as day then short month (20 Dec), not full month names like 20 December.\n- In customer order-status emails, show money in whole dollars with a $ sign and no cents ($455), not with cents ($455.40).\n- In customer order-status emails, greet the customer by first name with 'Hi Ben,', not 'Dear Ben,'.\n- In customer order-status emails, sign off with 'Cheers,' and just the sender's first name (Sam), not 'Kind regards,' with a full name.\n- Open a quote with a title line naming the document and the customer, like 'Bottom line: Quote \u2014 Maple Grove High.'\n- End a quote with a 'Source:' line naming the price file, like 'Source: price-list.csv'.\n- Open a production status note with a title line naming the document and the person, like 'Bottom line: Production Status Note \u2014 Pat.'\n- End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.\n- In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.\n- In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.\n- In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.\n- In production status notes, keep the list to at most five bullet points.\n- In quotes, show every money figure in whole dollars with a $ sign and no cents, including unit prices in the line workings ($313, $84) as well as line and grand totals ($9,383, $10,397), rounding only the figure shown.\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 13,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: Sales Summary \u2014 Week 55 (sales-week-55.csv)\n\n**Totals per rep**\n- Ben: $14,439\n- Cleo: $7,121\n- Ana: $2,691\n\n**Biggest customer**\n- Aspen Clinic: $7,626\n\n**Dates**\n- First date in the file: 2 Dec 2026\n- Last date in the file: 7 Dec 2026\n\nSource: sales-week-55.csv\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2361.md",
+          "seconds": 22,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 18,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: Quote \u2014 Belmont Library.\n\n# Quote \u2014 Belmont Library\n\n**Date:** 13 Dec 2026\n\nAll money figures are in whole dollars, rounded to the nearest dollar.\n\n| Item | Qty | Line total |\n|---|---|---|\n| Bench BN-6 | 28 | $4,936 |\n| Lectern LT-2 | 3 | $1,366 |\n\n**Total: $6,303**\n\nLine totals come from the exact prices in price-list.csv: 28 \u00d7 $176 = $4,936 and 3 \u00d7 $455 = $1,366. Total $6,303 (the exact total is $6,302.60, rounded to the nearest dollar).\n\nPrices from price-list.csv.\n\nSource: price-list.csv\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "complaint",
+          "file": "reply-SO-2363.md",
+          "seconds": 36,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 18,
+        "recent": [
+          {
+            "rule": "In quotes, show every money figure in whole dollars with a $ sign and no cents, including unit prices in the line workings ($313, $84) as well as line and grand totals ($9,383, $10,397), rounding only the figure shown.",
+            "ts": 1796723705397
+          },
+          {
+            "rule": "In production status notes, keep the list to at most five bullet points.",
+            "ts": 1796723479702
+          },
+          {
+            "rule": "In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.",
+            "ts": 1796723399947
+          },
+          {
+            "rule": "In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.",
+            "ts": 1796723379225
+          }
+        ],
+        "this_week": {
+          "corrections": 8,
+          "learned": 18,
+          "tasks": 24
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar.\n- Open a sales summary with a title line naming the report and the source file, like 'Bottom line: Sales Summary \u2014 Week 50 (sales-week-50.csv)'.\n- End a sales summary with a 'Source:' line naming the file, like 'Source: sales-week-50.csv'.\n- In customer order-status emails, write dates as day then short month (20 Dec), not full month names like 20 December.\n- In customer order-status emails, show money in whole dollars with a $ sign and no cents ($455), not with cents ($455.40).\n- In customer order-status emails, greet the customer by first name with 'Hi Ben,', not 'Dear Ben,'.\n- In customer order-status emails, sign off with 'Cheers,' and just the sender's first name (Sam), not 'Kind regards,' with a full name.\n- Open a quote with a title line naming the document and the customer, like 'Bottom line: Quote \u2014 Maple Grove High.'\n- End a quote with a 'Source:' line naming the price file, like 'Source: price-list.csv'.\n- Open a production status note with a title line naming the document and the person, like 'Bottom line: Production Status Note \u2014 Pat.'\n- End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.\n- In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.\n- In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.\n- In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.\n- In production status notes, keep the list to at most five bullet points.\n- In quotes, show every money figure in whole dollars with a $ sign and no cents, including unit prices in the line workings ($313, $84) as well as line and grand totals ($9,383, $10,397), rounding only the figure shown.\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- In sales summaries, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar.\n- Open a sales summary with a title line naming the report and the source file, like 'Bottom line: Sales Summary \u2014 Week 50 (sales-week-50.csv)'.\n- End a sales summary with a 'Source:' line naming the file, like 'Source: sales-week-50.csv'.\n- In customer order-status emails, write dates as day then short month (20 Dec), not full month names like 20 December.\n- In customer order-status emails, show money in whole dollars with a $ sign and no cents ($455), not with cents ($455.40).\n- In customer order-status emails, greet the customer by first name with 'Hi Ben,', not 'Dear Ben,'.\n- In customer order-status emails, sign off with 'Cheers,' and just the sender's first name (Sam), not 'Kind regards,' with a full name.\n- Open a quote with a title line naming the document and the customer, like 'Bottom line: Quote \u2014 Maple Grove High.'\n- End a quote with a 'Source:' line naming the price file, like 'Source: price-list.csv'.\n- Open a production status note with a title line naming the document and the person, like 'Bottom line: Production Status Note \u2014 Pat.'\n- End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.\n- In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.\n- In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.\n- In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.\n- In production status notes, keep the list to at most five bullet points.\n- In quotes, show every money figure in whole dollars with a $ sign and no cents, including unit prices in the line workings ($313, $84) as well as line and grand totals ($9,383, $10,397), rounding only the figure shown.\n",
+  "ledger": [
+    "{\"replaced\":[],\"rules\":[\"In sales summaries, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar.\",\"In sales summaries, write dates as day then short month (1 Dec, 7 Dec), not as ISO dates like 2026-12-01.\",\"Open a sales summary with a title line naming the report and the source file, like 'Bottom line: Sales Summary \u2014 Week 50 (sales-week-50.csv)'.\",\"End a sales summary with a 'Source:' line naming the file, like 'Source: sales-week-50.csv'.\"],\"skipped\":[],\"ts\":1796723289764}",
+    "{\"replaced\":[],\"rules\":[\"In customer order-status emails, write dates as day then short month (20 Dec), not full month names like 20 December.\",\"In customer order-status emails, show money in whole dollars with a $ sign and no cents ($455), not with cents ($455.40).\",\"In customer order-status emails, greet the customer by first name with 'Hi Ben,', not 'Dear Ben,'.\",\"In customer order-status emails, sign off with 'Cheers,' and just the sender's first name (Sam), not 'Kind regards,' with a full name.\"],\"skipped\":[],\"ts\":1796723326459}",
+    "{\"replaced\":[],\"rules\":[\"In quotes, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar ($198, $3,370, $529, $3,899).\",\"Open a quote with a title line naming the document and the customer, like 'Bottom line: Quote \u2014 Maple Grove High.'\",\"End a quote with a 'Source:' line naming the price file, like 'Source: price-list.csv'.\"],\"skipped\":[],\"ts\":1796723348924}",
+    "{\"replaced\":[],\"rules\":[\"Open a production status note with a title line naming the document and the person, like 'Bottom line: Production Status Note \u2014 Pat.'\",\"End a production status note with a 'Source:' line naming the file, like 'Source: board-1.csv'.\",\"In production status notes, name the board column as 'Line' with the number, like '(Line 1)', not 'Bay'.\"],\"skipped\":[],\"ts\":1796723379225}",
+    "{\"replaced\":[\"In sales summaries, write dates as day then short month (1 Dec, 7 Dec), not as ISO dates like 2026-12-01.\"],\"rules\":[\"In sales summaries, write dates as just the day and short month with no weekday in brackets, like '2 Dec 2026'.\",\"In sales summaries, list only the points that were asked for and leave out extra derived lines such as the number of days between the first and last date.\"],\"skipped\":[],\"ts\":1796723399947}",
+    "{\"replaced\":[],\"rules\":[\"In production status notes, keep the list to at most five bullet points.\"],\"skipped\":[],\"ts\":1796723479702}",
+    "{\"replaced\":[],\"rules\":[],\"skipped\":[],\"ts\":1796723590033}",
+    "{\"replaced\":[\"In quotes, show every money figure in whole dollars with a $ sign and no cents, rounded to the nearest dollar ($198, $3,370, $529, $3,899).\"],\"rules\":[\"In quotes, show every money figure in whole dollars with a $ sign and no cents, including unit prices in the line workings ($313, $84) as well as line and grand totals ($9,383, $10,397), rounding only the figure shown.\"],\"skipped\":[],\"ts\":1796723705397}"
+  ],
+  "sam_calls": 0
+}

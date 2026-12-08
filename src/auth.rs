@@ -494,8 +494,6 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
                 | "/api/voice/stt"
                 | "/api/voice/tts",
         ) => RouteAccess::AuthenticatedSelf,
-        ("GET", "/api/sessions/overview" | "/api/sessions/board")
-        | ("POST", "/api/sessions/sub" | "/api/sessions/board") => RouteAccess::AuthenticatedSelf,
         ("GET", "/api/memory/hindsight")
         | ("POST", "/api/memory/hindsight/retain" | "/api/memory/hindsight/reflect") => {
             RouteAccess::AuthenticatedSelf
@@ -1289,6 +1287,20 @@ impl AuthStore {
             auth_required_env: env_truthy("ERGON_AUTH_REQUIRED"),
             session_ttl_ms: session_ttl_ms_from_env(),
         }
+    }
+
+    /// After a restore put other files back: take the accounts and company sign-in the files now hold. Sessions are
+    /// not read from them (one that was ended on purpose must not come back); the live ones stay, except those of an
+    /// account the restore removed or turned off.
+    pub fn reload_from_disk(&self) {
+        let users = Self::load_users_file(&Self::users_path(&self.root_data_dir));
+        let mut oidc = Self::load_oidc_file(&self.root_data_dir);
+        oidc.apply_env_overrides();
+        let mut inner = self.inner.write().unwrap_or_else(|p| p.into_inner());
+        inner.sessions.retain(|_, s| users.iter().any(|u| u.id == s.user_id && !u.disabled));
+        inner.users = users;
+        inner.oidc = oidc;
+        let _ = self.persist_sessions_locked(&inner);
     }
 
     fn load_users_file(path: &Path) -> Vec<AuthUser> {

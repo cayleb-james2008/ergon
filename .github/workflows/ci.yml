@@ -12,16 +12,61 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  # Every main commit gets its own run, so a busy night of merges never hides a red commit.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'main' || github.sha }}
+  # A run on main always finishes; at most one newer commit waits behind it (older waiting ones are dropped, the newest
+  # commit is always checked), so a night of merges never builds up a queue. Pull requests replace their own earlier run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Decides which heavy jobs a change needs. A change to notes or evidence needs none of them; the browser checks need
+  # the screens, the server or the sample companies; the Windows installer is rebuilt only when packaging or the build
+  # recipe changes (the release builds it again anyway). A manual run, a new branch or a rewritten history runs everything.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      frontend: ${{ steps.diff.outputs.frontend }}
+      browser: ${{ steps.diff.outputs.browser }}
+      installer: ${{ steps.diff.outputs.installer }}
+      assets: ${{ steps.diff.outputs.assets }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) files="$(git diff --name-only HEAD^1 HEAD)" ;;
+            push) files="$(git diff --name-only "$BEFORE" "$GITHUB_SHA" 2>/dev/null || true)" ;;
+            *) files="" ;;
+          esac
+          hit() { [ -z "$files" ] || printf '%s\n' "$files" | grep -E "$1" >/dev/null; }
+          # docs/SIGNING.md is read by a test, so it counts as code.
+          other="$(printf '%s\n' "$files" | grep -Ev '^(evidence/|docs/|[A-Za-z_]+\.md$)' || true)$(printf '%s\n' "$files" | grep -x docs/SIGNING.md || true)"
+          { [ -z "$files" ] || [ -n "$other" ] && echo code=true || echo code=false
+            hit '^frontend/' && echo frontend=true || echo frontend=false
+            hit '^(frontend/|src/|assets/|catalog/|Cargo\.(toml|lock)$|build\.rs$|scripts/(simulate|sim_world|loadtest)\.py$|\.github/workflows/ci\.yml$)' && echo browser=true || echo browser=false
+            hit '^(packaging/|windows-desktop/|windows-installer/|\.cargo/|Cargo\.(toml|lock)$|build\.rs$|\.github/workflows/(ci|release)\.yml$)' && echo installer=true || echo installer=false
+            [ -n "$files" ] && printf '%s\n' "$files" | grep '^assets/' >/dev/null && echo assets=true || echo assets=false
+          } | tee -a "$GITHUB_OUTPUT"
+      - name: A pull request leaves assets/ to main
+        if: github.event_name == 'pull_request' && steps.diff.outputs.assets == 'true'
+        run: |
+          echo "This pull request changes assets/. After every merge that changes frontend/, the assets workflow rebuilds and commits assets/ on main, so pull requests never carry built files (they only ever conflicted)."
+          echo "Drop your assets/ changes with: git checkout origin/main -- assets && git commit -m 'Leave assets/ to main' && git push"
+          exit 1
+
   rust-linux:
     name: Rust clippy & tests (Linux)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     env:
       ERGON_NO_OPEN: "1"
@@ -29,6 +74,17 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # assets/ is no longer committed by pull requests, and a test reads the built screens: build them when frontend/ changed.
+      - name: Setup Node.js
+        if: needs.changes.outputs.frontend == 'true'
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the screens
+        if: needs.changes.outputs.frontend == 'true'
+        run: rm -rf assets && cd frontend && npm ci && npm run build
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - name: Cache Cargo dependencies
@@ -65,6 +121,8 @@ jobs:
 
   frontend-assets:
     name: Frontend build & embedded assets
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
     env:
       ERGON_NO_OPEN: "1"
     runs-on: ubuntu-latest
@@ -81,8 +139,9 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
-      - name: Typecheck, build and require the committed assets to match
-        run: bash scripts/check-assets.sh
+      # assets/ is rebuilt from frontend/ here and in every job that needs it; main commits it after a merge (assets.yml).
+      - name: Typecheck and build the screens
+        run: rm -rf assets && cd frontend && npm run build
       - name: Install Rust toolchain
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Cache Cargo dependencies
@@ -114,6 +173,8 @@ jobs:
 
   rust-windows:
     name: Rust check (Windows x86_64-msvc)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -144,6 +205,8 @@ jobs:
 
   windows-installer:
     name: Windows installer builds
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
