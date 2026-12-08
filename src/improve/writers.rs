@@ -317,7 +317,8 @@ pub fn line(root: &Config) -> Option<String> {
     let (n, e, rewrites) = (&r["now"], &r["earlier"], r["rewrites"].as_u64().unwrap_or(0));
     let (made, passed) = (n["made"].as_u64().unwrap_or(0), n["passed"].as_u64().unwrap_or(0));
     if rewrites > 0 && made > 0 {
-        Some(format!("Ergon's improvement writer has rewritten itself {rewrites} time(s). Since the last one {passed} of its {made} proposals passed their replay test, against {} of {} before.", e["passed"], e["made"]))
+        let times = if rewrites == 1 { "once".to_string() } else { format!("{rewrites} times") };
+        Some(format!("Ergon's improvement writer rewrote itself {times}. Since then {passed} of its {made} proposals passed replay (before: {} of {}).", e["passed"], e["made"]))
     } else if rewrites == 0 && made >= 3 {
         Some(format!("Ergon's improvement writer: {passed} of its {made} proposals passed their replay test."))
     } else {

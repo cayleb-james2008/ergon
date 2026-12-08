@@ -149,6 +149,28 @@ Proof on the real model (8 Dec, DeepSeek V4.1 Flash, run on GitHub, 3 repeats pe
 
 So the guard is shown to catch the mistake for two cases. The other seven pass either way: today's model does not make those mistakes on its own (the fixes were found with another model), so they guard against a return but have not yet been seen to catch one. The last two do not pass steadily even with the fixes in (the model drafts something instead of asking which); they are marked `open`, listed in every run and not counted, so they cannot turn the nightly check, and every box's "AI check" line, red.
 
+## The improvers improve
+
+Two writers do the rewriting: one for **wording** (a prompt, a tool's description, a helper's instructions, once people keep turning it down) and one for **shared tools, skills and helpers** (a failing item gets one rewrite). Each follows a short set of instructions, and until now those never changed. They are scored and, for the wording writer, improved with the same gate as everything else (`src/improve/writers.rs`).
+
+| Part | What it does |
+|---|---|
+| Score | A proposal the wording writer makes carries the fingerprint of the instructions that wrote it. What became of it is already in the queue, so there is no new ledger: how many passed their replay, how many are in use now, how many were undone. The tool fixer is scored from the versions it wrote (`self_improve::fixer_record`): passed replay, still in use, rolled back. |
+| Look | Only when the wording writer's own proposals keep failing replay (at least two finished, a third or more failed), at most once a day, and not again for three days after a try. It writes with its current instructions on the practice cases it may see, and learns nothing unless one of them fails. |
+| Better instructions | The model is shown the current instructions and, for each practice case it may see, the text, what the writer wrote and the rules that rewrite still missed. It writes better instructions: short, general, naming no company, person or number. A candidate with a key, a file path, nothing or more than 1,200 characters is never tested. |
+| Test | Each held-back practice case (a target with recorded cases, picked by a hash of its name, never shown to whoever writes better instructions) is written for twice by the current writer and twice by the candidate. Each rewrite is replayed the way any proposal is: better on that target's held-back cases by at least 5 points, no check that passed before fails, every guard case passes. The candidate passes only if its share of passing rewrites beats the current one by at least 5 points, no practice case goes from passing every time to never, and it breaks no guard on a case the current writer never broke. If the model was silent on more than a quarter of the calls there is no result. |
+| Adopt | A pass is adopted at once by the company rule (no card, no 20% rollout: there is no person to roll out to), subject to the weekly cap of two changes. It is a proposal like the rest: it shows on the Company page and the weekly page as "In use" with an Undo, and a miss stays as "Tested, did not help". With company auto-approval switched off it waits for an administrator like any other. |
+| Live check | After at least five of the new writer's own proposals have been replayed, it is undone by itself if they pass clearly less often (10 points) than the old writer's rewrites did on practice cases. |
+| Undo | One step, to exactly the earlier instructions (the built-in text when nothing was adopted). |
+
+What cannot be proposed away: the minimum gain, the guard cases, the caps, the protected areas, the pause switch and the audit chain are code, not wording. The writers only change how the model is told to write.
+
+Built and tested with a scripted model (`tests/improve_writers.rs`, 8 tests, plus `self_improve::tests::the_fixer_is_scored_on_the_versions_it_wrote`): the split of practice cases, scoring, a better writer adopted and undone, a worse or no-better candidate kept as "did not help", a candidate that breaks a guard refused, nothing tried unless due or when paused or with too little practice, a leaky candidate never tested, and a new writer that does worse in use being undone by itself.
+
+REAL_MODEL_RESULT
+
+**Not built:** improving the tool fixer's own instructions (it is scored; its practice cases would be broken scripts with replay checks, and the real model writing them is the next step), and sharing a better writer between companies (only patterns leave a box, as before).
+
 ## Guardrails
 
 | Risk | Guard | Status |

@@ -1057,6 +1057,10 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
         lines.push(format!("Still rough: {k} ({n} times)."));
     }
     lines.extend(writers::line(root));
+    let (made, passed, kept) = crate::self_improve::fixer_record(&root.data_dir);
+    if made >= 2 {
+        lines.push(format!("Ergon's tool fixer: {passed} of its {made} fixes to shared tools passed their replay test, {kept} still in use."));
+    }
     let (kept, fresh, runnable) = mistakes::counts(root, now);
     if fresh > 0 {
         lines.push(format!("Kept {fresh} new mistake(s) from this week as permanent tests, {kept} in all."));

@@ -157,7 +157,7 @@ fn a_writer_whose_proposals_keep_failing_is_replaced_by_one_that_does_better_and
     assert!(!again.is_empty());
     let r = writers::report(&c);
     assert_eq!((r["rewrites"].as_u64(), r["now"]["made"].as_u64(), r["now"]["passed"].as_u64()), (Some(1), Some(again.len() as u64), Some(again.len() as u64)), "{r}");
-    assert!(writers::line(&c).unwrap().contains("rewritten itself 1 time(s)"));
+    assert!(writers::line(&c).unwrap().starts_with("Ergon's improvement writer rewrote itself once. Since then"));
     let weekly = improve::weekly_report(&c, records::now_millis());
     assert!(weekly["text"].as_str().unwrap().contains("Better: Ergon writes its own improvements better (held-back score 20% to 100%). You can undo it."), "{weekly}");
     // One step back restores the exact earlier instructions.
