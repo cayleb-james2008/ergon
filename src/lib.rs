@@ -5120,8 +5120,7 @@ pub fn run_agent_with_options(
     live: Option<(&LiveRuns, &sse::RunEventBus, &str)>,
     options: AgentLoopOptions,
 ) -> Result<AgentOutcome, String> {
-    let typed = options.asked.is_some();
-    let out = run_agent_inner(
+    run_agent_inner(
         cfg,
         ctx,
         store,
@@ -5134,12 +5133,7 @@ pub fn run_agent_with_options(
         None,
         options,
         None,
-    );
-    // After the answer, so a lesson the agent saved itself is already in memory and is not written twice.
-    if typed {
-        desk_learning::from_chat(cfg, history, task);
-    }
-    out
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

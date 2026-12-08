@@ -186,12 +186,6 @@ pub(super) fn try_route_company_work(
             }
             match records::resolve_decision(&runtime.cfg, &id, action == "approve") {
                 Ok((decision, outcome)) => {
-                    // A no with a reason is a correction like any other.
-                    if action == "deny" {
-                        let why = serde_json::from_slice::<Value>(&req.body).ok().and_then(|v| v["note"].as_str().map(str::to_string)).unwrap_or_default();
-                        let card = format!("{} {}", decision["summary"].as_str().unwrap_or(""), decision["detail"].as_str().unwrap_or(""));
-                        crate::desk_learning::learn_later(&effective_cfg(state, runtime), crate::desk_learning::Moment::no(&card, &why));
-                    }
                     // Tripwire decisions act after the settle (blocking a
                     // site, quarantining a file, publishing a held skill
                     // need app state the records lock must not span).

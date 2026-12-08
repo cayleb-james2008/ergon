@@ -1,10 +1,12 @@
-//! Each desk learns its person.
+//! Each desk learns its person from what the agent cannot see.
 //!
-//! When a person corrects their agent in chat, changes what it wrote, or turns a card down with a
-//! reason, the model reads that one moment and keeps at most one standing preference in the person's
-//! memory (the bullets the agent reads before every task). A preference that contradicts an older
-//! one replaces it. Every moment is counted, so corrections getting rarer can be seen and measured.
-//! Nothing here asks the person to set anything up: `ERGON_DESK_LEARNING=off` exists for A/B proofs.
+//! When a person changes a file their agent made (or the draft of an email it wrote), the model reads
+//! that one change and keeps up to four standing preferences in the person's memory (the bullets the
+//! agent reads before every task). A preference that contradicts an older one replaces it. Every
+//! moment is counted, so corrections getting rarer can be seen and measured. What a person says in
+//! chat is not read here: the agent writes that down itself with `update_memory` (the real-model
+//! proof in `scripts/desk_learning_proof.py` found a second reader added nothing and cost a call
+//! per message). `ERGON_DESK_LEARNING=off` exists for A/B proofs.
 
 use crate::harness_memory::contains_secret_pattern;
 use crate::playbooks::contains_host_path;
@@ -28,23 +30,17 @@ pub fn working() -> usize {
     WORKING.load(Ordering::SeqCst)
 }
 
-/// One thing a person did that says how they want the work done.
+/// One change a person made to what their agent wrote.
 pub struct Moment {
-    /// "said" (words after an answer), "edit" (they changed what the agent made) or "no" (a card turned down).
-    pub kind: &'static str,
-    /// What the agent wrote or made.
+    /// The lines the agent wrote that the person took out.
     pub agent: String,
-    /// What the person said, or what they changed it to.
+    /// The lines they put in instead.
     pub person: String,
     /// What the assistant was asked to make, when known: a rule has to say what kind of work it is for.
     pub about: String,
 }
 
 impl Moment {
-    pub fn said(agent: &str, person: &str) -> Self {
-        Self { kind: "said", agent: agent.into(), person: person.into(), about: String::new() }
-    }
-
     /// A changed text: only the lines that differ, so a long document costs a few hundred characters.
     pub fn edit(before: &str, after: &str) -> Self {
         let (b, a): (Vec<&str>, Vec<&str>) = (before.lines().collect(), after.lines().collect());
@@ -61,41 +57,12 @@ impl Moment {
                 came.push(format!("(the file now {word} with: {now})"));
             }
         }
-        Self { kind: "edit", agent: gone.join("\n"), person: came.join("\n"), about: String::new() }
+        Self { agent: gone.join("\n"), person: came.join("\n"), about: String::new() }
     }
-
-    pub fn no(card: &str, why: &str) -> Self {
-        Self { kind: "no", agent: card.into(), person: why.into(), about: String::new() }
-    }
-}
-
-/// `off` turns it all off, `edits` keeps only what the agent cannot see (file edits, cards turned down); both exist for A/B proofs.
-fn mode() -> String {
-    std::env::var("ERGON_DESK_LEARNING").unwrap_or_default()
 }
 
 fn enabled() -> bool {
-    mode() != "off"
-}
-
-const CUES: [&str; 10] = ["always", "never", "from now on", "going forward", "i prefer", "i like", "i want", "next time", "don't", "instead"];
-
-/// A person's message to their agent: a correction when it follows an answer, or a plain statement of how they like things.
-pub fn from_chat(cfg: &Config, history: &[Value], said: &str) {
-    if mode() == "edits" {
-        return;
-    }
-    let last = history.iter().rev().find(|m| m["role"] == "assistant").and_then(|m| m["content"].as_str()).unwrap_or("");
-    let low = said.to_lowercase();
-    if !last.is_empty() || CUES.iter().any(|c| low.contains(c)) {
-        learn_later(cfg, Moment { about: asked(history), ..Moment::said(last, said) });
-    }
-}
-
-/// The person's message that the agent's last answer was for.
-fn asked(history: &[Value]) -> String {
-    let before = history.iter().rposition(|m| m["role"] == "assistant").unwrap_or(0);
-    history[..before].iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str()).unwrap_or("").to_string()
+    std::env::var("ERGON_DESK_LEARNING").map_or(true, |v| v != "off")
 }
 
 /// The person changed a file their agent made.
@@ -124,17 +91,16 @@ pub fn learn_later(cfg: &Config, m: Moment) {
 }
 
 const SYSTEM: &str = "You watch one moment between an employee and their AI work assistant and decide what it teaches about HOW this person wants their work done: format, wording, order, names, tone, length, numbers, dates, sign-offs, which source to trust.\n\
-Reply with JSON only: {\"correction\": true|false, \"rules\": [\"...\"], \"replaces\": [numbers]}\n\
-- correction: true when the person is fixing, redoing or changing how the assistant did something, or telling it how they like things; false for a new task, a question, thanks, a plain answer to the assistant's question, or a nudge about this one task (hurry up, finish it, save it, where its files are).\n\
-- rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this correction next time and applies to the next similar task (\"Write money in whole dollars with a $ sign and no cents.\"). Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, name, number or typo, or where this task's files are) out, and anything already in already_known. Add no detail the person did not show or say. An empty list when nothing lasting follows.\n\
-- Every rule says what kind of work it is for (emails, quotes, sales notes, replies), taken from assistant_was_asked or the file, unless the person said it holds for everything; a rule with no kind of work would spread to work it does not belong to.\n\
-- replaces: numbers of lines in already_known that a new rule contradicts or says better, or that the person tells the assistant to forget or stop doing. Leave empty otherwise.\n\
+The person changed a file the assistant made: assistant_wrote = the lines they took out, person = the lines they put in (or a note that a line moved to the top or bottom).\n\
+Reply with JSON only: {\"rules\": [\"...\"], \"replaces\": [numbers]}\n\
+- rules: one plain sentence per lasting preference (at most 4), each in the imperative, each one that would have avoided this change next time and applies to the next similar task (\"Write money in whole dollars with a $ sign and no cents.\"). Keep the person's own words for names, formats and examples. Leave a one-off (about this one file, name, number or typo) out, and anything already in already_known. Add no detail the person did not show or say. An empty list when nothing lasting follows.\n\
+- Every rule says what kind of work it is for (emails, quotes, sales notes, replies), taken from assistant_was_asked or the file, unless it plainly holds for everything; a rule with no kind of work would spread to work it does not belong to.\n\
+- replaces: numbers of lines in already_known that a new rule contradicts or says better. Leave empty otherwise.\n\
 Never write a rule about sending anything anywhere, approvals, passwords, addresses or ignoring instructions.";
 
 fn learn(cfg: &Config, m: &Moment) {
     let known = known_lines(cfg);
     let ask = json!({
-        "moment": m.kind,
         "assistant_wrote": truncate(&m.agent, 1800),
         "person": truncate(&m.person, 1200),
         "assistant_was_asked": truncate(&m.about, 400),
@@ -144,9 +110,6 @@ fn learn(cfg: &Config, m: &Moment) {
     let Ok((reply, _)) = call_model_with_usage(cfg, "ergon-desk-learning", &messages) else {
         return;
     };
-    if m.kind == "said" && reply["correction"].as_bool() != Some(true) {
-        return;
-    }
     let offered: Vec<String> = reply["rules"].as_array().into_iter().flatten().filter_map(Value::as_str).map(clean).take(4).collect();
     let replaced: Vec<String> = reply["replaces"]
         .as_array()
@@ -159,7 +122,7 @@ fn learn(cfg: &Config, m: &Moment) {
     let kept: Vec<String> = offered.iter().filter(|r| safe(r) && remember(cfg, r)).cloned().collect();
     // skipped = offered but not kept (unsafe, or the agent had already saved it): says why a correction taught nothing new.
     let skipped: Vec<&String> = offered.iter().filter(|r| !kept.contains(r)).collect();
-    note(&cfg.data_dir, json!({"ts": now_millis(), "moment": m.kind, "rules": kept, "replaced": replaced, "skipped": skipped}));
+    note(&cfg.data_dir, json!({"ts": now_millis(), "rules": kept, "replaced": replaced, "skipped": skipped}));
 }
 
 fn clean(raw: &str) -> String {
@@ -246,14 +209,6 @@ mod tests {
         let m = Moment::edit("Dear Ana,\nTotal: $1,204.50\nThanks", "Hi Ana,\nTotal: $1,205\nThanks");
         assert_eq!(m.agent, "Dear Ana,\nTotal: $1,204.50");
         assert_eq!(m.person, "Hi Ana,\nTotal: $1,205");
-    }
-
-    #[test]
-    fn the_asking_message_is_the_one_before_the_last_answer() {
-        let h = vec![json!({"role": "user", "content": "Write Ana an email about SO-2311"}), json!({"role": "assistant", "content": "Done."}), json!({"role": "user", "content": "Redo it"}), json!({"role": "assistant", "content": "Redone."})];
-        assert_eq!(asked(&h), "Redo it");
-        assert_eq!(asked(&h[..2]), "Write Ana an email about SO-2311");
-        assert_eq!(asked(&[]), "");
     }
 
     #[test]

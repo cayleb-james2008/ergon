@@ -352,7 +352,7 @@ export function Today({
                 <Section icon={Brain} title={`What ${agentName} learned about you`}>
                   {(data.learning?.this_week.corrections || data.learning?.last_week.corrections) ? (
                     <p className="text-sm text-ink-2">
-                      You corrected {agentName} {data.learning.this_week.corrections} {data.learning.this_week.corrections === 1 ? "time" : "times"} this week, {data.learning.last_week.corrections} last week.
+                      You changed {agentName}'s work {data.learning.this_week.corrections} {data.learning.this_week.corrections === 1 ? "time" : "times"} this week, {data.learning.last_week.corrections} last week.
                     </p>
                   ) : null}
                   <ul className={`${row} flex flex-col gap-2 text-sm text-ink`}>

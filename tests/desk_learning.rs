@@ -1,6 +1,6 @@
-//! A desk learns its person: corrections in chat, edits to what the agent made, and a card turned down
-//! with a reason become standing preferences in that person's memory. Real server and routes; only the
-//! model is a stand-in that answers the reading step by the person's words and every other call with "done".
+//! A desk learns its person: what they change in a file the agent made becomes a standing preference in
+//! that person's memory. Real server and routes; only the model is a stand-in that answers the reading
+//! step by the lines the person put in and every other call with "done".
 
 use ergon_rs::{desk_learning, records, Config};
 use serde_json::{json, Value};
@@ -27,21 +27,17 @@ fn drain(stream: &TcpStream) -> String {
     String::from_utf8_lossy(&b).into_owned()
 }
 
-/// What the reading step answers for each thing a person says.
+/// What the reading step answers for each change a person makes.
 fn read_moment(person: &str) -> Value {
     let p = person.to_lowercase();
-    if p.contains("cents") {
-        json!({"correction": true, "rules": ["Write money in whole dollars with a $ sign and no cents."], "replaces": []})
-    } else if p.contains("cc pat") {
-        json!({"correction": true, "rules": ["Copy pat@company.example on every quote."], "replaces": []})
-    } else if p.contains("cheers") {
-        json!({"correction": true, "rules": ["Sign emails with Cheers, then Sam on the next line."], "replaces": []})
-    } else if p.contains("forget the sign-off") {
-        json!({"correction": true, "rules": [], "replaces": [2]})
-    } else if p.contains("round up") {
-        json!({"correction": true, "rules": ["Round money up to the next whole dollar."], "replaces": [1]})
+    if p.contains("$1,205") {
+        json!({"rules": ["Write money in whole dollars with a $ sign and no cents."], "replaces": []})
+    } else if p.contains("pat@") {
+        json!({"rules": ["Copy pat@company.example on every quote."], "replaces": []})
+    } else if p.contains("next dollar") {
+        json!({"rules": ["Round money up to the next whole dollar."], "replaces": [1]})
     } else {
-        json!({"correction": false, "rules": [], "replaces": []})
+        json!({"rules": [], "replaces": []})
     }
 }
 
@@ -100,7 +96,7 @@ fn bullets(cfg: &Config) -> Vec<String> {
 }
 
 #[test]
-fn corrections_edits_and_reasons_become_standing_preferences_that_replace_older_ones() {
+fn what_a_person_changes_becomes_a_standing_preference_that_replaces_older_ones() {
     std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
     let (model, reads) = stand_in_model();
     let root = std::env::temp_dir().join(format!("ergon-desk-learning-{}", std::process::id()));
@@ -114,65 +110,53 @@ fn corrections_edits_and_reasons_become_standing_preferences_that_replace_older_
     std::thread::spawn(move || {
         let _ = ergon_rs::serve(app, served);
     });
-    let say = |m: &str| call(addr, "POST", "/api/chat", &json!({"message": m, "thread_id": "main"})).0;
+    let edit = |file: &str, text: &str| call(addr, "PUT", "/api/files/content", &json!({"path": file, "content": text})).0;
+    let stats = || call(addr, "GET", "/api/learning", &Value::Null).1;
 
-    // A first request is not a correction: nothing is learned and it is not counted.
-    assert_eq!(say("Write up this week's sales."), 200);
+    std::fs::write(cfg.workspace_dir.join("note.md"), "Total: $1,204.50\n").unwrap();
+    records::append_work_with_usage(&cfg, "write a note", "done", &["note.md".to_string()], "main", true, None, None);
+    assert_eq!(stats()["this_week"]["corrections"], 0);
+
+    // An edit to a file the agent did not make is not read at all.
+    std::fs::write(cfg.workspace_dir.join("mine.md"), "x\n").unwrap();
+    assert_eq!(edit("mine.md", "y\n"), 200);
     settle();
-    assert!(bullets(&cfg).is_empty());
-    assert_eq!(call(addr, "GET", "/api/learning", &Value::Null).1["this_week"]["corrections"], 0);
+    assert_eq!(reads.load(Ordering::SeqCst), 0, "a file the agent did not make is not read");
 
-    // A correction after an answer becomes one standing preference, and is counted.
-    assert_eq!(say("No cents please, I only want whole dollars."), 200);
+    // Changing what the agent wrote becomes one standing preference, and is counted.
+    assert_eq!(edit("note.md", "Total: $1,205\n"), 200);
     settle();
     assert_eq!(bullets(&cfg), vec!["Write money in whole dollars with a $ sign and no cents."]);
+    assert_eq!(stats()["this_week"]["corrections"], 1);
 
-    // Saying it again is not written twice, but it is still a correction.
-    assert_eq!(say("I said no cents. Whole dollars!"), 200);
+    // The same change again is not written twice, and a change that teaches nothing is still counted.
+    assert_eq!(edit("note.md", "Total: $1,204.50\n"), 200);
+    assert_eq!(edit("note.md", "Total: $1,205\n"), 200);
     settle();
     assert_eq!(bullets(&cfg).len(), 1);
-    let stats = call(addr, "GET", "/api/learning", &Value::Null).1;
-    assert_eq!(stats["this_week"]["corrections"], 2, "{stats}");
-    assert_eq!(stats["learned_total"], 1);
+    let s = stats();
+    assert_eq!(s["this_week"]["corrections"], 3, "{s}");
+    assert_eq!(s["learned_total"], 1);
 
     // A rule that tells the agent to copy an address is never kept.
-    assert_eq!(say("Please cc pat on quotes from now on."), 200);
+    assert_eq!(edit("note.md", "Total: $1,205\ncc pat@company.example\n"), 200);
     settle();
     assert_eq!(bullets(&cfg).len(), 1, "{:?}", bullets(&cfg));
 
     // A newer preference that contradicts an older one replaces it.
-    assert_eq!(say("Actually round up to the next dollar instead."), 200);
+    assert_eq!(edit("note.md", "Total: $1,300, rounded up to the next dollar\n"), 200);
     settle();
     assert_eq!(bullets(&cfg), vec!["Round money up to the next whole dollar."]);
 
-    // An edit to a file the agent made is a correction; an edit to any other file is not read at all.
-    std::fs::write(cfg.workspace_dir.join("note.md"), "Thanks,\nSam\n").unwrap();
-    records::append_work_with_usage(&cfg, "write a note", "done", &["note.md".to_string()], "main", true, None, None);
-    let before = reads.load(Ordering::SeqCst);
-    std::fs::write(cfg.workspace_dir.join("mine.md"), "x\n").unwrap();
-    call(addr, "PUT", "/api/files/content", &json!({"path": "mine.md", "content": "y\n"}));
-    settle();
-    assert_eq!(reads.load(Ordering::SeqCst), before, "a file the agent did not make is not read");
-    let (st, _) = call(addr, "PUT", "/api/files/content", &json!({"path": "note.md", "content": "Cheers,\nSam\n"}));
-    assert_eq!(st, 200);
-    settle();
-    assert!(bullets(&cfg).contains(&"Sign emails with Cheers, then Sam on the next line.".to_string()), "{:?}", bullets(&cfg));
-
-    // "Forget that" removes the line and nothing else.
-    assert_eq!(say("Forget the sign-off rule, please."), 200);
-    settle();
-    assert_eq!(bullets(&cfg), vec!["Round money up to the next whole dollar."]);
-
-    // The ledger carries what was kept and what it replaced, so nothing is lost silently.
+    // The ledger carries what was kept, what it replaced and what it refused, so nothing is lost silently.
     let ledger = std::fs::read_to_string(root.join("desk_learning.jsonl")).unwrap();
     assert!(ledger.contains("Round money up") && ledger.contains("Write money in whole dollars"), "{ledger}");
-    // A rule the model offered but the desk refused is listed as skipped, not lost.
     assert!(ledger.contains(r#""skipped":["Copy pat@company.example on every quote."]"#), "{ledger}");
 
     // Off means off: nothing is read.
     std::env::set_var("ERGON_DESK_LEARNING", "off");
     let before = reads.load(Ordering::SeqCst);
-    assert_eq!(say("No cents please."), 200);
+    assert_eq!(edit("note.md", "Total: $1,205\n"), 200);
     settle();
     assert_eq!(reads.load(Ordering::SeqCst), before);
     std::env::remove_var("ERGON_DESK_LEARNING");
