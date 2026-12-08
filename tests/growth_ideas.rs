@@ -224,7 +224,7 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
     let switches = batches.windows(2).filter(|w| w[0] != w[1]).count();
     assert_eq!(switches, 1, "one test finished before the next began: {batches:?}");
     // The starting number is the one Ergon worked out and the card showed.
-    let called = exps.iter().filter(|e| e["hypothesis"].as_str().unwrap().starts_with("Call after sending")).next().unwrap();
+    let called = exps.iter().find(|e| e["hypothesis"].as_str().unwrap().starts_with("Call after sending")).unwrap();
     assert_eq!(called["metric_before"].as_f64(), Some(normal_days), "{called}");
     assert_eq!(called["metric_after"].as_f64(), Some(21.5), "{called}");
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(data.join("company/growth_ideas.json")).unwrap()).unwrap();
@@ -249,5 +249,8 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
     assert_eq!(status, 200, "{body}");
     assert!(look(&cfg, &data, &owner, later + 20, true).unwrap().is_empty());
     assert_eq!(*looks.lock().unwrap(), calls + 1, "new records, new look");
+    // Two months on, tried ideas may be suggested again; one turned down never is.
+    let back = look(&cfg, &data, &owner, later + 70 * 86_400_000, false).unwrap();
+    assert!(!back.is_empty() && back.iter().all(|c| c["goal"] != "Raise what each quote is worth"), "{back:#?}");
     let _ = std::fs::remove_dir_all(&root);
 }

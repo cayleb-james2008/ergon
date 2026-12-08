@@ -272,7 +272,7 @@ pub fn look(cfg: &Config, root: &Path, owner: &Owner, now: u64, asked: bool) -> 
     if now < state["last_look_ms"].as_u64().unwrap_or(0) + WEEK_MS && state["last_sig"] == sig.as_str() {
         return Err("Ergon already looked at these records this week and found what is on your Today list. It looks again when they change.".into());
     }
-    let tried: Vec<Value> = ideas.iter().filter(|i| i["offered_ms"].as_u64().unwrap_or(0) + 90 * 86_400_000 > now).map(|i| json!({"goal": i["goal"], "status": i["status"]})).collect();
+    let tried: Vec<Value> = ideas.iter().filter(|i| i["status"] == "denied" || i["offered_ms"].as_u64().unwrap_or(0) + 90 * 86_400_000 > now).map(|i| json!({"goal": i["goal"], "status": i["status"]})).collect();
     let digest = json!({"tables": tables, "already_tried": tried});
     let messages = vec![json!({"role": "system", "content": system_prompt(slots)}), json!({"role": "user", "content": digest.to_string()})];
     let (reply, _) = crate::call_model_with_usage(cfg, "ergon-growth-ideas", &messages).map_err(|e| format!("the AI did not answer: {e}"))?;
@@ -295,7 +295,7 @@ pub fn look(cfg: &Config, root: &Path, owner: &Owner, now: u64, asked: bool) -> 
             }
         };
         let key = idea["key"].as_str().unwrap_or("").to_string();
-        if ideas.iter().chain(cards.iter().map(|c| &c.0)).any(|i| i["key"] == key.as_str() && i["offered_ms"].as_u64().unwrap_or(0) + REPEAT_MS > now) {
+        if ideas.iter().chain(cards.iter().map(|c| &c.0)).any(|i| i["key"] == key.as_str() && (i["status"] == "denied" || i["offered_ms"].as_u64().unwrap_or(0) + REPEAT_MS > now)) {
             continue;
         }
         let id = format!("gi{now}-{}", cards.len());
