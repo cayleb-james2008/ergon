@@ -6,6 +6,9 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Added
+- **Let people sign in with company accounts.** The admin asks the agent ("let people sign in with our Microsoft accounts"). It lists exactly what to click in Entra, Google, Okta or Keycloak and which two values to paste, checks the provider, then shows ONE approval card; the secret never sits on the card and is kept in the encrypted vault, not in the config file. The sign-in screen shows one button, "Sign in with your company account", with the password form behind "Use a username and password instead". Roles follow the provider's groups at every sign-in (the last admin is never demoted). An unconfirmed email is refused with a plain sentence. A leaver is signed out within 5 minutes; an outage at the provider signs nobody out. Passwords stop working for linked accounts while it is on. The desktop app does the whole sign-in inside its window. Proven on a real Keycloak in Docker with a real browser, including its one-time code.
+
 ## 0.51.10 - 2026-12-08
 
 ### Added
