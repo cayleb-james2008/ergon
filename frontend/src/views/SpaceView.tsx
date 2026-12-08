@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Activity, FileText, FolderOpen, History, Link2, MessageSquare, Send, Share2, Undo2, Users, type LucideIcon } from "lucide-react";
+import { Activity, ChevronRight, FileText, FolderOpen, History, Laptop, Link2, MessageSquare, PanelsTopLeft, Send, Share2, Undo2, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,14 +9,15 @@ import { Count, Empty, initialsOf, PersonAvatar, TONES } from "@/parts";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { postUiCardAction, scrubUserText, type UiCard } from "@/lib/v050";
 import {
-  ago, coworkers, fullLink, getSpace, ROLE_WORDS, sendToSpace, spaceAct, spaceAudit,
-  type AuditLine, type HeldVersion, type SpaceChange, type SpaceMember, type SpaceMessage, type SpaceRole, type SpaceState,
+  ago, coworkers, fullLink, getSpace, onSpaceChanged, ROLE_WORDS, sendToSpace, spaceAct, spaceAudit,
+  type AuditLine, type Doing, type HeldVersion, type SpaceChange, type SpaceMember, type SpaceMessage, type SpaceRole, type SpaceState,
 } from "@/lib/spaces";
 import { cn } from "@/lib/utils";
 
-type Tab = "chat" | "people" | "files" | "changes" | "activity";
+type Tab = "chat" | "live" | "people" | "files" | "changes" | "activity";
 const TABS: { id: Tab; label: string; Icon: LucideIcon }[] = [
   { id: "chat", label: "Chat", Icon: MessageSquare },
+  { id: "live", label: "Live", Icon: PanelsTopLeft },
   { id: "changes", label: "Changes", Icon: History },
   { id: "files", label: "Files", Icon: FolderOpen },
   { id: "people", label: "People", Icon: Users },
@@ -32,8 +33,16 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
   const [st, setSt] = useState<SpaceState | null>(null);
   const [problem, setProblem] = useState("");
   const wide = useMediaQuery("(min-width: 1024px)");
+  // Four panels (the app's sidebar, the chat, the canvas, the rest of the space) whenever the room beside the app's own sidebar
+  // allows, so a laptop at 1280 gets them too, and a collapsed sidebar gives the canvas more.
+  const rootRef = useRef<HTMLElement>(null);
+  const [room, setRoom] = useState(0);
+  const four = wide && (room ? room >= 1040 : window.innerWidth >= 1360);
+  const roomy = room >= 1200;
   const [tab, setTab] = useState<Tab>("chat");
-  const side: Tab = wide ? (tab === "chat" ? "changes" : tab) : tab;
+  const [pinned, setPinned] = useState("");
+  // Wide: the chat beside the canvas; very wide: the canvas in the middle and the rest of the space in a panel on the right.
+  const side: Tab = four ? (tab === "chat" || tab === "live" ? "changes" : tab) : wide ? (tab === "chat" ? "live" : tab) : tab;
   const busyRef = useRef(false);
   const goneRef = useRef(onGone);
   goneRef.current = onGone;
@@ -48,18 +57,29 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
     else setProblem(r.error || "Could not reach this space.");
   }, [spaceId]);
 
-  // Someone's agent working: look again quickly. Otherwise every few seconds, and not at all while the tab is hidden.
+  // The server says at once when anything here changes. The timer only covers a dropped stream and keeps "here" fresh.
   useEffect(() => {
     let stop = false;
     let timer = 0;
     setSt(null);
     const loop = async () => {
       if (!document.hidden) await refresh();
-      if (!stop) timer = window.setTimeout(() => void loop(), busyRef.current ? 2000 : 5000);
+      if (!stop) timer = window.setTimeout(() => void loop(), busyRef.current ? 4000 : 12000);
     };
     void loop();
-    return () => { stop = true; window.clearTimeout(timer); };
-  }, [refresh]);
+    const hear = onSpaceChanged(spaceId, () => void refresh());
+    return () => { stop = true; window.clearTimeout(timer); hear(); };
+  }, [refresh, spaceId]);
+
+  const ready = st !== null;
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const watch = new ResizeObserver(([e]) => setRoom(Math.round(e.contentRect.width)));
+    watch.observe(el);
+    setRoom(el.clientWidth);
+    return () => watch.disconnect();
+  }, [ready]);
 
   if (!st) {
     return <div className="grid min-h-0 flex-1 place-items-center text-sm text-ink-2" role="status">{problem || "Opening the space…"}</div>;
@@ -70,18 +90,22 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
   const present = members.filter((m) => m.here || m.working);
   const needPick = conflicts.length;
 
+  const canvas = <Canvas st={st} nameOf={nameOf} pinned={pinned} setPinned={setPinned} />;
+  // Picking a file anywhere in the space shows it in the canvas.
+  const open = (path: string) => { setPinned(path); if (!four) setTab("live"); };
   const chat = <Chat st={st} nameOf={nameOf} refresh={refresh} />;
   const panel = (
     <>
-      {side === "changes" && <Changes st={st} nameOf={nameOf} refresh={refresh} />}
-      {side === "files" && <Files st={st} nameOf={nameOf} />}
+      {side === "live" && canvas}
+      {side === "changes" && <Changes st={st} nameOf={nameOf} refresh={refresh} open={open} />}
+      {side === "files" && <Files st={st} nameOf={nameOf} open={open} />}
       {side === "people" && <People st={st} refresh={refresh} onGone={onGone} />}
       {side === "activity" && <ActivityList spaceId={space.id} />}
     </>
   );
 
   return (
-    <section id="space-view" aria-label={`Space: ${space.title}`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+    <section id="space-view" ref={rootRef} aria-label={`Space: ${space.title}`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
       <header className="shrink-0 border-b border-hairline bg-surface px-3 py-3 sm:px-6">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -89,6 +113,14 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
             <p className="truncate text-sm text-ink-2">
               {space.you_host ? "Shared by you" : `Shared by ${space.host_name}`} · you can {ROLE_WORDS[space.you_can].label.toLowerCase()}
             </p>
+            {space.computer && (
+              <p className="flex items-center gap-1.5 truncate text-sm text-ink-2" data-testid="space-computer">
+                <Laptop className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+                <span className="truncate">Kept on {space.computer.name}{space.computer.folder ? ` · ${space.computer.folder}` : ""}</span>
+                <span className={cn("size-2 shrink-0 rounded-full", space.computer.online ? "bg-dot-green" : "bg-track")} aria-hidden="true" />
+                <span className="shrink-0">{space.computer.online ? "connected" : "off right now"}</span>
+              </p>
+            )}
           </div>
           <div className="flex shrink-0 items-center gap-3">
             <ul aria-label="Here now" className="flex items-center gap-2">
@@ -104,6 +136,12 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
         </div>
       </header>
 
+      {space.computer && !space.computer.online && (
+        <p role="status" className="shrink-0 bg-board px-6 py-2 text-sm text-ink-2">
+          {space.computer.name} is off or not connected. You can read the last copy{space.computer.synced_ms ? ` (from ${ago(space.computer.synced_ms)})` : ""}, but nothing can be saved until it is back.
+        </p>
+      )}
+
       {problem && <p role="alert" className="shrink-0 bg-board px-6 py-2 text-sm text-ink-2">{problem} Showing the last view.</p>}
 
       <div role="tablist" aria-label="Space" className={cn("flex shrink-0 gap-1 overflow-x-auto border-b border-hairline bg-surface p-2", wide && "hidden")}>
@@ -111,29 +149,232 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
       </div>
 
       <div className="flex min-h-0 flex-1">
-        {(wide || tab === "chat") && <div className="flex min-h-0 min-w-0 flex-1 flex-col">{chat}</div>}
         {wide ? (
-          <aside aria-label="About this space" className="flex min-h-0 w-[440px] shrink-0 flex-col border-l border-hairline bg-surface">
-            <div role="tablist" aria-label="Panels" className="flex shrink-0 gap-1 overflow-x-auto border-b border-hairline p-2">
-              {TABS.filter((t) => t.id !== "chat").map(({ id, label, Icon }) => <TabButton key={id} id={id} label={label} Icon={Icon} on={side === id} set={setTab} n={id === "changes" ? needPick : 0} />)}
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">{panel}</div>
-          </aside>
+          <>
+            <div aria-label="Chat" className={cn("flex min-h-0 shrink-0 flex-col border-r border-hairline", four ? (roomy ? "w-[340px]" : "w-[300px]") : "w-[380px]")}>{chat}</div>
+            {four && <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-surface">{canvas}</div>}
+            <aside aria-label="About this space" className={cn("flex min-h-0 flex-col bg-surface", four ? cn("shrink-0 border-l border-hairline", roomy ? "w-[300px]" : "w-[264px]") : "min-w-0 flex-1")}>
+              <div role="tablist" aria-label="Panels" className="flex shrink-0 flex-wrap gap-1 border-b border-hairline p-2">
+                {TABS.filter((t) => t.id !== "chat" && (!four || t.id !== "live")).map(({ id, label, Icon }) => <TabButton key={id} id={id} label={label} Icon={Icon} on={side === id} set={setTab} n={id === "changes" ? needPick : 0} compact={four} />)}
+              </div>
+              <div className={cn("min-h-0 flex-1", side === "live" ? "overflow-hidden" : "overflow-y-auto p-4")}>{panel}</div>
+            </aside>
+          </>
+        ) : tab === "chat" ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">{chat}</div>
         ) : (
-          tab !== "chat" && <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">{panel}</div>
+          <div className={cn("min-h-0 min-w-0 flex-1", tab === "live" ? "overflow-hidden" : "overflow-y-auto p-4")}>{panel}</div>
         )}
       </div>
     </section>
   );
 }
 
-function TabButton({ id, label, Icon, on, set, n }: { id: Tab; label: string; Icon: LucideIcon; on: boolean; set: (t: Tab) => void; n: number }) {
+/** `compact`: only the open tab shows its name, so four tabs fit a narrow panel on one row. */
+function TabButton({ id, label, Icon, on, set, n, compact = false }: { id: Tab; label: string; Icon: LucideIcon; on: boolean; set: (t: Tab) => void; n: number; compact?: boolean }) {
   return (
-    <Button role="tab" aria-selected={on} variant="ghost" size="sm" onClick={() => set(id)} className={cn("gap-2 text-sm font-normal text-ink-2", on && "bg-board font-medium text-ink")}>
+    <Button role="tab" aria-selected={on} title={compact && !on ? label : undefined} variant="ghost" size="sm" onClick={() => set(id)} className={cn("gap-2 text-sm font-normal text-ink-2", on && "bg-board font-medium text-ink")}>
       <Icon className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />
-      {label}
+      <span className={compact && !on ? "sr-only" : undefined}>{label}</span>
       {n > 0 && <Count n={n} />}
     </Button>
+  );
+}
+
+// ---------------------------------------------------------------- live canvas
+
+const WRITES = new Set(["write_file", "patch_file", "edit_cells", "move_file", "delete_file", "write_document", "make_spreadsheet"]);
+const DOING: Record<string, string> = { read_file: "reading", query_table: "reading", write_file: "writing", write_document: "writing", patch_file: "editing", edit_cells: "editing", make_spreadsheet: "building", delete_file: "deleting", move_file: "moving", list_dir: "looking through the folder" };
+const WAS: Record<string, string> = { read_file: "read", query_table: "read", write_file: "wrote", write_document: "wrote", patch_file: "edited", edit_cells: "edited", make_spreadsheet: "built", delete_file: "deleted", move_file: "moved" };
+const CODEY = /\.(csv|json|js|ts|py|rs|html|css|xml|ya?ml|sql|log)$/i;
+const NOT_TEXT = /\.(dwg|png|jpe?g|gif|webp|pdf|zip|xlsx?|docx?|pptx?|mp[34]|mov|exe|bin|dll)$/i;
+const SHOWN_MAX = 200_000;
+/** A document with headings or tables reads better formatted; plain notes stay as lines, where a change is exact. */
+const STRUCTURED = /^(#{1,6}\s|\s*\|.*\|\s*$)/m;
+
+/** A document cut into paragraphs, lists and tables, each with the lines it came from, so a changed one can be marked. */
+function blocksOf(lines: string[]) {
+  const out: { start: number; end: number; text: string }[] = [];
+  let start = 0;
+  for (let i = 0; i <= lines.length; i++) {
+    if (i < lines.length && lines[i].trim()) continue;
+    if (i > start) out.push({ start, end: i - 1, text: lines.slice(start, i).join("\n") });
+    start = i + 1;
+  }
+  return out;
+}
+/** A step this recent still counts as what the agent is on, so a quick write is not lost behind the read after it. */
+const RECENT_MS = 12_000;
+
+/** The thing being worked on, live: what each agent is doing this moment, and the file itself as it changes. */
+function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id: string | null | undefined) => string; pinned: string; setPinned: (p: string) => void }) {
+  const { space, members, files, changes } = st;
+  const [text, setText] = useState<string | null | undefined>(undefined);
+  const [fresh, setFresh] = useState<Set<number>>(new Set());
+  // One line per agent is what you see at a glance; its recent steps are one click away.
+  const [raw, setRaw] = useState(false);
+  const [stepsOpen, setStepsOpen] = useState<Set<string>>(new Set());
+  const seen = useRef<{ path: string; lines: Set<string> } | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const exists = (p: string) => files.some((f) => f.path === p);
+  // Following the work never lands on a file that cannot be shown here (a drawing, a huge sheet).
+  const showable = (p: string) => files.some((f) => f.path === p && f.size <= SHOWN_MAX && !NOT_TEXT.test(p));
+  const now = st.now_ms ?? Date.now();
+
+  const agents = members.filter((m) => m.working);
+  const busyOn = agents
+    .flatMap((m) => {
+      const d = m.doing;
+      const here = d?.tool && d.path && d.since != null ? [{ tool: d.tool, path: d.path, since: d.since, live: !d.done }] : [];
+      return [...here, ...(d?.earlier ?? []).map((e) => ({ ...e, live: false }))];
+    })
+    .filter((s) => showable(s.path) && (s.live || now - s.since < RECENT_MS))
+    .sort((a, b) => Number(WRITES.has(b.tool)) - Number(WRITES.has(a.tool)) || b.since - a.since)[0]?.path;
+  const lastTouched = changes.find((c) => c.op !== "revert" && !c.undone_by && showable(c.path))?.path;
+  const focus = pinned && exists(pinned) ? pinned : busyOn ?? lastTouched ?? (files.find((f) => showable(f.path)) ?? files[0])?.path ?? "";
+  const entry = files.find((f) => f.path === focus);
+  const stamp = entry ? `${entry.mtime_ms}-${entry.size}` : "";
+  const last = changes.find((c) => c.path === focus && c.op !== "revert" && !c.undone_by);
+  const changedAt = entry && now - entry.mtime_ms < 20_000 ? entry.mtime_ms : 0;
+
+  useEffect(() => {
+    if (!entry || entry.size > SHOWN_MAX) return void setText(null);
+    let stop = false;
+    if (seen.current?.path !== focus) setText(undefined); // a new file's name never sits over the old file's words
+    const url = `/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`;
+    const get = (u: string) => fetch(u, { credentials: "same-origin" }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+    void (async () => {
+      const t = await get(url);
+      if (stop) return;
+      const body = t !== null && !t.includes("\u0000") ? t : null;
+      const lines = (body ?? "").split("\n");
+      // New lines are lit for a few seconds, so a change made by someone else can be seen happening. A file opened just after
+      // it changed (the view followed the agent there) has nothing to compare with here, so the server says what it was before.
+      let before = seen.current?.path === focus ? seen.current.lines : null;
+      if (!before && body !== null && changedAt) {
+        const was: { was: string | null } | null = await fetch(`${url}&before=1`, { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+        if (stop) return;
+        if (typeof was?.was === "string") before = new Set(was.was.split("\n"));
+      }
+      const added = new Set<number>();
+      if (before && body !== null) lines.forEach((l, i) => l.trim() && !before.has(l) && added.add(i));
+      seen.current = { path: focus, lines: new Set(lines) };
+      setText(body);
+      setFresh(added);
+      if (added.size) window.setTimeout(() => !stop && setFresh(new Set()), 9000);
+    })();
+    return () => { stop = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, stamp, space.id]);
+
+  // In a long file the change may be far below: bring the first new line into view.
+  useEffect(() => {
+    const box = list.current;
+    const line = box?.querySelector<HTMLElement>("[data-fresh]");
+    if (box && line) box.scrollTop = Math.max(0, line.offsetTop - box.clientHeight / 3);
+  }, [fresh]);
+
+  const who = (m: SpaceMember) => (m.person === space.you ? "Your agent" : `${m.name}'s agent`);
+  // The headline always says which file the agent is on: what it is doing there while it does it, "working on" it in between.
+  const named = (d: SpaceMember["doing"]) => {
+    const file = d?.path && d.tool ? d.path : d?.earlier?.[0]?.path;
+    if (d?.tool && !d.done) return <>is {DOING[d.tool] ?? "working"}{d.path ? <> <span className="break-all font-medium">{d.path}</span></> : ""}</>;
+    if (file) return <>is working on <span className="break-all font-medium">{file}</span></>;
+    return d?.done ? "is thinking about the next step" : "is getting started";
+  };
+  const lines = (text ?? "").split("\n");
+  const doc = text != null && /\.md$/i.test(focus) && STRUCTURED.test(text);
+  const formatted = doc && !raw;
+  const blocks = formatted ? blocksOf(lines) : [];
+  return (
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="space-canvas">
+      <section aria-label="Right now" className="shrink-0 border-b border-hairline px-5 py-4">
+        <h2 className="flex items-center gap-2 pb-2.5 text-ui font-medium text-ink"><Activity className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Right now</h2>
+        {agents.length === 0 ? (
+          <p className="text-sm text-ink-2">No agent is working right now.{space.you_can === "drive" ? " Ask yours in the chat to start something." : ""}</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {agents.map((m) => {
+              const d = m.doing;
+              const before = [...(d?.done && d.tool && d.path ? [{ tool: d.tool, path: d.path }] : []), ...(d?.earlier ?? [])].slice(0, 3);
+              return (
+                <li key={m.person} role="status" className="flex items-start gap-2.5 text-sm text-ink">
+                  <span className="mt-1.5 size-2 shrink-0 rounded-full bg-dot-green motion-safe:animate-pulse" aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="font-medium">{who(m)}</span>{" "}
+                    {named(d)}
+                    {d?.task && <span className="block truncate text-xs text-ink-2" title={d.task}>Asked: {d.task}</span>}
+                    {before.length > 0 && (
+                      <button type="button" aria-expanded={stepsOpen.has(m.person)} onClick={() => setStepsOpen((o) => { const n = new Set(o); if (!n.delete(m.person)) n.add(m.person); return n; })} className="focus-ring mt-0.5 flex items-center gap-1 rounded-sm text-xs text-ink-2 hover:text-ink">
+                        <ChevronRight className={cn("size-3.5 transition-transform", stepsOpen.has(m.person) && "rotate-90")} strokeWidth={1.75} aria-hidden="true" />Recent steps
+                      </button>
+                    )}
+                    {before.length > 0 && stepsOpen.has(m.person) && <span className="mt-1 ml-[18px] flex flex-col gap-0.5 text-xs text-ink-2">{before.map((b, i) => <span key={i}>{WAS[b.tool] ?? "worked on"} <span className="break-all">{b.path}</span></span>)}</span>}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section aria-label="Shown now" className="flex min-h-0 flex-1 flex-col px-5 py-4">
+        {files.length === 0 ? (
+          <Empty icon={FolderOpen} title="Nothing here yet" description="When an agent adds a file, you watch it appear here." />
+        ) : (
+          <>
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-3">
+              <div className="min-w-0 flex-1 basis-48">
+                <h2 className="truncate text-ui font-medium text-ink" title={focus}>{focus}</h2>
+                <p className="text-xs text-ink-2">{last ? `Last changed by ${nameOf(last.by).replace(/^You$/, "you")} ${ago(last.ts)}` : changedAt ? "Being changed now" : "Not changed here yet"}{fresh.size ? " · new lines are marked" : ""}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                {doc && (
+                  <div role="group" aria-label="How the file is shown" className="flex rounded-md border border-hairline p-0.5 text-sm">
+                    {([["Formatted", false], ["Lines", true]] as const).map(([label, to]) => (
+                      <button key={label} type="button" aria-pressed={raw === to} onClick={() => setRaw(to)} className={cn("focus-ring rounded px-2 py-1 text-ink-2 hover:text-ink", raw === to && "bg-board font-medium text-ink")}>{label}</button>
+                    ))}
+                  </div>
+                )}
+                <select aria-label="File shown" value={pinned && exists(pinned) ? pinned : ""} onChange={(e) => setPinned(e.target.value)} className="focus-ring h-9 max-w-[220px] rounded-md border border-hairline bg-surface px-2 text-sm text-ink">
+                  <option value="">Follow the work</option>
+                  {files.map((f) => <option key={f.path} value={f.path}>{f.path}</option>)}
+                </select>
+                <a href={`/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`} download={focus.split("/").pop()} className="focus-ring shrink-0 rounded-md px-2 py-1 text-sm text-ink-2 hover:bg-board hover:text-ink">Download</a>
+              </div>
+            </div>
+            {text === undefined ? (
+              <p className="text-sm text-ink-2" role="status">Opening…</p>
+            ) : text === null ? (
+              <p className="rounded-lg bg-board px-4 py-3 text-sm text-ink-2">This file can't be shown here (it is not plain text, or it is large). Download it to open it.</p>
+            ) : (
+              <div ref={list} aria-label="File contents" role="group" className={cn("relative min-h-[200px] flex-1 overflow-auto rounded-lg border border-hairline bg-canvas leading-6 text-ink", formatted ? "py-3 text-[15px]" : cn("py-2", CODEY.test(focus) ? "font-mono text-[13px]" : "text-[15px]"))}>
+                {formatted ? (
+                  blocks.map((b) => {
+                    let lit = false;
+                    for (let i = b.start; i <= b.end && !lit; i++) lit = fresh.has(i);
+                    return (
+                      <div key={b.start} data-fresh={lit ? "" : undefined} className={cn("border-l-2 px-4 py-1.5 transition-colors", lit ? "border-dot-green bg-board" : "border-transparent")}>
+                        <Prose text={b.text} headings />
+                      </div>
+                    );
+                  })
+                ) : (
+                  <ol>
+                    {lines.map((l, i) => (
+                      <li key={i} data-fresh={fresh.has(i) ? "" : undefined} className={cn("flex gap-3 border-l-2 px-3 whitespace-pre-wrap break-words transition-colors", fresh.has(i) ? "border-dot-green bg-board" : "border-transparent")}>
+                        <span className="w-6 shrink-0 select-none text-right text-xs leading-6 text-ink-2 tabular-nums" aria-hidden="true">{i + 1}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{l || " "}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -201,13 +442,13 @@ function Chat({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string | n
               <textarea aria-label="Message" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={key}
                 placeholder={mode === "note" ? "Leave a note for the others…" : mode === "suggest" ? "Describe the change you want to suggest…" : "Ask your agent to work on the files here…"}
                 className="min-h-[52px] w-full resize-none bg-transparent px-2 py-1.5 text-sm text-ink outline-none placeholder:text-ink-2" />
-              <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div role="radiogroup" aria-label="What to do with this message" className="flex min-w-0 gap-1">
                   {modes.map((o) => (
                     <Button key={o.id} role="radio" aria-checked={mode === o.id} title={o.hint} variant="ghost" size="xs" onClick={() => setMode(o.id)} className={cn("text-xs text-ink-2", mode === o.id && "bg-board font-medium text-ink")}>{o.label}</Button>
                   ))}
                 </div>
-                <Button size="sm" className="shrink-0" disabled={!draft.trim()} loading={sending} onClick={() => void send()}><Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />Send</Button>
+                <Button size="sm" className="ml-auto shrink-0" disabled={!draft.trim()} loading={sending} onClick={() => void send()}><Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />Send</Button>
               </div>
             </div>
           )}
@@ -247,9 +488,10 @@ function Message({ m, space: st, nameOf, act }: { m: SpaceMessage; space: SpaceS
 
 // ---------------------------------------------------------------- changes
 
-function Changes({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string | null | undefined) => string; refresh: () => Promise<void> }) {
+function Changes({ st, nameOf, refresh, open }: { st: SpaceState; nameOf: (id: string | null | undefined) => string; refresh: () => Promise<void>; open: (path: string) => void }) {
   const { space, changes, conflicts } = st;
   const mayPutBack = (c: SpaceChange) => space.you_can === "drive" && (space.you_host || c.by === space.you);
+  const off = space.computer?.online === false ? `${space.computer.name} is off` : undefined;
   const putBack = async (c: SpaceChange, force = false) => {
     const r = await spaceAct<{ put_back?: unknown[]; left_alone?: { path: string }[] }>({ action: "revert", space: space.id, change: c.id, force });
     if (!r.ok) return void toast.error(r.error || "Could not put that back.");
@@ -276,12 +518,12 @@ function Changes({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string 
               <li key={c.id} className="flex items-start justify-between gap-3 px-4 py-3">
                 <div className="min-w-0">
                   <p className={cn("text-sm text-ink", c.undone_by && "text-ink-2 line-through decoration-hairline")}>
-                    <span className="font-medium">{c.name === "outside Ergon" ? "Someone outside Ergon" : nameOf(c.by)}</span> {VERB[c.op]} <span className="break-all">{c.path}</span>
+                    <span className="font-medium">{c.name === "outside Ergon" ? "Someone outside Ergon" : nameOf(c.by)}</span> {VERB[c.op]} {c.op === "delete" ? <span className="break-all">{c.path}</span> : <button type="button" onClick={() => open(c.path)} className="focus-ring break-all rounded-sm text-left underline decoration-hairline underline-offset-2 hover:decoration-ink">{c.path}</button>}
                   </p>
                   <p className="text-xs text-ink-2">{c.undone_by ? "Put back · " : ""}{ago(c.ts)}</p>
                 </div>
                 {c.op !== "revert" && !c.undone_by && c.kept !== false && mayPutBack(c) && (
-                  <Button variant="outline" size="xs" onClick={() => void putBack(c)} aria-label={`Put back ${c.path}`}><Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />Put back</Button>
+                  <Button variant="outline" size="xs" disabled={!!off} title={off} onClick={() => void putBack(c)} aria-label={`Put back ${c.path}`}><Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />Put back</Button>
                 )}
               </li>
             ))}
@@ -307,11 +549,11 @@ function Held({ c, st, nameOf, refresh }: { c: HeldVersion; st: SpaceState; name
   );
   return (
     <li className="rounded-lg border border-hairline bg-surface p-3.5">
-      <p className="pb-2.5 text-sm text-ink"><span className="font-medium">{nameOf(c.by)}'s agent</span> tried to save <span className="break-all font-medium">{c.path}</span> over a newer version. It is held until someone picks.</p>
-      <div className="flex flex-col gap-3 sm:flex-row">{box(`Held (${nameOf(c.by)}'s)`, c.mine_text)}{box("What is there now", c.theirs_text)}</div>
+      <p className="pb-2.5 text-sm text-ink"><span className="font-medium">{c.by === st.space.you ? "Your agent" : `${nameOf(c.by)}'s agent`}</span> tried to save <span className="break-all font-medium">{c.path}</span> over a newer version. It is held until someone picks.{c.changed_since ? " The file was saved again after that, so only what is there now can be kept." : ""}</p>
+      <div className="flex flex-col gap-3 sm:flex-row">{box(c.by === st.space.you ? "Held (yours)" : `Held (${nameOf(c.by)}'s)`, c.mine_text)}{box("What is there now", c.theirs_text)}</div>
       {st.space.you_can === "drive" && (
         <div className="flex flex-wrap gap-2 pt-3">
-          <Button size="sm" onClick={() => void pick("mine")}>Use the held version</Button>
+          <Button size="sm" disabled={st.space.computer?.online === false || c.changed_since} title={c.changed_since ? "The file was saved again since this was held" : st.space.computer?.online === false ? `${st.space.computer.name} is off` : undefined} onClick={() => void pick("mine")}>Use the held version</Button>
           <Button size="sm" variant="outline" onClick={() => void pick("theirs")}>Keep what is there</Button>
         </div>
       )}
@@ -321,25 +563,34 @@ function Held({ c, st, nameOf, refresh }: { c: HeldVersion; st: SpaceState; name
 
 // ---------------------------------------------------------------- files, people, activity
 
-function Files({ st, nameOf }: { st: SpaceState; nameOf: (id: string | null | undefined) => string }) {
+function Files({ st, nameOf, open }: { st: SpaceState; nameOf: (id: string | null | undefined) => string; open: (path: string) => void }) {
   const last = new Map<string, SpaceChange>();
   for (const c of [...st.changes].reverse()) if (c.op !== "revert" && !c.undone_by) last.set(c.path, c);
   return (
     <section aria-label="Files">
       <h2 className="flex items-center gap-2 pb-2.5 text-ui font-medium text-ink"><FolderOpen className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Files<Count n={st.files.length} /></h2>
+      {!!st.space.computer?.left_out?.length && (
+        <p className="mb-2.5 text-sm text-ink-2">
+          {st.space.computer.left_out.length === 1 ? "1 file is over 10 MB, so it stays" : `${st.space.computer.left_out.length} files are over 10 MB, so they stay`} on {st.space.computer.name} and {st.space.computer.left_out.length === 1 ? "is" : "are"} not shared here: {st.space.computer.left_out.slice(0, 3).join(", ")}{st.space.computer.left_out.length > 3 ? " and more" : ""}.
+        </p>
+      )}
       {st.files.length === 0 ? (
         <Empty icon={FolderOpen} title="No files yet" description={`Files in ${st.space.folder} show here.`} />
       ) : (
         <ul className="divide-y divide-hairline rounded-lg border border-hairline bg-surface">
-          {st.files.map((f) => (
+          {st.files.map((f) => {
+            const name = f.path.split("/").pop() ?? f.path;
+            const where = f.path.slice(0, f.path.length - name.length).replace(/\/$/, "");
+            return (
             <li key={f.path} className="flex items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-ink">{f.path}</p>
-                <p className="text-xs text-ink-2 tabular-nums">{kb(f.size)}{last.get(f.path) ? ` · changed by ${nameOf(last.get(f.path)!.by)}` : ""}</p>
+                <button type="button" onClick={() => open(f.path)} className="focus-ring block max-w-full truncate rounded-sm text-left text-sm font-medium text-ink hover:underline" title={f.path}>{name}</button>
+                <p className="truncate text-xs text-ink-2 tabular-nums" title={f.path}>{where ? `${where} · ` : ""}{kb(f.size)}{last.get(f.path) ? ` · changed by ${nameOf(last.get(f.path)!.by)}` : ""}</p>
               </div>
               <a href={`/api/spaces/${st.space.id}/file?path=${encodeURIComponent(f.path)}`} download={f.path.split("/").pop()} className="focus-ring shrink-0 rounded-md px-2 py-1 text-sm text-ink-2 hover:bg-board hover:text-ink">Download</a>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </section>
@@ -418,7 +669,7 @@ function People({ st, refresh, onGone }: { st: SpaceState; refresh: () => Promis
       <div>
         {space.you_host ? (
           confirm ? (
-            <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-ink">Stop sharing? The files stay in your workspace.</span>
+            <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-ink">Stop sharing? {space.computer ? `The files stay on ${space.computer.name}.` : "The files stay in your workspace."}</span>
               <Button size="sm" variant="destructive-outline" onClick={() => void run({ action: "close" }, onGone)}>Yes, stop sharing</Button>
               <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>Keep sharing</Button></div>
           ) : (
@@ -437,8 +688,9 @@ function ActivityList({ spaceId }: { spaceId: string }) {
   useEffect(() => {
     const load = () => void spaceAudit(spaceId).then((r) => r.ok && setLines([...r.data.audit].reverse()));
     load();
-    const t = window.setInterval(load, 8000);
-    return () => window.clearInterval(t);
+    const t = window.setInterval(load, 30000);
+    const hear = onSpaceChanged(spaceId, load);
+    return () => { window.clearInterval(t); hear(); };
   }, [spaceId]);
   return (
     <section aria-label="Activity">

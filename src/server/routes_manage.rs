@@ -72,7 +72,7 @@ fn watch_inputs(state: &AppState) -> watch::Inputs {
     }
 }
 
-/// Every few minutes: look at the box, test the newest backup, and tell the admins what turned amber or red.
+/// Every few minutes: look at the box, drill the newest backup when it is due, and tell the admins what turned amber or red.
 pub(super) fn start_watch_thread(state: &Arc<AppState>) {
     let weak = Arc::downgrade(state);
     let tick = std::env::var("ERGON_WATCH_TICK_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(300u64).max(1);
@@ -83,7 +83,9 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
             break;
         }
         let now = watch::now();
-        watch::run_restore_test(&st.cfg.data_dir, now);
+        // The drill reads the whole backup, so it runs on its own thread and never holds up the checks.
+        let dir = st.cfg.data_dir.clone();
+        std::thread::spawn(move || watch::run_restore_test(&dir, now));
         let report = watch::collect(&watch_inputs(&st), now);
         let admins: Vec<_> = st.auth.list_users().into_iter().filter(|u| u.role.is_admin() && !u.disabled).collect();
         watch::alert_changes(&st.cfg.data_dir, &report, |id, title, body| {
@@ -110,6 +112,13 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
         });
         crate::duties::improve_cycle(&office, now);
         super::routes_improve::library_cycle(&st, now, false);
+        // Anything that arrived while no one was looking (or that the model could not file earlier) gets its category.
+        let mut model = st.cfg.clone();
+        {
+            let live = st.model_cfg.lock().unwrap();
+            (model.model_base_url, model.model_id, model.api_key) = (live.model_base_url.clone(), live.model_id.clone(), live.api_key.clone());
+        }
+        crate::filing::kick(&model, &st.cfg.data_dir);
         crate::import::sync_due(&st.cfg.data_dir, now, |title, body| {
             for u in &admins {
                 let person = st.people.read().unwrap().people.iter().find(|p| p.id == u.person_id).cloned();
@@ -663,7 +672,7 @@ pub fn try_route_manage(
                 return Some(respond_err(stream, 403, "forbidden: admin role required"));
             }
             let library = state.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library };
+            let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library, updater: Some(state.updater.clone()), tell: None };
             respond_json(stream, 200, &it_desk::status(&ctx))
         }
         // The People page asks for a joiner, leaver or restore: the same frozen checklist and single
@@ -674,7 +683,7 @@ pub fn try_route_manage(
             }
             let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             let library = state.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library };
+            let ctx = it_desk::Ctx { root: root_cfg, auth: &state.auth, people: &state.people, library: &library, updater: Some(state.updater.clone()), tell: None };
             match it_desk::request(&ctx, &person.id, &root_cfg.person_config(person).data_dir, &body, "") {
                 Ok(v) => respond_json(stream, 200, &v),
                 Err(e) => respond_err(stream, 400, &e),

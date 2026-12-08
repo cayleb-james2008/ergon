@@ -21,6 +21,7 @@ import { joinFromHash, ROLE_WORDS, spaceAct, type SpaceRole } from "@/lib/spaces
 import { toast } from "sonner";
 import { VaulSideDrawer } from "@/chrome/FocusSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
+import { PhoneBanner } from "@/shell/PhoneBanner";
 import { PhoneNav } from "@/shell/PhoneNav";
 import { withViewTransition } from "@/lib/viewTransition";
 
@@ -173,7 +174,7 @@ export function App() {
   }
 
   if (ergon.auth?.auth_required && !ergon.auth.authenticated) {
-    return <AuthGate auth={ergon.auth} onAuthenticated={ergon.reloadAuth} />;
+    return <AuthGate auth={ergon.auth} onAuthenticated={async () => window.location.reload()} />;
   }
 
   if (manageBlocked) {
@@ -268,7 +269,7 @@ export function App() {
           setUiMode={setUiMode}
           auth={ergon.auth}
           status={ergon.status}
-          onSignedOut={ergon.reloadAuth}
+          onSignedOut={async () => window.location.reload()}
           onOpenCommandMenu={() => setCommandOpen(true)}
           onExitManagement={() => navigateFace("today")}
         >
@@ -319,7 +320,7 @@ export function App() {
             auth={ergon.auth}
             status={ergon.status}
             serverMode={ergon.serverMode}
-            onSignedOut={ergon.reloadAuth}
+            onSignedOut={async () => window.location.reload()}
             onNavigate={navigateFace}
             threadId={ergon.threadId}
             onOpenThread={(id) => { navigateFace("chat"); void ergon.openThread(id); }}
@@ -362,6 +363,7 @@ export function App() {
               }
             />
 
+            <PhoneBanner />
             <main className="flex min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
               <Suspense fallback={null}>
               {ergon.face === "live" ? (

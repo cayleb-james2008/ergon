@@ -1,0 +1,11 @@
+diff --git a/tests/maintainer_drill.rs b/tests/maintainer_drill.rs
+new file mode 100644
+index 0000000..3206f42
+--- /dev/null
++++ b/tests/maintainer_drill.rs
+@@ -0,0 +1,5 @@
++//! Only here so the maintainer's drill (evidence/maintainer/good-fix.patch) has a test to add: run on a throwaway branch.
++#[test]
++fn the_drill_test_passes() {
++    assert_eq!(2 + 2, 4);
++}

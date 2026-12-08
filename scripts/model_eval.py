@@ -4,14 +4,20 @@ many prompt tokens did it spend? Compares Ergon builds on the same tasks.
 
     python3 scripts/model_eval.py --key-file ~/Desktop/opencode-go-key.txt \\
         --out eval.json old=/path/ergon-main new=/path/ergon-branch [--reps 2]
+    python3 scripts/model_eval.py --key-file k a=ergon b=ergon --env b ERGON_NATIVE_TOOLS=1   # one build, two settings
 
 The key is read from the file and handed to the server in its environment only;
 it is never printed or written to the output. ERGON_ settings in the shell (for example ERGON_JSON_MODE=1 or
 ERGON_REASONING_EFFORT=none) reach the server, so one build can be compared under different settings. The summary
 also counts replies Ergon could not read and model calls that failed. Each build gets a fresh company,
 five warm-up tasks (so per-person learning is active), then the tasks below.
+
+Mistakes kept as tests: --cases FILE runs saved cases too (evals/regressions.json, or what an administrator's
+GET /api/improve/mistakes returns), each judged by the box's own checks (POST /api/improve/check) on the reply plus
+everything the run wrote, and a case that asks for a readable reply also fails if any reply was unreadable on the way.
+--cases-only skips the six tasks above.
 """
-import argparse, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
 PASSWORD = "Model-Eval-Passphrase-2026!"
 SETUP = "model-eval-setup"
@@ -55,6 +61,44 @@ def _has(w, name, needles):
 
 
 TROUBLE = {}
+CASES = []
+RUN = {}  # what the current task started from, for judging a saved case
+
+
+def load_cases(path):
+    data = json.load(open(path))
+    return [c for c in (data["cases"] if isinstance(data, dict) else data) if c.get("request") and c.get("checks")]
+
+
+def snapshot(work):
+    """Every visible file in the workspace, folders included (a run may make a `drafts/` folder), as text."""
+    out = {}
+    for d, dirs, files in os.walk(work):
+        dirs[:] = [x for x in dirs if not x.startswith(".")]
+        for n in files:
+            rel = os.path.relpath(os.path.join(d, n), work)
+            if not n.startswith("."):
+                out[rel] = _read(work, rel)
+    return out
+
+
+def made_by_run(work):
+    """The reply's companions: every file the run wrote or changed, as text the checks can read."""
+    before = RUN.get("files", {})
+    now = snapshot(work)
+    return "".join(f"\n[wrote {n}]\n{txt}" for n, txt in now.items() if before.get(n) != txt)
+
+
+def case_check(case, admin):
+    def check(work, reply):
+        out = reply + made_by_run(work)
+        st, js = admin.req("POST", "/api/improve/check", {"checks": case["checks"], "output": out})
+        passed = js.get("passed", []) if st == 200 else []
+        wants_readable = any(k.get("type") == "readable" for k in case["checks"])
+        # A reply that had to be asked for again is the very mistake the case keeps.
+        unreadable = trouble(RUN["data"])[0] - RUN["garbled"]
+        return len(passed) == len(case["checks"]) and all(passed) and not (wants_readable and unreadable)
+    return check
 
 
 def trouble(data):
@@ -63,6 +107,14 @@ def trouble(data):
     rows = [json.loads(l) for l in open(path) if l.strip()] if os.path.exists(path) else []
     count = lambda kind: sum(1 for r in rows if r.get("kind") == kind and str(r.get("target", "")).startswith("model:"))
     return count("garbled"), count("error")
+
+
+def model_requests(data, since):
+    """The model requests the box logged after byte `since` of its log: (count, prompt tokens, cached, written, seconds)."""
+    path = os.path.join(data, "logs", "ergon.log")
+    text = open(path, "rb").read()[since:].decode(errors="replace") if os.path.exists(path) else ""
+    rows = re.findall(r"call ergon-\S+: (\d+) ms, (\d+) tokens in \((\d+) cached\), (\d+) out", text)
+    return len(rows), sum(int(r[1]) for r in rows), sum(int(r[2]) for r in rows), sum(int(r[3]) for r in rows), sum(int(r[0]) for r in rows) / 1000
 
 
 def free_port():
@@ -96,7 +148,7 @@ def run_build(label, binary, key, args):
     data = tempfile.mkdtemp(prefix=f"ergon-eval-{label}-")
     port = free_port()
     env = dict(os.environ, ERGON_MODEL_API_KEY=key, ERGON_MODEL_BASE_URL=args.base_url, ERGON_MODEL_ID=args.model,
-               ERGON_SETUP_CODE=SETUP, ERGON_LOG_STDERR="0")
+               ERGON_SETUP_CODE=SETUP, ERGON_LOG_STDERR="0", **dict(kv.split("=", 1) for l, kv in args.env if l == label))
     log = open(os.path.join(data, "server.log"), "ab")
     proc = subprocess.Popen([binary, "--no-open", "--host", "127.0.0.1", "--port", str(port), "--data", data],
                             env=env, stdout=log, stderr=log, start_new_session=True)
@@ -122,10 +174,16 @@ def run_build(label, binary, key, args):
         for i in range(5):
             emp.req("POST", "/api/chat", {"thread_id": "main", "message": f"Write a one-line note warmup-{i}.md that says hello."})
         results = []
-        for rep in range(args.reps):
-            for name, task, check in TASKS:
+        saved = [(f"case {c['id']}", c["request"], case_check(c, admin)) for c in CASES]
+        rounds = [] if args.cases_only else [(r, TASKS) for r in range(args.reps)]
+        rounds += [(r, saved) for r in range(args.case_reps or args.reps)]
+        for rep, tasks in rounds:
+            for name, task, check in tasks:
+                RUN.update(data=data, files=snapshot(work), garbled=trouble(data)[0])
                 ledger = os.path.join(pdir, "usage_ledger.jsonl")
                 before = len(open(ledger).read().splitlines()) if os.path.exists(ledger) else 0
+                logpath = os.path.join(data, "logs", "ergon.log")
+                logged = os.path.getsize(logpath) if os.path.exists(logpath) else 0
                 t0 = time.time()
                 st, js = emp.req("POST", "/api/chat", {"thread_id": "main", "message": task})
                 secs = time.time() - t0
@@ -137,13 +195,26 @@ def run_build(label, binary, key, args):
                 steps = [m["content"][:160] for m in msgs[-14:] if m.get("role") == "step"]
                 results.append({"task": name, "rep": rep, "ok": ok, "status": st, "secs": round(secs, 1),
                                 "prompt_tokens": sum(u.get("prompt_tokens", 0) for u in usage),
+                                "cached_tokens": sum(u.get("cached_tokens", 0) for u in usage),
+                                "completion_tokens": sum(u.get("completion_tokens", 0) for u in usage),
+                                "requests": (req := model_requests(data, logged))[0], "model_secs": round(req[4], 1),
                                 "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps})
                 print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
-                      f"{results[-1]['prompt_tokens']:>7} prompt tokens, {results[-1]['calls']} calls", flush=True)
-                for f in ("vendor-totals.csv", "meeting-summary.md", "contract-check.md", "thanks-acme.md", "budget.csv"):
-                    p = os.path.join(work, f)
-                    if os.path.exists(p):
-                        os.remove(p)
+                      f"{results[-1]['prompt_tokens']:>7} prompt tokens, {results[-1]['calls']} calls, {results[-1]['requests']} model requests, {results[-1]['model_secs']} s of model time", flush=True)
+                if not ok and name.startswith("case "):
+                    print(f"       reply: {reply[:240]!r}", flush=True)
+                # Back to the seeded workspace: drop what the task made, put back what it changed.
+                for f, txt in snapshot(work).items():
+                    if f not in RUN["files"]:
+                        os.remove(os.path.join(work, f))
+                    elif RUN["files"][f] != txt:
+                        open(os.path.join(work, f), "w", encoding="utf-8").write(RUN["files"][f])
+                for d, _, _ in os.walk(work, topdown=False):
+                    if d != work and not any(x.startswith(".") for x in os.path.relpath(d, work).split(os.sep)):
+                        try:
+                            os.rmdir(d)
+                        except OSError:
+                            pass
         TROUBLE[label] = trouble(data)
         return results
     finally:
@@ -160,11 +231,18 @@ def main():
     ap.add_argument("--base-url", default="https://opencode.ai/inference/go/openai/v1")
     ap.add_argument("--model", default="deepseek-v4.1-flash")
     ap.add_argument("--reps", type=int, default=2)
+    ap.add_argument("--cases", help="JSON of saved mistakes to run as extra tasks")
+    ap.add_argument("--cases-only", action="store_true", help="run only the saved cases")
+    ap.add_argument("--case-reps", type=int, default=0, help="repeats for each saved case (default: --reps)")
+    ap.add_argument("--cases-strict", action="store_true",
+                    help='exit 1 when a saved case fails every repeat: a fixed mistake is back (cases marked "open" are listed, not counted)')
     ap.add_argument("--min-pass", type=float, default=0, help="exit 1 when any build passes less than this share of its tasks")
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--env", nargs=2, action="append", default=[], metavar=("LABEL", "KEY=VALUE"), help="a setting for one build only")
     args = ap.parse_args()
     key = open(os.path.expanduser(args.key_file)).read().strip()
+    CASES.extend(load_cases(args.cases) if args.cases else [])
     report = {}
     for b in args.builds:
         label, binary = b.split("=", 1)
@@ -176,9 +254,20 @@ def main():
               f"{sum(r['prompt_tokens'] for r in rs) // max(n, 1)} prompt tokens per task, "
               f"{sum(r['secs'] for r in rs) / max(n, 1):.1f} s per task, "
               f"{TROUBLE[label][0]} unreadable replies, {TROUBLE[label][1]} model failures")
+    back, still_open = {}, {}
+    known = {c["id"] for c in CASES if c.get("open")}
+    for label, rs in report.items():
+        for case in {r["task"] for r in rs if r["task"].startswith("case ")}:
+            mine = [r for r in rs if r["task"] == case]
+            if not any(r["ok"] for r in mine):
+                (still_open if case[5:] in known else back).setdefault(label, []).append(case[5:])
+        if label in back:
+            print(f"{label}: saved cases that failed every repeat: {', '.join(sorted(back[label]))}")
+        if label in still_open:
+            print(f"{label}: known open cases (not counted): {', '.join(sorted(still_open[label]))}")
     if args.out:
         json.dump(report, open(args.out, "w"), indent=1)
-    return int(any(sum(r["ok"] for r in rs) < args.min_pass * len(rs) for rs in report.values()))
+    return int(any(sum(r["ok"] for r in rs) < args.min_pass * len(rs) for rs in report.values()) or (args.cases_strict and bool(back)))
 
 
 if __name__ == "__main__":

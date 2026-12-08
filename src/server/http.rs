@@ -1356,7 +1356,7 @@ pub(super) fn settle_it_change(
     if let Some(id) = decision["id"].as_str() {
         crate::improve::note_decision(&state.cfg, id, approve);
     }
-    crate::improve::note_card(&state.cfg, decision["kind"].as_str().unwrap_or(""), &person.id, approve);
+    crate::improve::note_card(&state.cfg, decision, &person.id, approve);
     if let Some(outcome) = crate::it_duties::settle(&state.cfg, decision, approve)
         .or_else(|| crate::desk::orders::settle(&state.cfg, decision, approve))
         .or_else(|| crate::site::settle(&runtime.cfg, decision, approve))
@@ -1374,7 +1374,11 @@ pub(super) fn settle_it_change(
         return None;
     }
     let library = state.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
-    let ctx = crate::it_desk::Ctx { root: &state.cfg, auth: &state.auth, people: &state.people, library: &library };
+    let tell = decision["thread_id"].as_str().filter(|t| !t.is_empty()).map(|tid| {
+        let (store, tid) = (runtime.store.clone(), tid.to_string());
+        Arc::new(move |line: String| store.lock().unwrap_or_else(|e| e.into_inner()).push(&tid, "assistant", &line)) as Arc<dyn Fn(String) + Send + Sync>
+    });
+    let ctx = crate::it_desk::Ctx { root: &state.cfg, auth: &state.auth, people: &state.people, library: &library, updater: Some(state.updater.clone()), tell };
     let outcome = crate::it_desk::settle(&ctx, &person.id, decision, approve);
     // A person erased by this change must not have an open chat that writes itself back.
     let live: Vec<String> = state.people.read().unwrap_or_else(|p| p.into_inner()).people.iter().map(|p| p.id.clone()).collect();

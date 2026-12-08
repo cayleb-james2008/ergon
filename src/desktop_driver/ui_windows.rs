@@ -588,6 +588,14 @@ fn open_app(args: &Value) -> Result<Value, String> {
     }
     for _ in 0..150 {
         std::thread::sleep(std::time::Duration::from_millis(100));
+        // A browser that is already open asks to come forward; Windows refuses and flashes its
+        // taskbar button instead, which pulls at the person's eye. Stop that.
+        for w in windows_open().iter().filter(|w| w.app.eq_ignore_ascii_case(&program)) {
+            let calm = FLASHWINFO { cbSize: std::mem::size_of::<FLASHWINFO>() as u32, hwnd: w.hwnd, dwFlags: FLASHW_STOP, uCount: 0, dwTimeout: 0 };
+            unsafe {
+                let _ = FlashWindowEx(&calm);
+            }
+        }
         if let Some(w) = windows_open().into_iter().find(|w| !before.contains(&(w.hwnd.0 as isize))) {
             unsafe {
                 let _ = SetWindowPos(w.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -668,7 +676,17 @@ fn run(method: &str, args: &Value) -> Result<Value, String> {
                     }
                     "typed"
                 }
-                ("type_text", Some(e)) => type_into(&w, e, args["text"].as_str().ok_or("type_text needs args.text")?, args["append"] == true)?,
+                ("type_text", Some(e)) => {
+                    let text = args["text"].as_str().ok_or("type_text needs args.text")?;
+                    // A web address for the browser's own bar means "go there". Edge ignores a
+                    // posted Enter there, and a real one waits for a yes, so open it as open_app does.
+                    if e.name == "Address and search bar" && matches!(w.app.to_ascii_lowercase().as_str(), "msedge.exe" | "chrome.exe") && super::ui::is_web_address(text) {
+                        open_app(&json!({"program": w.app, "args": [text]}))?;
+                        "opened that address in a new tab: list windows and read_window to see the page, no Enter needed"
+                    } else {
+                        type_into(&w, e, text, args["append"] == true)?
+                    }
+                }
                 _ => {
                     let key = args["key"].as_str().unwrap_or("").to_ascii_lowercase();
                     let (ctrl, key) = match key.strip_prefix("ctrl+") {

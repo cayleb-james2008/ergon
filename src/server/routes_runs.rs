@@ -26,6 +26,10 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
                 .filter(|(status, _)| *status != "pending");
             if let Some((status, outcome)) = ended {
                 card["status"] = json!(card_end(status, outcome));
+                // The title was written while the question was open.
+                if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
+                    card["title"] = json!(if status == "approved" { "Approved" } else { "Not approved" });
+                }
             }
         }
     }
@@ -45,6 +49,9 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
                 });
             if waiting {
                 card["status"] = json!(if approved { "Approved" } else { "Not sent" });
+            }
+            if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
+                card["title"] = json!(if approved { "Approved" } else { "Not approved" });
             }
         }
     }
@@ -172,8 +179,8 @@ fn settle_decision_for_card_action(
     if !tid.is_empty() {
         let mut store = runtime.store.lock().unwrap();
         store.push(tid, "step", &settled_line(&decision, &outcome));
-        if let Some(done) = crate::desktop_control::approved_app_step(&decision, &outcome).filter(|_| approve) {
-            store.push(tid, "assistant", &done);
+        if let Some(note) = crate::desktop_control::app_step_note(&decision, approve, &outcome) {
+            store.push(tid, "assistant", &note);
         }
         if let Some(path) = decision["path"]
             .as_str()
@@ -890,8 +897,10 @@ pub(super) fn try_route_runs_and_chat(
                 list.into_iter().map(|(_, rid, tid)| (rid, tid)).collect()
             };
             // Stopping a run mid-way says the work was heading the wrong way.
-            for _ in &matched {
+            for (_, thread) in &matched {
                 improve::signal_in(&root_cfg.data_dir, "retry", "chat", &person.id);
+                let asked = runtime.store.lock().unwrap().thread_json(thread).and_then(|t| t["messages"].as_array().and_then(|m| m.iter().rev().find(|m| m["role"] == "user").and_then(|m| m["content"].as_str().map(str::to_string))));
+                improve::mistakes::note_in(&root_cfg.data_dir, "stop", "chat", &asked.unwrap_or_default(), &[]);
             }
             let mut candidate_pipes = pipelines::list_runs(&runtime.cfg.data_dir, Some("running"), 50);
             if id != "active" && !id.is_empty() {
@@ -2333,5 +2342,9 @@ mod settled_card_tests {
         show_settled_cards(&mut t, &dir);
         assert_eq!(t["messages"][0]["ui_cards"][0]["status"], "Not sent");
         assert_eq!(t["messages"][0]["ui_cards"][1]["status"], "On track");
+        // An answered card stops calling itself "Needs your yes".
+        let mut t = json!({"id": "main", "messages": [{"ui_cards": [{"kind": "SummaryCard", "title": "Needs your yes", "status": "ok"}]}]});
+        show_settled_cards(&mut t, &dir);
+        assert_eq!(t["messages"][0]["ui_cards"][0]["title"], "Not approved");
     }
 }

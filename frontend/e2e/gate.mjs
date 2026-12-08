@@ -224,8 +224,18 @@ await reset();
         { timeout: 20000 }
       );
       const thread = await p.locator("#chat-spine-view").innerText();
-      const pass = /Writing Supplier summary/.test(thread) && !/Tool: |write_document/.test(thread);
+      const pass = /Writing Supplier summary/.test(thread) && !/Tool: |write_document/.test(thread) && /supplier-summary\.docx/.test(thread) && !thread.includes("`");
       return { pass, detail: thread.replace(/\s+/g, " ").slice(0, 160) };
+    });
+
+    await step("a new chat shows its answer too, not only the first chat", async () => {
+      await p.getByRole("button", { name: "New chat", exact: true }).first().click();
+      await p.locator("#composer-input").fill("Summarize the Q1 budget file again");
+      await p.getByRole("button", { name: "Send task" }).click();
+      await p.waitForFunction(() => /I wrote the supplier summary/.test(document.querySelector("#chat-spine-view").innerText), null, { timeout: 20000 }).catch(() => {});
+      const thread = await p.locator("#chat-spine-view").innerText();
+      await p.getByRole("button", { name: /^Main chat/ }).first().click().catch(() => {});
+      return { pass: /again/.test(thread) && /I wrote the supplier summary/.test(thread), detail: thread.replace(/\s+/g, " ").slice(0, 160) };
     });
 
     await step("the finished reply offers Share with team, Run on a schedule, and Save to company files", async () => {
@@ -492,7 +502,8 @@ await reset();
       await p.waitForTimeout(600);
       const open = await dialog(p).count();
       await p.keyboard.press("Escape");
-      await p.waitForTimeout(500);
+      // The drawer slides out; on a busy runner that takes longer than a fixed half second.
+      await p.waitForSelector('[role="dialog"]', { state: "detached", timeout: 5000 }).catch(() => {});
       const closed = await p.locator('[role="dialog"]').count();
       return { pass: open === 1 && closed === 0, detail: `open=${open} closed=${closed}` };
     });

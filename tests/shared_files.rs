@@ -277,4 +277,40 @@ fn the_company_drive_is_shared_by_agents_and_people_with_role_limits_and_undo() 
     assert_eq!(http_req(addr, "DELETE", "/api/company/files?path=logos/mark.bin", None, Some(&admin)).status, 200);
     assert_eq!(http_req(addr, "GET", "/api/company/files/content?path=logos/mark.bin", None, Some(&admin)).status, 404);
     assert!(env.cfg.data_dir.join("company/files-versions/logos/mark.bin").exists());
+
+    // Every file is also filed under a category by itself; a person can pick another, and made-up ones are refused.
+    let pick = |who: &str, body: Value| http_req(addr, "POST", "/api/company/files/category", Some(&body.to_string()), Some(who));
+    let picked = pick(&pm, json!({ "path": "pricing/2026/bleacher-prices.txt", "category": "products" }));
+    assert_eq!((picked.status, picked.json()["category"].clone()), (200, json!("Products & prices")), "{}", picked.body);
+    let listed = http_req(addr, "GET", "/api/company/files?category=products", None, Some(&inst)).json();
+    assert_eq!(listed["files"].as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed["categories"].as_array().unwrap().len(), 12);
+    assert_eq!(pick(&pm, json!({ "path": "pricing/2026/bleacher-prices.txt", "category": "Spaceships" })).status, 400);
+    assert_eq!(pick(&inst, json!({ "path": "finance/margins.txt", "category": "Other" })).status, 404, "a file you cannot see cannot be filed by you");
+
+    // A deleted file can be put back (one click on the screen, or one sentence to an agent) for the person who saved it and for admins.
+    let removed_for = |who: &str| http_req(addr, "GET", "/api/company/files", None, Some(who)).json()["removed"].as_array().cloned().unwrap_or_default();
+    assert!(removed_for(&admin).iter().any(|r| r["path"] == "logos/mark.bin"));
+    assert!(removed_for(&pm).iter().any(|r| r["path"] == "logos/mark.bin"), "the person who saved it can put it back");
+    assert!(removed_for(&inst).is_empty(), "someone who did not save it cannot");
+    let restore = |who: &str, path: &str| http_req(addr, "POST", "/api/company/files/restore", Some(&json!({ "path": path }).to_string()), Some(who));
+    assert_eq!(restore(&inst, "logos/mark.bin").status, 404);
+    let back = restore(&pm, "logos/mark.bin");
+    assert_eq!(back.status, 200, "{}", back.body);
+    assert_eq!(back.json()["author"], json!(person_id_for(addr, &pm)), "it comes back as it was, with its saver");
+    let dl = http_req(addr, "GET", "/api/company/files/content?path=logos/mark.bin&download=1", None, Some(&inst));
+    assert_eq!((dl.status, dl.body.len() > 0), (200, true));
+    assert_eq!(restore(&pm, "logos/mark.bin").status, 404, "nothing is left to put back");
+    assert!(removed_for(&admin).is_empty());
+
+    // The agent can do it too, and a name used in the meantime is never overwritten.
+    let said = admin_agent(json!({ "action": "delete", "path": "logos/mark.bin" })).unwrap();
+    assert_eq!(said["can_restore_for_30_days"], true);
+    admin_agent(json!({ "action": "write", "path": "logos/mark.bin", "content": "new logo" })).unwrap();
+    assert_eq!(admin_agent(json!({ "action": "list", "category": "removed" })).unwrap()["recently_removed_files"][0]["path"], "logos/mark.bin");
+    let back = admin_agent(json!({ "action": "restore", "path": "logos/mark.bin" })).unwrap();
+    assert_eq!(back["restored"]["path"], "logos/mark (restored).bin");
+    assert_eq!(std::fs::read(env.cfg.data_dir.join("company/files/logos/mark (restored).bin")).unwrap(), vec![0, 1, 2]);
+    assert_eq!(std::fs::read(env.cfg.data_dir.join("company/files/logos/mark.bin")).unwrap(), b"new logo");
+    assert!(admin_agent(json!({ "action": "restore", "path": "logos/mark.bin" })).unwrap_err().contains("nothing removed"));
 }

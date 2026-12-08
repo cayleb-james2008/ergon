@@ -42,7 +42,9 @@ pub mod desk;
 pub mod desktop_control;
 pub mod desktop_driver;
 pub mod docs;
+pub mod embed_model;
 pub mod file_history;
+pub mod filing;
 pub mod goal_loops;
 pub mod growth_engine;
 pub mod harness_memory;
@@ -58,6 +60,7 @@ mod import_mail;
 mod import_web;
 pub mod improve;
 pub mod interactive_briefs;
+pub mod company_sign_in;
 pub mod it_desk;
 pub mod it_duties;
 pub mod library;
@@ -81,6 +84,7 @@ pub mod plugins;
 pub mod preset;
 pub mod tool_registry;
 pub mod private_evals;
+pub mod phone;
 pub mod proactive_offers;
 pub mod quality_bar;
 pub mod readiness;
@@ -112,6 +116,8 @@ pub use server::{
 };
 pub mod skill_catalog;
 pub mod skills;
+pub mod space_device;
+pub mod space_events;
 pub mod space_files;
 pub mod spaces;
 pub mod sse;
@@ -136,6 +142,7 @@ pub use tools::{
 pub mod ui;
 pub mod ui_cards;
 pub mod update;
+pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
 pub mod voice_vocab;
@@ -1457,6 +1464,7 @@ impl Store {
             "threads": self.threads.iter().map(thread_to_json).collect::<Vec<_>>(),
         });
         let _ = atomic_write_bytes(path, v.to_string().as_bytes());
+        space_events::saved(path);
     }
 }
 
@@ -1851,6 +1859,16 @@ impl Store {
 // ---------------------------------------------------------------------------
 
 /// Whether this successful call left something for the person to decide.
+/// The id of the decision a tool's answer says it parked or raised ("(decision d17-3): ..." or "raised as decision d17-3 in ..."), or "".
+fn decision_id_in(text: &str) -> &str {
+    text.match_indices("decision d")
+        .find_map(|(i, _)| {
+            let id = &text[i + "decision ".len()..];
+            Some(&id[..id.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(id.len())]).filter(|id| id.len() > 2 && id.bytes().any(|b| b.is_ascii_digit()))
+        })
+        .unwrap_or("")
+}
+
 fn offers_a_decision(tool: &str, result_text: &str) -> bool {
     tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
@@ -2345,7 +2363,7 @@ fn system_prompt_for_session(
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), or set how many days chat is kept for everyone (retention: days, 0 keeps all). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), set how many days chat is kept for everyone (retention: days, 0 keeps all), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
@@ -2640,6 +2658,15 @@ fn names_a_file(r: &str) -> bool {
 
 /// Adds one plain line when the answer states a figure the run never saw, so a made-up number is not read as fact.
 fn with_unseen_note(summary: String, ledger: &WriteLedger, cards: &[crate::contracts::UiCard]) -> String {
+    // People never need the internal id of a request; the card is the handle.
+    let mut summary = summary;
+    for _ in 0..8 {
+        let id = decision_id_in(&summary).to_string();
+        if id.is_empty() {
+            break;
+        }
+        summary = summary.replace(&format!("decision {id}"), "the request");
+    }
     // The cards are the answer too: what they state is checked the same way.
     let on_cards: String = cards.iter().filter(|c| matches!(c, crate::contracts::UiCard::SummaryCard { .. })).map(|c| format!(" {}", c.to_json())).collect();
     let odd = unseen_figures(&format!("{summary}{on_cards}"), &ledger.seen, &ledger.tools_seen);
@@ -2662,8 +2689,9 @@ fn unseen_figures(summary: &str, seen: &str, tools: &str) -> Vec<String> {
     for pair in words.windows(2) {
         let n = pair[1].trim_start_matches('#');
         if matches!(pair[0].as_str(), "invoice" | "invoices") && n.len() >= 3 && n.chars().all(|c| c.is_ascii_digit()) {
-            let near = |hay: &str| hay.contains(&format!("invoice {n}")) || hay.contains(&format!("invoice #{n}")) || hay.contains(&format!("inv-{n}")) || hay.contains(&format!("invoice_{n}"));
-            if !near(seen) {
+            // A record names it an invoice: "invoice 26142", or the number sitting right after an "invoice" column or label.
+            let near = |hay: &str| hay.match_indices(n).any(|(i, _)| { let from = hay.floor_char_boundary(i.saturating_sub(40)); hay[from..i].contains("inv") });
+            if !near(tools) {
                 let t = format!("invoice {n}");
                 if !out.contains(&t) {
                     out.push(t);
@@ -2680,11 +2708,16 @@ fn unseen_figures(summary: &str, seen: &str, tools: &str) -> Vec<String> {
             out.push(st.to_string());
         }
     }
-    out.truncate(5);
+    out.truncate(8);
     out
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
+/// A file on the person's own computer is cited by its file name, not by its whole path.
+fn source_label(n: &str) -> &str {
+    if n.starts_with(['/', '~']) || n.as_bytes().get(1) == Some(&b':') { n.rsplit(['/', '\\']).next().unwrap_or(n) } else { n }
+}
+
 fn with_sources(mut summary: String, ledger: &WriteLedger) -> String {
     // A model copies this line from earlier answers, internal app id and all: drop it and write the real one.
     if let Some((body, line)) = summary.rsplit_once("\n\nFrom: ") {
@@ -2706,7 +2739,7 @@ fn with_sources(mut summary: String, ledger: &WriteLedger) -> String {
     // The ones the answer speaks of; when it names none, the first few that were opened.
     let low = summary.to_lowercase();
     let spoken = |n: &str| {
-        let n = n.to_lowercase();
+        let n = source_label(n).to_lowercase();
         let stem = n.rsplit_once('.').map_or(n.as_str(), |(stem, _)| stem);
         let words: &[&str] = match n.as_str() {
             "the warehouse board" => &["board"],
@@ -2723,7 +2756,7 @@ fn with_sources(mut summary: String, ledger: &WriteLedger) -> String {
     if named.is_empty() {
         return summary;
     }
-    format!("{summary}\n\nFrom: {}", named.join(", "))
+    format!("{summary}\n\nFrom: {}", named.iter().map(|n| source_label(n)).collect::<Vec<_>>().join(", "))
 }
 
 fn credit_reads(ledger: &mut WriteLedger, args: &Value) {
@@ -2809,6 +2842,14 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         }
         // The agent's own words for what it wants a yes on, not the note it was handed back.
         ("flag_decision", _) if !text("summary").is_empty() => (text("summary").to_string(), None),
+        // The IT desk's "waiting for your approval (decision …): <what>. Nothing has changed yet; … Checklist they see:\n- …" note: the question is <what>, the checklist is the detail.
+        _ if result_text.starts_with("waiting for your approval (decision") => {
+            let rest = result_text.split_once("): ").map_or(result_text, |(_, r)| r);
+            let (head, list) = rest.split_once("Checklist they see:").unwrap_or((rest, ""));
+            let ask = head.split(". Nothing has changed yet").next().unwrap_or(head).trim().trim_end_matches('.').to_string();
+            let list = list.trim().to_string();
+            (format!("{ask}?").replace("??", "?"), (!list.is_empty()).then_some(list))
+        }
         _ => {
             let note = result_text
                 .split_once("): ")
@@ -2822,6 +2863,18 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
 
 fn found_nothing(result_text: &str) -> bool {
     serde_json::from_str::<Value>(result_text).is_ok_and(|v| v["total"] == 0 || ["rows", "files"].iter().any(|k| v[*k].as_array().is_some_and(Vec::is_empty)))
+}
+
+/// Every `path` a `space` answer names (changes, put-backs, held versions).
+fn space_paths(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => m.iter().for_each(|(k, x)| match (k.as_str(), x.as_str()) {
+            ("path", Some(p)) => out.push(p.to_string()),
+            _ => space_paths(x, out),
+        }),
+        Value::Array(a) => a.iter().for_each(|x| space_paths(x, out)),
+        _ => {}
+    }
 }
 
 fn credit_writes(
@@ -2887,6 +2940,8 @@ fn credit_writes(
             if let Ok(v) = serde_json::from_str::<Value>(result_text) {
                 let put_back = v["put_back"].as_array().into_iter().flatten().filter_map(|d| d["path"].as_str());
                 ledger.written.extend(put_back.chain(v["path"].as_str()).map(str::to_string));
+                // Files the space lists live in the space, so naming them is not a claim about this workspace.
+                space_paths(&v, &mut ledger.consumed);
             }
         }
         // A tool's try-out saves what it made under tries/.
@@ -2919,6 +2974,12 @@ fn credit_writes(
         // credit every file named in the tool result that actually exists in
         // the workspace (deduplicated).
         other if skills::is_builtin_skill(other) || dynamic_skills.contains(other) => {
+            // A tool reads the files it is handed under its own parameter names (register, notes_file, ...).
+            for v in args.as_object().into_iter().flat_map(|o| o.values()).filter_map(Value::as_str) {
+                if sandbox_path(&cfg.workspace_dir, v).is_ok_and(|p| p.is_file()) && !ledger.read.iter().any(|r| r == v) {
+                    ledger.read.push(v.to_string());
+                }
+            }
             for f in extract_written(result_text, &cfg.workspace_dir) {
                 if !ledger.written.contains(&f) {
                     ledger.written.push(f);
@@ -3264,6 +3325,9 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "date_math" => "Checking the dates".to_string(),
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
+            Some("categorize") => "Filing a company file".to_string(),
+            Some("delete") => "Removing a company file".to_string(),
+            Some("restore") => "Putting a company file back".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
             _ => "Looking through the company files".to_string(),
         },
@@ -3301,6 +3365,13 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         }
     };
     crate::contracts::scrub_user_text(&tripwire::redact(&msg))
+}
+
+/// A reply that was streamed to the screen but then turned down (made up, no tool behind it, broken) must not stay there as if it were the answer.
+fn discard_draft(live: Option<LiveStreamCtx<'_>>, thread_id: &str) {
+    if let Some(l) = live {
+        l.events.publish("draft_discarded", l.person_id, l.run_id, thread_id, json!({ "run_id": l.run_id, "thread_id": thread_id }));
+    }
 }
 
 fn publish_thought_delta(
@@ -3898,7 +3969,9 @@ fn run_loop(
                 // Thrown-away replies cost real time and were invisible: say how long this one took.
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
+                discard_draft(live, thread_id);
                 improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), task, &[last_tool.as_str()]);
                 model_gate::note_reply(1);
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
@@ -3914,6 +3987,7 @@ fn run_loop(
             }
             Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
                 // The next step takes this line's place.
+                discard_draft(live, thread_id);
                 publish_thought_delta(
                     live,
                     thread_id,
@@ -4011,6 +4085,7 @@ fn run_loop(
                     "role": "user",
                     "content": "Protocol reminder: you have not called any tool yet. Do NOT reply {\"done\": true} before running the requested workspace tool. Call {\"tool\": \"<name>\", \"args\": {...}} against the real workspace now so missing source files or real tool results are checked honestly."
                 }));
+                discard_draft(live, thread_id);
                 continue;
             }
             let summary = reply["summary"]
@@ -4033,6 +4108,7 @@ fn run_loop(
                         "role": "user",
                         "content": format!("You called no tool, yet your summary speaks of {}. Only report what a tool returned: check it with a tool now, or say plainly that it isn't connected.", app.name)
                     }));
+                    discard_draft(live, thread_id);
                     continue;
                 }
             }
@@ -4046,6 +4122,7 @@ fn run_loop(
                         "role": "user",
                         "content": "You called no tool, so those names and numbers did not come from the company's records. Look them up now with query_company_db (or import_records, board, query_table) and answer only from what it returns; if nothing is there, say so. Do not mention this check in your answer: just give the answer."
                     }));
+                    discard_draft(live, thread_id);
                     continue;
                 }
             }
@@ -4056,6 +4133,7 @@ fn run_loop(
                     "role": "user",
                     "content": format!("Your summary names {}, which is not in your person's files. If it should exist, make it now with a tool. If not, finish again with a summary that does not say it was made.", missing.join(", "))
                 }));
+                discard_draft(live, thread_id);
                 continue;
             }
             let raw_done_thought = reply["thought"]
@@ -4258,6 +4336,12 @@ fn run_loop(
                             spaces::Gate::As(narrowed) => execute_tool_full(cfg, &narrowed, &tool, &args),
                             spaces::Gate::Deny(why) => Err(why),
                         };
+                        // In a space kept on someone's computer a change counts only once it has reached that computer.
+                        let res = match (res, space_device::after_tool()) {
+                            (Ok(_), Err(e)) => Err(e),
+                            (r, _) => r,
+                        };
+                        space_files::note_done();
                         if dynamic_skills.contains(&tool) {
                             for (id, values, worked) in skills::take_nested() {
                                 if !worked {
@@ -4390,7 +4474,7 @@ fn run_loop(
                 &notif_title,
                 &truncate(&result_text, 200),
                 "decision",
-                "",
+                decision_id_in(&result_text),
             );
         }
 
@@ -4510,7 +4594,20 @@ fn run_loop(
                     None,
                 ),
             };
-            let (question, detail) = plain_ask(&tool, &args, &result_text);
+            let (mut question, mut detail) = plain_ask(&tool, &args, &result_text);
+            // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
+            if tool == "request_it_change" {
+                if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    if let Some(t) = d["payload"]["title"].as_str().or_else(|| d["title"].as_str()).filter(|t| !t.trim().is_empty()) {
+                        question = t.to_string();
+                    }
+                    let lines: Vec<String> = d["payload"]["steps"].as_array().or_else(|| d["steps"].as_array()).into_iter().flatten()
+                        .map(|s| format!("- {}{}", if s["later"] == true { "Later: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
+                    if !lines.is_empty() {
+                        detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
+                    }
+                }
+            }
             let card = ui_cards::permission_gate_card(
                 &decision_id,
                 if tool == "run_plugin_action" && args["action"] == "send_mail" { "send_mail" } else { &tool },
@@ -4759,6 +4856,7 @@ fn run_loop(
             let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
         if let Some(token_economy::Stuck::Stop(times)) = stuck {
+            improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[tool.as_str()]);
             return Ok(LoopOutcome {
                 summary: stuck_reply(&tool, &args, ok, &result_text, times, &ledger.written),
                 steps,
@@ -4770,6 +4868,7 @@ fn run_loop(
             });
         }
     }
+    improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[last_tool.as_str()]);
     Err(format!(
         "I worked on this for {} steps without finishing. What I have so far is saved. Ask me to carry on, or give me one part of it at a time.",
         if *budget >= total_budget_cap { total_budget_cap } else { step_cap }
@@ -5287,6 +5386,7 @@ fn run_agent_inner(
     if cancel.load(Ordering::SeqCst) {
         return Err("run cancelled by user".to_string());
     }
+    let _stop = llm::stop_with(cancel.clone());
     let persist_root = if !from_pipeline && live.is_some() {
         Some(ctx.root_data_dir.as_path())
     } else {
@@ -5926,8 +6026,9 @@ fn run_agent_inner(
         &ledger.written,
         &ledger.consumed,
     );
-    // A file on the company's shared drive is not "missing": it is just not in this person's workspace.
-    let shared = shared_files::list(&cfg.data_dir, auth::Role::Admin, "", "");
+    // A file on the company's shared drive (or recently removed from it) is not "missing": it is just not in this person's workspace.
+    let mut shared = shared_files::list(&ctx.root_data_dir, auth::Role::Admin, "", "");
+    shared.extend(shared_files::removed(&ctx.root_data_dir, auth::Role::Admin, ""));
     let missing_named: Vec<_> = missing_named
         .into_iter()
         .filter(|n| !shared.iter().any(|f| f["path"].as_str().is_some_and(|p| p.ends_with(n.as_str()))))
@@ -6176,6 +6277,9 @@ mod v010_hardening_tests {
         assert_eq!(unseen_figures("The total is $5,900 on PO-9999.", seen, seen), vec!["PO-9999"]);
         assert_eq!(unseen_figures("Both are paid, see invoice 26142.", "quote 26142 is unpaid have they paid", "quote 26142 is unpaid"), vec!["invoice 26142", "paid"]);
         assert!(unseen_figures("It is overdue.", "status: overdue", "status: overdue").is_empty());
+        let sheet = r#"{"invoice":"26142","customer":"x"} {"quote":"26150"}"#;
+        assert!(unseen_figures("See invoice 26142.", sheet, sheet).is_empty());
+        assert_eq!(unseen_figures("See invoice 26150.", sheet, sheet), vec!["invoice 26150"]);
         assert!(unseen_figures("I found no record it shipped.", "", "").is_empty());
     }
 
@@ -7773,6 +7877,14 @@ mod answer_source_tests {
     }
 
     #[test]
+    fn the_decision_a_tool_raised_is_found_in_either_wording() {
+        assert_eq!(decision_id_in("parked for your person's approval (decision d1796-3): send it"), "d1796-3");
+        assert_eq!(with_unseen_note("Parked (decision d17-3) for you.".into(), &WriteLedger::default(), &[]), "Parked (the request) for you.");
+        assert_eq!(decision_id_in("raised as decision d1796698408687-0 in your person's decisions inbox"), "d1796698408687-0");
+        assert_eq!(decision_id_in("the decision to wait stands"), "");
+    }
+
+    #[test]
     fn an_answer_ends_with_what_the_run_really_opened() {
         let mut l = WriteLedger::default();
         l.read = vec!["orders.csv".into(), "Packing List.csv".into(), "tries/x.md".into(), ".".into(), "mail".into(), "2026-12-07".into()];
@@ -7791,6 +7903,9 @@ mod answer_source_tests {
         l.read = vec![];
         l.sources = vec!["the price book".into()];
         assert_eq!(with_sources("40 chairs come to $1,820.".into(), &l), "40 chairs come to $1,820.\n\nFrom: the price book");
+        l.sources = vec![];
+        l.read = vec![r"C:\Users\Dana\Quotes\price-list.md".into()];
+        assert_eq!(with_sources("Delivery is $95.00 per price-list.md.".into(), &l), "Delivery is $95.00 per price-list.md.\n\nFrom: price-list.md", "a file on their computer is cited by name");
     }
 
     #[test]
@@ -7815,6 +7930,19 @@ mod answer_source_tests {
         assert!(looked("query_company_db", r#"{"table":"work","total":0,"limit":50,"rows":[]}"#).is_empty());
         assert_eq!(looked("company_files", r#"{"files":[{"path":"a.txt"}]}"#), ["company files"]);
         assert_eq!(looked("query_company_db", r#"{"table":"work","total":2,"rows":[{"id":1},{"id":2}]}"#), ["the company database"]);
+    }
+
+    #[test]
+    fn a_file_a_space_answer_names_is_not_called_missing_from_the_workspace() {
+        let dir = std::env::temp_dir().join("ergon-space-names");
+        let _ = std::fs::create_dir_all(&dir);
+        let cfg = Config { workspace_dir: dir.clone(), memory_path: dir.join("m.md"), data_dir: dir, model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let mut l = WriteLedger::default();
+        credit_writes(&mut l, &cfg, "space", &json!({"action": "changes"}), r#"{"changes":[{"id":"c1","path":"price-list.md","by":"p1"},{"id":"c2","path":"deep/quote-1042.md"}]}"#, &Default::default());
+        let (missing, _) = check_mentions("Your own edit to price-list.md stays; quote-1042.md is put back.", &cfg.workspace_dir, &l.written, &l.consumed);
+        assert!(missing.is_empty(), "{missing:?}");
+        let (missing, _) = check_mentions("ghost.md is done", &cfg.workspace_dir, &l.written, &l.consumed);
+        assert_eq!(missing, ["ghost.md"], "a file nobody named is still missing");
     }
 }
 

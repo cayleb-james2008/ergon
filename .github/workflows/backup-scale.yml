@@ -1,0 +1,62 @@
+name: backup-scale
+
+# The backup proof at size: a 1 GiB file, a 40 MiB file and 200,000 small files back up, verify, restore
+# and drill on a real Linux and a real Windows machine, and a backup killed part-way leaves the last good one.
+# Runs when backup code changes, weekly, and on request.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 0"
+  pull_request:
+    paths:
+      - src/backup.rs
+      - src/watch.rs
+      - tests/backup_restore.rs
+      - .github/workflows/backup-scale.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-scale-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  ERGON_NO_OPEN: "1"
+  # Optimised dependencies: hashing 1 GiB in a debug build takes minutes.
+  CARGO_PROFILE_DEV_OPT_LEVEL: "2"
+
+jobs:
+  scale:
+    name: Backup at size (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Cache Cargo dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-scale-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-scale-
+      - name: Backup, restore, kill and drill tests
+        run: cargo test --locked --test backup_restore
+      - name: One 1 GiB file and 200,000 small files
+        run: cargo test --locked --test backup_restore -- --ignored --nocapture scale

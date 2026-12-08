@@ -4141,6 +4141,64 @@ fn sse_runs_stream_emits_live_events_and_cancel_stops_active_run() {
 }
 
 #[test]
+fn stop_ends_a_run_that_is_waiting_on_a_busy_model() {
+    // The model says "too many requests, wait 30 s"; Stop must end the run within seconds, as stopped, not as "could not reach the AI".
+    let root = test_root("stop_busy");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let model_port = listener.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = asked.clone();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for conn in listener.incoming().flatten() {
+            let mut conn = conn;
+            // Read the whole request first: closing with part of it unread resets the connection on a loaded runner.
+            let mut got = Vec::new();
+            let mut buf = [0u8; 8192];
+            let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            loop {
+                let Ok(n) = conn.read(&mut buf) else { break };
+                if n == 0 { break; }
+                got.extend_from_slice(&buf[..n]);
+                let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                let len = head.lines().find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                if got.len() >= end + 4 + len { break; }
+            }
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = conn.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy");
+        }
+    });
+    let cfg = test_config(&root, None, format!("http://127.0.0.1:{model_port}/v1"));
+    let port = start_app(cfg);
+    let asker = std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        let r = http(port, "POST", "/api/chat", Some(&json!({"thread_id": "", "message": "sort my files"}).to_string()));
+        (r, t0.elapsed())
+    });
+    // Press Stop once the run is registered (a loaded runner can be slow to start it), then time the end from there.
+    let mut pressed = None;
+    for _ in 0..300 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Only once the busy model has answered, so Stop lands in the wait.
+        if asked.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            continue;
+        }
+        let (st, _) = http(port, "POST", "/api/runs/active/cancel", Some("{}"));
+        if st == 200 {
+            pressed = Some(std::time::Instant::now());
+            break;
+        }
+    }
+    let pressed = pressed.expect("the run never started");
+    let ((st, body), _) = asker.join().unwrap();
+    let took = pressed.elapsed();
+    assert_eq!(st, 200, "{body}");
+    assert!(body.contains("\"cancelled\":true"), "{body}");
+    assert!(took < std::time::Duration::from_secs(8), "took {took:?}");
+}
+
+#[test]
 fn routines_crud_and_execution_persist_atomically() {
     let root = test_root("routines_api");
     let stub = start_stub_model(vec![
