@@ -63,6 +63,13 @@ python3 lab.py phone RUN boss shot phone.png         # then tap X Y, type TEXT, 
 
 `up` refuses to take the host past 70% of its memory (`LAB_MEM_CAP`). A box and one PC need about 10 GB. `lab.py status` shows what is running; stop what you are done with. Keep real-model asks to two at a time.
 
+Heavy builds and tests: always wrap them in `scripts/lab/heavy` (for example `scripts/lab/heavy cargo test`).
+It runs them one at a time on this computer, at low priority with four jobs, so never run two cargo builds side by side.
+
+Real-model runs: always wrap them in `scripts/lab/aislot` (for example `scripts/lab/aislot python3 proof.py`).
+At most two run at a time on this computer, first come first served, because the shared key is rate-limited.
+`scripts/lab/aislot --status` shows who holds the two places and who is waiting.
+
 ## Findings
 
 Write each one down when you see it: the screenshot's name, how bad it is, and what the person saw. Then one fix, one small regression check, one commit.
