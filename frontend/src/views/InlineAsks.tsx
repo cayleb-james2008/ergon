@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
+import { ApprovalGroup, bundle } from "@/cards/ApprovalGroup";
 import { call } from "@/lib/api";
 import { scrubUserText } from "@/lib/v050";
 import { decisionLook, type Decision } from "@/views/Today";
@@ -27,7 +28,9 @@ export function InlineAsks({ threadId, agentName, busy, shown }: { threadId: str
   if (!asks.length) return null;
   return (
     <div className="flex w-full min-w-0 max-w-full flex-col gap-3" data-testid="inline-asks">
-      {asks.map((d) => {
+      {bundle(asks, (d) => d.group).map((g) => {
+        if (g.length > 1) return <ApprovalGroup key={g[0]!.group} rows={g.map((d) => ({ id: d.id, summary: d.summary, state: "waiting" }))} onDone={load} />;
+        const d = g[0]!;
         const look = decisionLook(d, agentName);
         return (
           <ApprovalCard

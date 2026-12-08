@@ -1,0 +1,37 @@
+vectors: local model
+200 notes, 20 planted problems
+night 0: 200 notes, judged 120, merged 6, questions 7, unread 0 (180s)
+night 1: 187 notes, judged 120, merged 2, questions 0, unread 0 (166s)
+night 2: 185 notes, judged 120, merged 0, questions 0, unread 0 (173s)
+night 3: 185 notes, judged 120, merged 0, questions 1, unread 0 (145s)
+night 4: 184 notes, judged 145, merged 0, questions 14, unread 0 (228s)
+night 5: 180 notes, judged 11, merged 0, questions 4, unread 0 (15s)
+night 6: 180 notes, judged 0, merged 0, questions 0, unread 0 (0s)
+model judgements: 636
+C1 conflict: found (right: "newer")
+C2 conflict: found (right: "newer")
+C3 conflict: found (right: "newer")
+thread 'real_model_finds_planted_problems_among_two_hundred_notes' (5742) panicked at tests/memory_keeper.rs:439:5:
+wrongly removed: ["E9", "P15", "E16", "E10"], right notes lost: []
+C4 conflict: found (right: "older")
+C5 conflict: found (right: "newer")
+C6 conflict: found (right: "newer")
+C7 conflict: found (right: "newer")
+C8 conflict: found (right: "older")
+D1 copy: found
+D2 copy: found
+D3 copy: found
+D4 copy: MISSED
+D5 copy: found
+D6 copy: found
+S1 old fact: found
+S2 old fact: found
+S3 old fact: found
+S4 old fact: found
+S5 old fact: found
+S6 old fact: found
+found 19 of 20; wrongly removed 4 ["E9", "P15", "E16", "E10"]; questions to the wrong person 1 ["C7 asked sam, expected \"dana\""]; questions about notes nothing was planted in 11 ["stale: G11", "stale: G14", "stale: G1", "stale: D4a", "stale: P21", "stale: G13", "stale: G3", "stale: G2", "stale: P3", "stale: P6", "stale: G15"]; stale answers that arrived late 0; unsafe copies and near-misses untouched: true
+failures:
+failures:
+    real_model_finds_planted_problems_among_two_hundred_notes
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 915.87s
