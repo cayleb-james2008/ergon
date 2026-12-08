@@ -1,6 +1,6 @@
 name: pcs-proof-tmp
 
-# TEMPORARY: lives only on the push-12 branch, removed in its last commit.
+# TEMPORARY: lives only on the push-12 branch, removed in its last commit. Runs only for a push whose newest commit message has [proof].
 # Job 1: the real-AI proof for "which PCs are behind and why?". Jobs 2 and 3: the Windows employee build and the
 # Linux hub build the Windows 11 VM proof needs (the lab PC downloads them; no heavy build on the desktop).
 on:
@@ -17,7 +17,7 @@ concurrency:
 jobs:
   real-model:
     name: Which PCs are behind, on the real AI
-    if: github.repository == 'cayleb-james2008/ergon'
+    if: github.repository == 'cayleb-james2008/ergon' && contains(github.event.head_commit.message, '[proof]')
     runs-on: ubuntu-latest
     timeout-minutes: 50
     env:
@@ -59,7 +59,7 @@ jobs:
 
   windows-employee-build:
     name: Windows employee build for the VM proof
-    if: github.repository == 'cayleb-james2008/ergon'
+    if: github.repository == 'cayleb-james2008/ergon' && contains(github.event.head_commit.message, '[proof]')
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -90,7 +90,7 @@ jobs:
 
   linux-hub-build:
     name: Linux management build (the hub for the VM proof)
-    if: github.repository == 'cayleb-james2008/ergon'
+    if: github.repository == 'cayleb-james2008/ergon' && contains(github.event.head_commit.message, '[proof]')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
