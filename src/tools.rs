@@ -3037,6 +3037,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             ))
         }
+        "map_company" => crate::company_map::request(cfg, &ctx.root_data_dir, &ctx.person_id, args),
         "publish_website" => crate::site::request(cfg, args["deploy_connector"].as_str(), args["_thread"].as_str().unwrap_or("")),
         "manage_box" => {
             let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
