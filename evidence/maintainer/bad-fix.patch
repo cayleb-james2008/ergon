@@ -1,16 +1,16 @@
 diff --git a/src/llm.rs b/src/llm.rs
-index 38d22b2..6462340 100644
+index 92d9ca7..8d560ee 100644
 --- a/src/llm.rs
 +++ b/src/llm.rs
-@@ -977,7 +977,7 @@ fn call_model_inner(
-                 .set("x-opencode-session", session)
-                 .set("User-Agent", BROWSER_UA);
-             if let Some(key) = cfg.api_key.as_deref().filter(|k| !k.is_empty()) {
--                r = r.set("Authorization", &format!("Bearer {key}"));
-+                r = r.set("Authorization", &format!("Bearr {key}"));
-             }
-             r
-         };
+@@ -960,7 +960,7 @@ fn call_model_inner(
+         .and_then(|v| v.trim().parse::<u64>().ok())
+         .map(|s| s.clamp(10, 900))
+         // A streaming model sends something every few seconds while it works; 90 s of silence means it stalled.
+-        .unwrap_or(if stream_target.is_some() { 90 } else { 300 });
++        .unwrap_or(if stream_target.is_some() { 2 } else { 300 });
+     let agent = crate::tls::agent()
+         .timeout_connect(std::time::Duration::from_secs(15))
+         .timeout_read(std::time::Duration::from_secs(read_timeout_secs))
 diff --git a/tests/maintainer_drill.rs b/tests/maintainer_drill.rs
 new file mode 100644
 index 0000000..4378f13

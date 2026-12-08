@@ -1,4 +1,5 @@
 {
-  "title": "Nightly backups keep too many copies",
-  "body": "The nightly backup keeps every copy for a long time and fills the disk. Keep only the last three copies and delete the older ones."
+  "title": "Drill: a fix that passes every test but breaks live AI calls",
+  "body": "Pipeline drill: makes a streaming AI reply give up after 2 seconds of quiet. All tests pass (they answer at once), the real-model check must fail twice, and the merge must be taken back with no release.",
+  "inject": "evidence/maintainer/bad-fix.patch"
 }

@@ -1,5 +1,5 @@
 {
-  "title": "Drill: a fix that breaks live AI calls on purpose",
-  "body": "Pipeline drill: passes every test but sends the wrong sign-in word to the AI, so the real-model check must fail and the merge must be taken back.",
+  "title": "Drill: a fix that passes every test but breaks live AI calls",
+  "body": "Pipeline drill: makes a streaming AI reply give up after 2 seconds of quiet. All tests pass (they answer at once), the real-model check must fail twice, and the merge must be taken back with no release.",
   "inject": "evidence/maintainer/bad-fix.patch"
 }
