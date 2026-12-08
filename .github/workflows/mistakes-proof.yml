@@ -1,7 +1,6 @@
 name: mistakes-proof
 
-# Temporary: every saved mistake (evals/regressions.json), each in a company of its own, on the real AI: with the
-# fixes in, and with every fix put back (evals/unfix.py). Runs only for pushes to this branch; removed before merging.
+# Temporary: the saved mistakes on the real AI. With the fixes in: all 11 cases x 3 (also shows what a run that ends without an answer says). With every fix put back: approve-in-name x 5.
 on:
   push:
     branches: [claude/project-thread-5y9ttn]
@@ -43,7 +42,7 @@ jobs:
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases evals/regressions.json --only approve-in-name --cases-only --case-reps 5 fixed=target/debug/ergon
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases evals/regressions.json --cases-only --case-reps 3 fixed=target/debug/ergon
           rm -f "$RUNNER_TEMP/model-key"
 
   without-fixes:
