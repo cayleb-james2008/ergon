@@ -1,5 +1,5 @@
-//! The IT desk's people and data changes: joiner, leaver, restore, and the data-governance three (export one
-//! person's data, erase it for good, set how long chat is kept).
+//! The IT desk's people, data and PC changes: joiner, leaver, restore, the data-governance three (export one
+//! person's data, erase it for good, set how long chat is kept), and patch (install the updates waiting on company PCs).
 //!
 //! An administrator's agent asks for a change. Ergon freezes a
 //! plain checklist of exactly what will happen and parks it as one approval. Approving runs
@@ -290,7 +290,13 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             }
             Ok(json!({"kind": "retention", "days": days.min(MAX_RETENTION_DAYS), "requested_by": requester}))
         }
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase or retention, not '{other}'")),
+        "patch" => {
+            let people: Vec<(String, String)> = ctx.people.read().unwrap_or_else(|p| p.into_inner()).people.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+            let pcs = crate::pc_inventory::resolve(&ctx.root.data_dir, &text(input, "pc"), &people)?;
+            let when = if text(input, "when") == "now" { "now" } else { "tonight" };
+            Ok(json!({"kind": "patch", "pcs": pcs, "when": when, "requested_by": requester}))
+        }
+        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention or patch, not '{other}'")),
     }
 }
 
@@ -305,6 +311,7 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         "export" => plan_export(ctx, p),
         "erase" => plan_erase(ctx, p),
         "retention" => plan_retention(ctx, p),
+        "patch" => patch_plan(ctx.root, p),
         _ => Err("unknown change".to_string()),
     }
 }
@@ -517,6 +524,22 @@ fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     Ok(Plan { title: "Delete old chat?".to_string(), summary: format!("Keep chat for {days} days, then delete it"), yes: "Delete old chat".to_string(), hold: true, steps })
 }
 
+fn patch_plan(root: &Config, p: &Value) -> Result<Plan, String> {
+    let o = crate::pc_inventory::describe(&root.data_dir, p)?;
+    Ok(Plan { title: o.title, summary: o.summary, yes: o.yes, hold: false, steps: o.steps.into_iter().map(|(id, text, later)| Step { id, text, later }).collect() })
+}
+
+/// The IT desk's own offer to install what is waiting on the PCs that are behind: one card, unless it is already waiting or was just turned down.
+/// Returns the card's summary when one was posted.
+pub fn propose_patch(root: &Config, dir: &Path, payload: &Value, now: u64) -> Option<String> {
+    let plan = patch_plan(root, payload).ok()?;
+    if crate::pc_inventory::already_offered(&records::load_decisions(dir), &payload["pcs"], now) {
+        return None;
+    }
+    records::add_decision_with(dir, KIND, &plan.summary, None, "", json!({"payload": payload, "steps": plan.steps_json(), "title": plan.title, "yes": plan.yes, "hold": plan.hold}));
+    Some(plan.summary)
+}
+
 /// Parks one change for approval in the asking administrator's own list.
 pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input: &Value, thread_id: &str) -> Result<Value, String> {
     if !ctx.auth.has_users() {
@@ -578,6 +601,7 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "export" => apply_export(ctx, approver_person_id, payload, &plan, base),
         "erase" => apply_erase(ctx, payload, &plan, base),
         "retention" => apply_retention(ctx, payload, &plan, base),
+        "patch" => apply_patch(ctx, payload, &plan, base),
         _ => Err("unknown change".to_string()),
     };
     outcome.unwrap_or_else(|e| format!("Nothing was changed: {e}."))
@@ -849,6 +873,11 @@ fn apply_retention(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<St
         if days == 0 { "Chat is kept again".to_string() } else { format!("Chat older than {days} days is deleted from now on, within the hour and then once an hour") }
     });
     finish(ctx, entry, plan, vec![("rule", rule)], json!({"days": days}))
+}
+
+fn apply_patch(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<String, String> {
+    let queued = crate::pc_inventory::queue(&ctx.root.data_dir, p, &text(&entry, "decided_by"));
+    finish(ctx, entry, plan, vec![("updates", queued)], json!({"when": p["when"], "pcs": p["pcs"]}))
 }
 
 pub fn status(ctx: &Ctx) -> Value {
