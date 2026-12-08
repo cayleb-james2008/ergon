@@ -126,9 +126,12 @@ function FoldedAnswer({ text, folded }: { text: string; folded: boolean }) {
   // The browser's own sentence splitter knows "84 in." and "1." are not sentence ends.
   const first = folded ? firstSentence(text) : "";
   if (!folded || more || first.length === 0 || text.length - first.length < 40) return <Prose text={text} />;
+  // The "check before relying on it" note is never tucked away.
+  const note = text.split("\n\n").find((p) => p.startsWith("Not found in any record I read"));
   return (
     <>
       <Prose text={first} />
+      {note && <Prose text={note} />}
       <button type="button" onClick={() => setMore(true)} className="focus-ring mt-1 rounded text-sm text-ink-2 underline underline-offset-2 hover:text-ink">More detail</button>
     </>
   );

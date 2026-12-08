@@ -21,6 +21,7 @@ itself from the newest release (see README, "Versions and updates").
 - **A vague request** gets one short "which one?" question instead of a long search.
 
 ### Fixed
+- **Fewer "waiting" lines**: when you say no, the chat now says the question is closed and nothing is waiting, so a later answer no longer counts it. A fresh install takes the app list silently, and later updates that only reword an app apply by themselves; only updates that change what an app can do wait for an administrator.
 - **A busy AI means a short wait, not a failure**: a request the service turns away gives its place back and stands in line again, the line narrows right away to what the service is taking, and you see that yours is waiting. Before, a crowd on one key could be told "the AI is busy" after a dozen tries.
 - **A restart or a dropped connection in the middle of a request**: the app waits and shows the answer, instead of telling you to send it again, and the request no longer runs twice.
 - **An approved email that did not go says "Not sent"** and what to do about it, on the card and in the chat, instead of showing "Approved" with the mail service's own error under it. One that did go says who it went to.

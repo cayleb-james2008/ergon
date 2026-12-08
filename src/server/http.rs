@@ -736,6 +736,10 @@ pub(super) fn settled_line(decision: &Value, outcome: &str) -> String {
     if decision["kind"] == "pc_work" || decision["kind"] == "plugin_action" {
         return outcome.to_string();
     }
+    // A no is a closed question: say so, so a later answer never counts it as still waiting.
+    if outcome.starts_with("You said no") {
+        return format!("{} Nothing is waiting on this any more.", outcome.trim_end());
+    }
     format!("Decision settled — {}: {outcome}", decision["summary"].as_str().unwrap_or(""))
 }
 
@@ -1883,3 +1887,17 @@ pub(super) fn person_by_id(state: &AppState, id: &str) -> Person {
     people.active_person()
 }
 
+
+#[cfg(test)]
+mod settled_tests {
+    use super::settled_line;
+    use serde_json::json;
+
+    #[test]
+    fn a_no_closes_the_question_in_the_thread() {
+        let d = json!({"kind": "connector_delivery", "summary": "Gmail · Send email"});
+        let line = settled_line(&d, "You said no — outbound delivery was cancelled.");
+        assert!(line.ends_with("Nothing is waiting on this any more.") && !line.starts_with("Decision settled"), "{line}");
+        assert!(settled_line(&d, "Sent.").starts_with("Decision settled"));
+    }
+}
