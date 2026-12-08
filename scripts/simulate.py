@@ -236,7 +236,8 @@ def model_reply(messages):
     if plan is None:
         return {"done": True, "summary": "Nothing to do."}
     later = messages[at + 1:]
-    step = sum(1 for m in later if m.get("role") == "assistant")
+    # The folder look Ergon does before the first model call is in the thread as a list_dir step; no plan uses one.
+    step = sum(1 for m in later if m.get("role") == "assistant" and '"list_dir"' not in str(m.get("content")))
     last = next((m.get("content") for m in reversed(later) if m.get("role") == "user"), "") or ""
     return step_for(plan, step, last if isinstance(last, str) else json.dumps(last))
 
