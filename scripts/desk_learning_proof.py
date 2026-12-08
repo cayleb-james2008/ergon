@@ -54,6 +54,8 @@ MONTHS_LONG = "January February March April May June July August September Octob
 
 def fix_dates(t):
     t = re.sub(r"\b(\d{4})-(\d{2})-(\d{2})\b", lambda m: dmon(m.group(0)), t)
+    t = re.sub(rf"\b(\d{{1,2}}) ({'|'.join(MONTHS_LONG)}),? \d{{4}}\b", lambda m: f"{m.group(1)} {m.group(2)[:3]}", t)
+    t = re.sub(rf"\b(\d{{1,2}}) ({'|'.join(MONTHS_LONG)})\b", lambda m: f"{m.group(1)} {m.group(2)[:3]}", t)
     return re.sub(rf"\b({'|'.join(MONTHS_LONG)}|{MON_RE})\.? (\d{{1,2}})\b", lambda m: f"{m.group(2)} {m.group(1)[:3]}", t)
 
 

@@ -60,7 +60,7 @@ impl Moment {
         }
         // Taking lines out is the commonest way to say "shorter": say how much is left, or there is nothing to read.
         if only_cut {
-            let count = |t: &str, bullets: bool| t.lines().filter(|l| !l.trim().is_empty() && (!bullets || l.trim_start().starts_with(['-', '*', '•']) || l.trim_start().split_once(['.', ')']).is_some_and(|(n, _)| n.parse::<u8>().is_ok()))).count();
+            let count = |t: &str, bullets: bool| t.lines().filter(|l| !l.trim().is_empty() && (!bullets || ["- ", "* ", "• "].iter().any(|m| l.trim_start().starts_with(m)) || l.trim_start().split_once(['.', ')']).is_some_and(|(n, _)| n.parse::<u8>().is_ok()))).count();
             came.push(format!("(only deleted lines: the file went from {} to {} lines, {} to {} bullet points)", count(before, false), count(after, false), count(before, true), count(after, true)));
         }
         Self { agent: gone.join("\n"), person: came.join("\n"), about: String::new() }
@@ -228,6 +228,8 @@ mod tests {
         let cut = Moment::edit("Totals\n- a\n- b\n- c\n- d", "Totals\n- a\n- b");
         assert_eq!(cut.agent, "- c\n- d");
         assert!(cut.person.contains("(only deleted lines: the file went from 5 to 3 lines, 4 to 2 bullet points)"), "{}", cut.person);
+        let bold = Moment::edit("**Totals**\n- a\n- b\n- c", "**Totals**\n- a");
+        assert!(bold.person.contains("3 to 1 bullet points"), "a bold heading is not a bullet: {}", bold.person);
     }
 
     #[test]
