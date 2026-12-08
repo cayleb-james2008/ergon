@@ -125,8 +125,8 @@ try {
     return true;
   });
   await step("the screen left open on his desk shows what happened, without a reload", async () => {
-    await m.getByText(/Decision settled/).first().waitFor({ timeout: 15000 });
-    return true;
+    await m.locator('[aria-label^="Approval request:"]').filter({ hasText: "Approved" }).first().waitFor({ timeout: 15000 });
+    return (await m.getByRole("button", { name: "Yes, go ahead" }).count()) === 0;
   });
   await mctx.close();
   await step("from his phone Marcus asks IT for help and the form is clean afterwards", async () => {
