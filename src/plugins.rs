@@ -1166,14 +1166,10 @@ pub fn settle_plugin_action_decision(cfg: &Config, decision: &Value, approved: b
         .as_str()
         .or_else(|| decision["action"].as_str())
         .unwrap_or("action");
-    let send = decision["action"] == "send_mail";
     if !approved {
-        return if send {
-            "Not sent, as you said.".to_string()
-        } else {
-            format!("You said no — {plugin_name} · {action_label} was cancelled.")
-        };
+        return format!("You said no — {plugin_name} · {action_label} was cancelled.");
     }
+    let send = decision["action"] == "send_mail";
     let plugin_id = decision["plugin_id"].as_str().unwrap_or("");
     let action = decision["action"].as_str().unwrap_or("");
     let args = &decision["args"];
