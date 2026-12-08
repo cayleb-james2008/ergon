@@ -1,0 +1,75 @@
+{
+  "keycloak": "26.4.7 (docker.io/keycloak/keycloak:26.4)",
+  "checks": [
+    {
+      "name": "Ergon takes the company provider's settings",
+      "pass": true,
+      "detail": "{\"issuer\":\"http://127.0.0.1:8081/realms/acme\",\"role_map\":{\"ergon-admins\":\"admin\",\"ergon-office\":\"office\"}}"
+    },
+    {
+      "name": "The sign-in page shows the company button and keeps the password form behind a link",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "MFA: the provider will not let a wrong one-time code through, and Ergon has no session",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "The right code signs the person in, as an administrator by the provider's group",
+      "pass": true,
+      "detail": "{\"role\":\"admin\",\"method\":\"oidc\"}"
+    },
+    {
+      "name": "Rita's existing account was matched by her confirmed company email (no second account)",
+      "pass": true,
+      "detail": "rita"
+    },
+    {
+      "name": "Her old password no longer works once she signs in through the company",
+      "pass": true,
+      "detail": "status 401"
+    },
+    {
+      "name": "A person in the office group signs in with the office role and a new account",
+      "pass": true,
+      "detail": "{\"role\":\"office\",\"username\":\"olivia\"}"
+    },
+    {
+      "name": "A person in no group signs in as a team member",
+      "pass": true,
+      "detail": "member"
+    },
+    {
+      "name": "Added to the office group at the provider, the next sign-in follows",
+      "pass": true,
+      "detail": "office"
+    },
+    {
+      "name": "An unconfirmed email is refused with a plain sentence on Ergon's sign-in page",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "And no account was made for it",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Leo signs in",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Leo is signed out of Ergon after being turned off at the provider (3.2 s with a 3 s check; 5 minutes by default)",
+      "pass": true,
+      "detail": "3.2s"
+    },
+    {
+      "name": "The provider will not sign Leo in again",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "realm": "acme",
+  "enabled": true,
+  "registrationAllowed": false,
+  "sslRequired": "none",
+  "accessTokenLifespan": 60,
+  "ssoSessionIdleTimeout": 1800,
+  "groups": [
+    { "name": "ergon-admins" },
+    { "name": "ergon-office" }
+  ],
+  "clients": [
+    {
+      "clientId": "ergon",
+      "name": "Ergon",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "ergon-proof-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://127.0.0.1*"],
+      "attributes": { "pkce.code.challenge.method": "S256" },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice", "enabled": true, "email": "alice@acme.test", "emailVerified": true,
+      "firstName": "Alice", "lastName": "Admin", "groups": ["ergon-admins"],
+      "credentials": [
+        { "type": "password", "value": "alice-pass" },
+        { "type": "otp",
+          "secretData": "{\"value\":\"JBSWY3DPEHPK3PXP\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"period\":30,\"algorithm\":\"HmacSHA1\",\"counter\":0}" }
+      ]
+    },
+    {
+      "username": "olivia", "enabled": true, "email": "olivia@acme.test", "emailVerified": true,
+      "firstName": "Olivia", "lastName": "Office", "groups": ["ergon-office"],
+      "credentials": [
+        { "type": "password", "value": "olivia-pass" },
+        { "type": "otp",
+          "secretData": "{\"value\":\"JBSWY3DPEHPK3PXP\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"period\":30,\"algorithm\":\"HmacSHA1\",\"counter\":0}" }
+      ]
+    },
+    {
+      "username": "mike", "enabled": true, "email": "mike@acme.test", "emailVerified": true,
+      "firstName": "Mike", "lastName": "Member",
+      "credentials": [
+        { "type": "password", "value": "mike-pass" },
+        { "type": "otp",
+          "secretData": "{\"value\":\"JBSWY3DPEHPK3PXP\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"period\":30,\"algorithm\":\"HmacSHA1\",\"counter\":0}" }
+      ]
+    },
+    {
+      "username": "ursula", "enabled": true, "email": "ursula@acme.test", "emailVerified": false,
+      "firstName": "Ursula", "lastName": "Unverified",
+      "credentials": [
+        { "type": "password", "value": "ursula-pass" },
+        { "type": "otp",
+          "secretData": "{\"value\":\"JBSWY3DPEHPK3PXP\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"period\":30,\"algorithm\":\"HmacSHA1\",\"counter\":0}" }
+      ]
+    },
+    {
+      "username": "leo", "enabled": true, "email": "leo@acme.test", "emailVerified": true,
+      "firstName": "Leo", "lastName": "Leaver",
+      "credentials": [
+        { "type": "password", "value": "leo-pass" },
+        { "type": "otp",
+          "secretData": "{\"value\":\"JBSWY3DPEHPK3PXP\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"period\":30,\"algorithm\":\"HmacSHA1\",\"counter\":0}" }
+      ]
+    }
+  ]
+}
