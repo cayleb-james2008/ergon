@@ -327,11 +327,20 @@ fn a_new_version_that_makes_recent_work_worse_is_held_back_and_a_clean_one_is_in
     let (_, tickets) = call_as(b.port, "GET", "/api/support/tickets", "{}", Some(&admin));
     assert!(tickets.to_string().contains("Version 99.0.0 made 4 of 4 recent tasks worse") && !tickets.to_string().contains("Acme"), "{tickets}");
 
-    // An administrator can still choose it.
-    let (st, done) = call_as(b.port, "POST", "/api/update/install", r#"{"anyway": true}"#, Some(&admin));
+    // An administrator can still choose it, by asking in plain words (the agent files this same request): a checklist
+    // that says why it was held waits for a yes, and nothing is swapped before it.
+    let (st, asked) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
+    assert_eq!(st, 200, "{asked}");
+    assert!(asked["steps"].to_string().contains(&line), "{asked}");
+    assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "asking alone swaps nothing");
+    let id = asked["decision_id"].as_str().unwrap();
+    let (st, done) = call_as(b.port, "POST", &format!("/api/decisions/{id}/approve"), "{}", Some(&admin));
     assert_eq!(st, 200, "{done}");
+    assert!(done.to_string().contains(&format!("Installed version {NEXT}")), "{done}");
     assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "swapped");
     assert!(call_as(b.port, "GET", "/api/update", "{}", Some(&admin)).1["held"].is_null());
+    let (st, again) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
+    assert_eq!(st, 400, "nothing is held any more: {again}");
 
     // A clean new build is tried the same way and installs.
     let clean = newer_build(&real);

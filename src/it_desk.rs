@@ -40,6 +40,8 @@ pub struct Ctx<'a> {
     pub auth: &'a AuthStore,
     pub people: &'a RwLock<PeopleState>,
     pub library: &'a Library,
+    /// The box's own updater, where there is one (approving an update needs it; asking does not).
+    pub updater: Option<&'a crate::update::Updater>,
 }
 
 struct Step {
@@ -290,7 +292,8 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             }
             Ok(json!({"kind": "retention", "days": days.min(MAX_RETENTION_DAYS), "requested_by": requester}))
         }
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase or retention, not '{other}'")),
+        "update" => Ok(json!({"kind": "update", "requested_by": requester})),
+        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention or update, not '{other}'")),
     }
 }
 
@@ -305,6 +308,7 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         "export" => plan_export(ctx, p),
         "erase" => plan_erase(ctx, p),
         "retention" => plan_retention(ctx, p),
+        "update" => plan_update(ctx),
         _ => Err("unknown change".to_string()),
     }
 }
@@ -517,6 +521,29 @@ fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     Ok(Plan { title: "Delete old chat?".to_string(), summary: format!("Keep chat for {days} days, then delete it"), yes: "Delete old chat".to_string(), hold: true, steps })
 }
 
+/// The new version Ergon held back after trying it on this company's recent work, installed on purpose.
+fn plan_update(ctx: &Ctx) -> Result<Plan, String> {
+    let (version, line) = crate::update::held_on_disk(&ctx.root.data_dir).ok_or("no new version is being held back")?;
+    Ok(Plan {
+        title: format!("Install version {version} anyway?"),
+        summary: format!("Install version {version}, which was held back"),
+        yes: "Install it anyway".to_string(),
+        hold: false,
+        steps: vec![
+            Step { id: "install", text: format!("Install version {version} even though it was held back. {line} The version now running is kept, and Ergon goes back to it by itself if the new one does not start"), later: false },
+            Step { id: "restart", text: format!("Version {version} starts the next time Ergon restarts"), later: true },
+        ],
+    })
+}
+
+fn apply_update(ctx: &Ctx, plan: &Plan, entry: Value) -> Result<String, String> {
+    let installed = match ctx.updater {
+        Some(u) => u.apply_authorized_anyway().map(|v| format!("Installed version {v}")),
+        None => Err("this box cannot install updates from here".to_string()),
+    };
+    finish(ctx, entry, plan, vec![("install", installed)], json!({}))
+}
+
 /// Parks one change for approval in the asking administrator's own list.
 pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input: &Value, thread_id: &str) -> Result<Value, String> {
     if !ctx.auth.has_users() {
@@ -578,6 +605,7 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "export" => apply_export(ctx, approver_person_id, payload, &plan, base),
         "erase" => apply_erase(ctx, payload, &plan, base),
         "retention" => apply_retention(ctx, payload, &plan, base),
+        "update" => apply_update(ctx, &plan, base),
         _ => Err("unknown change".to_string()),
     };
     outcome.unwrap_or_else(|e| format!("Nothing was changed: {e}."))

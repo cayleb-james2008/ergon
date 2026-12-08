@@ -85,6 +85,12 @@ const WAIT_FOR_QUIET: Duration = Duration::from_secs(3600);
 const HELD_FILE: &str = "update_held.json";
 const FIRST_CHECK_AFTER: Duration = Duration::from_secs(30);
 
+/// The version held back after a trial on the company's own work, and the plain line that says why.
+pub fn held_on_disk(data_dir: &Path) -> Option<(String, String)> {
+    let kept: Value = std::fs::read(data_dir.join(HELD_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok())?;
+    Some((kept["version"].as_str()?.to_string(), kept["line"].as_str()?.to_string()))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
     Off,
@@ -471,9 +477,8 @@ impl Updater {
     /// Lets this updater try a new version on the company's own recent work before installing it.
     pub fn link_box(&self, data_dir: &Path, model: Arc<Mutex<crate::server::LiveModelConfig>>) {
         *self.home.lock().unwrap() = Some((data_dir.to_path_buf(), model));
-        let kept: Value = std::fs::read(data_dir.join(HELD_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
-        if let (Some(v), Some(l)) = (kept["version"].as_str(), kept["line"].as_str()) {
-            self.state.lock().unwrap().held = Some((v.to_string(), l.to_string()));
+        if let Some(held) = held_on_disk(data_dir) {
+            self.state.lock().unwrap().held = Some(held);
         }
     }
 
