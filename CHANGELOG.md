@@ -6,6 +6,15 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
+
+## 0.51.6 - 2026-12-07
+
+- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
+
+### Changed
+- **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
+
 ### Fixed
 - **A winner's playbook entry stays about the winner**: only the first sentence of the goal is kept, after a model packed the other ideas' numbers into it.
 

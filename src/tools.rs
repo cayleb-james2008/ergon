@@ -156,6 +156,15 @@ fn check_not_a_given_file(cfg: &Config, root_data_dir: &Path, rel: &str) -> Resu
     Ok(())
 }
 
+thread_local! {
+    /// A window picture waiting to be shown to the model with the next tool result.
+    static PICTURE: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn take_picture() -> Option<String> {
+    PICTURE.take()
+}
+
 pub fn sandbox_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     sandbox_path_resolving(root, rel, true)
 }
@@ -2782,18 +2791,31 @@ pub fn execute_tool_full(
                     payload["action"] = method.into();
                     payload["node_id"] = out.node_id.into();
                     payload["confirmed"] = question.into();
-                    let decision_id = records::add_decision_with(
-                        &cfg.data_dir,
-                        "pc_work",
-                        question,
-                        None,
-                        thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
-                        serde_json::json!({ "payload": payload }),
-                    );
-                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} Do the rest of the task and say in one sentence what is waiting."));
+                    // One card per question: a second try must not run twice when they say yes.
+                    let asked = records::load_decisions(&cfg.data_dir)
+                        .into_iter()
+                        .find(|d| d["kind"] == "pc_work" && d["status"] == "pending" && d["summary"] == question)
+                        .and_then(|d| d["id"].as_str().map(str::to_string));
+                    let decision_id = asked.unwrap_or_else(|| {
+                        records::add_decision_with(
+                            &cfg.data_dir,
+                            "pc_work",
+                            question,
+                            None,
+                            thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
+                            serde_json::json!({ "payload": payload }),
+                        )
+                    });
+                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} This step has NOT happened, and it will happen by itself when they say yes. Do not try another way (another click or a key) and do not ask again: finish now and say in one sentence what is waiting."));
                 }
                 return Ok(match out.result["screen"].as_str() {
                     Some(screen) => screen.to_string(),
+                    // Only a window with nothing to read is shown to the model as a picture.
+                    None if action == "screenshot" && out.result["blind"] == true => {
+                        let frame = crate::desktop_control::live_frame(&ctx.person_id);
+                        PICTURE.set(frame["image_base64"].as_str().map(str::to_string));
+                        format!("The picture of the window is in the next message ({} wide, {} high). To click, give x and y in that picture and text with the words on the spot.", out.result["width"], out.result["height"])
+                    }
                     None if action == "screenshot" => "Your person can now see that window in Live View. Use read_window to read it.".to_string(),
                     None => out.result.to_string(),
                 });

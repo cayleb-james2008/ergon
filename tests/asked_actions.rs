@@ -880,4 +880,11 @@ fn pressing_send_in_an_app_waits_even_when_the_model_says_it_was_confirmed() {
     assert_eq!(o.waiting("pc_work"), 1);
     let card = reply["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().unwrap().clone()).next().expect("a card");
     assert_eq!(card["summary"], "Press \"Send\" in New message - Mail?");
+    // After the yes the conversation says the step is done, so the assistant does not press it again.
+    let (_, list) = http(o.app, "GET", "/api/decisions", None);
+    let id = serde_json::from_str::<Value>(&list).unwrap()["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), None);
+    assert_eq!(status, 200, "{body}");
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("so I have just done that step"), "{threads}");
 }
