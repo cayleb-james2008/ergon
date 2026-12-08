@@ -80,6 +80,7 @@ jobs:
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
+          set -o pipefail  # without it the script's exit code is lost behind "| tee" and the run could never go red
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
           python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --min-pass 0.5 --cases evals/regressions.json --case-reps 2 --cases-strict --out eval.json main=target/debug/ergon | tee eval.txt

@@ -145,6 +145,7 @@ pub(super) fn library_cycle(st: &AppState, now: u64, asked: bool) -> Vec<Value> 
         let root = effective_cfg(st, &runtime_for(st, &Person { id: "default".into(), name: String::new(), role: String::new() }));
         if root.model_configured() {
             crate::upkeep::fix_failing(&root, &st.library);
+            crate::upkeep::improve_the_fixer(&root, &st.library);
             if let Err(e) = super::routes_company::growth_scout(st, now, false) {
                 crate::logging::info("ergon::growth_ideas", &format!("no look this time: {e}"));
             }

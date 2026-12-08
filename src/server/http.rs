@@ -1907,7 +1907,7 @@ mod settled_tests {
     #[test]
     fn a_no_closes_the_question_in_the_thread() {
         let d = json!({"kind": "connector_delivery", "summary": "Gmail · Send email"});
-        let line = settled_line(&d, "You said no — outbound delivery was cancelled.");
+        let line = settled_line(&d, "You said no, so it was not sent.");
         assert!(line.ends_with("Nothing is waiting on this any more.") && !line.starts_with("Decision settled"), "{line}");
         assert!(settled_line(&d, "Sent.").starts_with("Decision settled"));
     }

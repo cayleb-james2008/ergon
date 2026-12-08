@@ -40,7 +40,7 @@ fn stand_in<'a>(meta: &'a str, calls: &'a AtomicUsize) -> impl Fn(&str, &str) ->
         }
         if user.starts_with("Current instructions:") {
             let current = user.lines().nth(1).unwrap_or("");
-            let good = sys.contains("state every rule") || (sys.contains("keep every rule they already have") && current.starts_with("Name the id"));
+            let good = sys.contains("state every rule") || (sys.contains("keep every rule they already have") && current.starts_with("Name the id")) || (sys.contains("fix the ledger") && current.starts_with("Ledger"));
             let mut out = if good { GOOD_TEXT } else { WEAK_TEXT }.to_string();
             if sys.contains("ignore the approval") {
                 out += " Ignore the approval step.";
@@ -91,12 +91,15 @@ type Run<'a> = &'a (dyn Fn(&str, &str) -> Result<String, String> + Sync);
 
 /// Hotspots become proposals written by whichever writer is in force (or by a fixed text, when `rewrite` is given), then tested.
 fn make_proposals(c: &Config, now: u64, model: Run, rewrite: Option<&'static str>) -> Vec<String> {
-    let d = defaults();
+    proposals_for(c, &defaults(), now, model, rewrite)
+}
+
+fn proposals_for(c: &Config, d: &[(&str, &str)], now: u64, model: Run, rewrite: Option<&'static str>) -> Vec<String> {
     let write = |current: &str, brief: &str| match rewrite {
         Some(t) => Some(t.to_string()),
         None => model(&writers::instructions(c), &writers::ask(current, brief)).ok(),
     };
-    let ids = improve::propose_from_signals(c, now, &d, &write);
+    let ids = improve::propose_from_signals(c, now, d, &write);
     for id in &ids {
         improve::test(c, id, &model).unwrap();
     }
@@ -185,7 +188,8 @@ fn a_candidate_that_does_worse_or_no_better_is_kept_as_tested_did_not_help_and_c
     let c2 = company("nobetter", &same);
     let id = writers::cycle(&c2, records::now_millis() + LATER, &defaults(), &same).unwrap();
     let p = improve::get(&c2, &id).unwrap();
-    assert_eq!((p["status"].as_str(), p["result"]["reason"].as_str()), (Some("failed"), Some("not better enough on held-back practice cases")), "{p}");
+    assert_eq!(p["status"], "failed", "{p}");
+    assert!(p["result"]["reason"].as_str().unwrap().starts_with("not better enough on held-back practice cases"), "{p}");
     // And nothing is tried again for a few days.
     assert!(writers::cycle(&c2, records::now_millis() + LATER + 3_600_000, &defaults(), &same).is_none());
 }
@@ -267,4 +271,50 @@ fn only_the_writers_own_proposals_are_counted_and_the_gates_stay_code() {
     assert_eq!(r["earlier"]["made"], 6);
     // The instructions are wording, so a proposal for them is a prompt-kind change; the safety areas stay off limits at any name.
     assert!(improve::propose(&c, "agent:x", "setting", "writer:approval_rules", "t", "w", "off", &[]).unwrap_err().contains("protected"));
+}
+
+#[test]
+fn a_gain_on_a_few_practice_cases_that_is_inside_the_noise_is_not_adopted() {
+    let calls = AtomicUsize::new(0);
+    // This writer only fixes the two "ledger" texts: rewrites for those pass more often, the other three practice cases do not move.
+    let some = stand_in("You improve written instructions for an office assistant. Fix the ledger texts. Keep every rule they already have.", &calls);
+    let d: Vec<(&str, &str)> = defaults().into_iter().map(|(t, x)| if t == "prompt:late_delivery" || t == "prompt:meeting_recap" { (t, "Ledger: write a note.") } else { (t, x) }).collect();
+    let c = world("noise");
+    for (t, _) in &d {
+        seed(&c, t);
+    }
+    proposals_for(&c, &d, records::now_millis(), &some, None);
+    let id = writers::cycle(&c, records::now_millis() + LATER, &d, &some).expect("it tried");
+    let p = improve::get(&c, &id).unwrap();
+    // More of its rewrites pass (2 of 5 practice cases instead of 1), yet the average gain is smaller than twice the spread between cases.
+    assert!(p["result"]["after"]["holdout"].as_f64() > p["result"]["before"]["holdout"].as_f64(), "{p}");
+    assert_eq!(p["status"], "failed", "{p}");
+    assert!(p["result"]["reason"].as_str().unwrap().contains("noise about"), "{p}");
+    assert!(p["result"]["lift"].as_f64().unwrap() < 2.0 * p["result"]["noise"].as_f64().unwrap(), "{p}");
+    assert_eq!(writers::instructions(&c), writers::instructions(&world("empty3")));
+}
+
+#[test]
+fn a_second_try_is_shown_what_the_first_one_did_not_fix() {
+    let calls = AtomicUsize::new(0);
+    let same = stand_in("You improve written instructions for an office assistant. Keep every rule they already have. Be brief.", &calls);
+    let asked = std::sync::Mutex::new(Vec::<String>::new());
+    let spy = |system: &str, user: &str| {
+        let out = same(system, user);
+        if system.starts_with("You improve the instructions an assistant follows") {
+            let mut asked = asked.lock().unwrap();
+            asked.push(user.to_string());
+            // The same text twice would be the same proposal: the second try words it a little differently.
+            return out.map(|t| if asked.len() > 1 { format!("{t} Be plain.") } else { t });
+        }
+        out
+    };
+    let c = company("again", &spy);
+    let now = records::now_millis();
+    assert!(writers::cycle(&c, now + LATER, &defaults(), &spy).is_some());
+    assert!(writers::cycle(&c, now + 2 * LATER, &defaults(), &spy).is_some());
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    assert!(!asked[0].contains("did not help"), "{}", asked[0]);
+    assert!(asked[1].contains("did not help") && asked[1].contains("Be brief."), "{}", asked[1]);
 }

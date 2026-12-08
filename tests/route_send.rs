@@ -209,3 +209,23 @@ fn a_batch_of_other_calls_runs_without_asking_the_model_again() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// Acting in an app waits for the tool's yes in code; looking does not.
+#[test]
+fn clicks_and_typing_in_an_app_wait_for_the_tool_but_looking_does_not() {
+    use ergon_rs::{library, tools::ToolCtx};
+    use std::sync::{Arc, Mutex};
+    let root = std::env::temp_dir().join(format!("ergon-click-gate-{}", std::process::id()));
+    let cfg = Config { data_dir: root.join("data"), workspace_dir: root.join("ws"), memory_path: root.join("data/memory.md"), model_base_url: "http://127.0.0.1:9/v1".into(), model_id: "t".into(), api_key: None };
+    cfg.ensure_dirs().unwrap();
+    let ctx = ToolCtx { library: Arc::new(Mutex::new(library::Library::load(&cfg.data_dir))), root_data_dir: cfg.data_dir.clone(), person_id: "default".into() };
+    ergon_rs::records::add_decision_with(&cfg.data_dir, "tool_offer", "Would this help? New tool: x", None, "t1", json!({"tool_name": "x"}));
+    for action in ["click", "type_text", "press"] {
+        let err = tools::execute_tool_full(&cfg, &ctx, "desktop_action", &json!({"action": action, "window": "1", "element": "e1", "text": "x", "key": "tab", "_thread": "t1"})).unwrap_err();
+        assert!(err.contains("waits for your person's yes"), "{action}: {err}");
+    }
+    // Reading the window is not held back (it fails here only because no computer is paired).
+    let look = tools::execute_tool_full(&cfg, &ctx, "desktop_action", &json!({"action": "read_window", "window": "1", "_thread": "t1"}));
+    assert!(look.is_err_and(|e| !e.contains("waits for your person's yes")));
+    let _ = std::fs::remove_dir_all(&root);
+}

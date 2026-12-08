@@ -36,6 +36,7 @@ import {
   type PlaybookRecommendation,
 } from "@/lib/api";
 import {
+  hideAgentTags,
   scrubUserText,
   type AgentIdentity,
   type ChatMessageEntry,
@@ -568,7 +569,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer raw={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
+                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer raw={hideAgentTags(scrubUserText(msg.content))} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
                       </div>
                     )}
 
