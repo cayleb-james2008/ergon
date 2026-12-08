@@ -36,14 +36,18 @@ jobs:
       - name: Build Ergon
         run: cargo build --locked --bin ergon
       - name: Ask in plain words, on the real AI
+        shell: bash
         env:
           OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --repeat 1 --out proof.json | tee proof.txt
+          rc=0
+          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only erase --repeat 2 | tee proof.txt || rc=1
+          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only provider --repeat 2 | tee -a proof.txt || rc=1
+          exit $rc
       - name: Show the result
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/model-key"
-          { echo '```'; grep -E '^(erase|retention|active):' proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; grep -E '^(erase|provider):' proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
