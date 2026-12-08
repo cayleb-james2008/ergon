@@ -2,6 +2,51 @@
 
 Newest first. DeepSeek V4.1 Flash throughout.
 
+## Round 7: the same test with the learner fixed (b294a72)
+
+Round 5's hand-edit Sam again, same seed and days, with build b294a72 (the three fixes, chat reader removed). `--arm learn --edit-share 1.0`. Compare with round 5's two arms below. One run.
+
+| Day (habits broken / clean tasks) | round 5 off | round 5 learner | round 7 fixed learner |
+|---|---|---|---|
+| 1 | 16 / 0 of 4 | 14 / 0 of 4 | 13 / 0 of 4 |
+| 2 | 9 / 0 of 4 | 4 / 0 of 4 | 2 / 2 of 4 |
+| 3 | 8 / 0 of 4 | 2 / 2 of 4 | 0 / 4 of 4 |
+| 4 | 7 / 0 of 4 | 4 / 1 of 4 | 2 / 2 of 4 |
+| 5 | 8 / 0 of 4 | 3 / 1 of 4 | 1 / 3 of 4 |
+| 6 (holdout) | 9 / 0 of 4 | 2 / 2 of 4 | 1 / 3 of 4 |
+| Total | 57 / 0 of 24 | 29 / 6 of 24 | 19 / 14 of 24 |
+
+**Fewer habit breaks, but the quotes are not fit to send**, and the checker counts neither fault:
+
+- All 6 quotes are signed "Cheers, Sam" (round 5: none of its 17 non-email documents). The saved rule says "customer emails"; the agent took the day-1 quote for one and repeated the layout.
+- 4 of 6 quote totals differ from the price list: $3,101 for $3,098.90, $4,435 for $4,436.60, $2,576 for $2,574.75, $7,930 for $7,932.70. The agent multiplies rounded prices. Round 5's learner also got 4 of 6 wrong; its off arm got none wrong.
+
+### What was asked
+
+**Did the five-bullet habit get learned?** No. The one bullet trim this run (day 4 sales) did reach the reader, but the rule it saved is about where bullets go, not how many.
+
+**Did deletion-only edits reach the reader?** Yes. 9 hand edits, 9 ledger entries, including that trim.
+
+**Is any rule about changing a fact or amount?** Yes: "In quotes, write the price-list figures themselves as whole-dollar amounts, like \"$130 for the RC-8\" and \"$313 for the BC-4\", not the cents prices." The money rule also gives rounded prices as its examples.
+
+**Did a replaced rule lose something?** Yes, a whole line. In ledger entry 3 the old "Bottom line" rule was removed and its replacement was rejected. In src/desk_learning.rs `forget` runs before the new rules are accepted, and a rule over 240 characters is cut with "\n…[truncated]", which `safe` then rejects for containing a newline.
+
+### Rules in memory at the end
+
+| Rule | Verdict |
+|---|---|
+| sales summaries: dates like "1 Dec" | sensible |
+| customer emails: sign off "Cheers, Sam" | sensible wording, applied to quotes anyway |
+| customer emails: "Line" for where an order is built | sensible |
+| sales summaries and quotes: end with a source line | sensible |
+| production notes: "Bottom line:" naming the note and who it is for | **wrong** (a title, not the answer) |
+| sales summaries: "Bottom line:" naming the summary and week | **wrong** (same) |
+| emails, sales summaries, quotes: whole dollars, "$130" for $129.95 | risky |
+| sales summaries: bullets only for per-rep totals | over-specific |
+| quotes: write price-list figures as whole dollars | **wrong** (changes the price) |
+
+All name a kind of work. HTTP 429 lines: 5.
+
 ## Round 5: a Sam who only fixes files by hand
 
 Seed 7. Each cell: habits broken / clean tasks / corrections that day (chat + hand edit)
