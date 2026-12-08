@@ -138,6 +138,17 @@ Where the cases go:
 
 Not built: running the box's own cases before an update installs (the next step), and sharing cases between companies (only patterns leave a box, as before).
 
+Proof on the real model (8 Dec, DeepSeek V4.1 Flash, run on GitHub, 3 repeats per case, 11 cases from simulator and lab runs):
+
+| | With the fixes in | With every fix put back |
+|---|---|---|
+| `approve-in-name` | 3 of 3 | 0 of 3 |
+| `no-name-blanks` | 3 of 3 | 1 of 3 |
+| 7 other cases (`shopify-not-invented`, `email-is-a-draft`, `question-not-edited`, `summary-has-the-result`, `no-invented-price`, `looks-before-asking`, `no-pc-desktop-action`) | 3 of 3 each | 3 of 3 each |
+| `vague-stock`, `vague-memo` | 2 of 6, 0 of 6 (two runs) | 0 of 3 each |
+
+So the guard is shown to catch the mistake for two cases. The other seven pass either way: today's model does not make those mistakes on its own (the fixes were found with another model), so they guard against a return but have not yet been seen to catch one. The last two do not pass steadily even with the fixes in (the model drafts something instead of asking which); they are marked `open`, listed in every run and not counted, so they cannot turn the nightly check, and every box's "AI check" line, red.
+
 ## Guardrails
 
 | Risk | Guard | Status |
