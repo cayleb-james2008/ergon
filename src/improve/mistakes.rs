@@ -12,6 +12,9 @@ use crate::tripwire::sha256_hex;
 use crate::Config;
 use serde_json::{json, Value};
 use std::collections::HashSet;
+use std::io::BufRead;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// What can go wrong, and the one fixed sentence that says so. Free text never enters a case.
 const KINDS: [(&str, &str); 6] = [
@@ -55,6 +58,15 @@ fn common(word: &str) -> bool {
     OPENERS.split(' ').any(|o| o == word) || matches!(word, "com" | "org" | "net" | "www" | "inc" | "llc" | "ltd" | "corp" | "company")
 }
 
+/// Whether a lowercase word is everyday English, so it cannot be a name typed without its capital (the list is `words.txt`).
+/// Contractions, hyphens and underscores are looked at piece by piece; pieces under three letters never count as names.
+fn everyday(word: &str) -> bool {
+    static WORDS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    let words = WORDS.get_or_init(|| include_str!("words.txt").lines().filter(|l| !l.starts_with('#')).collect());
+    let stem = ["n't", "'re", "'ve", "'ll", "'d", "'m", "'s"].iter().find_map(|e| word.strip_suffix(e)).unwrap_or(word);
+    stem.split(|c: char| !c.is_alphabetic()).all(|p| p.chars().count() < 3 || words.contains(p) || common(p))
+}
+
 /// Fingerprints of the words in some names, leaving out words that are just words.
 fn fingerprints(names: &[String]) -> HashSet<String> {
     names.iter().flat_map(|n| n.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase).collect::<Vec<_>>()).filter(|w| w.chars().count() >= 3 && !common(w)).map(|w| fp(&w)).collect()
@@ -87,7 +99,8 @@ fn mask(core: &str, opening: bool, known: &HashSet<String>, learned: &mut Vec<St
         }
         return (!ok).then_some("<name>");
     }
-    known.contains(&fp(stem)).then_some("<name>")
+    // A lowercase word is a name when the company knows it or when it is no everyday word at all.
+    (known.contains(&fp(stem)) || !everyday(stem)).then_some("<name>")
 }
 
 /// One word of a request, with its brackets and sentence marks left where they were.
@@ -145,14 +158,27 @@ pub fn leaks(text: &str) -> bool {
     looks_private(text, &[])
 }
 
-/// Names the company already knows (people, accounts, clients and their contacts) and every name seen typed with a capital.
+/// Columns of an imported source that hold who or what a row is about.
+const NAME_COLUMNS: [&str; 15] = ["name", "customer", "client", "contact", "vendor", "supplier", "company", "employee", "person", "owner", "sender", "recipient", "email", "payee", "organi"];
+/// Rows of one imported source looked at, and the largest records file read, so a big import never slows a No down.
+const IMPORT_ROWS: usize = 20_000;
+const MAX_FILE: u64 = 16 << 20;
+
+fn json_files(dir: &Path) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    files.filter(|p| p.extension().is_some_and(|x| x == "json") && std::fs::metadata(p).is_ok_and(|m| m.len() <= MAX_FILE)).collect()
+}
+
+/// Names the company already knows, any case: people, accounts, clients and their contacts, the mail directory and log,
+/// leads and orders, and the name columns of imported records; and every name seen typed with a capital.
 fn known(root: &Config) -> HashSet<String> {
     fn collect(v: &Value, out: &mut Vec<String>) {
         match v {
             Value::Object(m) => {
                 for (k, x) in m {
                     match (k.as_str(), x.as_str()) {
-                        ("name" | "display_name" | "username" | "email", Some(t)) => out.push(t.to_string()),
+                        ("name" | "display_name" | "username" | "email" | "company" | "customer" | "contact" | "client" | "vendor" | "supplier" | "from_name", Some(t)) => out.push(t.to_string()),
+                        ("from" | "to", Some(t)) if t.contains('@') => out.push(t.to_string()),
                         _ => collect(x, out),
                     }
                 }
@@ -163,9 +189,19 @@ fn known(root: &Config) -> HashSet<String> {
     }
     let base = crate::records::infer_root_data_dir(&root.data_dir);
     let mut names = Vec::new();
-    for f in ["people.json", "auth_users.json", "clients.json"] {
-        if let Some(v) = std::fs::read_to_string(base.join(f)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+    let files = ["people.json", "auth_users.json", "clients.json"].map(|f| base.join(f)).into_iter().chain(json_files(&base.join("company/desk")));
+    for f in files {
+        if let Some(v) = std::fs::read_to_string(f).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
             collect(&v, &mut names);
+        }
+    }
+    for meta in json_files(&crate::import::dir(&base)) {
+        let columns: Vec<String> = std::fs::read_to_string(&meta).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).and_then(|m| serde_json::from_value(m["columns"].clone()).ok()).unwrap_or_default();
+        let columns: Vec<String> = columns.into_iter().filter(|c| NAME_COLUMNS.iter().any(|n| c.to_lowercase().contains(n))).collect();
+        let Ok(rows) = std::fs::File::open(meta.with_extension("jsonl")) else { continue };
+        for row in std::io::BufReader::new(rows).lines().map_while(Result::ok).take(IMPORT_ROWS) {
+            let Ok(Value::Object(o)) = serde_json::from_str(&row) else { continue };
+            names.extend(columns.iter().filter_map(|c| o.get(c)?.as_str()).filter(|t| t.len() <= 80).map(str::to_string));
         }
     }
     let mut set = fingerprints(&names);

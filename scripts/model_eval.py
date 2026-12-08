@@ -251,6 +251,7 @@ def main():
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--cases", help="JSON of saved mistakes to run as extra tasks")
     ap.add_argument("--cases-only", action="store_true", help="run only the saved cases")
+    ap.add_argument("--only", help="run only the saved cases with these ids (comma separated)")
     ap.add_argument("--case-reps", type=int, default=0, help="repeats for each saved case (default: --reps)")
     ap.add_argument("--cases-strict", action="store_true",
                     help='exit 1 when a saved case fails every repeat: a fixed mistake is back (cases marked "open" are listed, not counted)')
@@ -259,7 +260,7 @@ def main():
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
     key = open(os.path.expanduser(args.key_file)).read().strip()
-    CASES.extend(load_cases(args.cases) if args.cases else [])
+    CASES.extend(c for c in (load_cases(args.cases) if args.cases else []) if not args.only or c["id"] in args.only.split(","))
     report = {}
     for b in args.builds:
         label, binary = b.split("=", 1)
