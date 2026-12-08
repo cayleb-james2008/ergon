@@ -592,7 +592,7 @@ pub fn refresh_waiting_saves(cfg: &Config, thread_id: &str) -> Vec<String> {
 /// for a real answer. Returns how many were set aside.
 pub fn set_aside_unanswered(person_data_dir: &Path, now: u64) -> usize {
     const DAY: u64 = 86_400_000;
-    const STAY: [&str; 10] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "needs_review", "growth_winner"];
+    const STAY: [&str; 11] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "change_packet", "needs_review", "growth_winner"];
     with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let (mut n, mut changed) = (0, false);
@@ -636,7 +636,7 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
         let mut items = load_decisions(person_data_dir);
         let d = items.iter_mut().find(|d| d["id"].as_str() == Some(id)).ok_or("decision not found")?;
         let old = d["payload"]["body"].as_str().ok_or("this one has no message text to change")?.to_string();
-        if d["kind"] != "connector_delivery" || d["status"] != "pending" {
+        if !matches!(d["kind"].as_str(), Some("connector_delivery" | "change_packet")) || d["status"] != "pending" {
             return Err("only a message still waiting for your yes can be changed".to_string());
         }
         d["payload"]["body"] = json!(new_body);
@@ -659,6 +659,17 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
         // Outside the records lock: forgetting may close a waiting question.
         crate::trust::forget_recipients(person_data_dir, &edited);
         old
+    })
+}
+
+/// "Not now": the question stays open, but is not put in front of the person again until `until_ms`. Not an answer.
+pub fn snooze_decision(person_data_dir: &Path, id: &str, until_ms: u64) -> bool {
+    with_records_lock(person_data_dir, || {
+        let mut items = load_decisions(person_data_dir);
+        let Some(d) = items.iter_mut().find(|d| d["id"] == id && d["status"] == "pending") else { return false };
+        d["snoozed_until"] = json!(until_ms);
+        save_array(&decisions_path(person_data_dir), "decisions", &items);
+        true
     })
 }
 

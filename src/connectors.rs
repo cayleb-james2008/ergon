@@ -4979,6 +4979,20 @@ pub fn invoke_connector(
     invoke_connector_as(cfg, connector_id, payload, attachment_rel, thread_id, false)
 }
 
+/// Deliver on a yes the caller already holds: one card that a person approved names this exact send among its steps
+/// (the estimator's change packet). The connector keeps asking for everything else; the egress checks still apply.
+pub fn invoke_approved(cfg: &Config, connector_id: &str, payload: &Value, attachment_rel: Option<&str>) -> Result<DeliveryLog, String> {
+    let connector = load_connector(&cfg.data_dir, connector_id)?;
+    if !connector.enabled {
+        return Err(format!("connector '{}' is disabled", connector.name));
+    }
+    if connector.kind == "smtp_relay" {
+        execute_smtp_delivery(cfg, &connector, payload, attachment_rel, "", None)
+    } else {
+        execute_http_delivery(cfg, &connector, payload, "", None)
+    }
+}
+
 /// Same as [`invoke_connector`] for a call the model made with the
 /// `invoke_connector` tool: mail it sends is held for a person's approval,
 /// even on a connector set to send without one, unless that person has since

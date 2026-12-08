@@ -16,6 +16,8 @@ import { scrubUserText, type SwarmSummary } from "@/lib/v050";
 type ChangeStep = { id: string; text: string; later: boolean };
 export type Decision = {
   id: string;
+  /** "Not now" on a question: hidden until this time (ms), still waiting. */
+  snoozed_until?: number;
   kind: string;
   summary: string;
   /** A people change (new person, leaver): the plain checklist it will follow, and how its card reads. */
@@ -207,7 +209,7 @@ export function Today({
   const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep";
   const notes = data.pending_decisions.filter(isNote);
   // Asked in your own chat, answered in your own chat: Today keeps only background, scheduled and company items.
-  const asks = data.pending_decisions.filter((d) => !isNote(d) && !(d.thread_id && d.thread_id === "main"));
+  const asks = data.pending_decisions.filter((d) => !isNote(d) && !(d.thread_id && d.thread_id === "main") && !((d.snoozed_until ?? 0) > Date.now()));
   const needs = asks.length + data.pending_offers.length;
   const working = tasks.filter((t) => t.status === "running");
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -225,7 +227,8 @@ export function Today({
         onYes={() => answer(`${path}/approve`)}
         choices={d.kind === "checkpoint" && d.input_mode === "choice" ? d.choices : undefined}
         onPick={(choice) => answer(`${path}/approve`, { choice })}
-        onNo={() => answer(`${path}/deny`)}
+        // On a question with named answers, "Not now" is not a no: it asks again later.
+        onNo={() => answer(`${path}/${d.kind === "checkpoint" && d.input_mode === "choice" ? "later" : "deny"}`)}
       >
         {tried && (
           <div className="-mx-2 mt-1">
@@ -237,7 +240,7 @@ export function Today({
           <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2" aria-label="What will happen">
             {d.steps.map((step) => (
               <li key={step.id} className="flex gap-2">
-                <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Not done" : "•"}</span>
+                <span className="shrink-0 text-ink-3" aria-hidden="true">{step.later ? "Left as it is" : "•"}</span>
                 <span className="min-w-0 break-words [overflow-wrap:anywhere]">{scrubUserText(step.text)}</span>
               </li>
             ))}
