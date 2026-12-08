@@ -2983,7 +2983,7 @@ pub fn execute_tool_full(
                 .map(|s| format!("- {}{}", if s["later"] == true { "Later: " } else { "" }, s["text"].as_str().unwrap_or("")))
                 .collect();
             Ok(format!(
-                "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on their Today list. Checklist they see:\n{}",
+                "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on the card here in this chat. Checklist they see:\n{}",
                 asked["decision_id"].as_str().unwrap_or(""),
                 asked["summary"].as_str().unwrap_or(""),
                 lines.join("\n")
