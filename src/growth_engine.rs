@@ -1102,8 +1102,7 @@ pub fn wants_idea_test(task: &str) -> bool {
         || ["against each other", "head to head", "side by side", "versus"].iter().any(|p| low.contains(p));
     let listed = low.lines().filter(|l| l.trim_start().starts_with(|c: char| c.is_ascii_digit())).count() >= 2;
     let several = listed
-        || low.matches(',').count() >= 2
-        || any(&["ideas", "promos", "promotions", "offers", "campaigns", "discounts", "incentives", "experiments", "variants", "ways", "options", "approaches"])
+        || any(&["ideas", "promo", "promos", "promotions", "offers", "campaigns", "discounts", "incentives", "experiments", "variants", "ways", "options", "approaches"])
         || (any(&["or"]) && any(&["more", "grow", "raise", "raises", "increase", "boost", "lift"]));
     asks && several
 }
