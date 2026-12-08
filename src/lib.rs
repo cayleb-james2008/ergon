@@ -2652,8 +2652,9 @@ fn unseen_figures(summary: &str, seen: &str, tools: &str) -> Vec<String> {
     for pair in words.windows(2) {
         let n = pair[1].trim_start_matches('#');
         if matches!(pair[0].as_str(), "invoice" | "invoices") && n.len() >= 3 && n.chars().all(|c| c.is_ascii_digit()) {
-            let near = |hay: &str| hay.contains(&format!("invoice {n}")) || hay.contains(&format!("invoice #{n}")) || hay.contains(&format!("inv-{n}")) || hay.contains(&format!("invoice_{n}"));
-            if !near(seen) {
+            // A record names it an invoice: "invoice 26142", or the number sitting right after an "invoice" column or label.
+            let near = |hay: &str| hay.match_indices(n).any(|(i, _)| { let from = hay.floor_char_boundary(i.saturating_sub(40)); hay[from..i].contains("inv") });
+            if !near(tools) {
                 let t = format!("invoice {n}");
                 if !out.contains(&t) {
                     out.push(t);
@@ -2670,7 +2671,7 @@ fn unseen_figures(summary: &str, seen: &str, tools: &str) -> Vec<String> {
             out.push(st.to_string());
         }
     }
-    out.truncate(5);
+    out.truncate(8);
     out
 }
 
@@ -5280,6 +5281,7 @@ fn run_agent_inner(
     if cancel.load(Ordering::SeqCst) {
         return Err("run cancelled by user".to_string());
     }
+    let _stop = llm::stop_with(cancel.clone());
     let persist_root = if !from_pipeline && live.is_some() {
         Some(ctx.root_data_dir.as_path())
     } else {
@@ -6169,6 +6171,9 @@ mod v010_hardening_tests {
         assert_eq!(unseen_figures("The total is $5,900 on PO-9999.", seen, seen), vec!["PO-9999"]);
         assert_eq!(unseen_figures("Both are paid, see invoice 26142.", "quote 26142 is unpaid have they paid", "quote 26142 is unpaid"), vec!["invoice 26142", "paid"]);
         assert!(unseen_figures("It is overdue.", "status: overdue", "status: overdue").is_empty());
+        let sheet = r#"{"invoice":"26142","customer":"x"} {"quote":"26150"}"#;
+        assert!(unseen_figures("See invoice 26142.", sheet, sheet).is_empty());
+        assert_eq!(unseen_figures("See invoice 26150.", sheet, sheet), vec!["invoice 26150"]);
         assert!(unseen_figures("I found no record it shipped.", "", "").is_empty());
     }
 
