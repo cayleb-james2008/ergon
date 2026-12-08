@@ -1,0 +1,88 @@
+name: mistakes-proof
+
+# Temporary: every saved mistake (evals/regressions.json), each in a company of its own, on the real AI: with the
+# fixes in, and with every fix put back (evals/unfix.py). Runs only for pushes to this branch; removed before merging.
+on:
+  push:
+    branches: [claude/project-thread-5y9ttn]
+
+permissions:
+  contents: read
+
+jobs:
+  with-fixes:
+    name: with the fixes in
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build
+        run: cargo build --locked --bin ergon
+      - name: Run every saved mistake
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases evals/regressions.json --only approve-in-name --cases-only --case-reps 5 fixed=target/debug/ergon
+          rm -f "$RUNNER_TEMP/model-key"
+
+  without-fixes:
+    name: with every fix put back
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      ERGON_NO_OPEN: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Build with every fix put back
+        run: |
+          mkdir "$RUNNER_TEMP/unfixed"
+          tar --exclude=./target --exclude=./.git -cf - . | tar -xf - -C "$RUNNER_TEMP/unfixed"
+          python3 evals/unfix.py "$RUNNER_TEMP/unfixed"
+          cd "$RUNNER_TEMP/unfixed" && CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target" cargo build --locked --bin ergon
+          cp "$GITHUB_WORKSPACE/target/debug/ergon" "$RUNNER_TEMP/ergon-unfixed"
+      - name: Run every saved mistake
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          umask 077
+          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases evals/regressions.json --only approve-in-name --cases-only --case-reps 5 unfixed="$RUNNER_TEMP/ergon-unfixed"
+          rm -f "$RUNNER_TEMP/model-key"
