@@ -16,12 +16,6 @@ use std::path::{Path, PathBuf};
 
 pub const MAX_BYTES: usize = 25 * 1024 * 1024;
 
-/// Runs `f` while no one else changes the company files list.
-pub(crate) fn locked<T>(root: &Path, f: impl FnOnce() -> T) -> T {
-    lock_file!(index_path(root));
-    f()
-}
-
 fn base(root: &Path) -> PathBuf {
     root.join("company")
 }

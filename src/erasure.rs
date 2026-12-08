@@ -185,14 +185,13 @@ pub fn scrub_shared(data_dir: &Path, who: &Who, alias: &str) -> usize {
     let mut files = Vec::new();
     json_files(&data_dir.join("company"), 0, &mut files);
     json_files(&data_dir.join("spaces"), 2, &mut files);
-    // The desk and the company files list each keep their own lock for a load-change-save.
+    // The desk keeps one lock for a load-change-save over its files; every file is also locked while it is rewritten
+    // (the company files list is one of them, under the same key its own writers use).
     let approvals: Vec<PathBuf> = std::fs::read_dir(data_dir.join("people")).into_iter().flatten().flatten()
         .flat_map(|p| ["decisions.json", "decisions-archive.jsonl"].map(|f| p.path().join(f)))
         .filter(|f| f.is_file()).collect();
-    crate::shared_files::locked(data_dir, || {
-        lock_file!(data_dir.join("company").join("desk")); // the desk's own lock (desk::desk_dir)
-        files.iter().filter(|f| scrub_file(f, who, alias, false)).count() + approvals.iter().filter(|f| scrub_file(f, who, alias, true)).count()
-    })
+    lock_file!(data_dir.join("company").join("desk")); // the desk's own lock (desk::desk_dir)
+    files.iter().filter(|f| scrub_file(f, who, alias, false)).count() + approvals.iter().filter(|f| scrub_file(f, who, alias, true)).count()
 }
 
 /// One file of an older backup (`rel` is its path in the data folder) as it would read after an erase: the person's own
