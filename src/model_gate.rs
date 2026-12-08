@@ -117,6 +117,12 @@ pub fn enter(key: &str, who: &str, mut waiting: impl FnMut(usize)) -> Result<Per
             CV.notify_all(); // the next in line may fit too
             return Ok(Permit(key.to_string(), who.to_string()));
         }
+        if crate::llm::stopped() {
+            l.queue.retain(|(t, _)| *t != ticket);
+            drop(g);
+            CV.notify_all();
+            return Err(crate::llm::CANCELLED.into());
+        }
         if start.elapsed() > MAX_WAIT {
             l.queue.retain(|(t, _)| *t != ticket);
             drop(g);

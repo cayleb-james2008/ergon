@@ -17,6 +17,8 @@ itself from the newest release (see README, "Versions and updates").
 - **Stop sticks to what you stopped**: its note no longer lands under your next message, so your agent drops the right request.
 - **Library cards** no longer show a half-cut line under an app's description.
 - **New chat is ready to type in**: the cursor lands in the message box, so typing no longer presses the button and piles up empty chats.
+- **Stop ends the run at once.** A run waiting out a busy or unreachable AI service (retries, pauses, the queue) now stops the moment you press Stop, and ends as stopped instead of "could not reach the AI".
+- **File names in answers** no longer show stray backtick marks.
 - **Signing out or in on a shared PC starts the page clean**, so the next person never sees the last person's chats, drafts or lists.
 - **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
 
