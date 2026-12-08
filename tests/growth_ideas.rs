@@ -240,7 +240,15 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
     let called = exps.iter().find(|e| e["hypothesis"].as_str().unwrap().starts_with("Call after sending")).unwrap();
     assert_eq!(called["metric_before"].as_f64(), Some(normal_days), "{called}");
     assert_eq!(called["metric_after"].as_f64(), Some(21.5), "{called}");
-    let saved: Value = serde_json::from_str(&std::fs::read_to_string(data.join("company/growth_ideas.json")).unwrap()).unwrap();
+    // The last card is posted a moment before its idea is marked tested.
+    let read_saved = || -> Value { serde_json::from_str(&std::fs::read_to_string(data.join("company/growth_ideas.json")).unwrap()).unwrap() };
+    for _ in 0..100 {
+        if read_saved()["ideas"].as_array().unwrap().iter().all(|i| i["status"] != "started") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let saved = read_saved();
     let status_of = |goal: &str| saved["ideas"].as_array().unwrap().iter().find(|i| i["goal"] == goal).unwrap()["status"].as_str().unwrap().to_string();
     assert_eq!((status_of("Get quotes paid sooner").as_str(), status_of("Win bigger quotes").as_str(), status_of("Raise what each quote is worth").as_str()), ("tested", "tested", "denied"));
     assert!(saved["ideas"].as_array().unwrap().iter().all(|i| i["budget_usd"] == 0.5));
