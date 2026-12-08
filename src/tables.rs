@@ -1398,8 +1398,22 @@ pub fn check_sums(text: &str) -> String {
     let mut items = 0;
     // The subtotal, and the amount after the charges so far.
     let mut open: Option<(i128, i128)> = None;
+    // A unit price shown rounded (whole dollars) does not multiply out to the exact total: the fix is the exact price or no working.
+    let mut rounded = false;
     for line in text.lines().map(|l| l.replace("**", "")) {
         let line = line.trim();
+        // Workings written in a sentence: "28 x $176 = $4,936".
+        let spaced = line.replace('\u{d7}', " \u{d7} ").replace('=', " = ");
+        let words: Vec<&str> = spaced.split_whitespace().collect();
+        for w in words.windows(5).filter(|w| ["x", "X", "\u{d7}", "*"].contains(&w[1]) && w[3] == "=") {
+            let num = |s: &str| parse_decimal(s.trim_matches(|c: char| ".,;:()".contains(c)));
+            let (Some(q), Some(e), Some(a)) = (num(w[0]), num(w[2]), num(w[4])) else { continue };
+            let Some(right) = times(q, e, DEC_SCALE) else { continue };
+            if off(right, a) {
+                rounded |= (right - a).abs() <= q.abs() / 2 + CENT;
+                wrong.push(format!("{} x {} is {}, not {}", format_decimal(q, 3), money(e), money(right), money(a)));
+            }
+        }
         let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
         if line.starts_with('|') {
             let col = |names: &[&str]| cells.iter().position(|c| names.contains(&c.to_lowercase().as_str()));
@@ -1411,6 +1425,7 @@ pub fn check_sums(text: &str) -> String {
             if let Some([Some(q), Some(e), Some(a)]) = row {
                 let Some(right) = times(q, e, DEC_SCALE) else { continue };
                 if off(right, a) {
+                    rounded |= (right - a).abs() <= q.abs() / 2 + CENT;
                     wrong.push(format!("{} x {} is {}, not {}", format_decimal(q, 3), money(e), money(right), money(a)));
                 }
                 items += a;
@@ -1450,12 +1465,24 @@ pub fn check_sums(text: &str) -> String {
     if wrong.is_empty() {
         return String::new();
     }
-    format!("\nThe numbers do not add up: {}. Correct them here and wherever you repeat them, unless you know why they differ.", wrong.join("; "))
+    let hint = if rounded { " A price shown rounded does not multiply out: show the price exactly as the source has it, or leave the working out; never change a total to make it fit." } else { "" };
+    format!("\nThe numbers do not add up: {}. Correct them here and wherever you repeat them, unless you know why they differ.{hint}", wrong.join("; "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workings_in_a_sentence_must_multiply_out() {
+        assert_eq!(check_sums("Line totals: 30 \u{d7} $312.75 = $9,382.50, shown as $9,383; 12 x $84.50 = $1,014.00."), "");
+        let bad = check_sums("Line totals: 4 \u{d7} $313 = $1,251 and 28 \u{d7} $176 = $4,936.");
+        assert!(bad.contains("4 x $313.00 is $1252.00, not $1251.00") && bad.contains("28 x $176.00 is $4928.00, not $4936.00"), "{bad}");
+        assert!(bad.contains("exactly as the source has it"), "a rounded price gets the way out: {bad}");
+        let wrong = check_sums("2 x 3 = 9");
+        assert!(wrong.contains("2 x $3.00 is $6.00, not $9.00") && !wrong.contains("rounded"), "{wrong}");
+        assert_eq!(check_sums("Ratio 4x8 = 32, and 2 x 5% = 1, 5 x 4 ft = 20 ft"), "");
+    }
 
     #[test]
     fn a_quote_that_does_not_add_up_is_noticed() {

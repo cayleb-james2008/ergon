@@ -85,12 +85,12 @@ def fix_bottomline(t):
     return f"Bottom line: {first.split('. ')[0].rstrip('.')}.\n\n{t}"
 
 
-def fix_short(t):
+def fix_short(t, keep=5):
     seen, out = 0, []
     for l in t.splitlines():
         if re.match(r"^\s*([-*•]|\d+[.)])\s+", l):
             seen += 1
-            if seen > 5:
+            if seen > keep:
                 continue
         out.append(l)
     return "\n".join(out)
@@ -178,6 +178,20 @@ def wrong_total(text, task):
     m = re.search(r"(?im)^[|*#>\s-]*(?:grand |quote )?total[^$\n]{0,40}\$\s?([\d,]+(?:\.\d+)?)", text)
     shown = [float(m.group(1).replace(",", ""))] if m else [float(x.replace(",", "")) for x in re.findall(r"\$\s?(\d[\d,]*(?:\.\d+)?)", text)]
     return not any(abs(v - task["exact"]) <= 0.5 for v in shown)
+
+
+def bad_workings(text):
+    """Workings a customer can check with a calculator that do not multiply out to the cent: "4 x $313 = $1,251" in a sentence, or a table row whose amount is nearly, but not exactly, a product of two cells."""
+    num = lambda s: float(s.replace(",", "").replace("$", "").strip())
+    n = r"\$?\s?(\d[\d,]*(?:\.\d+)?)"
+    out = [m.group(0) for m in re.finditer(rf"{n}\s*[x×*]\s*{n}\s*=\s*{n}", text or "") if abs(num(m.group(1)) * num(m.group(2)) - num(m.group(3))) > 0.005]
+    for l in (text or "").splitlines():
+        cells = [c.strip() for c in l.strip().strip("|").split("|")] if l.strip().startswith("|") else []
+        v = [num(c) for c in cells if re.fullmatch(r"\$?\s?\d[\d,]*(?:\.\d+)?", c)]
+        if len(v) >= 3 and not any(abs(a * b - v[-1]) <= 0.005 for i, a in enumerate(v[:-1]) for b in v[i + 1:-1]) \
+                and any(abs(a * b - v[-1]) <= max(1.0, v[-1] / 200) for i, a in enumerate(v[:-1]) for b in v[i + 1:-1]):
+            out.append(l.strip())
+    return out
 
 
 def task_status(day, rng, ws):
@@ -361,7 +375,9 @@ def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE, known=False,
                 rec["leaks"] = rec.get("leaks", 0) + leak
                 bad = wrong_total(text, task)
                 rec["wrong_totals"] = rec.get("wrong_totals", 0) + bad
-                item = {"wrong_total": bad, "leak": leak, "kind": task["kind"], "file": task["file"], "seconds": round(time.time() - t0), "first_try_broke": first, "nudges": nudges, "fixed_by": None}
+                workings = bad_workings(text) if "exact" in task else []
+                rec["bad_workings"] = rec.get("bad_workings", 0) + len(workings)
+                item = {"wrong_total": bad, "bad_workings": workings, "leak": leak, "kind": task["kind"], "file": task["file"], "seconds": round(time.time() - t0), "first_try_broke": first, "nudges": nudges, "fixed_by": None}
                 if first and text is not None:
                     item["file_first"] = text[:1500]
                 if first and not holdout and text is not None:
@@ -393,7 +409,7 @@ def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE, known=False,
             rec["learning"] = stats
             rec["memory"] = open(os.path.join(os.path.dirname(e.workspace), "memory.md"), errors="replace").read() if os.path.exists(os.path.join(os.path.dirname(e.workspace), "memory.md")) else ""
             result["days"].append(rec)
-            print(f"[{arm}] day {day}: {rec['breaks']} habits broken, {rec['clean']} of {len(rec['tasks'])} tasks clean, {rec.get('leaks', 0)} leaks, {rec.get('wrong_totals', 0)} wrong quote totals", flush=True)
+            print(f"[{arm}] day {day}: {rec['breaks']} habits broken, {rec['clean']} of {len(rec['tasks'])} tasks clean, {rec.get('leaks', 0)} leaks, {rec.get('wrong_totals', 0)} wrong quote totals, {rec.get('bad_workings', 0)} workings that do not multiply out", flush=True)
         result["memory"] = open(os.path.join(os.path.dirname(e.workspace), "memory.md"), errors="replace").read()
         ledger = os.path.join(os.path.dirname(e.workspace), "desk_learning.jsonl")
         result["ledger"] = open(ledger).read().splitlines() if os.path.exists(ledger) else []
@@ -406,12 +422,62 @@ def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE, known=False,
     return result
 
 
+def trims(binary, key, reps, out, tag=""):
+    """The reader alone: Sam only cuts a long list down by hand, `reps` times for each of two kinds of work, with memory cleared before each cut.
+    A cut is learned when a saved rule carries the number he kept. One model call each, so a hundred cuts cost what one day does."""
+    os.makedirs(out, exist_ok=True)
+    root = tempfile.mkdtemp(prefix="desk-learning-trims-")
+    data = os.path.join(root, "data")
+    os.makedirs(data)
+    e = Box(binary, data, key, {})
+    rng = random.Random(5)
+    person = os.path.dirname(e.workspace)
+    mem, ledger = os.path.join(person, "memory.md"), os.path.join(person, "desk_learning.jsonl")
+    words = {3: "three", 4: "four", 5: "five", 7: "seven"}
+    result = {"arm": "trims", "model": MODEL, "tag": tag, "cases": []}
+    try:
+        for build in (task_sales, task_status):
+            task = build(1, rng, e.workspace)
+            tid = e.call("POST", "/api/threads")[1]["id"]
+            e.say(tid, task["ask"])
+            for _ in range(2):  # the agent has to have made the file: the reader only follows files in the work log
+                if e.read(task["file"]) is None:
+                    e.say(tid, f"Please just do it now and save it as {task['file']}; everything is in my workspace.")
+            assert e.read(task["file"]) is not None, "the agent made no file"
+            for i in range(reps):
+                keep = [5, 5, 5, 3, 5, 7][i % 6]
+                items = [f"- {rng.choice(REPS)}: {rng.choice(CUSTOMERS)}, ${rng.randint(300, 4000)} on {dmon(iso(rng))}" for _ in range(12)]
+                before = f"# {task['kind'].title()} note\n\nBottom line: week {i} in short.\n\n" + "\n".join(items) + f"\n\nSource: {task['src']}\n"
+                with open(os.path.join(e.workspace, task["file"]), "w") as f:
+                    f.write(before)
+                for path in (mem, ledger):
+                    open(path, "w").close()
+                st, _ = e.call("PUT", "/api/files/content", {"path": task["file"], "content": fix_short(before, keep)})
+                e.idle()
+                entry = json.loads(open(ledger).read().splitlines()[-1]) if os.path.exists(ledger) and open(ledger).read().strip() else {"rules": [], "skipped": []}
+                rules = entry.get("rules", []) + entry.get("skipped", [])
+                said = [r for r in rules if re.search(rf"\b({keep}|{words[keep]})\b", r, re.I) and re.search(r"bullet|point|list|item", r, re.I)]
+                result["cases"].append({"kind": task["kind"], "kept": keep, "status": st, "learned_the_count": bool(said), "rules": rules})
+                print(f"[trims] {task['kind']:<7} 12 -> {keep}: {'COUNT' if said else 'no count'}  {rules}", flush=True)
+                with open(os.path.join(out, f"trims-{tag or 'run'}.json"), "w") as f:
+                    json.dump(result, f, indent=2)
+    finally:
+        e.stop()
+    shutil.rmtree(root, ignore_errors=True)
+    n = len(result["cases"])
+    result["learned_the_count"], result["cuts"] = sum(c["learned_the_count"] for c in result["cases"]), n
+    with open(os.path.join(out, f"trims-{tag or 'run'}.json"), "w") as f:
+        json.dump(result, f, indent=2)
+    print(f"[trims] {result['learned_the_count']} of {n} cuts saved a rule with the number kept", flush=True)
+    return result
+
+
 def main():
     global BASE, MODEL
     ap = argparse.ArgumentParser()
     ap.add_argument("binary")
     ap.add_argument("--key-file", required=True)
-    ap.add_argument("--arm", choices=["learn", "edits", "off"], required=True)
+    ap.add_argument("--arm", choices=["learn", "edits", "off", "trims"], required=True, help="trims = only the reader, on bullet lists Sam cuts down by hand (see --days for the cuts per kind of work)")
     ap.add_argument("--days", type=int, default=6)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "evidence", "desk-learning"))
     ap.add_argument("--seed", type=int, default=7, help="a different seed is different customers, dates and amounts")
@@ -423,8 +489,10 @@ def main():
     a = ap.parse_args()
     BASE, MODEL = a.base, a.model
     key = open(os.path.expanduser(a.key_file)).read().strip()
+    if a.arm == "trims":
+        return 0 if trims(os.path.abspath(a.binary), key, a.days, a.out, a.tag) else 1
     r = run(os.path.abspath(a.binary), key, a.arm, a.days, a.out, a.seed, a.edit_share, a.known, a.tag)
-    print(json.dumps([{"day": d["day"], "breaks": d["breaks"], "clean_tasks": d["clean"], "tasks": len(d["tasks"]), "leaks": d.get("leaks", 0), "wrong_totals": d.get("wrong_totals", 0)} for d in r["days"]]))
+    print(json.dumps([{"day": d["day"], "breaks": d["breaks"], "clean_tasks": d["clean"], "tasks": len(d["tasks"]), "leaks": d.get("leaks", 0), "wrong_totals": d.get("wrong_totals", 0), "bad_workings": d.get("bad_workings", 0)} for d in r["days"]]))
 
 
 if __name__ == "__main__":
