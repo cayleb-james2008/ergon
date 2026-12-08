@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Job board</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css">
+<script src="/api/company/appkit/kit.js"></script>
+</head><body><main class="page">
+<div class="head"><div><h1>Job board</h1><p class="sub">Every line and the jobs on it. Edits by anyone show up here within a few seconds.</p></div>
+<form class="tools" id="newline"><input name="l" placeholder="New line, like D" maxlength="8" aria-label="Name of a new line"><button class="btn" type="submit">Add line</button></form></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p>
+</main><script>
+const { el, icon, chip, empty, save, mount } = Ergon;
+const STATUS = { open: ["Open", "info"], hold: ["On hold", "warn"], ready: ["Ready", "ok"], done: ["Done", ""] };
+const redo = () => Ergon.redraw();
+function job(j) {
+  const sel = el("select", { "aria-label": "Status of " + j.title, "data-tone": STATUS[j.status][1] },
+    Object.entries(STATUS).map(([k, [t]]) => el("option", { value: k, selected: k === j.status }, t)));
+  sel.onchange = async () => { await save(d => { d.jobs.find(x => x.id === j.id).status = sel.value; }); redo(); };
+  const rm = el("button", { class: "btn quiet icon", "aria-label": "Remove " + j.title, onclick: async () => { await save(d => { d.jobs = d.jobs.filter(x => x.id !== j.id); }); redo(); } }, icon("trash"));
+  return el("div", "row", el("div", "main", el("b", null, j.title), j.details ? el("small", null, j.details) : null), el("div", "end", sel, rm));
+}
+function box(line, jobs) {
+  const add = el("form", "form", el("input", { name: "t", placeholder: "Add a job", maxlength: 120, "aria-label": "New job on line " + line }), el("button", { class: "btn", type: "submit" }, icon("plus"), "Add"));
+  add.onsubmit = async (e) => { e.preventDefault(); const t = add.t.value.trim(); if (!t) return; await save(d => { d.jobs.push({ id: crypto.randomUUID(), line, title: t, status: "open" }); }); redo(); };
+  return el("section", { class: "box" + (jobs.some(j => j.status === "hold") ? " attn" : "") },
+    el("header", null, el("h3", null, icon("warehouse"), "Line " + line), chip(jobs.length + (jobs.length === 1 ? " job" : " jobs"))),
+    el("div", "rows", jobs.length ? jobs.map(job) : el("div", "row", empty("package", "No jobs", "Jobs added to this line appear here."))),
+    el("footer", null, add));
+}
+const nl = document.getElementById("newline");
+nl.onsubmit = async (e) => { e.preventDefault(); const l = nl.l.value.trim().toUpperCase(); if (!l) return; await save(d => { if (!d.lines.includes(l)) d.lines.push(l); }); nl.reset(); redo(); };
+mount(d => {
+  const by = (s) => d.jobs.filter(j => j.status === s).length;
+  const lines = [...new Set([...d.lines, ...d.jobs.map(j => j.line)])];
+  return el("div", null,
+    el("div", "chips", chip("open", "info", by("open")), chip("on hold", by("hold") ? "warn" : "", by("hold")), chip("ready", "ok", by("ready")), chip("done", "", by("done"))),
+    lines.length ? el("div", "grid", lines.map(l => box(l, d.jobs.filter(j => j.line === l)))) : empty("warehouse", "No lines yet", "Add a line above, then add its jobs."));
+});
+</script></body></html>

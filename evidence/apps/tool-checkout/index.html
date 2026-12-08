@@ -1,0 +1,68 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tool Checkout Board</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head><body><main class="page">
+<div class="head"><div><h1>Tool Checkout Board</h1><p class="sub">What is out, who has it, and since when. Crew and foremen can check tools out and back in; anything out more than 3 days is flagged.</p></div><div class="tools"><button class="btn" id="showall" type="button">Show all tools</button></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p>
+</main><script>
+const { el, icon, chip, empty, heading, say, save, mount } = Ergon;
+const PEOPLE = ["Hank", "Dee", "Marcus", "Priya"];
+const TODAY = new Date();
+const iso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const daysOut = (since) => Math.max(0, Math.floor((TODAY - new Date(since + "T00:00:00")) / 86400000));
+const fmtDate = (s) => new Date(s + "T00:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const toolLabel = (t) => t.number + " · " + t.name;
+function checkoutForm(t) {
+  const f = el("form", "form");
+  const who = el("select", { name: "who", "aria-label": "Who has " + toolLabel(t) }, [el("option", { value: "" }, "Who has it?"), ...PEOPLE.map(p => el("option", { value: p }, p))]);
+  const job = el("input", { name: "job", placeholder: "Job, like Job 112 Maple St", maxlength: 120, "aria-label": "Job for " + toolLabel(t) });
+  const btn = el("button", { class: "btn primary", type: "submit" }, icon("arrow"), "Check out");
+  f.append(who, job, btn);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const person = who.value, j = job.value.trim();
+    if (!person || !j) { say("Choose who has it and enter the job."); return; }
+    await save(d => {
+      const rec = d.tools.find(x => x.id === t.id);
+      rec.status = "out"; rec.holder = person; rec.job = j; rec.checkedOut = iso(new Date());
+      d.events.push({ id: crypto.randomUUID(), toolId: t.id, type: "out", person, job: j, date: iso(new Date()) });
+    });
+    say(toolLabel(t) + " checked out to " + person + " for " + j + ".");
+    Ergon.redraw();
+  };
+  return f;
+}
+function outRow(t) {
+  const n = daysOut(t.checkedOut);
+  const late = n > 3;
+  const back = el("button", { class: "btn", type: "button" }, icon("check"), "Mark back");
+  back.onclick = async () => {
+    await save(d => {
+      const rec = d.tools.find(x => x.id === t.id);
+      d.events.push({ id: crypto.randomUUID(), toolId: t.id, type: "back", person: rec.holder, job: rec.job, date: iso(new Date()) });
+      rec.status = "in"; rec.holder = ""; rec.job = ""; rec.checkedOut = "";
+    });
+    say(toolLabel(t) + " marked back.");
+    Ergon.redraw();
+  };
+  return el("li", "row",
+    el("span", null, icon(late ? "alert" : "clock")),
+    el("div", "main", el("b", null, toolLabel(t)), el("small", null, t.holder + " · " + t.job + " · since " + fmtDate(t.checkedOut) + " · " + n + (n === 1 ? " day" : " days"))),
+    el("div", "end", late ? chip("over 3 days", "bad") : chip(n + (n === 1 ? " day" : " days"), n >= 3 ? "warn" : "info"), back));
+}
+function inRow(t) {
+  return el("li", "row", el("span", null, icon("check-circle")), el("div", "main", el("b", null, toolLabel(t)), el("small", null, "In the shop")), el("div", "end", checkoutForm(t)));
+}
+function render(data) {
+  const out = data.tools.filter(t => t.status === "out").sort((a, b) => daysOut(b.checkedOut) - daysOut(a.checkedOut));
+  const inn = data.tools.filter(t => t.status !== "out").sort((a, b) => a.number.localeCompare(b.number));
+  const late = out.filter(t => daysOut(t.checkedOut) > 3);
+  const showAll = document.getElementById("showall").dataset.show === "1";
+  return el("div", null,
+    el("div", "chips", chip("out", out.length ? "info" : "", out.length), chip("over 3 days", late.length ? "bad" : "", late.length), chip("in", "ok", inn.length)),
+    el("section", "section", heading("clock", "Out now", out.length),
+      out.length ? el("ul", "list", out.map(outRow)) : empty("check-circle", "Nothing is out", "Checked-out tools will appear here with who has them and since when.")),
+    el("section", "section", heading("wrench", showAll ? "All tools in the shop" : "In the shop", inn.length),
+      showAll ? (inn.length ? el("ul", "list", inn.map(inRow)) : empty("wrench", "No tools in the shop", "Every tool is currently out.")) : el("div", "row", el("div", "main", el("small", null, inn.length + " tools are in. Use Show all tools to check one out.")))));
+}
+document.getElementById("showall").onclick = (e) => { e.currentTarget.dataset.show = e.currentTarget.dataset.show === "1" ? "0" : "1"; e.currentTarget.textContent = e.currentTarget.dataset.show === "1" ? "Hide in-shop tools" : "Show all tools"; Ergon.redraw(); };
+mount(render);
+</script></body></html>

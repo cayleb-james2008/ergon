@@ -18,6 +18,7 @@ macro_rules! lock_file {
 }
 
 pub mod agent_identity;
+pub mod appkit;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
@@ -3350,6 +3351,10 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
             _ => "Looking through the company files".to_string(),
         },
         "board" => "Checking the warehouse board".to_string(),
+        "company_app" => match args["action"].as_str() {
+            Some("build") => "Building a company app".to_string(),
+            _ => "Looking up how company apps are built".to_string(),
+        },
         "query_company_db" => "Looking through the company records".to_string(),
         "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {

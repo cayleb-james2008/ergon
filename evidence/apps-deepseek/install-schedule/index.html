@@ -1,0 +1,120 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Crew Week Planner</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page"><div class="head"><div><h1>Crew Week Planner</h1><p class="sub">Monday to Friday installs for Crew A, Crew B and Crew C. The office and crew leads add installs, move them to another day or crew, and mark status.</p></div><div class="tools"></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p></main>
+<script>
+const { el, icon, chip, empty, heading, say, save, mount } = Ergon;
+const CREWS = ['Crew A','Crew B','Crew C'];
+const STATUS = ['scheduled','on site','done','delayed'];
+const TONE = {scheduled:'', 'on site':'info', done:'ok', delayed:'bad'};
+const LABEL = {scheduled:'Scheduled', 'on site':'On site', done:'Done', delayed:'Delayed'};
+const NEXT = {scheduled:'on site', 'on site':'done', done:'scheduled', delayed:'scheduled'};
+const NEXT_LABEL = {scheduled:'Mark on site', 'on site':'Mark done', done:'Reopen', delayed:'Back to scheduled'};
+function iso(d){ return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function parse(s){ const p = s.split('-').map(Number); return new Date(p[0], p[1]-1, p[2]); }
+function monday(){ const t = new Date(); const d = new Date(t.getFullYear(), t.getMonth(), t.getDate()); d.setDate(d.getDate() - ((d.getDay()+6)%7)); return iso(d); }
+function addDays(s, n){ const d = parse(s); d.setDate(d.getDate()+n); return iso(d); }
+function shortDay(s){ return parse(s).toLocaleDateString('en-US', {weekday:'short', day:'numeric'}); }
+function installRow(inst, dates){
+  const row = el('div','row');
+  const main = el('div','main');
+  main.append(el('b', null, inst.customer || 'Untitled install'));
+  main.append(el('small', null, [inst.crew, inst.address, inst.work].filter(Boolean).join(' \u00b7 ')));
+  const tags = el('div','chips');
+  tags.append(chip(LABEL[inst.status] || inst.status, TONE[inst.status] || ''));
+  main.append(tags);
+  const end = el('div','end');
+  const move = el('select', {'aria-label':'Move ' + inst.customer});
+  CREWS.forEach(function(c){ dates.forEach(function(d){
+    const o = el('option', {value: c + '|' + d}, c + ' \u00b7 ' + shortDay(d));
+    if(inst.crew === c && inst.day === d){ o.selected = true; }
+    move.append(o);
+  }); });
+  move.addEventListener('change', async function(){
+    const parts = move.value.split('|');
+    await save(function(x){ const t = (x.installs || []).find(function(i){ return i.id === inst.id; }); if(t){ t.crew = parts[0]; t.day = parts[1]; } });
+    say(inst.customer + ' moved to ' + parts[0] + ' on ' + shortDay(parts[1]) + '.');
+    Ergon.redraw();
+  });
+  const mark = el('button', {class:'btn', type:'button'}, NEXT_LABEL[inst.status] || 'Mark on site');
+  mark.addEventListener('click', async function(){
+    const nx = NEXT[inst.status] || 'scheduled';
+    await save(function(x){ const t = (x.installs || []).find(function(i){ return i.id === inst.id; }); if(t){ t.status = nx; } });
+    say(inst.customer + ' is now ' + LABEL[nx].toLowerCase() + '.');
+    Ergon.redraw();
+  });
+  const del = el('button', {class:'btn quiet icon', type:'button', 'aria-label':'Remove ' + inst.customer}, icon('trash'));
+  del.addEventListener('click', async function(){
+    await save(function(x){ x.installs = (x.installs || []).filter(function(i){ return i.id !== inst.id; }); });
+    say(inst.customer + ' removed.');
+    Ergon.redraw();
+  });
+  end.append(move, mark, del);
+  row.append(main, end);
+  return row;
+}
+function addBox(dates, weekOf){
+  const box = el('section','box');
+  box.append(el('header', null, el('h3', null, 'Add an install'), icon('plus')));
+  const form = el('form','form');
+  const customer = el('input', {type:'text', placeholder:'Customer', 'aria-label':'Customer'});
+  const address = el('input', {type:'text', placeholder:'Site address', 'aria-label':'Site address'});
+  const work = el('input', {type:'text', placeholder:'What is being installed', 'aria-label':'What is being installed'});
+  const crew = el('select', {'aria-label':'Crew'});
+  CREWS.forEach(function(c){ crew.append(el('option', {value:c}, c)); });
+  const day = el('select', {'aria-label':'Day'});
+  dates.forEach(function(d){ day.append(el('option', {value:d}, shortDay(d))); });
+  const add = el('button', 'primary', 'Add install');
+  form.append(customer, address, work, crew, day, add);
+  form.addEventListener('submit', async function(e){
+    e.preventDefault();
+    const name = customer.value.trim();
+    if(!name){ say('Add the customer name first.'); customer.focus(); return; }
+    await save(function(x){
+      x.weekOf = x.weekOf || weekOf;
+      x.installs = x.installs || [];
+      x.installs.push({id: crypto.randomUUID(), customer: name, address: address.value.trim(), work: work.value.trim(), crew: crew.value, day: day.value, status: 'scheduled'});
+    });
+    say('Added ' + name + '.');
+    Ergon.redraw();
+  });
+  box.append(form);
+  return box;
+}
+function render(data){
+  const weekOf = data.weekOf || monday();
+  const dates = [0,1,2,3,4].map(function(n){ return addDays(weekOf, n); });
+  const installs = data.installs || [];
+  const wrap = el('div');
+  const chips = el('div','chips');
+  chips.append(chip(installs.length + (installs.length === 1 ? ' install' : ' installs'), ''));
+  STATUS.forEach(function(s){
+    const n = installs.filter(function(i){ return i.status === s; }).length;
+    if(n){ chips.append(chip(n + ' ' + LABEL[s].toLowerCase(), TONE[s])); }
+  });
+  wrap.append(chips, addBox(dates, weekOf));
+  const sec = el('section','section');
+  sec.append(heading('calendar', 'Week of ' + shortDay(weekOf), installs.length));
+  if(!installs.length){
+    sec.append(empty('calendar', 'Nothing planned this week', 'Add the first install with the form above: customer, site address, what is being installed, crew and day.'));
+    wrap.append(sec);
+    return wrap;
+  }
+  const grid = el('div','grid');
+  dates.forEach(function(date){
+    const list = installs.filter(function(x){ return x.day === date; }).sort(function(a, b){ return CREWS.indexOf(a.crew) - CREWS.indexOf(b.crew) || String(a.customer).localeCompare(String(b.customer)); });
+    const late = list.filter(function(x){ return x.status === 'delayed'; }).length;
+    const box = el('section','box' + (late ? ' attn' : ''));
+    box.append(el('header', null, el('h3', null, shortDay(date)), icon('calendar'), late ? chip(late + ' delayed','bad') : chip(String(list.length),'')));
+    const rows = el('div','rows');
+    if(!list.length){ rows.append(el('p','sub','Nothing scheduled')); }
+    list.forEach(function(inst){ rows.append(installRow(inst, dates)); });
+    box.append(rows);
+    grid.append(box);
+  });
+  sec.append(grid);
+  wrap.append(sec);
+  return wrap;
+}
+mount(render);
+</script></body></html>

@@ -1,0 +1,15 @@
+{
+ "crews": [
+  "Crew A",
+  "Crew B",
+  "Crew C"
+ ],
+ "days": [
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday"
+ ],
+ "installs": []
+}

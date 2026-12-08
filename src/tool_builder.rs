@@ -693,6 +693,9 @@ pub fn settle_tool_offer_decision(
     decision: &Value,
     approve: bool,
 ) -> String {
+    if decision["app_slug"].is_string() {
+        return crate::appkit::settle(root_data_dir, person_data_dir, library, decision, approve);
+    }
     let Some(pkg_id) = decision["tool_package_id"]
         .as_str()
         .filter(|s| !s.is_empty())

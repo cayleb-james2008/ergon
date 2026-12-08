@@ -1,0 +1,12 @@
+{
+ "passed": 51,
+ "total": 52,
+ "failed": [
+  {
+   "view": "desk-light",
+   "name": "no [object Object], undefined or NaN on screen",
+   "ok": false,
+   "note": ""
+  }
+ ]
+}

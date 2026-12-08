@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
+import { ToolFrame } from "@/views/ToolFrame";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
 import { SkyArt } from "@/views/SkyArt";
@@ -36,6 +37,8 @@ export type Decision = {
   /** A paused question with named answers. */
   input_mode?: string;
   choices?: string[];
+  /** A new company app: its draft page, shown on the card before the yes. */
+  preview_url?: string;
 };
 type Offer = { id: string; title: string; detail: string };
 type Done = {
@@ -230,6 +233,7 @@ export function Today({
         // On a question with named answers, "Not now" is not a no: it asks again later.
         onNo={() => answer(`${path}/${d.kind === "checkpoint" && d.input_mode === "choice" ? "later" : "deny"}`)}
       >
+        {d.preview_url && <ToolFrame name={d.summary} url={d.preview_url} className="mt-2 h-72 w-full rounded-xl border border-hairline bg-surface" />}
         {tried && (
           <div className="-mx-2 mt-1">
             <FilePreviewTrigger file={tried} />

@@ -1,0 +1,48 @@
+{
+  "app": "tool-checkout",
+  "role": "Hank, shop foreman at a framing crew",
+  "passed": false,
+  "checks": {
+    "read the build guide": true,
+    "asked a round of questions first": true,
+    "left a Would this help card with a preview": true,
+    "page and example data are served": true,
+    "passes the browser grade": false,
+    "in the company library after yes": true,
+    "live page served after yes": true
+  },
+  "grade": "node:internal/modules/run_main:111\n    triggerUncaughtException(\n    ^\n\npage.screenshot: Timeout 60000ms exceeded.\nCall log:\n  - taking page screenshot\n  - waiting for fonts to load...\n  - fonts loaded\n\n    at /home/cayleb/Work/scratch/ergon-app-proof/scripts/app-grade.mjs:72:11 {\n  log: [\n    '  - taking page screenshot',\n    '  - waiting for fonts to load...',\n    '  - fonts loaded'\n  ],\n  name: 'TimeoutError'\n}\n\nNode.js v26.14.0",
+  "conversation": [
+    {
+      "who": "employee",
+      "text": "guys keep walking off with the nail guns and saws and nobody knows who has what. can you build a thing for checking tools in and out"
+    },
+    {
+      "who": "ergon",
+      "seconds": 451.9,
+      "tools": [
+        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam",
+        "Tool: query_company_db\n{\"limit\":100,\"rows\":[{\"author\":\"ergon\",\"builtin\":true,\"description\":\"Formats a title and structured section blocks into a finished Markdown document in the workspace.\",\"id\":\"write-document\",\"kind\":\"skill\",\"name\":\"Write Document\",\"version\":1},{\"author\":\"ergon\",\"builtin\":true,\"d",
+        "Tool: query_company_db\n{\"limit\":50,\"rows\":[{\"id\":\"default\",\"name\":\"You\",\"role\":\"\"},{\"id\":\"pat-owner\",\"name\":\"Pat Owner\",\"role\":\"admin\"},{\"id\":\"employee\",\"name\":\"Employee\",\"role\":\"office\"},{\"id\":\"coworker\",\"name\":\"Coworker\",\"role\":\"office\"}],\"table\":\"people\",\"total\":4}",
+        "Tool: query_company_db\n{\"limit\":50,\"rows\":[],\"table\":\"work\",\"total\":0}",
+        "Tool: board\n{\"job_count\":10,\"lines\":[{\"jobs\":[{\"details\":\"Panels short by 2\",\"id\":\"sample-1\",\"initials\":\"\",\"line\":\"A\",\"revision\":1,\"status\":\"open\",\"title\":\"Harbor Dental, 14 workstations\",\"updated_by\":\"\",\"updated_ms\":0},{\"details\":\"\",\"id\":\"sample-2\",\"initials\":\"\",\"line\":\"A\",\"revision\":1,\"status\":\"re",
+        "Tool: company_app\nerror: ask first: nothing was built. Reply now with {\"done\": true, \"summary\": \"<your questions>\"}: at most 3 plain questions covering who uses it and what they decide from it, the real names and values they use today (customers, people, tools, vendors, statuses, a typical row), and"
+      ],
+      "text": "Three quick questions and then I'll build it \u2014 the tool needs your real names in it, not my guesses.\n\n- Who's on the crew and what do I call them in the list (first names are fine \u2014 Dana, Tom, Ray...)?\n- What tools should be in it on day one, and do they have a number or tag on them (e.g. \"Paslode framing nailer \u2014 NG-01\")?\n- How does the shop track it today \u2014 a paper sign-out sheet, a whiteboard, or nothing at all? If you have a photo or a spreadsheet, point me at it and I'll read it instead.\n\nWhat I'm building: one page in Ergon that anyone opens, types their name, picks a tool and hits Check out \u2014 the list then shows who has it and how many days it's been gone, with a Check in button when it comes back, plus a running log of who took what and when. Short answer is enough, I'll fill in the rest."
+    },
+    {
+      "who": "employee",
+      "text": "Crew is Hank, Dee, Marcus, Priya \u2014 first names are fine. Not Dana, Tom, or Ray.\n\nDay one: about 25 tools \u2014 nail guns, saws, ladders, levels, and a laser. Each has a name and a number like T-14.\n\nToday I track it by typing who has the tool and which job it\u2019s on; when it comes back I mark it back. No photos, no barcodes, no spreadsheet. Jobs are named like Job 112 Maple St, so the job needs to be in the check-out."
+    },
+    {
+      "who": "ergon",
+      "seconds": 456.1,
+      "tools": [
+        "Tool: company_app\n# Building a company app (Ergon house style)\n\nA company app is ONE html page that the whole company opens inside Ergon (right panel), with its data in one shared JSON document. You write the page; the house style and kit do the rest.\n\nThe tool is always `company_app`; the app's nam",
+        "Tool: company_app\nbuilt \"Tool Check-In / Check-Out\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview (/api/company/apps/tool-check-in-check-out/?draft=1); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows.",
+        "Tool: update_memory\nmemory updated: - Crew first names: Hank, Dee, Marcus, Priya. Tracks tool sign-out by typing who has the tool and which job it's on; jobs named like 'Job 112 Maple St'. ~25 tools, each with a name and number like T-14 (nail guns, saws, ladders, levels, one laser). No barcodes, ph"
+      ],
+      "text": "Built it \u2014 **Tool Check-In / Check-Out**, one page the crew opens in Ergon. A \"Would this help?\" card with a live preview is waiting for you; approve it and it's shared for everyone.\n\nHow it works the way you described it:\n- **Check out:** pick the tool from a dropdown of everything in the shop, pick who has it (Hank, Dee, Marcus, Priya), type the job \u2014 \"Job 112 Maple St\" \u2014 and hit Check out. The job is required, so nothing goes out unattributed.\n- **Top of the screen:** how many are out, how many are in the shop, and a red count of anything out 7+ days.\n- **Out on jobs:** each line shows the tool number and name, who has it, the job it's on, and how many days it's been gone, with a **Back in** button.\n- **In the shop:** searchable by number or name, with a \"Take out\" button that sets up the check-out for you.\n- **Recent activity:** running log of who took what and who brought it back, newest first.\n\nI loaded your full day-one list \u2014 25 tools, T-01 to T-25 across nail guns, saws, ladders, levels and the Bosch laser, with a few realistic open check-outs so the screen isn't empty. Tool names and numbers are my stand-ins, so if your real ones differ, send me the actual list and I'll swap them in.\n\nOne thing to decide once it's approved before it does its job: someone has to be willing to update it \u2014 the seven-day flag only works if the crew checks in when a tool comes back."
+    }
+  ]
+}

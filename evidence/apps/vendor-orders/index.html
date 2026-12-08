@@ -1,0 +1,49 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open PO Tracker</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css"><script src="/api/company/appkit/kit.js"></script></head>
+<body><main class="page"><div class="head"><div><h1>Open PO Tracker</h1><p class="sub">Purchasing and office staff see late POs first and update status in one click.</p></div><div class="tools"><button class="btn" id="showAll">Show all</button></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p></main><script>
+const { el, icon, chip, empty, heading, say, save, mount } = Ergon;
+const statuses = ["open", "confirmed", "late", "received"];
+const statusTone = { open: "info", confirmed: "ok", late: "bad", received: "" };
+const statusRank = { late: 0, open: 1, confirmed: 2, received: 3 };
+let filter = "late-first";
+function dateText(v) { return v || "No promised date"; }
+function isLate(po) { return po.status !== "received" && po.promisedDate && po.promisedDate < new Date().toISOString().slice(0,10); }
+function poRow(po) {
+  const controls = el("div", "end", ...statuses.filter(s => s !== po.status).map(s => el("button", "btn quiet icon", { "aria-label": "Mark PO " + po.poNumber + " as " + s, title: "Mark as " + s, onclick: async () => { await save(d => { const r = d.pos.find(x => x.id === po.id); if (r) r.status = s; }); say("PO " + po.poNumber + " marked " + s + "."); Ergon.redraw(); } }, icon(s === "received" ? "check-circle" : s === "late" ? "alert" : s === "confirmed" ? "check" : "clock"))));
+  return el("li", "", el("div", "main", el("b", "", po.poNumber + " · " + po.vendor), el("small", "", "Item: " + po.item + " · Promised: " + dateText(po.promisedDate)), el("div", "chips", chip(po.status, statusTone[po.status]), isLate(po) ? chip("past promised date", "bad") : null)), controls);
+}
+function render(data) {
+  const pos = [...(data.pos || [])];
+  const late = pos.filter(isLate).length;
+  const open = pos.filter(p => p.status === "open").length;
+  const confirmed = pos.filter(p => p.status === "confirmed").length;
+  const received = pos.filter(p => p.status === "received").length;
+  let shown = pos;
+  if (filter === "late") shown = pos.filter(isLate);
+  else if (filter === "open") shown = pos.filter(p => p.status === "open");
+  else if (filter === "confirmed") shown = pos.filter(p => p.status === "confirmed");
+  else if (filter === "received") shown = pos.filter(p => p.status === "received");
+  else shown.sort((a,b) => (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9) || String(a.promisedDate || "9999").localeCompare(String(b.promisedDate || "9999")));
+  const addForm = el("form", "form", el("div", "field", el("label", "", "PO number"), el("input", "", { name: "poNumber", required: true, placeholder: "PO-1000" })), el("div", "field", el("label", "", "Vendor"), el("input", "", { name: "vendor", required: true, placeholder: "Vendor" })), el("div", "field", el("label", "", "Item ordered"), el("input", "", { name: "item", required: true, placeholder: "Item" })), el("div", "field", el("label", "", "Promised date"), el("input", "", { type: "date", name: "promisedDate", required: true })), el("button", "primary", { type: "submit" }, icon("plus"), " Add PO"));
+  addForm.onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(addForm);
+    const poNumber = String(f.get("poNumber") || "").trim();
+    const vendor = String(f.get("vendor") || "").trim();
+    const item = String(f.get("item") || "").trim();
+    const promisedDate = String(f.get("promisedDate") || "").trim();
+    if (!poNumber || !vendor || !item || !promisedDate) return;
+    await save(d => { d.pos.push({ id: crypto.randomUUID(), poNumber, vendor, item, promisedDate, status: "open" }); });
+    addForm.reset();
+    filter = "late-first";
+    say("Added PO " + poNumber + " as open.");
+    Ergon.redraw();
+  };
+  const filterButtons = el("div", "chips", el("button", "btn" + (filter === "late-first" ? " primary" : ""), { onclick: () => { filter = "late-first"; Ergon.redraw(); } }, "Late first"), el("button", "btn" + (filter === "late" ? " primary" : ""), { onclick: () => { filter = "late"; Ergon.redraw(); } }, "Late"), el("button", "btn" + (filter === "open" ? " primary" : ""), { onclick: () => { filter = "open"; Ergon.redraw(); } }, "Open"), el("button", "btn" + (filter === "confirmed" ? " primary" : ""), { onclick: () => { filter = "confirmed"; Ergon.redraw(); } }, "Confirmed"), el("button", "btn" + (filter === "received" ? " primary" : ""), { onclick: () => { filter = "received"; Ergon.redraw(); } }, "Received"));
+  const list = shown.length ? el("ul", "list", ...shown.map(poRow)) : empty("clipboard", "No POs in this view", "Add a PO below or choose another filter.");
+  return el("div", "", el("div", "chips", chip(late + " late", "bad"), chip(open + " open", "info"), chip(confirmed + " confirmed", "ok"), chip(received + " received")), el("section", "section", heading("clipboard", "Purchase orders", pos.length), filterButtons, list), el("section", "section", heading("plus", "Add a purchase order"), el("div", "box", addForm)));
+}
+document.getElementById("showAll").onclick = () => { filter = "late-first"; Ergon.redraw(); };
+mount(render);
+</script></body></html>
