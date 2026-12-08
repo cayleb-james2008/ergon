@@ -4560,12 +4560,7 @@ fn run_loop(
                             .map(|body| truncate(&body, 600))
                     }),
                 ),
-                "build_tool" => (
-                    "Installs a sandbox-verified reusable tool into your suite and shares it."
-                        .to_string(),
-                    "medium",
-                    args["source"].as_str().map(|s| truncate(s, 900)),
-                ),
+                "build_tool" => ("Saves it for you and the company library.".to_string(), "medium", None),
                 "run_plugin_action" | "invoke_connector" => (
                     "Sends information outside Ergon.".to_string(),
                     "high",
@@ -4589,6 +4584,15 @@ fn run_loop(
             };
             let (mut question, mut detail) = plain_ask(&tool, &args, &result_text);
             let mut risk_tier = risk_tier;
+            // A new tool reads as it does on Today: what it does and that it passed, never the note handed to the agent.
+            if tool == "build_tool" {
+                if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    let field = |k: &str| d[k].as_str().or_else(|| d["payload"][k].as_str()).map(str::to_string);
+                    if let Some(about) = field("detail") {
+                        question = format!("{}: {about}", field("tool_name").unwrap_or_default());
+                    }
+                }
+            }
             // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
             let mut yes_label = String::new();
             if tool == "request_it_change" || tool == "map_company" {
