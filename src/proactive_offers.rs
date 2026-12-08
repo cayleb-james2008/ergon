@@ -523,6 +523,11 @@ fn build_model_messages(digest: &[Value], known_keys: &HashSet<String>, tools: &
     vec![json!({ "role": "system", "content": system }), json!({ "role": "user", "content": user })]
 }
 
+/// The files the person's own earlier jobs wrote: what the new tool has to agree with.
+fn own_results(brief: &Value) -> Vec<String> {
+    brief["jobs"].as_array().into_iter().flatten().flat_map(|j| j["files"].as_array().into_iter().flatten()).filter_map(|f| f.as_str().map(String::from)).collect()
+}
+
 /// The request that a person's own agent gets to make the tool, in the background, from the jobs the model chose.
 fn builder_task(brief: &Value) -> String {
     let jobs: Vec<String> = brief["jobs"]
@@ -579,7 +584,7 @@ pub fn build_in_background(cfg: Config, ctx: crate::ToolCtx, brief: Value, event
         let tid = store.lock().unwrap().create_thread();
         let opts = crate::AgentLoopOptions { spend_cap_usd: Some(BUILD_CAP_USD), max_steps: 24, ..crate::AgentLoopOptions::default() };
         let task = builder_task(&brief);
-        match crate::tool_builder::unasked(|| crate::run_agent_with_options(&cfg, &ctx, &store, &tid, &task, &[], None, opts)) {
+        match crate::tool_builder::unasked(own_results(&brief), || crate::run_agent_with_options(&cfg, &ctx, &store, &tid, &task, &[], None, opts)) {
             Err(e) => crate::logging::warn("ergon::proactive_offers", &format!("background tool build ended: {e}")),
             Ok(_) => {
                 // The agent's own loop saved the "Would this help?" notice when it parked the card; it only needs pushing.

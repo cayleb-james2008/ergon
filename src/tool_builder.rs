@@ -14,19 +14,62 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 thread_local! {
-    static UNASKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    // Set while Ergon builds a tool on its own: the person's own earlier results (workspace paths) the tool must reproduce.
+    static UNASKED: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Runs `f` as work Ergon started by itself: a tool it makes then always waits for a yes, with a try-out to look at.
-pub fn unasked<T>(f: impl FnOnce() -> T) -> T {
-    UNASKED.with(|c| c.set(true));
+/// Runs `f` as work Ergon started by itself: a tool it makes then always waits for a yes, with a try-out to look at,
+/// and that try-out must make the figures of one of `own_results`, the person's own earlier results of the job.
+pub fn unasked<T>(own_results: Vec<String>, f: impl FnOnce() -> T) -> T {
+    UNASKED.with(|c| *c.borrow_mut() = Some(own_results));
     let out = f();
-    UNASKED.with(|c| c.set(false));
+    UNASKED.with(|c| *c.borrow_mut() = None);
     out
 }
 
 pub fn is_unasked() -> bool {
-    UNASKED.with(|c| c.get())
+    UNASKED.with(|c| c.borrow().is_some())
+}
+
+/// The numbers in a text as hundredths, so 62.5, 62.50 and 62.5000 agree. `decimals_only` leaves out whole numbers.
+fn figures(text: &str, decimals_only: bool) -> std::collections::BTreeSet<i64> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .map(|t| t.trim_matches('.'))
+        .filter(|t| !t.is_empty() && t.matches('.').count() <= 1 && (!decimals_only || t.contains('.')))
+        .filter_map(|t| t.parse::<f64>().ok())
+        .map(|x| (x * 100.0).round() as i64)
+        .collect()
+}
+
+/// What a tool Ergon made on its own made on a copy of the newest file must agree with the person's own earlier result:
+/// a tool that reads 41.5 as 41.05 never reaches a card. Passes when no own result has decimal figures to compare.
+/// shortcut: a thousands comma ("5,956.90") reads as two figures, so such a result may be refused; upgrade when one shows up.
+pub fn reproduces_own_result(cfg: &Config, made_text: &str) -> Result<(), String> {
+    let own = UNASKED.with(|c| c.borrow().clone()).unwrap_or_default();
+    let made = figures(made_text, false);
+    let mut closest: Option<(String, Vec<i64>)> = None;
+    for rel in own {
+        let Ok(path) = sandbox_path(&cfg.workspace_dir, &rel) else { continue };
+        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        let want = figures(&text, true);
+        if want.is_empty() {
+            continue;
+        }
+        let missing: Vec<i64> = want.difference(&made).copied().collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        if closest.as_ref().is_none_or(|(_, m)| missing.len() < m.len()) {
+            closest = Some((rel, missing));
+        }
+    }
+    match closest {
+        None => Ok(()),
+        Some((rel, missing)) => {
+            let figs: Vec<String> = missing.iter().take(6).map(|n| format!("{}.{:02}", n / 100, n % 100)).collect();
+            Err(format!("The try-out does not agree with your person's own earlier result {rel}: it lacks {}. Read that file and the input again, fix the tool so it makes the same figures, then call build_tool again.", figs.join(", ")))
+        }
+    }
 }
 
 static SANDBOX_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -801,6 +844,14 @@ mod tests {
     use std::sync::atomic::AtomicU64;
 
     static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn figures_agree_however_they_are_written() {
+        assert_eq!(figures("Folding chair,39,41.5,1600.95", false), figures("chair 41.50 39 1600.950", false));
+        assert!(figures("41.5", true).contains(&4150) && !figures("41.05", true).contains(&4150));
+        assert!(figures("7 and 2026-12-03", true).is_empty(), "whole numbers and dates are not decimal figures");
+        assert!(figures("7", false).contains(&700), "a tool may print 7 where the person wrote 7.00");
+    }
 
     #[test]
     fn a_code_name_reads_as_words_and_keeps_its_id() {

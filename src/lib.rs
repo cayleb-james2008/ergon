@@ -2210,13 +2210,20 @@ fn system_prompt_for_session(
     // Only an existing library: loading a missing one would write the seed file from a prompt build.
     if let Some(t) = task.filter(|t| !t.trim().is_empty() && library::Library::path(&root_dir).is_file()) {
         let lib = library::Library::load(&root_dir);
-        let matches: Vec<&library::LibraryItem> = lib
+        let (mine, matches): (Vec<&library::LibraryItem>, Vec<&library::LibraryItem>) = lib
             .ranked(t)
             .into_iter()
-            .filter(|(n, i)| *n >= 2 && !i.builtin && !suite_items.iter().any(|s| s.id == i.id))
-            .take(3)
+            .filter(|(n, i)| *n >= 2 && !i.builtin)
             .map(|(_, i)| i)
-            .collect();
+            .partition(|i| suite_items.iter().any(|s| s.id == i.id));
+        // A tool already in their suite that fits the task is named first: an agent with a habit of doing it by hand needs to be told.
+        let mine: Vec<&library::LibraryItem> = mine.into_iter().filter(|i| i.kind == "tool").take(2).collect();
+        format_suite_items(
+            &mut suite_block,
+            "\n         YOUR SUITE ALREADY HAS A TOOL FOR THIS TASK (call it first, by id, then check its answer; do not do the task by hand):\n",
+            &mine,
+        );
+        let matches: Vec<&library::LibraryItem> = matches.into_iter().take(3).collect();
         format_suite_items(
             &mut suite_block,
             "\n         COMPANY LIBRARY TOOLS THAT MAY ALREADY DO THIS TASK (install_item, then call by id, before doing it by hand):\n",

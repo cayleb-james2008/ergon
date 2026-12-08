@@ -2258,6 +2258,11 @@ pub fn execute_tool_full(
                 None
             } else {
                 let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+                // On Ergon's own, the try-out is checked against the person's own earlier result before any card.
+                if unasked {
+                    let made_text: String = made.iter().filter_map(|m| std::fs::read_to_string(cfg.workspace_dir.join(m)).ok()).fold(out.clone(), |a, t| a + "\n" + &t);
+                    tool_builder::reproduces_own_result(cfg, &made_text)?;
+                }
                 let out = truncate(out.trim(), 300);
                 // The card names what the try-out made and opens it; the agent also sees the tool's answer.
                 let (card, agent) = match made.first() {

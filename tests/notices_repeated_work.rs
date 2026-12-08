@@ -67,6 +67,12 @@ const TOOL: &str = r#"pub fn main(register) {
     `Wrote sales-by-category.csv\n${by}`
 }"#;
 
+// A first try that reads 3.35 as 3.05: the person's own results say otherwise, so no card comes of it.
+const WRONG_TOOL: &str = r#"pub fn main(register) {
+    host_workspace_write("sales-by-category.csv", "category,total\nbread,7\npastry,3.05\n");
+    `Wrote sales-by-category.csv`
+}"#;
+
 #[test]
 fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-data").join(format!("notice-{}", std::process::id()));
@@ -85,6 +91,7 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
         offer,
         json!({"tool": "learn_task", "args": {"task": "register export to category totals"}}),
         json!({"tool": "read_file", "args": {"path": "register-2026-12-03.csv"}}),
+        json!({"tool": "build_tool", "args": {"name": "Sales by category", "description": "Takes a register export and writes the total per category", "params": ["register"], "source": WRONG_TOOL, "tests": test, "try_on": ["register-2026-12-03.csv"]}}),
         json!({"tool": "build_tool", "args": {"name": "Sales by category", "description": "Takes a register export and writes the total per category", "params": ["register"], "source": TOOL, "tests": test, "try_on": ["register-2026-12-03.csv"]}}),
         json!({"done": true, "summary": "Built it; it waits for a yes."}),
         // Next time, after the yes: the person asks again and the agent runs the tool, then names the file it started from.
@@ -114,7 +121,7 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
         let register = format!("register-2026-12-0{d}.csv");
         let made = format!("sales-by-category-2026-12-0{d}.csv");
         std::fs::write(workspace.join(&register), format!("time,item,category,amount\n07:00,sourdough,bread,4.50\n07:10,croissant,pastry,3.{d}5\n07:20,baguette,bread,2.50\n")).unwrap();
-        std::fs::write(workspace.join(&made), "category,total\nbread,7.00\npastry,3.15\n").unwrap();
+        std::fs::write(workspace.join(&made), format!("category,total\nbread,7.00\npastry,3.{d}5\n")).unwrap();
         entries.push(json!({"ts": 1_000 + d, "task": format!("Total the sales per category in {register} and save it as {made}."), "summary": format!("Wrote {made}: bread 7.00, pastry 3.{d}5."), "files": [made], "thread_id": "main", "finished": true, "answered": false}));
     }
     std::fs::write(person.join("work.json"), json!({"entries": entries}).to_string()).unwrap();
@@ -135,6 +142,7 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     assert!(asked[0].contains("existing_tools") && asked[0].contains("\\\"n\\\":1"), "the model sees numbered jobs and what the company already has");
     assert!(!asked[0].contains("\\\"source\\\""), "it is no longer asked to write a program blind");
     assert!(asked[1].contains("Ergon, working on its own") && asked[1].contains("register-2026-12-03.csv") && asked[1].contains("Do not do the job again"), "the person's own agent gets the earlier jobs");
+    assert!(asked.iter().any(|r| r.contains("does not agree with your person's own earlier result") && r.contains("lacks 3.35")), "a try-out that disagrees with their own result is sent back, not offered");
     assert_eq!(card["summary"], "Would this help? New tool: Sales by category");
     assert!(card["detail"].as_str().unwrap().contains("Tried on copies of your files"), "{card}");
     assert_eq!(card["path"], "tries/sales-by-category/sales-by-category.csv", "the card opens the try-out");
@@ -181,6 +189,8 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("Wrote sales-by-category.csv") && body.contains("pastry,3.4"), "the library tool ran: {body}");
     assert!(!body.contains("did not write"), "naming the file the tool read is not a claim it wrote it: {body}");
+    let next_time = seen.lock().unwrap().iter().find(|r| r.contains("Category totals for register-2026-12-04.csv please")).cloned().unwrap_or_default();
+    assert!(next_time.contains("YOUR SUITE ALREADY HAS A TOOL FOR THIS TASK") && next_time.contains("sales-by-category"), "the tool that fits is named first, not left to be found");
     let (status, body, _) = http(app, "POST", "/api/chat", Some(&json!({"message": "Same for register-2026-12-04.csv, with the shared tool.", "thread_id": "main"}).to_string()), &cookie);
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("call it by its own name, sales-by-category"), "a tool tried as a connector is pointed back to its name: {body}");
