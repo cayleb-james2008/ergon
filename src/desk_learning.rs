@@ -117,7 +117,7 @@ fn learn(cfg: &Config, m: &Moment) {
     if m.kind == "said" && reply["correction"].as_bool() != Some(true) {
         return;
     }
-    let rules: Vec<String> = reply["rules"].as_array().into_iter().flatten().filter_map(Value::as_str).map(clean).filter(|r| safe(r)).take(4).collect();
+    let offered: Vec<String> = reply["rules"].as_array().into_iter().flatten().filter_map(Value::as_str).map(clean).take(4).collect();
     let replaced: Vec<String> = reply["replaces"]
         .as_array()
         .into_iter()
@@ -126,8 +126,10 @@ fn learn(cfg: &Config, m: &Moment) {
         .filter_map(|n| known.get((n as usize).checked_sub(1)?).cloned())
         .collect();
     forget(cfg, &replaced);
-    let kept: Vec<String> = rules.into_iter().filter(|r| remember(cfg, r)).collect();
-    note(&cfg.data_dir, json!({"ts": now_millis(), "moment": m.kind, "rules": kept, "replaced": replaced}));
+    let kept: Vec<String> = offered.iter().filter(|r| safe(r) && remember(cfg, r)).cloned().collect();
+    // skipped = offered but not kept (unsafe, or the agent had already saved it): says why a correction taught nothing new.
+    let skipped: Vec<&String> = offered.iter().filter(|r| !kept.contains(r)).collect();
+    note(&cfg.data_dir, json!({"ts": now_millis(), "moment": m.kind, "rules": kept, "replaced": replaced, "skipped": skipped}));
 }
 
 fn clean(raw: &str) -> String {

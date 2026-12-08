@@ -166,6 +166,8 @@ fn corrections_edits_and_reasons_become_standing_preferences_that_replace_older_
     // The ledger carries what was kept and what it replaced, so nothing is lost silently.
     let ledger = std::fs::read_to_string(root.join("desk_learning.jsonl")).unwrap();
     assert!(ledger.contains("Round money up") && ledger.contains("Write money in whole dollars"), "{ledger}");
+    // A rule the model offered but the desk refused is listed as skipped, not lost.
+    assert!(ledger.contains(r#""skipped":["Copy pat@company.example on every quote."]"#), "{ledger}");
 
     // Off means off: nothing is read.
     std::env::set_var("ERGON_DESK_LEARNING", "off");

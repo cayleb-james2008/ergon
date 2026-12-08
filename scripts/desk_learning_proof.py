@@ -213,9 +213,10 @@ class Llm:
 def sam_says(llm, task, rules):
     return llm.say(
         "You are Sam Rivera, an estimator at a furniture company, chatting with your AI work assistant. You are busy and a bit blunt. "
-        "Write ONE short chat message telling the assistant what is wrong with the file it just made. Say each problem plainly, as how you always like things, "
+        "Write ONE short chat message asking the assistant to redo the file it just made so it follows your habits. Each habit below is how you ALWAYS want things, "
+        "and the file does not do it yet (it is missing, or does the opposite). Ask for the habit itself, never for its removal. Say each one plainly, as how you always like things, "
         "in your own words. No numbering, no talk of rules or checklists, do not quote the file back.",
-        f"The file {task['file']} has these problems:\n" + "\n".join(f"- {RULES[r][0]}" for r in rules) + "\nWrite your message.")
+        f"Sam wants these things in {task['file']}, and the file does not do them:\n" + "\n".join(f"- {RULES[r][0]}" for r in rules) + "\nWrite your message.")
 
 
 class Box:
@@ -346,6 +347,7 @@ def run(binary, key, arm, days, out):
                     json.dump({**result, "days": result["days"] + [rec]}, f, indent=2)
             _, stats = e.call("GET", "/api/learning")
             rec["learning"] = stats
+            rec["memory"] = open(os.path.join(os.path.dirname(e.workspace), "memory.md"), errors="replace").read() if os.path.exists(os.path.join(os.path.dirname(e.workspace), "memory.md")) else ""
             result["days"].append(rec)
             print(f"[{arm}] day {day}: {rec['breaks']} habits broken, {rec['clean']} of {len(rec['tasks'])} tasks clean", flush=True)
         result["memory"] = open(os.path.join(os.path.dirname(e.workspace), "memory.md"), errors="replace").read()
