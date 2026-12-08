@@ -7,7 +7,8 @@ itself from the newest release (see README, "Versions and updates").
 ## Unreleased
 
 ### Fixed
-
+- **Your agent no longer saves habits it made up as your preferences.** It records a preference only when you said it or corrected it, and the move-file example no longer points at an `archive/` folder, so it stops filing old versions there unasked and then remembering that you "want" that.
+- **The new-tool card keeps its "Show exactly what will run" fold** after its title became "Keep this new tool?"; the weekly time test follows the new title.
 - **The first try-out of a new tool is fully cut off.** On Linux computers whose name lookups go through the system's resolver, a tool being tried out could still look names up, and so reach outside. It can no longer open any connection, including to other programs on the same computer.
 
 ## 0.51.11 - 2026-12-08

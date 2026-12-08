@@ -62,7 +62,7 @@ export function PermissionGateCard({
 
       {card.diff_preview &&
         // A command is code: it stays one click away instead of filling the card a person reads.
-        (/^Run .+\?/.test(card.summary) ? (
+        (/^Run .+\?/.test(card.summary) || card.title === "Keep this new tool?" ? (
           <details className="mt-2.5">
             <summary className="cursor-pointer text-sm text-ink-2">Show exactly what will run</summary>
             {preview}
