@@ -18,26 +18,93 @@ const KEEP_RUNS: usize = 2000;
 const KEEP_CARDS: usize = 4000;
 
 fn load(root: &Config) -> Value {
-    read(root, "measured.json", json!({"by_hand": {}, "runs": [], "cards": []}))
+    read(root, "measured.json", json!({"by_hand": {}, "mine": {}, "asked": [], "runs": [], "cards": []}))
 }
 
-/// What the person said the task takes by hand, in minutes; asked once when the task is learned.
+/// A number of minutes the way a model hands it over (a number or a string), if it is a sensible one.
+pub fn minutes_arg(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_str().and_then(|m| m.trim().parse().ok())).filter(|m| (1.0..=1440.0).contains(m))
+}
+
+/// What the person said the task takes by hand, in minutes; asked once when the task is learned. It counts for everyone who runs the task.
 pub fn set_by_hand(root: &Config, tool: &str, minutes: f64, person: &str) {
     if !(1.0..=1440.0).contains(&minutes) {
         return;
     }
-    locked(|| {
+    locked(root, || {
         let mut m = load(root);
         m["by_hand"][tool] = json!({"minutes": minutes, "by": person, "ts": now_millis()});
         write(root, "measured.json", &m);
     });
 }
 
+/// A task taught before its by-hand time was asked: what this one person says it takes them, asked on their next run. It also ends that question.
+pub fn set_mine(root: &Config, tool: &str, minutes: f64, person: &str) {
+    if !(1.0..=1440.0).contains(&minutes) {
+        return;
+    }
+    locked(root, || {
+        let mut m = load(root);
+        m["mine"][tool][person] = json!({"minutes": minutes, "ts": now_millis()});
+        for a in m["asked"].as_array_mut().into_iter().flatten().filter(|a| s(a, "tool") == tool && s(a, "person") == person) {
+            a["open"] = json!(false);
+        }
+        write(root, "measured.json", &m);
+    });
+}
+
+/// What a run of `tool` by `person` is measured against: their own answer, else what was said when the task was taught.
+fn by_hand_of(m: &Value, tool: &str, person: &str) -> Option<f64> {
+    m["mine"][tool][person]["minutes"].as_f64().or_else(|| m["by_hand"][tool]["minutes"].as_f64())
+}
+
+/// The first time a person runs a task with no by-hand time for them: the line that has the agent ask once, at the end of its reply.
+/// Kept, so a person is asked about a task once and never again, whatever they answer.
+pub fn ask_once(root: &Config, tool: &str, person: &str, thread: &str) -> Option<String> {
+    if thread.is_empty() || by_hand_of(&load(root), tool, person).is_some() {
+        return None;
+    }
+    locked(root, || {
+        let mut m = load(root);
+        if by_hand_of(&m, tool, person).is_some() || m["asked"].as_array().is_some_and(|a| a.iter().any(|a| s(a, "tool") == tool && s(a, "person") == person)) {
+            return None;
+        }
+        let mut asked = m["asked"].as_array().cloned().unwrap_or_default();
+        asked.push(json!({"tool": tool, "person": person, "thread": thread, "ts": now_millis(), "open": true}));
+        let skip = asked.len().saturating_sub(KEEP_RUNS);
+        m["asked"] = json!(asked[skip..]);
+        write(root, "measured.json", &m);
+        Some("Ergon shows the time its tools save, and nobody has said how long this job takes this person by hand. End your reply with one short question: roughly how many minutes does this take them by hand today? Ask it once; do not ask again.".to_string())
+    })
+}
+
+/// The turn after the question: tells the agent what it asked and how to keep the answer. Empty when nothing is waiting.
+pub fn answer_note(root: &Config, person: &str, thread: &str) -> String {
+    let m = load(root);
+    let open = m["asked"].as_array().into_iter().flatten().filter(|a| a["open"] == true && s(a, "person") == person && s(a, "thread") == thread);
+    open.map(|a| format!(" You asked this person how long the tool '{0}' takes by hand. If their message answers it, call by_hand_time {{\"tool\": \"{0}\", \"minutes\": <minutes>}} first (half an hour is 30), then carry on with what else they said. If it does not, drop it and do not ask again.", s(a, "tool"))).collect()
+}
+
+/// A run has ended: a question asked before it began has had its one turn, so it stops being shown.
+pub fn close_asks(root: &Config, person: &str, thread: &str, run_began: u64) {
+    let stale = |a: &Value| a["open"] == true && s(a, "person") == person && s(a, "thread") == thread && a["ts"].as_u64().unwrap_or(0) < run_began;
+    if !load(root)["asked"].as_array().is_some_and(|a| a.iter().any(stale)) {
+        return;
+    }
+    locked(root, || {
+        let mut m = load(root);
+        for a in m["asked"].as_array_mut().into_iter().flatten().filter(|a| stale(a)) {
+            a["open"] = json!(false);
+        }
+        write(root, "measured.json", &m);
+    });
+}
+
 /// A finished run of a tool whose by-hand time is known (nothing is kept for any other tool). `secs` is how long it took, not counting a wait for a yes.
 pub fn ran(root: &Config, tool: &str, person: &str, thread: &str, secs: f64) {
-    locked(|| {
+    locked(root, || {
         let mut m = load(root);
-        let Some(by_hand) = m["by_hand"][tool]["minutes"].as_f64() else { return };
+        let Some(by_hand) = by_hand_of(&m, tool, person) else { return };
         let now = now_millis();
         let run = json!({"tool": tool, "person": person, "thread": thread, "start": now.saturating_sub((secs * 1000.0) as u64), "end": now, "secs": secs, "by_hand": by_hand});
         let mut runs = m["runs"].as_array().cloned().unwrap_or_default();
@@ -54,9 +121,9 @@ pub fn card_settled(root: &Config, card: &Value, approved: bool) {
     if thread.is_empty() || raised == 0 {
         return;
     }
-    locked(|| {
+    locked(root, || {
         let mut m = load(root);
-        if m["by_hand"].as_object().is_none_or(|o| o.is_empty()) {
+        if tasks(&m) == 0 {
             return;
         }
         let mut cards = m["cards"].as_array().cloned().unwrap_or_default();
@@ -82,6 +149,14 @@ fn joined(m: &Value) -> Vec<Value> {
     runs
 }
 
+/// How many tasks have a by-hand time: said when the task was taught, or by at least one person since.
+fn tasks(m: &Value) -> usize {
+    let mut ids: Vec<&String> = ["by_hand", "mine"].iter().filter_map(|k| m[*k].as_object()).flat_map(|o| o.keys()).collect();
+    ids.sort();
+    ids.dedup();
+    ids.len()
+}
+
 /// Minutes one run saved: by hand, less the run and its card time. Turned down counts as nothing.
 fn saved(run: &Value) -> f64 {
     if run["denied"] == true {
@@ -104,7 +179,7 @@ pub fn week(root: &Config, from: u64) -> Value {
     }
     people.sort_by(|a, b| b.2.total_cmp(&a.2));
     json!({
-        "tasks": m["by_hand"].as_object().map_or(0, |o| o.len()), "runs": runs.len(), "approvals": runs.iter().map(|r| r["cards"].as_u64().unwrap_or(0)).sum::<u64>(), "turned_down": runs.iter().filter(|r| r["denied"] == true).count(),
+        "tasks": tasks(&m), "runs": runs.len(), "approvals": runs.iter().map(|r| r["cards"].as_u64().unwrap_or(0)).sum::<u64>(), "turned_down": runs.iter().filter(|r| r["denied"] == true).count(),
         "minutes_saved": runs.iter().fold(0.0, |a, r| a + saved(r)), "by_hand_alone": runs.iter().fold(0.0, |a, r| a + r["by_hand"].as_f64().unwrap_or(0.0)),
         "with_ergon_secs": runs.iter().fold(0.0, |a, r| a + r["secs"].as_f64().unwrap_or(0.0) + r["card_secs"].as_f64().unwrap_or(0.0)),
         "people": people.iter().map(|p| json!({"person_id": p.0, "runs": p.1, "minutes_saved": p.2})).collect::<Vec<_>>(),
@@ -163,6 +238,35 @@ mod tests {
         ran(&c, "x", "p1", "t1", 120.0);
         let w = week(&c, 0);
         assert_eq!((w["tasks"].as_u64(), w["runs"].as_u64(), w["by_hand_alone"].as_f64()), (Some(1), Some(1), Some(30.0)), "{w}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_task_taught_before_is_asked_once_per_person_and_counted_from_their_answer() {
+        let dir = std::env::temp_dir().join(format!("ergon-measured-d-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = super::super::cfg_in(&dir);
+        assert!(ask_once(&c, "old", "p1", "").is_none(), "no chat, no question");
+        assert!(ask_once(&c, "old", "p1", "t1").is_some(), "first run by p1: ask");
+        assert!(ask_once(&c, "old", "p1", "t1").is_none() && ask_once(&c, "old", "p1", "t2").is_none(), "asked once, whatever they answer");
+        assert!(ask_once(&c, "old", "p2", "t3").is_some(), "each person is asked once");
+        assert!(answer_note(&c, "p1", "t1").contains("by_hand_time") && answer_note(&c, "p1", "t2").is_empty() && answer_note(&c, "p3", "t1").is_empty(), "the note shows in the chat that was asked, for the person asked");
+        close_asks(&c, "p1", "t1", now_millis() - 60_000);
+        assert!(!answer_note(&c, "p1", "t1").is_empty(), "a run that began before the question does not close it");
+        close_asks(&c, "p1", "t1", now_millis() + 1);
+        assert!(answer_note(&c, "p1", "t1").is_empty() && !answer_note(&c, "p2", "t3").is_empty(), "the next run ends p1's question only");
+        ran(&c, "old", "p1", "t1", 60.0);
+        assert_eq!(week(&c, 0)["runs"], 0, "no figure yet, nothing kept");
+        set_mine(&c, "old", 20.0, "p2");
+        assert!(answer_note(&c, "p2", "t3").is_empty() && ask_once(&c, "old", "p2", "t3").is_none(), "answered");
+        ran(&c, "old", "p2", "t3", 60.0);
+        ran(&c, "old", "p1", "t1", 60.0);
+        let w = week(&c, 0);
+        assert_eq!((w["tasks"].as_u64(), w["runs"].as_u64(), w["by_hand_alone"].as_f64()), (Some(1), Some(1), Some(20.0)), "only p2's run has a figure: {w}");
+        set_by_hand(&c, "taught", 30.0, "p1");
+        assert!(ask_once(&c, "taught", "p3", "t9").is_none(), "a task taught with a time is not asked about");
+        assert_eq!(minutes_arg(&json!("45")), Some(45.0));
+        assert_eq!((minutes_arg(&json!(0)), minutes_arg(&json!("soon"))), (None, None));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
