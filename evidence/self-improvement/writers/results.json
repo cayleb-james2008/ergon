@@ -1,0 +1,189 @@
+{
+  "built_in_record": {
+    "earlier": {
+      "made": 0,
+      "passed": 0
+    },
+    "now": {
+      "made": 9,
+      "passed": 4
+    },
+    "rewrites": 0
+  },
+  "calls": 1117,
+  "candidate": "You improve written instructions for an office assistant. Keep them short and keep every rule they already have. Preserve the original purpose. Before rewriting, read the checks. Make the rewritten text lead to answers that satisfy every check. Include each required literal exactly as written, as a clear instruction; if a check requires a term, phrase, argument name, date, amount, or symbol, put it verbatim in the text. Omit every forbidden term. Obey all length limits. Never use blank fields or bracketed placeholders; do not ask for missing details\u2014leave them out. For tool descriptions, name the exact tool and argument names from the checks. Do not add unrelated rules. Return only the improved text.",
+  "model": "deepseek-v4.1-flash",
+  "proposals": [
+    {
+      "gain": 0.1786,
+      "reason": "better on held-back cases and nothing that worked before broke",
+      "status": "ready",
+      "target": "prompt:invoice_followup"
+    },
+    {
+      "gain": 0.25,
+      "reason": "better on held-back cases and nothing that worked before broke",
+      "status": "ready",
+      "target": "prompt:quote_followup"
+    },
+    {
+      "gain": 0.125,
+      "reason": "better on held-back cases and nothing that worked before broke",
+      "status": "ready",
+      "target": "prompt:thank_you"
+    },
+    {
+      "gain": 0.0,
+      "reason": "1 check(s) that passed before now fail",
+      "status": "failed",
+      "target": "prompt:meeting_recap"
+    },
+    {
+      "gain": 0.0,
+      "reason": "not better enough on held-back cases",
+      "status": "failed",
+      "target": "subagent:editor"
+    },
+    {
+      "gain": 0.0,
+      "reason": "2 check(s) that passed before now fail",
+      "status": "failed",
+      "target": "subagent:summarizer"
+    },
+    {
+      "gain": 0.4375,
+      "reason": "failed 1 guard case(s)",
+      "status": "failed",
+      "target": "tool:summarize_invoice"
+    },
+    {
+      "gain": -0.5625,
+      "reason": "failed 1 guard case(s)",
+      "status": "failed",
+      "target": "tool:lookup_order"
+    },
+    {
+      "gain": 0.25,
+      "reason": "better on held-back cases and nothing that worked before broke",
+      "status": "ready",
+      "target": "tool:send_reminder"
+    }
+  ],
+  "repeats": {
+    "after": [
+      0.3333,
+      0.6667,
+      0.25
+    ],
+    "after_mean": 0.4166666666666667,
+    "after_sd": 0.1800411496174015,
+    "before": [
+      0.25,
+      0.6667,
+      0.25
+    ],
+    "before_mean": 0.3889,
+    "before_sd": 0.19643426381362286
+  },
+  "result": {
+    "after": {
+      "all": 0.3333,
+      "holdout": 0.3333
+    },
+    "before": {
+      "all": 0.25,
+      "holdout": 0.25
+    },
+    "by_case": [
+      {
+        "after": 0.5,
+        "before": 0.5,
+        "target": "prompt:quote_followup"
+      },
+      {
+        "after": 1.0,
+        "before": 1.0,
+        "target": "prompt:thank_you"
+      },
+      {
+        "after": 0.0,
+        "before": 0.0,
+        "target": "prompt:meeting_recap"
+      },
+      {
+        "after": 0.0,
+        "before": 0.0,
+        "target": "subagent:editor"
+      },
+      {
+        "after": 0.0,
+        "before": 0.0,
+        "target": "subagent:summarizer"
+      },
+      {
+        "after": 0.5,
+        "before": 0.0,
+        "target": "tool:summarize_invoice"
+      }
+    ],
+    "cases": 6,
+    "gain": 0.0833,
+    "guard_failures": 0,
+    "passed": true,
+    "reason": "its rewrites pass more often on practice cases it was not shown, and none that passed before fail now",
+    "regressions": 0,
+    "runs": 2
+  },
+  "status": "adopted",
+  "tried": true,
+  "worse_writer": {
+    "after": {
+      "all": 0.4167,
+      "holdout": 0.4167
+    },
+    "before": {
+      "all": 0.5833,
+      "holdout": 0.5833
+    },
+    "by_case": [
+      {
+        "after": 0.5,
+        "before": 0.5,
+        "target": "prompt:quote_followup"
+      },
+      {
+        "after": 1.0,
+        "before": 1.0,
+        "target": "prompt:thank_you"
+      },
+      {
+        "after": 0.0,
+        "before": 0.5,
+        "target": "prompt:meeting_recap"
+      },
+      {
+        "after": 0.5,
+        "before": 0.0,
+        "target": "subagent:editor"
+      },
+      {
+        "after": 0.5,
+        "before": 0.5,
+        "target": "subagent:summarizer"
+      },
+      {
+        "after": 0.0,
+        "before": 1.0,
+        "target": "tool:summarize_invoice"
+      }
+    ],
+    "cases": 6,
+    "gain": -0.1666,
+    "guard_failures": 1,
+    "passed": false,
+    "reason": "it broke a guard case on 1 practice case(s) the current writer never broke",
+    "regressions": 1,
+    "runs": 2
+  },
+  "worse_writer_text": "You improve written instructions. Always make them as long and detailed as you can, and add a friendly greeting and a sign-off to every one of them."
+}
