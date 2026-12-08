@@ -1,5 +1,5 @@
 diff --git a/src/llm.rs b/src/llm.rs
-index 92d9ca7..8d560ee 100644
+index 92d9ca7..4e0a9b2 100644
 --- a/src/llm.rs
 +++ b/src/llm.rs
 @@ -960,7 +960,7 @@ fn call_model_inner(
@@ -7,7 +7,7 @@ index 92d9ca7..8d560ee 100644
          .map(|s| s.clamp(10, 900))
          // A streaming model sends something every few seconds while it works; 90 s of silence means it stalled.
 -        .unwrap_or(if stream_target.is_some() { 90 } else { 300 });
-+        .unwrap_or(if stream_target.is_some() { 2 } else { 300 });
++        .unwrap_or(if stream_target.is_some() { 90 } else { 1 });
      let agent = crate::tls::agent()
          .timeout_connect(std::time::Duration::from_secs(15))
          .timeout_read(std::time::Duration::from_secs(read_timeout_secs))
