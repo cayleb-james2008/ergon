@@ -131,7 +131,7 @@ fn serve_model() -> (u16, Model) {
                     } else {
                         json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow club visits", "metric_name": "visits", "measure": measure, "baseline_where": normal, "budget_usd": 0.01, "ideas": ["QUICK-E posters", "QUICK-F flyers"]}})
                     }
-                } else if body.contains("Test these 4 ideas") {
+                } else if body.contains("Test these 4 ideas") || body.contains("Note down what failed") {
                     // Real models write the whole table down as a "lesson" before anyone has said yes.
                     let note = |marker: &str, text: &str| json!({"tool": "record_lesson", "args": {"cue": "more weekly signups", "lesson": format!("{marker} {text}")}});
                     if body.contains("Note down what failed") {

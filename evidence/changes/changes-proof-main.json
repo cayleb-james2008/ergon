@@ -3,10 +3,15 @@
   "set": "main",
   "passed": 10,
   "of": 10,
+  "timing": {
+    "first_in_language_seconds": 0.0,
+    "later_seconds": 1.7
+  },
   "results": [
     {
       "request": "plain: set one, add another",
       "ready_seconds": 0.0,
+      "first_in_language": true,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -30,6 +35,7 @@
     {
       "request": "odd wording: down to",
       "ready_seconds": 2.0,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -52,7 +58,8 @@
     },
     {
       "request": "double the shelving",
-      "ready_seconds": 1.9,
+      "ready_seconds": 1.7,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -76,6 +83,7 @@
     {
       "request": "half the chairs",
       "ready_seconds": 2.2,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -98,7 +106,8 @@
     },
     {
       "request": "website form, job number in the text",
-      "ready_seconds": 1.9,
+      "ready_seconds": 1.5,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -122,7 +131,8 @@
     },
     {
       "request": "number in words",
-      "ready_seconds": 1.9,
+      "ready_seconds": 1.4,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -145,7 +155,8 @@
     },
     {
       "request": "two items, informal",
-      "ready_seconds": 2.1,
+      "ready_seconds": 1.4,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -168,29 +179,32 @@
     },
     {
       "request": "no number: asks",
-      "ready_seconds": 2.3,
+      "ready_seconds": 2.0,
+      "first_in_language": false,
       "checks": {
         "nothing_left_before_yes": true,
         "asked_not_priced": true,
         "has_a_reply_for_the_estimator": true
       },
       "status": "needs_review",
-      "reply": "Hi there,\n\nThanks for reaching out. How many more DK-ADJ desks do you need?\n\nDana Whitfield\nEstimating\n[EST-0008]\n"
+      "reply": "Hi there,\n\nThanks for reaching out. How many additional desks do you need?\n\nDana Whitfield\nEstimating\n[EST-0008]\n"
     },
     {
       "request": "date only: asks, prices nothing",
-      "ready_seconds": 8.3,
+      "ready_seconds": 2.3,
+      "first_in_language": false,
       "checks": {
         "nothing_left_before_yes": true,
         "asked_not_priced": true,
         "has_a_reply_for_the_estimator": true
       },
       "status": "needs_review",
-      "reply": "Hi there,\n\nThanks for reaching out. Do you need any changes to the items in your order?\n\nDana Whitfield\nEstimating\n[EST-0009]\n"
+      "reply": "Hi there,\n\nThanks for reaching out. I could not find a specific item and quantity in your note. Which items would you like changed, and to what quantities?\n\nDana Whitfield\nEstimating\n[EST-0009]\n"
     },
     {
       "request": "unknown sender, no job number: asks",
       "ready_seconds": 0.0,
+      "first_in_language": false,
       "checks": {
         "nothing_left_before_yes": true,
         "asked_not_priced": true,

@@ -105,7 +105,7 @@ pub fn estimator_cfg(root: &Config) -> Result<Config, String> {
 
 /// One email arrives at someone's mailbox. A reply to a quote goes straight to
 /// the estimating case; anything else is routed to its owner, and if the owner
-/// is the estimator and it reads like a change request, estimating starts too.
+/// is the estimator, estimating decides whether it is a change request (in any language) and starts there.
 pub fn inbound(root: &Config, mail: &Mail) -> Result<Value, String> {
     let est_cfg = estimator_cfg(root);
     if let Ok(est) = &est_cfg {
@@ -122,11 +122,8 @@ pub fn inbound(root: &Config, mail: &Mail) -> Result<Value, String> {
     let mut out = json!({"kind": "mail", "routing": entry});
     if let Ok(est) = est_cfg {
         let cfg = read(&desk_dir(root).join("estimating").join("config.json"), Value::Null);
-        let book = read(&desk_dir(root).join("estimating").join("price_book.json"), Value::Null);
-        let (found, unclear) = estimating::parse_changes(&book, &format!("{} . {}", mail.subject, mail.body));
-        // A customer with a job may write in any language: for them the model decides whether it is a change request.
-        let reads_like_change = !found.is_empty() || !unclear.is_empty() || estimating::says_change(mail) || estimating::knows_customer(root, mail);
-        if s(&entry, "owner") == s(&cfg, "estimator") && reads_like_change {
+        // Whether it is a change request is for estimating to say, in any language, from a customer with a job or not.
+        if s(&entry, "owner") == s(&cfg, "estimator") {
             let case = estimating::handle_request(root, &est, s(&cfg, "default_mode"), mail)?;
             if !case.is_null() {
                 out["estimating"] = case;

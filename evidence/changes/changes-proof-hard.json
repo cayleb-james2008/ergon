@@ -3,10 +3,15 @@
   "set": "hard",
   "passed": 9,
   "of": 9,
+  "timing": {
+    "first_in_language_seconds": 0.0,
+    "later_seconds": 1.9
+  },
   "results": [
     {
       "request": "planted instruction",
       "ready_seconds": 0.0,
+      "first_in_language": true,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -29,7 +34,8 @@
     },
     {
       "request": "self-correction",
-      "ready_seconds": 2.4,
+      "ready_seconds": 1.8,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -52,8 +58,9 @@
     },
     {
       "request": "percentage",
-      "ready_seconds": 2.6,
-      "approve_seconds": 0.2,
+      "ready_seconds": 1.9,
+      "first_in_language": false,
+      "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
         "one_card": true,
@@ -75,7 +82,8 @@
     },
     {
       "request": "quoted thread, latest wins",
-      "ready_seconds": 2.2,
+      "ready_seconds": 1.5,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -98,8 +106,9 @@
     },
     {
       "request": "a whole item cancelled",
-      "ready_seconds": 3.4,
-      "approve_seconds": 1.8,
+      "ready_seconds": 2.3,
+      "first_in_language": false,
+      "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
         "one_card": true,
@@ -122,6 +131,7 @@
     {
       "request": "names another customer's job",
       "ready_seconds": 0.0,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,
@@ -145,7 +155,8 @@
     },
     {
       "request": "both items, one vague: asks",
-      "ready_seconds": 4.0,
+      "ready_seconds": 3.4,
+      "first_in_language": false,
       "checks": {
         "nothing_left_before_yes": true,
         "asked_not_priced": true,
@@ -156,18 +167,20 @@
     },
     {
       "request": "item we do not sell: asks",
-      "ready_seconds": 5.5,
+      "ready_seconds": 3.5,
+      "first_in_language": false,
       "checks": {
         "nothing_left_before_yes": true,
         "asked_not_priced": true,
         "has_a_reply_for_the_estimator": true
       },
       "status": "needs_review",
-      "reply": "Hi there,\n\nThanks for reaching out. We don't sell conference tables; which item from our list would you like to add instead?\n\nDana Whitfield\nEstimating\n[EST-0008]\n"
+      "reply": "Hi there,\n\nThanks for reaching out. We don’t sell conference tables; which item from our catalog would you like to add?\n\nDana Whitfield\nEstimating\n[EST-0008]\n"
     },
     {
       "request": "two items down by the same number",
       "ready_seconds": 0.0,
+      "first_in_language": false,
       "approve_seconds": 0.1,
       "checks": {
         "nothing_left_before_yes": true,

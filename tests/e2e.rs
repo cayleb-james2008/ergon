@@ -39,6 +39,8 @@ fn test_config(root: &Path, api_key: Option<&str>, model_base: String) -> Config
     // in for the public internet, so they opt in to private-address
     // fetches. The egress guard's default-deny is proven in tripwire.rs.
     std::env::set_var("ERGON_FETCH_ALLOW_PRIVATE", "1");
+    // The scripted model answers calls in order and some tests count them: reading corrections has its own tests (desk_learning.rs).
+    std::env::set_var("ERGON_DESK_LEARNING", "off");
     let data_dir = root.join("data");
     let workspace_dir = data_dir.join("workspace");
     std::fs::create_dir_all(&workspace_dir).unwrap();
