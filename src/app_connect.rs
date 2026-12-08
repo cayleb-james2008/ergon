@@ -418,8 +418,8 @@ fn no_openapi_help(app: &str, url: &str) -> Result<String, String> {
     let page = crate::tools::fetch_url_text(url)?;
     Ok(format!(
         "No OpenAPI file was found at {url}, so write the calls yourself from these docs and call connect_app again with {{\"app\": \"{app}\", \"spec\": {{\"base_url\": \"https://...\", \"auth\": {{\"type\": \"bearer|header|query|basic|oauth2_client_credentials\", \"name\": \"header or query-parameter name (header, query)\", \"token_url\": \"(oauth2_client_credentials)\"}}, \
-         \"operations\": [{{\"name\": \"list_orders\", \"method\": \"GET\", \"path\": \"/orders/{{id}}\", \"summary\": \"...\", \"params\": [{{\"name\": \"id\", \"in\": \"path\", \"required\": true}}, {{\"name\": \"page\", \"in\": \"query\"}}]}}]}}}}. \
-         Give only the calls your person needs (at most {MAX_OPS}); reads are GET, a call that changes data waits for a yes. If a list is paged, add \"page\": {{\"style\": \"page|offset|cursor|link\", \"param\": \"...\", \"token_path\": \"...\", \"next_path\": \"...\"}} to that call.\n\n--- the docs ---\n{page}"
+         \"operations\": [{{\"name\": \"list_orders\", \"method\": \"GET\", \"path\": \"/orders/{{id}}\", \"summary\": \"...\", \"params\": [{{\"name\": \"id\", \"in\": \"path\", \"required\": true}}, {{\"name\": \"page\", \"in\": \"query\"}}]}}]}}}}. A field the docs say goes in the JSON body of a POST or PUT is a param with \"in\": \"body\". \
+         Include every call the docs list, the ones that change data too (at most {MAX_OPS}): they stay hidden until one read has worked, and each then waits for a yes. Reads are GET. If a list is paged, add \"page\": {{\"style\": \"page|offset|cursor|link\", \"param\": \"...\", \"token_path\": \"...\", \"next_path\": \"...\"}} to that call.\n\n--- the docs ---\n{page}"
     ))
 }
 
