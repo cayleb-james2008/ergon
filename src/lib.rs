@@ -4600,7 +4600,7 @@ fn run_loop(
                         question = t.to_string();
                     }
                     let lines: Vec<String> = d["payload"]["steps"].as_array().or_else(|| d["steps"].as_array()).into_iter().flatten()
-                        .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
+                        .map(|s| format!("- {}{}", if s["later"] == true { format!("{}: ", it_desk::later_label(s["id"].as_str().unwrap_or(""))) } else { String::new() }, s["text"].as_str().unwrap_or(""))).collect();
                     if !lines.is_empty() {
                         detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
                     }

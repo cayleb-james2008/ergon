@@ -947,6 +947,16 @@ pub fn set_offer_status(person_data_dir: &Path, id: &str, status: &str) -> Resul
 // Brief, today, graph — assemblies over the real stores.
 // ---------------------------------------------------------------------------
 
+/// What a settled outbound delivery says in plain words, and whether it really went out.
+pub fn delivery_view(outcome: &str) -> (bool, String) {
+    if outcome.starts_with("Approved and delivered") {
+        return (true, format!("{}.", outcome.replace("Approved and delivered via", "Sent via").split(" (HTTP").next().unwrap_or("Sent").trim_end_matches('.')));
+    }
+    let why = outcome.split_once(": ").map_or(outcome, |(_, r)| r);
+    let why = if why.contains("status 5") || why.contains("status 4") { "the mail server refused it" } else { why.trim_end_matches('.') };
+    (false, format!("It was not sent: {why}."))
+}
+
 /// The morning brief: what the agent finished recently, what is
 /// waiting on the person, and what it learned. Assembled from the
 /// stores; empty sections say so plainly rather than being padded.
@@ -961,7 +971,7 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     // A job whose yes was answered No did not happen, so it is not "done for you" either.
     let waiting: Vec<usize> = decisions
         .iter()
-        .filter(|d| matches!(d["status"].as_str(), Some("pending" | "denied")))
+        .filter(|d| matches!(d["status"].as_str(), Some("pending" | "denied")) || (d["kind"] == "connector_delivery" && d["status"] == "approved" && !delivery_view(d["outcome"].as_str().unwrap_or("")).0))
         .filter_map(|d| {
             let thread = d["thread_id"].as_str().filter(|t| !t.is_empty())?;
             let asked = d["ts"].as_u64().unwrap_or(0);
@@ -970,12 +980,13 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
         .collect();
     let answered_runs: Vec<(Value, u64, String)> = decisions
         .iter()
-        .filter(|d| d["status"].as_str() == Some("approved") && !d["outcome"].as_str().unwrap_or("").trim().is_empty() && d["kind"] != "connector_delivery")
+        .filter(|d| d["status"].as_str() == Some("approved") && !d["outcome"].as_str().unwrap_or("").trim().is_empty())
         .filter_map(|d| {
             let thread = d["thread_id"].as_str().filter(|t| !t.is_empty())?;
             let asked = d["ts"].as_u64().unwrap_or(0);
             let e = work.iter().find(|e| e["thread_id"] == thread && e["ts"].as_u64().unwrap_or(0) >= asked)?;
-            Some((e["thread_id"].clone(), e["ts"].as_u64().unwrap_or(0), d["outcome"].as_str()?.trim().to_string()))
+            let outcome = d["outcome"].as_str()?.trim();
+            Some((e["thread_id"].clone(), e["ts"].as_u64().unwrap_or(0), if d["kind"] == "connector_delivery" { delivery_view(outcome).1 } else { outcome.to_string() }))
         })
         .collect();
     // Only finished work counts as finished in the brief — a run
