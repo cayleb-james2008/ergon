@@ -576,6 +576,31 @@ fn any_change_can_be_looked_at_with_its_words_before_and_after_and_a_picture_sho
     assert!(get("path=logo.svg&since=1").json()["was"].is_null(), "a file nobody changed has nothing to compare");
     let picture = get("path=logo.svg&view=1");
     assert!(picture.status == 200 && picture.body.contains("<svg"), "a picture is served to be shown in the page");
+
+    // A picture an agent changes can be looked at as it was before and after, and Word and Excel files come as their words.
+    let save = |path: &str, bytes: &[u8]| {
+        let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+        let full = folder.join(path);
+        ergon_rs::space_files::guard_write(&full, bytes).unwrap();
+        std::fs::write(&full, bytes).unwrap();
+        ergon_rs::space_files::wrote(&full, bytes);
+        drop(guard);
+    };
+    save("logo.svg", b"<svg xmlns='http://www.w3.org/2000/svg'><title>second</title></svg>");
+    save("report.docx", &ergon_rs::docs::markdown_to_docx("# Report\n\nPanels cost 900.", "Report"));
+    save("report.docx", &ergon_rs::docs::markdown_to_docx("# Report\n\nPanels cost 950.", "Report"));
+    save("rates.xlsx", &ergon_rs::docs::rows_to_xlsx(&[vec!["Item".into(), "Amount".into()], vec!["Cable kit".into(), "340".into()]], "Rates", "Rates"));
+    let changes: Vec<Value> = state(addr, &c.host, &id)["changes"].as_array().unwrap().clone();
+    let newest = |path: &str| changes.iter().find(|ch| ch["path"] == path).unwrap()["id"].as_str().unwrap().to_string();
+    let logo = newest("logo.svg");
+    assert!(get(&format!("path=logo.svg&change={logo}&view=1")).body.contains("second"), "the picture as that change left it");
+    assert!(!get(&format!("path=logo.svg&change={logo}&view=1&side=before")).body.contains("second"), "and as it was before");
+    assert_eq!(get(&format!("path=notes.md&change={}&view=1", notes[0])).status, 404, "only pictures are shown this way");
+    assert!(get("path=report.docx&words=1").body.contains("Panels cost 950"), "a Word file as its words");
+    let report = get(&format!("path=report.docx&change={}", newest("report.docx"))).json();
+    assert!(report["before"].as_str().unwrap().contains("Panels cost 900") && report["after"].as_str().unwrap().contains("Panels cost 950"), "{report}");
+    assert!(get("path=rates.xlsx&words=1").body.contains("Cable kit,340"), "a workbook as rows");
+    assert_eq!(get("path=logo.svg&words=1").status, 200, "plain text of any kind is words");
 }
 
 #[test]

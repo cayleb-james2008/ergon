@@ -4,23 +4,21 @@ export type Kind = "doc" | "sheet" | "code" | "picture" | "other";
 const ext = (path: string) => path.split(".").pop()?.toLowerCase() ?? "";
 const CODE = new Set(["json", "js", "mjs", "ts", "tsx", "jsx", "py", "rs", "go", "java", "c", "h", "cpp", "cs", "rb", "php", "sh", "ps1", "bat", "sql", "yaml", "yml", "toml", "ini", "xml", "html", "htm", "css", "log", "conf"]);
 const PICTURE = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
-const OFFICE = new Set(["docx", "xlsx"]);
 
 export const kindOf = (path: string): Kind => {
   const e = ext(path);
-  if (e === "csv" || e === "tsv") return "sheet";
+  if (e === "csv" || e === "tsv" || e === "xlsx") return "sheet";
+  if (e === "docx") return "doc"; // the server turns Word and Excel files into words (`words=1`)
   if (CODE.has(e)) return "code";
   if (PICTURE.has(e)) return "picture";
-  if (/^(dwg|pdf|zip|xls|doc|pptx?|mp[34]|mov|exe|bin|dll)$/.test(e) || OFFICE.has(e)) return "other";
+  if (/^(dwg|pdf|zip|xls|doc|pptx?|mp[34]|mov|exe|bin|dll)$/.test(e)) return "other";
   return "doc"; // .md, .txt and anything without a known kind that turns out to be plain words
 };
-export const isOffice = (path: string) => OFFICE.has(ext(path));
 
-export const SHOWN_MAX = 200_000;
-/** Words are fetched and shown for these; pictures are shown by the browser; the rest is a card. */
+/** Words are fetched and shown for these (zipped Word and Excel files are bigger than the words in them); pictures are shown by the browser; the rest is a card. */
 export const showable = (path: string, size: number) => {
   const k = kindOf(path);
-  return k === "picture" || (k !== "other" && size <= SHOWN_MAX);
+  return k === "picture" || (k !== "other" && size <= (/\.(docx|xlsx)$/i.test(path) ? 5_000_000 : 200_000));
 };
 
 /** Comma (or tab) separated rows, quotes and all. */

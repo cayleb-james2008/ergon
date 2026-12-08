@@ -18,6 +18,8 @@ const MAX_KEPT: u64 = 16 * 1024 * 1024;
 /// shortcut: one folder walk, no watcher; fine for a job folder, upgrade if a space holds tens of thousands of files.
 const MAX_FILES: usize = 5000;
 const MAX_SHOWN_TEXT: usize = 200_000;
+/// Word and Excel files are zipped, so the file is bigger than the words in it.
+const MAX_SHOWN_OFFICE: usize = 5_000_000;
 
 /// One agent's run inside a space.
 pub struct ActiveRun {
@@ -450,8 +452,35 @@ pub fn before_latest(sdir: &Path, folder: &Path, rel: &str) -> Result<Option<Str
     };
     Ok(match from {
         None => Some(String::new()),
-        Some(sha) => std::fs::read(blob(sdir, &sha)).ok().and_then(|b| String::from_utf8(b).ok()),
+        Some(sha) => std::fs::read(blob(sdir, &sha)).ok().and_then(|b| words_of(rel, &b)),
     })
+}
+
+/// A file's words as the screen draws them: plain text as is, a Word document as markdown, an Excel workbook as its first
+/// sheet in comma separated rows. None for anything else (a picture, a PDF) or a file that cannot be read.
+pub fn words_of(rel: &str, bytes: &[u8]) -> Option<String> {
+    use crate::docs;
+    match rel.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
+        Some("docx") if bytes.len() <= MAX_SHOWN_OFFICE => docs::docx_to_markdown(bytes).ok(),
+        Some("xlsx") if bytes.len() <= MAX_SHOWN_OFFICE => docs::xlsx_sheets(bytes).ok()?.into_iter().next().map(|s| docs::rows_to_csv(&s.rows)),
+        Some("docx" | "xlsx") => None,
+        _ if bytes.len() <= MAX_SHOWN_TEXT => String::from_utf8(bytes.to_vec()).ok(),
+        _ => None,
+    }
+}
+
+fn words_at(sdir: &Path, rel: &str, sha: Option<&str>) -> Value {
+    sha.and_then(|sha| std::fs::read(blob(sdir, sha)).ok()).and_then(|b| words_of(rel, &b)).map_or(Value::Null, |t| json!(t))
+}
+
+/// The bytes of a file as one recorded change left it (`before`: as it was before the change); None when not kept.
+pub fn change_bytes(sdir: &Path, rel: &str, id: &str, before: bool) -> Option<Vec<u8>> {
+    let all = changes(sdir);
+    let c = all.iter().find(|c| c["id"] == id && c["path"] == rel)?;
+    if (before && c["op"] == "create") || (!before && c["op"] == "delete") {
+        return None;
+    }
+    std::fs::read(blob(sdir, c[if before { "before" } else { "after" }].as_str()?)).ok()
 }
 
 /// What one recorded change did to its file: the words before and after. A file the change made has no words before (empty),
@@ -459,8 +488,8 @@ pub fn before_latest(sdir: &Path, folder: &Path, rel: &str) -> Result<Option<Str
 pub fn change_texts(sdir: &Path, rel: &str, id: &str) -> Option<(Value, Value)> {
     let all = changes(sdir);
     let c = all.iter().find(|c| c["id"] == id && c["path"] == rel)?;
-    let before = if c["op"] == "create" { json!("") } else { text_of(sdir, c["before"].as_str()) };
-    let after = if c["op"] == "delete" { json!("") } else { text_of(sdir, c["after"].as_str()) };
+    let before = if c["op"] == "create" { json!("") } else { words_at(sdir, rel, c["before"].as_str()) };
+    let after = if c["op"] == "delete" { json!("") } else { words_at(sdir, rel, c["after"].as_str()) };
     Some((before, after))
 }
 
@@ -471,7 +500,7 @@ pub fn text_at_start(sdir: &Path, rel: &str) -> Option<String> {
     if first["op"] == "create" {
         return Some(String::new());
     }
-    text_of(sdir, first["before"].as_str()).as_str().map(str::to_string)
+    words_at(sdir, rel, first["before"].as_str()).as_str().map(str::to_string)
 }
 
 /// Called after a write went through.
