@@ -9,6 +9,10 @@ itself from the newest release (see README, "Versions and updates").
 ### Added
 - **Let people sign in with company accounts.** The admin asks the agent ("let people sign in with our Microsoft accounts"). It lists exactly what to click in Entra, Google, Okta or Keycloak and which two values to paste, checks the provider, then shows ONE approval card; the secret never sits on the card and is kept in the encrypted vault, not in the config file. The sign-in screen shows one button, "Sign in with your company account", with the password form behind "Use a username and password instead". Roles follow the provider's groups at every sign-in (the last admin is never demoted). An unconfirmed email is refused with a plain sentence. A leaver is signed out within 5 minutes; an outage at the provider signs nobody out. Passwords stop working for linked accounts while it is on. The desktop app does the whole sign-in inside its window. Proven on a real Keycloak in Docker with a real browser, including its one-time code.
 
+### Changed
+- **A row's approval card shows the row.** Five rows going to a web app no longer read as five identical cards: each says what it sends ("Send to receiving: po PO-7, qty 3").
+- **Apps with no web address to post to are learned by clicking.** "Remember how, for me next time" now starts learning instead of typing straight into the app, and when the site reader finds no route your agent enters the rows through background computer use (windows, controls, one row at a time), asking before any button that sends. The route cards and wording are checked on the real AI; the click path on a Windows program is tried on the lab PC and is not yet shown as done.
+
 ### Fixed
 - Opening a web page for you no longer leaves your browser flashing in the taskbar, and your agent cannot put up its own card to ask again for something you said no to.
 
