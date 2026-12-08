@@ -69,6 +69,7 @@ import {
 } from "@/lib/api";
 import { scrubUserText, type AgentIdentity } from "@/lib/v050";
 import { getVoiceStatus, uninstallVoiceModels, type VoiceStatusPayload } from "@/lib/voiceApi";
+import { VoicePicker } from "@/shell/VoicePicker";
 import type { ThemeSetting, UiMode } from "@/state/useErgonState";
 import * as preset from "@/motion";
 import { cn } from "@/lib/utils";
@@ -402,6 +403,7 @@ export function SettingsSheet({
                       phase={voiceStatus?.installed ? voiceStatus.profile : "Not installed"}
                       tone={voiceStatus?.installed ? "active" : "inactive"}
                     />
+                    {voiceStatus?.installed && voiceStatus.can_manage !== false && <VoicePicker status={voiceStatus} onChange={setVoiceStatus} />}
                     {voiceStatus?.installed && voiceStatus.can_manage !== false && (
                       <ConfirmMorph
                         label="Remove"

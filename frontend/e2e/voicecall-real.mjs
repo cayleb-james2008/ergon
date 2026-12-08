@@ -1,7 +1,7 @@
 // voicecall-real.mjs: a real voice round trip with nothing stubbed: spoken audio in (fake microphone playing
 // "Hello, are you there?"), the real speech models, the real AI model, a spoken answer out.
 //   ERGON_BIN=path/to/ergon MODEL_KEY_FILE=path/to/key E2E_CHROME=path/to/chrome node e2e/voicecall-real.mjs
-// The first run downloads the voice (about 620 MB) into a temporary data folder; set VOICE_DATA to reuse one.
+// The first run downloads the voice (about 690 MB) into a temporary data folder; set VOICE_DATA to reuse one.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

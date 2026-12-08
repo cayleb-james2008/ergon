@@ -8,7 +8,7 @@ Provides:
   - POST /warmup      : Pre-loads Silero VAD, Parakeet TDT v3 (INT8), Smart Turn v3.2, Kokoro-82M (and optional Qwen3-TTS)
   - POST /turn-check  : Semantic end-of-turn prediction (Pipecat Smart Turn v3.2 ONNX, Whisper log-mel features)
   - POST /stt         : Local transcription (NVIDIA Parakeet TDT 0.6B v3 INT8 + Silero VAD)
-  - POST /tts         : Local neural speech synthesis (Kokoro-82M v1.0 or optional Qwen3-TTS 0.6B CUDA)
+  - POST /tts         : Local neural speech synthesis (Kokoro-82M v1.0, Phonon 31M for the "phonon:<Name>" voices, or optional Qwen3-TTS 0.6B CUDA)
   - POST /shutdown    : Clean shutdown
 """
 
@@ -62,6 +62,7 @@ _ENGINES = {
     "stt_plain": None,
     "smart_turn": None,
     "kokoro": None,
+    "phonon": None,
     "qwen_tts": None,
     "qwen_error": None,
 }
@@ -210,6 +211,18 @@ def _ensure_kokoro():
             voices_path = os.path.join(MODELS_DIR, "voices-v1.0.bin")
             _ENGINES["kokoro"] = Kokoro(model_path, voices_path)
         return _ENGINES["kokoro"]
+
+
+_PHONON_LOCK = threading.Lock()
+
+
+def _ensure_phonon():
+    with _ENGINE_LOCK:
+        if _ENGINES["phonon"] is None:
+            import ptts  # Rust wheel; the app only offers Phonon on CPUs that have the instructions it needs
+            base = os.path.join(MODELS_DIR, "phonon")
+            _ENGINES["phonon"] = ptts.TTS(model=os.path.join(base, "model"), lang="en", quant="q8", voice_catalog=os.path.join(base, "voices"))
+        return _ENGINES["phonon"]
 
 
 def _ensure_qwen_tts():
@@ -367,11 +380,22 @@ def _run_tts(text: str, voice: str, speed: float, engine: str | None, instruct: 
             audio_bytes = _encode_wav_pcm16(wavs[0], int(sr))
             return audio_bytes, "qwen3-tts-0.6b", int((time.perf_counter() - t0) * 1000)
 
+    name = voice.strip().removeprefix("phonon:")
+    if voice.startswith("phonon:") and os.environ.get("ERGON_VOICE_PHONON") == "1":
+        try:
+            tts = _ensure_phonon()
+            with _PHONON_LOCK:
+                samples = tts.synth(clean_text, voice=name)
+            return _encode_wav_pcm16(samples, int(tts.sample_rate)), "phonon-31m", int((time.perf_counter() - t0) * 1000)
+        except Exception as exc:
+            print(f"phonon failed, speaking with Kokoro instead: {exc}", file=sys.stderr, flush=True)
+        voice = "af_heart"
+
     kokoro = _ensure_kokoro()
     safe_voice = voice.strip() or "af_heart"
     clamped_speed = max(0.75, min(1.35, float(speed or 1.0)))
     try:
-        samples, sr = kokoro.create(clean_text, voice=safe_voice, speed=clamped_speed, lang="en-us")
+        samples, sr = kokoro.create(clean_text, voice=safe_voice, speed=clamped_speed, lang="en-gb" if safe_voice.startswith("b") else "en-us")
     except Exception:
         samples, sr = kokoro.create(clean_text, voice="af_heart", speed=clamped_speed, lang="en-us")
     audio_bytes = _encode_wav_pcm16(samples, int(sr))
