@@ -16,6 +16,7 @@ screens and were not measured.
 | Hand out sign-ins | copy the sheet; each person gets a username and a 14 character password | 1 Copy per person: a one-tap link, no password | 1 |
 | Connect mail and calendar | 1 click, then the provider's sign-in (needs the company app registered once) | unchanged | 2, plus the registration |
 | Bring in old data | Settings, Bring in old data | unchanged; can also be asked for in chat | 2 or more |
+| Draw the first picture of the company | type the people, jobs, clients and tools in by hand | say "map my company" (or wait: a box with mail, calendar and files and no people list does it by itself); one card, one yes | 1 click, up to 15 minutes of reading in the background |
 
 ## Employee
 
