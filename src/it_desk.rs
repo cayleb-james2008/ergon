@@ -475,6 +475,11 @@ fn plan_restore(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     })
 }
 
+/// "2 years" for whole years, else "90 days".
+fn span(days: u64) -> String {
+    if days >= 365 && days % 365 == 0 { format!("{} year{}", days / 365, if days == 365 { "" } else { "s" }) } else { format!("{days} days") }
+}
+
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -582,7 +587,7 @@ fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let days = p["days"].as_u64().unwrap_or(0);
     let (what, noun) = (of.word(), match of { Kind::Chat => "chat", Kind::Mail => "mail copies", Kind::Files => "files" });
     if retention::days(ctx.root, of) == Some(days).filter(|d| *d > 0) {
-        return Err(if days == 0 { format!("{what} is already kept for good") } else { format!("{what} is already kept for {days} days") });
+        return Err(if days == 0 { format!("{what} is already kept for good") } else { format!("{what} is already kept for {}", span(days)) });
     }
     if days == 0 {
         return Ok(Plan {
@@ -596,13 +601,13 @@ fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let people = ctx.people.read().unwrap_or_else(|e| e.into_inner()).people.clone();
     let n = retention::sweep(ctx.root, &people, &HashMap::new(), of, days, true);
     let (rule, later) = match of {
-        Kind::Chat => (format!("Delete chat older than {days} days for everyone, once an hour from now on. Right now that is {n} message{}. This cannot be undone", plural(n)), "What the agents learned from those chats (memory), files and company records stay"),
-        Kind::Mail => (format!("Delete the company's mail copies older than {days} days (the routed mail log, and the customer email text saved on estimate cases), once an hour from now on. Right now that is {n} of them. This cannot be undone"), "Mail in people's own mailboxes (Outlook, Gmail and so on), mail already imported as data, and what the agents learned from mail stay"),
-        Kind::Files => (format!("Delete files nobody has changed in {days} days, from everyone's workspace and the company files, with their older copies, once an hour from now on. Right now that is {n} file{}. This cannot be undone", plural(n)), "Hidden app files, chat, mail copies, imported data tables and what the agents learned stay"),
+        Kind::Chat => (format!("Delete chat older than {} for everyone, once an hour from now on. Right now that is {n} message{}. This cannot be undone", span(days), plural(n)), "What the agents learned from those chats (memory), files and company records stay"),
+        Kind::Mail => (format!("Delete the company's mail copies older than {} (the routed mail log, and the customer email text saved on estimate cases), once an hour from now on. Right now that is {n} of them. This cannot be undone", span(days)), "Mail in people's own mailboxes (Outlook, Gmail and so on), mail already imported as data, and what the agents learned from mail stay"),
+        Kind::Files => (format!("Delete files nobody has changed in {}, from everyone's workspace and the company files, with their older copies, once an hour from now on. Right now that is {n} file{}. This cannot be undone", span(days), plural(n)), "Hidden app files, chat, mail copies, imported data tables and what the agents learned stay"),
     };
     let mut steps = vec![Step { id: "rule", text: rule, later: false }, Step { id: "memory", text: later.to_string(), later: true }];
     steps.extend(backups_step(ctx, &format!("the old {noun}")));
-    Ok(Plan { title: format!("Delete old {what}?"), summary: format!("Keep {what} for {days} days, then delete it"), yes: format!("Delete old {what}"), hold: true, steps })
+    Ok(Plan { title: format!("Delete old {what}?"), summary: format!("Keep {what} for {}, then delete it", span(days)), yes: format!("Delete old {what}"), hold: true, steps })
 }
 
 /// "Update Ergon": the newest version is tried on a copy of the company's recent work, then installed or held back.
@@ -768,8 +773,10 @@ fn finish(ctx: &Ctx, mut entry: Value, plan: &Plan, done: Done, extra: Value) ->
             Err(e) => lines.push(format!("✗ {id}: {e}")),
         }
     }
+    // Only what the person must do is a to-do; the rest is what was left as it is.
     for s in plan.steps.iter().filter(|s| s.later) {
-        lines.push(format!("Still to do: {}", s.text));
+        let todo = matches!(s.id, "outside" | "connect_apps" | "ai_key");
+        lines.push(format!("{}: {}", if todo { "Still to do" } else { "Left as it is" }, s.text));
     }
     Ok(lines.join("\n"))
 }
@@ -1076,7 +1083,7 @@ fn apply_retention(ctx: &Ctx, p: &Value, plan: &Plan, entry: Value) -> Result<St
     let of = Kind::parse(&text(p, "of")).ok_or("retention covers chat, mail or files")?;
     let days = p["days"].as_u64().unwrap_or(0);
     let rule = retention::set_days(ctx.root, of, Some(days).filter(|d| *d > 0)).map(|_| {
-        if days == 0 { format!("{} is kept again", of.word()) } else { format!("{} older than {days} days is deleted from now on, within the hour and then once an hour", of.word()) }
+        if days == 0 { format!("{} is kept again", of.word()) } else { format!("{} older than {} is deleted from now on, within the hour and then once an hour", of.word(), span(days)) }
     });
     finish(ctx, entry, plan, vec![("rule", rule)], json!({"of": of.word(), "days": days}))
 }

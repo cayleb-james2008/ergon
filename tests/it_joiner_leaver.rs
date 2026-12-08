@@ -451,6 +451,7 @@ fn erasing_a_turned_off_person_deletes_their_folder_and_account_and_nothing_of_a
 
     let outcome = w.answer(shown["id"].as_str().unwrap(), true);
     assert!(outcome.starts_with("Done.") && outcome.contains("Deleted Lee Leaver's account"), "{outcome}");
+    assert!(outcome.contains("Left as it is:") && !outcome.contains("Still to do"), "what stays is not a to-do\n{outcome}");
     assert!(!lcfg.data_dir.exists(), "their whole folder is gone");
     assert!(ergon_rs::auth::AuthStore::load(&w.cfg.data_dir).find_by_username("lee").is_none());
     assert!(!w.can_sign_in("lee"));
@@ -495,6 +496,8 @@ fn a_chat_rule_set_by_an_admin_deletes_old_chat_on_the_running_box_and_keeps_new
     assert!(before.contains("tender figures from long ago"), "Sam's open chat has the old message before any rule: {before}");
 
     // Too short a rule is refused; a real one waits for the yes and says how much it would delete.
+    assert!(w.ask(&w.admin, json!({"kind": "retention", "days": 730})).unwrap().contains("older than 2 years"));
+    w.answer(&w.pending()[0]["id"].as_str().unwrap().to_string(), false);
     assert!(w.ask(&w.admin, json!({"kind": "retention", "days": 3})).unwrap_err().contains("at least 7 days"));
     assert!(w.ask(&sam, json!({"kind": "retention", "days": 90})).unwrap_err().contains("only an administrator"));
     let card = w.ask(&w.admin, json!({"kind": "retention", "days": 90})).unwrap();
@@ -581,7 +584,7 @@ fn a_mail_rule_and_a_files_rule_delete_old_copies_on_the_running_box_and_keep_ne
     assert!(w.ask(&sam, json!({"kind": "retention", "of": "mail", "days": 365})).unwrap_err().contains("only an administrator"));
     assert!(w.ask(&w.admin, json!({"kind": "retention", "of": "photos", "days": 365})).unwrap_err().contains("chat, mail or files"));
     let card = w.ask(&w.admin, json!({"kind": "retention", "of": "mail", "days": 365})).unwrap();
-    assert!(card.contains("mail copies older than 365 days") && card.contains("Right now that is 2 of them") && card.contains("cannot be undone") && card.contains("own mailboxes"), "{card}");
+    assert!(card.contains("mail copies older than 1 year") && card.contains("Right now that is 2 of them") && card.contains("cannot be undone") && card.contains("own mailboxes"), "{card}");
     std::thread::sleep(std::time::Duration::from_millis(900));
     assert!(std::fs::read_to_string(desk.join("mail.json")).unwrap().contains("old bid"), "asking alone deletes nothing");
     let id = w.pending()[0]["id"].as_str().unwrap().to_string();
@@ -597,15 +600,15 @@ fn a_mail_rule_and_a_files_rule_delete_old_copies_on_the_running_box_and_keep_ne
 
     // A files rule counts both places, deletes the old file and its kept copies, and keeps the new ones.
     let card = w.ask(&w.admin, json!({"kind": "retention", "of": "files", "days": 365})).unwrap();
-    assert!(card.contains("Delete files nobody has changed in 365 days") && card.contains("Right now that is 2 files"), "{card}");
+    assert!(card.contains("Delete files nobody has changed in 1 year") && card.contains("Right now that is 2 files"), "{card}");
     let id = w.pending()[0]["id"].as_str().unwrap().to_string();
-    assert!(w.answer(&id, true).contains("files older than 365 days is deleted"));
+    assert!(w.answer(&id, true).contains("files older than 1 year is deleted"));
     waits_for("the old files to go", || !scfg.workspace_dir.join("old-bid.txt").exists() && !root.join("company/files/old-price-list.txt").exists());
     assert!(scfg.workspace_dir.join("new-bid.txt").exists() && root.join("company/files/new-price-list.txt").exists());
     let index: Value = serde_json::from_slice(&std::fs::read(&index_path).unwrap()).unwrap();
     assert!(index.get("old-price-list.txt").is_none() && index.get("new-price-list.txt").is_some());
     assert!(!root.join("company/files-versions/old-price-list.txt").exists(), "the older kept copy goes with it");
-    assert!(w.ask(&w.admin, json!({"kind": "retention", "of": "files", "days": 365})).unwrap_err().contains("already kept for 365 days"));
+    assert!(w.ask(&w.admin, json!({"kind": "retention", "of": "files", "days": 365})).unwrap_err().contains("already kept for 1 year"));
     let log = ergon_rs::it_desk::changes(&w.cfg);
     assert_eq!(log.iter().filter(|c| c["kind"] == "retention" && c["state"] == "done").map(|c| c["of"].as_str().unwrap()).collect::<Vec<_>>(), ["mail", "files"]);
 }

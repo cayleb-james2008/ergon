@@ -13,7 +13,7 @@ means, with the reason. **Not ported** = left out, with the reason.
 
 | Hindsight | Ergon now | Status |
 |---|---|---|
-| Semantic arm: vectors, minimum similarity 0.3, best `limit` kept | 256-d hashed vectors, minimum 0.2 (related pairs measured 0.38 to 0.72, unrelated 0.04 to 0.06) | Adapted: no embedding model on the box, so thresholds were measured instead of copied |
+| Semantic arm: vectors, minimum similarity 0.3, best `limit` kept | A small local embedding model (below), minimum 0.3. Before it is on the box, or where outside fetches are forbidden, 256-d hashed vectors with their own minimum (0.3, measured on the benchmark below) | Ported / Adapted |
 | Keyword arm (BM25) | BM25 over kind, names and text (k1 1.5, b 0.75) | Same |
 | Graph arm: start from the 20 best semantic hits, collect what they link to, score `tanh(0.5 x shared entities) + similarity`, seeds are not results | Same walk over shared names and similarity | Ported |
 | Temporal arm: read the date span out of the question, entry points inside it scored by closeness to its middle, spread one hop through memories made within a day at 70% | Same scores. The span is read by rule ("yesterday", "last week", "3 days ago", "in March", "in 2025") instead of a query analyser; spreads one hop, not several; a question that is only about *when* lets the whole span in | Ported / Adapted |
@@ -46,7 +46,16 @@ means, with the reason. **Not ported** = left out, with the reason.
 - `main_session_hindsight_v048` runs the real tool path: retaining the same memory twice gives one memory with two proofs and the bank's own spelling of the name; a memory about "last Friday" is dated to that Friday (before it was written down), and one the agent dates to 1-5 March is the top answer to "what did the Kessler audit find in March 2026".
 - Speed on 1000 memories: about 12 ms a recall in a release build (85 ms in a debug build); resolving four names takes under 1 ms.
 
+## The local embedding model
+
+Memory meaning-search uses `minishlab/potion-base-8M` once its three files (31 MB) are on the box; until then, and on boxes that forbid outside fetches, it keeps the hashed vectors. It is a Model2Vec static model: BERT word pieces, one learned vector each, averaged. Ergon's own reader loads it (no new runtime, no API, no GPU) and was checked against the Python library: the same vectors to six digits on 122 texts, including accents, soft hyphens, full-width punctuation and long text. Loading takes about 50 ms; 1000 memories embed in about 10 ms (release build).
+
+- Licence: MIT. Distilled from BAAI/bge-base-en-v1.5 (MIT) on C4 (ODC-BY, and Common Crawl's terms of use apply to its content). Not checked: Common Crawl's terms in full, and what the teacher itself was trained on (its card does not list the English pairs). The other candidate, blink-8M, is also MIT but was tuned afterwards on pairs that include MS MARCO, which is licensed for non-commercial research, so it was not chosen; it scored within noise of this one.
+- Files are fetched once from one fixed commit and kept only if their size and SHA-256 match (`PINS` in `embed_model.rs`).
+- Measured on 52 invented company questions worded differently from the memories (`tests/fixtures/memory_recall_bench.json`, `cargo test real_model -- --ignored`): the right memory first 79% of the time (hashed vectors: 62%), in the top three 85% (79%), top five 88% (81%).
+- Real run in the app (`scripts/memory_proof.py`, two fresh boxes, the model fetched by the box itself, a real chat model): the memory search put the right memory first 39 of 49 times with the model and 30 without, in the top five 44 and 39, and never lost one the built-in method found. The chat was asked only on the 5 questions where the top five differed (same memories in the prompt, same answer): read by hand, 4 right with the model and 2 without. Small, but the same direction.
+
 ## Open
 
-- Real embeddings would lift the meaning arm the most. It needs a model file on the box; the hashed vectors are the offline stand-in.
+- Vault search (`search.rs`) still uses the hashed vectors; the local model could serve it too.
 - Several-hop spread in the time arm, and observations that merge different facts.
