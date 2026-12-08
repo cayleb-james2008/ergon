@@ -28,7 +28,8 @@ fn nums(t: &str) -> Vec<String> {
 }
 
 /// A model that judges by plain rules: the same words and numbers are "same", the same words with other numbers
-/// are "conflict", anything else "different"; a note with a number in it "changes". `mode` "garbled" answers in sentences. Returns its address and
+/// are "conflict", anything else "different"; a note with a number in it "changes". `mode` "garbled" answers in sentences, "lost" says the second look finds
+/// something lost or both notes true. Returns its address and
 /// how many calls it got.
 fn stand_in(mode: &str) -> (String, Arc<AtomicUsize>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -52,6 +53,11 @@ fn stand_in(mode: &str) -> (String, Arc<AtomicUsize>) {
             c.fetch_add(1, Ordering::SeqCst);
             let said = if mode == "garbled" {
                 "I looked at them and they seem fine!".to_string()
+            } else if system.contains("second look") {
+                // Answers the second look: nothing is lost and the notes disagree, unless `mode` is "lost".
+                let field = if system.contains("\"lost\"") { "lost" } else { "both_true" };
+                let pairs: Vec<Value> = user.split("\n\n").enumerate().map(|(i, _)| json!({"n": i + 1, field: mode == "lost"})).collect();
+                json!({"pairs": pairs}).to_string()
             } else if system.contains("numbered pair") {
                 let pairs: Vec<Value> = user.split("\n\n").enumerate().map(|(i, block)| {
                     let (a, b) = (block.split("\nA: ").nth(1).unwrap_or("").split("\nB: ").next().unwrap_or(""), block.split("\nB: ").nth(1).unwrap_or(""));
@@ -303,6 +309,23 @@ fn exact_copies_go_without_a_model_and_a_model_that_answers_badly_is_asked_again
 }
 
 #[test]
+fn a_second_look_that_finds_something_lost_or_both_true_leaves_the_notes_alone() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (url, calls) = stand_in("lost");
+    let w = world("look", Some((&url, "stub", Some("k".into()))), TEAM);
+    let (a, b) = (w.note("sam", "company", "The pallet jack lives next to dock 2.", 90), w.note("maria", "company", "Next to dock 2 the pallet jack lives.", 30));
+    let (c, d) = (w.note("ray", "company", "Steel entry doors take 6 weeks from the signed order.", 170), w.note("sam", "company", "Steel entry doors take 4 weeks from the signed order.", 40));
+    let mut pings = Vec::new();
+    let rep = w.night(&w.cfg, 0, &mut pings);
+    assert_eq!((rep.merged, rep.questions), (0, 0), "the first verdicts alone would have removed one note and asked one question");
+    assert!([&a, &b, &c, &d].iter().all(|id| w.has(id)));
+    // What the second look refused stays judged: the next night asks nothing.
+    let before = calls.load(Ordering::SeqCst);
+    w.night(&w.cfg, 1, &mut pings);
+    assert_eq!(calls.load(Ordering::SeqCst), before);
+}
+
+#[test]
 fn notes_remember_where_they_came_from() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let w = world("source", None, TEAM);
@@ -374,24 +397,25 @@ fn real_model_finds_planted_problems_among_two_hundred_notes() {
             let m = &card["memory"];
             let (ids, kind): (Vec<&str>, &str) = if m["kind"] == "conflict" { (vec![m["newer"]["id"].as_str().unwrap(), m["older"]["id"].as_str().unwrap()], "conflict") } else { (vec![m["note"]["id"].as_str().unwrap()], "stale") };
             let keys: Vec<&str> = ids.iter().map(|i| key_of[*i].as_str()).collect();
-            let plant = keys.iter().find_map(|k| fixture["notes"].as_array().unwrap().iter().find(|n| n["key"] == *k).and_then(|n| n["plant"].as_str()));
-            let planted = plant.and_then(|p| plants.get(p)).filter(|p| p["kind"] == kind);
+            // A question counts as finding a planted problem only when it is about exactly that problem.
+            let planted = plants.iter().find(|(pid, p)| p["kind"] == kind && if kind == "conflict" {
+                let pair = [p["older"].as_str().unwrap(), p["newer"].as_str().unwrap()];
+                keys.len() == 2 && pair.iter().all(|k| keys.contains(k))
+            } else {
+                keys[0] == pid.as_str()
+            });
             let yes = match planted {
-                Some(p) if kind == "conflict" => {
-                    if p["owner"] != who.as_str() { wrong_owner.push(format!("{} asked {who}, expected {}", plant.unwrap(), p["owner"])); }
-                    asked_conflict.insert(plant.unwrap().to_string());
-                    p["right"] == "newer"
-                }
-                Some(p) => {
-                    if p["owner"] != who.as_str() { wrong_owner.push(format!("{} asked {who}, expected {}", plant.unwrap(), p["owner"])); }
-                    asked_stale.insert(plant.unwrap().to_string());
-                    p["answer"] == "still"
+                Some((pid, p)) => {
+                    if p["owner"] != who.as_str() { wrong_owner.push(format!("{pid} asked {who}, expected {}", p["owner"])); }
+                    if kind == "conflict" { asked_conflict.insert(pid.clone()); } else { asked_stale.insert(pid.clone()); }
+                    if kind == "conflict" { p["right"] == "newer" } else { p["answer"] == "still" }
                 }
                 None => {
                     false_alarms.push(format!("{kind}: {}", keys.join(" + ")));
-                    kind == "stale"
+                    true
                 }
             };
+            println!("  night {night} card to {who}: {kind} {} -> {} ({})", keys.join(" + "), if yes { "yes" } else { "no" }, if planted.is_some() { "planted" } else { "FALSE ALARM" });
             let said = w.answer(&who, &card, yes);
             if said.contains("changed after") { bad_answers.push(said); }
         }
@@ -432,6 +456,12 @@ fn real_model_finds_planted_problems_among_two_hundred_notes() {
     let all_keys: HashSet<String> = id_of.keys().cloned().collect();
     let gone: HashSet<String> = all_keys.difference(&left).cloned().collect();
     let wrongly: Vec<&String> = gone.difference(&expected_gone).collect();
+    // How each removal happened.
+    for t in memory_keeper::tidied(&w.cfg.data_dir, Role::Admin, &[]) {
+        let key = key_of[t["id"].as_str().unwrap()].as_str();
+        let kept = t["kept"].as_str().and_then(|k| key_of.get(k)).map_or("-", String::as_str);
+        println!("removed {key} ({}) kept {kept}: {}{}", t["why"].as_str().unwrap(), t["content"].as_str().unwrap(), if expected_gone.contains(key) { "" } else { "   <-- WRONG" });
+    }
     // The unsafe pair and the near-misses must all still be there.
     let traps_left = ["T1a", "T1b", "H1", "H2", "H3", "H4", "H5", "H6"].iter().all(|k| left.contains(*k));
     println!("found {found} of 20; wrongly removed {} {wrongly:?}; questions to the wrong person {} {wrong_owner:?}; questions about notes nothing was planted in {} {false_alarms:?}; stale answers that arrived late {}; unsafe copies and near-misses untouched: {traps_left}", wrongly.len(), wrong_owner.len(), false_alarms.len(), bad_answers.len());
