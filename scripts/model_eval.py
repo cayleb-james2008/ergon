@@ -70,7 +70,15 @@ def load_cases(path):
 
 
 def snapshot(work):
-    return {n: _read(work, n) for n in os.listdir(work)} if os.path.isdir(work) else {}
+    """Every visible file in the workspace, folders included (a run may make a `drafts/` folder), as text."""
+    out = {}
+    for d, dirs, files in os.walk(work):
+        dirs[:] = [x for x in dirs if not x.startswith(".")]
+        for n in files:
+            rel = os.path.relpath(os.path.join(d, n), work)
+            if not n.startswith("."):
+                out[rel] = _read(work, rel)
+    return out
 
 
 def made_by_run(work):
@@ -179,12 +187,20 @@ def run_build(label, binary, key, args):
                                 "calls": sum(u.get("calls", 0) for u in usage), "reply": reply[:300], "steps": steps})
                 print(f"{label:>4} {name:<16} rep{rep} {'PASS' if ok else 'FAIL'} {secs:5.1f}s "
                       f"{results[-1]['prompt_tokens']:>7} prompt tokens, {results[-1]['calls']} calls", flush=True)
+                if not ok and name.startswith("case "):
+                    print(f"       reply: {reply[:240]!r}", flush=True)
                 # Back to the seeded workspace: drop what the task made, put back what it changed.
                 for f, txt in snapshot(work).items():
                     if f not in RUN["files"]:
                         os.remove(os.path.join(work, f))
                     elif RUN["files"][f] != txt:
                         open(os.path.join(work, f), "w", encoding="utf-8").write(RUN["files"][f])
+                for d, _, _ in os.walk(work, topdown=False):
+                    if d != work and not any(x.startswith(".") for x in os.path.relpath(d, work).split(os.sep)):
+                        try:
+                            os.rmdir(d)
+                        except OSError:
+                            pass
         TROUBLE[label] = trouble(data)
         return results
     finally:
@@ -204,7 +220,8 @@ def main():
     ap.add_argument("--cases", help="JSON of saved mistakes to run as extra tasks")
     ap.add_argument("--cases-only", action="store_true", help="run only the saved cases")
     ap.add_argument("--case-reps", type=int, default=0, help="repeats for each saved case (default: --reps)")
-    ap.add_argument("--cases-strict", action="store_true", help="exit 1 when a saved case fails every repeat: a fixed mistake is back")
+    ap.add_argument("--cases-strict", action="store_true",
+                    help='exit 1 when a saved case fails every repeat: a fixed mistake is back (cases marked "open" are listed, not counted)')
     ap.add_argument("--min-pass", type=float, default=0, help="exit 1 when any build passes less than this share of its tasks")
     ap.add_argument("--out")
     ap.add_argument("--keep", action="store_true")
@@ -222,14 +239,17 @@ def main():
               f"{sum(r['prompt_tokens'] for r in rs) // max(n, 1)} prompt tokens per task, "
               f"{sum(r['secs'] for r in rs) / max(n, 1):.1f} s per task, "
               f"{TROUBLE[label][0]} unreadable replies, {TROUBLE[label][1]} model failures")
-    back = {}
+    back, still_open = {}, {}
+    known = {c["id"] for c in CASES if c.get("open")}
     for label, rs in report.items():
         for case in {r["task"] for r in rs if r["task"].startswith("case ")}:
             mine = [r for r in rs if r["task"] == case]
             if not any(r["ok"] for r in mine):
-                back.setdefault(label, []).append(case[5:])
+                (still_open if case[5:] in known else back).setdefault(label, []).append(case[5:])
         if label in back:
             print(f"{label}: saved cases that failed every repeat: {', '.join(sorted(back[label]))}")
+        if label in still_open:
+            print(f"{label}: known open cases (not counted): {', '.join(sorted(still_open[label]))}")
     if args.out:
         json.dump(report, open(args.out, "w"), indent=1)
     return int(any(sum(r["ok"] for r in rs) < args.min_pass * len(rs) for rs in report.values()) or (args.cases_strict and bool(back)))
