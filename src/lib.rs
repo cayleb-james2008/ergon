@@ -1650,6 +1650,20 @@ impl Store {
         );
     }
 
+    /// "Stopped." goes with the request that was stopped, even when the next one is already in the chat
+    /// by the time the run (started at `began_ms`) notices.
+    pub fn note_stopped(&mut self, thread_id: &str, began_ms: u64) {
+        self.push(thread_id, "step", "Stopped.");
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            if let Some(next) = t.messages.iter().position(|m| m.role == "user" && m.ts_ms > began_ms) {
+                if let Some(note) = t.messages.pop() {
+                    t.messages.insert(next, note);
+                    self.save();
+                }
+            }
+        }
+    }
+
     /// Record words the person typed or said themself.
     pub fn push_typed(&mut self, thread_id: &str, content: &str) {
         self.push(thread_id, "user", content);
@@ -1786,7 +1800,7 @@ impl Store {
         let Some(t) = self.threads.iter().find(|t| t.id == thread_id) else {
             return Vec::new();
         };
-        let stopped = |i: usize| t.messages.get(i + 1).is_some_and(|n| n.role == "step" && n.content == "Stopped.");
+        let stopped = |i: usize| t.messages[i + 1..].iter().take_while(|n| n.role == "step").any(|n| n.content == "Stopped.");
         let turns: Vec<(&ChatMessage, bool)> = t
             .messages
             .iter()
@@ -6180,6 +6194,22 @@ mod v010_hardening_tests {
         for (role, text) in [("user", "make a warehouse plan"), ("step", "Stopped."), ("user", "what is 12 times 14")] {
             store.push(tid, role, text);
         }
+        let h = store.history_json(tid);
+        assert!(h[0]["content"].as_str().unwrap().contains("pressed Stop"), "{h:?}");
+        assert_eq!(h[1]["content"], "what is 12 times 14");
+    }
+
+    #[test]
+    fn a_late_stop_note_still_belongs_to_the_stopped_request() {
+        let mut store = Store::default();
+        let tid = store.create_thread();
+        let tid = tid.as_str();
+        store.push(tid, "user", "make a warehouse plan");
+        store.push(tid, "step", "Tool: read_file");
+        let began = records::now_millis();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        store.push(tid, "user", "what is 12 times 14");
+        store.note_stopped(tid, began);
         let h = store.history_json(tid);
         assert!(h[0]["content"].as_str().unwrap().contains("pressed Stop"), "{h:?}");
         assert_eq!(h[1]["content"], "what is 12 times 14");

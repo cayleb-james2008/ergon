@@ -480,6 +480,7 @@ pub(super) fn execute_resumed_run(
         person_id: person.id.clone(),
     };
 
+    let began = records::now_millis();
     let outcome = run_agent_resumed(
         &cfg,
         &ctx,
@@ -524,7 +525,7 @@ pub(super) fn execute_resumed_run(
         }
         Err(e) if e == "run cancelled by user" => {
             let mut store = runtime.store.lock().unwrap();
-            store.push(&thread_id, "step", "Stopped.");
+            store.note_stopped(&thread_id, began);
             let mut v = store
                 .thread_json(&thread_id)
                 .unwrap_or_else(|| json!({"thread_id": thread_id}));
@@ -1282,6 +1283,7 @@ pub(super) fn try_route_runs_and_chat(
                             goal_id: goal_bg,
                             ..AgentLoopOptions::default()
                         };
+                        let began = records::now_millis();
                         let res = run_agent_with_options(
                             &cfg,
                             &ctx_bg,
@@ -1300,11 +1302,7 @@ pub(super) fn try_route_runs_and_chat(
                                 }
                             }
                             Err(e) if e == "run cancelled by user" => {
-                                rt_bg.store.lock().unwrap().push(
-                                    &tid_bg,
-                                    "step",
-                                    "Stopped.",
-                                );
+                                rt_bg.store.lock().unwrap().note_stopped(&tid_bg, began);
                             }
                             Err(e) => {
                                 rt_bg.store.lock().unwrap().push(&tid_bg, "error", &e);
@@ -1325,6 +1323,7 @@ pub(super) fn try_route_runs_and_chat(
                     }),
                 ));
             }
+            let began = records::now_millis();
             let outcome = run_agent_with_options(
                 &cfg,
                 ctx,
@@ -1369,7 +1368,7 @@ pub(super) fn try_route_runs_and_chat(
                 }
                 Err(e) if e == "run cancelled by user" => {
                     let mut store = runtime.store.lock().unwrap();
-                    store.push(&thread_id, "step", "Stopped.");
+                    store.note_stopped(&thread_id, began);
                     let mut v = store
                         .thread_json(&thread_id)
                         .unwrap_or_else(|| json!({"thread_id": thread_id}));

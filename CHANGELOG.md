@@ -11,6 +11,7 @@ itself from the newest release (see README, "Versions and updates").
 - **No asking for a yes that cannot work**: when email is not connected, sending is switched off, or the sign-in has no permission to send, your agent says so instead of putting up an approval.
 - **The yes is on the card in the chat**: your agent no longer sends you to your mail app to approve it.
 - **Less noise**: a step repeated over and over shows once with a count, a task picked up after a restart says so in plain words, and Settings stops asking for an email app password once Microsoft is signed in.
+- **Stop sticks to what you stopped**: its note no longer lands under your next message, so your agent drops the right request.
 
 ## 0.51.9 - 2026-12-07
 
