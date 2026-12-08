@@ -173,8 +173,10 @@ try {
     // Real zipped files, written the way Word and Excel write them.
     const office = (kind, file, a, b) => spawnSync("python3", ["-c", `
 import sys, zipfile
+import os
 kind, file, a, b = sys.argv[1:5]
-with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as z:
+tmp = os.path.join(os.path.dirname(file), "." + os.path.basename(file) + ".part") # a hidden file is not shared; it moves in whole, as a real save does
+with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
     if kind == "docx":
         z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
         z.writestr("word/document.xml", '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Harbor quote</w:t></w:r></w:p><w:p><w:r><w:t>' + a + '</w:t></w:r></w:p></w:body></w:document>')
@@ -183,6 +185,7 @@ with zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("xl/workbook.xml", '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Rates" sheetId="1" r:id="rId1"/></sheets></workbook>')
         z.writestr("xl/_rels/workbook.xml.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
         z.writestr("xl/worksheets/sheet1.xml", '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Amount</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Cable kit</t></is></c><c r="B2"><v>' + a + '</v></c></row></sheetData></worksheet>')
+os.replace(tmp, file)
 `, kind, file, a, b], { encoding: "utf8" });
     const canvas = dana.getByTestId("space-canvas");
     const recorded = async (words) => { await dana.getByRole("tab", { name: "Changes" }).click(); return until(async () => (await dana.getByText(words).count()) > 0, 45000); };
