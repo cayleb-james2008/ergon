@@ -542,6 +542,7 @@ pub fn docx_to_markdown(bytes: &[u8]) -> Result<String, String> {
     let mut list_num_id: Option<String> = None;
     let mut list_lvl: usize = 0;
     let mut in_t = false;
+    let (mut in_run, mut bold, mut italic) = (false, false, false);
     let mut in_del = 0usize;
     let mut table_depth = 0usize;
     let mut rows: Vec<Vec<String>> = Vec::new();
@@ -585,6 +586,10 @@ pub fn docx_to_markdown(bytes: &[u8]) -> Result<String, String> {
                     }
                 }
                 "t" if !self_close && in_del == 0 => in_t = true,
+                // Bold and italic words stay marked, so a document read and written back keeps them.
+                "r" if !self_close => (in_run, bold, italic) = (true, false, false),
+                "b" if in_run => bold = attr(attrs, "val").is_none_or(|v| v != "0" && v != "false"),
+                "i" if in_run => italic = attr(attrs, "val").is_none_or(|v| v != "0" && v != "false"),
                 "del" if !self_close => in_del += 1,
                 "tab" => para.push('\t'),
                 "br" | "cr" => para.push('\n'),
@@ -607,9 +612,14 @@ pub fn docx_to_markdown(bytes: &[u8]) -> Result<String, String> {
                 if link_target.is_some() {
                     link_text.push_str(&text);
                 }
-                para.push_str(&text);
+                if heading == 0 && table_depth == 0 {
+                    para.push_str(&mark_run(&text, bold, italic));
+                } else {
+                    para.push_str(&text);
+                }
             }
             Xml::Close(name) => match local(name) {
+                "r" => in_run = false,
                 "t" => in_t = false,
                 "del" => in_del = in_del.saturating_sub(1),
                 "hyperlink" => {
@@ -620,7 +630,7 @@ pub fn docx_to_markdown(bytes: &[u8]) -> Result<String, String> {
                     }
                 }
                 "p" => {
-                    let text = para.trim_end().to_string();
+                    let text = para.trim_end().replace("****", "");
                     if table_depth > 0 {
                         if !cell.is_empty() && !text.is_empty() {
                             cell.push(' ');
@@ -681,6 +691,21 @@ pub fn docx_to_markdown(bytes: &[u8]) -> Result<String, String> {
         }
     }
     Ok(tidy_lines(&out.join("\n")))
+}
+
+/// A run of words with its bold or italic marks, the spaces kept outside the marks so the Markdown stays valid.
+fn mark_run(text: &str, bold: bool, italic: bool) -> String {
+    let words = text.trim();
+    if words.is_empty() || !(bold || italic) {
+        return text.to_string();
+    }
+    let mark = match (bold, italic) {
+        (true, true) => "***",
+        (true, false) => "**",
+        _ => "*",
+    };
+    let (lead, trail) = (&text[..text.len() - text.trim_start().len()], &text[text.trim_end().len()..]);
+    format!("{lead}{mark}{words}{mark}{trail}")
 }
 
 fn tidy_lines(s: &str) -> String {
@@ -2851,7 +2876,8 @@ impl PdfCanvas {
 
         for (idx, page_bytes) in self.pages.iter_mut().enumerate() {
             let mut chrome = PdfCanvas::new();
-            if let Some(ref h) = hdr_text {
+            // The title already heads the first page: a running header repeats it only from the second page on, or carries a brand line.
+            if let Some(h) = hdr_text.as_ref().filter(|_| idx > 0 || brand_header.is_some_and(|b| !b.trim().is_empty())) {
                 chrome.draw_plain_text(Self::MARGIN_L, 756.0, h, PdfFont::Regular, 8.5, (0.45, 0.48, 0.54));
                 chrome.draw_stroke_line(Self::MARGIN_L, 748.0, Self::MARGIN_L + Self::CONTENT_W, 748.0, 0.5, (0.82, 0.84, 0.88));
             }
@@ -3411,7 +3437,7 @@ mod tests {
         assert!(back.contains("1. First") && back.contains("2. Second"), "{back}");
         assert!(back.contains("| Item | Cost |"), "{back}");
         assert!(back.contains("| Tea \\| herbal | 3.00 |"), "{back}");
-        assert!(back.contains("Revenue rose 12% in Q3; see the dashboard (https://example.com/d)."), "{back}");
+        assert!(back.contains("Revenue rose **12%** in *Q3*; see the dashboard (https://example.com/d)."), "bold and italic words stay marked: {back}");
         assert!(back.contains("let x = 1;"), "{back}");
     }
 

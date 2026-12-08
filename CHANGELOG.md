@@ -21,6 +21,10 @@ itself from the newest release (see README, "Versions and updates").
 - **Background computer use no longer takes the keyboard from a writing area.** "Clicking" a document (seen in LibreOffice Writer) moved what you were typing into it. Ergon now types there without clicking, and no longer asks approval for plain wording on a page.
 - **The Office desk's admin buttons show for the owner of a local install**, whatever role the install lists for them. A numbered list whose items are split by blank lines keeps the numbers the writer gave instead of restarting at 1. A choice card already on screen no longer gets a second card for the same question.
 
+### Changed
+- **An agent's Word and PDF work in a shared space is tidier.** The notes an agent writes only to make a Word or PDF (the Markdown behind it) are no longer left in the shared folder when its run ends (unless you asked for that file, by name or as Markdown, and a file that was there before is never removed); the agent is told they go, so it does not promise them to anyone. Reading a Word document keeps bold and italic words, so editing one no longer flattens them. A PDF's title is printed once at the top (the running header now starts on page 2), and a title that comes back as a plain first line keeps its own words instead of being printed again under the file name.
+- **Word and Excel files are drawn in a space, and pictures show before and after.** A Word document shows as a page and an Excel workbook (its first sheet) as a sheet, with every edit marked in place like any other file; History opens either at an older change. A picture has Before / After buttons once it has been changed, and an older change in History shows the picture as it was then, not today's. "Follow the work" now lands on Word, Excel and PDF files too (a PDF shows its card), the Files list no longer cuts off "changed by", and a code file no longer draws an empty last line.
+
 ## 0.51.11 - 2026-12-08
 
 ### Added

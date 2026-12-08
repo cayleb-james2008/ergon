@@ -4,7 +4,7 @@
 // Priya joins by link, then Dana turns her to look-only; Marcus works from a phone. Screenshots: .out/spaces.
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { report, ROOT } from "./fixture.mjs";
 import { company } from "./company.mjs";
 
@@ -166,6 +166,66 @@ try {
     const download = await canvas.getByRole("link", { name: "Download" }).count();
     await shot(dana, "03d-kind-other");
     return { pass: sheet && code && download > 0, detail: `sheet: column letters + one marked row (${sheet}); code: old line struck, new added (${code}); picture shown; PDF is a card with Download (${download})` };
+  });
+
+  await step("Word and Excel files are drawn as a page and a sheet with their edits marked, and an older picture is shown as it was", async () => {
+    const q = (f) => path.join(ws.dana, "Quotes", f);
+    // Real zipped files, written the way Word and Excel write them.
+    const office = (kind, file, a, b) => spawnSync("python3", ["-c", `
+import sys, zipfile
+import os
+kind, file, a, b = sys.argv[1:5]
+tmp = os.path.join(os.path.dirname(file), "." + os.path.basename(file) + ".part") # a hidden file is not shared; it moves in whole, as a real save does
+with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+    if kind == "docx":
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
+        z.writestr("word/document.xml", '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Harbor quote</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>' + a + '</w:t></w:r></w:p></w:body></w:document>')
+    else:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
+        z.writestr("xl/workbook.xml", '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Rates" sheetId="1" r:id="rId1"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>')
+        z.writestr("xl/worksheets/sheet1.xml", '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c><c r="B1" t="inlineStr"><is><t>Amount</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Cable kit</t></is></c><c r="B2"><v>' + a + '</v></c></row></sheetData></worksheet>')
+os.replace(tmp, file)
+`, kind, file, a, b], { encoding: "utf8" });
+    const canvas = dana.getByTestId("space-canvas");
+    const recorded = async (words) => { await dana.getByRole("tab", { name: "Changes" }).click(); return until(async () => (await dana.getByText(words).count()) > 0, 45000); };
+    office("docx", q("quote.docx"), "Panels cost 900.", "");
+    office("xlsx", q("prices.xlsx"), "340", "");
+    const first = await recorded(/added quote\.docx/) && (await recorded(/added prices\.xlsx/));
+    await sleep(1200);
+    office("docx", q("quote.docx"), "Panels cost 950.", "");
+    office("xlsx", q("prices.xlsx"), "365", "");
+    const second = await until(async () => (await dana.getByText(/changed quote\.docx/).count()) > 0 && (await dana.getByText(/changed prices\.xlsx/).count()) > 0, 45000);
+    await dana.getByRole("button", { name: "quote.docx" }).first().click();
+    await canvas.getByRole("heading", { name: "Harbor quote" }).waitFor({ timeout: 15000 });
+    const docChange = await canvas.locator("ins").filter({ hasText: "950" }).count();
+    const stray = (await canvas.innerText()).includes("**"); // the bold sentence was edited: no stray asterisks around it
+    await shot(dana, "03f-kind-word");
+    await dana.getByRole("tab", { name: "Changes" }).click();
+    await dana.getByRole("button", { name: "prices.xlsx" }).first().click();
+    await canvas.getByRole("columnheader", { name: "A" }).waitFor({ timeout: 15000 });
+    await canvas.locator("td ins").filter({ hasText: "65" }).waitFor({ timeout: 15000 });
+    const sheetChange = await canvas.locator("td ins").filter({ hasText: "65" }).count();
+    await shot(dana, "03g-kind-excel");
+    // The logo was drawn once; looking at the change in History shows it, and Before / After shows how it was.
+    await dana.getByRole("button", { name: "logo.svg" }).first().click();
+    const img = canvas.getByRole("img", { name: "logo.svg" });
+    await img.waitFor({ timeout: 10000 });
+    const fresh = await canvas.getByRole("group", { name: "Which picture" }).count(); // a picture made new has no before
+    await canvas.getByRole("button", { name: "Back to now" }).click();
+    await say(marcus, "ASK:repaint the logo green");
+    const toggle = canvas.getByRole("group", { name: "Which picture" });
+    await toggle.waitFor({ timeout: 30000 });
+    await idle(canvas);
+    await toggle.getByRole("button", { name: "Before" }).click();
+    await dana.waitForFunction(() => [...document.querySelectorAll("img")].some((i) => i.alt === "logo.svg" && /side=before/.test(i.src) && i.naturalWidth > 0), null, { timeout: 15000 });
+    await shot(dana, "03h-picture-before");
+    // An older change opened from History shows that picture, not today's.
+    await dana.getByRole("tab", { name: "Changes" }).click();
+    await dana.getByRole("button", { name: "logo.svg", exact: true }).last().click();
+    await canvas.getByText(/You are looking at the change/).waitFor({ timeout: 10000 });
+    const older = await dana.waitForFunction(() => [...document.querySelectorAll("img")].some((i) => i.alt === "logo.svg" && /change=/.test(i.src) && !/side=before/.test(i.src) && i.naturalWidth > 0), null, { timeout: 15000 }).then(() => true, () => false);
+    return { pass: first && second && docChange > 0 && !stray && sheetChange > 0 && fresh === 0 && older, detail: `Word page with its edit marked (${docChange}), Excel sheet with its cell marked (${sheetChange}), a new picture has no Before / After (${fresh}), Before shows the old picture, an old change in History shows that picture (${older})` };
   });
 
   await step("History opens a file at one of its changes, marked, with a way back and Put back", async () => {

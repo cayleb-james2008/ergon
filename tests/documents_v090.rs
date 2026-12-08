@@ -223,7 +223,7 @@ fn export_file_makes_word_and_excel_copies() {
     let r = execute_tool(&cfg, "export_file", &json!({"path": "Brief.md"})).unwrap();
     assert!(r.starts_with("wrote Brief.docx (") && r.contains("a Word document"), "{r}");
     let back = docs::docx_to_markdown(&std::fs::read(cfg.workspace_dir.join("Brief.docx")).unwrap()).unwrap();
-    assert!(back.contains("# Board Brief") && back.contains("- Revenue up 12%") && back.contains("| EMEA | 1,200 |"), "{back}");
+    assert!(back.contains("# Board Brief") && back.contains("- Revenue **up 12%**") && back.contains("| EMEA | 1,200 |"), "{back}");
     let r = execute_tool(&cfg, "export_file", &json!({"path": "spend.csv", "output": "reports/Spend"})).unwrap();
     assert!(r.starts_with("wrote reports/Spend.xlsx ("), "{r}");
     let sheets = docs::xlsx_sheets(&std::fs::read(cfg.workspace_dir.join("reports/Spend.xlsx")).unwrap()).unwrap();
