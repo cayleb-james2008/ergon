@@ -49,6 +49,7 @@ The agent's fixes tend to be larger than the people's (the `multi` fix is about 
   for up to 15 minutes and logs why.
 - The first release number with two digits (0.51.9 to 0.51.10) broke the one-click update test, which patched a build with a version of a fixed length. The test now builds a version of the right length, so the maintainer's own releases do not trip it.
 - Making a bad fix the real-model check can see took three tries. A wrong sign-in word was stopped earlier, by the unit tests (no merge). A shorter wait on streamed AI replies passed 6 of 6, because the six check tasks do not stream. A one-second wait on normal AI calls also passed 6 of 6, because the app retries, but the run was about seven times slower (173 s a task against about 25 s) with one unreadable reply. The check only counts passes, so it did not act on that. **Open:** judge speed and unreadable replies against the code before the fix (the "answers twice as fast" push is the natural owner).
+- Under a long queue GitHub's list of runs did not show the test run the maintainer had just started, and the new run could not be read for a second or two. The first drills never hit it; two of the last ones did, and both were stopped with "the tests never started" or a 404. The maintainer now takes the run's address from what `gh` prints and waits until it can read the run before watching it.
 - Merge, test and release steps all run on GitHub's own checks, which were queued 15 to 30 minutes at times.
 
 ## Not proven, honestly
