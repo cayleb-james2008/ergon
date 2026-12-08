@@ -228,6 +228,16 @@ await reset();
       return { pass, detail: thread.replace(/\s+/g, " ").slice(0, 160) };
     });
 
+    await step("a new chat shows its answer too, not only the first chat", async () => {
+      await p.getByRole("button", { name: "New chat", exact: true }).first().click();
+      await p.locator("#composer-input").fill("Summarize the Q1 budget file again");
+      await p.getByRole("button", { name: "Send task" }).click();
+      await p.waitForFunction(() => /I wrote the supplier summary/.test(document.querySelector("#chat-spine-view").innerText), null, { timeout: 20000 }).catch(() => {});
+      const thread = await p.locator("#chat-spine-view").innerText();
+      await p.getByRole("button", { name: /^Main chat/ }).first().click().catch(() => {});
+      return { pass: /again/.test(thread) && /I wrote the supplier summary/.test(thread), detail: thread.replace(/\s+/g, " ").slice(0, 160) };
+    });
+
     await step("the finished reply offers Share with team, Run on a schedule, and Save to company files", async () => {
       const names = ["Share with team", "Run on a schedule", "Save to company files"];
       const counts = [];
