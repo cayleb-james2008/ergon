@@ -659,6 +659,30 @@ fn large_500_row_csv_and_doc_scale_under_strict_rune_budget() {
     assert!(diff_md.contains("| Lines removed (-) | 10 |"), "{diff_md}");
 }
 
+/// A year of orders is thousands of rows: the built-in workflows have to get through it.
+#[test]
+fn builtin_workflows_get_through_a_real_sized_spreadsheet() {
+    let env = TestEnv::new("scale-20000");
+    let mut csv = String::from("Date,Invoice Ref,Vendor,Category,Amount,Receipt\n");
+    for i in 0..20_000usize {
+        csv.push_str(&format!(
+            "2026-11-{:02},INV-{i:05},Vendor {},Operations,{}.25,verified\n",
+            (i % 28) + 1,
+            i % 40,
+            100 + i % 25
+        ));
+    }
+    env.write_ws("year.csv", &csv);
+
+    skills::clean_dataset(&env.cfg, "year.csv", "Invoice Ref", "Year Clean").unwrap();
+    let clean = env.read_ws("Year Clean - Diff Report.md");
+    assert!(clean.contains("| Output clean rows | 20000 |"), "{clean}");
+
+    skills::reconcile_ledger(&env.cfg, vec!["year.csv".into()], "Year Totals").unwrap();
+    let totals = env.read_ws("Year Totals.md");
+    assert!(totals.contains("| Total line items processed | 20000 |"), "{totals}");
+}
+
 #[test]
 fn csv_and_json_parsers_handle_rfc4180_bom_newlines_and_wrappers() {
     let csv = "\u{feff}Name,Notes,Amount\r\n\"Acme, \"\"North\"\"\",\"line1\nline2\",12.50\r\nBeta,plain,4.00\r\n\r\n";

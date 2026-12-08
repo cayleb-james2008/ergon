@@ -72,6 +72,7 @@ pub use llm::{
     ModelStreamTarget,
 };
 pub mod logging;
+pub mod measure;
 pub mod mcp;
 pub mod allowance;
 pub mod model_gate;
@@ -2472,7 +2473,7 @@ fn is_new_recurring_work(task: &str) -> bool {
         "every week", "every day", "every morning", "every month", "each morning", "each day",
         "each week", "take that over", "take this over", "take it over", "from now on",
         "learn how i do", "watch this recording", "every saturday", "every sunday", "each month",
-        "going forward", "start doing", "learn it", "learn all of it", "learn this", "my whole day",
+        "going forward", "start doing", "learn it", "learn all of it", "learn this", "my whole day", "for me next time", "and remember how",
     ]
     .iter()
     .any(|p| t.contains(p))
@@ -2655,7 +2656,7 @@ fn with_unseen_note(summary: String, ledger: &WriteLedger, cards: &[crate::contr
         if id.is_empty() {
             break;
         }
-        summary = summary.replace(&format!("decision {id}"), "the request");
+        summary = summary.replace(&format!(" (decision {id})"), "").replace(&format!("decision {id}"), "decision");
     }
     // The cards are the answer too: what they state is checked the same way.
     let on_cards: String = cards.iter().filter(|c| matches!(c, crate::contracts::UiCard::SummaryCard { .. })).map(|c| format!(" {}", c.to_json())).collect();
@@ -4597,7 +4598,7 @@ fn run_loop(
                         question = t.to_string();
                     }
                     let lines: Vec<String> = d["payload"]["steps"].as_array().or_else(|| d["steps"].as_array()).into_iter().flatten()
-                        .map(|s| format!("- {}{}", if s["later"] == true { "Later: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
+                        .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
                     if !lines.is_empty() {
                         detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
                     }
@@ -6302,6 +6303,8 @@ mod v010_hardening_tests {
         assert!(is_new_recurring_work("every friday i call the no-shows. can you handle that going forward?"));
         assert!(is_new_recurring_work("Could you start doing the monthly donor thank-you notes?"));
         assert!(is_new_recurring_work("Every Sunday I do three things in a row. Can you learn all of it?"));
+        assert!(is_new_recurring_work("Enter these slips into the Receiving Log and remember how, so you can do it for me next time"));
+        assert!(!is_new_recurring_work("do you remember how much we paid them?"));
         assert!(!is_new_recurring_work("summarize sales.xlsx"));
         assert!(!is_new_recurring_work("total the hours in this week's sheet"));
     }
@@ -7874,7 +7877,7 @@ mod answer_source_tests {
     #[test]
     fn the_decision_a_tool_raised_is_found_in_either_wording() {
         assert_eq!(decision_id_in("parked for your person's approval (decision d1796-3): send it"), "d1796-3");
-        assert_eq!(with_unseen_note("Parked (decision d17-3) for you.".into(), &WriteLedger::default(), &[]), "Parked (the request) for you.");
+        assert_eq!(with_unseen_note("Parked (decision d17-3) for you. Your decision d9-1 is on Today.".into(), &WriteLedger::default(), &[]), "Parked for you. Your decision is on Today.");
         assert_eq!(decision_id_in("raised as decision d1796698408687-0 in your person's decisions inbox"), "d1796698408687-0");
         assert_eq!(decision_id_in("the decision to wait stands"), "");
     }

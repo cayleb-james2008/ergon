@@ -1151,6 +1151,20 @@ pub fn undo_if_worse(root_data_dir: &Path, library: &mut Library, item_id: &str)
         && manual_rollback(root_data_dir, Some(library), item_id).is_ok()
 }
 
+/// How the fixer for shared tools, skills and helpers has done: of the versions it wrote (the hourly pass after repeated failures),
+/// how many there are, how many passed their replay, and how many are still in use (not rolled back).
+pub fn fixer_record(root_data_dir: &Path) -> (usize, usize, usize) {
+    let mine: Vec<String> = with_evolution_lock(|| load_versions_unlocked(root_data_dir))
+        .into_iter()
+        .filter(|a| a.id != DEFAULT_IMPROVER_ID)
+        .flat_map(|a| a.versions)
+        .filter(|v| v.author == "ergon-self-improve")
+        .map(|v| v.status)
+        .collect();
+    let count = |out: &[&str]| mine.iter().filter(|s| !out.contains(&s.as_str())).count();
+    (mine.len(), count(&["rejected"]), count(&["rejected", "rolled_back"]))
+}
+
 pub fn score_summary(root_data_dir: &Path) -> Value {
     with_evolution_lock(|| {
         let versions = load_versions_unlocked(root_data_dir);
@@ -2851,6 +2865,23 @@ mod tests {
             .iter()
             .any(|e| e["event"] == "auto_rolled_back"));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_fixer_is_scored_on_the_versions_it_wrote() {
+        let (root, root_data, _cfg) = temp_env("fixer-record");
+        let entry = |version, author: &str, status: &str| ArtifactVersionEntry { version, content: String::new(), params: Vec::new(), created_ms: 0, author: author.into(), note: String::new(), replay_score: 0.0, status: status.into() };
+        let item = |id: &str, versions| ArtifactEvolution { id: id.into(), kind: "tool".into(), active_version: 1, previous_stable_version: None, baseline_live_score: 0.0, versions };
+        with_evolution_lock(|| {
+            save_versions_unlocked(&root_data, &[
+                item("a", vec![entry(1, "alice", "active"), entry(2, "ergon-self-improve", "active"), entry(3, "ergon-self-improve", "rejected")]),
+                item("b", vec![entry(1, "alice", "superseded"), entry(2, "ergon-self-improve", "rolled_back"), entry(3, "ergon-self-improve", "superseded")]),
+            ])
+        })
+        .unwrap();
+        // Four versions by the fixer: one failed replay, one was rolled back later. A person's own versions do not count.
+        assert_eq!(fixer_record(&root_data), (4, 3, 2));
         let _ = std::fs::remove_dir_all(&root);
     }
 
