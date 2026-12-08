@@ -34,7 +34,7 @@ Each layer has one **thing that changes**, one **signal that scores it**, and on
 | 4 | **Prompts** (the wording behind standing duties such as follow-up drafts) | A named prompt, as a versioned override | Replay on recorded cases (checks plus length and tone limits); live approval rate | One-step undo to the exact earlier text | **Built, proven with a scripted model.** The follow-up drafts read the live wording when a model is set up; without one they use a fixed template, so the wording only matters with a model. Not shown with a real model |
 | 5 | **Connectors** (how Ergon talks to Outlook, mail, calendar) | Failure handling and retry settings; new connection recipes | Error and slow-task signals; self-heal log | Settings revert; recipes need an admin | **Built, partly proven** (`src/self_heal.rs` classifies and recovers; settings proposals reuse the queue). Recipe learning is design only |
 | 6 | **The Ergon app and its screens** | The product itself: code, copy, screens | Friction reports, repeated retries, support requests | Not automatic. A change request is reviewed by a person and shipped as a normal release | **Built, partly proven.** Agents file reviewable change requests (see below). Nothing ships from them without a human |
-| 7 | **The deploy and update system** | Update timing, health checks, swap-back | Update outcomes, restore tests | Swap-back to the previous build | **Design only** for learning. The update and swap-back machinery itself is owned and proven by the Windows update work, not this loop |
+| 7 | **The deploy and update system** | Update timing, health checks, swap-back | Update outcomes, restore tests, and (new) the company's own last tasks replayed on the new build | Swap-back to the previous build; a build that makes recent work worse is held back before it installs | **Built, proven with a stand-in AI** (see "A new version is tried on the company's own work first"). Learning update timing itself is still design only |
 | 8 | **Across companies** | Shared, anonymous patterns ("this wording works better for follow-ups") | Replay on the receiving company's own cases | The receiving company's admin declines or undoes | **Built, partly proven.** Export strips private detail and is tested for leaks. There is no second company, so the receiving side has only been exercised against a stand-in |
 
 ## The shared library looks after itself
@@ -165,7 +165,7 @@ So the guard is shown to catch the mistake for two cases. The other seven pass e
 | A proposal that games the test | Held-back cases; guard cases that must always pass; a proposal cannot add or remove cases | **Built, tested** |
 | An administrator is away and cards pile up | Nothing is adopted without a yes, so waiting costs nothing. Old proposals expire | **Built** |
 | Something goes wrong anyway | A single pause switch stops all proposing, testing and rollout. Undo is always one step | **Built, tested** |
-| A bad update to Ergon itself | Handled by the update system's own swap-back and restore test, not by this loop | **Owned by the update work** |
+| A bad update to Ergon itself | The update system's own swap-back and restore test, plus the new version is tried on the company's last tasks before it installs (below) | **Built, tested** |
 
 ## Proof the loop makes things better
 
@@ -201,6 +201,31 @@ With one company today this is proven only against a stand-in receiver. Real cro
 ## What was reused
 
 Existing, tested pieces: outcome scoring, versioned artifacts, replay checks, automatic rollback and the evolution log in `src/self_improve.rs`; the approval cards and settle chain; the self-heal log; support tickets; the hash-chained audit style used for receipts. Nothing new was added to the front end beyond a proposal list on the Company page. No new dependency.
+
+## A new version is tried on the company's own work first
+
+Before a new Ergon build swaps in, the box restores a **scratch copy** of the company's data from a backup, starts the new build on it, and runs the company's own last ~20 finished tasks through it (read-only: nothing is sent, nobody is there to approve a write). Each task that comes out *worse* than it did is run once more on the **running** build on the same copy, so a task the AI simply does differently each time is not blamed on the new version.
+
+- **Worse** means: the answer stops short or comes back garbled, a file the earlier run produced is missing, or a figure (money, or a count of 100 or more) that the earlier answer or the file it saved had is gone. Anything else counts as the same or better. It does not look at wording, and a build that reaches the same answers with many more AI steps is not held (the first real-model trial had exactly that: a planted fault in reading files made the AI use twice the steps and still land on the same figures).
+- **Kept mistakes ride along.** Up to four of the cases kept by "Mistakes kept as tests" (most repeated first; their requests are already scrubbed of names and amounts) are tried on the new version too. One counts as back when its check fails on the new build twice while the running build passes it.
+- **Clean** installs exactly as before (the one-click path, or on its own at a quiet hour between midnight and 5 am box time when updates are on automatic, with the existing swap-back as the safety net). The page then says "Tried on 12 of your recent tasks: none got worse."
+- **Worse** is held back. The admin sees one plain line ("Tried on 12 of your recent tasks: 2 got worse (quotes, invoices). Version 0.52.0 was not installed."), the box files it as a help request, it appears in Box Health ("Held back") and in the weekly "Ergon got better this week" page, and it is remembered across restarts. The same version is not tried again on its own; a newer version is. Updating is a plain request too: "update Ergon" makes the agent file an ordinary IT-desk approval card (`request_it_change`, kind `update`), and after the yes the try runs on its own for a few minutes (Box Health shows it, then "Held back" or "Restart needed"), and how it went, installed or held back with the reason, is posted in the chat where it was asked, so a PC without Box Health (the Windows employee edition) hears it too. An admin who disagrees with a hold says "install the held update anyway": the same kind of card repeats why it was held, and nothing is installed before the yes. No new screen.
+- **Could not be tried** (the AI is down, the copy would not start, too little time) is held too, with the reason, never installed on a guess. A company with fewer than 3 finished tasks has too little to try it on, so its updates install as before.
+- **Contained.** The copy gets the AI line and nothing else: not the vault key (so no stored secrets), no mail sending, no schedulers, no background updates, none of the box's other `ERGON_*` settings. It is deleted afterwards, also on a crash. The time is bounded (10 minutes in all, 4 minutes per task) and the cost is a few cents.
+
+Code: `src/update_replay.rs` (the check), `src/update.rs` (when it runs, the held state), `scripts/update_replay_proof.py` (the real-model proof). Tests: `tests/update_one_click.rs`, which runs the real program as a separate process, once with a build that makes every task worse (held, file untouched), once with a clean build (installs), and with the AI down.
+
+**Real-model proof** (`scripts/update_replay_proof.py`, run on GitHub with DeepSeek V4.1 Flash, on a company of 9 finished tasks made with the real AI): two planted faults, one in reading (`read_file` shows only the first 3 lines) and one in saving (`write_file` keeps only the first 2 lines), each offered twice, and a clean build offered twice, all through the real update route with only GitHub stood in for.
+
+| Offered | Result |
+|---|---|
+| Fault in reading, twice | Held both times (2 of 9 and 1 of 9 tasks worse); file untouched, scratch copy gone |
+| Fault in saving, twice | Held both times (1 of 9 tasks worse, both times the meeting summary, which lost its figures) |
+| Clean, twice | Installed both times ("Tried on 9 of your recent tasks: none got worse."); no false hold |
+
+Time: 140 to 180 seconds for a clean build, 330 to 640 seconds when held (the held ones are tried twice and rerun on the running build). AI use: about 42 calls and 200,000 tokens for a clean check, 55 to 97 calls and 310,000 to 570,000 tokens when held; at the per-task cost measured earlier for this model that is roughly 4 cents and up to about 10 cents (an estimate, not a bill). Small numbers: 6 trials, one company, one AI; times move with how busy the shared AI line is. An earlier run, before the check looked at the figures in saved files, held the reading fault only 1 of 2 times: the AI worked around it with twice the steps and landed on the same figures, which is why saved files are now checked and why "same answers, far more steps" is listed above as not held.
+
+**Not proven yet:** the Windows service-restart path of this check (a by-screen run on the lab PC is in progress), and a held build on a company with many people (the check runs each person's tasks as that person on the copy, but only 2 at a time).
 
 ## What is deliberately not built
 

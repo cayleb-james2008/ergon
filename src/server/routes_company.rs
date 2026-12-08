@@ -337,8 +337,8 @@ pub(super) fn try_route_company_work(
                     if !tid.is_empty() {
                         let mut store = runtime.store.lock().unwrap();
                         store.push(tid, "step", &settled_line(&decision, &outcome));
-                        if let Some(done) = crate::desktop_control::approved_app_step(&decision, &outcome).filter(|_| action == "approve") {
-                            store.push(tid, "assistant", &done);
+                        if let Some(note) = crate::desktop_control::app_step_note(&decision, action == "approve", &outcome) {
+                            store.push(tid, "assistant", &note);
                         }
                         // The parked-delete note says the file is still
                         // there; once settled it must say what happened (ER1).

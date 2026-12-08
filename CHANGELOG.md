@@ -6,9 +6,21 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Added
+- **A new version is tried on your own recent work before it installs.** The box restores a scratch copy of your company's data (no stored secrets, nothing sent), runs your last ~20 finished tasks (and up to four kept mistakes) through the new build and compares them with the running one. A build that makes any of them worse (an answer that stops short, a file left out or without its figures, a figure gone) is held back with one plain line ("2 of 12 recent tasks got worse: quotes. Version 0.52.0 was not installed."), shown in Box Health and the weekly page and filed as a help request; a clean one installs as before. Automatic updates now also wait for a quiet hour (midnight to 5 am) when there is work to try them on.
+- **"Update Ergon" is a plain request to the agent**: an approval card, then the try runs on its own; Box Health shows how it went and the chat where it was asked says so too. A held version can still be installed by asking ("install the held update anyway"), on a card that repeats why it was held.
 - **Ergon builds the tool before you ask.** Do the same kind of job three times and your own agent, on its own and in the background, makes a tool for it from your earlier files, checks it against your real numbers and tries it on a copy of your newest file. You then see one plain "Would this help?" card with the try-out; nothing is switched on or shared before your yes, and the next job (yours or a coworker's) is one step. Proven on the real AI with four kinds of job (`evidence/notice/`). Gone: the guess that offered an Expense sheet to anyone who made a spreadsheet, and "use this" offers of what ships with Ergon.
 - A tool's answer now says how many rows it read, and your agent quotes that instead of counting (it had said 25 lines for a 29-line file). Running a tool on a file and then naming that file in the answer no longer brings a false "this run did not write" note, and a coworker's agent that tries a shared tool as a connector is told to call it by its name.
 - **Every mistake becomes a permanent test.** A no, a changed draft, a repeated ask, a Stop, a run that ends without an answer or an unreadable AI reply now leaves one scrubbed case on the box (kind of request, tools, what went wrong, a check where the kind says what "fixed" is). Names, amounts, addresses, links and file names are taken out before anything is kept. The nightly real-model check runs the saved cases (`evals/regressions.json`) and turns red when a steady one fails twice, what edits taught joins the replay of changes to the same wording, and the weekly page says how many were kept. No new screen.
+- When you say no to a step your agent wants to take in an app, Ergon itself now blocks it for that conversation. A step you approved is not repeated, and web addresses open without getting stuck.
+- Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
+
+## 0.51.6 - 2026-12-07
+
+- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
+
+### Changed
+- **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
 
 ### Fixed
 - **Stop ends the run at once.** A run waiting out a busy or unreachable AI service (retries, pauses, the queue) now stops the moment you press Stop, and ends as stopped instead of "could not reach the AI".
