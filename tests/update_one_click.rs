@@ -267,7 +267,7 @@ fn totals_model(mode: u8) -> (u16, Arc<AtomicU8>) {
                 let task = users.iter().rev().find(|u| !u.starts_with("Tool result")).cloned().unwrap_or_default();
                 let (name, good, wrong) = TOTALS.iter().find(|v| task.contains(v.0)).copied().unwrap_or(("Nobody", "0", "0"));
                 let total = if bad { wrong } else { good };
-                let reply = if users.last().is_some_and(|u| u.starts_with("Tool result")) {
+                let reply = if users.last().is_some_and(|u| u.starts_with("Tool result") && !u.starts_with("Tool result for list_dir")) {
                     json!({"done": true, "summary": format!("Saved {name}.csv. {name} owes ${total}.")})
                 } else if task.contains("Update Ergon") {
                     json!({"tool": "request_it_change", "args": {"kind": "update"}})

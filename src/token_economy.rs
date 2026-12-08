@@ -746,25 +746,28 @@ pub fn should_fold_optional_tool(
     tool_desc: &str,
     task: Option<&str>,
 ) -> bool {
-    state.total_runs >= FOLD_MIN_RUNS && !recently_used(state, tool_id) && !named_by_task(tool_id, tool_desc, task)
-}
-
-fn recently_used(state: &TokenEconomyState, tool_id: &str) -> bool {
-    state.tool_last_used_run.get(tool_id).is_some_and(|last| state.total_runs.saturating_sub(*last) < FOLD_RECENCY_RUNS)
-}
-
-/// A word of four letters or more in the task that is part of the tool's name or description.
-fn named_by_task(tool_id: &str, tool_desc: &str, task: Option<&str>) -> bool {
-    let Some(task_text) = task else { return false };
-    let id_low = tool_id.to_ascii_lowercase();
-    let desc_low = tool_desc.to_ascii_lowercase();
-    task_text
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
-        .filter(|t| t.len() >= 4)
-        .any(|tok| {
+    if state.total_runs < FOLD_MIN_RUNS {
+        return false;
+    }
+    if let Some(last_used) = state.tool_last_used_run.get(tool_id) {
+        if state.total_runs.saturating_sub(*last_used) < FOLD_RECENCY_RUNS {
+            return false;
+        }
+    }
+    if let Some(task_text) = task {
+        let id_low = tool_id.to_ascii_lowercase();
+        let desc_low = tool_desc.to_ascii_lowercase();
+        for tok in task_text
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+            .filter(|t| t.len() >= 4)
+        {
             let tok_low = tok.to_ascii_lowercase();
-            id_low.contains(&tok_low) || desc_low.contains(&tok_low)
-        })
+            if id_low.contains(&tok_low) || desc_low.contains(&tok_low) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Built-in tools every prompt describes in full: the everyday file, memory
@@ -778,18 +781,6 @@ const CORE_BUILTIN_TOOLS: &[&str] = &[
     // The company's records and the demo's everyday asks: a model that sees these folded decides it cannot call them.
     "query_company_db", "import_records", "board", "voice_words", "company_files", "query_table", "invoke_connector", "learn_task", "build_tool", "test_tool",
 ];
-/// The tools whose full description every prompt carries when `ERGON_LEAN_TOOLS=1`: reading, writing and
-/// pricing files, the company's records, mail and cards. Every other tool is listed by name until the ask or
-/// the person's own use brings it back, and `tool_help` gives its full description.
-const LEAN_TOOLS: &[&str] = &[
-    "list_dir", "read_file", "write_file", "patch_file", "edit_cells", "query_table", "search_vault", "query_company_db", "board",
-    "company_files", "make_spreadsheet", "export_file", "update_memory", "memory_recall", "emit_ui_card", "flag_decision",
-    "run_plugin_action", "invoke_connector", "delegate", "desktop_action",
-];
-
-fn lean_tools() -> bool {
-    std::env::var("ERGON_LEAN_TOOLS").is_ok_and(|v| v == "1")
-}
 static TOOL_HELP: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 /// Shrink the TOOLS section of a rendered system prompt: built-in tools this
@@ -815,12 +806,7 @@ pub fn fold_builtin_tools(prompt: String, st: &TokenEconomyState, task: Option<&
         let body = line.trim_start().strip_prefix("- ").unwrap_or("");
         let name = body.split(' ').next().unwrap_or("");
         let is_tool = !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
-        let fold = if lean_tools() {
-            !LEAN_TOOLS.contains(&name) && !recently_used(st, name) && (std::env::var("ERGON_LEAN_STABLE").is_ok() || !named_by_task(name, "", task))
-        } else {
-            !CORE_BUILTIN_TOOLS.contains(&name) && should_fold_optional_tool(st, name, "", task)
-        };
-        if !is_tool || !fold {
+        if !is_tool || CORE_BUILTIN_TOOLS.contains(&name) || !should_fold_optional_tool(st, name, "", task) {
             kept.push_str(line);
             continue;
         }
