@@ -1,0 +1,44 @@
+name: proof-trial
+on:
+  push:
+    branches: [claude/project-thread-h7zajc]
+    paths: [".proof/**"]
+concurrency:
+  group: proof-trial
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  trial:
+    if: github.repository == 'cayleb-james2008/ergon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      ERGON_NO_OPEN: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Reuse the build cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-cargo-proof-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+            ${{ runner.os }}-cargo-linux-
+      - name: Proof
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: bash .proof/run.sh | tee proof.txt
+      - name: Show the result
+        if: always()
+        run: |
+          { echo '```'; tail -n 60 proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
