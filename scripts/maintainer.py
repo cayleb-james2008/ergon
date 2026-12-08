@@ -214,7 +214,11 @@ SESSION = uuid.uuid4().hex  # the AI service routes by it: one id for the whole 
 
 def chat(base_url, key, model, messages, tools):
     body = json.dumps({"model": model, "messages": messages, "tools": tools, "max_tokens": 8192}).encode()
-    for wait in (0, 20, 60, 120):
+    why = ""
+    # The one shared key is often busy overnight: wait it out for about 15 minutes before giving up.
+    for wait in (0, 20, 60, 120, 240, 480):
+        if wait:
+            print(f"model busy ({why}), waiting {wait}s", file=sys.stderr, flush=True)
         time.sleep(wait)
         req = urllib.request.Request(base_url.rstrip("/") + "/chat/completions", body, {"Content-Type": "application/json", "Authorization": f"Bearer {key}", "User-Agent": BROWSER_UA, "x-opencode-session": SESSION})
         try:
@@ -223,9 +227,10 @@ def chat(base_url, key, model, messages, tools):
         except urllib.error.HTTPError as e:
             if e.code not in (429, 500, 502, 503, 504):
                 raise SystemExit(f"the model refused the call: HTTP {e.code} {e.read()[:300].decode('utf-8', 'replace')}")
-        except (urllib.error.URLError, TimeoutError):
-            pass
-    raise SystemExit("the model could not be reached")
+            why = f"HTTP {e.code}"
+        except (urllib.error.URLError, TimeoutError) as e:
+            why = type(e).__name__
+    raise SystemExit(f"the model could not be reached ({why})")
 
 
 def agent(ticket, key, model, base_url, max_steps, budget_s):

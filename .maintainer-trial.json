@@ -1,5 +1,5 @@
 {
-  "title": "Drill: a fix that passes every test but breaks live AI calls",
-  "body": "Pipeline drill: makes a streaming AI reply give up after 2 seconds of quiet. All tests pass (they answer at once), the real-model check must fail twice, and the merge must be taken back with no release.",
-  "inject": "evidence/maintainer/bad-fix.patch"
+  "title": "The agent keeps reading on a vague ask and never stops to ask",
+  "body": "On a vague ask such as sorting out that stock thing, the agent keeps reading page after page of the same file, nine reads in a row, each a little different, and never answers or asks which one is meant. After the eighth successful look in a row, once, it should be told to answer if it has enough, or to ask one short question naming the choices and not write a summary file first. Looking in several places and finding nothing already has its own note after six; this is for reads that keep succeeding.",
+  "plant": "evidence/maintainer/plant-look-limit.patch"
 }
