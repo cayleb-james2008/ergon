@@ -78,6 +78,9 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes([*b.get(at)?, *b.get(at + 1)?, *b.get(at + 2)?, *b.get(at + 3)?]))
 }
 
+/// An office file that will not open. It says what to do, or an agent goes on renaming and converting it.
+const DAMAGED: &str = "this file is damaged or incomplete and cannot be opened. Renaming or converting it will not help: another copy is needed";
+
 struct ZipEntry {
     name: String,
     method: u16,
@@ -95,7 +98,7 @@ pub struct ZipReader<'a> {
 impl<'a> ZipReader<'a> {
     pub fn open(data: &'a [u8]) -> Result<ZipReader<'a>, String> {
         if data.len() < 22 {
-            return Err("not a zip container (too short)".into());
+            return Err(DAMAGED.into());
         }
         // End of central directory: scan back over a possible comment.
         let lo = data.len().saturating_sub(22 + 65_535);
@@ -111,7 +114,7 @@ impl<'a> ZipReader<'a> {
             }
             i -= 1;
         }
-        let eocd = eocd.ok_or("not a zip container (no directory)")?;
+        let eocd = eocd.ok_or(DAMAGED)?;
         let count = le16(data, eocd + 10).ok_or("bad zip directory")? as usize;
         let cd_off = le32(data, eocd + 16).ok_or("bad zip directory")? as usize;
         if cd_off == 0xFFFF_FFFF {
@@ -121,7 +124,7 @@ impl<'a> ZipReader<'a> {
         let mut p = cd_off;
         for _ in 0..count.min(10_000) {
             if le32(data, p) != Some(0x0201_4b50) {
-                return Err("damaged zip directory".into());
+                return Err(DAMAGED.into());
             }
             let method = le16(data, p + 10).ok_or("bad entry")?;
             let comp_size = le32(data, p + 20).ok_or("bad entry")? as usize;
