@@ -13,7 +13,7 @@ import { BrainSheet } from "@/shell/BrainSheet";
 import { HelpSheet } from "@/shell/HelpSheet";
 import { SettingsSheet } from "@/shell/SettingsSheet";
 import { useMediaQuery } from "@/lib/useMediaQuery";
-import { listSpaces, onSpaceChanged, type SpaceRow } from "@/lib/spaces";
+import { listSpaces, onSpaceChanged, said, type SpaceRow } from "@/lib/spaces";
 import { call, type AuthMePayload, type Status, type SupportTicket } from "@/lib/api";
 import { scrubUserText, type AgentIdentity, type SwarmSummary } from "@/lib/v050";
 import type { AppFace, ThemeSetting, UiMode } from "@/state/useErgonState";
@@ -109,13 +109,13 @@ function Pinned({ user, onAsk, onNavigate, close, collapsed }: { user?: string; 
 
 /** The person's chats under the Chat button: fold it away, open one, or start a new one. */
 function Chats({ activeId, onOpen, onNew, folded }: { activeId: string; onOpen: (id: string) => void; onNew: () => void; folded: boolean }) {
-  const [rows, setRows] = useState<{ id: string; title: string }[]>([]);
+  const [rows, setRows] = useState<{ id: string; title: string; blank: boolean }[]>([]);
   useEffect(() => {
     let stop = false;
     const load = async () => {
       if (document.hidden) return;
       const r = await call<{ threads?: { id: string; title: string; kind: string; parent_session_id?: string | null }[] }>("/api/threads");
-      if (!stop && r.ok) setRows((r.data.threads ?? []).filter((t) => t.kind === "main" || t.kind === "sub_chat").slice(0, 12).map((t) => ({ id: t.id, title: t.id === "main" ? "Main chat" : scrubUserText(t.title) || "New chat" })));
+      if (!stop && r.ok) setRows((r.data.threads ?? []).filter((t) => t.kind === "main" || t.kind === "sub_chat").slice(0, 12).map((t) => ({ id: t.id, title: t.id === "main" ? "Main chat" : scrubUserText(t.title) || "New chat", blank: t.id !== "main" && !scrubUserText(t.title) })));
     };
     void load();
     const timer = window.setInterval(() => void load(), 8000);
@@ -124,7 +124,7 @@ function Chats({ activeId, onOpen, onNew, folded }: { activeId: string; onOpen: 
   return (
     <div className="mb-1 ml-3 border-l border-hairline pl-1" hidden={folded}>
       <ul>
-        {rows.map((c) => (
+        {rows.filter((c) => !(c.blank && c.id === activeId)).map((c) => (
           <li key={c.id}>
             <Button variant="ghost" size="sm" aria-current={activeId === c.id ? "true" : undefined} onClick={() => onOpen(c.id)} className={cn("h-8 w-full justify-start gap-2 text-sm font-normal text-ink-2", activeId === c.id && "bg-board font-medium text-ink")}>
               <MessageSquare className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
@@ -169,10 +169,8 @@ function Teams({ teams, onOpenTeam, close }: { teams: SwarmSummary[]; onOpenTeam
   );
 }
 
-/** Folders shared with you or by you: one tap opens the space; a dot shows an agent is working in it. */
-function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; onOpen: (id: string) => void; onNew: () => void; close?: () => void }) {
+function useSpaces() {
   const [rows, setRows] = useState<SpaceRow[]>([]);
-  const [folded, toggle] = useFolded("spaces");
   useEffect(() => {
     let stop = false;
     let timer = 0;
@@ -190,6 +188,28 @@ function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; o
     const hear = onSpaceChanged(null, again);
     return () => { stop = true; window.clearTimeout(timer); window.removeEventListener("ergon:spaces-changed", again); hear(); };
   }, []);
+  return rows;
+}
+
+/** With the sidebar folded one icon still reaches Spaces: the one open, else the newest, else the page to share a folder. */
+function SpacesRail({ activeId, onOpen, onNew, close }: { activeId: string | null; onOpen: (id: string) => void; onNew: () => void; close?: () => void }) {
+  const rows = useSpaces();
+  const busy = rows.some((s) => s.working.length > 0);
+  return (
+    <section aria-label="Spaces" className="mt-4">
+      <Button variant="ghost" size="sm" aria-label="Spaces" title="Spaces" aria-current={activeId ? "page" : undefined} onClick={() => { close?.(); const go = rows.find((s) => s.id === activeId) ?? rows[0]; if (go) onOpen(go.id); else onNew(); }}
+        className={cn("relative h-10 w-full justify-center px-0 text-sm font-normal text-ink-2 sm:h-10", activeId && "bg-board text-ink")}>
+        <Share2 className="size-4 shrink-0 text-icon" strokeWidth={1.5} aria-hidden="true" />
+        {busy && <span className="absolute right-2.5 top-2 size-2 rounded-full bg-blue" aria-hidden="true" />}
+      </Button>
+    </section>
+  );
+}
+
+/** Folders shared with you or by you: one tap opens the space; a dot shows an agent is working in it. */
+function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; onOpen: (id: string) => void; onNew: () => void; close?: () => void }) {
+  const rows = useSpaces();
+  const [folded, toggle] = useFolded("spaces");
   return (
     <section aria-label="Spaces" className="mt-4">
       <FoldTitle icon={Share2} title="Spaces" folded={folded} onToggle={toggle} />
@@ -201,7 +221,7 @@ function Spaces({ activeId, onOpen, onNew, close }: { activeId: string | null; o
               <span className={cn("size-2 shrink-0 rounded-full", s.working.length > 0 ? "bg-blue" : s.here.length > 0 ? "bg-dot-green" : "bg-track")} aria-hidden="true" />
               <span className="min-w-0">
                 <span className="block truncate text-ink">{s.title}</span>
-                <span className="block truncate text-[13px] text-ink-2">{s.working.length > 0 ? `${s.working[0]}'s agent is working` : s.computer && !s.computer.online ? `${s.computer.name} is off` : s.here.length > 0 ? `${s.here.join(", ")} here` : `Shared by ${s.host_name}`}</span>
+                <span className="block truncate text-[13px] text-ink-2">{s.working.length > 0 ? (s.working[0] === "You" ? "Your agent is working" : `${s.working[0]}'s agent is working`) : s.computer && !s.computer.online ? `${s.computer.name} is off` : s.here.length > 0 ? (s.here.every((n) => n === "You") ? "Just you here" : `${s.here.map(said).join(", ")} here`) : `Shared by ${said(s.host_name)}`}</span>
               </span>
             </Button>
           </li>
@@ -338,7 +358,7 @@ function SidebarInner({
           ))}
         </ul>
         <Pinned user={auth?.user?.id} onAsk={onAsk} onNavigate={onNavigate} close={closeMenu} collapsed={collapsed} />
-        {!collapsed && <Spaces activeId={face === "space" ? spaceId : null} onOpen={onOpenSpace} onNew={onNewSpace} close={closeMenu} />}
+        {collapsed ? <SpacesRail activeId={face === "space" ? spaceId : null} onOpen={onOpenSpace} onNew={onNewSpace} close={closeMenu} /> : <Spaces activeId={face === "space" ? spaceId : null} onOpen={onOpenSpace} onNew={onNewSpace} close={closeMenu} />}
         {!collapsed && <Teams teams={teams} onOpenTeam={onOpenTeam} close={closeMenu} />}
         {!collapsed && <Skills onAsk={onAsk} close={closeMenu} />}
       </nav>

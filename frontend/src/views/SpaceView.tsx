@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Activity, ChevronRight, FileText, FolderOpen, History, Laptop, Link2, MessageSquare, PanelsTopLeft, Send, Share2, Undo2, Users, type LucideIcon } from "lucide-react";
+import { Activity, ArrowUp, Check, ChevronRight, Download, FileText, FolderOpen, History, Laptop, Lightbulb, Link2, MessageSquare, PanelsTopLeft, Share2, Sparkles, StickyNote, Undo2, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Composer } from "@/components/Composer";
 import { Prose } from "@/components/Prose";
 import { UiCardRenderer } from "@/cards/UiCardRenderer";
 import { Count, Empty, initialsOf, PersonAvatar, TONES } from "@/parts";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { postUiCardAction, scrubUserText, type UiCard } from "@/lib/v050";
 import {
-  ago, coworkers, fullLink, getSpace, onSpaceChanged, ROLE_WORDS, sendToSpace, spaceAct, spaceAudit,
+  ago, coworkers, fullLink, getSpace, onSpaceChanged, ROLE_WORDS, said, sendToSpace, spaceAct, spaceAudit,
   type AuditLine, type Doing, type HeldVersion, type SpaceChange, type SpaceMember, type SpaceMessage, type SpaceRole, type SpaceState,
 } from "@/lib/spaces";
 import { cn } from "@/lib/utils";
@@ -125,8 +126,8 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
           <div className="flex shrink-0 items-center gap-3">
             <ul aria-label="Here now" className="flex items-center gap-2">
               {present.map((m, i) => (
-                <li key={m.person} className="flex items-center gap-1.5 text-xs text-ink-2" title={m.working ? `${m.name}'s agent is working` : `${m.name} is here`}>
-                  <PersonAvatar p={{ initials: initialsOf(m.name), name: m.name, tone: TONES[i % TONES.length] }} size={26} />
+                <li key={m.person} className="flex items-center gap-1.5 text-xs text-ink-2" title={m.working ? (m.person === me ? "Your agent is working" : `${m.name}'s agent is working`) : m.person === me ? "You are here" : `${m.name} is here`}>
+                  <PersonAvatar p={{ initials: m.name === "You" ? "ME" : initialsOf(m.name), name: m.name, tone: TONES[i % TONES.length] }} size={26} />
                   <span className="hidden sm:inline">{m.working ? "working" : "here"}</span>
                 </li>
               ))}
@@ -288,12 +289,13 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
   const blocks = formatted ? blocksOf(lines) : [];
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-testid="space-canvas">
-      <section aria-label="Right now" className="shrink-0 border-b border-hairline px-5 py-4">
-        <h2 className="flex items-center gap-2 pb-2.5 text-ui font-medium text-ink"><Activity className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Right now</h2>
-        {agents.length === 0 ? (
-          <p className="text-sm text-ink-2">No agent is working right now.{space.you_can === "drive" ? " Ask yours in the chat to start something." : ""}</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
+      <section aria-label="Right now" className="shrink-0 border-b border-hairline px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-x-3">
+          <h2 className="flex items-center gap-2 text-ui font-medium text-ink"><Activity className="size-[18px] text-icon" strokeWidth={1.75} aria-hidden="true" />Right now</h2>
+          {agents.length === 0 && <p className="text-sm text-ink-2">No agent is working{space.you_can === "drive" ? ". Ask yours in the chat." : ""}</p>}
+        </div>
+        {agents.length > 0 && (
+          <ul className="flex flex-col gap-2 pt-2.5">
             {agents.map((m) => {
               const d = m.doing;
               const before = [...(d?.done && d.tool && d.path ? [{ tool: d.tool, path: d.path }] : []), ...(d?.earlier ?? [])].slice(0, 3);
@@ -325,22 +327,22 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
           <>
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pb-3">
               <div className="min-w-0 flex-1 basis-48">
-                <h2 className="truncate text-ui font-medium text-ink" title={focus}>{focus}</h2>
-                <p className="text-xs text-ink-2">{last ? `Last changed by ${nameOf(last.by).replace(/^You$/, "you")} ${ago(last.ts)}` : changedAt ? "Being changed now" : "Not changed here yet"}{fresh.size ? " · new lines are marked" : ""}</p>
+                <h2 className="flex items-center gap-2 text-ui font-medium text-ink" title={focus}><FileText className="size-[18px] shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" /><span className="truncate">{focus}</span></h2>
+                <p className="pl-[26px] text-xs text-ink-2">{last ? `Last changed by ${said(nameOf(last.by))} ${ago(last.ts)}` : changedAt ? "Being changed now" : "Not changed here yet"}{fresh.size ? " · new lines are marked" : ""}</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {doc && (
-                  <div role="group" aria-label="How the file is shown" className="flex rounded-md border border-hairline p-0.5 text-sm">
+                  <div role="group" aria-label="How the file is shown" className="flex h-8 items-center rounded-lg border border-hairline p-0.5 text-sm">
                     {([["Formatted", false], ["Lines", true]] as const).map(([label, to]) => (
-                      <button key={label} type="button" aria-pressed={raw === to} onClick={() => setRaw(to)} className={cn("focus-ring rounded px-2 py-1 text-ink-2 hover:text-ink", raw === to && "bg-board font-medium text-ink")}>{label}</button>
+                      <button key={label} type="button" aria-pressed={raw === to} onClick={() => setRaw(to)} className={cn("focus-ring h-full rounded-md px-2 text-ink-2 hover:text-ink", raw === to && "bg-board font-medium text-ink")}>{label}</button>
                     ))}
                   </div>
                 )}
-                <select aria-label="File shown" value={pinned && exists(pinned) ? pinned : ""} onChange={(e) => setPinned(e.target.value)} className="focus-ring h-9 max-w-[220px] rounded-md border border-hairline bg-surface px-2 text-sm text-ink">
-                  <option value="">Follow the work</option>
-                  {files.map((f) => <option key={f.path} value={f.path}>{f.path}</option>)}
-                </select>
-                <a href={`/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`} download={focus.split("/").pop()} className="focus-ring shrink-0 rounded-md px-2 py-1 text-sm text-ink-2 hover:bg-board hover:text-ink">Download</a>
+                <button type="button" aria-pressed={!pinned || !exists(pinned)} title="Follow the agent from file to file, or stay on this one" onClick={() => setPinned(pinned && exists(pinned) ? "" : focus)}
+                  className={cn("focus-ring flex h-8 items-center gap-1.5 rounded-lg border border-hairline px-2.5 text-sm text-ink-2 hover:text-ink", (!pinned || !exists(pinned)) && "bg-board text-ink")}>
+                  <span className={cn("size-2 rounded-full", !pinned || !exists(pinned) ? "bg-dot-green" : "bg-track")} aria-hidden="true" />Follow the work
+                </button>
+                <a href={`/api/spaces/${space.id}/file?path=${encodeURIComponent(focus)}`} download={focus.split("/").pop()} aria-label="Download this file" title="Download this file" className="focus-ring flex size-8 shrink-0 items-center justify-center rounded-lg text-icon hover:bg-board hover:text-ink"><Download className="size-4" strokeWidth={1.75} aria-hidden="true" /></a>
               </div>
             </div>
             {text === undefined ? (
@@ -348,7 +350,7 @@ function Canvas({ st, nameOf, pinned, setPinned }: { st: SpaceState; nameOf: (id
             ) : text === null ? (
               <p className="rounded-lg bg-board px-4 py-3 text-sm text-ink-2">This file can't be shown here (it is not plain text, or it is large). Download it to open it.</p>
             ) : (
-              <div ref={list} aria-label="File contents" role="group" className={cn("relative min-h-[200px] flex-1 overflow-auto rounded-lg border border-hairline bg-canvas leading-6 text-ink", formatted ? "py-3 text-[15px]" : cn("py-2", CODEY.test(focus) ? "font-mono text-[13px]" : "text-[15px]"))}>
+              <div ref={list} aria-label="File contents" role="group" className={cn("relative min-h-0 overflow-auto rounded-lg border border-hairline bg-canvas leading-6 text-ink", formatted ? "py-3 text-[15px]" : cn("py-2", CODEY.test(focus) ? "font-mono text-[13px]" : "text-[15px]"))}>
                 {formatted ? (
                   blocks.map((b) => {
                     let lit = false;
@@ -384,14 +386,14 @@ function Chat({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string | n
   const { space, members } = st;
   const role = space.you_can;
   const [draft, setDraft] = useState("");
-  const [mode, setMode] = useState<"ask" | "suggest" | "note">(role === "drive" ? "ask" : "suggest");
+  const [mode, setMode] = useState<Mode>(role === "drive" ? "ask" : "suggest");
   const [sending, setSending] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const messages = useMemo(() => st.messages.filter((m) => !(m.role === "step" && m.content?.startsWith("Tool: "))), [st.messages]);
   const working = members.filter((m) => m.working);
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [messages.length, working.length]);
 
-  const modes: { id: "ask" | "suggest" | "note"; label: string; hint: string }[] = [
+  const modes: { id: Mode; label: string; hint: string }[] = [
     ...(role === "drive" ? [{ id: "ask" as const, label: "Ask agent", hint: "Your agent works on the files" }] : []),
     { id: "suggest", label: "Suggest", hint: "Your agent only proposes; the person sharing accepts" },
     { id: "note", label: "Note", hint: "Leave a note for the others" },
@@ -421,40 +423,85 @@ function Chat({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string | n
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5 sm:px-6">
-        <ol className="mx-auto flex w-full max-w-[720px] flex-col gap-5" aria-label="Space chat">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
+        <ol className="mx-auto flex w-full max-w-[760px] flex-col gap-5" aria-label="Space chat">
           {messages.length === 0 && (
             <li><Empty icon={MessageSquare} title="Nothing said yet" description="Ask your agent to work on the files here, or leave a note for the others." /></li>
           )}
           {messages.map((m) => <Message key={m.id} m={m} space={st} nameOf={nameOf} act={act} />)}
           {working.length > 0 && (
-            <li role="status" className="text-sm text-ink-2">{working.map((w) => (w.person === space.you ? "Your agent" : `${w.name}'s agent`)).join(" and ")} {working.length > 1 ? "are" : "is"} working…</li>
+            <li role="status" className="flex items-center gap-2 text-sm text-ink-2">
+              <span className="size-2 shrink-0 rounded-full bg-dot-green motion-safe:animate-pulse" aria-hidden="true" />
+              {working.map((w) => (w.person === space.you ? "Your agent" : `${w.name}'s agent`)).join(" and ")} {working.length > 1 ? "are" : "is"} working…
+            </li>
           )}
           <div ref={endRef} />
         </ol>
       </div>
-      <div className="shrink-0 border-t border-hairline bg-canvas px-3 pt-2 pb-4 sm:px-6">
-        <div className="mx-auto w-full max-w-[720px]">
+      <div className="w-full min-w-0 shrink-0 px-4 pt-2 pb-4">
+        <div className="mx-auto w-full min-w-0 max-w-[760px]">
           {role === "view" ? (
             <p className="rounded-lg bg-board px-4 py-3 text-sm text-ink-2">You can look at this space. Ask {space.host_name} if you should be able to suggest or edit.</p>
           ) : (
-            <div className="rounded-panel border border-hairline bg-surface p-2 shadow-card">
-              <textarea aria-label="Message" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={key}
-                placeholder={mode === "note" ? "Leave a note for the others…" : mode === "suggest" ? "Describe the change you want to suggest…" : "Ask your agent to work on the files here…"}
-                className="min-h-[52px] w-full resize-none bg-transparent px-2 py-1.5 text-sm text-ink outline-none placeholder:text-ink-2" />
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div role="radiogroup" aria-label="What to do with this message" className="flex min-w-0 gap-1">
-                  {modes.map((o) => (
-                    <Button key={o.id} role="radio" aria-checked={mode === o.id} title={o.hint} variant="ghost" size="xs" onClick={() => setMode(o.id)} className={cn("text-xs text-ink-2", mode === o.id && "bg-board font-medium text-ink")}>{o.label}</Button>
-                  ))}
-                </div>
-                <Button size="sm" className="ml-auto shrink-0" disabled={!draft.trim()} loading={sending} onClick={() => void send()}><Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />Send</Button>
-              </div>
-            </div>
+            <Composer
+              aria-label="Message"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={key}
+              placeholder={MODE_LOOK[mode].ask}
+              lead={<ModePicker modes={modes} mode={mode} setMode={setMode} />}
+              action={<Button size="icon" className="shrink-0 rounded-full" aria-label="Send" title="Send" disabled={!draft.trim()} loading={sending} onClick={() => void send()}><ArrowUp className="size-4" strokeWidth={2} aria-hidden="true" /></Button>}
+            />
           )}
         </div>
       </div>
     </>
+  );
+}
+
+type Mode = "ask" | "suggest" | "note";
+const MODE_LOOK: Record<Mode, { Icon: LucideIcon; ask: string }> = {
+  ask: { Icon: Sparkles, ask: "Ask your agent…" },
+  suggest: { Icon: Lightbulb, ask: "Suggest a change…" },
+  note: { Icon: StickyNote, ask: "Leave a note…" },
+};
+
+/** What a message does (ask, suggest, note) is one tap away: the icon shows the current one, the box says it in words. */
+function ModePicker({ modes, mode, setMode }: { modes: { id: Mode; label: string; hint: string }[]; mode: Mode; setMode: (m: Mode) => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const Icon = MODE_LOOK[mode].Icon;
+  const now = modes.find((m) => m.id === mode);
+  return (
+    <div ref={box} className="relative shrink-0">
+      <button type="button" aria-haspopup="menu" aria-expanded={open} aria-label="What to do with this message" title={now ? `${now.label}: ${now.hint}` : undefined} onClick={() => setOpen((v) => !v)}
+        className="focus-ring inline-flex size-8 items-center justify-center rounded-full text-icon hover:bg-board hover:text-ink max-sm:size-10">
+        <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+      </button>
+      {open && (
+        <div role="menu" aria-label="What to do with this message" className="absolute bottom-full left-0 z-20 mb-2 flex w-64 max-w-[calc(100vw-2rem)] flex-col rounded-xl border border-hairline bg-surface p-1 shadow-lg">
+          {modes.map((o) => {
+            const I = MODE_LOOK[o.id].Icon;
+            return (
+              <button key={o.id} type="button" role="menuitemradio" aria-checked={mode === o.id} onClick={() => { setMode(o.id); setOpen(false); }}
+                className="focus-ring flex items-start gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-board">
+                <I className="mt-0.5 size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+                <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-ink">{o.label}</span><span className="block text-xs text-ink-2">{o.hint}</span></span>
+                {mode === o.id && <Check className="mt-0.5 size-4 shrink-0 text-ink" strokeWidth={1.75} aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -468,7 +515,7 @@ function Message({ m, space: st, nameOf, act }: { m: SpaceMessage; space: SpaceS
   const who = user ? nameOf(m.by) : m.by === me ? "Your agent" : `${nameOf(m.by)}'s agent`;
   return (
     <li className={cn("flex min-w-0 flex-col gap-1.5", user && m.by === me ? "items-end" : "items-start")}>
-      {(text || cards.length === 0) && <span className="text-xs text-ink-2">{who}</span>}
+      {(text || cards.length === 0) && !(user && m.by === me) && <span className="text-xs text-ink-2">{who}</span>}
       {text && (
         <div className={cn("min-w-0 max-w-full text-sm leading-6 break-words [overflow-wrap:anywhere]", user ? "max-w-[85%] whitespace-pre-wrap rounded-panel border border-hairline bg-board px-4 py-2.5 text-ink" : "w-full text-ink")}>
           {user ? text : <Prose text={text} />}
@@ -515,16 +562,16 @@ function Changes({ st, nameOf, refresh, open }: { st: SpaceState; nameOf: (id: s
         ) : (
           <ul className="divide-y divide-hairline rounded-lg border border-hairline bg-surface">
             {changes.map((c) => (
-              <li key={c.id} className="flex items-start justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <p className={cn("text-sm text-ink", c.undone_by && "text-ink-2 line-through decoration-hairline")}>
-                    <span className="font-medium">{c.name === "outside Ergon" ? "Someone outside Ergon" : nameOf(c.by)}</span> {VERB[c.op]} {c.op === "delete" ? <span className="break-all">{c.path}</span> : <button type="button" onClick={() => open(c.path)} className="focus-ring break-all rounded-sm text-left underline decoration-hairline underline-offset-2 hover:decoration-ink">{c.path}</button>}
-                  </p>
-                  <p className="text-xs text-ink-2">{c.undone_by ? "Put back · " : ""}{ago(c.ts)}</p>
-                </div>
-                {c.op !== "revert" && !c.undone_by && c.kept !== false && mayPutBack(c) && (
-                  <Button variant="outline" size="xs" disabled={!!off} title={off} onClick={() => void putBack(c)} aria-label={`Put back ${c.path}`}><Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />Put back</Button>
-                )}
+              <li key={c.id} className="px-4 py-3">
+                <p className={cn("text-sm text-ink", c.undone_by && "text-ink-2 line-through decoration-hairline")}>
+                  <span className="font-medium">{c.name === "outside Ergon" ? "Someone outside Ergon" : nameOf(c.by)}</span> {VERB[c.op]} {c.op === "delete" ? <span className="break-all">{c.path}</span> : <button type="button" onClick={() => open(c.path)} className="focus-ring break-all rounded-sm text-left underline decoration-hairline underline-offset-2 hover:decoration-ink">{c.path}</button>}
+                </p>
+                <p className="flex min-h-6 items-center gap-1 text-xs text-ink-2">
+                  <span>{c.undone_by ? "Put back · " : ""}{ago(c.ts)}</span>
+                  {c.op !== "revert" && !c.undone_by && c.kept !== false && mayPutBack(c) && (
+                    <Button variant="ghost" size="xs" className="-my-1 text-ink-2 hover:text-ink" disabled={!!off} title={off} onClick={() => void putBack(c)} aria-label={`Put back ${c.path}`}><Undo2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />Put back</Button>
+                  )}
+                </p>
               </li>
             ))}
           </ul>
@@ -585,7 +632,7 @@ function Files({ st, nameOf, open }: { st: SpaceState; nameOf: (id: string | nul
             <li key={f.path} className="flex items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <button type="button" onClick={() => open(f.path)} className="focus-ring block max-w-full truncate rounded-sm text-left text-sm font-medium text-ink hover:underline" title={f.path}>{name}</button>
-                <p className="truncate text-xs text-ink-2 tabular-nums" title={f.path}>{where ? `${where} · ` : ""}{kb(f.size)}{last.get(f.path) ? ` · changed by ${nameOf(last.get(f.path)!.by)}` : ""}</p>
+                <p className="truncate text-xs text-ink-2 tabular-nums" title={f.path}>{where ? `${where} · ` : ""}{kb(f.size)}{last.get(f.path) ? ` · changed by ${said(nameOf(last.get(f.path)!.by))}` : ""}</p>
               </div>
               <a href={`/api/spaces/${st.space.id}/file?path=${encodeURIComponent(f.path)}`} download={f.path.split("/").pop()} className="focus-ring shrink-0 rounded-md px-2 py-1 text-sm text-ink-2 hover:bg-board hover:text-ink">Download</a>
             </li>

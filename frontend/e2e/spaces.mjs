@@ -91,7 +91,7 @@ try {
     // The view reached the new file after its text landed: its lines are still marked.
     const marked = await canvas.getByText(/new lines are marked/).count();
     await shot(dana, "02c-dana-sees-the-new-file");
-    await canvas.getByText("No agent is working right now.").waitFor({ timeout: 30000 });
+    await canvas.getByText("No agent is working").waitFor({ timeout: 30000 });
     return { pass: before > 0 && asked > 0 && marked > 0, detail: "agent at work seen live (what it just did, what it was asked), then notes.md opened on its own with its new line marked" };
   });
 
@@ -110,7 +110,7 @@ try {
     const named = await canvas.getByText(/^edited long\.md$/).count();
     const stays = await canvas.getByRole("heading", { name: "Right now" }).isVisible();
     await shot(dana, "02e-long-file-marked");
-    await canvas.getByText("No agent is working right now.").waitFor({ timeout: 30000 });
+    await canvas.getByText("No agent is working").waitFor({ timeout: 30000 });
     return { pass: inView && /line 120 EDITED by marcus/.test(words) && named > 0 && stays, detail: `marked line in view: ${inView}; "${words.replace(/\s+/g, " ")}"; Right now stays on screen: ${stays}` };
   });
 
@@ -128,7 +128,7 @@ try {
     await canvas.getByText("| Workstation panels | $950.00 |").waitFor({ timeout: 10000 });
     await canvas.getByRole("button", { name: "Formatted", exact: true }).click();
     await canvas.getByRole("heading", { name: "Quote summary" }).waitFor({ timeout: 10000 });
-    await canvas.getByText("No agent is working right now.").waitFor({ timeout: 30000 });
+    await canvas.getByText("No agent is working").waitFor({ timeout: 30000 });
     return { pass: marked > 0 && pipes === 0, detail: "heading and table drawn, the changed table marked, no raw pipes until Lines is chosen" };
   });
 
@@ -140,8 +140,63 @@ try {
     await dana.getByRole("tab", { name: "Changes" }).click();
     await dana.getByRole("button", { name: "notes.md" }).first().click();
     await canvas.getByRole("heading", { name: "notes.md" }).waitFor({ timeout: 10000 });
-    await canvas.getByLabel("File shown").selectOption({ label: "Follow the work" });
-    return { pass: true, detail: "Files and Changes rows open the file where the work is shown" };
+    const follow = canvas.getByRole("button", { name: "Follow the work" });
+    const held = (await follow.getAttribute("aria-pressed")) === "false";
+    await follow.click();
+    const following = (await follow.getAttribute("aria-pressed")) === "true";
+    return { pass: held && following, detail: `a file picked in Files or Changes stays open (${held}); Follow the work goes back to the agent's file (${following})` };
+  });
+
+  await step("the space screen reads like the rest of the app: nothing under 13 px, two weights, section headings in full ink with an icon, secondary text at 5.5:1", async () => {
+    const r = await room(dana).evaluate(() => {
+      const lum = (c) => { const [R, G, B] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * R + 0.7152 * G + 0.0722 * B; };
+      const rgb = (v) => (v.match(/[\d.]+/g) || []).slice(0, 4).map(Number);
+      const bgOf = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length === 3 || (c.length === 4 && c[3] > 0.9)) return c.slice(0, 3); } return [255, 255, 255]; };
+      const seen = [];
+      for (const e of document.querySelectorAll("#space-view *")) {
+        const own = [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+        const box = e.getBoundingClientRect();
+        if (!own || !box.width || !box.height || e.closest("svg") || e.textContent.trim().length <= 2) continue; // two letters = a person's initials on their tint
+        const cs = getComputedStyle(e);
+        const fg = rgb(cs.color).slice(0, 3), bg = bgOf(e);
+        const [hi, lo] = [lum(fg), lum(bg)].sort((a, b) => b - a);
+        seen.push({ t: e.textContent.trim().slice(0, 24), size: parseFloat(cs.fontSize), weight: +cs.fontWeight, mono: /mono/i.test(cs.fontFamily), ratio: (hi + 0.05) / (lo + 0.05) });
+      }
+      const heads = [...document.querySelectorAll("#space-view h2")].map((h) => ({ t: h.textContent.trim().slice(0, 20), size: parseFloat(getComputedStyle(h).fontSize), weight: +getComputedStyle(h).fontWeight, icon: !!h.querySelector("svg"), ratio: 0 }));
+      return { smallest: Math.min(...seen.map((x) => x.size)), weights: [...new Set(seen.map((x) => x.weight))], worst: seen.reduce((a, b) => (b.ratio < a.ratio ? b : a)), mono: seen.filter((x) => x.mono).map((x) => x.t), heads };
+    });
+    const headsOk = r.heads.length > 0 && r.heads.every((h) => h.size >= 16 && h.weight === 500 && h.icon);
+    return { pass: r.smallest >= 13 && r.weights.every((w) => w === 400 || w === 500) && r.worst.ratio >= 5.5 && r.mono.length === 0 && headsOk, detail: `smallest ${r.smallest} px; weights ${r.weights.join("/")}; faintest text ${r.worst.ratio.toFixed(1)}:1 ("${r.worst.t}"); mono: ${r.mono.join(",") || "none"}; headings ${r.heads.map((h) => `${h.t} ${h.size}px/${h.weight}${h.icon ? "" : " NO ICON"}`).join(", ")}` };
+  });
+
+  await step("the message box is one line tall until someone types, grows with the words, and the mode is one tap away", async () => {
+    await dana.setViewportSize({ width: 1440, height: 900 });
+    const box = dana.getByLabel("Message", { exact: true });
+    const tall = () => box.evaluate((e) => Math.round(e.parentElement.getBoundingClientRect().height));
+    const empty = await tall();
+    await box.fill("one\ntwo\nthree\nfour\nfive");
+    const grown = await tall();
+    await box.fill("");
+    const back = await tall();
+    await dana.getByRole("button", { name: "What to do with this message" }).click();
+    const items = await dana.getByRole("menuitemradio").allInnerTexts();
+    await shot(dana, "02c2-mode-menu");
+    await dana.keyboard.press("Escape");
+    const closed = (await dana.getByRole("menu").count()) === 0;
+    return { pass: empty <= 56 && grown > empty + 40 && back === empty && items.length === 3 && closed, detail: `empty ${empty} px, five lines ${grown} px, emptied ${back} px; modes: ${items.map((t) => t.split("\n")[0]).join(" | ")}` };
+  });
+
+  await step("the sidebar lists New chat once, and folded to its icons it still reaches Spaces", async () => {
+    await dana.setViewportSize({ width: 1440, height: 900 });
+    const twice = await dana.getByRole("button", { name: "New chat" }).count();
+    await dana.getByRole("button", { name: "Collapse sidebar" }).click();
+    const rail = dana.getByRole("button", { name: "Spaces", exact: true });
+    await rail.waitFor({ timeout: 5000 });
+    const here = (await rail.getAttribute("aria-current")) === "page";
+    await dana.waitForTimeout(800); // the sidebar glides shut; the picture is of it at rest
+    await shot(dana, "02c3-folded-sidebar");
+    await dana.getByRole("button", { name: "Expand sidebar" }).click();
+    return { pass: twice === 1 && here, detail: `New chat buttons: ${twice}; Spaces icon in the folded sidebar marks the open space: ${here}` };
   });
 
   await step("on a 1280 laptop all four panels still fit; on a smaller window the chat sits beside the canvas and the rest is one tap away", async () => {
@@ -176,7 +231,9 @@ try {
   const { p: lena } = await open();
   await step("Lena's agent can only suggest: nothing changes until Dana taps once, and only Dana sees the button", async () => {
     await openSpace(lena, "lena");
-    const modes = await lena.getByRole("radiogroup").innerText();
+    await lena.getByRole("button", { name: "What to do with this message" }).click();
+    const modes = await lena.getByRole("menu", { name: "What to do with this message" }).innerText();
+    await lena.keyboard.press("Escape");
     await say(lena, "ASK:suggest add dock 4");
     await lena.getByText(/Waiting for Dana Whitfield to make this change/).waitFor({ timeout: 30000 });
     await dana.getByRole("button", { name: "Make this change" }).waitFor({ timeout: 20000 });

@@ -39,7 +39,7 @@ export function Prose({ text, headings = false }: { text: string; headings?: boo
   const endPara = () => {
     // The "From: ..." line Ergon adds at the end of an answer: where its facts came from.
     const source = para.length === 1 && para[0].startsWith("From: ");
-    if (para.length) blocks.push(<p key={blocks.length} className={source ? "text-xs text-ink-3" : "whitespace-pre-wrap"}>{bold(para.join("\n"))}</p>);
+    if (para.length) blocks.push(<p key={blocks.length} className={source ? "text-xs text-ink-2" : "whitespace-pre-wrap"}>{bold(para.join("\n"))}</p>);
     para = [];
   };
   for (const line of text.split("\n")) {
