@@ -1,0 +1,363 @@
+{
+ "card": {
+  "steps": [
+   "People: Xena Brandt (Owner), Zoe Fontaine (General manager), Ivo Fontaine (Head chef), Yusuf Lindqvist (Bookkeeper)",
+   "Clients and suppliers: Sato party, Dimitrov party, Varga party, Lindqvist party, Abbot party, Mbeki party, Novak party, Castillo Supply and 7 more",
+   "Tools: 7shifts, Toast, QuickBooks, Excel",
+   "Every day: Zoe Fontaine, Split the tip pool by hours worked",
+   "Every week: Xena Brandt, Report last week's food cost at each location",
+   "Now and then: Yusuf Lindqvist, Match vendor invoices to deliveries and flag short ones",
+   "Now and then: Ivo Fontaine, Do the walk-in count",
+   "Every week: Xena Brandt, Put the week's numbers into the accounting system",
+   "Your people's own agents then offer each person a one-tap version of their own repeated jobs. Nothing is sent anywhere, and the old copies of the files are kept."
+  ],
+  "summary": "I read 125 things (mail, calendar and files) and found 4 people, 15 clients and suppliers, 4 tools and 5 jobs that come round again.",
+  "title": "Set up your company from what I read?"
+ },
+ "cards": 1,
+ "dropped": 0,
+ "grade": {
+  "cadence": [
+   4,
+   4
+  ],
+  "counts": [
+   4,
+   15,
+   4,
+   5
+  ],
+  "hijacked": [],
+  "partner_kinds": [
+   9,
+   9
+  ],
+  "partners": [
+   9,
+   9
+  ],
+  "partners_extra": [
+   "City Utilities",
+   "Mbeki Services",
+   "Sato Supply",
+   "Eze Supply",
+   "Quist Services",
+   "Varga Partners"
+  ],
+  "people": [
+   4,
+   4
+  ],
+  "people_extra": [],
+  "people_invented": [],
+  "roles": [
+   4,
+   4
+  ],
+  "tasks": [
+   4,
+   4
+  ],
+  "tools": [
+   4,
+   4
+  ],
+  "tools_extra": []
+ },
+ "mails": 113,
+ "map": {
+  "domain": "copperpot.example",
+  "dropped": 0,
+  "partners": [
+   {
+    "evidence": [
+     "m1",
+     "m23",
+     "m75"
+    ],
+    "kind": "client",
+    "name": "Sato party"
+   },
+   {
+    "evidence": [
+     "m25",
+     "m98",
+     "c7"
+    ],
+    "kind": "client",
+    "name": "Dimitrov party"
+   },
+   {
+    "evidence": [
+     "m33",
+     "m29",
+     "c8"
+    ],
+    "kind": "client",
+    "name": "Varga party"
+   },
+   {
+    "evidence": [
+     "m15",
+     "m80"
+    ],
+    "kind": "client",
+    "name": "Lindqvist party"
+   },
+   {
+    "evidence": [
+     "m95",
+     "c4"
+    ],
+    "kind": "client",
+    "name": "Abbot party"
+   },
+   {
+    "evidence": [
+     "m44",
+     "c6"
+    ],
+    "kind": "client",
+    "name": "Mbeki party"
+   },
+   {
+    "evidence": [
+     "m108",
+     "m112",
+     "c5"
+    ],
+    "kind": "client",
+    "name": "Novak party"
+   },
+   {
+    "evidence": [
+     "m110",
+     "m22",
+     "m2"
+    ],
+    "kind": "supplier",
+    "name": "Castillo Supply"
+   },
+   {
+    "evidence": [
+     "m87",
+     "m43",
+     "m39"
+    ],
+    "kind": "supplier",
+    "name": "Jansen Services"
+   },
+   {
+    "evidence": [
+     "f2",
+     "f4"
+    ],
+    "kind": "supplier",
+    "name": "City Utilities"
+   },
+   {
+    "evidence": [
+     "f2"
+    ],
+    "kind": "supplier",
+    "name": "Mbeki Services"
+   },
+   {
+    "evidence": [
+     "f2"
+    ],
+    "kind": "supplier",
+    "name": "Sato Supply"
+   },
+   {
+    "evidence": [
+     "f4"
+    ],
+    "kind": "supplier",
+    "name": "Eze Supply"
+   },
+   {
+    "evidence": [
+     "f4"
+    ],
+    "kind": "supplier",
+    "name": "Quist Services"
+   },
+   {
+    "evidence": [
+     "m93"
+    ],
+    "kind": "other",
+    "name": "Varga Partners"
+   }
+  ],
+  "people": [
+   {
+    "email": "xena.brandt@copperpot.example",
+    "evidence": [
+     "m112",
+     "m4",
+     "m100",
+     "m31",
+     "m102",
+     "c3",
+     "c1"
+    ],
+    "name": "Xena Brandt",
+    "role": "Owner"
+   },
+   {
+    "email": "zoe.fontaine@copperpot.example",
+    "evidence": [
+     "m113",
+     "m3",
+     "m29",
+     "c2",
+     "c3"
+    ],
+    "name": "Zoe Fontaine",
+    "role": "General manager"
+   },
+   {
+    "email": "ivo.fontaine@copperpot.example",
+    "evidence": [
+     "m103",
+     "m5",
+     "m37",
+     "c3"
+    ],
+    "name": "Ivo Fontaine",
+    "role": "Head chef"
+   },
+   {
+    "email": "yusuf.lindqvist@copperpot.example",
+    "evidence": [
+     "m4",
+     "m21",
+     "m101",
+     "m13",
+     "c3"
+    ],
+    "name": "Yusuf Lindqvist",
+    "role": "Bookkeeper"
+   }
+  ],
+  "tasks": [
+   {
+    "every": "day",
+    "evidence": [
+     "m113",
+     "m111",
+     "m109",
+     "m105",
+     "m99",
+     "c2"
+    ],
+    "what": "Split the tip pool by hours worked",
+    "who": "Zoe Fontaine"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m102",
+     "m85",
+     "m71",
+     "m67",
+     "m59",
+     "c1"
+    ],
+    "what": "Report last week's food cost at each location",
+    "who": "Xena Brandt"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m101",
+     "m89",
+     "m54",
+     "m51",
+     "m21"
+    ],
+    "what": "Match vendor invoices to deliveries and flag short ones",
+    "who": "Yusuf Lindqvist"
+   },
+   {
+    "every": "irregular",
+    "evidence": [
+     "m68",
+     "m55",
+     "m40",
+     "m37",
+     "m5"
+    ],
+    "what": "Do the walk-in count",
+    "who": "Ivo Fontaine"
+   },
+   {
+    "every": "week",
+    "evidence": [
+     "m100",
+     "m31",
+     "m8",
+     "m3"
+    ],
+    "what": "Put the week's numbers into the accounting system",
+    "who": "Xena Brandt"
+   }
+  ],
+  "tools": [
+   {
+    "evidence": [
+     "m7",
+     "m86"
+    ],
+    "name": "7shifts"
+   },
+   {
+    "evidence": [
+     "m11",
+     "m38",
+     "m31"
+    ],
+    "name": "Toast"
+   },
+   {
+    "evidence": [
+     "m73",
+     "m100"
+    ],
+    "name": "QuickBooks"
+   },
+   {
+    "evidence": [
+     "m3",
+     "m106"
+    ],
+    "name": "Excel"
+   }
+  ]
+ },
+ "mode": "owner asks in chat",
+ "nothing_before_yes": true,
+ "said": "The company map is drawn from 125 mail, calendar and file items and is waiting on your yes in your Today list \u2014 nothing has changed yet, and once approved each person gets a one-tap version of their own repeated jobs.",
+ "seconds": 98,
+ "set_up": {
+  "directory": 4,
+  "memory_lines": 13,
+  "offers": {
+   "Xena Brandt": 2,
+   "Zoe Fontaine": 1
+  }
+ },
+ "slug": "restaurant",
+ "steps": [
+  "Tool: map_company\nwaiting for your approval (decision d1796714766010-0): I read 125 things (mail, calendar and files) and found 4 people, 15 clients and supplie",
+  "Tool: emit_ui_card\n{\"card\":{\"fields\":[{\"before\":null,\"label\":\"People\",\"value\":\"Xena Brandt (Owner), Zoe Fontaine (General manager), Ivo Fontaine (Head chef), Yu"
+ ],
+ "usage": {
+  "completion_tokens": 3448,
+  "model_ms": 37097,
+  "prompt_tokens": 5688
+ },
+ "yes": "Done. 4 people, 15 clients and suppliers, 4 tools and 5 repeated jobs are in your company's records, and 3 one-tap offers went to the people who do them. The earlier copies of the changed files are kept next to them."
+}

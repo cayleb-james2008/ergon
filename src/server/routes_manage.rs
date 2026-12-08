@@ -131,6 +131,12 @@ pub(super) fn start_watch_thread(state: &Arc<AppState>) {
                 });
             });
         }
+        if let Some(admin) = admins.first().and_then(|u| st.people.read().unwrap().people.iter().find(|p| p.id == u.person_id).cloned()) {
+            let (rt, root) = (runtime_for(&st, &admin), effective_cfg(&st, &runtime_for(&st, &Person { id: "default".into(), name: String::new(), role: String::new() })));
+            if let Some((title, body)) = crate::company_map::first_day(&root, &st.cfg.data_dir, &rt.cfg.data_dir, now) {
+                watch::notify_admin(&rt.cfg.data_dir, Some(&st.events), &admin.id, "company_map", &title, &body);
+            }
+        }
         // Anything that arrived while no one was looking (or that the model could not file earlier) gets its category.
         let mut model = st.cfg.clone();
         {

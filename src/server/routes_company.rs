@@ -169,6 +169,15 @@ pub(super) fn try_route_company_work(
                     Err(e) => respond_err(stream, 400, &e),
                 });
             }
+            // "Not now" on a question is not a no: it comes back later, the work stays paused.
+            if action == "later" {
+                let hours: u64 = 4;
+                return Some(if records::snooze_decision(&runtime.cfg.data_dir, &id, records::now_millis() + hours * 3_600_000) {
+                    respond_json(stream, 200, &json!({"ok": true, "snoozed_hours": hours}))
+                } else {
+                    respond_err(stream, 409, "that question is not waiting any more")
+                });
+            }
             if action != "approve" && action != "deny" {
                 return Some(respond_err(stream, 404, "not found"));
             }
