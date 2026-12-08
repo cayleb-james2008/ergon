@@ -6,6 +6,7 @@ export function scrubUserText(raw: unknown): string {
   const text = typeof raw === "string" ? raw : String(raw);
   if (!text) return "";
   return text
+    .replace(/\s*\(Ergon already did the import step:[\s\S]*$/, "")
     .replace(/^Paused at human checkpoint:\s*/i, "")
     .replace(/\s*[—-]\s*answer the checkpoint card to resume automatically\.?/i, "")
     .replace(/\s*\(?RFC[- ]?4180\)?/gi, "")
