@@ -662,6 +662,17 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
     })
 }
 
+/// "Not now": the question stays open, but is not put in front of the person again until `until_ms`. Not an answer.
+pub fn snooze_decision(person_data_dir: &Path, id: &str, until_ms: u64) -> bool {
+    with_records_lock(person_data_dir, || {
+        let mut items = load_decisions(person_data_dir);
+        let Some(d) = items.iter_mut().find(|d| d["id"] == id && d["status"] == "pending") else { return false };
+        d["snoozed_until"] = json!(until_ms);
+        save_array(&decisions_path(person_data_dir), "decisions", &items);
+        true
+    })
+}
+
 pub fn expire_decision(person_data_dir: &Path, id: &str, why: &str) {
     with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);

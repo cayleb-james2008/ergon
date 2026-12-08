@@ -459,7 +459,14 @@ fn big_sources_more_file_types_and_scheduled_refresh() {
     assert_eq!(run(json!({ "source": "mail", "file": "old.mbox" })).unwrap()["rows"], 2);
     std::fs::write(ws.join("c.vcf"), "BEGIN:VCARD\nFN:Pat Kim\nEMAIL;TYPE=work:pat@school.edu\nTEL:555-0101\nORG:Dist 4;Facilities\nEND:VCARD\n").unwrap();
     assert_eq!(run(json!({ "source": "contacts", "file": "c.vcf" })).unwrap()["rows"], 1);
+    // A calendar export: who is invited, how a series repeats, a folded line and a time zone on the start.
+    std::fs::write(ws.join("cal.ics"), "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e1\r\nSUMMARY:Friday restock \r\n review\r\nDTSTART;TZID=America/New_York:20261204T090000\r\nRRULE:FREQ=WEEKLY;BYDAY=FR\r\nORGANIZER;CN=Ana Brandt:mailto:ana@acme.example\r\nATTENDEE;CN=\"Sam Cole\";ROLE=REQ-PARTICIPANT:mailto:sam@acme.example\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:e2\r\nSUMMARY:Cleaning\\, Elm family\r\nDTSTART:20261207\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").unwrap();
+    assert_eq!(run(json!({ "source": "cal", "file": "cal.ics" })).unwrap()["rows"], 2);
     let q = |t: &str| http_req(addr, "GET", &format!("/api/company/db?table=imported&query={t}"), None, Some(&admin_cookie)).json();
+    let ev = q("friday%20restock%20review");
+    assert_eq!((ev["total"].as_u64(), ev["rows"][0]["start"].as_str(), ev["rows"][0]["recurrence"].as_str()), (Some(1), Some("2026-12-04T09:00"), Some("FREQ=WEEKLY;BYDAY=FR")), "{ev}");
+    assert_eq!((ev["rows"][0]["organizer"].as_str(), ev["rows"][0]["attendees"].as_str()), (Some("Ana Brandt <ana@acme.example>"), Some("Sam Cole <sam@acme.example>")));
+    assert_eq!(q("elm%20family")["rows"][0]["subject"], "Cleaning, Elm family");
     assert_eq!(q("bleacher%20quote%20needed")["total"], 1); // folded header joined
     assert_eq!(q("facilities")["total"], 1);
     assert_eq!(q("crew")["total"], 0);
