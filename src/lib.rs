@@ -37,12 +37,15 @@ pub mod context_synthesis;
 pub mod contracts;
 pub mod decision_classifier;
 pub mod decision_log;
+pub mod erasure;
 pub mod delegation_audit;
 pub mod desk;
 pub mod desktop_control;
 pub mod desktop_driver;
 pub mod docs;
+pub mod embed_model;
 pub mod file_history;
+pub mod filing;
 pub mod goal_loops;
 pub mod growth_engine;
 pub mod harness_memory;
@@ -58,6 +61,7 @@ mod import_mail;
 mod import_web;
 pub mod improve;
 pub mod interactive_briefs;
+pub mod company_sign_in;
 pub mod it_desk;
 pub mod it_duties;
 pub mod library;
@@ -69,6 +73,7 @@ pub use llm::{
     ModelStreamTarget,
 };
 pub mod logging;
+pub mod measure;
 pub mod mcp;
 pub mod allowance;
 pub mod model_gate;
@@ -81,6 +86,7 @@ pub mod plugins;
 pub mod preset;
 pub mod tool_registry;
 pub mod private_evals;
+pub mod phone;
 pub mod proactive_offers;
 pub mod quality_bar;
 pub mod readiness;
@@ -1855,6 +1861,16 @@ impl Store {
 // ---------------------------------------------------------------------------
 
 /// Whether this successful call left something for the person to decide.
+/// The id of the decision a tool's answer says it parked or raised ("(decision d17-3): ..." or "raised as decision d17-3 in ..."), or "".
+fn decision_id_in(text: &str) -> &str {
+    text.match_indices("decision d")
+        .find_map(|(i, _)| {
+            let id = &text[i + "decision ".len()..];
+            Some(&id[..id.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).unwrap_or(id.len())]).filter(|id| id.len() > 2 && id.bytes().any(|b| b.is_ascii_digit()))
+        })
+        .unwrap_or("")
+}
+
 fn offers_a_decision(tool: &str, result_text: &str) -> bool {
     tool == "flag_decision" || tool == "request_it_change" || tool == "publish_website" || (tool == "manage_box" && result_text.starts_with("waiting")) || (tool == "build_tool" && !result_text.starts_with(tools::TOOL_ON_PREFIX))
 }
@@ -2339,12 +2355,23 @@ fn system_prompt_for_session(
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|update\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), set how many days chat is kept for everyone (retention: days, 0 keeps all), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|provider|update|sign_in_guide|sign_in\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"of\": \"chat|mail|files\", \"provider\": \"microsoft|google|okta|keycloak|other|off\", \"tenant\": \"Microsoft tenant ID\", \"issuer\": \"https://host/realms/x\", \"client_id\": \"...\", \"client_secret\": \"...\", \"roles\": {\"group name\": \"admin\"}, \"create_accounts\": false, \"domains\": [\"acme.com\"]} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user; this is how erasing is done, so file it straight away, the checklist is where your person confirms), set how many days chat, mail copies or files are kept for everyone (retention: of chat|mail|files, days, 0 keeps all), record that data training is off in the AI provider's account, which is how Box Health's privacy check turns green (provider kind, nothing else needed), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). To let everyone sign in with the company's own accounts, first call sign_in_guide {provider} and walk the administrator through its steps in plain words, then sign_in with the values they send back (provider off turns it off); never repeat the secret back. Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
     }
-    let today_line = records::today_line(&cfg.data_dir, records::now_millis());
+    let mut today_line = records::today_line(&cfg.data_dir, records::now_millis());
+    // What became of the requests asked in this chat comes from the record, never from memory of the chat.
+    if let Some(tid) = thread_id.map(str::trim).filter(|s| !s.is_empty()) {
+        for d in records::load_decisions(&cfg.data_dir).iter().filter(|d| d["thread_id"].as_str() == Some(tid)).rev().take(5) {
+            let said = match d["status"].as_str() {
+                Some("approved") => "YES",
+                Some("denied") => "NO",
+                _ => continue,
+            };
+            today_line.push_str(&format!("\nYour person answered {said} to \"{}\": {}", truncate(d["summary"].as_str().unwrap_or(""), 120), truncate(d["outcome"].as_str().unwrap_or(""), 160)));
+        }
+    }
     let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
         .iter()
         .find(|n| remote_tunnel::is_node_connected(&n.id))
@@ -2458,7 +2485,7 @@ fn is_new_recurring_work(task: &str) -> bool {
         "every week", "every day", "every morning", "every month", "each morning", "each day",
         "each week", "take that over", "take this over", "take it over", "from now on",
         "learn how i do", "watch this recording", "every saturday", "every sunday", "each month",
-        "going forward", "start doing", "learn it", "learn all of it", "learn this", "my whole day",
+        "going forward", "start doing", "learn it", "learn all of it", "learn this", "my whole day", "for me next time", "and remember how",
     ]
     .iter()
     .any(|p| t.contains(p))
@@ -2634,6 +2661,15 @@ fn names_a_file(r: &str) -> bool {
 
 /// Adds one plain line when the answer states a figure the run never saw, so a made-up number is not read as fact.
 fn with_unseen_note(summary: String, ledger: &WriteLedger, cards: &[crate::contracts::UiCard]) -> String {
+    // People never need the internal id of a request; the card is the handle.
+    let mut summary = summary;
+    for _ in 0..8 {
+        let id = decision_id_in(&summary).to_string();
+        if id.is_empty() {
+            break;
+        }
+        summary = summary.replace(&format!(" (decision {id})"), "").replace(&format!("decision {id}"), "decision");
+    }
     // The cards are the answer too: what they state is checked the same way.
     let on_cards: String = cards.iter().filter(|c| matches!(c, crate::contracts::UiCard::SummaryCard { .. })).map(|c| format!(" {}", c.to_json())).collect();
     let odd = unseen_figures(&format!("{summary}{on_cards}"), &ledger.seen, &ledger.tools_seen);
@@ -3299,6 +3335,9 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "date_math" => "Checking the dates".to_string(),
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
+            Some("categorize") => "Filing a company file".to_string(),
+            Some("delete") => "Removing a company file".to_string(),
+            Some("restore") => "Putting a company file back".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
             _ => "Looking through the company files".to_string(),
         },
@@ -4447,7 +4486,7 @@ fn run_loop(
                 &notif_title,
                 &truncate(&result_text, 200),
                 "decision",
-                "",
+                decision_id_in(&result_text),
             );
         }
 
@@ -4568,20 +4607,27 @@ fn run_loop(
                 ),
             };
             let (mut question, mut detail) = plain_ask(&tool, &args, &result_text);
+            let mut risk_tier = risk_tier;
             // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
+            let mut yes_label = String::new();
             if tool == "request_it_change" {
                 if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    // A change that cannot be undone (an erase) shows the "Big step" mark, as the Today card does.
+                    if d["hold"] == true || d["payload"]["hold"] == true {
+                        risk_tier = "high";
+                    }
+                    yes_label = d["payload"]["yes"].as_str().or_else(|| d["yes"].as_str()).unwrap_or("").chars().take(40).collect();
                     if let Some(t) = d["payload"]["title"].as_str().or_else(|| d["title"].as_str()).filter(|t| !t.trim().is_empty()) {
                         question = t.to_string();
                     }
                     let lines: Vec<String> = d["payload"]["steps"].as_array().or_else(|| d["steps"].as_array()).into_iter().flatten()
-                        .map(|s| format!("- {}{}", if s["later"] == true { "Later: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
+                        .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
                     if !lines.is_empty() {
                         detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
                     }
                 }
             }
-            let card = ui_cards::permission_gate_card(
+            let mut card = ui_cards::permission_gate_card(
                 &decision_id,
                 if tool == "run_plugin_action" && args["action"] == "send_mail" { "send_mail" } else { &tool },
                 path_opt,
@@ -4590,6 +4636,9 @@ fn run_loop(
                 risk_tier,
                 detail.or(diff_preview),
             );
+            if let contracts::UiCard::PermissionGateCard { yes, .. } = &mut card {
+                *yes = yes_label;
+            }
             let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
             if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
                 ui_cards_acc.push(card.clone());
@@ -5999,8 +6048,9 @@ fn run_agent_inner(
         &ledger.written,
         &ledger.consumed,
     );
-    // A file on the company's shared drive is not "missing": it is just not in this person's workspace.
-    let shared = shared_files::list(&cfg.data_dir, auth::Role::Admin, "", "");
+    // A file on the company's shared drive (or recently removed from it) is not "missing": it is just not in this person's workspace.
+    let mut shared = shared_files::list(&ctx.root_data_dir, auth::Role::Admin, "", "");
+    shared.extend(shared_files::removed(&ctx.root_data_dir, auth::Role::Admin, ""));
     let missing_named: Vec<_> = missing_named
         .into_iter()
         .filter(|n| !shared.iter().any(|f| f["path"].as_str().is_some_and(|p| p.ends_with(n.as_str()))))
@@ -6279,6 +6329,8 @@ mod v010_hardening_tests {
         assert!(is_new_recurring_work("every friday i call the no-shows. can you handle that going forward?"));
         assert!(is_new_recurring_work("Could you start doing the monthly donor thank-you notes?"));
         assert!(is_new_recurring_work("Every Sunday I do three things in a row. Can you learn all of it?"));
+        assert!(is_new_recurring_work("Enter these slips into the Receiving Log and remember how, so you can do it for me next time"));
+        assert!(!is_new_recurring_work("do you remember how much we paid them?"));
         assert!(!is_new_recurring_work("summarize sales.xlsx"));
         assert!(!is_new_recurring_work("total the hours in this week's sheet"));
     }
@@ -7846,6 +7898,14 @@ mod answer_source_tests {
         let (question, extra) = plain_ask("run_plugin_action", &args, "parked for your person's approval (decision d1-1): x");
         assert_eq!(question, "To: pat@demo.example\nSubject: Delivery\n\nHello,\nSee you Friday.");
         assert_eq!(extra, None);
+    }
+
+    #[test]
+    fn the_decision_a_tool_raised_is_found_in_either_wording() {
+        assert_eq!(decision_id_in("parked for your person's approval (decision d1796-3): send it"), "d1796-3");
+        assert_eq!(with_unseen_note("Parked (decision d17-3) for you. Your decision d9-1 is on Today.".into(), &WriteLedger::default(), &[]), "Parked for you. Your decision is on Today.");
+        assert_eq!(decision_id_in("raised as decision d1796698408687-0 in your person's decisions inbox"), "d1796698408687-0");
+        assert_eq!(decision_id_in("the decision to wait stands"), "");
     }
 
     #[test]

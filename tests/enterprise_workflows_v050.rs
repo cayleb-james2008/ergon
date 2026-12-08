@@ -191,6 +191,10 @@ fn economics_router_triage_goals_and_delegation_http_flow() {
         Some("https://api.example.com/v1"),
     );
     assert_eq!(route.tier, "deep");
+    // Choosing the mode alone is a label; it counts once an admin confirms the provider's own setting.
+    assert!(!route.zdr_enforced);
+    ergon_rs::watch::confirm_provider_no_training(&env.cfg.data_dir, "https://api.example.com/v1", "Admin", ergon_rs::watch::now()).unwrap();
+    let route = model_router::select_model_route(&env.cfg.data_dir, "coding", Some("https://api.example.com/v1"));
     assert!(route.zdr_enforced);
 
     let r_econ = http_req(

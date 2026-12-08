@@ -5,7 +5,8 @@
 //! Not ported, and why: the cross-encoder rerank (needs a model; Hindsight's own slim build skips it
 //! the same way, seeding the base score from the fusion rank) and causal links (an LLM writes them).
 
-use crate::hindsight_memory::{cosine_sim, embed_256d, tokenize, HindsightItem, EMBED_DIM, SEMANTIC_LINK_MIN, TEMPORAL_WINDOW_MS};
+use crate::embed_model::{cosine, Cut, Embedder};
+use crate::hindsight_memory::{content_words, is_stop_word, tokenize, HindsightItem, TEMPORAL_WINDOW_MS};
 use crate::hindsight_dates::{date_span, event_date, in_window, recency};
 use std::collections::{HashMap, HashSet};
 
@@ -14,10 +15,6 @@ const RRF_K: f64 = 60.0;
 const ARM_CAP: usize = 100;
 /// Hindsight's pool handed to the reranker.
 const POOL_MAX: usize = 300;
-/// Hindsight asks 0.3 of neural embeddings (0.1 for the temporal arm). Measured on Ergon's hashed vectors,
-/// questions and the memories that answer them sit at 0.38 to 0.72 and unrelated pairs at 0.04 to 0.06.
-const SEMANTIC_MIN: f32 = 0.2;
-const TEMPORAL_ENTRY_MIN: f32 = 0.1;
 /// Hindsight starts the graph walk from the 20 best semantic hits.
 const GRAPH_SEEDS: usize = 20;
 /// A temporal score loses 30% for each hop it spreads, and each entry point reaches 10 neighbours.
@@ -29,23 +26,24 @@ const TEMPORAL_ALPHA: f64 = 0.2;
 const PROOF_ALPHA: f64 = 0.1;
 
 /// Memories that answer `query`, best first. Only memories some arm matched are returned.
-pub(crate) fn rank(items: Vec<HindsightItem>, query: &str, now: u64, cap: usize) -> Vec<HindsightItem> {
+pub(crate) fn rank(items: Vec<HindsightItem>, query: &str, now: u64, cap: usize, emb: &Embedder) -> Vec<HindsightItem> {
     let n = items.len();
     let q_tokens = tokenize(query);
     if n == 0 || q_tokens.is_empty() {
         return Vec::new();
     }
-    let q_vec = embed_256d(query);
-    let vecs: Vec<[f32; EMBED_DIM]> = items.iter().map(|i| embed_256d(&format!("{} {}", i.entities.join(" "), i.content))).collect();
-    let sims: Vec<f32> = vecs.iter().map(|v| cosine_sim(&q_vec, v)).collect();
+    let cut = emb.cut();
+    let q_vec = emb.vec(query);
+    let vecs: Vec<Vec<f32>> = items.iter().map(|i| emb.vec(&format!("{} {}", i.entities.join(" "), i.content))).collect();
+    let sims: Vec<f32> = vecs.iter().map(|v| cosine(&q_vec, v)).collect();
 
-    let semantic = best_first(&sims.iter().map(|s| f64::from(*s)).collect::<Vec<_>>(), |i| sims[i] >= SEMANTIC_MIN);
+    let semantic = best_first(&sims.iter().map(|s| f64::from(*s)).collect::<Vec<_>>(), |i| sims[i] >= cut.semantic);
     let words = bm25(&items, &q_tokens);
     let word_hits = best_first(&words, |i| words[i] > 0.0);
     let seeds: Vec<usize> = semantic.iter().copied().take(GRAPH_SEEDS).collect();
-    let graph = graph_arm(&items, &vecs, &seeds);
+    let graph = graph_arm(&items, &vecs, &seeds, cut);
     let (time_hits, proximity) = match date_span(query, now) {
-        Some(window) => temporal_arm(&items, &sims, window),
+        Some(window) => temporal_arm(&items, &sims, window, cut),
         None => (Vec::new(), HashMap::new()),
     };
 
@@ -93,9 +91,10 @@ fn best_first(scores: &[f64], keep: impl Fn(usize) -> bool) -> Vec<usize> {
 
 fn bm25(items: &[HindsightItem], q_tokens: &[String]) -> Vec<f64> {
     let n = items.len();
-    let docs: Vec<Vec<String>> = items.iter().map(|it| tokenize(&format!("{} {} {}", it.kind, it.entities.join(" "), it.content))).collect();
+    let q_tokens: Vec<&String> = q_tokens.iter().filter(|w| !is_stop_word(w)).collect();
+    let docs: Vec<Vec<String>> = items.iter().map(|it| content_words(&format!("{} {} {}", it.kind, it.entities.join(" "), it.content))).collect();
     let avgdl = (docs.iter().map(Vec::len).sum::<usize>() as f64 / n as f64).max(1.0);
-    let terms: HashSet<&str> = q_tokens.iter().map(String::as_str).collect();
+    let terms: HashSet<&str> = q_tokens.iter().map(|w| w.as_str()).collect();
     let df: HashMap<&str, usize> = terms.iter().map(|t| (*t, docs.iter().filter(|d| d.iter().any(|w| w == t)).count())).collect();
     docs.iter()
         .map(|doc| {
@@ -117,7 +116,7 @@ fn bm25(items: &[HindsightItem], q_tokens: &[String]) -> Vec<f64> {
 
 /// Hindsight's link expansion: start from the best semantic hits and collect what they connect to,
 /// scored `tanh(0.5 * shared entities) + similarity`. The seeds themselves are not results.
-fn graph_arm(items: &[HindsightItem], vecs: &[[f32; EMBED_DIM]], seeds: &[usize]) -> Vec<usize> {
+fn graph_arm(items: &[HindsightItem], vecs: &[Vec<f32>], seeds: &[usize], cut: Cut) -> Vec<usize> {
     let seed_set: HashSet<usize> = seeds.iter().copied().collect();
     let seed_entities: HashSet<String> = seeds.iter().flat_map(|&s| items[s].entities.iter().map(|e| e.to_lowercase())).collect();
     let scores: Vec<f64> = (0..items.len())
@@ -126,8 +125,8 @@ fn graph_arm(items: &[HindsightItem], vecs: &[[f32; EMBED_DIM]], seeds: &[usize]
                 return 0.0;
             }
             let shared = items[j].entities.iter().map(|e| e.to_lowercase()).collect::<HashSet<_>>().intersection(&seed_entities).count();
-            let near = seeds.iter().map(|&s| cosine_sim(&vecs[s], &vecs[j])).fold(0.0_f32, f32::max);
-            (0.5 * shared as f64).tanh() + if near >= SEMANTIC_LINK_MIN { f64::from(near) } else { 0.0 }
+            let near = seeds.iter().map(|&s| cosine(&vecs[s], &vecs[j])).fold(0.0_f32, f32::max);
+            (0.5 * shared as f64).tanh() + if near >= cut.link { f64::from(near) } else { 0.0 }
         })
         .collect();
     best_first(&scores, |j| scores[j] > 0.0)
@@ -136,13 +135,13 @@ fn graph_arm(items: &[HindsightItem], vecs: &[[f32; EMBED_DIM]], seeds: &[usize]
 /// Time arm: memories whose event (or mention) falls inside the window the question names, scored by how close
 /// they sit to its middle, plus what happened within a day of them (one hop, each hop worth 70%).
 /// Returns the ranked indices and each one's proximity (0.5 is neutral).
-fn temporal_arm(items: &[HindsightItem], sims: &[f32], (start, end): (u64, u64)) -> (Vec<usize>, HashMap<usize, f64>) {
+fn temporal_arm(items: &[HindsightItem], sims: &[f32], (start, end): (u64, u64), cut: Cut) -> (Vec<usize>, HashMap<usize, f64>) {
     let half = (end.saturating_sub(start) as f64 / 2.0).max(1.0);
     let mid = (start + end) as f64 / 2.0;
     let proximity = |ms: u64| 1.0 - ((ms as f64 - mid).abs() / half).min(1.0);
     let inside: Vec<usize> = (0..items.len()).filter(|&i| in_window(&items[i], start, end)).collect();
     // shortcut: a question that is only about when ("what happened yesterday") resembles nothing, so all of the window enters.
-    let like: Vec<usize> = inside.iter().copied().filter(|&i| sims[i] >= TEMPORAL_ENTRY_MIN).collect();
+    let like: Vec<usize> = inside.iter().copied().filter(|&i| sims[i] >= cut.temporal).collect();
     let entries = if like.is_empty() { inside } else { like };
     let mut score: HashMap<usize, f64> = entries.into_iter().map(|i| (i, proximity(event_date(&items[i])))).collect();
     let entry_scores: Vec<(usize, f64)> = score.iter().map(|(&i, &s)| (i, s)).collect();
@@ -212,11 +211,11 @@ mod tests {
             mem("lunch", "Lunch was the pizza place by the dock", &[], 1.1, now),
         ];
         // "shift" shares no word with the question: only the graph arm, through Ray, finds it.
-        assert_eq!(ids(&rank(bank.clone(), "how are estimates sent", now, 10)), vec!["pdf", "shift"]);
+        assert_eq!(ids(&rank(bank.clone(), "how are estimates sent", now, 10, &Embedder::hashed())), vec!["pdf", "shift"]);
         // Nothing resembles this, so nothing comes back (not the newest, not the most trusted).
-        assert!(rank(bank.clone(), "quarterly tax filing deadline", now, 10).is_empty());
+        assert!(rank(bank.clone(), "quarterly tax filing deadline", now, 10, &Embedder::hashed()).is_empty());
         // A question about a day looks inside that day, nearest its middle first.
-        let yesterday = rank(bank, "what happened yesterday", now, 10);
+        let yesterday = rank(bank, "what happened yesterday", now, 10, &Embedder::hashed());
         assert_eq!(ids(&yesterday).iter().take(2).copied().collect::<HashSet<_>>(), HashSet::from(["totals", "lunch"]));
     }
 

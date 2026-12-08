@@ -4,8 +4,9 @@
 //! item) or to change Ergon itself (a change request). A proposal is replayed against
 //! recorded cases before anyone sees it, adopted only by an administrator, rolled out to a
 //! few people first, checked against live results, undoable in one step, and every step is
-//! written to a hash-chained log. Nothing here ever edits code or switches anything on by
-//! itself. State lives in `<data_dir>/company/improve/` (0600).
+//! written to a hash-chained log. Nothing here edits code or switches anything on by itself:
+//! a small fix to Ergon is handed to the maintainer (`file_fix`), which works in CI, not on
+//! the box. State lives in `<data_dir>/company/improve/` (0600).
 
 use crate::harness_memory::contains_secret_pattern;
 use crate::playbooks::contains_host_path;
@@ -18,6 +19,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 pub mod mistakes;
+pub mod writers;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -422,6 +424,25 @@ pub fn set_baseline(root: &Config, id: &str, text: &str) {
     update(root, id, |p| p["before"] = json!(text));
 }
 
+/// Scores one wording of a target on its cases the way the model meets it: a tool's description is shown as the one tool it may call.
+fn replay(target: &str, value: &str, cs: &[Value], run: Runner) -> Value {
+    score(value, cs, &|v, input| match target.strip_prefix("tool:") {
+        Some(id) => run(&tool_frame(id, v), input),
+        None => run(v, input),
+    })
+}
+
+/// New against old on the same cases: the gain on held-back cases, the checks that passed before and fail now, and the guard cases not fully passed.
+fn compare(before: &Value, after: &Value) -> (f64, usize, usize) {
+    let rows = |v: &Value| v["rows"].as_array().cloned().unwrap_or_default();
+    let regressions = rows(before).iter().zip(rows(after).iter()).map(|(rb, ra)| {
+        let (pb, pa) = (rb["passed"].as_array().cloned().unwrap_or_default(), ra["passed"].as_array().cloned().unwrap_or_default());
+        pb.iter().zip(pa.iter()).filter(|(x, y)| **x == json!(true) && **y == json!(false)).count()
+    }).sum::<usize>();
+    let guard_fail = rows(after).iter().filter(|r| s(r, "split") == "guard" && r["score"].as_f64() != Some(1.0)).count();
+    (r4(after["holdout"].as_f64().unwrap_or(0.0) - before["holdout"].as_f64().unwrap_or(0.0)), regressions, guard_fail)
+}
+
 /// Replays the current and the proposed version on every recorded case for the target.
 /// Passing means: the held-back score went up by at least `MIN_GAIN`, no check that passed
 /// before fails now, and every guard case passes. Review-only kinds are ready for a person.
@@ -443,18 +464,8 @@ pub fn test(root: &Config, id: &str, run: Runner) -> Result<Value, String> {
     // The baseline is the wording in force when the proposal was made (the built-in text when nothing was changed yet).
     let before_val = Some(s(&p, "before")).filter(|b| !b.is_empty()).map(str::to_string).or_else(|| active_value(root, target)).unwrap_or_default();
     let after_val = s(&p, "after").to_string();
-    // A tool's description is tested the way the model meets it: listed as the one tool it may call.
-    let framed = |v: &str, input: &str| match target.strip_prefix("tool:") {
-        Some(id) => run(&tool_frame(id, v), input),
-        None => run(v, input),
-    };
-    let (b, a) = (score(&before_val, &cs, &framed), score(&after_val, &cs, &framed));
-    let regressions = b["rows"].as_array().into_iter().flatten().zip(a["rows"].as_array().into_iter().flatten()).map(|(rb, ra)| {
-        let (pb, pa) = (rb["passed"].as_array().cloned().unwrap_or_default(), ra["passed"].as_array().cloned().unwrap_or_default());
-        pb.iter().zip(pa.iter()).filter(|(x, y)| **x == json!(true) && **y == json!(false)).count()
-    }).sum::<usize>();
-    let guard_fail = a["rows"].as_array().into_iter().flatten().filter(|r| s(r, "split") == "guard" && r["score"].as_f64() != Some(1.0)).count();
-    let gain = r4(a["holdout"].as_f64().unwrap_or(0.0) - b["holdout"].as_f64().unwrap_or(0.0));
+    let (b, a) = (replay(target, &before_val, &cs, run), replay(target, &after_val, &cs, run));
+    let (gain, regressions, guard_fail) = compare(&b, &a);
     let pass = gain >= MIN_GAIN && regressions == 0 && guard_fail == 0;
     let result = json!({
         "cases": cs.len(), "before": {"holdout": b["holdout"], "all": b["all"], "edit_holdout": b["edit_holdout"]},
@@ -546,6 +557,11 @@ pub fn approve(root: &Config, id: &str, admin: &str) -> Result<Value, String> {
     out?;
     let out = update(root, id, |p| p["status"] = json!("canary")).ok_or("no such proposal")?;
     audit(root, "approved", id, admin, json!({"target": target, "pct": CANARY_PCT}));
+    // The writer of improvements has no person to roll out to: it is judged by how its own proposals fare (`writers::watch`).
+    if target.starts_with(writers::PREFIX) {
+        adopt_everywhere(root, id, &target, admin);
+        return get(root, id).ok_or_else(|| "no such proposal".into());
+    }
     Ok(out)
 }
 
@@ -744,11 +760,40 @@ pub fn settle_by_rule(root: &Config, person_dir: &std::path::Path, person: &crat
     out
 }
 
-/// A yes to a change request about Ergon itself becomes a support ticket for the team. Safe to call twice.
+/// A yes to a change request about Ergon itself becomes a support ticket for the team, and goes on to the maintainer
+/// (`file_fix`) when this box was given a place to send it. Safe to call twice.
 pub fn open_ticket(root: &Config, person_dir: &std::path::Path, person: &crate::Person, id: &str) {
     let Some(p) = get(root, id).filter(|p| s(p, "scope") == "ergon" && s(p, "status") == "accepted") else { return };
-    let args = json!({"title": s(&p, "title"), "description": format!("{}\n\nSuggested change:\n{}\n\nSignals: {}", s(&p, "why"), s(&p, "after"), p["evidence"]), "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
+    let description = format!("{}\n\nSuggested change:\n{}\n\nSignals: {}", s(&p, "why"), s(&p, "after"), p["evidence"]);
+    let args = json!({"title": s(&p, "title"), "description": description, "filed_by": "agent", "include_diagnostics": false, "idempotency_key": format!("improve-{id}")});
     let _ = crate::support_tickets::create_ticket(&root.data_dir, person_dir, &person.id, &person.name, &args);
+    let names: Vec<String> = crate::PeopleState::load(root).people.into_iter().map(|x| x.name).collect();
+    if let Err(e) = file_fix(&format!("improve-{id}"), s(&p, "title"), &description, &names) {
+        audit(root, "fix_not_sent", id, "system", json!({"why": e}));
+    }
+}
+
+/// Hands one accepted small fix to the maintainer (`scripts/maintainer.py`, run by `.github/workflows/maintainer.yml`):
+/// an issue labelled `ergon-fix` in the Ergon repository, which writes the fix with a test, ships it and undoes it if the
+/// real-model check goes red. Only a box or support hub that was given `ERGON_FIX_REPO` (owner/name) and `ERGON_FIX_TOKEN`
+/// sends anything; a customer's box sends its ticket to the hub and the hub files it. Text that could identify a company
+/// is never sent, and one key files once. Ok(true) = filed now.
+pub fn file_fix(key: &str, title: &str, description: &str, own_terms: &[String]) -> Result<bool, String> {
+    let (Ok(repo), Ok(token)) = (std::env::var("ERGON_FIX_REPO"), std::env::var("ERGON_FIX_TOKEN")) else { return Ok(false) };
+    if token.trim().is_empty() || looks_private(&format!("{title}\n{description}"), own_terms) {
+        return Err("not sent: the text could identify a company or no token is set".into());
+    }
+    let api = std::env::var("ERGON_FIX_API").unwrap_or_else(|_| "https://api.github.com".into());
+    let marker = format!("<!-- ergon-fix-key:{key} -->");
+    let agent = ureq::AgentBuilder::new().timeout(std::time::Duration::from_secs(10)).build();
+    let auth = format!("Bearer {}", token.trim());
+    let issues = format!("{}/repos/{repo}/issues", api.trim_end_matches('/'));
+    let filed: Value = agent.get(&issues).query("labels", "ergon-fix").query("state", "all").query("per_page", "100").set("Authorization", &auth).set("User-Agent", "ergon").call().map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
+    if filed.as_array().is_some_and(|a| a.iter().any(|i| s(i, "body").contains(&marker))) {
+        return Ok(false);
+    }
+    agent.post(&issues).set("Authorization", &auth).set("User-Agent", "ergon").send_json(json!({"title": clip(title, 120), "body": format!("{description}\n\n{marker}"), "labels": ["ergon-fix"]})).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// Settles the card: a yes approves, a no denies. `None` for any other kind of card.
@@ -895,6 +940,21 @@ pub fn set_auto_propose(root: &Config, on: bool, actor: &str) {
     audit(root, if on { "auto_propose_on" } else { "auto_propose_off" }, "", actor, Value::Null);
 }
 
+/// What the writer is told about a piece of wording: the counts, and the rules every practice ("train") case shares, or it can
+/// only guess what good looks like. A rule only some cases have (a customer's name) stays behind, and held-back cases are never shown.
+/// Returns the plain summary (kept on the proposal) and the whole brief.
+fn brief(root: &Config, target: &str, bad: usize, total: usize) -> (String, String) {
+    let summary = format!("{bad} of {total} uses in the last two weeks were turned down, fixed by hand, retried or left unanswered");
+    let practice: Vec<Value> = cases(root, target).into_iter().filter(|c| s(c, "split") == "train").collect();
+    let rules: Vec<String> = practice.first().and_then(|c| c["checks"].as_array()).into_iter().flatten()
+        .filter(|rule| practice.iter().all(|c| c["checks"].as_array().is_some_and(|all| all.contains(rule))))
+        .map(Value::to_string)
+        .collect();
+    let kind = match target.split_once(':').map_or("", |x| x.0) { "tool" => "a tool's description", "subagent" => "a helper's instructions", _ => "a prompt" };
+    let rules = if rules.is_empty() { String::new() } else { format!("\n\nEvery answer is checked against these rules, so the instructions should lead to answers that pass them all: {}", rules.join(" ")) };
+    (summary.clone(), format!("This text is {kind}. {summary}{rules}"))
+}
+
 /// Turns each hotspot into a proposal. `defaults` are the built-in wordings by target; `rewrite` gets the
 /// current wording and a counts-only summary of what went wrong, and returns the new wording (a model in
 /// production, a script in tests). The proposals still have to pass their test and an administrator's yes.
@@ -913,18 +973,12 @@ pub fn propose_from_signals(root: &Config, now: u64, defaults: &[(&str, &str)], 
             continue;
         }
         let current = active_value(root, &target).unwrap_or_else(|| default.to_string());
-        let summary = format!("{bad} of {total} uses in the last two weeks were turned down, fixed by hand, retried or left unanswered");
-        // The rewriter also learns the rules every practice ("train") case shares, or it can only guess what good looks like.
-        // A rule only some cases have (a customer's name) stays behind, and the held-back cases are never shown.
-        let practice: Vec<Value> = cases(root, &target).into_iter().filter(|c| s(c, "split") == "train").collect();
-        let rules: Vec<String> = practice.first().and_then(|c| c["checks"].as_array()).into_iter().flatten()
-            .filter(|rule| practice.iter().all(|c| c["checks"].as_array().is_some_and(|all| all.contains(rule))))
-            .map(Value::to_string)
-            .collect();
-        let brief = if rules.is_empty() { summary.clone() } else { format!("{summary}\n\nEvery answer is checked against these rules, so the instructions should lead to answers that pass them all: {}", rules.join(" ")) };
+        let (summary, brief) = brief(root, &target, bad, total);
         let Some(after) = rewrite(&current, &brief).filter(|a| a.trim() != current.trim()) else { continue };
+        let writer = writers::tag(root);
         if let Ok(p) = propose(root, "signals", "prompt", &target, &format!("Better wording for {}", target.split_once(':').map_or(target.as_str(), |x| x.1).replace('_', " ")), &summary, &after, &[format!("{bad} negative signals"), format!("{total} uses")]) {
             set_baseline(root, s(&p, "id"), &current);
+            update(root, s(&p, "id"), |p| p["writer"] = json!(writer));
             made.push(s(&p, "id").to_string());
         }
     }
@@ -1040,6 +1094,11 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     for (k, n) in friction.iter().take(5) {
         lines.push(format!("Still rough: {k} ({n} times)."));
     }
+    lines.extend(writers::line(root));
+    let (made, passed, kept) = crate::self_improve::fixer_record(&root.data_dir);
+    if made >= 2 {
+        lines.push(format!("Ergon's tool fixer: {passed} of its {made} fixes to shared tools passed their replay test, {kept} still in use."));
+    }
     let (kept, fresh, runnable) = mistakes::counts(root, now);
     if fresh > 0 {
         lines.push(format!("Kept {fresh} new mistake(s) from this week as permanent tests, {kept} in all."));
@@ -1049,7 +1108,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     }
     json!({"generated_ms": now, "proposed": count("proposed"), "adopted": count("adopted"), "denied": count("denied"), "undone": count("undone"), "auto_undone": count("auto_undo"),
         "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "changes": changes,
-        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "mistakes": {"kept": kept, "new": fresh, "runnable": runnable}, "text": lines.join("\n")})
+        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "mistakes": {"kept": kept, "new": fresh, "runnable": runnable}, "writer": writers::report(root), "text": lines.join("\n")})
 }
 
 /// The weekly page, plus a line when Ergon's own real-AI check is red (`ai_check` is the updater's view of it).
