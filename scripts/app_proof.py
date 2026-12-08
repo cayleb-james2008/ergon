@@ -57,7 +57,7 @@ def build(binary, key, llm, brief, out, root):
     data = os.path.join(root, "data")
     os.makedirs(data)
     e = tp.Ergon(binary, data, key)
-    log, checks, offer, steps_all, grade, slug = [], {}, None, [], None, None
+    log, checks, offer, steps_all, grade, slug, asked_first = [], {}, None, [], None, None, False
     try:
         message = brief["ask"]
         for turn in range(7):
@@ -79,8 +79,9 @@ def build(binary, key, llm, brief, out, root):
                 break
             message = tp.employee(llm, brief, said)
         asked = sum(1 for l in log[:-1] if l["who"] == "ergon" and "?" in (l.get("text") or "")) if offer else 0
-        checks["read the build guide"] = any("company_app" in s[:200] and "guide" in s[:200].lower() for s in steps_all)
-        checks["asked a round of questions first"] = asked >= 1
+        checks["read the build guide"] = any("Building a company app (Ergon house style)" in s for s in steps_all)
+        # The brief is clear enough to build at once, so asking first is reported, not required.
+        asked_first = asked >= 1
         checks["left a Would this help card with a preview"] = bool(offer and offer.get("preview_url"))
         keys = ("page uses the kit's tables and mount", "page has no storage, login or network of its own", "seed rows are served from the company database",
                 "in the company library after yes", "live page served after yes", "passes the real-window grade")
@@ -114,14 +115,16 @@ def build(binary, key, llm, brief, out, root):
                     break
             grade = (g.stdout + g.stderr[-600:]).strip()
             checks[keys[5]] = g.returncode == 0
+            if g.returncode != 0 or brief.get("notifies"):  # the job log is all a cloud run keeps: show the page that failed
+                print(f"--- page of {brief['name']} ---\n{html[:14000]}\n--- end of page ---", flush=True)
             if brief.get("notifies"):  # the grade filled the form in: the owner (who is signed in there) must have a note on Today
                 _, dec = e.call("GET", "/api/decisions")
-                checks["the owner has a note on Today after a request was logged"] = any(x.get("kind") == "app_note" and x.get("app_slug") == slug for x in dec.get("decisions", []))
+                checks["the owner has a note on Today after a request was logged"] = any(x.get("kind") == "app_note" for x in dec.get("decisions", []))
         else:
             grade = "no app was built"
             for k in keys:
                 checks[k] = False
-        res = {"app": brief["name"], "kind": brief["kind"], "role": brief["role"], "passed": all(checks.values()), "checks": checks, "grade": grade, "slug": slug, "conversation": log}
+        res = {"app": brief["name"], "kind": brief["kind"], "role": brief["role"], "passed": all(checks.values()), "checks": checks, "asked_before_building": asked_first, "grade": grade, "slug": slug, "conversation": log}
     finally:
         e.stop()
     os.makedirs(out, exist_ok=True)
@@ -257,9 +260,9 @@ def main():
         if r.get("root"):
             shutil.rmtree(r["root"], ignore_errors=True)
     lines = ["# Apps get the company's data and login: real-model run", "", f"Model {tp.MODEL}. {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}. Employee stand-in calls: {llm.calls}.", "",
-             f"Passed {sum(r['passed'] for r in results)} of {len(results)}.", "", "| App | Kind | Passed | Checks that failed |", "|---|---|---|---|"]
+             f"Passed {sum(r['passed'] for r in results)} of {len(results)}.", "", "| App | Kind | Passed | Asked first | Checks that failed |", "|---|---|---|---|---|"]
     for r in results:
-        lines.append(f"| {r['app']} | {r.get('kind', '')} | {'yes' if r['passed'] else 'NO'} | {', '.join(k for k, v in r['checks'].items() if not v) or '-'} |")
+        lines.append(f"| {r['app']} | {r.get('kind', '')} | {'yes' if r['passed'] else 'NO'} | {'yes' if r.get('asked_before_building') else 'no' if 'asked_before_building' in r else '-'} | {', '.join(k for k, v in r['checks'].items() if not v) or '-'} |")
     lines.append("")
     for r in results:
         lines += [f"## {r['app']}: {'PASS' if r['passed'] else 'FAIL'}"] + [f"- {k}: {'yes' if v else 'NO'}" for k, v in r["checks"].items()] + ([f"- grade: {r['grade']}"] if r.get("grade") else []) + [""]

@@ -25,6 +25,8 @@ The page runs locked in: no network, no cookies, no storage of its own. Ergon gi
 ## Make it robust (the checks that failed most often)
 - Every table you draw from is in the `mount` list; `data.jobs` is always an array, so `render` never needs to guard it.
 - A row can hold a status, place or value you did not expect (another tool or person added it): look values up with a fallback (`(STATUS[r.status] || [])[1] || ""`) and show what the row says, never crash on it.
+- On a phone (390px wide) nothing may be wider than the screen: no fixed width over 360px. A grid of crews by days or any wide table goes in `.tablewrap` (it scrolls inside its own box), or one `.box` per crew with its days listed inside. Put a label and its value on separate lines or with a gap, never run together.
+- `const` always has a value where it is declared (`let rows;` for one you fill in later); one such slip blanks the whole page.
 - Keep the main action visible on the first screen (check out, mark done, add): never behind a "Show all" toggle. Every list you show is a real list of rows.
 - Header of a box that holds only a form still gets padding: put the form inside `.rows > .row` or use `.box > .form`.
 - Add `aria-label` to every control that has no visible words (icons, selects without a label).

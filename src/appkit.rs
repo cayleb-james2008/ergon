@@ -110,6 +110,28 @@ fn calls_unbound(html: &str, name: &str) -> bool {
     !declared
 }
 
+/// A `const` with no value (`const rows;`) is a syntax error that blanks the whole page; `for (const x of y)` is fine.
+fn const_without_value(html: &str) -> bool {
+    html.match_indices("const ").any(|(i, _)| {
+        let before = html[..i].chars().next_back();
+        let rest = &html[i + 6..];
+        let name: String = rest.trim_start().chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '$')).collect();
+        let after = rest.trim_start()[name.len()..].trim_start();
+        !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '.')) && !name.is_empty() && !after.starts_with('=') && !after.starts_with("of ") && !after.starts_with("in ")
+    })
+}
+
+/// A width or min-width over 360px (outside a media query) pushes a phone sideways.
+fn too_wide_for_a_phone(low: &str) -> bool {
+    low.match_indices("width:").any(|(i, _)| {
+        let before = &low[..i];
+        let max = before.ends_with("max-");
+        let media = before.strip_suffix("min-").is_some_and(|b| b.ends_with('('));
+        let n: String = low[i + 6..].trim_start().chars().take_while(|c| c.is_ascii_digit()).collect();
+        !max && !media && low[i + 6..].trim_start()[n.len()..].starts_with("px") && n.parse::<u32>().is_ok_and(|v| v > 360)
+    })
+}
+
 /// Whether the name at `i` sits in a `{ ... } = Ergon` (or `= window.Ergon`, `= K`) pick.
 fn pick(html: &str, i: usize) -> bool {
     let Some(open) = html[..i].rfind('{') else { return false };
@@ -160,6 +182,8 @@ pub fn lint(html: &str) -> Vec<String> {
         small |= low[i + 10..].trim_start()[n.len()..].starts_with("px") && n.parse::<f32>().is_ok_and(|v| v < 12.0);
     }
     need(!small, "nothing a person reads may be under 12px");
+    need(!const_without_value(html), "a const needs a value where it is declared (use let for a name you set later): without it the page is blank");
+    need(!too_wide_for_a_phone(&low), "no fixed width over 360px: it pushes a phone sideways. Put a wide table in .tablewrap (it scrolls inside its own box) or let boxes wrap in a .grid");
     // A kit helper called by its bare name must be taken from Ergon first, or the page is blank.
     let bare: Vec<&str> = ["el", "icon", "chip", "empty", "heading", "say", "table", "me", "people", "notify", "mount"].into_iter().filter(|h| calls_unbound(html, h)).collect();
     need(bare.is_empty(), &if bare.is_empty() { String::new() } else { format!("{} used without being taken from Ergon: write Ergon.{} or start the script with const {{ {} }} = Ergon;", bare.join(", "), bare[0], bare.join(", ")) });
@@ -606,6 +630,9 @@ mod tests {
             g.replace("const jobs", "fetch('/api/x');const jobs"),
             g.replace("const jobs", "localStorage.setItem('a','b');const jobs"),
             g.replace("const jobs", "window.parent.postMessage(1,'*');const jobs"),
+            // Two ways a model-written page breaks in a browser that a program can see.
+            g.replace("const jobs", "const rows;const jobs"),
+            g.replace("</main>", "<style>.wide{min-width:700px}</style></main>"),
         ];
         for (i, c) in cases.iter().enumerate() {
             assert!(!lint(c).is_empty(), "case {i} was not caught");
