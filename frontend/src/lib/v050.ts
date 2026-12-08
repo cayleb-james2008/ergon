@@ -14,6 +14,7 @@ export function scrubUserText(raw: unknown): string {
     .replace(/\s*\(decision d[\w-]+\)/gi, "")
     .replace(/\b(decision) d\d[\w-]*/gi, "$1")
     .replace(/\s*\(role: \w+\)/gi, "")
+    .replace(/\s*\((?:member|admin|manager|owner|\w+),? id [\w-]+\)/gi, "")
     .replace(/<title>\.csv/gi, "a spreadsheet file")
     .replace(/Rune script/gi, "workflow script")
     .replace(/Rune skill/gi, "workflow")
@@ -225,6 +226,8 @@ export type SwarmMember = {
   last_post_seq: number;
   current_tool?: string;
   current_target?: string;
+  /** Why its last turn failed; cleared by its next good one. */
+  last_error?: string;
 };
 
 export type SwarmBoardMessage = {

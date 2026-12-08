@@ -4208,7 +4208,9 @@ fn routines_crud_and_execution_persist_atomically() {
 
     let (st, body) = http(port, "GET", "/api/routines", None);
     assert_eq!(st, 200, "{body}");
-    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["routines"], json!([]));
+    // The company's own standing jobs are in the list too (tagged `company`); none of the person's own yet.
+    let list: Value = serde_json::from_str(&body).unwrap();
+    assert!(list["routines"].as_array().unwrap().iter().all(|r| r["company"] == json!(true)), "{body}");
 
     let (st, body) = http(
         port,
