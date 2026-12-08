@@ -41,6 +41,7 @@ pub mod desk;
 pub mod desktop_control;
 pub mod desktop_driver;
 pub mod docs;
+pub mod embed_model;
 pub mod file_history;
 pub mod filing;
 pub mod goal_loops;
