@@ -683,9 +683,13 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     assert_eq!(st_cb, 200, "{raw_cb}");
     assert_eq!(cb_json["account_email"], json!("alice@contoso.test"));
 
+    // Microsoft work accounts have no app passwords, so Settings stops offering that mailbox form.
+    let (_, mail, raw_mail) = http_req(addr, "GET", "/api/connectors/email", "");
+    assert_eq!(mail["microsoft"], json!(true), "{raw_mail}");
+
     // The agent is told whose mailbox it can look in.
     let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
-    assert!(prompt.contains("(alice@contoso.test)") && prompt.contains("outlook-mail search_mail"), "{prompt}");
+    assert!(prompt.contains("(alice@contoso.test)") && prompt.contains("action search_mail"), "{prompt}");
     assert!(!prompt.contains("never \"ready to send\""), "{prompt}");
     // Connected but sending switched off: the agent must not ask for a yes that cannot do anything.
     assert!(prompt.contains("Sending from Ergon is switched off"), "{prompt}");
@@ -748,7 +752,11 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
     assert!(!mock.hits.lock().unwrap().iter().any(|h| h.path == "/me/sendMail"));
     std::env::set_var("ERGON_MAIL_SEND", "on");
     let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
-    assert!(prompt.contains("held until they press Approve") && !prompt.contains("switched off"), "{prompt}");
+    assert!(prompt.contains("held until they press \"Yes, go ahead\"") && !prompt.contains("switched off"), "{prompt}");
+    // They signed in while sending was off, so Microsoft never gave send permission: the agent is told, and no yes is asked for.
+    let ctx = ergon_rs::ToolCtx { library: Default::default(), root_data_dir: td.cfg.data_dir.clone(), person_id: "default".into() };
+    let held = ergon_rs::execute_tool_full(&td.cfg, &ctx, "run_plugin_action", &json!({ "plugin_id": "outlook-mail", "action": "send_mail", "args": { "to": "cfo@contoso.test", "subject": "s", "body": "b" } }));
+    assert!(held.as_ref().is_err_and(|e| e.contains("without permission to send")), "{held:?}");
 
     // Park + approve Outlook sendMail and OneDrive workspace file publish
     let _ = http_req(

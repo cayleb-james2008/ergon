@@ -530,6 +530,18 @@ pub const LEARN_EXAMPLE_ROWS: &str = r#"pub fn main(slip_file) {
     `Wrote receiving-to-enter.csv (${n} lines)\n${out}`
 }"#;
 
+/// The whole build_tool call for the sheet-to-rows shape, ready to copy: with only the script to go on, the model
+/// often got the tests and the try-out wrong and needed many tries.
+pub fn learn_call() -> String {
+    serde_json::json!({"tool": "build_tool", "args": {
+        "name": "Receiving rows", "description": "Turns a packing slip into the rows to type, damaged lines marked",
+        "params": ["slip_file"], "source": LEARN_EXAMPLE_ROWS,
+        "tests": [{"name": "a damaged line", "setup_files": {"sample.csv": "PO,Item,Shipped,Notes\nPO-1,Chair,2,1 carton crushed\n"}, "args": ["sample.csv"], "expect_output_contains": "Damaged,PO-1"}],
+        "try_on": ["their-slip.xlsx"], "try_args": ["their-slip.xlsx"], "by_hand_minutes": 10
+    }})
+    .to_string()
+}
+
 /// What a failed build tells the model: retry by copying the working example, not by rewriting from scratch.
 const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example script learn_task showed (the sheet-to-rows one if the job turns a sheet into rows to type) and change only the file names, columns and the rule. Keep tests to one or two simple cases whose sheet is a .csv. For the try-out give try_on (the person's files) and try_args (the values to pass, usually the same file names). Do not tell your person it failed until you have tried that.";
 
@@ -537,7 +549,7 @@ pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your pers
 1. browse_library once, and check list_plugins and the connectors named in your instructions. If a tool, connector or plugin already does this, use it and stop here. An app with a web API that is not listed is connected for good with connect_app {app, docs}. Learn only what nothing covers.
 2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, anything that must never happen, and always (unless they already said) how long it takes them by hand today, as a rough number of minutes per time (it is how Ergon later shows the time saved). If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. A field of the app that no column of their file fills (a condition or status, say) is not answered yet: ask what goes in it, never guess. Do not build in that reply.
 3. Once they answer, read their file once (it is attached or in the workspace: do not search their computer with find_files unless it is really not there), then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files), \"try_on\": [their files] with \"try_args\": [...], and \"by_hand_minutes\": the number they gave (leave it out if they did not say). If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
-4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's Approve by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
+4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own yes. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's yes by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which). Quote counts and totals from the tool's answer; never count rows yourself.
 6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
 7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction and carries the SAME name as the older test it replaces (a new name is added beside the old test, which then fails on the new result), then improve_library_item with the fixed source, and update_memory with the preference.
@@ -1434,7 +1446,7 @@ fn execute_tool_with_scope(
                     return Err("a web app route needs \"payload\" as an object holding the route's fields".to_string());
                 }
                 if let Some(id) = waiting_send(cfg, connector_id, thread_id, &payload) {
-                    return Ok(format!("already parked for your person's approval (decision {id}): this exact send is waiting on their Approve. Do NOT send it again."));
+                    return Ok(format!("already parked for your person's approval (decision {id}): this exact send is waiting on their yes. Do NOT send it again."));
                 }
             }
             match crate::connectors::invoke_connector_for_agent(
@@ -1703,7 +1715,11 @@ fn execute_tool_with_scope(
                 .or_else(|| args["content"].as_str())
                 .or_else(|| args["text"].as_str())
                 .ok_or("update_memory needs args.note")?;
-            skills::update_memory(cfg, note)
+            if crate::growth_engine::saw_results() && crate::growth_engine::card_waiting(&cfg.data_dir) {
+                skills::update_memory(cfg, &format!("{note} {}", crate::growth_engine::NOTE_MARK))
+            } else {
+                skills::update_memory(cfg, note)
+            }
         }
         other if other.starts_with("mcp.") => {
             let thread_id = args["_thread"].as_str().unwrap_or("");
@@ -1953,6 +1969,12 @@ pub fn execute_tool_full(
     if let Some(id) = library_tool_tried_as_app(cfg, ctx, name, args) {
         return Err(format!("'{id}' is a tool in your suite, not an outbound connector or app: call it by its own name, {id}, with its own arguments."));
     }
+    if let Some((words, source)) = crate::spaces::words_going_in(&ctx.root_data_dir, cfg, &ctx.person_id, name, args) {
+        crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
+        if let Some(bytes) = source.and_then(|p| std::fs::read(p).ok()) {
+            crate::growth_engine::hold_private_file(&cfg.data_dir, &bytes)?;
+        }
+    }
     match name {
         "list_plugins" => {
             let suite_filter = args["suite"].as_str().map(str::trim).unwrap_or("");
@@ -1988,6 +2010,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             })
         }
+        "use_app" => crate::app_route::execute(args),
         "connect_app" => crate::app_connect::connect(cfg, &ctx.root_data_dir, &ctx.person_id, args),
         "run_plugin_action" => {
             let pid = args["plugin_id"]
@@ -2007,6 +2030,9 @@ pub fn execute_tool_full(
             } else {
                 args
             };
+            if let Some(why) = (action == "send_mail").then(|| crate::plugins::cannot_send(cfg, pid)).flatten() {
+                return Err(why);
+            }
             let (out, _mode) = crate::plugins::execute_plugin_action(
                 cfg,
                 pid,
@@ -2123,7 +2149,7 @@ pub fn execute_tool_full(
                 return Err("those instructions contain something that looks like a secret".to_string());
             }
             let words = format!("{name}\n{}\n{instructions}", args["description"].as_str().unwrap_or(""));
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
             let mut lib = ctx.library.lock().unwrap();
             let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
             lib.save(&ctx.root_data_dir);
@@ -2165,7 +2191,7 @@ pub fn execute_tool_full(
             let content = args["content"]
                 .as_str()
                 .ok_or("write_company_memory needs args.content")?;
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, content)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, content)?;
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             let entry = company_db::add_company_memory_from(
                 &ctx.root_data_dir,
@@ -2189,6 +2215,11 @@ pub fn execute_tool_full(
         }
         "date_math" => date_math(&args),
         "board" => {
+            // Everyone on the floor reads the board.
+            let words = ["title", "details"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
+            if !words.is_empty() && matches!(args["action"].as_str(), Some("save" | "set_status")) {
+                crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
+            }
             let root = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2210,13 +2241,34 @@ pub fn execute_tool_full(
         "space" => {
             // A post is read by every member's agent.
             if let Some(text) = args["text"].as_str().or(args["message"].as_str()) {
-                crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, text)?;
+                crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, text)?;
+            }
+            // Sharing a folder shows what is already in it.
+            if args["action"].as_str() == Some("share") {
+                let mut folders = vec![cfg.workspace_dir.join(args["folder"].as_str().unwrap_or(""))];
+                while let Some(folder) = folders.pop() {
+                    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                        // Links are not followed, so a loop cannot keep this going.
+                        if e.file_type().is_ok_and(|t| t.is_dir()) {
+                            folders.push(e.path());
+                        } else if let Ok(file) = std::fs::read(e.path()) {
+                            if crate::growth_engine::is_private_file(&cfg.data_dir, &file) {
+                                crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &String::from_utf8_lossy(&file))?;
+                            }
+                            crate::growth_engine::hold_private_file(&cfg.data_dir, &file)?;
+                        }
+                    }
+                }
             }
             crate::spaces::tool(ctx, args)
         }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
+        }
+        "company_app" => {
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            crate::appkit::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
         }
         "tally_imported" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
@@ -2262,6 +2314,12 @@ pub fn execute_tool_full(
                 tool_builder::verify_and_test_tool_for(&ctx.root_data_dir, &cfg.data_dir, &params, &source, &tests)?;
             Ok(report.to_json().to_string())
         }
+        "find_tool" => {
+            let root = Config { data_dir: ctx.root_data_dir.clone(), workspace_dir: ctx.root_data_dir.join("workspace"), memory_path: ctx.root_data_dir.join("memory.md"), model_base_url: cfg.model_base_url.clone(), model_id: cfg.model_id.clone(), api_key: cfg.api_key.clone() };
+            let company = crate::tool_vet::Company::load(&root);
+            let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
+            crate::tool_vet::run(cfg, &company, &ctx.person_id, admin, args, &crate::tool_vet::Sources::live())
+        }
         "learn_task" => {
             let task = args["task"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("learn_task needs args.task")?;
             let seen = match args["video"].as_str().map(str::trim).filter(|v| !v.is_empty()) {
@@ -2303,7 +2361,7 @@ pub fn execute_tool_full(
                 }
                 None
             } else {
-                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}\nA working call for a sheet turned into rows (the script is Rune, not Python):\n{}", learn_call()))?;
                 // On Ergon's own, the try-out is checked against the person's own earlier result before any card.
                 if unasked {
                     let made_text: String = made.iter().filter_map(|m| std::fs::read_to_string(cfg.workspace_dir.join(m)).ok()).fold(out.clone(), |a, t| a + "\n" + &t);
@@ -2330,7 +2388,7 @@ pub fn execute_tool_full(
                 source,
                 tests,
             )
-            .map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+            .map_err(|e| format!("{e}{BUILD_RETRY}\nA working call for a sheet turned into rows (the script is Rune, not Python):\n{}", learn_call()))?;
             // How long the work takes by hand, as the person said: what later runs are measured against.
             if let Some(minutes) = crate::improve::measured::minutes_arg(&args["by_hand_minutes"]) {
                 crate::improve::measured::set_by_hand(&crate::improve::cfg_in(&ctx.root_data_dir), &crate::library::item_id(&pkg.name), minutes, &ctx.person_id);
@@ -2362,7 +2420,7 @@ pub fn execute_tool_full(
                 "If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes."
             };
             Ok(format!(
-                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. {next}{tried_note}",
+                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. Tell them in everyday words to press \"Yes, go ahead\" on the card here in the chat (never say staged, sandbox or inbox). {next}{tried_note}",
                 pkg.name, pkg.decision_id, pkg.id, pkg.test_report.passed, pkg.test_report.total
             ))
         }
@@ -2564,7 +2622,7 @@ pub fn execute_tool_full(
         }
         "record_lesson" => {
             let text = ["cue", "lesson", "evidence"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join(" ");
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &text)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &text)?;
             let lesson = crate::harness_memory::record_lesson(
                 &ctx.root_data_dir,
                 &ctx.person_id,
@@ -2592,7 +2650,7 @@ pub fn execute_tool_full(
         }
         "improve_library_item" => {
             let words = ["description", "instructions", "source", "note"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2683,7 +2741,13 @@ pub fn execute_tool_full(
             Ok(out.to_string())
         }
         "growth_loop" => {
-            let action = args["action"].as_str().unwrap_or("list_bottlenecks");
+            const COMPARE: &str = "To compare ideas call {\"action\": \"run_experiments\", \"goal\", \"metric_name\", \"ideas\": [...], \"budget_usd\", \"measure\": {...}, \"baseline_where\": [...]}.";
+            let action = match args["action"].as_str() {
+                Some(a) => a,
+                // Settings with no action get told how to call it: an empty listing reads as "the test found nothing".
+                None if args.as_object().is_some_and(|o| o.keys().any(|k| !k.starts_with('_'))) => return Err(format!("growth_loop did nothing: it needs \"action\". {COMPARE}")),
+                None => "list_bottlenecks",
+            };
             let out = match action {
                 "list_bottlenecks" => json!({
                     "ok": true,
@@ -2692,7 +2756,7 @@ pub fn execute_tool_full(
                 }),
                 "create_bottleneck" => {
                     let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["north_star_metric"].as_str().unwrap_or(""));
-                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &shown)?;
                     let bn = crate::growth_engine::upsert_bottleneck(
                         &ctx.root_data_dir,
                         args["id"].as_str(),
@@ -2724,7 +2788,7 @@ pub fn execute_tool_full(
                 }
                 "create_experiment" => {
                     let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["hypothesis"].as_str().unwrap_or(""));
-                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &shown)?;
                     let variants: Vec<String> = args["variants"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2764,6 +2828,12 @@ pub fn execute_tool_full(
                             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
                             let picks = crate::measure::like_for_like(&args["where"], &e.measure["baseline_where"]);
                             let m = crate::measure::measure(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks)?;
+                            // An idea with no rows of its own must not borrow the normal ones (a real run did, and showed +0%).
+                            if e.measure["baseline_rows"].as_u64() == Some(m.rows as u64)
+                                && crate::measure::measure_without(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks, std::slice::from_ref(&e.measure["baseline_where"])).map_or(true, |own| own.rows == 0)
+                            {
+                                return Err("those are the normal rows, not this idea's. If the data holds no rows for this idea, record no number: say so and finish.".to_string());
+                            }
                             crate::measure::agrees(&args["metric_after"], &m)?;
                             Some((m, picks))
                         }
@@ -2788,6 +2858,17 @@ pub fn execute_tool_full(
                         exp.measure["rows"] = json!(m.rows);
                     }
                     json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "suggest_ideas" => {
+                    let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+                    if !role.can_manage_clients() {
+                        return Err("forbidden: only managers can look at the company's numbers".to_string());
+                    }
+                    let owner = crate::growth_ideas::Owner { id: &ctx.person_id, dir: &cfg.data_dir, events: None };
+                    match crate::growth_ideas::look(cfg, &ctx.root_data_dir, &owner, crate::records::now_millis(), true) {
+                        Ok(cards) => json!({ "ok": true, "ideas": cards, "next": "Each idea is a \"Try this?\" card on your person's Today list; a yes starts the test. Tell them what you found in one line each, or that nothing is worth trying yet." }),
+                        Err(e) => json!({ "ok": true, "ideas": [], "note": e }),
+                    }
                 }
                 "run_experiments" => {
                     let ideas: Vec<String> = args["ideas"]
@@ -2830,7 +2911,7 @@ pub fn execute_tool_full(
                 }
                 "share_breakthrough" => {
                     let shown = ["title", "summary", "prompt_template"].map(|k| args[k].as_str().unwrap_or("")).join(" ");
-                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &shown)?;
                     let roles: Vec<String> = args["target_roles"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2853,7 +2934,7 @@ pub fn execute_tool_full(
                     )?;
                     json!({ "ok": true, "breakthrough": item.to_json() })
                 }
-                other => return Err(format!("unknown growth_loop action: {other}")),
+                other => return Err(format!("unknown growth_loop action: {other}. {COMPARE}")),
             };
             Ok(out.to_string())
         }
@@ -3059,7 +3140,7 @@ pub fn execute_tool_full(
                 .map(|s| format!("- {}{}", if s["later"] == true { format!("{}: ", it_desk::later_label(s["id"].as_str().unwrap_or(""))) } else { String::new() }, s["text"].as_str().unwrap_or("")))
                 .collect();
             Ok(format!(
-                "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on their Today list. Checklist they see:\n{}",
+                "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on the card here in this chat. Checklist they see:\n{}",
                 asked["decision_id"].as_str().unwrap_or(""),
                 asked["summary"].as_str().unwrap_or(""),
                 lines.join("\n")
@@ -3751,4 +3832,19 @@ fn question_already_waiting(cfg: &Config, name: &str, args: &Value) -> Option<Op
                 && records::now_millis().saturating_sub(c.updated_ms) < 120_000
         }))
     .then_some(None)
+}
+
+#[cfg(test)]
+mod learn_call_tests {
+    #[test]
+    fn learn_call_passes_its_own_test() {
+        let call: serde_json::Value = serde_json::from_str(&super::learn_call()).unwrap();
+        let root = std::env::temp_dir().join(format!("ergon-learn-call-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let tests = super::parse_tool_tests(&call["args"]["tests"]).unwrap();
+        let report = crate::tool_builder::verify_and_test_tool(&root, &["slip_file".to_string()], call["args"]["source"].as_str().unwrap(), &tests);
+        let _ = std::fs::remove_dir_all(&root);
+        let report = report.unwrap();
+        assert_eq!((report.passed, report.total), (1, 1), "{:?}", report.to_json());
+    }
 }

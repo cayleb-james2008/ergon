@@ -235,7 +235,12 @@ fn plugins_hybrid_local_execution_and_approval_gated_writes() {
     assert_eq!(res_x["mode"], json!("local"));
     assert!(td.cfg.workspace_dir.join("Q4 Budget Sheet.csv").exists());
 
-    // 3. Consequential cloud write must park a decision card on /phone & Today
+    // 3. Consequential cloud write must park a decision card on /phone & Today (once the company has signed in to the app)
+    ergon_rs::plugin_cloud::save_oauth_app_config(&td.cfg.data_dir, &json!({"provider": "microsoft", "client_id": "app-1"})).unwrap();
+    ergon_rs::secret_store::set_secret(&td.cfg.data_dir, "plugin_oauth:microsoft:access_token", "stand-in-token").unwrap();
+    std::fs::write(td.cfg.data_dir.join("plugin_connections.json"), json!({"connections": {"microsoft": {
+        "provider": "microsoft", "account_email": "pat@acme.com", "scopes": "Mail.Send Mail.Read", "expires_at_ms": 0, "connected_at_ms": 1,
+        "access_token_ref": ergon_rs::secret_store::vault_ref("plugin_oauth:microsoft:access_token")}}}).to_string()).unwrap();
     let (st_w, res_w, raw_w) = http_req(
         addr,
         "POST",
@@ -376,4 +381,16 @@ fn a_reply_draft_says_where_it_is_and_keeps_earlier_drafts() {
     assert!(saved.contains("pat@example.com") && saved.contains("Hi Pat"), "{saved}");
     // No words, no draft: it used to save a placeholder and call it done.
     assert!(draft(json!({"to": "pat@example.com", "body_file": "reply.md"})).is_err());
+}
+
+/// Seen on the demo laptop: three sends queued through Gmail at an Outlook company, none of which
+/// could ever go out. A yes that cannot send anything is not asked for.
+#[test]
+fn the_agent_is_not_handed_a_yes_that_could_send_nothing() {
+    let t = PluginTestDir::new("no-dead-yes");
+    let args = json!({"plugin_id": "google-gmail", "action": "send_mail", "args": {"to": "pat@example.com", "subject": "Hi", "body": "x"}});
+    let ctx = ergon_rs::ToolCtx { library: Default::default(), root_data_dir: t.cfg.data_dir.clone(), person_id: "default".into() };
+    let why = ergon_rs::execute_tool_full(&t.cfg, &ctx, "run_plugin_action", &args).unwrap_err();
+    assert!(why.contains("nothing was queued") && why.contains("draft_reply"), "{why}");
+    assert!(ergon_rs::records::load_decisions(&t.cfg.data_dir).is_empty());
 }

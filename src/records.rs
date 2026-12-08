@@ -799,6 +799,11 @@ pub fn resolve_decision(
         let updated = set_decision_outcome(&cfg.data_dir, id, &done).unwrap_or(decision);
         return Ok((updated, done));
     }
+    if kind == "helper_stuck" {
+        let done = crate::swarm::scheduler::settle_stuck(cfg, &infer_root_data_dir(&cfg.data_dir), &infer_person_id(&cfg.data_dir), &decision, approve);
+        let updated = set_decision_outcome(&cfg.data_dir, id, &done).unwrap_or(decision);
+        return Ok((updated, done));
+    }
     Ok((decision, outcome))
 }
 
@@ -1073,7 +1078,7 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     let pending_decisions: Vec<Value> = decisions
         .iter()
         .filter(|d| d["status"].as_str() == Some("pending"))
-        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"], "steps": d["steps"], "title": d["title"], "yes": d["yes"], "no": d["no"], "hold": d["hold"], "draft": d["payload"]["body"], "detail": d["detail"], "path": d["path"], "thread_id": d["thread_id"], "input_mode": d["input_mode"], "choices": d["choices"], "group": crate::approval_groups::key(d)}))
+        .map(|d| json!({"id": d["id"], "kind": d["kind"], "summary": d["summary"], "steps": d["steps"], "title": d["title"], "yes": d["yes"], "no": d["no"], "hold": d["hold"], "draft": d["payload"]["body"], "detail": d["detail"], "path": d["path"], "thread_id": d["thread_id"], "input_mode": d["input_mode"], "choices": d["choices"], "group": crate::approval_groups::key(d), "preview_url": d["preview_url"]}))
         .collect();
     let offers = load_offers(&cfg.data_dir);
     let pending_offers: Vec<Value> = offers

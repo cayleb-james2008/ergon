@@ -628,11 +628,68 @@ pub fn state(w: &Who, id: &str) -> Result<Value, String> {
 /// Looking and proposing only: these never change anything.
 const LOOK_ONLY: &[&str] = &["read_file", "list_dir", "query_table", "search_vault", "fetch_url", "date_math", "read_company_memory", "query_company_db", "recall_lessons", "memory_recall", "tool_help", "space"];
 /// One person's own accounts and devices: a shared space never reaches them, so nobody's private mail or screen is used here.
-const PERSONAL: &[&str] = &["run_plugin_action", "list_plugins", "connect_app", "invoke_connector", "desktop_action", "add_my_phone", "run_cli_adapter", "request_it_change", "manage_box", "publish_website", "update_identity", "schedule_task", "record_workflow"];
+const PERSONAL: &[&str] = &["run_plugin_action", "list_plugins", "connect_app", "invoke_connector", "desktop_action", "add_my_phone", "run_cli_adapter", "request_it_change", "find_tool", "manage_box", "publish_website", "update_identity", "schedule_task", "record_workflow"];
 /// Company data is limited by who is asking.
 const COMPANY: &[&str] = &["company_files", "read_company_memory", "write_company_memory", "query_company_db", "tally_imported", "import_records"];
 /// Company data is read here, never changed: a space tracks and can put back what happens in its own folder, nothing else.
 const COMPANY_WRITES: &[&str] = &["write_company_memory", "import_records"];
+
+/// What a call would put into a folder that other people read, and the file it would carry there.
+/// Decided by where the call writes, so a tool that learns to save a file is covered too.
+pub fn words_going_in(root: &Path, cfg: &Config, person: &str, tool: &str, args: &Value) -> Option<(String, Option<PathBuf>)> {
+    let keys: &[&str] = match tool {
+        "read_file" | "list_dir" | "search_files" | "search_vault" => return None,
+        "query_table" | "aggregate_vault" => &["save_as"],
+        "move_file" => &["to"],
+        "export_file" if args["output"].is_string() => &["output"],
+        "desktop_action" if !matches!(args["action"].as_str(), Some("write_file" | "put_file")) => return None,
+        _ => &["path", "to", "output", "save_as", "as"],
+    };
+    let open: Vec<Space> = all(root).into_iter().filter(|s| !s.closed).collect();
+    let slashed = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_lowercase() + "/";
+    let lands_in = |to: &str| {
+        open.iter().any(|s| match &s.device {
+            Some(home) => tool == "desktop_action" && s.host == person && slashed(to).starts_with(&slashed(&home.path)),
+            None if tool == "desktop_action" => false,
+            None => {
+                let folder = folder_of(root, s);
+                let folder = folder.canonicalize().unwrap_or(folder);
+                // A path the workspace rules refuse is checked all the same: the tool refuses it afterwards.
+                crate::tools::sandbox_path_resolving(&cfg.workspace_dir, to, true).map_or(true, |full| full.starts_with(&folder))
+            }
+        })
+    };
+    let writes: Vec<&str> = keys.iter().filter_map(|k| args[*k].as_str()).filter(|p| !p.trim().is_empty()).collect();
+    // A chat inside a space writes there wherever it says.
+    if writes.is_empty() || !(files::current().is_some() || writes.iter().any(|to| lands_in(to))) {
+        return None;
+    }
+    fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+        match v {
+            Value::String(s) => out.push(s),
+            Value::Array(a) => a.iter().for_each(|v| strings(v, out)),
+            Value::Object(o) => o.values().for_each(|v| strings(v, out)),
+            _ => {}
+        }
+    }
+    let mut words = Vec::new();
+    strings(args, &mut words);
+    let mut words = words.join("\n");
+    // A move, an export or a saved query carries what is in a file that already exists.
+    let source = match tool {
+        "move_file" => args["from"].as_str(),
+        "export_file" | "query_table" => args["path"].as_str(),
+        _ => None,
+    }
+    .map(|p| cfg.workspace_dir.join(p.split('#').next().unwrap_or(p)));
+    if matches!(tool, "move_file" | "export_file") {
+        if let Some(text) = source.as_ref().and_then(|p| std::fs::read(p).ok()) {
+            words.push('\n');
+            words.push_str(&String::from_utf8_lossy(&text));
+        }
+    }
+    Some((words, source))
+}
 
 pub enum Gate {
     Allow,

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Repair requests</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css">
+<script src="/api/company/appkit/kit.js"></script>
+</head><body><main class="page narrow">
+<div class="head"><div><h1>Repair requests</h1><p class="sub">Log a repair request the moment it is called or texted in. Each new one pings the owner; the office and pm move it along.</p></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p>
+</main><script>
+const { el, icon, chip, empty, table, notify, mount } = Ergon;
+const requests = table("requests");
+const PRIORITY = { urgent: ["Urgent", "warn"], normal: ["Normal", "info"], low: ["Low", ""] };
+const STATUS = { new: ["New", "warn"], scheduled: ["Scheduled", "info"], working: ["On the way", "info"], done: ["Done", "ok"], cancelled: ["Cancelled", ""] };
+const SOURCE = { phone: "Phone call", text: "Text", email: "Email", walkin: "Walked in" };
+const OPEN = ["new", "scheduled", "working"];
+const RANK = { urgent: 0, normal: 1, low: 2 };
+
+function statusSelect(r) {
+  const cur = STATUS[r.status] ? r.status : "";
+  const opts = [];
+  if (!cur) opts.push(el("option", { value: "", selected: true }, r.status || "No status"));
+  Object.entries(STATUS).forEach(([k, v]) => opts.push(el("option", { value: k, selected: k === cur }, v[0])));
+  const sel = el("select", { "aria-label": "Status for " + r.customer, "data-tone": (STATUS[r.status] || [])[1] || "" }, opts);
+  sel.onchange = async () => {
+    await requests.set(r.id, { status: sel.value });
+    if (sel.value === "done") await notify(r.customer + " — " + (r.machine || "repair") + " marked done.");
+  };
+  return sel;
+}
+
+function row(r) {
+  const pr = PRIORITY[r.priority] || [r.priority || "Normal", ""];
+  const rm = el("button", { class: "btn quiet icon", "aria-label": "Remove request from " + r.customer, onclick: async () => { await requests.remove(r.id); msg.textContent = "Request removed."; } }, icon("trash"));
+  const facts = [
+    r.caller ? "Caller: " + r.caller : null,
+    r.phone ? "Phone: " + r.phone : null,
+    SOURCE[r.source] || r.source || "Source not noted",
+    r.assigned_to ? "Assigned: " + r.assigned_to : "Not assigned yet"
+  ].filter(Boolean).join(" · ");
+  const who = "Logged by " + (r._by_name || "someone") + (r._at ? " on " + new Date(r._at).toLocaleDateString() : "");
+  return el("div", "row",
+    el("div", "main",
+      el("b", null, r.customer || "Customer not noted"),
+      el("div", null, chip(pr[0], pr[1]), " ", (r.machine || "Machine not noted")),
+      el("small", null, facts),
+      r.problem ? el("small", null, r.problem) : null,
+      el("small", null, who)),
+    el("div", "end", statusSelect(r), rm));
+}
+
+function newForm() {
+  const f = el("form", "form");
+  const customer = el("input", { name: "customer", placeholder: "Customer / site", maxlength: 120, "aria-label": "Customer or site", required: true });
+  const caller = el("input", { name: "caller", placeholder: "Who called", maxlength: 80, "aria-label": "Caller name" });
+  const phone = el("input", { name: "phone", placeholder: "Phone", maxlength: 40, "aria-label": "Caller phone number" });
+  const machine = el("input", { name: "machine", placeholder: "Machine / what is broken", maxlength: 120, "aria-label": "Machine or item" });
+  const src = el("select", { name: "source", "aria-label": "How the request came in" }, Object.entries(SOURCE).map(([k, v]) => el("option", { value: k, selected: k === "phone" }, v)));
+  const pri = el("select", { name: "priority", "aria-label": "Priority" }, Object.entries(PRIORITY).map(([k, v]) => el("option", { value: k, selected: k === "normal" }, v[0])));
+  const assignee = el("input", { name: "assigned_to", placeholder: "Assign to (optional)", maxlength: 80, "aria-label": "Assign to" });
+  const problem = el("textarea", { name: "problem", rows: 2, placeholder: "What is wrong, in the caller's words", maxlength: 1000, "aria-label": "Problem description" });
+  const submit = el("button", { class: "btn", type: "submit" }, icon("plus"), "Log request");
+  f.append(customer, caller, phone, machine, src, pri, assignee, problem, submit);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const c = customer.value.trim();
+    if (!c) { msg.textContent = "Add the customer or site first."; customer.focus(); return; }
+    await requests.add({
+      customer: c,
+      caller: caller.value.trim(),
+      phone: phone.value.trim(),
+      machine: machine.value.trim(),
+      source: src.value,
+      priority: pri.value,
+      assigned_to: assignee.value.trim(),
+      problem: problem.value.trim(),
+      status: "new"
+    });
+    await notify("New repair request: " + c + " — " + (machine.value.trim() || "see log") + " (" + (PRIORITY[pri.value] || [pri.value])[0] + ").");
+    f.reset();
+    msg.textContent = "Logged: " + c + ". It is at the top of the list.";
+    customer.focus();
+  };
+  return el("section", "box", el("header", null, el("h3", null, icon("wrench"), "Log a request")), el("div", "rows", f));
+}
+
+mount(d => {
+  const all = d.requests || [];
+  const open = all.filter(r => OPEN.indexOf(r.status) >= 0 || !r.status)
+    .sort((a, b) => (RANK[a.priority] === undefined ? 1 : RANK[a.priority]) - (RANK[b.priority] === undefined ? 1 : RANK[b.priority]) || (b._at || 0) - (a._at || 0));
+  const closed = all.filter(r => r.status === "done" || r.status === "cancelled").sort((a, b) => (b._at || 0) - (a._at || 0));
+  const count = (s) => all.filter(r => r.status === s).length;
+  const list = el("section", "box",
+    el("header", null, el("h3", null, icon("clipboard"), "Open requests"), chip(open.length + (open.length === 1 ? " open" : " open"), open.length ? "warn" : "ok")),
+    el("div", "rows", open.length ? open.map(row) : empty("wrench", "No open requests", "A repair request logged above shows here until it is done.")));
+  const doneList = el("section", "box",
+    el("header", null, el("h3", null, icon("check"), "Finished" ), chip(closed.length + (closed.length === 1 ? " closed" : " closed"))),
+    el("div", "rows", closed.length ? closed.map(row) : empty("check", "Nothing finished yet", "Requests marked done or cancelled are kept here.")));
+  return el("div", null,
+    el("div", "chips", chip("new", "warn", count("new")), chip("scheduled", "info", count("scheduled")), chip("on the way", "info", count("working")), chip("done", "ok", count("done")), chip("cancelled", "", count("cancelled"))),
+    newForm(),
+    list,
+    doneList);
+}, ["requests"]);
+</script></body></html>

@@ -516,9 +516,13 @@ fn the_agent_can_never_call_ergons_own_api() {
         json!({"done": true, "summary": "never"}).to_string(),
     ]);
     let cfg = test_config(&root, format!("http://127.0.0.1:{}/v1", stub.port));
+    // Started under start_app's lock, so another test's sign-in settings never reach this server.
+    let env = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     std::thread::spawn(move || {
         let _ = ergon_rs::serve(listener, cfg);
     });
+    wait_until_serving(app_port);
+    drop(env);
     // Even naming the address in the task does not open Ergon's own API.
     let v = chat(app_port, &format!("read http://127.0.0.1:{app_port}/api/memory")).json();
     assert_eq!(v["stopped_for_safety"], true, "{v}");

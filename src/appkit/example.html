@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Job board</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css">
+<script src="/api/company/appkit/kit.js"></script>
+</head><body><main class="page">
+<div class="head"><div><h1>Job board</h1><p class="sub">Every line and the jobs on it. Edits by anyone show up here within a few seconds.</p></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p>
+</main><script>
+const { el, icon, chip, empty, table, notify, mount } = Ergon;
+const jobs = table("jobs");
+const LINES = ["A", "B", "C"];
+const STATUS = { open: ["Open", "info"], hold: ["On hold", "warn"], ready: ["Ready", "ok"], done: ["Done", ""] };
+function job(j) {
+  const sel = el("select", { "aria-label": "Status of " + j.title, "data-tone": (STATUS[j.status] || [])[1] || "" },
+    [...(STATUS[j.status] ? [] : [el("option", { value: "", selected: true }, j.status || "No status")]), ...Object.entries(STATUS).map(([k, [t]]) => el("option", { value: k, selected: k === j.status }, t))]);
+  sel.onchange = async () => {
+    await jobs.set(j.id, { status: sel.value });
+    if (sel.value === "hold") await notify(j.title + " on line " + j.line + " is on hold.");
+  };
+  const rm = el("button", { class: "btn quiet icon", "aria-label": "Remove " + j.title, onclick: () => jobs.remove(j.id) }, icon("trash"));
+  return el("div", "row", el("div", "main", el("b", null, j.title), el("small", null, "Added by " + (j._by_name || "someone"))), el("div", "end", sel, rm));
+}
+function box(line, rows) {
+  const add = el("form", "form", el("input", { name: "t", placeholder: "Add a job", maxlength: 120, "aria-label": "New job on line " + line }), el("button", { class: "btn", type: "submit" }, icon("plus"), "Add"));
+  add.onsubmit = async (e) => { e.preventDefault(); const t = add.t.value.trim(); if (t) await jobs.add({ line, title: t, status: "open" }); };
+  return el("section", { class: "box" + (rows.some(j => j.status === "hold") ? " attn" : "") },
+    el("header", null, el("h3", null, icon("warehouse"), "Line " + line), chip(rows.length + (rows.length === 1 ? " job" : " jobs"))),
+    el("div", "rows", rows.length ? rows.map(job) : el("div", "row", empty("package", "No jobs", "Jobs added to this line appear here."))),
+    el("footer", null, add));
+}
+mount(d => {
+  const by = (s) => d.jobs.filter(j => j.status === s).length;
+  return el("div", null,
+    el("div", "chips", chip("open", "info", by("open")), chip("on hold", by("hold") ? "warn" : "", by("hold")), chip("ready", "ok", by("ready")), chip("done", "", by("done"))),
+    el("div", "grid", LINES.map(l => box(l, d.jobs.filter(j => j.line === l)))));
+}, ["jobs"]);
+</script></body></html>

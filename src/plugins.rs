@@ -720,7 +720,7 @@ pub fn prompt_summary(person_data_dir: &Path) -> String {
         ] {
             if !oauth_signed_in(arr, provider) && plugin_cloud::is_provider_configured(&root, provider) {
                 lines.push(format!(
-                    "         - {label}: your person has NOT signed in yet. When a task needs it, call {call} read_inbox once (that shows them a sign-in button), do the rest of the ask, and say in one sentence that this part waits for the button."
+                    "         - {label}: your person has NOT signed in yet. When a task needs it, call use_app {{\"app\": \"{call}\", \"action\": \"read_inbox\"}} once (that shows them a sign-in button), do the rest of the ask, and say in one sentence that this part waits for the button."
                 ));
             }
         }
@@ -805,6 +805,28 @@ pub fn describe_tool_activity(tool: &str, args: &Value) -> Option<(String, Strin
         )),
         _ => None,
     }
+}
+
+/// Why a yes to send this email could send nothing, if that is so. The agent is told instead of the person
+/// being asked: a card that ends in "nothing was sent" wastes their yes.
+pub fn cannot_send(cfg: &Config, plugin_id: &str) -> Option<String> {
+    let spec = find_plugin_for_person(&cfg.data_dir, plugin_id)?;
+    let all = list_plugins_json(&cfg.data_dir);
+    let current = all["plugins"].as_array()?.iter().find(|p| p["id"].as_str() == Some(spec.id.as_str()))?;
+    // A connector or MCP server the company linked has its own rules about sending.
+    if current["linked_connector_id"].is_string() || current["linked_mcp_server_id"].is_string() {
+        return None;
+    }
+    let why = if !crate::connectors::mail_send_enabled() {
+        "Sending from Ergon is switched off here".to_string()
+    } else if current["cloud_connected"] != true && current["oauth_connected"] != true {
+        format!("{} is not connected", spec.name)
+    } else if crate::plugin_cloud::lacks_send_permission(&cfg.data_dir, &spec.id) {
+        format!("{} was connected without permission to send (connecting it again in Settings, under Connections, adds it)", spec.name)
+    } else {
+        return None;
+    };
+    Some(format!("{why}, so nothing was queued. Save it with draft_reply and tell your person it is a draft for them to send."))
 }
 
 /// Execute a plugin action via local on-device tooling, native OAuth REST,
@@ -908,7 +930,8 @@ pub fn execute_plugin_action(
         let summary = format!("\"{}\" to {}", crate::truncate(args["subject"].as_str().unwrap_or("(no subject)"), 120), k.split_once(':').map_or(k, |(_, to)| to));
         crate::trust::take(&cfg.data_dir, k, &summary)
     });
-    if act_spec.requires_approval && !asked && !trusted {
+    // An app this company has not connected is never asked about: a yes could not deliver anything.
+    if act_spec.requires_approval && !asked && !trusted && (resolved_mode != "cloud" || cloud_connected) {
         // The person is asked in words: one line for lists, the whole message on the card.
         let to = crate::ui_cards::words(&args["to"]);
         let sending = act_spec.name.starts_with("send") && !to.is_empty();
@@ -946,7 +969,7 @@ pub fn execute_plugin_action(
         );
         return Ok((
             format!(
-                "parked for your person's approval (decision {decision_id}): {} · {} requires Approve/Deny before external execution.",
+                "parked for your person's approval (decision {decision_id}): {} · {} waits for their yes on the card here in this chat.",
                 spec.name, act_spec.label
             ),
             resolved_mode,

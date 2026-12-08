@@ -84,7 +84,11 @@ fn serve_model() -> (u16, Model) {
                 let measure = json!({"path": "weeks.csv", "fn": "avg", "col": "signups"});
                 let normal = json!([{"col": "idea", "value": "none"}]);
                 // The run's own task is the last mention: an earlier one can be in its notes about past work.
-                let reply = if let Some(at) = body.rfind("Test this idea: ") {
+                let reply = if body.contains("A person's idea test is private") {
+                    // The judge of what a text tells: only the two everyday notes say nothing about the test.
+                    let text = &body[body.rfind("TEXT:").unwrap()..];
+                    json!({"retells": !(text.contains("SIDE-NOTE") || text.contains("PLAIN-NOTE"))})
+                } else if let Some(at) = body.rfind("Test this idea: ") {
                     // An experiment worker. Which idea is it?
                     let tag = body[at + 16..].chars().take(6).collect::<String>();
                     let n = {
