@@ -2359,7 +2359,18 @@ fn system_prompt_for_session(
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
     }
-    let today_line = records::today_line(&cfg.data_dir, records::now_millis());
+    let mut today_line = records::today_line(&cfg.data_dir, records::now_millis());
+    // What became of the requests asked in this chat comes from the record, never from memory of the chat.
+    if let Some(tid) = thread_id.map(str::trim).filter(|s| !s.is_empty()) {
+        for d in records::load_decisions(&cfg.data_dir).iter().filter(|d| d["thread_id"].as_str() == Some(tid)).rev().take(5) {
+            let said = match d["status"].as_str() {
+                Some("approved") => "YES",
+                Some("denied") => "NO",
+                _ => continue,
+            };
+            today_line.push_str(&format!("\nYour person answered {said} to \"{}\": {}", truncate(d["summary"].as_str().unwrap_or(""), 120), truncate(d["outcome"].as_str().unwrap_or(""), 160)));
+        }
+    }
     let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
         .iter()
         .find(|n| remote_tunnel::is_node_connected(&n.id))
@@ -4588,12 +4599,17 @@ fn run_loop(
             let (mut question, mut detail) = plain_ask(&tool, &args, &result_text);
             let mut risk_tier = risk_tier;
             // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
+            let mut yes_label = String::new();
             if tool == "request_it_change" {
                 if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+<<<<<<< HEAD
                     // A change that cannot be undone (an erase) shows the "Big step" mark, as the Today card does.
                     if d["hold"] == true || d["payload"]["hold"] == true {
                         risk_tier = "high";
                     }
+=======
+                    yes_label = d["payload"]["yes"].as_str().or_else(|| d["yes"].as_str()).unwrap_or("").chars().take(40).collect();
+>>>>>>> cf9798183 (Agent reads answered requests from the record; big steps name the act on the yes button)
                     if let Some(t) = d["payload"]["title"].as_str().or_else(|| d["title"].as_str()).filter(|t| !t.trim().is_empty()) {
                         question = t.to_string();
                     }
@@ -4604,7 +4620,7 @@ fn run_loop(
                     }
                 }
             }
-            let card = ui_cards::permission_gate_card(
+            let mut card = ui_cards::permission_gate_card(
                 &decision_id,
                 if tool == "run_plugin_action" && args["action"] == "send_mail" { "send_mail" } else { &tool },
                 path_opt,
@@ -4613,6 +4629,9 @@ fn run_loop(
                 risk_tier,
                 detail.or(diff_preview),
             );
+            if let contracts::UiCard::PermissionGateCard { yes, .. } = &mut card {
+                *yes = yes_label;
+            }
             let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
             if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
                 ui_cards_acc.push(card.clone());

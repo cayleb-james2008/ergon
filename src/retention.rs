@@ -176,7 +176,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut store = Store::load(&dir.join("threads.json"));
         let mut asked = said("old but a card waits", 400);
-        asked.ui_cards = vec![crate::contracts::UiCard::PermissionGateCard { id: "c1".into(), decision_id: "d1".into(), title: "Send?".into(), summary: "Send a note".into(), impact: String::new(), risk_tier: "low".into(), diff_preview: None, status: "pending".into() }];
+        asked.ui_cards = vec![crate::contracts::UiCard::PermissionGateCard { id: "c1".into(), decision_id: "d1".into(), title: "Send?".into(), summary: "Send a note".into(), impact: String::new(), risk_tier: "low".into(), diff_preview: None, status: "pending".into(), yes: String::new() }];
         let mut undated = said("no time", 0);
         undated.ts_ms = 0;
         store.threads[0].messages = vec![said("long ago", 400), asked, undated, said("last week", 7)];

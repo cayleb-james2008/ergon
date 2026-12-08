@@ -92,7 +92,7 @@ export function PermissionGateCard({
                 onClick={() => void act({ action: "approve" })}
               >
                 <Check className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Yes, go ahead
+                {card.yes || "Yes, go ahead"}
               </Button>
               <Button
                 variant="outline"
