@@ -195,13 +195,46 @@ else
   TLS_CERTS=""
   HS_TLS='{ certResolver: letsencrypt, options: http1 }'
 fi
+# A phone that has not joined the private network is told so in plain words (still a 403), not a bare "Forbidden".
+# The page is a tiny static server; if it cannot start, the plain 403 stays and nothing else changes.
+mkdir -p "$PROXY/offnet" "$PROXY/dynamic"
+cat > "$PROXY/offnet/index.html" <<HTML
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ergon: join the company network</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;background:#f6f7f9;color:#13151a}main{max-width:30rem;margin:8vh auto 0;background:#fff;border:1px solid #e3e5ea;border-radius:14px;padding:22px}h1{font-size:20px;font-weight:500;margin:0 0 6px}p,li{color:#4f5668;margin:6px 0}code{background:#eef0f4;border-radius:6px;padding:1px 6px;color:#13151a}</style></head>
+<body><main><h1>This phone is not on the company network yet</h1>
+<p>Ergon is private to your company, so a phone has to join the company network first. It takes a minute, once.</p>
+<ol><li>Install the <b>Tailscale</b> app on this phone.</li>
+<li>In its settings, choose the alternate server <code>https://$HS_HOST</code>.</li>
+<li>Ask your administrator to approve the phone (or, on your computer, ask Ergon: &ldquo;add my phone&rdquo;).</li>
+<li>Scan the code again.</li></ol></main></body></html>
+HTML
+OFFNET_MW="" OFFNET_MW_YML="" OFFNET_SVC_YML=""
+docker rm -f ergon-offnet >/dev/null 2>&1 || true
+if docker run -d --name ergon-offnet --restart unless-stopped --network coolify -v "$PROXY/offnet:/www:ro" busybox:stable httpd -f -p 80 -h /www >/dev/null 2>&1; then
+  OFFNET_MW="offnet-page, "
+  OFFNET_MW_YML='    offnet-page:
+      errors:
+        status: ["403"]
+        service: offnet
+        query: "/"'
+  OFFNET_SVC_YML='  services:
+    offnet:
+      loadBalancer:
+        servers:
+          - url: "http://ergon-offnet:80"'
+fi
 # Headscale speaks plain HTTP/1.1 behind the TCP router, so only that is offered (no HTTP/2).
 cat > "$PROXY/dynamic/ergon-box.yaml" <<YML
 http:
   middlewares:
-    tailnet-only:
+    tailnet-ips:
       ipAllowList:
         sourceRange: ["100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+    tailnet-only:
+      chain:
+        middlewares: [${OFFNET_MW}tailnet-ips]
+$OFFNET_MW_YML
+$OFFNET_SVC_YML
 tcp:
   routers:
     headscale:
