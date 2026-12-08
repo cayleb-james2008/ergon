@@ -6,10 +6,25 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Added
+- **A new version is tried on your own recent work before it installs.** The box restores a scratch copy of your company's data (no stored secrets, nothing sent), runs your last ~20 finished tasks (and up to four kept mistakes) through the new build and compares them with the running one. A build that makes any of them worse (an answer that stops short, a file left out or without its figures, a figure gone) is held back with one plain line ("2 of 12 recent tasks got worse: quotes. Version 0.52.0 was not installed."), shown in Box Health and the weekly page and filed as a help request; a clean one installs as before. Automatic updates now also wait for a quiet hour (midnight to 5 am) when there is work to try them on.
+- **"Update Ergon" is a plain request to the agent**: an approval card, then the try runs on its own; Box Health shows how it went and the chat where it was asked says so too. A held version can still be installed by asking ("install the held update anyway"), on a card that repeats why it was held.
 - **Backups of any size, drilled every week.** A file of any size now backs up and restores: big files are stored in 32 MiB pieces, so memory stays flat (a 1 GiB file took 107 MiB at most) instead of the old stop at 128 MiB. A 1 GiB file, a 40 MiB file and 200,000 small files back up, verify, restore and drill on Linux and Windows. Every week Ergon reads back the whole newest backup, restores a sample of its files (the biggest plus 49 more) into a scratch folder, matches each, and deletes the folder. The Restore test line in Box Health says how many files it restored, and a backup killed part-way never replaces or prunes the last good one. Backups made before this still restore; a backup with big files made now needs this version or newer to restore.
 - **Every mistake becomes a permanent test.** A no, a changed draft, a repeated ask, a Stop, a run that ends without an answer or an unreadable AI reply now leaves one scrubbed case on the box (kind of request, tools, what went wrong, a check where the kind says what "fixed" is). Names, amounts, addresses, links and file names are taken out before anything is kept. The nightly real-model check runs the saved cases (`evals/regressions.json`) and turns red when a steady one fails twice, what edits taught joins the replay of changes to the same wording, and the weekly page says how many were kept. No new screen.
+- When you say no to a step your agent wants to take in an app, Ergon itself now blocks it for that conversation. A step you approved is not repeated, and web addresses open without getting stuck.
+- Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
+
+## 0.51.6 - 2026-12-07
+
+- **The agent can publish a website to Vercel.** After a yes on the publish card, the site folder goes to the company's Vercel project (set in `company/site.json`, with the token in the vault). Edits go out as a preview; the live site changes only if the company turns `production` on, and a company preset can never turn it on. Without a git remote the folder is simply saved.
+
+### Changed
+- **One AI model, no backup**: Ergon never moves work to a different model by itself. Docker and Coolify installs now start on DeepSeek V4.1 Flash, like the app. When a person's own AI plan runs out, the company's key carries on only if it is for the same model; otherwise the person is told.
 
 ### Fixed
+- **A made-up draft reply never stays on screen.** When Ergon turns down a reply it had started to show (nothing behind it, or a file that doesn't exist), the draft is taken off the screen at once instead of sitting there as if it were the answer while the AI is busy.
+- **Stop ends the run at once.** A run waiting out a busy or unreachable AI service (retries, pauses, the queue) now stops the moment you press Stop, and ends as stopped instead of "could not reach the AI".
+- **File names in answers** no longer show stray backtick marks.
 - **Signing out or in on a shared PC starts the page clean**, so the next person never sees the last person's chats, drafts or lists.
 - **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
 
