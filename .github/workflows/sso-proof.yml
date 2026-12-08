@@ -6,7 +6,7 @@ name: sso-proof
 # get the Keycloak half only, so a copy of this repo never reads the AI key.
 on:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-utkrh8]
     paths: ["src/auth.rs", "src/company_sign_in.rs", "src/it_desk.rs", "frontend/src/shell/AuthGate.tsx", "scripts/sso-proof/**", ".github/workflows/sso-proof.yml"]
   pull_request:
     branches: [main]

@@ -4139,6 +4139,37 @@ fn sse_runs_stream_emits_live_events_and_cancel_stops_active_run() {
 }
 
 #[test]
+fn stop_ends_a_run_that_is_waiting_on_a_busy_model() {
+    // The model says "too many requests, wait 30 s"; Stop must end the run within seconds, as stopped, not as "could not reach the AI".
+    let root = test_root("stop_busy");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let model_port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for conn in listener.incoming().flatten() {
+            let mut conn = conn;
+            let mut buf = [0u8; 8192];
+            let _ = conn.read(&mut buf);
+            let _ = conn.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy");
+        }
+    });
+    let cfg = test_config(&root, None, format!("http://127.0.0.1:{model_port}/v1"));
+    let port = start_app(cfg);
+    let asker = std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        let r = http(port, "POST", "/api/chat", Some(&json!({"thread_id": "", "message": "sort my files"}).to_string()));
+        (r, t0.elapsed())
+    });
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    let (st, _) = http(port, "POST", "/api/runs/active/cancel", Some("{}"));
+    assert_eq!(st, 200);
+    let ((st, body), took) = asker.join().unwrap();
+    assert_eq!(st, 200, "{body}");
+    assert!(body.contains("\"cancelled\":true"), "{body}");
+    assert!(took < std::time::Duration::from_secs(8), "took {took:?}");
+}
+
+#[test]
 fn routines_crud_and_execution_persist_atomically() {
     let root = test_root("routines_api");
     let stub = start_stub_model(vec![

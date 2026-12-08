@@ -30,6 +30,43 @@ pub fn retry_delay(attempt: u32, retry_after: Option<&str>) -> std::time::Durati
     })
 }
 
+/// What a call returns when the person pressed Stop while it waited; the run ends as stopped, never as a failure.
+pub const CANCELLED: &str = "run cancelled by user";
+
+thread_local! {
+    static STOP: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Holds a run's Stop flag for this thread's model calls until dropped.
+pub struct StopGuard;
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        STOP.with(|s| *s.borrow_mut() = None);
+    }
+}
+
+/// Ties the model calls made on this thread to a run's Stop button, so waits and retries end at once.
+pub fn stop_with(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) -> StopGuard {
+    STOP.with(|s| *s.borrow_mut() = Some(flag));
+    StopGuard
+}
+
+pub fn stopped() -> bool {
+    STOP.with(|s| s.borrow().as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::SeqCst)))
+}
+
+/// Sleeps, but wakes within a tenth of a second when Stop is pressed; false means it was stopped.
+pub fn nap(wait: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < end {
+        if stopped() {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100).min(end.saturating_duration_since(std::time::Instant::now())));
+    }
+    !stopped()
+}
+
 const MODEL_ATTEMPTS: u32 = 4;
 const BROKEN_ANSWER: &str = "reading model SSE stream failed";
 const EMPTY_ANSWER: &str = "model SSE stream ended with no assistant content or tool_calls";
@@ -806,7 +843,10 @@ pub fn call_model_with_usage_streaming(
             // A stream that went quiet or ended empty is asked again: the next answer usually comes at once.
             Err(e) if e.starts_with(BROKEN_ANSWER) || e.starts_with(EMPTY_ANSWER) => {
                 crate::logging::warn("ergon::model", &format!("ergon: {e}; asking again"));
-                std::thread::sleep(retry_delay(attempt, None));
+                if !nap(retry_delay(attempt, None)) {
+                    answer = Err(CANCELLED.to_string());
+                    break;
+                }
                 answer = ask();
             }
             _ => break,
@@ -1018,7 +1058,9 @@ fn call_model_inner(
                 // only as many through as the service is taking.
                 permit.take();
                 line_note(stream_target, Some("The AI is busy right now. Yours is waiting and will go by itself."));
-                std::thread::sleep(spread(wait));
+                if !nap(spread(wait)) {
+                    return Err(CANCELLED.to_string());
+                }
                 *permit = Some(crate::model_gate::enter(lane, &cfg.data_dir.to_string_lossy(), |_| {})?);
                 line_note(stream_target, None);
             }
@@ -1032,7 +1074,9 @@ fn call_model_inner(
                         attempt + 1
                     ),
                 );
-                std::thread::sleep(wait);
+                if !nap(wait) {
+                    return Err(CANCELLED.to_string());
+                }
             }
             Err(ureq::Error::Status(code, r)) => {
                 let body = r.into_string().unwrap_or_default();
@@ -1063,7 +1107,9 @@ fn call_model_inner(
                         attempt + 1
                     ),
                 );
-                std::thread::sleep(wait);
+                if !nap(wait) {
+                    return Err(CANCELLED.to_string());
+                }
             }
             Err(e) => return Err(format!("model call failed: {e}")),
         }
