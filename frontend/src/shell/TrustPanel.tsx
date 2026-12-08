@@ -11,7 +11,7 @@ type Trust = {
   sent: { ts: number; summary: string }[];
 };
 
-/** Who your assistant may email without asking, what went that way, and one tap to stop it. */
+/** Who your assistant may email, and which web apps it may enter plain rows in, without asking; what went that way, and one tap to stop it. */
 export function TrustPanel() {
   const [trust, setTrust] = useState<Trust | null>(null);
   const load = useCallback(async () => {
@@ -39,8 +39,8 @@ export function TrustPanel() {
           {!trust.enabled
             ? "Turned off for the company: every email waits for a yes."
             : trust.rules.length
-              ? "Plain emails to these people go without asking. Money and files still ask."
-              : "After five yeses in a row to the same person, you are asked whether to stop asking."}
+              ? "Plain emails to these people and plain rows for these apps go without asking. Money, files and addresses still ask."
+              : "After five yeses in a row to the same person or app, you are asked whether to stop asking."}
         </p>
       </div>
       {trust.rules.length > 0 && (

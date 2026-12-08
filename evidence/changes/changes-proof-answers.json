@@ -1,0 +1,155 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "set": "answers",
+  "passed": 11,
+  "of": 11,
+  "timing": {
+    "first_in_language_seconds": null,
+    "later_seconds": null
+  },
+  "results": [
+    {
+      "request": "English: approved, with the quote quoted below",
+      "ready_seconds": 1.6,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true,
+        "confirmation_sent": true
+      },
+      "status": "amended",
+      "wanted": "amended"
+    },
+    {
+      "request": "English: a question, with the quote quoted below",
+      "ready_seconds": 1.8,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true,
+        "estimator_gets_the_question": true
+      },
+      "status": "needs_review",
+      "wanted": "needs_review"
+    },
+    {
+      "request": "Spanish: yes",
+      "ready_seconds": 1.6,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true,
+        "confirmation_sent": true
+      },
+      "status": "amended",
+      "wanted": "amended"
+    },
+    {
+      "request": "French: yes",
+      "ready_seconds": 2.1,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true,
+        "confirmation_sent": true
+      },
+      "status": "amended",
+      "wanted": "amended"
+    },
+    {
+      "request": "German: yes",
+      "ready_seconds": 1.8,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true,
+        "confirmation_sent": true
+      },
+      "status": "amended",
+      "wanted": "amended"
+    },
+    {
+      "request": "Japanese: yes",
+      "ready_seconds": 2.2,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true,
+        "confirmation_sent": true
+      },
+      "status": "amended",
+      "wanted": "amended"
+    },
+    {
+      "request": "Spanish: no",
+      "ready_seconds": 1.9,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true
+      },
+      "status": "declined",
+      "wanted": "declined"
+    },
+    {
+      "request": "German: no",
+      "ready_seconds": 2.2,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true
+      },
+      "status": "declined",
+      "wanted": "declined"
+    },
+    {
+      "request": "French: a no that holds the English word accept",
+      "ready_seconds": 1.6,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true,
+        "estimator_gets_the_question": true
+      },
+      "status": "needs_review",
+      "wanted": "needs_review"
+    },
+    {
+      "request": "Spanish: a question",
+      "ready_seconds": 1.7,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true,
+        "estimator_gets_the_question": true
+      },
+      "status": "needs_review",
+      "wanted": "needs_review"
+    },
+    {
+      "request": "Spanish: asked in Spanish, quoted in Spanish, yes, confirmed in Spanish",
+      "ready_seconds": 4.2,
+      "checks": {
+        "quote_held": true,
+        "quote_sent_after_the_yes_to_it": true,
+        "quote_in_their_language": true,
+        "answer_read_right": true,
+        "contract_moved_only_on_a_yes": true,
+        "confirmation_sent": true,
+        "confirmation_in_their_language": true
+      },
+      "status": "amended",
+      "wanted": "amended"
+    }
+  ]
+}

@@ -81,11 +81,11 @@ fn connections_are_honest_and_read_only_is_enforced() {
         }
     }
 
-    // Writes park for approval while the app is read/write.
+    // An app nobody signed in to is never asked about: a yes could not deliver anything.
     let send_req = json!({"plugin_id": "outlook-mail", "action": "send_mail", "args": {"to": "a@example.test", "subject": "Hi", "body": "x"}});
     let (st, out) = call(addr, "POST", "/api/plugins/action", send_req.clone());
-    assert_eq!(st, 200, "{out}");
-    assert!(out["output"].as_str().unwrap().contains("parked"), "{out}");
+    assert_ne!(st, 200, "{out}");
+    assert!(!out.to_string().contains("parked"), "{out}");
 
     // Read-only: the same write is refused outright, and a read is not.
     assert_eq!(call(addr, "POST", "/api/connections/access", json!({"id": "m365", "access": "nope"})).0, 400);
@@ -264,5 +264,39 @@ fn a_coworker_is_pointed_at_the_tool_a_colleague_taught() {
     assert!(prompt.contains("MAY ALREADY DO THIS TASK") && prompt.contains("month-end-billable-invoices"), "the coworker's prompt names it");
     let unrelated = ergon_rs::system_prompt_for_thread(&cfg, &[], "t2", Some("Book a flight to Denver for Thursday"));
     assert!(!unrelated.contains("MAY ALREADY DO THIS TASK"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_tool_that_could_not_read_a_file_says_so_in_its_result() {
+    let (root, cfg) = config("unread");
+    std::fs::write(cfg.workspace_dir.join("a.csv"), "x").unwrap();
+    // The script swallows the read error, the way a model's script often does.
+    let src = r#"pub fn main() { let a = host_workspace_read("a.csv"); let b = host_workspace_read("missing.csv"); `${a.len()} ${b.len() > 0}` }"#;
+    let out = skills::run_library_skill(&cfg, src, &[]).unwrap();
+    assert!(out.starts_with("1 true") && out.contains("Could not read: missing.csv"), "{out}");
+    let fine = skills::run_library_skill(&cfg, r#"pub fn main() { host_workspace_read("a.csv") }"#, &[]).unwrap();
+    assert_eq!(fine, "x");
+    // The table reader, which taught tools use for spreadsheets, on a half-downloaded one.
+    std::fs::write(cfg.workspace_dir.join("bad.xlsx"), b"PK\x03\x04 half a file").unwrap();
+    let out = skills::run_library_skill(&cfg, r#"pub fn main() { let t = host_query_table("{\"path\":\"bad.xlsx\"}"); `${t.len() > 0}` }"#, &[]).unwrap();
+    assert!(out.contains("Could not read: bad.xlsx"), "{out}");
+    // The error says what to do, so the agent does not go on renaming the file to get it open.
+    let err = skills::run_library_skill(&cfg, r#"pub fn main() { host_workspace_read("bad.xlsx") }"#, &[]).unwrap_err();
+    assert!(err.contains("another copy is needed"), "{err}");
+    // A wrong column is the script's mistake, not an unread file.
+    std::fs::write(cfg.workspace_dir.join("t.csv"), "x\n1\n").unwrap();
+    let out = skills::run_library_skill(&cfg, r#"pub fn main() { let t = host_query_table("{\"path\":\"t.csv\",\"group_by\":[\"nope\"]}"); `got ${t}` }"#, &[]).unwrap();
+    assert!(out.starts_with("got error:") && !out.contains("Could not read"), "{out}");
+    // Called with no file name at all: there is no file to name.
+    let out = skills::run_library_skill(&cfg, r#"pub fn main() { let a = host_workspace_read(""); `got ${a.len() > 0}` }"#, &[]).unwrap();
+    assert!(out == "got true", "{out}");
+    // A tool run as a step of a bigger one: the bigger one says it too, even when it drops the step's text.
+    let mut lib = Library::load(&cfg.data_dir);
+    let step = lib.publish_skill("Step", "x", vec![], r#"pub fn main() { host_workspace_read("gone.csv") }"#.to_string(), "alice").unwrap();
+    lib.save(&cfg.data_dir);
+    let whole = format!(r#"pub fn main() {{ let _ = host_run_tool("{}", []); `done` }}"#, step.id);
+    let out = skills::run_library_skill(&cfg, &whole, &[]).unwrap();
+    assert!(out.starts_with("done") && out.contains("Could not read: gone.csv"), "{out}");
     let _ = std::fs::remove_dir_all(root);
 }

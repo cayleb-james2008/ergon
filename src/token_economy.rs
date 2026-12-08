@@ -777,9 +777,9 @@ const CORE_BUILTIN_TOOLS: &[&str] = &[
     "list_dir", "read_file", "write_file", "patch_file", "edit_cells", "move_file", "delete_file", "search_files",
     "search_vault", "fetch_url", "write_document", "make_spreadsheet", "export_file", "update_memory",
     "memory_recall", "memory_retain", "recall_lessons", "record_lesson", "flag_decision",
-    "request_checkpoint", "emit_ui_card", "file_support_ticket", "delegate", "desktop_action", "run_plugin_action",
+    "request_checkpoint", "emit_ui_card", "file_support_ticket", "delegate", "desktop_action", "run_plugin_action", "use_app",
     // The company's records and the demo's everyday asks: a model that sees these folded decides it cannot call them.
-    "query_company_db", "import_records", "board", "voice_words", "company_files", "query_table", "invoke_connector", "learn_task", "build_tool", "test_tool",
+    "query_company_db", "import_records", "board", "voice_words", "company_files", "company_app", "query_table", "invoke_connector", "learn_task", "find_tool", "build_tool", "test_tool",
 ];
 static TOOL_HELP: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
@@ -1035,8 +1035,6 @@ impl SessionReadCache {
                     | "inspect_library_item"
                     | "browse_library"
                     | "list_plugins"
-                    | "list_sub_sessions"
-                    | "read_session_board"
                     | "read_company_memory"
                     | "query_company_db"
                     | "discover_software"

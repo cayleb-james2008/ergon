@@ -487,6 +487,7 @@ mod handoff;
 mod http;
 mod live;
 mod routes_company;
+mod routes_apps;
 mod routes_desk;
 mod routes_enterprise;
 mod routes_files;
@@ -504,6 +505,7 @@ pub(in crate::server) use http::*;
 pub(in crate::server) use routes_runs::{execute_resumed_run, pipeline_exec_env};
 use routes_company::try_route_company_work;
 use routes_improve::try_route_improve;
+use routes_apps::try_route_apps;
 use routes_desk::try_route_desk;
 use routes_enterprise::try_route_enterprise;
 use routes_files::try_route_files_and_audit;
@@ -651,6 +653,7 @@ pub(super) fn serve_inner(
     let scheduler_disabled = replay_copy
         || tripwire::scheduler_disabled_override(&cfg.data_dir).unwrap_or_else(scheduler::is_scheduler_disabled_by_env);
     let voice = voice_engine::VoiceManager::new(&cfg.data_dir);
+    voice.top_up_phonon();
     let mgmt_allow_ips =
         parse_mgmt_allow_ips(&std::env::var("ERGON_MGMT_ALLOW_IPS").unwrap_or_default());
     let events = sse::RunEventBus::new();
@@ -1422,6 +1425,8 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
         ) {
             res
         } else if let Some(res) = try_route_desk(stream, state, &req, &person, principal.as_ref(), auth_enforced) {
+            res
+        } else if let Some(res) = try_route_apps(stream, state, &req, &person) {
             res
         } else if let Some(res) = try_route_improve(stream, state, &req, &person, &runtime, principal.as_ref(), auth_enforced) {
             res

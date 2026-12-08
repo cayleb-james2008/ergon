@@ -98,6 +98,9 @@ export function joinFromHash(hash: string): { space: string; token?: string } | 
 
 export const fullLink = (path: string) => `${window.location.origin}/${path}`;
 
+/** A name inside a sentence: on a box with one person that person is called "You", which reads "you" mid-sentence. */
+export const said = (name: string) => (name === "You" ? "you" : name);
+
 export function ago(ms: number | undefined): string {
   if (!ms) return "";
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));

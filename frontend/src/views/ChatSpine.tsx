@@ -7,17 +7,14 @@ import { Prose } from "@/components/Prose";
 import { openThing } from "@/chrome/FocusSheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupTextarea,
-} from "@/components/ui/input-group";
+import { Composer } from "@/components/Composer";
 import { ScrollProgress } from "@/components/ui/scroll-progress";
 import { Textarea } from "@/components/ui/textarea";
 import { Pill, PillButton } from "@/components/kibo-ui/pill";
 import { InlineAsks } from "@/views/InlineAsks";
 import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
 import { UiCardRenderer } from "@/cards/UiCardRenderer";
+import { ApprovalGroup, bundle, rowOf } from "@/cards/ApprovalGroup";
 import { McpAppFrame } from "@/cards/McpAppFrame";
 import { PhasePill, Tag } from "@/parts";
 import { announce } from "@/lib/announce";
@@ -40,6 +37,7 @@ import {
 } from "@/lib/api";
 import { RepeatingRow } from "@/views/RepeatingRow";
 import {
+  hideAgentTags,
   scrubUserText,
   type AgentIdentity,
   type ChatMessageEntry,
@@ -128,7 +126,9 @@ function firstSentence(text: string): string {
 function stepsHead(text: string): string {
   const lines = text.split("\n");
   const ticks = lines.filter((l) => l.startsWith("✓")).length;
-  return ticks >= 2 && /^Done[.,]/.test(lines[0] ?? "") ? `${lines[0]} ${ticks} steps finished.` : "";
+  // What the person still has to do stays in view; only the ticks fold.
+  const todo = lines.filter((l) => l.startsWith("Still to do"));
+  return ticks >= 2 && /^Done[.,]/.test(lines[0] ?? "") ? [`${lines[0]} ${ticks} steps finished.`, ...todo].join("\n") : "";
 }
 
 /** An answer that has a summary card keeps its first sentence up front; the rest is one tap away, never cut. */
@@ -589,21 +589,26 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer raw={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
+                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer raw={hideAgentTags(scrubUserText(msg.content))} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
                       </div>
                     )}
 
                     {msg.cards && msg.cards.length > 0 && (
                       <div className="flex w-full min-w-0 max-w-full flex-col gap-3">
-                        {msg.cards.map((card) => (
-                          <UiCardRenderer
-                            key={card.id}
-                            card={card}
-                            onAction={onCardAction}
-                            onOpenFile={(path) => openThing(`file:${path}`)}
-                            onOpenLiveView={onOpenLiveView}
-                          />
-                        ))}
+                        {bundle(msg.cards, (c) => (c.kind === "PermissionGateCard" ? c.group : undefined)).map((group) => {
+                          const rows = group.flatMap((c) => (c.kind === "PermissionGateCard" ? [rowOf(c)] : []));
+                          return rows.length > 1 ? (
+                            <ApprovalGroup key={group[0]!.id} rows={rows} />
+                          ) : (
+                            <UiCardRenderer
+                              key={group[0]!.id}
+                              card={group[0]!}
+                              onAction={onCardAction}
+                              onOpenFile={(path) => openThing(`file:${path}`)}
+                              onOpenLiveView={onOpenLiveView}
+                            />
+                          );
+                        })}
                       </div>
                     )}
 
@@ -814,7 +819,7 @@ export function ChatSpine({
       </div>
       {messages.length > 3 && <ScrollProgress containerRef={scrollRef} className="absolute inset-x-0 top-0 z-20 h-0.5 bg-blue" />}
 
-      {/* Single floating COSS InputGroup composer */}
+      {/* One message box for every chat (components/Composer.tsx) */}
       <div className="w-full min-w-0 shrink-0 px-3 pt-2 pb-4 sm:px-6 sm:pb-5">
         <div className="mx-auto w-full min-w-0 max-w-[760px]">
           {(goals.length > 0 || routines.length > 0) && (
@@ -932,21 +937,18 @@ export function ChatSpine({
             </div>
           )}
 
-          <InputGroup className={cn("box-border w-full min-w-0 max-w-full rounded-panel border bg-surface p-1.5 shadow-card transition-colors", asGoal ? "border-blue bg-blue/5 ring-2 ring-blue/30" : "border-hairline")}>
-            <InputGroupTextarea
-              ref={textareaRef}
-              id="composer-input"
-              data-composer-input="1"
-              aria-label={`Message ${agentName}`}
-              placeholder={asGoal ? "Describe the goal. It runs in the background while you keep chatting…" : `Ask ${agentName} for anything…`}
-              rows={2}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={handleKeyDown}
-              className="min-h-[52px] resize-none border-0 bg-transparent px-3 py-2 text-sm text-ink shadow-none focus-visible:ring-0"
-            />
-            <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-1 px-1.5 pb-1">
-              <div className="flex items-center gap-1">
+          <Composer
+            className={asGoal ? "border-blue bg-blue/5 ring-2 ring-blue/30" : undefined}
+            textareaRef={textareaRef}
+            id="composer-input"
+            data-composer-input="1"
+            aria-label={`Message ${agentName}`}
+            placeholder={asGoal ? "Describe the goal. It runs in the background while you keep chatting…" : `Ask ${agentName} for anything…`}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={handleKeyDown}
+            lead={
+              <div className="flex shrink-0 items-center gap-1">
                 <label className="relative inline-flex size-8 max-sm:size-11 cursor-pointer items-center justify-center rounded-lg text-icon hover:bg-board focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring" title="Attach files">
                   <Paperclip className="size-4" strokeWidth={1.5} aria-hidden="true" />
                   <input ref={fileInputRef} type="file" multiple aria-label="Attach files" disabled={uploading}
@@ -962,32 +964,32 @@ export function ChatSpine({
                   aria-label="Goal mode"
                   title="Run this as a background goal (or type /goal)"
                   onClick={() => { if (/^\/goal\s/i.test(draft)) setDraft(draft.replace(/^\/goal\s+/i, "")); setGoalMode(!asGoal); }}
-                  className={cn("h-7 gap-1 px-2 text-xs hover:text-ink", asGoal ? "text-blue" : "text-ink-2")}
+                  className={cn("h-7 gap-1 px-2 text-xs hover:text-ink max-sm:size-11 max-sm:px-0", asGoal ? "text-blue" : "text-ink-2")}
                 >
                   <Target className={cn("size-3.5", asGoal ? "text-blue" : "text-icon")} strokeWidth={1.5} aria-hidden="true" />
-                  Goal
+                  <span className="max-sm:sr-only">Goal</span>
                 </Button>
               </div>
-
-              {busy ? (
-                <Button variant="outline" size="sm" onClick={() => void onCancel()}>
-                  <Square className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  Stop
-                </Button>
-              ) : (
-                <Button
-                  variant="default"
-                  size="sm"
-                  loading={savingGoal}
-                  disabled={!draft.trim() || uploading}
-                  onClick={submit}
-                >
-                  <Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  {asGoal ? "Start goal" : "Send task"}
-                </Button>
-              )}
-            </InputGroupAddon>
-          </InputGroup>
+            }
+            action={busy ? (
+              <Button variant="outline" size="sm" className="shrink-0" onClick={() => void onCancel()}>
+                <Square className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                Stop
+              </Button>
+            ) : (
+              <Button
+                variant="default"
+                size="sm"
+                className="shrink-0"
+                loading={savingGoal}
+                disabled={!draft.trim() || uploading}
+                onClick={submit}
+              >
+                <Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+                <span className="max-sm:sr-only">{asGoal ? "Start goal" : "Send task"}</span>
+              </Button>
+            )}
+          />
         </div>
       </div>
     </section>

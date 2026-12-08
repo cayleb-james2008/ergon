@@ -290,11 +290,11 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
                 Ok(full) => match crate::docs::doc_kind(base) {
                     Some(kind) => crate::docs::extract(&full, kind, sheet)
                         .map(|e| e.text)
-                        .unwrap_or_else(|e| format!("error: read {path}: {e}")),
+                        .unwrap_or_else(|e| unread(path, format!("error: read {path}: {e}"))),
                     None => std::fs::read_to_string(&full)
-                        .unwrap_or_else(|e| format!("error: read {path}: {e}")),
+                        .unwrap_or_else(|e| unread(path, format!("error: read {path}: {e}"))),
                 },
-                Err(e) => format!("error: {e}"),
+                Err(e) => unread(path, format!("error: {e}")),
             }
         })
         .build()
@@ -426,7 +426,11 @@ fn build_context(cfg: &Config, trusted: bool) -> Result<rune::Context, String> {
                     rows.extend(res.rows);
                     crate::docs::rows_to_csv(&rows)
                 }
-                Err(e) => format!("error: {e}"),
+                // A table that will not load is a file the result lacks; a wrong column is the script's own mistake.
+                Err(e) => match args["path"].as_str() {
+                    Some(p) if crate::tables::load_table(&qcfg, p, args["sheet"].as_str()).is_err() => unread(p, format!("error: {e}")),
+                    _ => format!("error: {e}"),
+                },
             }
         })
         .build()
@@ -558,7 +562,48 @@ where
     run_script_with(cfg, script, args, true)
 }
 
+thread_local! {
+    /// Files each running script (a tool, and the tools it runs as steps) asked to read and could not:
+    /// its result must say so, whatever the script does with the error text.
+    static UNREAD: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn unread(path: &str, said: String) -> String {
+    UNREAD.with(|u| {
+        if let Some(missed) = u.borrow_mut().last_mut().filter(|_| !path.is_empty()) {
+            missed.push(path.to_string());
+        }
+    });
+    said
+}
+
 fn run_script_with<A>(cfg: &Config, script: &str, args: A, trusted: bool) -> Result<String, String>
+where
+    A: rune::runtime::Args + rune::runtime::GuardedArgs,
+{
+    UNREAD.with(|u| u.borrow_mut().push(Vec::new()));
+    let out = run_script_inner(cfg, script, args, trusted);
+    let mut names = UNREAD.with(|u| {
+        let mut running = u.borrow_mut();
+        let mine = running.pop().unwrap_or_default();
+        if let Some(caller) = running.last_mut() {
+            caller.extend_from_slice(&mine);
+        }
+        mine
+    });
+    match out {
+        Ok(text) if !names.is_empty() && !trusted => {
+            names.sort();
+            names.dedup();
+            let note = format!("Could not read: {}. The result above does not include them.", names.join(", "));
+            // A step's own note, passed through, is not said twice.
+            Ok(if text.contains(&note) { text } else { format!("{text}\n\n{note}") })
+        }
+        other => other,
+    }
+}
+
+fn run_script_inner<A>(cfg: &Config, script: &str, args: A, trusted: bool) -> Result<String, String>
 where
     A: rune::runtime::Args + rune::runtime::GuardedArgs,
 {

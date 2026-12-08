@@ -142,7 +142,7 @@ fn quiet_quotes(root: &Config, now: u64) -> Vec<Overdue> {
 // ---------------------------------------------------------------------------
 
 /// The model's text for one prompt, or `None` when no model is set up or it fails.
-fn model_text(cfg: &Config, system: &str, user: &str) -> Option<String> {
+pub(crate) fn model_text(cfg: &Config, system: &str, user: &str) -> Option<String> {
     if !cfg.model_configured() {
         return None;
     }

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { Bot, CalendarClock, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { AppWindow, Bot, CalendarClock, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { TextShimmer } from "@/components/ui/text-shimmer";
 import { ApprovalCard } from "@/components/kokonutui/approval-card";
+import { ApprovalGroup, bundle } from "@/cards/ApprovalGroup";
 import { Empty, SectionTitle, Tag, WorkFlow } from "@/parts";
+import { ToolFrame } from "@/views/ToolFrame";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, listConnections, signInWith, type Connection, type WorkspaceFile } from "@/lib/api";
 import { SkyArt } from "@/views/SkyArt";
@@ -37,6 +39,10 @@ export type Decision = {
   /** A paused question with named answers. */
   input_mode?: string;
   choices?: string[];
+  /** A new company app: its draft page, shown on the card before the yes. */
+  preview_url?: string;
+  /** Plain rows for one web app share a group and are answered with one tap. */
+  group?: string | null;
 };
 type Offer = { id: string; title: string; detail: string };
 type Done = {
@@ -68,6 +74,7 @@ export function decisionLook(d: Decision, agent: string) {
   if (d.kind === "phish_hold" || d.kind === "it_finding" || d.kind === "daily_brief" || d.kind === "meeting_prep" || d.kind === "improvement") {
     return { icon: d.kind === "phish_hold" ? ShieldAlert : ShieldQuestion, title: d.title ?? "Take a look", yes: d.yes ?? "Got it", no: d.no ?? "Not now", hold: false };
   }
+  if (d.kind === "app_note") return { icon: AppWindow, title: d.title ?? "A note from an app", yes: d.yes ?? "Got it", no: d.no ?? "Not now", hold: false };
   if (d.kind === "promise") return { icon: CalendarClock, title: d.title ?? "A promise to a customer", yes: d.yes ?? "Done", no: d.no ?? "Not needed", hold: false };
   if (d.kind === "order_task" || d.kind === "order_note") {
     return { icon: PackageCheck, title: d.title ?? "Order", yes: d.yes ?? "Done", no: d.no ?? "Not now", hold: false };
@@ -229,11 +236,13 @@ export function Today({
   const [showSky] = useSkyline();
   const data = brief ?? EMPTY;
   // The morning brief and meeting notes are news, not questions: they never count as waiting on you.
-  const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep";
+  const isNote = (d: Decision) => d.kind === "daily_brief" || d.kind === "meeting_prep" || d.kind === "app_note";
   const notes = data.pending_decisions.filter(isNote);
   // Asked in your own chat, answered in your own chat: Today keeps only background, scheduled and company items.
   const asks = data.pending_decisions.filter((d) => !isNote(d) && !(d.thread_id && d.thread_id === "main") && !((d.snoozed_until ?? 0) > Date.now()));
-  const needs = asks.length + data.pending_offers.length;
+  // Rows for one web app are one card, so they are one thing that needs you.
+  const cards = bundle(asks, (d) => d.group);
+  const needs = cards.length + data.pending_offers.length;
   const working = tasks.filter((t) => t.status === "running");
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
 
@@ -253,6 +262,7 @@ export function Today({
         // On a question with named answers, "Not now" is not a no: it asks again later.
         onNo={() => answer(`${path}/${d.kind === "checkpoint" && d.input_mode === "choice" ? "later" : "deny"}`)}
       >
+        {d.preview_url && <ToolFrame name={d.summary} url={d.preview_url} className="mt-2 h-72 w-full rounded-xl border border-hairline bg-surface" />}
         {tried && (
           <div className="-mx-2 mt-1">
             <FilePreviewTrigger file={tried} />
@@ -312,13 +322,21 @@ export function Today({
 
           <div className="flex min-w-0 flex-col gap-8">
             {notes.length > 0 && (
-              <Section icon={Sun} title="Your day">
-                {notes.map(card)}
+              <Section icon={Sun} title="Your day" count={notes.length}>
+                {notes.slice(0, 4).map(card)}
+                {notes.length > 4 && (
+                  <details className="text-sm text-ink-2">
+                    <summary className="cursor-pointer">Show {notes.length - 4} more</summary>
+                    <div className="mt-2.5 flex flex-col gap-2.5">{notes.slice(4).map(card)}</div>
+                  </details>
+                )}
               </Section>
             )}
             <Section icon={Inbox} title="Needs your yes" count={needs}>
               {brief && needs === 0 && <Empty icon={CheckCheck} title="You're all caught up" description={`When ${agentName} needs a yes from you, it waits here.`} />}
-              {asks.map(card)}
+              {cards.map((g) =>
+                g.length > 1 ? <ApprovalGroup key={g[0]!.group} rows={g.map((d) => ({ id: d.id, summary: d.summary, state: "waiting" }))} onDone={load} /> : card(g[0]!),
+              )}
               {data.pending_offers.map((o) => {
                 const path = `/api/offers/${encodeURIComponent(o.id)}`;
                 return (

@@ -18,13 +18,16 @@ macro_rules! lock_file {
 }
 
 pub mod agent_identity;
+pub mod appkit;
 pub mod app_connect;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
 pub mod trust;
 pub mod app_relay;
+pub mod app_route;
 mod asked;
+pub mod approval_groups;
 pub mod audit_bundle;
 pub mod auth;
 pub mod backup;
@@ -50,6 +53,7 @@ pub mod file_history;
 pub mod filing;
 pub mod goal_loops;
 pub mod growth_engine;
+pub mod growth_ideas;
 pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_dates;
@@ -78,6 +82,7 @@ pub use llm::{
 };
 pub mod logging;
 pub mod measure;
+pub mod memory_keeper;
 pub mod mcp;
 pub mod allowance;
 pub mod model_gate;
@@ -89,6 +94,7 @@ pub mod plugin_registry;
 pub mod plugins;
 pub mod preset;
 pub mod tool_registry;
+pub mod tool_vet;
 pub mod private_evals;
 pub mod phone;
 pub mod proactive_offers;
@@ -109,7 +115,6 @@ pub mod phish;
 pub mod playbooks;
 pub mod service;
 pub mod server;
-pub mod session_manager;
 pub mod sigstore;
 pub mod signal_triggers;
 pub mod support_tickets;
@@ -151,6 +156,7 @@ pub mod update;
 pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
+pub mod voice_phonon_pack;
 pub mod voice_vocab;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
@@ -1548,36 +1554,6 @@ impl Store {
         id
     }
 
-    pub fn create_sub_session(
-        &mut self,
-        title: &str,
-        scope: &str,
-        rank: Option<&str>,
-        initial_task: &str,
-    ) -> (String, Value) {
-        self.ensure_main_session();
-        let id = new_thread_id();
-        let mut messages = Vec::new();
-        if !initial_task.trim().is_empty() {
-            messages.push(ChatMessage::simple("user", initial_task.trim()));
-        }
-        let t = Thread {
-            id: id.clone(),
-            title: truncate(title.trim(), 80),
-            kind: "sub_chat".to_string(),
-            parent_session_id: Some("main".to_string()),
-            rank: rank.map(str::to_string),
-            status: "active".to_string(),
-            summary: String::new(),
-            scope: truncate(scope.trim(), 160),
-            messages,
-        };
-        let summary_val = thread_summary_json(&t);
-        self.threads.push(t);
-        self.save();
-        (id, summary_val)
-    }
-
     pub fn set_thread_status(&mut self, id: &str, status: &str) {
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == id) {
             t.status = status.to_string();
@@ -2229,20 +2205,27 @@ fn system_prompt_for_session(
     }
     format_suite_items(
         &mut suite_block,
-        "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id):\n",
+        "\n         TOOLS IN THIS PERSON'S SUITE (call like any tool, by id; when one does the task, call it instead of doing the task by hand):\n",
         &kept_tools,
     );
     // What a coworker taught lives in the company library, not this person's suite: name the closest matches so it gets reused, not redone by hand.
     // Only an existing library: loading a missing one would write the seed file from a prompt build.
     if let Some(t) = task.filter(|t| !t.trim().is_empty() && library::Library::path(&root_dir).is_file()) {
         let lib = library::Library::load(&root_dir);
-        let matches: Vec<&library::LibraryItem> = lib
+        let (mine, matches): (Vec<&library::LibraryItem>, Vec<&library::LibraryItem>) = lib
             .ranked(t)
             .into_iter()
-            .filter(|(n, i)| *n >= 2 && !i.builtin && !suite_items.iter().any(|s| s.id == i.id))
-            .take(3)
+            .filter(|(n, i)| *n >= 2 && !i.builtin)
             .map(|(_, i)| i)
-            .collect();
+            .partition(|i| suite_items.iter().any(|s| s.id == i.id));
+        // A tool already in their suite that fits the task is named first: an agent with a habit of doing it by hand needs to be told.
+        let mine: Vec<&library::LibraryItem> = mine.into_iter().filter(|i| i.kind == "tool").take(2).collect();
+        format_suite_items(
+            &mut suite_block,
+            "\n         YOUR SUITE ALREADY HAS A TOOL FOR THIS TASK (call it first, by id, then check its answer; do not do the task by hand):\n",
+            &mine,
+        );
+        let matches: Vec<&library::LibraryItem> = matches.into_iter().take(3).collect();
         format_suite_items(
             &mut suite_block,
             "\n         COMPANY LIBRARY TOOLS THAT MAY ALREADY DO THIS TASK (install_item, then call by id, before doing it by hand):\n",
@@ -2272,30 +2255,6 @@ fn system_prompt_for_session(
         growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
     ) + &playbooks::render_for_prompt(&root_dir, task);
     let method_pack_block = library::render_method_pack_for_prompt();
-    let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
-        Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
-        Some(tid) => {
-            let store = Store::load(&cfg.data_dir.join("threads.json"));
-            if let Some(t) = store.threads.iter().find(|t| t.id == tid) {
-                if t.kind == "main" {
-                    session_manager::render_main_coordination_prompt(&cfg.data_dir)
-                } else if t.rank.is_some() || !t.scope.is_empty() {
-                    session_manager::render_sub_chat_prompt(
-                        tid,
-                        t.parent_session_id.as_deref().unwrap_or("main"),
-                        &t.scope,
-                        t.rank.as_deref(),
-                    )
-                } else {
-                    // A person's own chat is not a worker: nothing to report to `main`.
-                    String::new()
-                }
-            } else {
-                String::new()
-            }
-        }
-        None => String::new(),
-    };
     let subagents: Vec<&library::LibraryItem> = suite_items
         .iter()
         .filter(|i| i.kind == "subagent")
@@ -2317,15 +2276,16 @@ fn system_prompt_for_session(
         }
     }
     if !kept_mcp.is_empty() {
-        suite_block.push_str("\n         MCP TOOLS (call like any tool, by full mcp.<server_id>.<tool_name> id):\n");
+        suite_block.push_str("\n         MORE APPS, by their tools (use_app {\"app\": \"<name before the colon>\", \"action\": \"<tool>\", \"args\": {...}}):\n");
         for (full_name, desc, param_keys) in kept_mcp {
             let params = param_keys
                 .iter()
                 .map(|p| format!("\"{p}\": \"...\""))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let (server, tool) = full_name.trim_start_matches("mcp.").split_once('.').unwrap_or(("", &full_name));
             suite_block.push_str(&format!(
-                "         - {full_name} {{{params}}}: {desc}\n"
+                "         - {server}: {tool} {{{params}}}: {desc}\n"
             ));
         }
     }
@@ -2337,7 +2297,7 @@ fn system_prompt_for_session(
     }
     let plugins_summary = plugins::prompt_summary(&cfg.data_dir);
     if !plugins_summary.is_empty() {
-        suite_block.push_str("\n         DEFAULT APP PLUGINS (Google Workspace, Microsoft 365/Outlook, Business Apps & On-Device Local):\n");
+        suite_block.push_str("\n         APPS (use_app {\"app\": \"<name>\", \"action\": \"<action>\", \"args\": {...}}; Google Workspace, Microsoft 365/Outlook, Business Apps & On-Device Local):\n");
         suite_block.push_str(&plugins_summary);
         suite_block.push('\n');
     }
@@ -2405,10 +2365,10 @@ fn system_prompt_for_session(
         .find(|n| remote_tunnel::is_node_connected(&n.id))
         .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. Before you make a quote, an invoice or another paper this company makes often, find and read their own written rules and template for it (find_files \"quote\") and follow them: discounts, delivery charges and terms are there, not in the price list. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
         .unwrap_or_default();
-    let mailbox_line: String = [("microsoft", "outlook-mail search_mail or read_inbox, outlook-calendar list_events"), ("google", "google-gmail read_inbox, google-calendar list_events")]
+    let mailbox_line: String = [("microsoft", "app \"Outlook\", action search_mail or read_inbox; list_events for the calendar"), ("google", "app \"Gmail\", action read_inbox; app \"Google Calendar\", action list_events")]
         .iter()
         .filter_map(|(suite, how)| plugin_cloud::connected_account_label(&cfg.data_dir, suite).map(|account| {
-            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
+            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with use_app ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
         }))
         .collect();
     let signin_line: String = task
@@ -2422,10 +2382,8 @@ fn system_prompt_for_session(
         "\nTheir email is not connected, so nothing can be sent from Ergon yet: call an email you write a draft, never \"ready to send\", and say once that connecting their email in Settings, under Connections, lets you send it after their yes."
     } else if !connectors::mail_send_enabled() {
         "\nSending from Ergon is switched off for this company, so nothing can go out from here: call an email you write a draft for them to send from their own mail, and never ask for a yes to send it."
-    } else if own_address {
-        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
     } else {
-        "\nWhen they ask you to reply, send or tell someone by email, call run_plugin_action send_mail with the whole message: it is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
+        "\nWhen they ask you to reply, send or tell someone by email, call use_app {\"app\": \"email\", \"action\": \"send_mail\", \"args\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}} with the whole message: it goes from their own mailbox, whichever kind this company has, and is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
@@ -2439,7 +2397,7 @@ fn system_prompt_for_session(
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
-         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
@@ -2459,7 +2417,6 @@ fn system_prompt_for_session(
             lessons_block = lessons_block,
             hindsight_block = hindsight_block,
             method_pack_block = method_pack_block,
-            session_block = session_block,
             identity_block = identity_block,
             program_tools = program_tools,
             tools_a = tool_registry::prompt_lines(0),
@@ -3360,18 +3317,24 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
+        "find_tool" => "Looking for a free tool that does this".to_string(),
         "import_records" => "Importing older company data".to_string(),
         "tally_imported" => "Adding up imported data".to_string(),
         "date_math" => "Checking the dates".to_string(),
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
             Some("categorize") => "Filing a company file".to_string(),
+            Some("share") => "Choosing who sees a company file".to_string(),
             Some("delete") => "Removing a company file".to_string(),
             Some("restore") => "Putting a company file back".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
             _ => "Looking through the company files".to_string(),
         },
         "board" => "Checking the warehouse board".to_string(),
+        "company_app" => match args["action"].as_str() {
+            Some("build") => "Building a company app".to_string(),
+            _ => "Looking up how company apps are built".to_string(),
+        },
         "query_company_db" => "Looking through the company records".to_string(),
         "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {
@@ -4249,6 +4212,7 @@ fn run_loop(
         let mut args = reply["args"].clone();
         tools::strip_server_keys(&mut args);
         let tool = tool_registry::route(tool, &mut args);
+        let (tool, via) = app_route::route(cfg, ctx, tool, &mut args);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -4407,9 +4371,6 @@ fn run_loop(
                             Ok(r) => {
                                 read_cache.invalidate_if_mutated(&tool);
                                 read_cache.record(&tool, &args, local_steps, &r);
-                                if matches!(tool.as_str(), "spawn_sub_session" | "send_to_sub_session") {
-                                    store.lock().unwrap().reload();
-                                }
                                 (r, true)
                             }
                             Err(e) => {
@@ -4425,6 +4386,13 @@ fn run_loop(
         };
         if !ok {
             queued.clear();
+        }
+        // The way into an app that was used is remembered; one that failed hands the same ask to the next way.
+        if let Some(v) = via.as_ref().filter(|_| ok || app_route::broke(&result_text)) {
+            app_route::note(&ctx.root_data_dir, v, ok);
+            if let Some(next) = (!ok).then(|| app_route::next_call(cfg, ctx, v)).flatten() {
+                queued.push_front(next);
+            }
         }
         if ok && held {
             ledger.ok_steps += 1;
@@ -4653,11 +4621,20 @@ fn run_loop(
                         question = t.to_string();
                     }
                     let lines: Vec<String> = d["payload"]["steps"].as_array().or_else(|| d["steps"].as_array()).into_iter().flatten()
-                        .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
+                        .map(|s| format!("- {}{}", if s["later"] == true { format!("{}: ", it_desk::later_label(s["id"].as_str().unwrap_or(""))) } else { String::new() }, s["text"].as_str().unwrap_or(""))).collect();
                     if !lines.is_empty() {
                         detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
                     }
                 }
+            }
+            // Plain rows for a web app are told apart by their own values and answered together (see `approval_groups`).
+            let held = (tool == "invoke_connector")
+                .then(|| records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())))
+                .flatten();
+            let group = held.as_ref().and_then(approval_groups::key);
+            if let (Some(_), Some(d)) = (&group, &held) {
+                question = d["summary"].as_str().unwrap_or(&question).to_string();
+                detail = None;
             }
             let mut card = ui_cards::permission_gate_card(
                 &decision_id,
@@ -4668,8 +4645,9 @@ fn run_loop(
                 risk_tier,
                 detail.or(diff_preview),
             );
-            if let contracts::UiCard::PermissionGateCard { yes, .. } = &mut card {
+            if let contracts::UiCard::PermissionGateCard { yes, group: g, .. } = &mut card {
                 *yes = yes_label;
+                *g = group.unwrap_or_default();
             }
             let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
             if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
@@ -6048,7 +6026,7 @@ fn run_agent_inner(
     for c in &loop_out.ui_cards {
         let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &assistant_msg_id, c);
     }
-    if thread_id != "main" && !summary.trim().is_empty() {
+    if thread_id != "main" && !summary.trim().is_empty() && !task.starts_with(proactive_offers::UNASKED) {
         let digest = format!(
             "Sub-chat '{}' completed: {}",
             truncate(task, 120),
@@ -6194,15 +6172,10 @@ fn run_agent_inner(
             engagement_id.as_deref(),
             Some(&run_usage),
         );
-        quality_bar_val = Some(quality_bar::record_task_run(
-            &cfg.data_dir,
-            &cfg.workspace_dir,
-            task,
-            None,
-            &run_id,
-            &summary,
-            &ledger.written,
-        ));
+        // Ergon's own tool building has no standard of the person's to meet.
+        quality_bar_val = (!task.starts_with(proactive_offers::UNASKED)).then(|| {
+            quality_bar::record_task_run(&cfg.data_dir, &cfg.workspace_dir, task, None, &run_id, &summary, &ledger.written)
+        });
     }
     let mut rollback_events: Vec<Value> = Vec::new();
     improve::measured::close_asks(&improve::cfg_in(&ctx.root_data_dir), &ctx.person_id, thread_id, records::now_millis().saturating_sub(run_t0.elapsed().as_millis() as u64));
