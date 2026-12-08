@@ -329,9 +329,9 @@ fn a_new_version_that_makes_recent_work_worse_is_held_back_and_a_clean_one_is_in
     assert_eq!((page["held"]["line"].as_str(), page["checking"].is_null(), page["can_apply"].clone()), (Some(line.as_str()), true, json!(true)), "{page}");
     // The weekly page and the team hear of it with counts and reasons, never a task.
     let (_, report) = call_as(b.port, "GET", "/api/improve/report", "{}", Some(&admin));
-    assert!(report["text"].as_str().unwrap().contains("Held back before installing: version 99.0.0 was not installed because 4 of 4 recent tasks got worse (different figures 4)"), "{report}");
+    assert!(report["text"].as_str().unwrap().contains(&format!("Held back before installing: version {} was not installed because 4 of 4 recent tasks got worse (different figures 4)", next())), "{report}");
     let (_, tickets) = call_as(b.port, "GET", "/api/support/tickets", "{}", Some(&admin));
-    assert!(tickets.to_string().contains("Version 99.0.0 made 4 of 4 recent tasks worse") && !tickets.to_string().contains("Acme"), "{tickets}");
+    assert!(tickets.to_string().contains(&format!("Version {} made 4 of 4 recent tasks worse", next())) && !tickets.to_string().contains("Acme"), "{tickets}");
 
     // An administrator can still choose it, by asking in plain words (the agent files this same request): a checklist
     // that says why it was held waits for a yes, and nothing is swapped before it.
@@ -395,7 +395,7 @@ fn an_admin_can_just_ask_to_update_ergon_and_the_new_version_is_tried_before_it_
     let t = Instant::now();
     let (st, done) = call_as(b.port, "POST", &format!("/api/decisions/{id}/approve"), "{}", Some(&admin));
     assert_eq!(st, 200, "{done}");
-    assert!(done.to_string().contains("Trying version 99.0.0") && t.elapsed() < Duration::from_secs(20), "the yes comes back at once: {done}");
+    assert!(done.to_string().contains(&format!("Trying version {}", next())) && t.elapsed() < Duration::from_secs(20), "the yes comes back at once: {done}");
     // The try runs on its own; when it is clean the new version is in place and the page says what it was tried on.
     assert!(wait_for(120, || std::fs::read(b.dir.join("ergon")).unwrap() != original), "never installed:\n{}", b.log());
     let (_, page) = call_as(b.port, "GET", "/api/update", "{}", Some(&admin));
@@ -417,7 +417,7 @@ fn asking_for_the_update_in_a_chat_is_answered_in_that_chat_when_the_try_is_over
     assert_eq!(st, 200, "{approved}");
     // The try takes a few minutes in real life; the person who asked hears how it went right where they asked.
     let told = |text: &str| call_as(b.port, "GET", "/api/threads/main", "{}", Some(&admin)).1.to_string().contains(text);
-    assert!(wait_for(120, || told("tried version 99.0.0 on a copy of your recent work and none of it got worse")), "no answer in the chat:\n{}", b.log());
+    assert!(wait_for(120, || told(&format!("tried version {} on a copy of your recent work and none of it got worse", next()))), "no answer in the chat:\n{}", b.log());
     // The asked-for task is one the running build is started on a copy for; that must not remove the staged file.
     assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "installed");
     let _ = std::fs::remove_file(&real);
