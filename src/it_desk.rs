@@ -322,6 +322,10 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             let want = flat(&text(input, "backup"), 120).to_ascii_lowercase();
             let undo = ["undo", "safety", "pre-restore"].iter().any(|w| want.contains(w));
             let all = restorable(ctx.root, if undo { "pre_restore" } else { "backup" });
+            let seconds = |all: &[backup::BackupListEntry]| all.iter().take(10).map(|b| format!("{} UTC", stamp(b))).collect::<Vec<_>>().join("; ");
+            if want == "list" {
+                return Err(if all.is_empty() { "there are no backups on this server yet".to_string() } else { format!("nothing was filed. The backups on this server, newest first: {}. Ask again with \"latest\", a date, or a date and time from this list", seconds(&all)) });
+            }
             let by_name = |b: &&backup::BackupListEntry| b.name.to_ascii_lowercase() == want || b.name.to_ascii_lowercase() == format!("{want}.zip");
             let newest = want.is_empty() || ["latest", "newest", "last", "recent", "undo", "safety"].iter().any(|w| want.contains(w));
             let chosen = if newest {
@@ -334,13 +338,12 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
                     .or_else(|| all.iter().find(|b| want.contains(':') && stamp(b).contains(&at)))
             };
             let Some(b) = chosen else {
-                let have: Vec<String> = all.iter().take(10).map(when).collect();
                 return Err(if undo {
                     "there is no safety copy to go back to: no restore has been done on this server".to_string()
                 } else if all.is_empty() {
                     "there are no backups on this server yet".to_string()
                 } else {
-                    format!("there is no backup from {want}. The newest are: {}. Ask for \"latest\" or give one of these dates", have.join("; "))
+                    format!("there is no backup from {want}. The newest are: {}. Ask for \"latest\" or give a date, or a date and time, from this list", seconds(&all))
                 });
             };
             Ok(json!({"kind": "restore_backup", "backup": b.name, "requested_by": requester}))

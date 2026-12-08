@@ -843,6 +843,10 @@ fn with_several_backups_the_checklist_names_the_others_and_a_time_picks_one() {
     let newer = second["backup"]["filename"].as_str().unwrap().to_string();
     let taken = |name: &str| second["backups"].as_array().unwrap().iter().find(|b| b["name"] == name).unwrap()["created_at_utc"].as_str().unwrap().replace('T', " ").trim_end_matches('Z').to_string();
 
+    let listed = w.ask(&w.admin, json!({"kind": "restore_backup", "backup": "list"})).unwrap_err();
+    assert!(listed.contains("nothing was filed") && listed.contains(&taken(&older)) && listed.contains(&taken(&newer)), "asking for the list files nothing and names every backup to the second: {listed}");
+    assert!(w.pending().is_empty());
+
     let card = w.ask(&w.admin, json!({"kind": "restore_backup", "backup": "latest"})).unwrap();
     assert!(card.contains("Other backups") && card.contains(&taken(&older)[..16]), "the checklist names the other backup, so the agent can tell the truth: {card}");
     assert_eq!(w.pending()[0]["payload"]["backup"], newer.as_str());
