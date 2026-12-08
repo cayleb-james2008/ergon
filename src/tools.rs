@@ -2086,6 +2086,7 @@ pub fn execute_tool_full(
             let content = args["content"]
                 .as_str()
                 .ok_or("write_company_memory needs args.content")?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, content)?;
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             let entry = company_db::add_company_memory(
                 &ctx.root_data_dir,
@@ -2446,6 +2447,8 @@ pub fn execute_tool_full(
             .to_string())
         }
         "record_lesson" => {
+            let text = ["cue", "lesson", "evidence"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join(" ");
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &text)?;
             let lesson = crate::harness_memory::record_lesson(
                 &ctx.root_data_dir,
                 &ctx.person_id,
@@ -2602,9 +2605,11 @@ pub fn execute_tool_full(
                 "list_bottlenecks" => json!({
                     "ok": true,
                     "bottlenecks": crate::growth_engine::load_bottlenecks(&ctx.root_data_dir).iter().map(|b| b.to_json()).collect::<Vec<_>>(),
-                    "experiments": crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
+                    "experiments": crate::growth_engine::experiments_for(&ctx.root_data_dir, &ctx.person_id).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
                 }),
                 "create_bottleneck" => {
+                    let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["north_star_metric"].as_str().unwrap_or(""));
+                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
                     let bn = crate::growth_engine::upsert_bottleneck(
                         &ctx.root_data_dir,
                         args["id"].as_str(),
@@ -2623,6 +2628,9 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "bottleneck": bn.to_json() })
                 }
                 "update_metric" => {
+                    if crate::growth_engine::in_batch() {
+                        return Err("an experiment run cannot change a company goal".to_string());
+                    }
                     let bn = crate::growth_engine::update_bottleneck_metric(
                         &ctx.root_data_dir,
                         args["bottleneck_id"].as_str().ok_or("needs bottleneck_id")?,
@@ -2632,6 +2640,8 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "bottleneck": bn.to_json() })
                 }
                 "create_experiment" => {
+                    let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["hypothesis"].as_str().unwrap_or(""));
+                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
                     let variants: Vec<String> = args["variants"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2657,7 +2667,11 @@ pub fn execute_tool_full(
                         .unwrap_or_default();
                     let id = args["experiment_id"].as_str().ok_or("needs experiment_id")?;
                     // An idea tested in a batch reaches the playbook only by the person's yes on its card.
-                    let batched = crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().any(|e| e.id == id && e.batch_id.is_some());
+                    let found = crate::growth_engine::load_experiments(&ctx.root_data_dir).into_iter().find(|e| e.id == id);
+                    let batched = found.as_ref().is_some_and(|e| e.batch_id.is_some());
+                    if batched && found.is_some_and(|e| e.created_by != ctx.person_id) {
+                        return Err("that idea test belongs to a colleague".to_string());
+                    }
                     let exp = crate::growth_engine::record_experiment_outcome(
                         &ctx.root_data_dir,
                         id,
@@ -2706,9 +2720,8 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "recommendations": recs.iter().map(|r| r.to_json()).collect::<Vec<_>>() })
                 }
                 "share_breakthrough" => {
-                    if crate::growth_engine::in_batch() {
-                        return Err("an experiment run cannot share its own idea; the person decides on the card".to_string());
-                    }
+                    let shown = ["title", "summary", "prompt_template"].map(|k| args[k].as_str().unwrap_or("")).join(" ");
+                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
                     let roles: Vec<String> = args["target_roles"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2819,8 +2832,10 @@ pub fn execute_tool_full(
                 });
             }
             if matches!(action, "run" | "read_file" | "write_file" | "find_files" | "put_file") && !pc_work_may_run(cfg, action, args) {
+                // A search names what is looked for; it has no program, which read as " null".
                 let what = args["path"]
                     .as_str()
+                    .or_else(|| args["query"].as_str())
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("{} {}", args["program"].as_str().unwrap_or(""), args["args"]));
                 let verb = match action {

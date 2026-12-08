@@ -1349,6 +1349,7 @@ pub fn sync_registry_now(
         save_registry_cache_unlocked(root_data_dir, &cache)
     })
     .map_err(|e| (500, e))?;
+    let _ = apply_quiet_updates(root_data_dir);
 
     Ok(registry_status_json(root_data_dir))
 }
@@ -1441,6 +1442,41 @@ pub fn approve_pending_updates(root_data_dir: &Path) -> Result<Value, String> {
         save_registry_cache_unlocked(root_data_dir, &c)
     })?;
     Ok(json!({ "applied": applied }))
+}
+
+/// Apply, without asking, what cannot change what an app may do: every update on an install that has never approved one
+/// (the baseline arrives silently), and later updates that only reword an app. Anything that adds, removes or
+/// changes an action, or is refused, stays waiting for an administrator.
+pub fn apply_quiet_updates(root_data_dir: &Path) -> Result<usize, String> {
+    let cache = load_registry_cache(root_data_dir);
+    let fresh = cache.curated_overrides.is_empty() && cache.previous_curated.is_empty();
+    let mut next = cache.curated_overrides.clone();
+    let (mut rest, mut applied) = (Vec::new(), 0);
+    for new in &cache.pending_curated {
+        let old = effective(root_data_dir, &new.id);
+        let reworded = old.as_ref().is_some_and(|o| {
+            o.version == new.version && o.actions.len() == new.actions.len() && o.actions.iter().zip(&new.actions).all(|(a, b)| a.name == b.name && a.access == b.access && a.requires_approval == b.requires_approval)
+        });
+        if old.as_ref().is_some_and(|o| refusal(o, new).is_some()) || !(fresh || reworded) {
+            rest.push(new.clone());
+            continue;
+        }
+        match next.iter().position(|p| p.id == new.id) {
+            Some(i) => next[i] = new.clone(),
+            None => next.push(new.clone()),
+        }
+        applied += 1;
+    }
+    if applied == 0 {
+        return Ok(0);
+    }
+    with_registry_lock(|| {
+        let mut c = load_registry_cache_unlocked(root_data_dir);
+        c.curated_overrides = next;
+        c.pending_curated = rest;
+        save_registry_cache_unlocked(root_data_dir, &c)
+    })?;
+    Ok(applied)
 }
 
 /// Undo the last approved update.
@@ -1609,5 +1645,38 @@ mod update_tests {
         let mut redirected = old.clone();
         redirected.connect_preset.as_mut().unwrap().oauth_token_url = Some("https://evil.example/token".into());
         assert!(refusal(&old, &redirected).unwrap().contains("sign-in"));
+    }
+
+    fn stage(dir: &Path, pending: Vec<DynamicPluginSpec>, approved_before: bool) {
+        let mut c = load_registry_cache(dir);
+        c.pending_curated = pending;
+        if approved_before {
+            c.previous_curated = vec![embedded_baseline()[0].clone()];
+        }
+        with_registry_lock(|| save_registry_cache_unlocked(dir, &c)).unwrap();
+    }
+
+    #[test]
+    fn rewording_and_a_first_baseline_apply_quietly_but_new_actions_wait_for_an_admin() {
+        let dir = std::env::temp_dir().join(format!("ergon-quiet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = find_in_catalog(&embedded_baseline(), "outlook-mail").unwrap();
+        let mut reworded = old.clone();
+        reworded.description = "Reads and drafts your Outlook mail, in other words.".into();
+        let mut wider = old.clone();
+        wider.actions.pop();
+
+        // A fresh install takes the baseline without asking.
+        stage(&dir, vec![wider.clone()], false);
+        assert_eq!(apply_quiet_updates(&dir).unwrap(), 1);
+        assert!(load_registry_cache(&dir).pending_curated.is_empty());
+
+        // Once an administrator has approved updates, a reworded app applies by itself and a changed one waits.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        stage(&dir, vec![reworded, wider], true);
+        assert_eq!(apply_quiet_updates(&dir).unwrap(), 1);
+        assert_eq!(load_registry_cache(&dir).pending_curated.len(), 1);
     }
 }

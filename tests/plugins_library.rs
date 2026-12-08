@@ -369,6 +369,8 @@ fn a_reply_draft_says_where_it_is_and_keeps_earlier_drafts() {
     };
     let first = draft(json!({"to": "pat@example.com", "subject": "Re: Chairs / stools?", "body": "Hi Pat"})).unwrap();
     assert!(first.contains("not in their mailbox") && first.contains("nothing is attached"), "{first}");
+    // Seen next: it then said the draft was "parked for your approval", with nothing to approve anywhere.
+    assert!(first.contains("no yes is waiting"), "{first}");
     draft(json!({"to": "sam@example.com", "subject": "Re: Desks", "body": "Hi Sam"})).unwrap();
     let saved = std::fs::read_to_string(t.cfg.workspace_dir.join("Reply Re Chairs stools.md")).unwrap();
     assert!(saved.contains("pat@example.com") && saved.contains("Hi Pat"), "{saved}");
