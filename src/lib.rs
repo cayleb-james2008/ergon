@@ -151,6 +151,7 @@ pub mod update;
 pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
+pub mod voice_phonon_pack;
 pub mod voice_vocab;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
