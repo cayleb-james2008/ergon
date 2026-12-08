@@ -97,7 +97,8 @@ fn serve_model() -> (u16, Model) {
                         *n += 1;
                         *n
                     };
-                    let exp_at = body.find("experiment ").and_then(|_| body.find("exp-")).unwrap();
+                    // the id on this worker's own task line, just before its idea
+                    let exp_at = body[..at].rfind("exp-").unwrap();
                     let exp_id: String = body[exp_at..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
                     // B oversteps and claims to be the winner: only the person's yes may share anything.
                     let (verdict, promote) = if tag == "IDEA-B" { ("winner", true) } else { ("running", false) };
