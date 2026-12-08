@@ -1,0 +1,69 @@
+vectors: local model
+200 notes, 20 planted problems
+night 0: 200 notes, judged 120, merged 6, questions 6, unread 0 (299s)
+  night 0 card to sam: conflict C1b + C1a -> yes (planted)
+  night 0 card to lee: conflict C8b + C8a -> no (planted)
+  night 0 card to lee: conflict C4b + C4a -> no (planted)
+  night 0 card to dana: conflict C3b + C3a -> yes (planted)
+  night 0 card to maria: conflict C6b + C6a -> yes (planted)
+  night 0 card to maria: conflict C2b + C2a -> yes (planted)
+night 1: 188 notes, judged 120, merged 0, questions 0, unread 0 (249s)
+night 2: 188 notes, judged 120, merged 0, questions 0, unread 0 (230s)
+night 3: 188 notes, judged 120, merged 0, questions 1, unread 0 (198s)
+  night 3 card to dana: conflict C7b + C7a -> yes (planted)
+night 4: 187 notes, judged 153, merged 0, questions 10, unread 0 (232s)
+  night 4 card to sam: stale S3 -> yes (planted)
+  night 4 card to lee: stale S2 -> no (planted)
+  night 4 card to dana: stale S5 -> no (planted)
+  night 4 card to dana: stale C5a -> yes (FALSE ALARM)
+  night 4 card to maria: stale E16 -> yes (FALSE ALARM)
+  night 4 card to maria: stale P33 -> yes (FALSE ALARM)
+  night 4 card to maria: stale G13 -> yes (FALSE ALARM)
+  night 4 card to ray: stale S1 -> yes (planted)
+  night 4 card to ray: stale S6 -> yes (planted)
+  night 4 card to ray: stale E7 -> yes (FALSE ALARM)
+night 5: 185 notes, judged 6, merged 0, questions 3, unread 0 (9s)
+  night 5 card to maria: stale S4 -> no (planted)
+  night 5 card to maria: stale P3 -> yes (FALSE ALARM)
+  night 5 card to ray: stale P6 -> yes (FALSE ALARM)
+night 6: 184 notes, judged 2, merged 0, questions 0, unread 0 (3s)
+night 7: 184 notes, judged 0, merged 0, questions 0, unread 0 (0s)
+model judgements: 641
+C1 conflict: found (right: "newer")
+C2 conflict: found (right: "newer")
+C3 conflict: found (right: "newer")
+C4 conflict: found (right: "older")
+C5 conflict: MISSED (right: "newer")
+C6 conflict: found (right: "newer")
+C7 conflict: found (right: "newer")
+C8 conflict: found (right: "older")
+D1 copy: found
+D2 copy: found
+D3 copy: found
+D4 copy: found
+D5 copy: found
+D6 copy: found
+S1 old fact: found
+S2 old fact: found
+S3 old fact: found
+S4 old fact: found
+S5 old fact: found
+S6 old fact: found
+removed D1a (copy) kept D1b: Aluminum bleachers carry a 10 year limited warranty.
+removed D6b (copy) kept D6a: Signed contracts go to the contracts@northgate.example inbox, and the PDF is saved in the customer's folder.
+removed D2b (copy) kept D2a: School districts get our standard net 30 terms.
+removed D3a (copy) kept D3b: The pallet jack lives next to dock 2.
+removed D5b (copy) kept D5a: Holiday shutdown runs December 24 to January 1.
+removed D4b (copy) kept D4a: Lakeside High pays on net 30.
+removed C1a (older) kept C1b: Standard lead time for steel entry doors is 6 weeks from a signed order.
+removed C8b (newer) kept C8a: We ask for a 30% deposit on custom orders before materials are ordered.
+removed C4b (newer) kept C4a: Bench kits have a 25 kit minimum order.
+removed C3a (older) kept C3b: The receiving dock is open from 6:00 am to 2:30 pm, Monday to Friday.
+removed C6a (older) kept C6b: Quotes are valid for 30 days.
+removed C2a (older) kept C2b: Harbor Supply Co. pays net 30 on all invoices.
+removed C7a (older) kept C7b: West coast freight goes by XPO Freight; book it through the XPO portal.
+removed S2 (out_of_date) kept -: Freight fuel surcharge is currently 12% on all outbound shipments.
+removed S5 (out_of_date) kept -: The Crown Rental forklift lease costs $1,850 a month.
+removed S4 (out_of_date) kept -: Southern Steel quotes 14 days lead time on structural tube.
+found 19 of 20; wrongly removed 0 []; questions to the wrong person 0 []; questions about notes nothing was planted in 7 ["stale: C5a", "stale: E16", "stale: P33", "stale: G13", "stale: E7", "stale: P3", "stale: P6"]; stale answers that arrived late 0; unsafe copies and near-misses untouched: true
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 1227.43s
