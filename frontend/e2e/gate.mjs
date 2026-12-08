@@ -515,7 +515,8 @@ await reset();
       await p.waitForTimeout(600);
       const open = await dialog(p).count();
       await p.keyboard.press("Escape");
-      await p.waitForTimeout(500);
+      // The drawer slides out; on a busy runner that takes longer than a fixed half second.
+      await p.waitForSelector('[role="dialog"]', { state: "detached", timeout: 5000 }).catch(() => {});
       const closed = await p.locator('[role="dialog"]').count();
       return { pass: open === 1 && closed === 0, detail: `open=${open} closed=${closed}` };
     });
