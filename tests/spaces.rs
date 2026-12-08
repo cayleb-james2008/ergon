@@ -618,7 +618,8 @@ fn a_word_file_made_from_notes_leaves_the_word_file_and_not_the_notes() {
     let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
     // A letter written as notes and then made into Word, and a file that was already there made into PDF.
     execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "letter.md", "content": "# Thank you\n\nDear Harbor Dental, thank you."})).unwrap();
-    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "letter.md", "format": "docx"})).unwrap();
+    let said = execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "letter.md", "format": "docx"})).unwrap();
+    assert!(said.contains("only the working copy"), "the agent is told the notes go, so it does not promise them to anyone: {said}");
     execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "letter.md", "format": "pdf"})).unwrap();
     execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "terms.md", "format": "pdf"})).unwrap();
     assert!(folder.join("letter.md").exists(), "the notes are still there while the agent works, so a second format can be made from them");
@@ -627,7 +628,13 @@ fn a_word_file_made_from_notes_leaves_the_word_file_and_not_the_notes() {
     execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "warranty.md", "format": "pdf"})).unwrap();
     let pdf = ergon_rs::docs::pdf_to_text(std::fs::read(folder.join("warranty.pdf")).unwrap()).unwrap().0;
     assert!(!pdf.contains("warranty") && pdf.matches("Warranty").count() <= 2, "the title is the document's own and appears at the top and in the footer only: {pdf}");
+    // A file the person asked for by name is theirs to keep.
+    ergon_rs::space_files::note_task("save it twice: as packing.md so I can edit it, and as packing.docx to print");
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "packing.md", "content": "# Packing list\n\n- panels"})).unwrap();
+    let said = execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "packing.md", "format": "docx"})).unwrap();
+    assert!(!said.contains("working copy"), "{said}");
     drop(guard);
+    assert!(folder.join("packing.md").exists() && folder.join("packing.docx").exists(), "what the person asked to keep is kept");
     assert!(!folder.join("letter.md").exists(), "the notes the agent wrote for itself are not left in the shared folder");
     assert!(folder.join("letter.docx").exists() && folder.join("letter.pdf").exists() && folder.join("terms.pdf").exists());
     assert!(folder.join("terms.md").exists(), "a file that was there before is never removed");

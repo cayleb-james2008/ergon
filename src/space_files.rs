@@ -441,14 +441,20 @@ pub fn kept(sdir: &Path, sha: &str) -> Option<Vec<u8>> {
     std::fs::read(blob(sdir, sha)).ok()
 }
 
-/// A Word or PDF was just made from `rel`. When this run wrote that file itself (it was not in the folder before), it was only
-/// a stand-in and goes when the run ends, so the shared folder holds the document and not the notes behind it.
-pub fn note_helper(rel: &str) {
+/// A Word or PDF was just made from `rel`. When this run wrote that file itself (it was not in the folder before) and the
+/// person did not ask for it, it was only a stand-in and goes when the run ends, so the shared folder holds the document and
+/// not the notes behind it. True when it will go.
+pub fn note_helper(rel: &str) -> bool {
     CURRENT.with(|c| {
-        if let Some(run) = c.borrow().as_ref().filter(|r| !r.start.contains_key(rel)) {
-            run.helpers.lock().unwrap_or_else(|p| p.into_inner()).insert(rel.to_string());
+        let Some(run) = c.borrow().as_ref().filter(|r| !r.start.contains_key(rel)).cloned() else { return false };
+        // A file the person asked for by name, or asked for as Markdown, is theirs to keep.
+        let ask = run.task.lock().unwrap_or_else(|p| p.into_inner()).to_lowercase();
+        if ask.contains(&rel.to_lowercase()) || ask.contains(".md") || ask.contains("markdown") || ask.contains("text file") {
+            return false;
         }
-    });
+        run.helpers.lock().unwrap_or_else(|p| p.into_inner()).insert(rel.to_string());
+        true
+    })
 }
 
 /// The folder (`<root>/spaces/<id>`) of the space the agent on this thread is working in.

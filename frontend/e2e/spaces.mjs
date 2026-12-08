@@ -179,7 +179,7 @@ tmp = os.path.join(os.path.dirname(file), "." + os.path.basename(file) + ".part"
 with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
     if kind == "docx":
         z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
-        z.writestr("word/document.xml", '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Harbor quote</w:t></w:r></w:p><w:p><w:r><w:t>' + a + '</w:t></w:r></w:p></w:body></w:document>')
+        z.writestr("word/document.xml", '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Harbor quote</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>' + a + '</w:t></w:r></w:p></w:body></w:document>')
     else:
         z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>')
         z.writestr("xl/workbook.xml", '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Rates" sheetId="1" r:id="rId1"/></sheets></workbook>')
@@ -199,6 +199,7 @@ os.replace(tmp, file)
     await dana.getByRole("button", { name: "quote.docx" }).first().click();
     await canvas.getByRole("heading", { name: "Harbor quote" }).waitFor({ timeout: 15000 });
     const docChange = await canvas.locator("ins").filter({ hasText: "950" }).count();
+    const stray = (await canvas.innerText()).includes("**"); // the bold sentence was edited: no stray asterisks around it
     await shot(dana, "03f-kind-word");
     await dana.getByRole("tab", { name: "Changes" }).click();
     await dana.getByRole("button", { name: "prices.xlsx" }).first().click();
@@ -224,7 +225,7 @@ os.replace(tmp, file)
     await dana.getByRole("button", { name: "logo.svg", exact: true }).last().click();
     await canvas.getByText(/You are looking at the change/).waitFor({ timeout: 10000 });
     const older = await dana.waitForFunction(() => [...document.querySelectorAll("img")].some((i) => i.alt === "logo.svg" && /change=/.test(i.src) && !/side=before/.test(i.src) && i.naturalWidth > 0), null, { timeout: 15000 }).then(() => true, () => false);
-    return { pass: first && second && docChange > 0 && sheetChange > 0 && fresh === 0 && older, detail: `Word page with its edit marked (${docChange}), Excel sheet with its cell marked (${sheetChange}), a new picture has no Before / After (${fresh}), Before shows the old picture, an old change in History shows that picture (${older})` };
+    return { pass: first && second && docChange > 0 && !stray && sheetChange > 0 && fresh === 0 && older, detail: `Word page with its edit marked (${docChange}), Excel sheet with its cell marked (${sheetChange}), a new picture has no Before / After (${fresh}), Before shows the old picture, an old change in History shows that picture (${older})` };
   });
 
   await step("History opens a file at one of its changes, marked, with a way back and Put back", async () => {

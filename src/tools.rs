@@ -1685,10 +1685,9 @@ fn execute_tool_with_scope(
                 args["totals_row"].as_bool().unwrap_or(false),
             )?;
             let from = rel.trim_start_matches("./");
-            if from != out && [".md", ".markdown", ".txt", ".csv", ".tsv"].iter().any(|e| from.to_ascii_lowercase().ends_with(e)) {
-                crate::space_files::note_helper(from);
-            }
-            Ok(format!("wrote {out} ({bytes} bytes) — {label} made from {rel}, ready to share"))
+            let goes = from != out && [".md", ".markdown", ".txt", ".csv", ".tsv"].iter().any(|e| from.to_ascii_lowercase().ends_with(e)) && crate::space_files::note_helper(from);
+            let note = if goes { format!(" ({rel} was only the working copy: it is removed when you finish, so do not say it is kept or tell anyone to edit it)") } else { String::new() };
+            Ok(format!("wrote {out} ({bytes} bytes) — {label} made from {rel}, ready to share{note}"))
         }
         "write_document" => {
             let title = args["title"].as_str().ok_or("write_document needs args.title")?;

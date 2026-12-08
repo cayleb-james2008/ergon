@@ -30,6 +30,9 @@ const shapeOf = (line: string): Shape => {
   return { kind: "p", body: line };
 };
 
+/** A changed line is compared as plain words: a bold mark would be split by the edit and show as stray asterisks. */
+const plain = (s: string) => s.replace(/\*\*(.+?)\*\*/g, "$1").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1$2");
+
 /** One line as it reads in the page: `parts` carry the edits, or null when it is untouched/added/removed whole. */
 type Line = { shape: Shape; mark: "same" | "add" | "del" | "edit"; parts?: Part[]; cells?: Part[][] };
 function lineOf(e: Edit): Line[] {
@@ -37,9 +40,9 @@ function lineOf(e: Edit): Line[] {
   const [b, a] = [shapeOf(e.before), shapeOf(e.after)];
   if (b.kind === "row" && a.kind === "row") {
     const n = Math.max(b.cells.length, a.cells.length);
-    return [{ shape: a, mark: "edit", cells: Array.from({ length: n }, (_, i) => diffWords(b.cells[i] ?? "", a.cells[i] ?? "")) }];
+    return [{ shape: a, mark: "edit", cells: Array.from({ length: n }, (_, i) => diffWords(plain(b.cells[i] ?? ""), plain(a.cells[i] ?? ""))) }];
   }
-  if (b.kind === a.kind && "body" in b && "body" in a) return [{ shape: a, mark: "edit", parts: diffWords(b.body, a.body) }];
+  if (b.kind === a.kind && "body" in b && "body" in a) return [{ shape: a, mark: "edit", parts: diffWords(plain(b.body), plain(a.body)) }];
   return [{ shape: b, mark: "del" }, { shape: a, mark: "add" }];
 }
 
