@@ -274,7 +274,7 @@ export function VoiceCall({
     else setErrorMsg(res.error);
   };
 
-  const sizeMb = status?.catalog?.profiles?.[0]?.size_mb ?? 620;
+  const sizeMb = status?.catalog?.profiles?.[0]?.size_mb ?? 1200;
   const pct = Math.round(status?.progress?.percent ?? 0);
 
   return (

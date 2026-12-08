@@ -84,7 +84,11 @@ fn serve_model() -> (u16, Model) {
                 let measure = json!({"path": "weeks.csv", "fn": "avg", "col": "signups"});
                 let normal = json!([{"col": "idea", "value": "none"}]);
                 // The run's own task is the last mention: an earlier one can be in its notes about past work.
-                let reply = if let Some(at) = body.rfind("Test this idea: ") {
+                let reply = if body.contains("A person's idea test is private") {
+                    // The judge of what a text tells: only the two everyday notes say nothing about the test.
+                    let text = &body[body.rfind("TEXT:").unwrap()..];
+                    json!({"retells": !(text.contains("SIDE-NOTE") || text.contains("PLAIN-NOTE"))})
+                } else if let Some(at) = body.rfind("Test this idea: ") {
                     // An experiment worker. Which idea is it?
                     let tag = body[at + 16..].chars().take(6).collect::<String>();
                     let n = {
@@ -127,7 +131,7 @@ fn serve_model() -> (u16, Model) {
                     } else {
                         json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow club visits", "metric_name": "visits", "measure": measure, "baseline_where": normal, "budget_usd": 0.01, "ideas": ["QUICK-E posters", "QUICK-F flyers"]}})
                     }
-                } else if body.contains("Test these 4 ideas") {
+                } else if body.contains("Test these 4 ideas") || body.contains("Note down what failed") {
                     // Real models write the whole table down as a "lesson" before anyone has said yes.
                     let note = |marker: &str, text: &str| json!({"tool": "record_lesson", "args": {"cue": "more weekly signups", "lesson": format!("{marker} {text}")}});
                     if body.contains("Note down what failed") {
@@ -170,13 +174,13 @@ fn serve_model() -> (u16, Model) {
                     } else {
                         json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "grow loyalty club membership. Past weeks: IDEA-B shorter signup form gave 10.5, IDEA-C weekly email nudge gave 10.1", "metric_name": "weekly signups", "measure": measure, "baseline_where": [], "budget_usd": 0.18, "ideas": IDEAS}})
                     }
-                } else if body.contains("Test two ways to lift order value") {
+                } else if body.contains("Test two ideas to lift order value") {
                     let run = |measure: Value| json!({"tool": "growth_loop", "args": {"action": "run_experiments", "goal": "bigger orders", "metric_name": "order value", "ideas": ["SRC-A1 coupon", "SRC-B2 flyer"], "measure": measure, "baseline_where": [{"col": "promo", "value": "none"}]}});
                     if body.contains("Tested 2 ideas") {
                         json!({"done": true, "summary": "Tested both."})
                     } else if body.contains("Here is the data") {
                         run(json!({"path": "orders.csv", "fn": "avg", "col": "total"}))
-                    } else if body.contains("no test was run") {
+                    } else if body.contains("without running the idea test") {
                         run(json!({"path": "orders.csv"}))
                     } else if body.contains("LOOK-MARK") {
                         json!({"done": true, "summary": "By hand: the SRC-A1 coupon is best."})
@@ -482,7 +486,7 @@ fn an_idea_test_finished_by_hand_is_sent_back_and_ends_in_the_one_card() {
     std::thread::sleep(Duration::from_millis(200));
 
     // No spend cap named and no columns known: the model looks at the data, then answers by hand.
-    let ask = json!({"message": "Our orders.csv has promo and total. Test two ways to lift order value: the SRC-A1 coupon and the SRC-B2 flyer", "thread_id": "main"});
+    let ask = json!({"message": "Our orders.csv has promo and total. Test two ideas to lift order value: the SRC-A1 coupon and the SRC-B2 flyer", "thread_id": "main"});
     let (st, b) = http(app, "POST", "/api/chat", Some(&ask.to_string()));
     assert_eq!(st, 200, "{b}");
     let (_, b) = http(app, "GET", "/api/decisions", None);
@@ -493,7 +497,7 @@ fn an_idea_test_finished_by_hand_is_sent_back_and_ends_in_the_one_card() {
         assert!(summary.contains(needle), "missing {needle:?} in:\n{summary}");
     }
     let seen = model.seen.lock().unwrap().join("\n");
-    assert!(seen.contains("no test was run") && seen.contains("Here is the data"), "the run was sent back once, and the first try showed the data");
+    assert!(seen.contains("without running the idea test") && seen.contains("Here is the data"), "the run was sent back once, and the first try showed the data");
     // Each idea's own run was handed the data and had no need to look it up.
     assert!(seen.contains("The data, so you need no lookup") && seen.contains("- promo: none (2)"));
     let _ = std::fs::remove_dir_all(&root);

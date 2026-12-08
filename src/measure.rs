@@ -30,7 +30,7 @@ fn cell_text(v: &Value) -> String {
 }
 
 /// The columns and rows behind `spec`: a workspace file (`path`, `sheet`) or imported company data (`source`).
-fn rows(cfg: &Config, root: &Path, role: Role, spec: &Value) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+pub(crate) fn rows(cfg: &Config, root: &Path, role: Role, spec: &Value) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
     if let Some(source) = spec["source"].as_str() {
         if !role.can_manage_clients() {
             return Err("forbidden: role cannot read imported company data".into());

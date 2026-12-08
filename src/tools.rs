@@ -1700,7 +1700,11 @@ fn execute_tool_with_scope(
                 .or_else(|| args["content"].as_str())
                 .or_else(|| args["text"].as_str())
                 .ok_or("update_memory needs args.note")?;
-            skills::update_memory(cfg, note)
+            if crate::growth_engine::saw_results() && crate::growth_engine::card_waiting(&cfg.data_dir) {
+                skills::update_memory(cfg, &format!("{note} {}", crate::growth_engine::NOTE_MARK))
+            } else {
+                skills::update_memory(cfg, note)
+            }
         }
         other if other.starts_with("mcp.") => {
             let thread_id = args["_thread"].as_str().unwrap_or("");
@@ -1941,6 +1945,12 @@ pub fn execute_tool_full(
     if let Some(id) = library_tool_tried_as_app(cfg, ctx, name, args) {
         return Err(format!("'{id}' is a tool in your suite, not an outbound connector or app: call it by its own name, {id}, with its own arguments."));
     }
+    if let Some((words, source)) = crate::spaces::words_going_in(&ctx.root_data_dir, cfg, &ctx.person_id, name, args) {
+        crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
+        if let Some(bytes) = source.and_then(|p| std::fs::read(p).ok()) {
+            crate::growth_engine::hold_private_file(&cfg.data_dir, &bytes)?;
+        }
+    }
     match name {
         "list_plugins" => {
             let suite_filter = args["suite"].as_str().map(str::trim).unwrap_or("");
@@ -1976,6 +1986,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             })
         }
+        "use_app" => crate::app_route::execute(args),
         "connect_app" => crate::app_connect::connect(cfg, &ctx.root_data_dir, &ctx.person_id, args),
         "run_plugin_action" => {
             let pid = args["plugin_id"]
@@ -2111,7 +2122,7 @@ pub fn execute_tool_full(
                 return Err("those instructions contain something that looks like a secret".to_string());
             }
             let words = format!("{name}\n{}\n{instructions}", args["description"].as_str().unwrap_or(""));
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
             let mut lib = ctx.library.lock().unwrap();
             let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
             lib.save(&ctx.root_data_dir);
@@ -2132,26 +2143,37 @@ pub fn execute_tool_full(
             Ok(format!("goal is now {}", g.status))
         }
         "read_company_memory" => {
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            if args["tidied"].as_bool() == Some(true) {
+                // Notes the nightly check took out, with the way back, which is not in the tool line (the prompt has no room).
+                let allowed = company_db::allowed_client_ids_for_memory(&ctx.root_data_dir, &ctx.person_id, role);
+                return Ok(serde_json::json!({"tidied": crate::memory_keeper::tidied(&ctx.root_data_dir, role, &allowed), "put_back": "write_company_memory with {\"restore\": \"<id>\"} puts one back"}).to_string());
+            }
             let query = args["query"].as_str().map(|s| s.trim().to_ascii_lowercase()).unwrap_or_default();
             let entries = company_entries(ctx, |text| text.contains(&query));
-            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             Ok(serde_json::json!({ "role": role.as_str(), "count": entries.len(), "entries": entries }).to_string())
         }
         "write_company_memory" => {
+            if let Some(id) = args["restore"].as_str() {
+                let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+                let note = crate::memory_keeper::restore(&ctx.root_data_dir, role, id).map_err(|(_, m)| m)?;
+                return Ok(serde_json::json!({"ok": true, "entry": note.to_json()}).to_string());
+            }
             let category = args["category"].as_str().unwrap_or("fact");
             let scope = args["scope"].as_str().unwrap_or("company");
             let content = args["content"]
                 .as_str()
                 .ok_or("write_company_memory needs args.content")?;
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, content)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, content)?;
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-            let entry = company_db::add_company_memory(
+            let entry = company_db::add_company_memory_from(
                 &ctx.root_data_dir,
                 role,
                 &ctx.person_id,
                 category,
                 scope,
                 content,
+                "agent",
             )
             .map_err(|(_, msg)| msg)?;
             Ok(serde_json::json!({
@@ -2166,6 +2188,11 @@ pub fn execute_tool_full(
         }
         "date_math" => date_math(&args),
         "board" => {
+            // Everyone on the floor reads the board.
+            let words = ["title", "details"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
+            if !words.is_empty() && matches!(args["action"].as_str(), Some("save" | "set_status")) {
+                crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
+            }
             let root = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2187,13 +2214,34 @@ pub fn execute_tool_full(
         "space" => {
             // A post is read by every member's agent.
             if let Some(text) = args["text"].as_str().or(args["message"].as_str()) {
-                crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, text)?;
+                crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, text)?;
+            }
+            // Sharing a folder shows what is already in it.
+            if args["action"].as_str() == Some("share") {
+                let mut folders = vec![cfg.workspace_dir.join(args["folder"].as_str().unwrap_or(""))];
+                while let Some(folder) = folders.pop() {
+                    for e in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                        // Links are not followed, so a loop cannot keep this going.
+                        if e.file_type().is_ok_and(|t| t.is_dir()) {
+                            folders.push(e.path());
+                        } else if let Ok(file) = std::fs::read(e.path()) {
+                            if crate::growth_engine::is_private_file(&cfg.data_dir, &file) {
+                                crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &String::from_utf8_lossy(&file))?;
+                            }
+                            crate::growth_engine::hold_private_file(&cfg.data_dir, &file)?;
+                        }
+                    }
+                }
             }
             crate::spaces::tool(ctx, args)
         }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
+        }
+        "company_app" => {
+            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+            crate::appkit::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
         }
         "tally_imported" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
@@ -2238,6 +2286,12 @@ pub fn execute_tool_full(
             let report =
                 tool_builder::verify_and_test_tool_for(&ctx.root_data_dir, &cfg.data_dir, &params, &source, &tests)?;
             Ok(report.to_json().to_string())
+        }
+        "find_tool" => {
+            let root = Config { data_dir: ctx.root_data_dir.clone(), workspace_dir: ctx.root_data_dir.join("workspace"), memory_path: ctx.root_data_dir.join("memory.md"), model_base_url: cfg.model_base_url.clone(), model_id: cfg.model_id.clone(), api_key: cfg.api_key.clone() };
+            let company = crate::tool_vet::Company::load(&root);
+            let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
+            crate::tool_vet::run(cfg, &company, &ctx.person_id, admin, args, &crate::tool_vet::Sources::live())
         }
         "learn_task" => {
             let task = args["task"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("learn_task needs args.task")?;
@@ -2541,7 +2595,7 @@ pub fn execute_tool_full(
         }
         "record_lesson" => {
             let text = ["cue", "lesson", "evidence"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join(" ");
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &text)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &text)?;
             let lesson = crate::harness_memory::record_lesson(
                 &ctx.root_data_dir,
                 &ctx.person_id,
@@ -2569,7 +2623,7 @@ pub fn execute_tool_full(
         }
         "improve_library_item" => {
             let words = ["description", "instructions", "source", "note"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
-            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2591,47 +2645,6 @@ pub fn execute_tool_full(
         "swarm" | "post_message" | "read_board" | "swarm_wait" => {
             crate::swarm::execute_swarm_tool(cfg, ctx, name, args)
                 .unwrap_or_else(|| Err(format!("unknown swarm tool '{name}'")))
-        }
-        "spawn_sub_session" => {
-            let v = crate::session_manager::spawn_sub_session(cfg, args)?;
-            Ok(v.to_string())
-        }
-        "list_sub_sessions" => {
-            let v = crate::session_manager::list_sub_sessions(cfg);
-            Ok(v.to_string())
-        }
-        "post_session_board" => {
-            let from = args["from_session"]
-                .as_str()
-                .or_else(|| args["_thread"].as_str())
-                .unwrap_or("main");
-            let to = args["to_session"].as_str().unwrap_or("main");
-            let rank = args["rank"].as_str();
-            let tag = args["tag"].as_str().unwrap_or("update");
-            let text = args["text"]
-                .as_str()
-                .or_else(|| args["message"].as_str())
-                .ok_or("post_session_board needs args.text")?;
-            let msg = crate::session_manager::post_board_message(
-                &cfg.data_dir,
-                from,
-                to,
-                rank,
-                tag,
-                text,
-            )?;
-            Ok(serde_json::json!({ "ok": true, "message": msg.to_json() }).to_string())
-        }
-        "read_session_board" => {
-            let since = args["since"].as_u64().unwrap_or(0);
-            let limit = args["limit"].as_u64().unwrap_or(50) as usize;
-            let (head, msgs) = crate::session_manager::read_board_since(&cfg.data_dir, since, limit);
-            let arr: Vec<Value> = msgs.iter().map(|m| m.to_json()).collect();
-            Ok(serde_json::json!({ "ok": true, "head": head, "messages": arr }).to_string())
-        }
-        "send_to_sub_session" => {
-            let v = crate::session_manager::send_to_sub_session(cfg, args)?;
-            Ok(v.to_string())
         }
         "memory_retain" => {
             let mut patched = args.clone();
@@ -2701,7 +2714,13 @@ pub fn execute_tool_full(
             Ok(out.to_string())
         }
         "growth_loop" => {
-            let action = args["action"].as_str().unwrap_or("list_bottlenecks");
+            const COMPARE: &str = "To compare ideas call {\"action\": \"run_experiments\", \"goal\", \"metric_name\", \"ideas\": [...], \"budget_usd\", \"measure\": {...}, \"baseline_where\": [...]}.";
+            let action = match args["action"].as_str() {
+                Some(a) => a,
+                // Settings with no action get told how to call it: an empty listing reads as "the test found nothing".
+                None if args.as_object().is_some_and(|o| o.keys().any(|k| !k.starts_with('_'))) => return Err(format!("growth_loop did nothing: it needs \"action\". {COMPARE}")),
+                None => "list_bottlenecks",
+            };
             let out = match action {
                 "list_bottlenecks" => json!({
                     "ok": true,
@@ -2710,7 +2729,7 @@ pub fn execute_tool_full(
                 }),
                 "create_bottleneck" => {
                     let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["north_star_metric"].as_str().unwrap_or(""));
-                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &shown)?;
                     let bn = crate::growth_engine::upsert_bottleneck(
                         &ctx.root_data_dir,
                         args["id"].as_str(),
@@ -2742,7 +2761,7 @@ pub fn execute_tool_full(
                 }
                 "create_experiment" => {
                     let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["hypothesis"].as_str().unwrap_or(""));
-                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &shown)?;
                     let variants: Vec<String> = args["variants"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2782,6 +2801,12 @@ pub fn execute_tool_full(
                             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
                             let picks = crate::measure::like_for_like(&args["where"], &e.measure["baseline_where"]);
                             let m = crate::measure::measure(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks)?;
+                            // An idea with no rows of its own must not borrow the normal ones (a real run did, and showed +0%).
+                            if e.measure["baseline_rows"].as_u64() == Some(m.rows as u64)
+                                && crate::measure::measure_without(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks, std::slice::from_ref(&e.measure["baseline_where"])).map_or(true, |own| own.rows == 0)
+                            {
+                                return Err("those are the normal rows, not this idea's. If the data holds no rows for this idea, record no number: say so and finish.".to_string());
+                            }
                             crate::measure::agrees(&args["metric_after"], &m)?;
                             Some((m, picks))
                         }
@@ -2806,6 +2831,17 @@ pub fn execute_tool_full(
                         exp.measure["rows"] = json!(m.rows);
                     }
                     json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "suggest_ideas" => {
+                    let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+                    if !role.can_manage_clients() {
+                        return Err("forbidden: only managers can look at the company's numbers".to_string());
+                    }
+                    let owner = crate::growth_ideas::Owner { id: &ctx.person_id, dir: &cfg.data_dir, events: None };
+                    match crate::growth_ideas::look(cfg, &ctx.root_data_dir, &owner, crate::records::now_millis(), true) {
+                        Ok(cards) => json!({ "ok": true, "ideas": cards, "next": "Each idea is a \"Try this?\" card on your person's Today list; a yes starts the test. Tell them what you found in one line each, or that nothing is worth trying yet." }),
+                        Err(e) => json!({ "ok": true, "ideas": [], "note": e }),
+                    }
                 }
                 "run_experiments" => {
                     let ideas: Vec<String> = args["ideas"]
@@ -2848,7 +2884,7 @@ pub fn execute_tool_full(
                 }
                 "share_breakthrough" => {
                     let shown = ["title", "summary", "prompt_template"].map(|k| args[k].as_str().unwrap_or("")).join(" ");
-                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
+                    crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &shown)?;
                     let roles: Vec<String> = args["target_roles"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2871,7 +2907,7 @@ pub fn execute_tool_full(
                     )?;
                     json!({ "ok": true, "breakthrough": item.to_json() })
                 }
-                other => return Err(format!("unknown growth_loop action: {other}")),
+                other => return Err(format!("unknown growth_loop action: {other}. {COMPARE}")),
             };
             Ok(out.to_string())
         }
@@ -3074,7 +3110,7 @@ pub fn execute_tool_full(
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or("")))
+                .map(|s| format!("- {}{}", if s["later"] == true { format!("{}: ", it_desk::later_label(s["id"].as_str().unwrap_or(""))) } else { String::new() }, s["text"].as_str().unwrap_or("")))
                 .collect();
             Ok(format!(
                 "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on their Today list. Checklist they see:\n{}",

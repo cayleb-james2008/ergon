@@ -9,7 +9,7 @@ import { Empty, SectionTitle } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, fileUploadBody, MAX_UPLOAD_BYTES } from "@/lib/api";
 
-type CompanyFile = { path: string; name: string; size: number; mtime_ms: number; ext: string; author?: string; roles?: string[]; category?: string | null; sorting?: boolean };
+type CompanyFile = { path: string; name: string; size: number; mtime_ms: number; ext: string; author?: string; mine?: boolean; roles?: string[]; category?: string | null; sorting?: boolean };
 type Removed = { path: string; name: string; removed_ms: number; size?: number };
 type Table = { source: string; rows: number; category?: string | null; sorting?: boolean; imported_ms?: number };
 
@@ -186,7 +186,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
                               {f.roles && f.roles.length > 0 && (
                                 <span className="inline-flex shrink-0 items-center gap-1 text-sm font-normal text-ink-2">
                                   <Lock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                                  {f.roles.join(", ")} only
+                                  {f.mine ? `You and ${f.roles.join(", ")}` : `${f.roles.join(", ")} only`}
                                 </span>
                               )}
                             </span>

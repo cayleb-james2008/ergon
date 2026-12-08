@@ -2295,8 +2295,8 @@ pub fn handle_inbound_mcp_with_auth(
                     let category = args["category"].as_str().unwrap_or("fact");
                     let scope = args["scope"].as_str().unwrap_or("company");
                     let content = args["content"].as_str().unwrap_or("");
-                    match crate::growth_engine::may_share(root_data_dir, &cfg.data_dir, person_id, content).map_err(|m| (403, m)).and_then(|_| {
-                        company_db::add_company_memory(root_data_dir, ctx.role, person_id, category, scope, content)
+                    match crate::growth_engine::may_share(root_data_dir, cfg, person_id, content).map_err(|m| (403, m)).and_then(|_| {
+                        company_db::add_company_memory_from(root_data_dir, ctx.role, person_id, category, scope, content, "app")
                     }) {
                         Ok(entry) => serde_json::to_string_pretty(&json!({
                             "ok": true,

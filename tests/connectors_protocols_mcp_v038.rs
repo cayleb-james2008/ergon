@@ -955,8 +955,8 @@ for line in sys.stdin:
 
     // System prompt dynamically lists enabled MCP tools!
     let prompt = system_prompt(&td.cfg, &[]);
-    assert!(prompt.contains("mcp.pytools.echo_note"), "{prompt}");
-    assert!(prompt.contains("mcp.crmhttp.crm_lookup"), "{prompt}");
+    assert!(prompt.contains("pytools: echo_note"), "{prompt}");
+    assert!(prompt.contains("crmhttp: crm_lookup"), "{prompt}");
 
     // Call stdio MCP tool -> spotlighted & secret redacted!
     let stdio_res = execute_tool(

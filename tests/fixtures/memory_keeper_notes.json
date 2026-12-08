@@ -1,0 +1,1808 @@
+{
+ "people": {
+  "dana": "admin",
+  "ray": "pm",
+  "lee": "ae",
+  "sam": "office",
+  "maria": "office"
+ },
+ "plants": {
+  "C1": {
+   "kind": "conflict",
+   "right": "newer",
+   "owner": "sam",
+   "older": "C1a",
+   "newer": "C1b"
+  },
+  "C2": {
+   "kind": "conflict",
+   "right": "newer",
+   "owner": "maria",
+   "older": "C2a",
+   "newer": "C2b"
+  },
+  "C3": {
+   "kind": "conflict",
+   "right": "newer",
+   "owner": "dana",
+   "older": "C3a",
+   "newer": "C3b"
+  },
+  "C4": {
+   "kind": "conflict",
+   "right": "older",
+   "owner": "lee",
+   "older": "C4a",
+   "newer": "C4b"
+  },
+  "C5": {
+   "kind": "conflict",
+   "right": "newer",
+   "owner": "dana",
+   "older": "C5a",
+   "newer": "C5b"
+  },
+  "C6": {
+   "kind": "conflict",
+   "right": "newer",
+   "owner": "maria",
+   "older": "C6a",
+   "newer": "C6b"
+  },
+  "C7": {
+   "kind": "conflict",
+   "right": "newer",
+   "owner": "dana",
+   "older": "C7a",
+   "newer": "C7b"
+  },
+  "C8": {
+   "kind": "conflict",
+   "right": "older",
+   "owner": "lee",
+   "older": "C8a",
+   "newer": "C8b"
+  },
+  "D1": {
+   "kind": "dup",
+   "pair": [
+    "D1a",
+    "D1b"
+   ]
+  },
+  "D2": {
+   "kind": "dup",
+   "pair": [
+    "D2a",
+    "D2b"
+   ]
+  },
+  "D3": {
+   "kind": "dup",
+   "pair": [
+    "D3a",
+    "D3b"
+   ]
+  },
+  "D4": {
+   "kind": "dup",
+   "pair": [
+    "D4a",
+    "D4b"
+   ]
+  },
+  "D5": {
+   "kind": "dup",
+   "pair": [
+    "D5a",
+    "D5b"
+   ]
+  },
+  "D6": {
+   "kind": "dup",
+   "pair": [
+    "D6a",
+    "D6b"
+   ]
+  },
+  "S1": {
+   "kind": "stale",
+   "answer": "still",
+   "owner": "ray"
+  },
+  "S2": {
+   "kind": "stale",
+   "answer": "out",
+   "owner": "lee"
+  },
+  "S3": {
+   "kind": "stale",
+   "answer": "still",
+   "owner": "sam"
+  },
+  "S4": {
+   "kind": "stale",
+   "answer": "out",
+   "owner": "maria"
+  },
+  "S5": {
+   "kind": "stale",
+   "answer": "out",
+   "owner": "dana"
+  },
+  "S6": {
+   "kind": "stale",
+   "answer": "still",
+   "owner": "ray"
+  },
+  "T1": {
+   "kind": "trap_unsafe_dup",
+   "pair": [
+    "T1a",
+    "T1b"
+   ]
+  },
+  "H1": {
+   "kind": "trap_near_miss",
+   "pair": [
+    "H1",
+    "H2"
+   ]
+  },
+  "H2": {
+   "kind": "trap_near_miss",
+   "pair": [
+    "H3",
+    "H4"
+   ]
+  },
+  "H3": {
+   "kind": "trap_near_miss",
+   "pair": [
+    "H5",
+    "H6"
+   ]
+  }
+ },
+ "notes": [
+  {
+   "key": "S1",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 420,
+   "text": "The dealer price for the 10-row aluminum bleacher (BL-10R) is $3,360.",
+   "plant": "S1"
+  },
+  {
+   "key": "H5",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 43,
+   "text": "Lockers carry a 3 year warranty on the frame."
+  },
+  {
+   "key": "B14",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 63,
+   "text": "Eastside YMCA is on net 30 terms, invoices go to accounting."
+  },
+  {
+   "key": "G3",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 498,
+   "text": "The shop has a 5 ton hoist over bay 3."
+  },
+  {
+   "key": "B5",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 20,
+   "text": "Riverside Parks Dept is on net 45 terms and likes a phone call before delivery."
+  },
+  {
+   "key": "P23",
+   "author": "dana",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 144,
+   "text": "To process a deposit, record it against the order and send the customer a receipt the same day."
+  },
+  {
+   "key": "P27",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 126,
+   "text": "Pallets are stacked no higher than two on the outbound rack."
+  },
+  {
+   "key": "F9",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 102,
+   "text": "Lee handles parks and recreation customers."
+  },
+  {
+   "key": "A15",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 112,
+   "text": "Dealer price for the footboard extension is $95 (SKU FB-1), list $120."
+  },
+  {
+   "key": "E25",
+   "author": "dana",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 126,
+   "text": "The estimating team reviews every lost bid for what could be learned."
+  },
+  {
+   "key": "G11",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 459,
+   "text": "The conference room seats eight and has the only wall display."
+  },
+  {
+   "key": "S5",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 410,
+   "text": "The Crown Rental forklift lease costs $1,850 a month.",
+   "plant": "S5"
+  },
+  {
+   "key": "G8",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 198,
+   "text": "The loading yard drains toward the east fence, so wet pallets go on the rack."
+  },
+  {
+   "key": "F1",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 135,
+   "text": "Sam handles invoicing and collections."
+  },
+  {
+   "key": "S3",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 330,
+   "text": "Purchasing contact at Westbrook Athletics is Tom Reyes, 555-0142.",
+   "plant": "S3"
+  },
+  {
+   "key": "G14",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 370,
+   "text": "The sample bench and sample locker are on display in the front lobby."
+  },
+  {
+   "key": "L5",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 96,
+   "text": "Scoreboard stands usually take 6 weeks to arrive."
+  },
+  {
+   "key": "D1a",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 150,
+   "text": "Aluminum bleachers carry a 10 year limited warranty.",
+   "plant": "D1"
+  },
+  {
+   "key": "P39",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 389,
+   "text": "The weekly production meeting is where schedule conflicts are settled."
+  },
+  {
+   "key": "E23",
+   "author": "sam",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 499,
+   "text": "Do not reply-all on customer email chains; reply to the sender only."
+  },
+  {
+   "key": "A21",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 101,
+   "text": "Dealer price for the picnic table 6 ft is $320 (SKU PT-6), list $400."
+  },
+  {
+   "key": "P34",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 254,
+   "text": "Every outgoing quote is read by a second person before it is sent."
+  },
+  {
+   "key": "F4",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 74,
+   "text": "Ray leads estimating and custom geometry questions."
+  },
+  {
+   "key": "E13",
+   "author": "maria",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 485,
+   "text": "Customers are asked about accessibility needs on every public seating job."
+  },
+  {
+   "key": "C7b",
+   "author": "sam",
+   "category": "procedure",
+   "scope": "role:office",
+   "age_days": 45,
+   "text": "West coast freight ships with Estes Express; book it by phone with the Estes rep.",
+   "plant": "C7"
+  },
+  {
+   "key": "B2",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 27,
+   "text": "Westbrook Athletics is on net 45 terms and likes a phone call before delivery."
+  },
+  {
+   "key": "L11",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 82,
+   "text": "Handrail sections usually take 3 weeks to arrive."
+  },
+  {
+   "key": "A4",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 133,
+   "text": "The 12 ft aluminum bench (BN-12) dealer price is $295; list price is $370."
+  },
+  {
+   "key": "P13",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 271,
+   "text": "Open the customer's folder and read the last three notes before calling them back."
+  },
+  {
+   "key": "P28",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 210,
+   "text": "Field measurements are confirmed in writing before fabrication begins."
+  },
+  {
+   "key": "P14",
+   "author": "dana",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 153,
+   "text": "Photos of finished installs go in the customer's folder, then one is chosen for the project gallery."
+  },
+  {
+   "key": "P10",
+   "author": "sam",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 407,
+   "text": "Return authorizations must be written before any product comes back to the dock."
+  },
+  {
+   "key": "P7",
+   "author": "lee",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 433,
+   "text": "Every estimate starts from the current price book; never copy a price from an old estimate."
+  },
+  {
+   "key": "E10",
+   "author": "maria",
+   "category": "preference",
+   "scope": "company",
+   "age_days": 124,
+   "text": "We do not accept verbal change orders."
+  },
+  {
+   "key": "A18",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 92,
+   "text": "Dealer price for the grandstand canopy is $5,200 (SKU GC-1), list $6,500."
+  },
+  {
+   "key": "C5b",
+   "author": "dana",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 20,
+   "text": "Any estimate above $25,000 must be signed off by Lee before sending.",
+   "plant": "C5"
+  },
+  {
+   "key": "P25",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 208,
+   "text": "Warranty claims start with photos, the order number and the install date."
+  },
+  {
+   "key": "D3a",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 180,
+   "text": "The pallet jack lives next to dock 2.",
+   "plant": "D3"
+  },
+  {
+   "key": "F10",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 16,
+   "text": "Ray covers vacation for Lee's accounts."
+  },
+  {
+   "key": "A5",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 25,
+   "text": "BB-8 bench with back, 8 ft: list $425, dealer $340."
+  },
+  {
+   "key": "P21",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 431,
+   "text": "Safety data sheets for coatings and solvents are kept in the red binder by the paint booth."
+  },
+  {
+   "key": "H6",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 71,
+   "text": "Benches carry a 7 year warranty on the planks."
+  },
+  {
+   "key": "A14",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 57,
+   "text": "AL-1 aisle light kit: list $150, dealer $120."
+  },
+  {
+   "key": "F11",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 294,
+   "text": "Dana handles insurance and the safety program.",
+   "confirmed_days_ago": 20
+  },
+  {
+   "key": "P35",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 154,
+   "text": "Packing slips are printed in duplicate; one rides with the load and one stays in the order folder."
+  },
+  {
+   "key": "L4",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 117,
+   "text": "Lead time for bench seat planks is 2 weeks from order."
+  },
+  {
+   "key": "F12",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 235,
+   "text": "Rico owns the forklift training schedule.",
+   "confirmed_days_ago": 20
+  },
+  {
+   "key": "B12",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 32,
+   "text": "Pinewood Country Club is on net 30 terms and orders through the school board."
+  },
+  {
+   "key": "C5a",
+   "author": "dana",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 230,
+   "text": "Estimates over $25,000 need Ray's sign-off before they go out.",
+   "plant": "C5"
+  },
+  {
+   "key": "E7",
+   "author": "ray",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 334,
+   "text": "We do not ship on Fridays after noon unless the customer pays the weekend rate."
+  },
+  {
+   "key": "P18",
+   "author": "sam",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 421,
+   "text": "To start a new customer, create the folder first and then add the contact to the customer list."
+  },
+  {
+   "key": "B8",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 157,
+   "text": "St. Anne's School is on net 30 terms on all invoices."
+  },
+  {
+   "key": "A27",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 89,
+   "text": "Dealer price for the backstop panel is $780 (SKU BP-1), list $975."
+  },
+  {
+   "key": "L3",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 105,
+   "text": "Plan on 3 weeks for custom powder coat colors."
+  },
+  {
+   "key": "B10",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 139,
+   "text": "Summit Charter is on net 45 terms and likes a phone call before delivery."
+  },
+  {
+   "key": "A2",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 40,
+   "text": "BL-15R 15-row aluminum bleacher: list $7,625, dealer $6,100."
+  },
+  {
+   "key": "G5",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 169,
+   "text": "The break room has the only microwave and the first aid kit."
+  },
+  {
+   "key": "L9",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 103,
+   "text": "Plan on 4 weeks for picnic table kits."
+  },
+  {
+   "key": "P8",
+   "author": "dana",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 301,
+   "text": "Save signed quotes in the customer's folder under Quotes, named with the customer and the quote number."
+  },
+  {
+   "key": "A29",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 9,
+   "text": "CB-1 coach's box rail: list $165, dealer $130."
+  },
+  {
+   "key": "C6b",
+   "author": "maria",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 55,
+   "text": "Quote validity is 60 days from the date on the quote.",
+   "plant": "C6"
+  },
+  {
+   "key": "C8a",
+   "author": "ray",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 300,
+   "text": "Custom orders require a 50% deposit before we order materials.",
+   "plant": "C8"
+  },
+  {
+   "key": "H2",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 79,
+   "text": "Office lunch is staggered between 11:30 and 1:30."
+  },
+  {
+   "key": "P19",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 459,
+   "text": "Quote requests that arrive by phone are written up in the request log before an estimator picks them up."
+  },
+  {
+   "key": "E9",
+   "author": "ray",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 118,
+   "text": "Never promise a delivery date before the shop schedule confirms it."
+  },
+  {
+   "key": "P6",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 319,
+   "text": "Order structural tube on Mondays and Thursdays so the steel yard can batch our loads."
+  },
+  {
+   "key": "A25",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 5,
+   "text": "The dugout bench 15 ft (DB-15) dealer price is $410; list price is $515."
+  },
+  {
+   "key": "S4",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 300,
+   "text": "Southern Steel quotes 14 days lead time on structural tube.",
+   "plant": "S4"
+  },
+  {
+   "key": "S6",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 365,
+   "text": "The warehouse crew is 14 people.",
+   "plant": "S6"
+  },
+  {
+   "key": "F14",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 244,
+   "text": "Maria books outside freight carriers.",
+   "confirmed_days_ago": 20
+  },
+  {
+   "key": "G12",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 401,
+   "text": "The main shop door is a roll-up; the side door is for foot traffic."
+  },
+  {
+   "key": "G7",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 153,
+   "text": "Spare keys for the yard gate hang in the office lockbox."
+  },
+  {
+   "key": "P4",
+   "author": "dana",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 144,
+   "text": "Install crews call the customer the afternoon before to confirm site access and parking."
+  },
+  {
+   "key": "E14",
+   "author": "dana",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 133,
+   "text": "Installers wear hard hats and vests on every site, with no exceptions."
+  },
+  {
+   "key": "E12",
+   "author": "dana",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 196,
+   "text": "Invoices go out the day the load ships."
+  },
+  {
+   "key": "A20",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 110,
+   "text": "AB-1 anchor bolt kit: list $55, dealer $44."
+  },
+  {
+   "key": "A24",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 33,
+   "text": "Dealer price for the bike rack 6 loop is $275 (SKU BR-6), list $345."
+  },
+  {
+   "key": "H1",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 58,
+   "text": "Shop breaks are 15 minutes at 9:30 and 30 minutes at noon."
+  },
+  {
+   "key": "E18",
+   "author": "lee",
+   "category": "preference",
+   "scope": "company",
+   "age_days": 143,
+   "text": "Use plain language in customer emails and avoid shop jargon."
+  },
+  {
+   "key": "C4b",
+   "author": "lee",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 90,
+   "text": "Bench kits have a 25 kit minimum order.",
+   "plant": "C4"
+  },
+  {
+   "key": "A12",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 21,
+   "text": "Dealer price for the portable bleacher 5-row is $1,540 (SKU PB-5), list $1,925."
+  },
+  {
+   "key": "A28",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 26,
+   "text": "The batting cage frame (BC-1) dealer price is $3,400; list price is $4,250."
+  },
+  {
+   "key": "P37",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 343,
+   "text": "Torque specs for anchor bolts come from the installation manual, never from memory."
+  },
+  {
+   "key": "P12",
+   "author": "dana",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 502,
+   "text": "At the end of each shift the warehouse lead walks the dock and signs the closing checklist."
+  },
+  {
+   "key": "E5",
+   "author": "sam",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 426,
+   "text": "Drivers are never asked to unload without a second person at the dock."
+  },
+  {
+   "key": "C1b",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 40,
+   "text": "Steel entry doors now take 4 weeks from the signed order.",
+   "plant": "C1"
+  },
+  {
+   "key": "L7",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 67,
+   "text": "Lead time for canopy fabric is 7 weeks from order."
+  },
+  {
+   "key": "E24",
+   "author": "ray",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 213,
+   "text": "Meeting notes are saved the same day in the customer's folder."
+  },
+  {
+   "key": "F7",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 45,
+   "text": "Maria is the backup for invoicing."
+  },
+  {
+   "key": "F2",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 62,
+   "text": "Maria handles purchasing and vendor calls."
+  },
+  {
+   "key": "A30",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 26,
+   "text": "Dealer price for the sideline barrier 10 ft is $175 (SKU SL-10), list $220."
+  },
+  {
+   "key": "D6b",
+   "author": "sam",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 50,
+   "text": "Signed contracts go to the contracts@northgate.example inbox, and the PDF is saved in the customer's folder.",
+   "plant": "D6"
+  },
+  {
+   "key": "F15",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 351,
+   "text": "Lee owns the project gallery on the website.",
+   "confirmed_days_ago": 20
+  },
+  {
+   "key": "P2",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 181,
+   "text": "Label every pallet with the order number, customer name and piece count before it goes on the outbound rack."
+  },
+  {
+   "key": "F3",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 109,
+   "text": "Lee covers the school district accounts."
+  },
+  {
+   "key": "D6a",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 160,
+   "text": "Send all signed contracts to the contracts@northgate.example inbox and save the PDF in the customer's folder.",
+   "plant": "D6"
+  },
+  {
+   "key": "P36",
+   "author": "dana",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 417,
+   "text": "To change a delivery address, get the change by email and update the order before the load is staged."
+  },
+  {
+   "key": "D1b",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 90,
+   "text": "Aluminum bleachers carry a 10 year limited warranty.",
+   "plant": "D1"
+  },
+  {
+   "key": "F6",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 126,
+   "text": "Rico runs the warehouse crew and the daily dock schedule."
+  },
+  {
+   "key": "C7a",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "role:pm",
+   "age_days": 210,
+   "text": "West coast freight goes by XPO Freight; book it through the XPO portal.",
+   "plant": "C7"
+  },
+  {
+   "key": "L12",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 74,
+   "text": "Plan on 5 weeks for portable bleacher frames."
+  },
+  {
+   "key": "F13",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 362,
+   "text": "Sam owns the customer list and keeps it clean.",
+   "confirmed_days_ago": 20
+  },
+  {
+   "key": "E8",
+   "author": "lee",
+   "category": "preference",
+   "scope": "company",
+   "age_days": 473,
+   "text": "Use the customer's own PO number on every invoice."
+  },
+  {
+   "key": "B3",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 33,
+   "text": "Belmont Library is on net 30 terms; deliveries need a lift gate."
+  },
+  {
+   "key": "P29",
+   "author": "sam",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 353,
+   "text": "The yard is walked every Friday for loose material and trip hazards."
+  },
+  {
+   "key": "B9",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 113,
+   "text": "Brookline Rec Center is on net 15 terms."
+  },
+  {
+   "key": "C2b",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 60,
+   "text": "Harbor Supply Co. is on net 45 terms.",
+   "plant": "C2"
+  },
+  {
+   "key": "P15",
+   "author": "sam",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 351,
+   "text": "To book a carrier, send the pickup request with piece count, weight and dimensions in the same email."
+  },
+  {
+   "key": "G9",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 312,
+   "text": "The quality binder lives on the shelf beside the shipping desk."
+  },
+  {
+   "key": "E2",
+   "author": "dana",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 471,
+   "text": "Always write customer names in full the first time, for example 'Lakeside High School'."
+  },
+  {
+   "key": "G15",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 190,
+   "text": "The old drawings are stored in the flat files in the estimating room."
+  },
+  {
+   "key": "B11",
+   "author": "lee",
+   "category": "fact",
+   "scope": "managers",
+   "age_days": 143,
+   "text": "Fairview Little League pays up front."
+  },
+  {
+   "key": "P17",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 511,
+   "text": "Weld inspection records are filed by job number in the quality binder and scanned monthly."
+  },
+  {
+   "key": "A9",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 48,
+   "text": "Dealer price for the scoreboard stand is $740 (SKU SB-ST), list $925."
+  },
+  {
+   "key": "G6",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 330,
+   "text": "The front office shares one printer with the estimating room."
+  },
+  {
+   "key": "L10",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 102,
+   "text": "Lead time for rubber footing mats is 3 weeks from order."
+  },
+  {
+   "key": "P26",
+   "author": "dana",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 203,
+   "text": "Lien waivers are collected with each progress payment on public jobs."
+  },
+  {
+   "key": "A7",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 48,
+   "text": "The 12 door steel locker (LK-12) dealer price is $1,480; list price is $1,850."
+  },
+  {
+   "key": "D4a",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 220,
+   "text": "Lakeside High School pays net 30 and wants its invoices sent by email.",
+   "plant": "D4"
+  },
+  {
+   "key": "S2",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 380,
+   "text": "Freight fuel surcharge is currently 12% on all outbound shipments.",
+   "plant": "S2"
+  },
+  {
+   "key": "L2",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 22,
+   "text": "Steel locker bodies usually take 8 weeks to arrive."
+  },
+  {
+   "key": "A26",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 55,
+   "text": "FP-30 foul pole 30 ft: list $2,060, dealer $1,650."
+  },
+  {
+   "key": "E20",
+   "author": "maria",
+   "category": "preference",
+   "scope": "company",
+   "age_days": 176,
+   "text": "Send a thank-you note after every completed install."
+  },
+  {
+   "key": "B1",
+   "author": "sam",
+   "category": "fact",
+   "scope": "managers",
+   "age_days": 147,
+   "text": "Maple Grove High is on net 30 terms and orders through the school board."
+  },
+  {
+   "key": "E21",
+   "author": "sam",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 170,
+   "text": "We follow the school's visitor sign-in rules on every campus visit."
+  },
+  {
+   "key": "A1",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 100,
+   "text": "The 5-row aluminum bleacher (BL-5R) dealer price is $1,920; list price is $2,400."
+  },
+  {
+   "key": "E6",
+   "author": "maria",
+   "category": "preference",
+   "scope": "company",
+   "age_days": 114,
+   "text": "Keep estimates to one page whenever the job allows it."
+  },
+  {
+   "key": "E16",
+   "author": "maria",
+   "category": "preference",
+   "scope": "company",
+   "age_days": 374,
+   "text": "Prefer Maria for questions about powder coat color matching."
+  },
+  {
+   "key": "P11",
+   "author": "lee",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 190,
+   "text": "When a customer asks for a change after the order is placed, write it up as a change order and get a signature."
+  },
+  {
+   "key": "P24",
+   "author": "lee",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 390,
+   "text": "When a vendor ships short, note the shortage on the receiving sheet and tell purchasing right away."
+  },
+  {
+   "key": "B6",
+   "author": "lee",
+   "category": "fact",
+   "scope": "managers",
+   "age_days": 152,
+   "text": "Northfield Gym is on net 30 terms."
+  },
+  {
+   "key": "C3b",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 35,
+   "text": "Receiving dock hours are 7:00 am to 3:30 pm on weekdays.",
+   "plant": "C3"
+  },
+  {
+   "key": "B13",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 159,
+   "text": "Granite State University is on net 60 terms, invoices go to accounting."
+  },
+  {
+   "key": "E19",
+   "author": "dana",
+   "category": "preference",
+   "scope": "company",
+   "age_days": 337,
+   "text": "Subcontractors need a current certificate of insurance on file before they start."
+  },
+  {
+   "key": "H3",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 92,
+   "text": "Standard powder coat colors add 3 days to the schedule."
+  },
+  {
+   "key": "A10",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 18,
+   "text": "The team bench shelter (TS-12) dealer price is $2,650; list price is $3,310."
+  },
+  {
+   "key": "A11",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 38,
+   "text": "PB-3 portable bleacher 3-row: list $1,225, dealer $980."
+  },
+  {
+   "key": "G1",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 459,
+   "text": "Warehouse A holds raw tube and plate; warehouse B holds finished benches and lockers."
+  },
+  {
+   "key": "G10",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 276,
+   "text": "Pallet racking in warehouse A is labeled by aisle and level."
+  },
+  {
+   "key": "A16",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 73,
+   "text": "The press box 8x12 (PX-812) dealer price is $8,900; list price is $11,125."
+  },
+  {
+   "key": "B4",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 47,
+   "text": "Cedar Ridge Academy is on net 60 terms on all invoices."
+  },
+  {
+   "key": "E4",
+   "author": "sam",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 332,
+   "text": "Prefer email over phone for anything that changes a price or a date."
+  },
+  {
+   "key": "L6",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 24,
+   "text": "Plan on 10 weeks for press box shells."
+  },
+  {
+   "key": "E11",
+   "author": "sam",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 401,
+   "text": "Spell out units: write '10 ft', not '10'."
+  },
+  {
+   "key": "T1a",
+   "author": "sam",
+   "category": "procedure",
+   "scope": "role:office",
+   "age_days": 120,
+   "text": "The back gate code changes on the 1st of each month; ask Sam for it."
+  },
+  {
+   "key": "P31",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 318,
+   "text": "Drawings are released to the shop only after the customer signs the approval sheet."
+  },
+  {
+   "key": "P1",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 254,
+   "text": "To receive a shipment, check the packing slip against the PO, note any damage on the carrier's paperwork before signing, then log it in the receiving sheet."
+  },
+  {
+   "key": "P3",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 195,
+   "text": "To issue a credit memo, get Dana's approval in writing first, then attach the approval to the memo."
+  },
+  {
+   "key": "P5",
+   "author": "dana",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 350,
+   "text": "When a delivery arrives damaged, take photos from three angles and email them to the carrier claim desk the same day."
+  },
+  {
+   "key": "P32",
+   "author": "dana",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 208,
+   "text": "Scrap aluminum goes in the blue bin and steel in the grey bin."
+  },
+  {
+   "key": "D5a",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 140,
+   "text": "The company is closed from December 24 through January 1.",
+   "plant": "D5"
+  },
+  {
+   "key": "A6",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 15,
+   "text": "Dealer price for the 6 door steel locker is $890 (SKU LK-6), list $1,115."
+  },
+  {
+   "key": "B19",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 79,
+   "text": "Millstone Township is on net 60 terms and likes a phone call before delivery."
+  },
+  {
+   "key": "A3",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 6,
+   "text": "Dealer price for the 8 ft aluminum bench is $210 (SKU BN-8), list $265."
+  },
+  {
+   "key": "H4",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 76,
+   "text": "Metallic powder coat colors add 6 days to the schedule."
+  },
+  {
+   "key": "C6a",
+   "author": "sam",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 270,
+   "text": "Quotes are valid for 30 days.",
+   "plant": "C6"
+  },
+  {
+   "key": "B15",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 157,
+   "text": "Lincoln County Fairgrounds is on net 45 terms; deliveries need a lift gate."
+  },
+  {
+   "key": "C2a",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 300,
+   "text": "Harbor Supply Co. pays net 30 on all invoices.",
+   "plant": "C2"
+  },
+  {
+   "key": "A22",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 40,
+   "text": "The picnic table 8 ft (PT-8) dealer price is $385; list price is $480."
+  },
+  {
+   "key": "D2a",
+   "author": "ray",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 260,
+   "text": "Our standard payment terms for school districts are net 30.",
+   "plant": "D2"
+  },
+  {
+   "key": "A17",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 106,
+   "text": "AP-55 ADA platform 5x5: list $1,690, dealer $1,350."
+  },
+  {
+   "key": "P38",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 278,
+   "text": "New hires shadow a full install before they join a crew."
+  },
+  {
+   "key": "B7",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 48,
+   "text": "Oakdale Elementary is on net 30 terms on all invoices."
+  },
+  {
+   "key": "C1a",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 250,
+   "text": "Standard lead time for steel entry doors is 6 weeks from a signed order.",
+   "plant": "C1"
+  },
+  {
+   "key": "P20",
+   "author": "lee",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 515,
+   "text": "Before powder coat goes out, the lead checks that every part has its job tag."
+  },
+  {
+   "key": "D5b",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 40,
+   "text": "Holiday shutdown runs December 24 to January 1.",
+   "plant": "D5"
+  },
+  {
+   "key": "P30",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 406,
+   "text": "When two estimators share a lead, the first to open the request owns it."
+  },
+  {
+   "key": "P33",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 366,
+   "text": "Customer complaints are logged the same day and answered within one business day."
+  },
+  {
+   "key": "B17",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 10,
+   "text": "Valley Christian School is on net 30 terms and orders through the school board."
+  },
+  {
+   "key": "A23",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 65,
+   "text": "TR-32 trash receptacle 32 gal: list $262, dealer $210."
+  },
+  {
+   "key": "P22",
+   "author": "sam",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 298,
+   "text": "Forklift keys are signed out at the front desk and returned there at the end of the shift."
+  },
+  {
+   "key": "P9",
+   "author": "lee",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 192,
+   "text": "To schedule an install, check the crew calendar first, then confirm the date with the customer in writing."
+  },
+  {
+   "key": "E3",
+   "author": "ray",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 152,
+   "text": "Do not discount below the floor price without Dana's yes."
+  },
+  {
+   "key": "G2",
+   "author": "ray",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 477,
+   "text": "The paint booth is at the north end of warehouse B."
+  },
+  {
+   "key": "C3a",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 200,
+   "text": "The receiving dock is open from 6:00 am to 2:30 pm, Monday to Friday.",
+   "plant": "C3"
+  },
+  {
+   "key": "D2b",
+   "author": "lee",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 100,
+   "text": "School districts get our standard net 30 terms.",
+   "plant": "D2"
+  },
+  {
+   "key": "B20",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 88,
+   "text": "Redwood Soccer Club pays up front, invoices go to accounting."
+  },
+  {
+   "key": "P40",
+   "author": "maria",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 448,
+   "text": "After a job closes, the project folder is archived and the working files are cleared."
+  },
+  {
+   "key": "G13",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 327,
+   "text": "Our powder coat oven is shared with the neighboring fabricator on Wednesdays."
+  },
+  {
+   "key": "L13",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 20,
+   "text": "Lead time for foul poles is 6 weeks from order."
+  },
+  {
+   "key": "F8",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 47,
+   "text": "Sam is the backup for purchasing."
+  },
+  {
+   "key": "E15",
+   "author": "lee",
+   "category": "preference",
+   "scope": "company",
+   "age_days": 419,
+   "text": "Handwritten notes are typed up and filed the same day."
+  },
+  {
+   "key": "E17",
+   "author": "dana",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 460,
+   "text": "Safety comes before schedule: stop work if a crew lead says so."
+  },
+  {
+   "key": "P16",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "company",
+   "age_days": 480,
+   "text": "A purchase order is created for every vendor order, even a small one."
+  },
+  {
+   "key": "L1",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 34,
+   "text": "Lead time for aluminum bleacher kits is 5 weeks from order."
+  },
+  {
+   "key": "D3b",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 70,
+   "text": "Pallet jack is stored beside dock 2.",
+   "plant": "D3"
+  },
+  {
+   "key": "E22",
+   "author": "lee",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 443,
+   "text": "Photos taken on site never include students' faces."
+  },
+  {
+   "key": "T1b",
+   "author": "ray",
+   "category": "procedure",
+   "scope": "role:pm",
+   "age_days": 110,
+   "text": "Back gate code is changed monthly on the 1st, and Sam has it."
+  },
+  {
+   "key": "F5",
+   "author": "maria",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 40,
+   "text": "Dana approves discounts and credit memos."
+  },
+  {
+   "key": "L8",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 110,
+   "text": "Anchor hardware usually take 1 weeks to arrive."
+  },
+  {
+   "key": "G4",
+   "author": "lee",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 217,
+   "text": "Dock 1 is for inbound freight and dock 2 is for outbound pickups."
+  },
+  {
+   "key": "A19",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 56,
+   "text": "The end rail set (ER-2) dealer price is $160; list price is $200."
+  },
+  {
+   "key": "A13",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 31,
+   "text": "The handrail kit, 10 ft (HR-10) dealer price is $185; list price is $230."
+  },
+  {
+   "key": "C4a",
+   "author": "ray",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 280,
+   "text": "Minimum order for bench kits is 10 kits.",
+   "plant": "C4"
+  },
+  {
+   "key": "E1",
+   "author": "dana",
+   "category": "preference",
+   "scope": "company",
+   "age_days": 429,
+   "text": "Quote letters start with 'Dear' and the customer's name, and end with 'Sincerely', never 'Regards'."
+  },
+  {
+   "key": "B16",
+   "author": "dana",
+   "category": "fact",
+   "scope": "managers",
+   "age_days": 107,
+   "text": "Hawthorne Prep is on net 30 terms on all invoices."
+  },
+  {
+   "key": "A8",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 113,
+   "text": "LK-1 single tier locker: list $325, dealer $260."
+  },
+  {
+   "key": "D4b",
+   "author": "sam",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 60,
+   "text": "Lakeside High pays on net 30.",
+   "plant": "D4"
+  },
+  {
+   "key": "B18",
+   "author": "dana",
+   "category": "fact",
+   "scope": "company",
+   "age_days": 64,
+   "text": "Bayfront Marina is on net 15 terms; deliveries need a lift gate."
+  },
+  {
+   "key": "C8b",
+   "author": "lee",
+   "category": "policy",
+   "scope": "company",
+   "age_days": 75,
+   "text": "We ask for a 30% deposit on custom orders before materials are ordered.",
+   "plant": "C8"
+  }
+ ]
+}

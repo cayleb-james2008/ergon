@@ -18,13 +18,16 @@ macro_rules! lock_file {
 }
 
 pub mod agent_identity;
+pub mod appkit;
 pub mod app_connect;
 pub mod site;
 pub mod box_api;
 pub mod tailnet;
 pub mod trust;
 pub mod app_relay;
+pub mod app_route;
 mod asked;
+pub mod approval_groups;
 pub mod audit_bundle;
 pub mod auth;
 pub mod backup;
@@ -50,6 +53,7 @@ pub mod file_history;
 pub mod filing;
 pub mod goal_loops;
 pub mod growth_engine;
+pub mod growth_ideas;
 pub mod harness_memory;
 pub mod harness_steward;
 pub mod hindsight_dates;
@@ -77,6 +81,7 @@ pub use llm::{
 };
 pub mod logging;
 pub mod measure;
+pub mod memory_keeper;
 pub mod mcp;
 pub mod allowance;
 pub mod model_gate;
@@ -88,6 +93,7 @@ pub mod plugin_registry;
 pub mod plugins;
 pub mod preset;
 pub mod tool_registry;
+pub mod tool_vet;
 pub mod private_evals;
 pub mod phone;
 pub mod proactive_offers;
@@ -108,7 +114,6 @@ pub mod phish;
 pub mod playbooks;
 pub mod service;
 pub mod server;
-pub mod session_manager;
 pub mod sigstore;
 pub mod signal_triggers;
 pub mod support_tickets;
@@ -150,6 +155,7 @@ pub mod update;
 pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
+pub mod voice_phonon_pack;
 pub mod voice_vocab;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
@@ -1199,6 +1205,8 @@ pub struct ChatMessage {
     pub typed: bool,
     /// A reply written after reading content from outside.
     pub outside: bool,
+    /// A reply written with idea test results in front of the model.
+    pub ideas: bool,
     /// In a shared space: the person who wrote this, or whose agent did.
     pub by: Option<String>,
 }
@@ -1215,6 +1223,7 @@ impl ChatMessage {
             swarm_id: None,
             typed: false,
             outside: false,
+            ideas: false,
             by: None,
         }
     }
@@ -1224,6 +1233,7 @@ impl ChatMessage {
             "by": self.by,
             "typed": self.typed,
             "outside": self.outside,
+            "ideas": self.ideas,
             "id": self.id,
             "role": self.role,
             "content": self.content,
@@ -1351,6 +1361,7 @@ pub fn thread_from_json(v: &Value) -> Option<Thread> {
                     swarm_id,
                     typed: m["typed"].as_bool() == Some(true),
                     outside: m["outside"].as_bool() == Some(true),
+                    ideas: m["ideas"].as_bool() == Some(true),
                     by: m["by"].as_str().map(str::to_string),
                 });
             }
@@ -1547,36 +1558,6 @@ impl Store {
         id
     }
 
-    pub fn create_sub_session(
-        &mut self,
-        title: &str,
-        scope: &str,
-        rank: Option<&str>,
-        initial_task: &str,
-    ) -> (String, Value) {
-        self.ensure_main_session();
-        let id = new_thread_id();
-        let mut messages = Vec::new();
-        if !initial_task.trim().is_empty() {
-            messages.push(ChatMessage::simple("user", initial_task.trim()));
-        }
-        let t = Thread {
-            id: id.clone(),
-            title: truncate(title.trim(), 80),
-            kind: "sub_chat".to_string(),
-            parent_session_id: Some("main".to_string()),
-            rank: rank.map(str::to_string),
-            status: "active".to_string(),
-            summary: String::new(),
-            scope: truncate(scope.trim(), 160),
-            messages,
-        };
-        let summary_val = thread_summary_json(&t);
-        self.threads.push(t);
-        self.save();
-        (id, summary_val)
-    }
-
     pub fn set_thread_status(&mut self, id: &str, status: &str) {
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == id) {
             t.status = status.to_string();
@@ -1740,6 +1721,7 @@ impl Store {
                 swarm_id,
                 typed: false,
                 outside: role == "assistant" && tripwire::read_outside(),
+                ideas: role == "assistant" && tripwire::saw_ideas(),
                 by: space_files::current_person(),
             });
             if t.messages.len() > MAX_LIVE_MESSAGES + 100 {
@@ -1780,13 +1762,22 @@ impl Store {
     /// Whether a reply that `history_json` would still show the model was
     /// written after reading outside content.
     pub fn history_read_outside(&self, thread_id: &str) -> bool {
+        self.recent_replies(thread_id, |m| m.outside)
+    }
+
+    /// The same for replies written with idea test results in front of the model.
+    pub fn history_saw_ideas(&self, thread_id: &str) -> bool {
+        self.recent_replies(thread_id, |m| m.ideas)
+    }
+
+    fn recent_replies(&self, thread_id: &str, is: impl Fn(&ChatMessage) -> bool) -> bool {
         self.threads.iter().find(|t| t.id == thread_id).is_some_and(|t| {
             t.messages
                 .iter()
                 .rev()
                 .filter(|m| matches!(m.role.as_str(), "user" | "assistant" | "error"))
                 .take(13)
-                .any(|m| m.outside)
+                .any(is)
         })
     }
 
@@ -2278,30 +2269,6 @@ fn system_prompt_for_session(
         growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
     ) + &playbooks::render_for_prompt(&root_dir, task);
     let method_pack_block = library::render_method_pack_for_prompt();
-    let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
-        Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
-        Some(tid) => {
-            let store = Store::load(&cfg.data_dir.join("threads.json"));
-            if let Some(t) = store.threads.iter().find(|t| t.id == tid) {
-                if t.kind == "main" {
-                    session_manager::render_main_coordination_prompt(&cfg.data_dir)
-                } else if t.rank.is_some() || !t.scope.is_empty() {
-                    session_manager::render_sub_chat_prompt(
-                        tid,
-                        t.parent_session_id.as_deref().unwrap_or("main"),
-                        &t.scope,
-                        t.rank.as_deref(),
-                    )
-                } else {
-                    // A person's own chat is not a worker: nothing to report to `main`.
-                    String::new()
-                }
-            } else {
-                String::new()
-            }
-        }
-        None => String::new(),
-    };
     let subagents: Vec<&library::LibraryItem> = suite_items
         .iter()
         .filter(|i| i.kind == "subagent")
@@ -2323,15 +2290,16 @@ fn system_prompt_for_session(
         }
     }
     if !kept_mcp.is_empty() {
-        suite_block.push_str("\n         MCP TOOLS (call like any tool, by full mcp.<server_id>.<tool_name> id):\n");
+        suite_block.push_str("\n         MORE APPS, by their tools (use_app {\"app\": \"<name before the colon>\", \"action\": \"<tool>\", \"args\": {...}}):\n");
         for (full_name, desc, param_keys) in kept_mcp {
             let params = param_keys
                 .iter()
                 .map(|p| format!("\"{p}\": \"...\""))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let (server, tool) = full_name.trim_start_matches("mcp.").split_once('.').unwrap_or(("", &full_name));
             suite_block.push_str(&format!(
-                "         - {full_name} {{{params}}}: {desc}\n"
+                "         - {server}: {tool} {{{params}}}: {desc}\n"
             ));
         }
     }
@@ -2343,7 +2311,7 @@ fn system_prompt_for_session(
     }
     let plugins_summary = plugins::prompt_summary(&cfg.data_dir);
     if !plugins_summary.is_empty() {
-        suite_block.push_str("\n         DEFAULT APP PLUGINS (Google Workspace, Microsoft 365/Outlook, Business Apps & On-Device Local):\n");
+        suite_block.push_str("\n         APPS (use_app {\"app\": \"<name>\", \"action\": \"<action>\", \"args\": {...}}; Google Workspace, Microsoft 365/Outlook, Business Apps & On-Device Local):\n");
         suite_block.push_str(&plugins_summary);
         suite_block.push('\n');
     }
@@ -2377,7 +2345,6 @@ fn system_prompt_for_session(
         Some(false) => " This chat already handed recurring work to you: if this message changes how it is done, fix that tool with improve_library_item (add a test for the change) and run it again; do not build a second tool or just edit the file.",
         Some(true) => LEARN_BUILD,
         None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
-        None if task.is_some_and(is_idea_test) && !growth_engine::in_batch() => IDEA_FIRST,
         None => "",
     };
     // The turn after the agent asked how long a job takes by hand: only chat text carries over, so the answer is pointed out here.
@@ -2398,7 +2365,9 @@ fn system_prompt_for_session(
         let mut asked: Vec<Value> = records::load_decisions(&cfg.data_dir).into_iter().filter(|d| now.saturating_sub(d["ts"].as_u64().unwrap_or(0)) < 7 * 86_400_000).collect();
         asked.sort_by_key(|d| d["resolved_ts"].as_u64().or(d["ts"].as_u64()).unwrap_or(0));
         for d in asked.iter().rev().take(6) {
-            let what = truncate(d["summary"].as_str().unwrap_or(""), 120);
+            // A waiting idea test card is named, not quoted: its results are for the person.
+            let growth = d["status"] == "pending" && d["kind"].as_str().is_some_and(|k| k.starts_with("growth_"));
+            let what = if growth { "the idea test card".to_string() } else { truncate(d["summary"].as_str().unwrap_or(""), 120) };
             match d["status"].as_str() {
                 Some("approved") => today_line.push_str(&format!("\nYour person answered YES to \"{what}\": {}", truncate(d["outcome"].as_str().unwrap_or(""), 160))),
                 Some("denied") => today_line.push_str(&format!("\nYour person answered NO to \"{what}\": nothing was done, and it is NOT waiting any more")),
@@ -2412,10 +2381,10 @@ fn system_prompt_for_session(
         .find(|n| remote_tunnel::is_node_connected(&n.id))
         .map(|n| format!("Their computer \"{}\" is connected. Their own files and shared drives are there, not in the workspace: reach them with desktop_action find_files and read_file. Before you make a quote, an invoice or another paper this company makes often, find and read their own written rules and template for it (find_files \"quote\") and follow them: discounts, delivery charges and terms are there, not in the price list. A mail from their own company inviting them to install Ergon is how they got you: it is used, real and needs no answer.\n", truncate(&contracts::scrub_user_text(&n.name), 60)))
         .unwrap_or_default();
-    let mailbox_line: String = [("microsoft", "outlook-mail search_mail or read_inbox, outlook-calendar list_events"), ("google", "google-gmail read_inbox, google-calendar list_events")]
+    let mailbox_line: String = [("microsoft", "app \"Outlook\", action search_mail or read_inbox; list_events for the calendar"), ("google", "app \"Gmail\", action read_inbox; app \"Google Calendar\", action list_events")]
         .iter()
         .filter_map(|(suite, how)| plugin_cloud::connected_account_label(&cfg.data_dir, suite).map(|account| {
-            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with run_plugin_action ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
+            format!("Their own mail and calendar are connected: {}. When they mention a mail, a customer's request or a meeting, look there first with use_app ({how}), not in the company records. A supplier who writes about the orders of a company means your person's own company, the one they buy for: match the item to their jobs, and do not look for that company among the customers.\n", contracts::scrub_user_text(&account))
         }))
         .collect();
     let signin_line: String = task
@@ -2429,10 +2398,8 @@ fn system_prompt_for_session(
         "\nTheir email is not connected, so nothing can be sent from Ergon yet: call an email you write a draft, never \"ready to send\", and say once that connecting their email in Settings, under Connections, lets you send it after their yes."
     } else if !connectors::mail_send_enabled() {
         "\nSending from Ergon is switched off for this company, so nothing can go out from here: call an email you write a draft for them to send from their own mail, and never ask for a yes to send it."
-    } else if own_address {
-        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
     } else {
-        "\nWhen they ask you to reply, send or tell someone by email, call run_plugin_action send_mail with the whole message: it is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
+        "\nWhen they ask you to reply, send or tell someone by email, call use_app {\"app\": \"email\", \"action\": \"send_mail\", \"args\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}} with the whole message: it goes from their own mailbox, whichever kind this company has, and is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
@@ -2446,7 +2413,7 @@ fn system_prompt_for_session(
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
-         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
@@ -2458,15 +2425,19 @@ fn system_prompt_for_session(
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}{idea_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
             engagement_block = engagement_block,
+            idea_block = if !growth_engine::in_batch() && task.is_some_and(growth_engine::wants_idea_test) {
+                "\n\n         IDEA TEST: if your person is asking which of several ideas works, or to try or compare them, your first step is growth_loop run_experiments. It tries the ideas side by side, works the numbers out itself and puts the result card in front of them. Whatever they said about which rows count (completed orders only, this year only) goes in measure.where. Do not work the comparison out by hand."
+            } else {
+                ""
+            },
             lessons_block = lessons_block,
             hindsight_block = hindsight_block,
             method_pack_block = method_pack_block,
-            session_block = session_block,
             identity_block = identity_block,
             program_tools = program_tools,
             tools_a = tool_registry::prompt_lines(0),
@@ -2513,18 +2484,6 @@ fn system_prompt_for_session(
 /// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
 const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file; by_hand_minutes if they said how long it takes by hand) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
 const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
-
-const IDEA_FIRST: &str = " This request asks you to test or compare ideas: if there is data to measure them on, call growth_loop run_experiments as your first step with every idea as worded (send measure {\"path\": the file} alone and the answer shows you the columns); do not work any idea's number out by hand, Ergon does the numbers and posts the one card.";
-const IDEA_RETRY: &str = "Your person asked you to test ideas, and no test was run. Do not answer with your own table: call growth_loop run_experiments now with every idea as worded. Send measure {\"path\": the file} alone if you have not seen the columns yet, and Ergon shows them. Ergon works every number out and posts the one card with each idea's rule and row count. If there is no data to measure them on, say what is missing.";
-
-/// "Test four ways to raise X", "which of these works best": a request to compare ideas, not to do one of them.
-fn is_idea_test(task: &str) -> bool {
-    let t = task.to_lowercase();
-    let word = |w: &str| t.split(|c: char| !c.is_alphanumeric()).any(|x| x == w);
-    let compare = ["test", "try", "compare", "experiment", "trial"].iter().any(|w| word(w)) || t.contains("which of these") || t.contains("which one works");
-    let ideas = ["ideas", "ways", "options", "approaches", "promos", "promo", "promotions", "variants", "versions"].iter().any(|w| word(w)) || t.contains("which of these") || t.contains("which promo");
-    compare && ideas && !t.starts_with("growth experiment")
-}
 
 fn is_new_recurring_work(task: &str) -> bool {
     let t = task.to_lowercase();
@@ -2678,6 +2637,8 @@ pub struct WriteLedger {
     pub seen: String,
     /// Tool results alone (not the person's words): a status in the answer must be one of these.
     pub tools_seen: String,
+    /// An idea test was started, or an idea's rows were recorded.
+    pub idea_step: bool,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -3379,18 +3340,24 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
+        "find_tool" => "Looking for a free tool that does this".to_string(),
         "import_records" => "Importing older company data".to_string(),
         "tally_imported" => "Adding up imported data".to_string(),
         "date_math" => "Checking the dates".to_string(),
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
             Some("categorize") => "Filing a company file".to_string(),
+            Some("share") => "Choosing who sees a company file".to_string(),
             Some("delete") => "Removing a company file".to_string(),
             Some("restore") => "Putting a company file back".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
             _ => "Looking through the company files".to_string(),
         },
         "board" => "Checking the warehouse board".to_string(),
+        "company_app" => match args["action"].as_str() {
+            Some("build") => "Building a company app".to_string(),
+            _ => "Looking up how company apps are built".to_string(),
+        },
         "query_company_db" => "Looking through the company records".to_string(),
         "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {
@@ -3935,8 +3902,7 @@ fn run_loop(
     // Looks the model asked for together in one reply: they run one after another with no model call between.
     let mut queued: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
     let mut claim_checked = false;
-    // Idea tests: whether one ran, and whether a run that finished without one has been sent back already.
-    let (mut ran_batch, mut idea_checked) = (false, false);
+    let mut sent_to_idea_test = false;
     let mut last_tool = String::new();
     let mut lookups = 0usize;
     let mut reads = 0usize;
@@ -4188,16 +4154,16 @@ fn run_loop(
                     continue;
                 }
             }
-            // Asked to test ideas and about to finish with none run: the test is what ends in the one card, so one more chance.
-            if !ran_batch
-                && !idea_checked
-                && !growth_engine::in_batch()
-                && is_idea_test(task)
-                && steps.iter().any(|s| ["query_table", "query_company_db", "read_file", "clean_dataset"].iter().any(|t| s.strip_prefix("Tool: ") == Some(t)))
-            {
-                idea_checked = true;
+            // Asked to try ideas against each other, a model sometimes does the sums itself and stops.
+            let worker = growth_engine::in_batch();
+            if label.is_none() && !sent_to_idea_test && !ledger.idea_step && (worker || growth_engine::wants_idea_test(task)) {
+                sent_to_idea_test = true;
                 messages.push(json!({ "role": "assistant", "content": reply.to_string() }));
-                messages.push(json!({ "role": "user", "content": IDEA_RETRY }));
+                messages.push(json!({ "role": "user", "content": if worker {
+                    "You are finishing without recording this idea's rows. If rows in the data belong to this idea, call growth_loop record_experiment_result with experiment_id and where now. If none do, finish again and say so."
+                } else {
+                    "You are about to finish without running the idea test. If your person asked which of several ideas works, or to try or compare them, call growth_loop run_experiments now, using what you already looked up for measure and baseline_where. If they asked for something else, if these ideas were already tested in this chat, or if you first need their spend cap or data from them, finish again with the same answer."
+                }}));
                 discard_draft(live, thread_id);
                 continue;
             }
@@ -4283,6 +4249,7 @@ fn run_loop(
         let mut args = reply["args"].clone();
         tools::strip_server_keys(&mut args);
         let tool = tool_registry::route(tool, &mut args);
+        let (tool, via) = app_route::route(cfg, ctx, tool, &mut args);
         if is_cancelled(live) {
             return Err("run cancelled by user".to_string());
         }
@@ -4441,9 +4408,6 @@ fn run_loop(
                             Ok(r) => {
                                 read_cache.invalidate_if_mutated(&tool);
                                 read_cache.record(&tool, &args, local_steps, &r);
-                                if matches!(tool.as_str(), "spawn_sub_session" | "send_to_sub_session") {
-                                    store.lock().unwrap().reload();
-                                }
                                 (r, true)
                             }
                             Err(e) => {
@@ -4460,10 +4424,18 @@ fn run_loop(
         if !ok {
             queued.clear();
         }
+        // The way into an app that was used is remembered; one that failed hands the same ask to the next way.
+        if let Some(v) = via.as_ref().filter(|_| ok || app_route::broke(&result_text)) {
+            app_route::note(&ctx.root_data_dir, v, ok);
+            if let Some(next) = (!ok).then(|| app_route::next_call(cfg, ctx, v)).flatten() {
+                queued.push_front(next);
+            }
+        }
         if ok && held {
             ledger.ok_steps += 1;
         } else if ok {
             ledger.ok_steps += 1;
+            ledger.idea_step |= tool == "growth_loop" && matches!(args["action"].as_str(), Some("run_experiments" | "record_experiment_result"));
             if ledger.seen.len() < 400_000 && tool != "emit_ui_card" {
                 ledger.seen.push(' ');
                 ledger.seen.push_str(&format!("{result_text} {args}").to_lowercase());
@@ -4471,6 +4443,7 @@ fn run_loop(
                 ledger.tools_seen.push_str(&result_text.to_lowercase());
             }
             credit_writes(ledger, cfg, &tool, &args, &result_text, dynamic_skills);
+            growth_engine::keep_private(&cfg.data_dir, &cfg.workspace_dir, &ledger.written);
             // A skill installed mid-run is callable from the very
             // next step (the dispatcher re-reads the suite) — so the
             // honesty gate must credit it too, or an honest run gets
@@ -4485,7 +4458,6 @@ fn run_loop(
                     dynamic_skills.insert(rest.split(':').next().unwrap_or(rest).to_string());
                 }
             }
-            ran_batch |= tool == "growth_loop" && args["action"].as_str() == Some("run_experiments");
             if tool == "swarm" {
                 if let Some(id) = args["profile"].as_str().filter(|_| ok) {
                     if !ledger.used_artifacts.iter().any(|a| a == id) {
@@ -4688,11 +4660,20 @@ fn run_loop(
                         question = t.to_string();
                     }
                     let lines: Vec<String> = d["payload"]["steps"].as_array().or_else(|| d["steps"].as_array()).into_iter().flatten()
-                        .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
+                        .map(|s| format!("- {}{}", if s["later"] == true { format!("{}: ", it_desk::later_label(s["id"].as_str().unwrap_or(""))) } else { String::new() }, s["text"].as_str().unwrap_or(""))).collect();
                     if !lines.is_empty() {
                         detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
                     }
                 }
+            }
+            // Plain rows for a web app are told apart by their own values and answered together (see `approval_groups`).
+            let held = (tool == "invoke_connector")
+                .then(|| records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())))
+                .flatten();
+            let group = held.as_ref().and_then(approval_groups::key);
+            if let (Some(_), Some(d)) = (&group, &held) {
+                question = d["summary"].as_str().unwrap_or(&question).to_string();
+                detail = None;
             }
             let mut card = ui_cards::permission_gate_card(
                 &decision_id,
@@ -4703,8 +4684,9 @@ fn run_loop(
                 risk_tier,
                 detail.or(diff_preview),
             );
-            if let contracts::UiCard::PermissionGateCard { yes, .. } = &mut card {
+            if let contracts::UiCard::PermissionGateCard { yes, group: g, .. } = &mut card {
                 *yes = yes_label;
+                *g = group.unwrap_or_default();
             }
             let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
             if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
@@ -5539,6 +5521,10 @@ fn run_agent_inner(
         provenance,
         secrets,
     });
+    // Results this chat's earlier replies or the person's private notes carry are in front of this run too.
+    if store.lock().unwrap().history_saw_ideas(thread_id) || std::fs::read_to_string(&cfg.memory_path).is_ok_and(|m| m.contains(growth_engine::NOTE_MARK)) {
+        tripwire::note_ideas();
+    }
     if let Some(words) = options.asked.as_deref().filter(|_| !from_pipeline && !is_resuming) {
         let read_before = store.lock().unwrap().history_read_outside(thread_id);
         tripwire::mark_asked(words, task, read_before);
@@ -6083,7 +6069,8 @@ fn run_agent_inner(
     for c in &loop_out.ui_cards {
         let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, &assistant_msg_id, c);
     }
-    if thread_id != "main" && !summary.trim().is_empty() && !task.starts_with(proactive_offers::UNASKED) {
+    // Idea test results stay out of what later chats recall on their own.
+    if thread_id != "main" && !summary.trim().is_empty() && !tripwire::saw_ideas() && !task.starts_with(proactive_offers::UNASKED) {
         let digest = format!(
             "Sub-chat '{}' completed: {}",
             truncate(task, 120),
@@ -6408,11 +6395,6 @@ mod v010_hardening_tests {
         assert!(is_new_recurring_work("Enter these slips into the Receiving Log and remember how, so you can do it for me next time"));
         assert!(!is_new_recurring_work("do you remember how much we paid them?"));
         assert!(!is_new_recurring_work("summarize sales.xlsx"));
-        assert!(is_idea_test("Our export is orders-2026.xlsx. Test four ways to raise average order value: free shipping code, bundle code, loyalty points, a postcard mailing"));
-        assert!(is_idea_test("Which promo gets people to spend more? Try free shipping, the bundle deal and loyalty points"));
-        assert!(is_idea_test("Which of these actually raises our average order? Test all four, spend no more than 30 cents"));
-        assert!(!is_idea_test("Growth experiment exp-1 (goal: more). Test this idea: a flyer. Other ideas are tested alongside."));
-        assert!(!is_idea_test("summarize sales.xlsx") && !is_idea_test("Try the new invoice template") && !is_idea_test("Send Pat my ideas for the party"));
         assert!(!is_new_recurring_work("total the hours in this week's sheet"));
     }
 
