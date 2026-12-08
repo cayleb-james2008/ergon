@@ -33,6 +33,8 @@ button took the person's keyboard.
   picture, and `click` takes `x`, `y` and the words on the spot. The click is posted to that window.
 - Shortcuts: `press` takes `ctrl+` a key. Copy, cut and paste are refused: the clipboard is the person's.
 - No taskbar button for a window the agent opens.
+- Opening a page in a browser that is already open leaves that browser asking to come forward. Windows
+  refuses and flashes its taskbar button; the flash is stopped.
 - The agent's own `run` and file steps use the person's ordinary rights. The node agent itself stays
   elevated for IT fixes and updates, so the installer and update path are unchanged.
 
