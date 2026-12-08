@@ -4,6 +4,12 @@ Each release is tagged `vMAJOR.MINOR.PATCH` and published on GitHub Releases wit
 binaries and a `SHA256SUMS` file. The running app shows its version and can update
 itself from the newest release (see README, "Versions and updates").
 
+## Unreleased
+
+### Fixed
+- **Your agent no longer saves habits it made up as your preferences.** It records a preference only when you said it or corrected it, and the move-file example no longer points at an `archive/` folder, so it stops filing old versions there unasked and then remembering that you "want" that.
+- **The new-tool card keeps its "Show exactly what will run" fold** after its title became "Keep this new tool?"; the weekly time test follows the new title.
+
 ## 0.51.11 - 2026-12-08
 
 ### Added
