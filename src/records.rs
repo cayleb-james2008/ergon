@@ -713,7 +713,7 @@ pub fn resolve_decision(
         let target = items[idx]["path"].as_str().map(|s| s.to_string());
         let outcome = if !approve {
             if kind == "connector_delivery" {
-                "You said no — outbound delivery was cancelled.".to_string()
+                "You said no, so it was not sent.".to_string()
             } else if kind == "budget_gate" {
                 "You said no — the budget limit stays in place.".to_string()
             } else {
