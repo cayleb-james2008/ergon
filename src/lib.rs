@@ -2795,7 +2795,7 @@ fn credit_writes(
         "query_company_db" if args["table"].as_str() == Some("prices") => Some("the price book".to_string()),
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
-        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(str::to_string),
+        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| id.strip_prefix(app_connect::PREFIX).unwrap_or(id).to_string()),
         _ => None,
     };
     if let Some(name) = looked_in.filter(|n| !ledger.sources.contains(n)) {

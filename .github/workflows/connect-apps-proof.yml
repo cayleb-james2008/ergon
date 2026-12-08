@@ -41,10 +41,12 @@ jobs:
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/connect_apps_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --out proof.json | tee proof.txt
+          for n in 1 2 3; do
+            python3 scripts/connect_apps_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --out proof$n.json | tee -a proof.txt || true
+          done
       - name: Show the result
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/model-key"
           { echo '```'; cat proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          python3 -c "import json;print(json.dumps(json.load(open('proof.json')),indent=1))" || true
+          for f in proof?.json; do python3 -c "import json,sys;print(json.dumps(json.load(open(sys.argv[1])),indent=1))" "$f" || true; done
