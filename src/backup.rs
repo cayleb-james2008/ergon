@@ -2074,14 +2074,16 @@ fn peek_manifest_meta(zip_path: &Path) -> (Option<String>, Option<usize>) {
     (v["created_at_utc"].as_str().map(str::to_string), v["file_count"].as_u64().map(|n| n as usize))
 }
 
-/// One backup run or rewrite at a time, whoever asks.
-static RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// One backup run or rewrite at a time in a backup folder, whoever asks; other folders never wait.
+fn run_key(dir: &Path) -> PathBuf {
+    dir.join(".backup-run")
+}
 
 /// Rewrites a finished backup in place. Each file passes through `keep(path, bytes)`, which gives back the bytes to keep
 /// or `None` to leave the file out. The manifest and digests are rebuilt and the result verified before it replaces the
 /// original, so it restores like any other and keeps its name and date. An error leaves the original as it was.
 pub fn rewrite_backup(zip_path: &Path, keep: &dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> Result<(), String> {
-    let _run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    lock_file!(run_key(zip_path.parent().unwrap_or(Path::new(""))));
     let old = BackupManifest::from_json(&read_manifest_json(zip_path).ok_or("not a readable backup")?)?;
     let src = std::fs::File::open(zip_path).map_err(|e| format!("open '{}': {e}", zip_path.display()))?;
     let reader = BackupZipReader::open(std::io::BufReader::new(src))?;
@@ -2693,9 +2695,8 @@ pub fn run_backup_with_config(
     explicit_out: Option<&Path>,
 ) -> Result<BackupRunReport, String> {
     cfg.validate()?;
-    let _run = RUN.lock().unwrap_or_else(|e| e.into_inner());
-
     let local_dir = cfg.effective_local_dir(data_dir);
+    lock_file!(run_key(&local_dir));
     let mut excludes = vec![local_dir.clone()];
     if cfg.offsite.kind == "folder" {
         if let Some(ref f) = cfg.offsite.folder_path {

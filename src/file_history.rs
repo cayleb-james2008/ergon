@@ -13,19 +13,17 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 
 pub const MAX_REVISIONS_PER_FILE: usize = 64;
 pub const MAX_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 pub const CURRENT_SENTINEL: &str = "current";
 
 static REV_SEQ: AtomicU64 = AtomicU64::new(0);
-static HISTORY_LOCK: Mutex<()> = Mutex::new(());
 
-fn with_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _guard = HISTORY_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
+/// One lock per person's history folder. A caller that also changes a workspace file takes that
+/// file's lock second (never the other way round), so two people sharing a folder can't both pass the check.
+fn with_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(history_dir(person_data_dir));
     f()
 }
 
@@ -372,7 +370,7 @@ pub fn record_revision(
         return Ok(None);
     }
     let bytes = std::fs::read(&full).map_err(|e| format!("read {rel} for history: {e}"))?;
-    with_lock(|| write_revision_unlocked(person_data_dir, &rel, &bytes, reason)).map(Some)
+    with_lock(person_data_dir, || write_revision_unlocked(person_data_dir, &rel, &bytes, reason)).map(Some)
 }
 
 /// Record an explicit byte slice as a revision for `path` (still validating
@@ -385,7 +383,7 @@ pub fn record_revision_bytes(
     reason: &str,
 ) -> Result<FileRevision, String> {
     let (rel, _full) = validate_history_path(workspace_dir, path)?;
-    with_lock(|| write_revision_unlocked(person_data_dir, &rel, bytes, reason))
+    with_lock(person_data_dir, || write_revision_unlocked(person_data_dir, &rel, bytes, reason))
 }
 
 /// Put back the file a delete removed, found by the revision that delete saved.
@@ -413,7 +411,7 @@ pub fn list_revisions(
     path: &str,
 ) -> Result<Vec<FileRevision>, String> {
     let (rel, _full) = validate_history_path(workspace_dir, path)?;
-    Ok(with_lock(|| {
+    Ok(with_lock(person_data_dir, || {
         let mut revs = load_manifest(&bucket_dir(person_data_dir, &rel));
         revs.reverse();
         revs
@@ -431,7 +429,7 @@ pub fn revision_count(person_data_dir: &Path, workspace_dir: &Path, path: &str) 
 /// `<person_data_dir>/.history/` (including deleted files eligible for restore),
 /// ordered by most recent snapshot timestamp descending.
 pub fn list_tracked_files(person_data_dir: &Path) -> Vec<Value> {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let root = history_dir(person_data_dir);
         let Ok(rd) = std::fs::read_dir(&root) else {
             return Vec::new();
@@ -501,7 +499,7 @@ pub fn read_revision(
     if clean_rev == CURRENT_SENTINEL {
         return std::fs::read(&full).map_err(|e| format!("read current {rel}: {e}"));
     }
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let bucket = bucket_dir(person_data_dir, &rel);
         let revs = load_manifest(&bucket);
         let meta = revs
@@ -907,7 +905,8 @@ pub fn restore_revision(
         return Err("cannot restore 'current' — specify a historical revision id".to_string());
     }
 
-    with_lock(|| {
+    with_lock(person_data_dir, || {
+        lock_file!(full);
         let bucket = bucket_dir(person_data_dir, &rel);
         let revs = load_manifest(&bucket);
         let meta = revs
@@ -1021,7 +1020,7 @@ fn validate_write_target(workspace_dir: &Path, raw_rel: &str) -> Result<(String,
 }
 
 /// Atomically check `expected_sha256`, snapshot the existing file bytes to
-/// `.history/`, and write `new_bytes` to `workspace_dir/<raw_rel>` under `HISTORY_LOCK`.
+/// `.history/`, and write `new_bytes` to `workspace_dir/<raw_rel>` under the person's history lock.
 pub fn atomic_checked_write_workspace(
     person_data_dir: &Path,
     workspace_dir: &Path,
@@ -1030,8 +1029,9 @@ pub fn atomic_checked_write_workspace(
     expected_sha256: Option<&str>,
     reason: &str,
 ) -> Result<CheckedWriteOutcome, CheckedWriteErr> {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let (rel, full) = validate_write_target(workspace_dir, raw_rel)?;
+        lock_file!(full);
         let cur_bytes = if full.is_file() {
             Some(
                 std::fs::read(&full)
@@ -1086,7 +1086,7 @@ pub fn atomic_checked_write_workspace(
 
 /// Atomically check `expected_sha256`, validate UTF-8, apply `patch_fn`,
 /// snapshot the pre-patch bytes to `.history/`, and write the patched file
-/// under `HISTORY_LOCK`.
+/// under the person's history lock.
 pub fn atomic_checked_patch_workspace<F>(
     person_data_dir: &Path,
     workspace_dir: &Path,
@@ -1098,8 +1098,9 @@ pub fn atomic_checked_patch_workspace<F>(
 where
     F: FnOnce(&str) -> Result<(String, usize), String>,
 {
-    with_lock(|| {
+    with_lock(person_data_dir, || {
         let (rel, full) = validate_write_target(workspace_dir, raw_rel)?;
+        lock_file!(full);
         if !full.is_file() {
             return Err(CheckedWriteErr::NotFound(format!("file not found: {rel}")));
         }
