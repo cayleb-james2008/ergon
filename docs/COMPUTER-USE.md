@@ -108,3 +108,14 @@ with the browser already open worked 2 of 4: in the other two the model pressed 
 "Order form", which asks for a yes because "order" reads as buying.
 
 In none of these did the typing person lose a key, their window or their cursor.
+
+### Learning to enter rows into a program with no web address (real model, 8 Dec 2026)
+
+"Enter these two packing slips into the Receiving Log program and remember how", against a small
+Windows program with four labelled fields and a Save button (`scripts/teach_proof.py --only
+receiving-via-clicks`). Three runs: each asked what goes in the Condition field, saved a tool that
+makes the rows, entered nothing before the yes on that tool, entered all five rows correctly (220 to
+380 seconds) and left the typing person alone. Save is not one of the words that waits for a yes, so
+rows are saved without a card each. Before the fix for saved tools given a list of files, one run of
+three typed the slip's note into Condition and its tool made nothing. In two of the three later runs
+the model also asked to search the computer for files, one card it did not need.
