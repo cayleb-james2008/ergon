@@ -117,8 +117,8 @@ fn normalize_category(raw: &str) -> Result<String, (u16, String)> {
 
 fn normalize_scope(raw: &str) -> Result<String, (u16, String)> {
     let s = raw.trim().to_ascii_lowercase();
-    if s == "company" {
-        return Ok("company".to_string());
+    if s == "company" || s == "managers" {
+        return Ok(s);
     }
     if let Some(role_name) = s.strip_prefix("role:") {
         let Some(r) = Role::parse_strict(role_name) else {
@@ -138,7 +138,7 @@ fn normalize_scope(raw: &str) -> Result<String, (u16, String)> {
     }
     Err((
         400,
-        "invalid scope: expected 'company', 'role:<role>', or 'client:<client_id>'".to_string(),
+        "invalid scope: expected 'company', 'managers', 'role:<role>', or 'client:<client_id>'".to_string(),
     ))
 }
 
@@ -254,6 +254,10 @@ pub fn can_read_entry(
 ) -> bool {
     if entry.scope == "company" {
         return true;
+    }
+    // The roles that may read imported company data (admin, pm, ae, office).
+    if entry.scope == "managers" {
+        return role.can_manage_clients();
     }
     if let Some(r) = entry.scope.strip_prefix("role:") {
         return role.is_admin() || role.as_str() == r;
