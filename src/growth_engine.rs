@@ -109,6 +109,9 @@ pub struct GrowthExperiment {
     pub batch_id: Option<String>,
     /// What the batch was for, in the person's terms. Empty for a single experiment.
     pub goal: String,
+    /// How Ergon works the number out from the person's data (batches): `spec`, `baseline_where`, then
+    /// `where` and `rows` for this idea. Null for a single experiment.
+    pub measure: Value,
     pub created_by: String,
     pub created_ms: u64,
     pub updated_ms: u64,
@@ -134,6 +137,7 @@ impl GrowthExperiment {
             "cost_usd": self.cost_usd,
             "batch_id": self.batch_id,
             "goal": self.goal,
+            "measure": self.measure,
             "created_by": self.created_by,
             "created_ms": self.created_ms,
             "updated_ms": self.updated_ms,
@@ -164,6 +168,7 @@ impl GrowthExperiment {
             cost_usd: v["cost_usd"].as_f64().unwrap_or(0.0),
             batch_id: v["batch_id"].as_str().map(str::to_string),
             goal: v["goal"].as_str().unwrap_or("").to_string(),
+            measure: v["measure"].clone(),
             created_by: v["created_by"].as_str().unwrap_or("").to_string(),
             created_ms: v["created_ms"].as_u64().unwrap_or(0),
             updated_ms: v["updated_ms"].as_u64().unwrap_or(0),
@@ -501,6 +506,7 @@ pub fn create_experiment(
         cost_usd: 0.0,
         batch_id: None,
         goal: String::new(),
+        measure: Value::Null,
         created_by: created_by.trim().to_string(),
         created_ms: now,
         updated_ms: now,
@@ -982,20 +988,35 @@ fn experiment_snapshot(root: &Path, ids: &[String]) -> Vec<GrowthExperiment> {
         .collect()
 }
 
-/// Test several ideas at once. Each idea runs as its own agent run, all at the same time, each
-/// with an equal share of `budget_usd` as a hard ceiling. A run reports what it measured through
-/// `growth_loop record_experiment_result`; once two have reported, any run measuring less than half
-/// the best lift is stopped. The best positive lift becomes one approval card ("growth_winner");
-/// nothing reaches the company playbook until the person says yes.
-pub fn run_batch(
+/// A batch that has been checked and written down but not run yet.
+pub struct Batch {
+    pub id: String,
+    pub experiment_ids: Vec<String>,
+    pub metric_before: f64,
+    /// Rows the starting number came from.
+    pub baseline_rows: usize,
+    ideas: Vec<String>,
+    goal: String,
+    metric: String,
+    how: String,
+    budget_usd: f64,
+}
+
+/// Check the ideas, work out the starting number from the person's own data, and write the batch down.
+/// `measure` says where the number lives (see `crate::measure`), `baseline_where` which rows are business
+/// as usual. A starting number that was stated and disagrees with the data is refused.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_batch(
     cfg: &crate::Config,
     ctx: &crate::ToolCtx,
     goal: &str,
     metric_name: &str,
-    metric_before: f64,
     ideas: Vec<String>,
     budget_usd: f64,
-) -> Result<Value, String> {
+    measure: &Value,
+    baseline_where: &Value,
+    stated_before: &Value,
+) -> Result<Batch, String> {
     if in_batch() {
         return Err("an experiment run cannot start more experiments".to_string());
     }
@@ -1009,13 +1030,18 @@ pub fn run_batch(
     let goal = check_clean("goal", goal)?;
     let metric = check_clean("metric_name", metric_name)?;
     let root = &ctx.root_data_dir;
+    if !measure.is_object() {
+        return Err("run_experiments needs \"measure\": where the number lives, e.g. {\"path\": \"orders.csv\", \"fn\": \"avg\", \"col\": \"Total\"}, and \"baseline_where\" for the normal rows".to_string());
+    }
+    let role = crate::auth::resolve_person_role(root, &ctx.person_id);
+    let base = crate::measure::measure(cfg, root, role, measure, baseline_where).map_err(|e| format!("could not work out the starting number: {e}"))?;
+    crate::measure::agrees(stated_before, &base)?;
     let batch_id = format!("batch-{}-{}", now_millis(), EXP_SEQ.fetch_add(1, Ordering::SeqCst));
-    let per_cap = budget_usd / ideas.len() as f64;
 
     let mut ids = Vec::new();
     for idea in &ideas {
         let title: String = idea.chars().take(60).collect();
-        let exp = create_experiment(root, "", &title, idea, "workflow", vec![idea.clone()], Some(&metric), Some(metric_before), None, &ctx.person_id)?;
+        let exp = create_experiment(root, "", &title, idea, "workflow", vec![idea.clone()], Some(&metric), Some(base.value), None, &ctx.person_id)?;
         ids.push(exp.id);
     }
     {
@@ -1024,10 +1050,35 @@ pub fn run_batch(
         for e in all.iter_mut().filter(|e| ids.contains(&e.id)) {
             e.batch_id = Some(batch_id.clone());
             e.goal = goal.clone();
+            e.measure = json!({"spec": measure, "baseline_where": baseline_where, "baseline_rows": base.rows});
             e.verdict = "running".to_string();
         }
         save_experiments(root, &all)?;
     }
+    let how = crate::measure::in_words(measure);
+    Ok(Batch { id: batch_id, experiment_ids: ids, metric_before: base.value, baseline_rows: base.rows, ideas, goal, metric, how, budget_usd })
+}
+
+/// Note which rows an idea's number came from.
+pub fn note_rows(root_data_dir: &Path, experiment_id: &str, pick: &Value, rows: usize) -> Result<(), String> {
+    let _g = exp_lock();
+    let mut all = load_experiments(root_data_dir);
+    if let Some(e) = all.iter_mut().find(|e| e.id == experiment_id && e.measure.is_object()) {
+        e.measure["where"] = pick.clone();
+        e.measure["rows"] = json!(rows);
+    }
+    save_experiments(root_data_dir, &all)
+}
+
+/// Test several ideas at once. Each idea runs as its own agent run, all at the same time, each
+/// with an equal share of `budget_usd` as a hard ceiling. A run says which rows belong to its idea through
+/// `growth_loop record_experiment_result` and Ergon works the number out; once two have reported, any run
+/// measuring less than half the best lift is stopped. The best positive lift becomes one approval card
+/// ("growth_winner"); nothing reaches the company playbook until the person says yes.
+pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Result<Value, String> {
+    let Batch { id: batch_id, experiment_ids: ids, metric_before, baseline_rows, ideas, goal, metric, how, budget_usd } = batch;
+    let root = &ctx.root_data_dir;
+    let per_cap = budget_usd / ideas.len() as f64;
 
     let store: crate::SharedStore = std::sync::Arc::new(std::sync::Mutex::new(crate::Store::default()));
     let stops: Vec<std::sync::Arc<std::sync::atomic::AtomicBool>> =
@@ -1039,9 +1090,10 @@ pub fn run_batch(
             let (store, tid, stop, live) = (&store, &threads[i], stops[i].clone(), &live);
             let task = format!(
                 "Growth experiment {id} (goal: {goal}). Test this idea: {idea}\n\
-                 Measure {metric} (baseline {metric_before}) with your tools, starting with the person's own files. When you have a measured number, call growth_loop \
-                 record_experiment_result with experiment_id \"{id}\", metric_after, verdict \"running\" and promote_to_playbook false, \
-                 then finish. If nothing measures this idea, do not estimate: finish and say so. Stay inside your budget of {cap}.",
+                 The number is {metric}: {how}. Normally it is {metric_before} (Ergon worked that out). Look at that data, find the rows that belong to this idea, \
+                 then call growth_loop record_experiment_result with experiment_id \"{id}\", where: [{{\"col\": ..., \"value\": ...}}] picking those rows, \
+                 verdict \"running\" and promote_to_playbook false, and finish. Ergon works out the number; do not send one. \
+                 If no rows belong to this idea, finish and say so. Stay inside your budget of {cap}.",
                 idea = ideas[i],
                 cap = money(per_cap),
             );
@@ -1106,14 +1158,16 @@ pub fn run_batch(
         done.len()
     )];
     for (i, e) in done.iter().enumerate() {
-        let how = match (e.lift_pct, e.verdict.as_str()) {
+        let result = match (e.lift_pct, e.verdict.as_str()) {
             (Some(l), "proposed") => format!("best, {l:+.1}%"),
             (Some(l), _) if stops[i].load(Ordering::SeqCst) => format!("{l:+.1}%, stopped early"),
             (Some(l), _) => format!("{l:+.1}%, not chosen"),
             (None, _) => "stopped before it measured anything".to_string(),
         };
-        lines.push(format!("- {}: {how} ({})", e.hypothesis, money(e.cost_usd)));
+        let rows = e.measure["rows"].as_u64().map(|n| format!(", {n} rows")).unwrap_or_default();
+        lines.push(format!("- {}: {result} ({}{rows})", e.hypothesis, money(e.cost_usd)));
     }
+    lines.push(format!("Ergon worked the numbers out itself: {how}. Normal is {metric_before}, from {baseline_rows} rows."));
     lines.push(format!("Spent {} of your {} cap.", money(spent), money(budget_usd)));
     lines.push(match &winner {
         Some(_) => "Approve to add the best idea to the company playbook.".to_string(),

@@ -1,0 +1,191 @@
+//! A growth experiment's numbers, worked out by Ergon from the person's own data. The model says
+//! which rows belong to an idea; it never gets to say what the number is.
+
+use crate::auth::Role;
+use crate::Config;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+
+#[derive(Debug)]
+pub struct Measured {
+    pub value: f64,
+    /// Rows the number was worked out from.
+    pub rows: usize,
+    /// Matching rows left out because the column held no number ("n/a", blank).
+    pub skipped: usize,
+}
+
+/// Lowercase letters and digits only, so "QR-Receipt " and "qr receipt" are the same thing in a messy export.
+fn plain(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+fn cell_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        o => o.to_string(),
+    }
+}
+
+/// The columns and rows behind `spec`: a workspace file (`path`, `sheet`) or imported company data (`source`).
+fn rows(cfg: &Config, root: &Path, role: Role, spec: &Value) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+    if let Some(source) = spec["source"].as_str() {
+        if !role.can_manage_clients() {
+            return Err("forbidden: role cannot read imported company data".into());
+        }
+        let source = source.trim().to_ascii_lowercase();
+        let columns: Vec<String> = crate::import::meta(root, &source)
+            .and_then(|m| serde_json::from_value(m["columns"].clone()).ok())
+            .ok_or_else(|| format!("no imported data called '{source}'"))?;
+        let file = std::fs::File::open(crate::import::dir(root).join(format!("{source}.jsonl"))).map_err(|_| format!("no imported data called '{source}'"))?;
+        let rows = BufReader::new(file)
+            .lines()
+            .map_while(Result::ok)
+            .filter_map(|l| serde_json::from_str::<Value>(&l).ok())
+            .map(|o| columns.iter().map(|c| cell_text(&o[c.as_str()])).collect())
+            .collect();
+        return Ok((columns, rows));
+    }
+    let path = spec["path"].as_str().ok_or("measure needs a \"path\" (a file) or a \"source\" (imported data)")?;
+    let t = crate::tables::load_table(cfg, path, spec["sheet"].as_str())?;
+    Ok((t.columns, t.rows))
+}
+
+fn column(columns: &[String], name: &str) -> Result<usize, String> {
+    columns
+        .iter()
+        .position(|c| plain(c) == plain(name))
+        .ok_or_else(|| format!("there is no column '{name}'. Columns: {}", columns.join(", ")))
+}
+
+/// `where`: [{"col", "value", "op"?}] with eq (default), ne, contains, gte, lte. A list of values means any of them.
+fn filters(columns: &[String], list: &Value) -> Result<Vec<(usize, String, Vec<String>)>, String> {
+    let Some(list) = list.as_array() else {
+        return if list.is_null() { Ok(Vec::new()) } else { Err("\"where\" is a list of {\"col\", \"value\"}".into()) };
+    };
+    list.iter()
+        .map(|f| {
+            let col = column(columns, f["col"].as_str().ok_or("each filter needs a \"col\"")?)?;
+            let op = f["op"].as_str().unwrap_or("eq").to_string();
+            if !["eq", "ne", "contains", "gte", "lte"].contains(&op.as_str()) {
+                return Err(format!("unknown filter op '{op}' (eq, ne, contains, gte, lte)"));
+            }
+            let values = match &f["value"] {
+                Value::Array(a) => a.iter().map(cell_text).collect(),
+                v => vec![cell_text(v)],
+            };
+            Ok((col, op, values))
+        })
+        .collect()
+}
+
+fn keeps(cell: &str, op: &str, value: &str) -> bool {
+    // shortcut: ranges compare numbers, else text, so dates only order when written YYYY-MM-DD.
+    let order = || match (crate::import::number(cell), crate::import::number(value)) {
+        (Some(a), Some(b)) if !value.contains('-') => a.partial_cmp(&b),
+        _ => Some(cell.trim().cmp(value.trim())),
+    };
+    match op {
+        "contains" => !plain(value).is_empty() && plain(cell).contains(&plain(value)),
+        "gte" => order().is_some_and(|o| o.is_ge()),
+        "lte" => order().is_some_and(|o| o.is_le()),
+        _ => (plain(cell) == plain(value)) == (op == "eq"),
+    }
+}
+
+/// Count, total or average the rows of `spec` that pass its own `where` and `pick`. With `per`, the figure is
+/// worked out for each value of that column first (each week, say) and then averaged.
+pub fn measure(cfg: &Config, root: &Path, role: Role, spec: &Value, pick: &Value) -> Result<Measured, String> {
+    let func = spec["fn"].as_str().unwrap_or("avg");
+    if !["count", "sum", "avg"].contains(&func) {
+        return Err(format!("measure \"fn\" is count, sum or avg, not '{func}'"));
+    }
+    let (columns, rows) = rows(cfg, root, role, spec)?;
+    let col = if func == "count" { None } else { Some(column(&columns, spec["col"].as_str().ok_or("measure needs the number column in \"col\"")?)?) };
+    let per = spec["per"].as_str().map(|p| column(&columns, p)).transpose()?;
+    let mut all = filters(&columns, &spec["where"])?;
+    all.extend(filters(&columns, pick)?);
+
+    let mut groups = std::collections::BTreeMap::<String, (f64, usize)>::new();
+    let mut skipped = 0;
+    for row in &rows {
+        let cell = |i: usize| row.get(i).map(String::as_str).unwrap_or("");
+        if !all.iter().all(|(c, op, values)| if op == "ne" { values.iter().all(|v| keeps(cell(*c), op, v)) } else { values.iter().any(|v| keeps(cell(*c), op, v)) }) {
+            continue;
+        }
+        let amount = match col {
+            None => 1.0,
+            Some(c) => match crate::import::number(cell(c)) {
+                Some(n) => n,
+                None => {
+                    skipped += 1;
+                    continue;
+                }
+            },
+        };
+        let g = groups.entry(per.map(|p| plain(cell(p))).unwrap_or_default()).or_default();
+        g.0 += amount;
+        g.1 += 1;
+    }
+    let counted: usize = groups.values().map(|g| g.1).sum();
+    if counted == 0 {
+        return Err("no rows with a number match those filters".into());
+    }
+    let one = |(total, n): &(f64, usize)| if func == "avg" { total / *n as f64 } else { *total };
+    let value = groups.values().map(one).sum::<f64>() / groups.len() as f64;
+    Ok(Measured { value: (value * 100.0).round() / 100.0, rows: counted, skipped })
+}
+
+/// A number someone reported next to the data's own. Rounding is allowed; anything else is refused.
+pub fn agrees(reported: &Value, measured: &Measured) -> Result<(), String> {
+    let Some(said) = reported.as_f64() else { return Ok(()) };
+    if (said - measured.value).abs() <= (measured.value.abs() * 0.01).max(0.01) {
+        return Ok(());
+    }
+    Err(format!("Not recorded: you reported {said}, but the data says {} (from {} rows). Ergon records only the data's number; leave yours out.", measured.value, measured.rows))
+}
+
+/// How a number was worked out, in words for the card.
+pub fn in_words(spec: &Value) -> String {
+    let what = match (spec["fn"].as_str().unwrap_or("avg"), spec["col"].as_str()) {
+        ("count", _) => "the number of rows".to_string(),
+        ("sum", Some(c)) => format!("the total of {c}"),
+        (_, c) => format!("the average {}", c.unwrap_or("value")),
+    };
+    let per = spec["per"].as_str().map(|p| format!(" per {p}")).unwrap_or_default();
+    let from = spec["path"].as_str().or(spec["source"].as_str()).unwrap_or("the data");
+    let only: Vec<String> = spec["where"].as_array().into_iter().flatten().map(|f| format!("{} {}", f["col"].as_str().unwrap_or("?"), json!(f["value"]).to_string().trim_matches('"'))).collect();
+    let only = if only.is_empty() { String::new() } else { format!(", only where {}", only.join(" and ")) };
+    format!("{what}{per} in {from}{only}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_messy_export_is_counted_the_way_a_person_would() {
+        let dir = std::env::temp_dir().join(format!("ergon-measure-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("orders.csv"),
+            "Order Total,Promo,Status,Week\n\"$1,200.00\",QR Receipt,Completed,40\n800,qr-receipt ,completed,41\nn/a,QR RECEIPT,Completed,41\n(50.00),qr receipt,VOID,41\n\"100,50\",,completed,40\n",
+        )
+        .unwrap();
+        let cfg = Config { data_dir: dir.clone(), workspace_dir: dir.clone(), memory_path: dir.join("m.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let spec = json!({"path": "orders.csv", "fn": "avg", "col": "order total", "where": [{"col": "Status", "value": "completed"}]});
+        let run = |spec: &Value, pick: Value| measure(&cfg, &dir, Role::Admin, spec, &pick);
+        let qr = run(&spec, json!([{"col": "Promo", "value": "QR receipt"}])).unwrap();
+        assert_eq!((qr.value, qr.rows, qr.skipped), (1000.0, 2, 1));
+        assert_eq!(run(&spec, json!([{"col": "Promo", "value": ""}])).unwrap().value, 100.5);
+        let weekly = json!({"path": "orders.csv", "fn": "count", "per": "Week"});
+        assert_eq!(run(&weekly, json!(null)).unwrap().value, 2.5);
+        assert!(run(&spec, json!([{"col": "Promo", "value": "poster"}])).unwrap_err().contains("no rows"));
+        assert!(run(&spec, json!([{"col": "Campaign", "value": "x"}])).unwrap_err().contains("Columns:"));
+        assert!(agrees(&json!(1000.4), &qr).is_ok() && agrees(&Value::Null, &qr).is_ok());
+        assert!(agrees(&json!(1400), &qr).unwrap_err().contains("the data says 1000"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

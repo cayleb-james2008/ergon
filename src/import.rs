@@ -347,7 +347,7 @@ pub fn is_import_source(root: &Path, rel: &str) -> bool {
     all_meta(root).iter().any(|d| d["file"].as_str() == Some(rel))
 }
 
-fn meta(root: &Path, source: &str) -> Option<Value> {
+pub(crate) fn meta(root: &Path, source: &str) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(dir(root).join(format!("{source}.json"))).ok()?).ok()
 }
 
@@ -637,7 +637,7 @@ pub fn query(root: &Path, role: Role, table: &str, q: Option<&str>, limit: usize
 }
 
 /// "1,234.50", "1.234,50", "$ 300", "(12)" as a number; None when there are no digits.
-fn number(s: &str) -> Option<f64> {
+pub(crate) fn number(s: &str) -> Option<f64> {
     let neg = s.contains('-') || (s.trim().starts_with('(') && s.trim().ends_with(')'));
     let t: String = s.chars().filter(|c| c.is_ascii_digit() || matches!(c, '.' | ',')).collect();
     if !t.bytes().any(|b| b.is_ascii_digit()) { return None; }
