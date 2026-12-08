@@ -500,3 +500,11 @@ fn a_hit_from_the_middle_of_an_email_still_names_the_sender() {
     let res = execute_tool(&td.cfg, "search_vault", &json!({ "query": "zephyr_linden", "limit": 3 })).unwrap();
     assert!(res.contains("From: Yusuf Aziz"), "{res}");
 }
+
+#[test]
+fn a_missing_file_error_lists_what_the_folder_really_holds() {
+    let td = TestDir::new("missing");
+    td.write_ws("Price lists/Price list 2026.xlsx", b"x");
+    let err = execute_tool(&td.cfg, "read_file", &json!({ "path": "Price lists/Price list 2025.xlsx" })).unwrap_err();
+    assert!(err.contains("Price list 2026.xlsx"), "{err}");
+}
