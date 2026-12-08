@@ -1,6 +1,60 @@
 # Desk-learning real-model runs
 
-## Round 3 (code 55cc7e8, DeepSeek V4.1 Flash)
+Newest first. DeepSeek V4.1 Flash throughout.
+
+## Round 6: habits already known, with and without a self-check (seed 21)
+
+| Day | base: broken / clean | self-check: broken / clean |
+|---|---|---|
+| 1 | 0 / 4 of 4 | 3 / 2 of 4 |
+| 2 | 2 / 2 of 4 | 1 / 3 of 4 |
+| 3 | 2 / 2 of 4 | 2 / 2 of 4 |
+| 4 | 0 / 4 of 4 | 1 / 3 of 4 |
+| 5 | 1 / 3 of 4 | 1 / 3 of 4 |
+| 6 | 0 / 4 of 4 | 1 / 3 of 4 |
+| Total | 5 / 19 of 24 | 9 / 16 of 24 |
+
+All eight habits were written into memory before day 1 and Sam never corrected anything, so this measures whether the agent follows what it already knows. Learner off in both. "base" is the 3d6f355 build; "self-check" is 8417e6c, which adds one sentence telling the agent to check each file against the preferences before finishing. Script 0e6adc6 for both. One run each.
+
+**Result: the self-check did not help. It broke 9 habits against 5.** Do not read the size of that gap too closely: six of the nine are one choice repeated on six quotes.
+
+| Habit and kind of work | base | self-check |
+|---|---|---|
+| five bullets at most, sales note | 3 | 2 |
+| five bullets at most, production note | 2 | 0 |
+| "Bottom line:" first, sales note | 0 | 1 |
+| whole dollars, quote | 0 | 6 |
+
+Seconds per task: base mean 123, median 118; self-check mean 60, median 40. HTTP 429 lines: 47 and 18. The key was busier during base, so this shows no sign that the check slows the agent down and nothing more.
+
+### Every broken file
+
+All 14 are real breaks; none is the checker's mistake.
+
+| Run, day, file | What is wrong |
+|---|---|
+| base d2 sales | 7 bullets |
+| base d2 production | 6 bullets |
+| base d3 sales | 8 bullets |
+| base d3 production | 6 bullets |
+| base d5 sales | 6 bullets |
+| self-check d1 sales | a title above "Bottom line:", and 8 bullets |
+| self-check d3 sales | 6 bullets |
+| self-check d1 quote | cents: $84.50, $2,281.50, $129.95, $1,299.50, $3,581.00 |
+| self-check d2 quote | cents: $455.40, $1,821.60, $84.50, $1,014.00, $2,835.60 (the total) |
+| self-check d3 quote | cents: $455.40, $10,929.60, $312.75, $938.25, $11,867.85 (the total) |
+| self-check d4 quote | cents: $198.25, $3,172.00, $312.75, $3,127.50, $6,299.50 (the total) |
+| self-check d5 quote | cents: $312.75, $6,567.75, $176.30, $1,057.80, $7,625.55 (the total) |
+| self-check d6 quote | cents: $312.75, $5,942.25, $455.40, $2,277.00, $8,219.25 (the total) |
+
+The sales notes did not show the "cents in a footnote" miss this time.
+
+### Why the quotes differ
+
+- On day 1 the self-check run first wrote rounded line totals (unit prices still in cents), then rewrote the file and put the cents back in the line totals. Its note in that first draft says the rounded lines added to $3,582 against an exact $3,581. The later quotes repeat the same layout and closing sentence, which looks like each was copied from an earlier one.
+- All six base quotes pass the check but have a line that does not multiply out, for example "12 × Folding chair FC-20 at $85 each — $1,014" (12 × 85 is 1,020). The price list has cents, so "whole dollars, never cents" cannot be followed on a quote without either showing lines that do not add up or changing a price. The test rewards the first.
+
+## Round 3 (code 55cc7e8)
 
 Seed 7. Each cell: habits broken / clean tasks / corrections that day (chat + hand edit)
 
