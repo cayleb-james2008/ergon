@@ -33,7 +33,14 @@ pub struct ActiveRun {
     reads: Mutex<HashMap<String, Option<String>>>,
     touched: Mutex<HashSet<String>>,
     sdir: PathBuf,
+    /// The last few things the agent did, newest last: tool, the file it names, when it began, and whether it is over.
+    /// The newest is what it is doing this moment, for everyone watching the space.
+    doing: Mutex<Vec<Step>>,
+    /// What the person asked for, in their words, so everyone can see what the agent is on.
+    task: Mutex<String>,
 }
+
+pub type Step = (String, Option<String>, u64, bool);
 
 static ACTIVE: Mutex<Vec<Arc<ActiveRun>>> = Mutex::new(Vec::new());
 
@@ -53,6 +60,47 @@ pub fn current() -> Option<(String, String, bool)> {
 
 fn active_in(space: &str) -> Vec<Arc<ActiveRun>> {
     ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).iter().filter(|r| r.space == space).cloned().collect()
+}
+
+/// The agent on this thread is about to use a tool: whoever watches the space sees what and on which file, as it happens.
+pub fn note_doing(tool: &str, args: &Value) {
+    CURRENT.with(|c| {
+        let Some(run) = c.borrow().as_ref().cloned() else { return };
+        let file = ["path", "to", "from", "file", "input_file"].iter().find_map(|k| args[*k].as_str()).and_then(|p| rel_in(&run, &run.folder.join(p.trim_start_matches("./"))));
+        let mut steps = run.doing.lock().unwrap_or_else(|p| p.into_inner());
+        steps.push((tool.to_string(), file, now_millis(), false));
+        if steps.len() > 4 {
+            steps.remove(0);
+        }
+        crate::space_events::touch_dir(&run.sdir, "doing", &[]);
+    });
+}
+
+/// The tool the agent was using has finished; until its next one it is thinking, and the screen should say so.
+pub fn note_done() {
+    CURRENT.with(|c| {
+        let Some(run) = c.borrow().as_ref().cloned() else { return };
+        let mut steps = run.doing.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(last) = steps.last_mut() {
+            last.3 = true;
+            crate::space_events::touch_dir(&run.sdir, "doing", &[]);
+        }
+    });
+}
+
+/// The agent on this thread says what it was asked to do.
+pub fn note_task(text: &str) {
+    CURRENT.with(|c| {
+        if let Some(run) = c.borrow().as_ref() {
+            *run.task.lock().unwrap_or_else(|p| p.into_inner()) = text.chars().take(160).collect();
+            crate::space_events::touch_dir(&run.sdir, "doing", &[]);
+        }
+    });
+}
+
+/// For each agent working in the space: who, what it was asked, and its last few steps (the newest is the one it is on).
+pub fn doing_in(space: &str) -> Vec<(String, String, Vec<Step>)> {
+    active_in(space).iter().map(|r| (r.person.clone(), r.task.lock().unwrap_or_else(|p| p.into_inner()).clone(), r.doing.lock().unwrap_or_else(|p| p.into_inner()).clone())).collect()
 }
 
 pub fn working_people(space: &str) -> Vec<String> {
@@ -82,9 +130,12 @@ impl RunGuard {
             reads: Mutex::new(HashMap::new()),
             touched: Mutex::new(HashSet::new()),
             sdir: sdir.to_path_buf(),
+            doing: Mutex::new(Vec::new()),
+            task: Mutex::new(String::new()),
         });
         ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).push(run.clone());
         CURRENT.with(|c| *c.borrow_mut() = Some(run.clone()));
+        crate::space_events::touch_dir(sdir, "run", &[]);
         RunGuard(run)
     }
 }
@@ -94,6 +145,7 @@ impl Drop for RunGuard {
         CURRENT.with(|c| *c.borrow_mut() = None);
         let _ = sweep(&self.0.sdir, &self.0.folder, Some(&*self.0));
         ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).retain(|r| !Arc::ptr_eq(r, &self.0));
+        crate::space_events::touch_dir(&self.0.sdir, "run", &[]);
     }
 }
 
@@ -187,12 +239,14 @@ pub fn sweep(sdir: &Path, folder: &Path, by: Option<&ActiveRun>) -> Vec<Value> {
     let owned_elsewhere = |rel: &str| others.iter().any(|r| r.touched.lock().unwrap_or_else(|p| p.into_inner()).contains(rel));
     // A change nobody's write hook saw (a move, a helper's write) belongs to the one run that was alone in the space.
     let sole = by.filter(|_| others.is_empty());
+    // Edits made outside Ergon are never one batch with each other, so putting one back leaves the rest alone.
+    let outside = format!("outside-{}", now_millis());
     let who = |rel: &str| -> (Option<String>, String) {
         match by {
             Some(b) if b.touched.lock().unwrap_or_else(|p| p.into_inner()).contains(rel) => (Some(b.person.clone()), b.batch.clone()),
             _ => match sole {
                 Some(b) => (Some(b.person.clone()), b.batch.clone()),
-                None => (None, "outside".to_string()),
+                None => (outside_as(sdir), outside.clone()),
             },
         }
     };
@@ -237,6 +291,12 @@ pub fn sweep(sdir: &Path, folder: &Path, by: Option<&ActiveRun>) -> Vec<Value> {
         save_manifest(sdir, &man);
     }
     made
+}
+
+/// A space kept from someone's own computer: changes nobody's agent made there are that person's own edits.
+fn outside_as(sdir: &Path) -> Option<String> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(sdir.join("device.json")).ok()?).ok()?;
+    v["host"].as_str().map(str::to_string)
 }
 
 /// Starts keeping a folder: everything in it now is the first state, with no changes yet.
@@ -286,27 +346,111 @@ pub fn note_read(full: &Path, bytes: &[u8]) {
     });
 }
 
+/// A file the computer keeps read-only stays that way: an agent may not change, remove or move it, nor get round that by
+/// renaming it and writing a new one in its place.
+pub fn refuse_if_read_only(full: &Path, what: &str) -> Result<(), String> {
+    CURRENT.with(|c| {
+        let Some(run) = c.borrow().as_ref().cloned() else { return Ok(()) };
+        let Some(rel) = rel_in(&run, full) else { return Ok(()) };
+        if read_only_files(&run.sdir).contains(&rel) {
+            return Err(format!("{rel} is read-only on the computer this space is kept on, so it cannot be {what} from here. Tell the person; do not rename, delete or recreate it to get round that"));
+        }
+        Ok(())
+    })
+}
+
+/// Files the sharer's computer marks read-only (noted at each look at the computer).
+pub fn read_only_files(sdir: &Path) -> Vec<String> {
+    let v: Value = std::fs::read_to_string(sdir.join("device.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    v["read_only"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect()
+}
+
 /// Called before any file write. Refuses (and holds the agent's version) when someone changed the file since the agent
 /// last looked at it.
 pub fn guard_write(full: &Path, bytes: &[u8]) -> Result<(), String> {
+    refuse_if_read_only(full, "changed")?;
+    let allowed = unheld(full, bytes);
+    if allowed.is_ok() {
+        claim(full);
+    }
+    allowed
+}
+
+/// The file is this agent's from here on: a look at the folder while the change is being made (someone opening the
+/// space) must not record it as someone else's. Called just before the change, so it is never later than the change.
+pub fn claim(full: &Path) {
+    CURRENT.with(|c| {
+        if let Some(run) = c.borrow().as_ref() {
+            if let Some(rel) = rel_in(run, full) {
+                run.touched.lock().unwrap_or_else(|p| p.into_inner()).insert(rel);
+            }
+        }
+    });
+}
+
+fn unheld(full: &Path, bytes: &[u8]) -> Result<(), String> {
     CURRENT.with(|c| {
         let Some(run) = c.borrow().as_ref().cloned() else { return Ok(()) };
         let Some(rel) = rel_in(&run, full) else { return Ok(()) };
         let now = std::fs::read(full).ok();
+        // The same words are already there: nothing to hold beside anything.
+        if now.as_deref() == Some(bytes) {
+            return Ok(());
+        }
         let now_sha = now.as_ref().map(|b| sha256_hex(b));
         let base = run.reads.lock().unwrap_or_else(|p| p.into_inner()).get(&rel).cloned().unwrap_or_else(|| run.start.get(&rel).cloned());
         if now_sha == base {
             return Ok(());
         }
-        let mine = sha256_hex(bytes);
-        keep(&run.sdir, &mine, bytes);
-        if let (Some(sha), Some(b)) = (&now_sha, &now) {
-            keep(&run.sdir, sha, b);
-        }
-        let id = format!("cf-{}-{}", now_millis(), crate::new_thread_id());
-        let rec = json!({"id": id, "ts": now_millis(), "path": rel, "by": run.person, "mine": mine, "theirs": now_sha, "status": "open"});
-        let _ = atomic_write_bytes(&run.sdir.join("conflicts").join(format!("{id}.json")), rec.to_string().as_bytes());
-        Err(format!("held: someone else changed {rel} since you read it, so your version of {rel} was NOT saved over theirs. It is kept beside theirs for the people in this space to pick from. Read {rel} again and redo your change on top of the current version."))
+        Err(hold(&run.sdir, &rel, &run.person, bytes, now.as_deref()))
+    })
+}
+
+/// Keeps an agent's version beside the one that is there now, for the people in the space to pick from, and says so
+/// in words the agent can act on.
+pub fn hold(sdir: &Path, rel: &str, by: &str, mine: &[u8], theirs: Option<&[u8]>) -> String {
+    if theirs == Some(mine) {
+        return format!("{rel} already says the same thing, so nothing needed saving.");
+    }
+    let mine_sha = sha256_hex(mine);
+    keep(sdir, &mine_sha, mine);
+    let theirs_sha = theirs.map(sha256_hex);
+    if let (Some(sha), Some(b)) = (&theirs_sha, theirs) {
+        keep(sdir, sha, b);
+    }
+    let id = format!("cf-{}-{}", now_millis(), crate::new_thread_id());
+    let rec = json!({"id": id, "ts": now_millis(), "path": rel, "by": by, "mine": mine_sha, "theirs": theirs_sha, "status": "open"});
+    let _ = atomic_write_bytes(&sdir.join("conflicts").join(format!("{id}.json")), rec.to_string().as_bytes());
+    crate::space_events::touch_dir(sdir, "held", &[]);
+    format!("held: someone else changed {rel} since you read it, so your version of {rel} was NOT saved over theirs. It is kept beside theirs for the people in this space to pick from. Read {rel} again and redo your change on top of the current version.")
+}
+
+/// A state of a file kept earlier (None when it was too large to keep).
+pub fn kept(sdir: &Path, sha: &str) -> Option<Vec<u8>> {
+    std::fs::read(blob(sdir, sha)).ok()
+}
+
+/// The folder (`<root>/spaces/<id>`) of the space the agent on this thread is working in.
+pub fn current_dir() -> Option<PathBuf> {
+    CURRENT.with(|c| c.borrow().as_ref().map(|r| r.sdir.clone()))
+}
+
+/// The file's words as they were before its newest change, so the screen can mark what that change added. A change an
+/// agent is still making is not recorded yet: the record then still holds the version it started from. A file that is new
+/// has no earlier words (empty). None: nothing to compare (not changed since the space began, or not kept).
+pub fn before_latest(sdir: &Path, folder: &Path, rel: &str) -> Result<Option<String>, String> {
+    let now = sha256_hex(&read_file(folder, rel)?);
+    let recorded = load_manifest(sdir).get(rel).map(|e| e.sha.clone());
+    let from = if recorded.as_deref() != Some(now.as_str()) {
+        recorded
+    } else {
+        let all = changes(sdir);
+        let Some(newest) = all.iter().rev().find(|c| c["path"] == rel && matches!(c["op"].as_str(), Some("edit" | "create")) && c["undone_by"].is_null()) else { return Ok(None) };
+        newest["before"].as_str().map(str::to_string)
+    };
+    Ok(match from {
+        None => Some(String::new()),
+        Some(sha) => std::fs::read(blob(sdir, &sha)).ok().and_then(|b| String::from_utf8(b).ok()),
     })
 }
 
@@ -361,6 +505,11 @@ pub fn revert(sdir: &Path, folder: &Path, by: &str, pick: &dyn Fn(&Value) -> boo
     if targets.is_empty() {
         return Err("there is no change like that to put back".into());
     }
+    // A file the computer keeps read-only cannot be put back from here: say so before anything is touched.
+    let locked = read_only_files(sdir);
+    if let Some(p) = targets.iter().filter_map(|c| c["path"].as_str()).find(|p| locked.iter().any(|l| l == p)) {
+        return Err(format!("{p} is read-only on the computer this space is kept on, so it cannot be put back from here"));
+    }
     targets.reverse();
     let (mut done, mut skipped) = (vec![], vec![]);
     let _lock = crate::tools::path_lock(&manifest_path(sdir));
@@ -402,7 +551,7 @@ pub fn revert(sdir: &Path, folder: &Path, by: &str, pick: &dyn Fn(&Value) -> boo
 }
 
 /// Held versions waiting for a pick, each with both texts when they are small enough to show.
-pub fn conflicts(sdir: &Path) -> Vec<Value> {
+pub fn conflicts(sdir: &Path, folder: &Path) -> Vec<Value> {
     let mut out: Vec<Value> = std::fs::read_dir(sdir.join("conflicts"))
         .into_iter()
         .flatten()
@@ -412,6 +561,12 @@ pub fn conflicts(sdir: &Path) -> Vec<Value> {
         .map(|mut c| {
             c["mine_text"] = text_of(sdir, c["mine"].as_str());
             c["theirs_text"] = text_of(sdir, c["theirs"].as_str());
+            // Saved again since it was held: show what is there now, and say the held version can no longer be put in place.
+            let now = c["path"].as_str().and_then(|p| std::fs::read(folder.join(p)).ok());
+            if now.as_deref().map(sha256_hex).as_deref() != c["theirs"].as_str() {
+                c["theirs_text"] = now.filter(|b| b.len() <= MAX_SHOWN_TEXT).and_then(|b| String::from_utf8(b).ok()).map_or(Value::Null, |t| json!(t));
+                c["changed_since"] = json!(true);
+            }
             c
         })
         .collect();
@@ -431,6 +586,10 @@ pub fn resolve(sdir: &Path, folder: &Path, id: &str, use_mine: bool, resolver: &
         let bytes = std::fs::read(blob(sdir, rec["mine"].as_str().unwrap_or(""))).map_err(|_| "that version was too large to keep")?;
         let full = folder.join(&rel);
         let before = std::fs::read(&full).ok().map(|b| sha256_hex(&b));
+        // The card shows the file as it was when this was held: if anyone saved since, the held version would wipe their newer work.
+        if before.as_deref() != rec["theirs"].as_str() {
+            return Err(format!("{rel} changed again after this was held, so putting the held version in place would overwrite the newer edit. Keep what is there, or ask an agent to redo the change on the current version"));
+        }
         atomic_write_bytes(&full, &bytes).map_err(|e| format!("could not save {rel}: {e}"))?;
         let sha = sha256_hex(&bytes);
         let _lock = crate::tools::path_lock(&manifest_path(sdir));

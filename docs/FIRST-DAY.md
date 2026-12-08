@@ -32,9 +32,22 @@ on that computer.
 
 ## Phone
 
+Settings has one code for the phone ("Put Ergon on your phone"). Scan it with the camera and tap
+once: the phone is signed in as that person, with nothing typed, and stays signed in for 30 days.
+The code works once and lasts 10 minutes; a new one replaces the old.
+
+Ergon then offers to sit on the home screen (Add to Home Screen) and a slim bar offers alerts.
+After one tap on "Turn on alerts", a question that needs a yes wakes the phone even with Ergon
+closed. The alert carries no content through Apple, Google or Mozilla: it only wakes Ergon, which
+then fetches the question itself. A plain yes-or-no question has Yes and Not now on the lock
+screen. Anything about money, security, deleting or a choice opens Ergon instead, so it is read
+before it is answered. On an iPhone the alerts need Ergon on the Home Screen first (an Apple rule);
+the bar says so.
+
 Where the company uses a private network, the phone still has to join it first: install the
-network app, set the server address, and an administrator pastes the code the phone shows.
-The one-tap link does not remove that. A QR code for "open this on my phone" is not built.
+network app, set the server address, and ask your agent to "add my phone" (an administrator can
+also paste the code the phone shows). The network app cannot be driven from outside, so that part
+stays a few taps in the app itself. Settings shows the same two steps under the code.
 
 ## How the one-tap link is kept safe
 

@@ -105,6 +105,11 @@ pub(super) fn try_route_system(
             serve_page(stream, state, req, person, ui::index_html(), auth_enforced)
         }
         ("GET" | "HEAD", path) if path.starts_with("/chunks/") => serve_chunk(stream, req, path),
+        ("GET" | "HEAD", path) if crate::phone::asset(path).is_some() => {
+            let (mime, bytes) = crate::phone::asset(path).unwrap_or(("text/plain", b""));
+            let cache = if mime == "image/png" { "public, max-age=86400" } else { "no-cache" };
+            respond_bytes_inner(stream, 200, mime, bytes, &[("Cache-Control", cache.to_string())], req.method == "HEAD")
+        }
         ("GET" | "HEAD", "/api/health") => {
             let mode = if cfg!(feature = "management")
                 && std::env::var("ERGON_MODE").ok().as_deref() == Some("manager")
@@ -274,6 +279,18 @@ pub(super) fn try_route_system(
                     respond_h(stream, 200, "application/json", &body, &[("Set-Cookie", cookie)])
                 }
                 Err((status, msg)) => respond_err(stream, status, &msg),
+            }
+        }
+        // One scan: a link that signs this person's own phone in. It works once, for ten minutes. A company-account (SSO)
+        // person gets no token, so the phone just opens Ergon and they sign in with their company account there.
+        ("POST", "/api/auth/phone-link") => {
+            let Some(p) = principal.filter(|p| !p.is_break_glass && p.api_key_scopes.is_none()) else {
+                return Some(respond_err(stream, 401, "sign in with your own account first"));
+            };
+            let sso = state.auth.find_by_id(&p.user_id).is_some_and(|u| u.oidc_sub.is_some());
+            match if sso { Ok((String::new(), 0)) } else { state.auth.mint_invite(&p.user_id, 10 * 60_000) } {
+                Ok((token, expires_at_ms)) => respond_json(stream, 200, &json!({"token": (!sso).then_some(token), "expires_at_ms": expires_at_ms, "public_url": state.public_url})),
+                Err(e) => respond_err(stream, 500, &e),
             }
         }
         ("POST", "/api/auth/logout") => {
@@ -457,6 +474,16 @@ pub(super) fn try_route_system(
             }
         }
         ("GET", "/api/auth/oidc/callback") => {
+            // A person in a browser gets the sign-in page back with one plain sentence; the API gets the JSON error.
+            let as_json = query_param(&req.query, "json").as_deref() == Some("1");
+            let fail = |stream: &mut ConnStream, status: u16, msg: &str| {
+                if as_json {
+                    return respond_err(stream, status, msg);
+                }
+                let plain = if status == 403 { msg } else { "Sign-in with your company account did not finish. Try again, or ask your administrator." };
+                let to = format!("/#sso_error={}", auth::url_encode_component(plain));
+                respond_h(stream, 302, "text/plain; charset=utf-8", "", &[("Location", to)])
+            };
             if let Some(err) = query_param(&req.query, "error").filter(|s| !s.is_empty()) {
                 let desc = query_param(&req.query, "error_description").unwrap_or_default();
                 let msg = if desc.is_empty() {
@@ -464,7 +491,7 @@ pub(super) fn try_route_system(
                 } else {
                     format!("OIDC provider rejected sign-in: {err} ({desc})")
                 };
-                return Some(respond_err(stream, 400, &msg));
+                return Some(fail(stream, 400, &msg));
             }
             let code = query_param(&req.query, "code").unwrap_or_default();
             let state_param = query_param(&req.query, "state").unwrap_or_default();
@@ -482,7 +509,7 @@ pub(super) fn try_route_system(
                     )
                 });
             if !bound {
-                return Some(respond_err(
+                return Some(fail(
                     stream,
                     400,
                     "invalid or expired OIDC state parameter (start sign-in again from this browser)",
@@ -496,7 +523,7 @@ pub(super) fn try_route_system(
                     let linked_person = person_by_id(state, &user.person_id);
                     let _ = runtime_for(state, &linked_person);
                     let cookie = auth::session_cookie_header(&raw_token, tls_enabled, max_age_secs);
-                    if query_param(&req.query, "json").as_deref() == Some("1") {
+                    if as_json {
                         let body = json!({
                             "ok": true,
                             "user": user.to_public_json(),
@@ -522,7 +549,7 @@ pub(super) fn try_route_system(
                         )
                     }
                 }
-                Err((status, msg)) => respond_err(stream, status, &msg),
+                Err((status, msg)) => fail(stream, status, &msg),
             }
         }
         ("GET", "/api/version") => {
@@ -599,7 +626,8 @@ pub(super) fn try_route_system(
                 return Some(respond_json(stream, 403, &json!({"error": msg})));
             }
             if req.path == "/api/update/apply" || req.path == "/api/update/install" {
-                match state.updater.apply_authorized() {
+                let anyway = serde_json::from_slice::<Value>(&req.body).is_ok_and(|b| b["anyway"] == json!(true));
+                match if anyway { state.updater.apply_authorized_anyway() } else { state.updater.apply_authorized() } {
                     Ok(v) => {
                         let mut snap = state
                             .updater
@@ -719,11 +747,12 @@ pub(super) fn try_route_system(
                 }
                 let scheme = if tls_enabled { "https" } else { "http" };
                 buf.extend_from_slice(br#"],"network_urls":["#);
-                for (i, ip) in state.local_ips.iter().enumerate() {
+                // The company's own address first (a phone anywhere can use it), then this computer's addresses on its network.
+                let urls = state.public_url.iter().cloned().chain(state.local_ips.iter().map(|ip| format!("{scheme}://{ip}:{}", state.listen_port)));
+                for (i, u) in urls.enumerate() {
                     if i > 0 {
                         buf.push(b',');
                     }
-                    let u = format!("{scheme}://{ip}:{}", state.listen_port);
                     search::write_json_str(buf, &u);
                 }
                 buf.extend_from_slice(b"]}");
@@ -2263,15 +2292,24 @@ pub(super) fn try_route_system(
                 return Some(respond_err(stream, 400, "JSON object body is required"));
             }
             match support_tickets::ingest_ticket(&root_cfg.data_dir, &parsed) {
-                Ok((t, deduplicated)) => respond_json(
-                    stream,
-                    if deduplicated { 200 } else { 201 },
-                    &json!({
-                        "ok": true,
-                        "deduplicated": deduplicated,
-                        "ticket": t.to_json(),
-                    }),
-                ),
+                Ok((t, deduplicated)) => {
+                    // A customer's box sends its accepted Ergon-level fixes here; this hub is the one that holds the token.
+                    if !deduplicated && t.idempotency_key.starts_with("improve-") {
+                        let (key, title, text) = (t.idempotency_key.clone(), t.title.clone(), t.description.clone());
+                        std::thread::spawn(move || {
+                            let _ = crate::improve::file_fix(&key, &title, &text, &[]);
+                        });
+                    }
+                    respond_json(
+                        stream,
+                        if deduplicated { 200 } else { 201 },
+                        &json!({
+                            "ok": true,
+                            "deduplicated": deduplicated,
+                            "ticket": t.to_json(),
+                        }),
+                    )
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }

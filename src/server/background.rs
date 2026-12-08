@@ -1085,10 +1085,12 @@ pub(super) fn start_backup_scheduler_thread(state: &Arc<AppState>) {
             if !backup::is_scheduled_backup_due(&cfg, &rt_state, now_ms) {
                 continue;
             }
-            let Ok(_guard) = st.backup_lock.try_lock() else {
+            let Ok(guard) = st.backup_lock.try_lock() else {
                 continue;
             };
-            match backup::run_backup_with_config(&st.cfg.data_dir, &cfg, None) {
+            let ran = backup::run_backup_with_config(&st.cfg.data_dir, &cfg, None);
+            drop(guard);
+            match ran {
                 Ok(report) => {
                     eprintln!(
                         "ergon: scheduled backup complete: {} ({} files, {} bytes, sha256:{})",
@@ -1097,7 +1099,7 @@ pub(super) fn start_backup_scheduler_thread(state: &Arc<AppState>) {
                         report.zip_bytes,
                         &report.sha256[..12.min(report.sha256.len())]
                     );
-                    // Prove the new backup restores now, not at the next watch tick; it skips itself if one ran today.
+                    // Drill the new backup now, not at the next watch tick; it skips itself unless the weekly drill is due.
                     crate::watch::run_restore_test(&st.cfg.data_dir, crate::watch::now());
                 }
                 Err(err) => {
@@ -1202,6 +1204,24 @@ pub(super) fn start_retention_thread(state: &Arc<AppState>) {
         let gone = crate::retention::sweep(&st.cfg, &people, &open, days, false);
         if gone > 0 {
             eprintln!("ergon: chat retention ({days} days) deleted {gone} old message(s)");
+        }
+    });
+}
+
+/// Every few minutes, ask the company sign-in provider whether the people signed in through it may still be in.
+/// Someone turned off or removed there loses their Ergon session at the next check. Does nothing without company sign-in.
+pub(super) fn start_sign_in_check_thread(state: &Arc<AppState>) {
+    let weak = Arc::downgrade(state);
+    let secs = std::env::var("ERGON_SSO_RECHECK_SECS").ok().and_then(|s| s.trim().parse::<u64>().ok()).map_or(300, |n| n.clamp(1, 3600));
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+        let Some(st) = weak.upgrade() else { break };
+        if shutdown_requested() {
+            break;
+        }
+        let ended = st.auth.recheck_sso_sessions();
+        if ended > 0 {
+            eprintln!("ergon: company sign-in provider refused {ended} session(s); signed out");
         }
     });
 }
