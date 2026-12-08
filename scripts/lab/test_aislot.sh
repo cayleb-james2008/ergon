@@ -41,5 +41,33 @@ AI_SLOTS=1 "$here/aislot" sh -c "sleep 20 >/dev/null 2>&1 & echo \$! > $AI_SLOT_
 AI_SLOTS=1 AI_SLOT_WAIT=2 "$here/aislot" true || fail "a leftover process kept the slot"
 kill "$(cat "$AI_SLOT_DIR/left")"
 
+
+# A lock put on a slot file by hand, with no command running under aislot, does not block.
+flock "$AI_SLOT_DIR/slot1" sleep 20 &
+hand=$!
+sleep 0.3
+AI_SLOTS=1 AI_SLOT_WAIT=5 "$here/aislot" true || fail "a hand-held lock blocked the place"
+kill $(pgrep -P "$hand") "$hand" 2>/dev/null
+
+# A record left by a process that is gone is not shown as a holder.
+echo "pid 999999999 in /gone: nothing" > "$AI_SLOT_DIR/slot1.who"
+"$here/aislot" --status | grep -q "/gone" && fail "a stale record is still shown"
+
+# A silent command is ended at its limit, with everything it started, and the log says so.
+AI_SLOTS=1 AI_SLOT_GRACE=1 "$here/aislot" --max 2s sh -c "sleep 30 & echo \$! > $AI_SLOT_DIR/deep; wait" 2>/dev/null
+[ $? = 124 ] || fail "a silent command was not ended at its limit"
+kill -0 "$(cat "$AI_SLOT_DIR/deep")" 2>/dev/null && fail "what the ended command started still runs"
+grep -q "no progress for 2s" "$log" || fail "ending it was not logged"
+AI_SLOTS=1 AI_SLOT_WAIT=2 "$here/aislot" true || fail "the place was not freed after the limit"
+
+# Output, or a watched file that grows, restarts the clock; --status shows the limit.
+out=$("$here/aislot" --max 2s sh -c 'for i in 1 2 3 4 5; do echo .; sleep 0.8; done') || fail "a command that kept printing was ended"
+[ "$(echo "$out" | wc -l)" = 5 ] || fail "output lost: $out"
+"$here/aislot" --max 2s --watch "$AI_SLOT_DIR/grows" sh -c "for i in 1 2 3 4 5; do echo . >> $AI_SLOT_DIR/grows; sleep 0.8; done" || fail "a command whose file kept growing was ended"
+"$here/aislot" --max 10h sleep 2 &
+sleep 0.5
+"$here/aislot" --status | grep -q "ends after 180m without progress" || fail "limit not shown or not capped at 3 hours"
+wait
+
 rm -rf "$AI_SLOT_DIR"
-echo "aislot: 5 at once on 2 slots ran in order $order, at most $most together; kill, wait limit, status, exit code, leftover all ok"
+echo "aislot: 5 at once on 2 slots ran in order $order, at most $most together; kill, wait limit, status, exit code, leftover, hand lock, stale record, time limit, progress all ok"

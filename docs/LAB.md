@@ -68,7 +68,10 @@ It runs them one at a time on this computer, at low priority with four jobs, so 
 
 Real-model runs: always wrap them in `scripts/lab/aislot` (for example `scripts/lab/aislot python3 proof.py`).
 At most two run at a time on this computer, first come first served, because the shared key is rate-limited.
-`scripts/lab/aislot --status` shows who holds the two places and who is waiting.
+A place is held only while the wrapped command runs: do not wrap a sleep loop to keep one. A command that prints
+nothing for 40 minutes is ended and its place freed; declare more with `--max 2h` (at most 3h), or name the file
+it writes with `--watch FILE` so its growth counts as progress.
+`scripts/lab/aislot --status` shows who holds the two places, how long they have left and who is waiting.
 
 ## Findings
 
