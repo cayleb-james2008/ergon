@@ -218,6 +218,8 @@ fn setup_admin_and_employees(addr: SocketAddr) -> (String, String, String) {
 
 #[test]
 fn on_a_shared_server_ticket_and_other_peoples_team_boards_are_for_administrators() {
+    // Files a ticket, so it must not run while another test points tickets at its own hub.
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     use ergon_rs::swarm::routes::{dispatch_swarm_route, SwarmRouteRequest};
     use ergon_rs::swarm::scheduler::execute_swarm_tool_with_events;
     let env = TestEnv::new("shared-boards");
@@ -1228,6 +1230,8 @@ fn open_windows_do_not_use_up_the_hubs_request_capacity() {
 
 #[test]
 fn on_a_shared_server_a_ticket_fix_never_runs_on_the_server_for_an_offline_computer() {
+    // Files a ticket, so it must not run while another test points tickets at its own hub.
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let env = TestEnv::new("offline-fix");
     let root = env.cfg.data_dir.clone();
     let token = desktop_control::mint_pair_token(&root, "alice", "alice", "laptop", None).unwrap();

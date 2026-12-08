@@ -26,6 +26,9 @@ const PHASE_LABEL: Record<Phase, string> = {
   muted: "Muted",
 };
 
+// What the recognizer makes of a stray sound in a quiet room: on its own it was not said to anyone.
+const STRAY = /^(i|i['’]m|a|the|and|so|you|uh|um|uhm|ah|oh|eh|hm+|mm+|mhm|mm-hmm)[.,!?…]*$/i;
+
 // Only a real "no" from the person (or the system) gets the denied wording.
 function micErrorMessage(err: unknown): string {
   const name = err instanceof DOMException ? err.name : "";
@@ -177,6 +180,8 @@ export function VoiceCall({
         return listening();
       }
       const text = (stt.data.text || "").trim();
+      // Noise is nothing to answer or complain about: keep listening.
+      if (stt.data.speech === false || STRAY.test(text)) return listening();
       if (!text) {
         setErrorMsg("I didn't catch that. Say it again, a little closer to the microphone.");
         return listening();

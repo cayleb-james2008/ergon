@@ -367,9 +367,15 @@ def version(d, ref, setup=None):
     else:
         print(f"{ref} is not a release: the setup program on the download page stays as it was (--setup FILE to change it)")
     t = time.time()
+    # The image's own ERGON_MODEL_* wins over what admin.mjs saved, so without these the box quietly tests another model.
+    model = json.load(open(f"{d}/company.json")).get("model", "deepseek-v4.1-flash")
     box(d, f""". /opt/ergon-box/box.conf
 api() {{ curl -sS --fail-with-body -H "Authorization: Bearer $COOLIFY_TOKEN" -H 'Content-Type: application/json' "$@"; }}
-api -X PATCH http://127.0.0.1:8000/api/v1/applications/$ERGON_APP -d '{{"git_branch":"{ref}"}}' >/dev/null
+for kv in ERGON_MODEL_BASE_URL=https://opencode.ai/zen/go/v1 ERGON_MODEL_ID={model}; do
+  body="{{\\"key\\":\\"${{kv%%=*}}\\",\\"value\\":\\"${{kv#*=}}\\"}}"
+  api -X PATCH http://127.0.0.1:8000/api/v1/applications/$ERGON_APP/envs -d "$body" >/dev/null 2>&1 || api -X POST http://127.0.0.1:8000/api/v1/applications/$ERGON_APP/envs -d "$body" >/dev/null
+done
+api -X PATCH http://127.0.0.1:8000/api/v1/applications/$ERGON_APP -d '{{"git_branch":"{ref}","git_commit_sha":"{sha}"}}' >/dev/null  # without the sha Coolify tags a release's image "HEAD" and the wait below never ends
 api -X POST "http://127.0.0.1:8000/api/v1/deploy?uuid=$ERGON_APP&force=false" >/dev/null""")
     wanted = lambda: (lambda now: len(now) == 1 and sha in now[0] and "(healthy)" in now[0])(
         box(d, '. /opt/ergon-box/box.conf; docker ps --filter name=$ERGON_APP --format "{{.Image}} {{.Status}}"').splitlines())

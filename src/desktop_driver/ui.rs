@@ -11,6 +11,24 @@ const CLOSED_APPS: &[&str] = &[
     "python", "pythonw", "py", "node", "perl", "ruby", "java", "javaw", "schtasks", "reg",
 ];
 
+/// The program behind the name a person would say.
+pub fn program_name(asked: &str) -> String {
+    let low = asked.trim().to_lowercase();
+    let known = match low.strip_suffix(".exe").unwrap_or(&low) {
+        "calculator" | "calc" => "calc",
+        "word" | "microsoft word" => "winword",
+        "excel" | "microsoft excel" => "excel",
+        "outlook" | "microsoft outlook" => "outlook",
+        "powerpoint" => "powerpnt",
+        "edge" | "microsoft edge" => "msedge",
+        "google chrome" => "chrome",
+        "paint" => "mspaint",
+        _ if low.contains('.') => return asked.trim().to_string(),
+        _ => return format!("{}.exe", asked.trim()),
+    };
+    format!("{known}.exe")
+}
+
 /// What an app may be started with: a web address or a document, never switches or scripts.
 pub fn may_open_with(arg: &str) -> bool {
     let low = arg.to_ascii_lowercase();
@@ -21,6 +39,11 @@ pub fn may_open_with(arg: &str) -> bool {
     !low.starts_with(['-', '/'])
         && low.rsplit_once('.').is_some_and(|(_, ext)| DOCUMENTS.contains(&ext))
         && !super::is_sensitive_fs_path(std::path::Path::new(arg))
+}
+
+/// One web address and nothing else: not a search, not two lines.
+pub fn is_web_address(text: &str) -> bool {
+    (text.starts_with("http://") || text.starts_with("https://")) && !text.contains(char::is_whitespace)
 }
 
 /// Why a window or program is closed to the agent, if it is.
@@ -36,15 +59,20 @@ pub fn closed(title: &str, app: &str) -> Option<&'static str> {
     super::is_sensitive_window(title, app).map(|_| "passwords and sign-in prompts stay closed")
 }
 
-// shortcut: English labels only, add the company's language when a non-English PC is paired.
+// shortcut: English, Spanish, French, German, Italian and Portuguese; add a language when a PC needs it.
 const RISKY_WORDS: &[&str] = &[
     "send", "delete", "remove", "discard", "erase", "format", "pay", "payment", "buy", "purchase", "order",
     "checkout", "transfer", "submit", "post", "publish", "share", "upload", "install", "uninstall", "run",
     "confirm", "approve", "accept", "agree", "allow", "sign", "yes", "ok", "reply", "forward",
+    "enviar", "eliminar", "borrar", "quitar", "pagar", "comprar", "publicar", "compartir", "instalar", "aceptar", "confirmar", "firmar", "sí",
+    "envoyer", "supprimer", "payer", "acheter", "publier", "partager", "installer", "accepter", "confirmer", "signer", "oui", "valider",
+    "senden", "absenden", "löschen", "entfernen", "bezahlen", "kaufen", "bestellen", "veröffentlichen", "teilen", "installieren", "bestätigen", "akzeptieren", "ja",
+    "invia", "inviare", "elimina", "rimuovi", "paga", "acquista", "pubblica", "condividi", "installa", "conferma", "accetta", "sì",
+    "excluir", "apagar", "remover", "partilhar", "compartilhar", "aceitar", "assinar", "sim",
 ];
 
 fn risky_name(name: &str) -> bool {
-    name.to_ascii_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| RISKY_WORDS.contains(&w))
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|w| RISKY_WORDS.contains(&w))
 }
 
 /// The step as a question for the person, when it has to wait for their yes.
@@ -61,6 +89,8 @@ pub fn needs_yes(method: &str, role: &str, name: &str, window: &str, args: &Valu
         "type_text" if role != "document" && args["text"].as_str().is_some_and(|t| t.contains('\n')) => {
             Some(format!("Type and press Enter in {window}?"))
         }
+        // Ctrl+Enter sends and Ctrl+D deletes in mail programs.
+        "press" if matches!(key.as_str(), "ctrl+enter" | "ctrl+d" | "ctrl+delete") => Some(format!("Press {key} in {window}?")),
         "press" if matches!(key.as_str(), "enter" | "space" | "delete") && !matches!(role, "document" | "edit") => {
             Some(format!("Press {key} in {window}?"))
         }
@@ -102,6 +132,20 @@ mod tests {
             assert!(!may_open_with(bad), "{bad}");
         }
         assert!(closed("", "python.exe").is_some());
+        assert!(is_web_address("https://example.com/a?b=1"));
+        assert!(!is_web_address("how to pay https://x") && !is_web_address("https://x\n"));
+    }
+
+    #[test]
+    fn spoken_names_shortcuts_and_other_languages() {
+        assert_eq!(program_name("Calculator.exe"), "calc.exe");
+        assert_eq!(program_name("Word"), "winword.exe");
+        assert_eq!(program_name("notepad"), "notepad.exe");
+        for label in ["Enviar", "Löschen", "Envoyer le message", "Excluir"] {
+            assert!(needs_yes("click", "button", label, "Mail", &json!({})).is_some(), "{label}");
+        }
+        assert!(needs_yes("press", "document", "", "Mail", &json!({"key": "Ctrl+Enter"})).is_some());
+        assert!(needs_yes("press", "document", "", "Notepad", &json!({"key": "ctrl+s"})).is_none());
     }
 
     #[test]

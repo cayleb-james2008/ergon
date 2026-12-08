@@ -322,6 +322,14 @@ pub(super) fn try_route_company_work(
                             let _ = pipelines::resume_pipeline(env, &linked_run.run_id, &resume_body, true);
                         }
                     }
+                    // The same card may be open in chat, here or on another computer: it stops asking.
+                    if let Some(mut stored) = ui_cards::get_card(&runtime.cfg.data_dir, &format!("perm-{id}")) {
+                        if let crate::contracts::UiCard::PermissionGateCard { status, .. } = &mut stored.card {
+                            *status = card_end(if action == "approve" { "approved" } else { "denied" }, &outcome).to_string();
+                            let _ = ui_cards::upsert_card(&runtime.cfg.data_dir, &stored.thread_id, "", &stored.card);
+                            state.events.publish("ui_card_resolve", &person.id, "", &stored.thread_id, json!({"card": stored.card.to_json()}));
+                        }
+                    }
                     // The outcome reports back into the thread the
                     // decision came from, so the record is complete
                     // where the work happened.
@@ -329,6 +337,9 @@ pub(super) fn try_route_company_work(
                     if !tid.is_empty() {
                         let mut store = runtime.store.lock().unwrap();
                         store.push(tid, "step", &settled_line(&decision, &outcome));
+                        if let Some(note) = crate::desktop_control::app_step_note(&decision, action == "approve", &outcome) {
+                            store.push(tid, "assistant", &note);
+                        }
                         // The parked-delete note says the file is still
                         // there; once settled it must say what happened (ER1).
                         if let Some(path) = decision["path"].as_str().filter(|_| decision["kind"] == "delete") {
@@ -1045,6 +1056,12 @@ pub(super) fn try_route_company_work(
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
+        // What a phone needs to subscribe to this person's alerts, and what a woken phone should show.
+        ("GET", "/api/push/key") => match crate::phone::public_key(&runtime.cfg.data_dir) {
+            Ok(key) => respond_json(stream, 200, &json!({ "key": key })),
+            Err(e) => respond_err(stream, 500, &e),
+        },
+        ("GET", "/api/push/alerts") => respond_json(stream, 200, &json!({ "alerts": crate::phone::alerts(&runtime.cfg.data_dir) })),
         ("GET", "/api/push/subscriptions") => {
             let subs: Vec<Value> = proactive_offers::list_push_subscriptions(&runtime.cfg.data_dir)
                 .into_iter()
@@ -1797,7 +1814,7 @@ pub(super) fn try_route_company_work(
                 .into_iter()
                 .map(|b| b.to_json())
                 .collect::<Vec<_>>();
-            let experiments = crate::growth_engine::load_experiments(&root_cfg.data_dir)
+            let experiments = crate::growth_engine::experiments_for(&root_cfg.data_dir, &person.id)
                 .into_iter()
                 .map(|e| e.to_json())
                 .collect::<Vec<_>>();
@@ -1891,44 +1908,16 @@ pub(super) fn try_route_company_work(
 }
 
 
-/// Looks for work worth a tool; a tool the model writes is run against its own tests before anyone
-/// is asked about it.
+/// Looks for work worth a tool. When the model finds some, the person's own agent makes the tool in the background and
+/// the "Would this help?" card shows up once it has passed its tests.
 pub(super) fn analyze_and_stage(state: &AppState, runtime: &PersonRuntime, person_id: &str) -> Value {
     let eff = effective_cfg(state, runtime);
     let lib = state.library.lock().unwrap().clone();
     let suite = library::load_suite(&runtime.cfg.data_dir);
     let analysis = proactive_offers::analyze_proactive_offers(&eff, person_id, &suite, &lib, Some(&state.events));
-    let mut resp = analysis.to_json();
-    let Some(ref spec) = analysis.proposed_tool else { return resp };
-    let text = |k: &str| spec[k].as_str().unwrap_or("");
-    match parse_tool_tests(&spec["tests"]).and_then(|tests| {
-        tool_builder::stage_tool_for_approval(
-            &state.cfg.data_dir,
-            &runtime.cfg,
-            person_id,
-            "",
-            text("tool_name"),
-            text("tool_description"),
-            string_list(&spec["params"]),
-            text("source").to_string(),
-            tests,
-        )
-    }) {
-        Ok(pkg) => {
-            proactive_offers::emit_notification(
-                &runtime.cfg.data_dir,
-                Some(&state.events),
-                person_id,
-                "approval_parked",
-                &format!("Would this help? New tool: {}", pkg.name),
-                &format!("I tried it on {} examples and {} worked. Approve to add and share it.", pkg.test_report.total, pkg.test_report.passed),
-                "decision",
-                &pkg.decision_id,
-            );
-            resp["staged_tool"] = pkg.to_json();
-            resp["staged_decision_id"] = json!(pkg.decision_id);
-        }
-        Err(e) => resp["staged_error"] = json!(e),
+    if let Some(brief) = analysis.proposed_tool.clone() {
+        let ctx = ToolCtx { library: state.library.clone(), root_data_dir: state.cfg.data_dir.clone(), person_id: person_id.to_string() };
+        proactive_offers::build_in_background(eff, ctx, brief, state.events.clone());
     }
-    resp
+    analysis.to_json()
 }

@@ -269,6 +269,8 @@ fn plugins_hybrid_local_execution_and_approval_gated_writes() {
         .find(|d| d["kind"].as_str() == Some("plugin_action") && d["status"].as_str() == Some("pending"))
         .expect("pending plugin_action decision");
     let did = pending["id"].as_str().unwrap();
+    let card = ergon_rs::ui_cards::permission_gate_card(did, "send_mail", None, "To: client@acme.com", "", "high", None);
+    ergon_rs::ui_cards::upsert_card(&td.cfg.data_dir, "main", "", &card).unwrap();
 
     let (st_deny, denied, raw_deny) =
         http_req(addr, "POST", &format!("/api/decisions/{did}/deny"), "{}");
@@ -281,6 +283,9 @@ fn plugins_hybrid_local_execution_and_approval_gated_writes() {
             .contains("cancelled"),
         "{denied}"
     );
+    // Answered on Today or a phone: the same card in chat stops asking.
+    let after = ergon_rs::ui_cards::get_card(&td.cfg.data_dir, &format!("perm-{did}")).unwrap();
+    assert_eq!(after.card.to_json()["status"], json!("denied"));
 }
 
 #[test]
@@ -364,6 +369,8 @@ fn a_reply_draft_says_where_it_is_and_keeps_earlier_drafts() {
     };
     let first = draft(json!({"to": "pat@example.com", "subject": "Re: Chairs / stools?", "body": "Hi Pat"})).unwrap();
     assert!(first.contains("not in their mailbox") && first.contains("nothing is attached"), "{first}");
+    // Seen next: it then said the draft was "parked for your approval", with nothing to approve anywhere.
+    assert!(first.contains("no yes is waiting"), "{first}");
     draft(json!({"to": "sam@example.com", "subject": "Re: Desks", "body": "Hi Sam"})).unwrap();
     let saved = std::fs::read_to_string(t.cfg.workspace_dir.join("Reply Re Chairs stools.md")).unwrap();
     assert!(saved.contains("pat@example.com") && saved.contains("Hi Pat"), "{saved}");

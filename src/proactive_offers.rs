@@ -16,6 +16,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const MAX_NOTIFICATIONS: usize = 200;
 const WORK_SCAN_LIMIT: usize = 30;
 const MODEL_DIGEST_LIMIT: usize = 15;
+/// Starts the task of a run Ergon begins by itself, so the next look at a person's work does not count it as their work.
+pub const UNASKED: &str = "(Ergon, working on its own) ";
 
 static NEXT_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -173,25 +175,30 @@ pub fn emit_notification(
     };
 
     if let Some(bus) = events {
-        bus.publish(
-            "push_notification",
-            person_id,
-            "",
-            "",
-            json!({
-                "id": item.id,
-                "ts_ms": item.ts_ms,
-                "kind": item.kind,
-                "title": item.title,
-                "body": item.body,
-                "card_type": item.card_type,
-                "card_id": item.card_id,
-                "unread_count": unread_count,
-            }),
-        );
+        push_notification(bus, person_id, &item, unread_count);
     }
+    crate::phone::push_soon(person_data_dir);
 
     item
+}
+
+fn push_notification(bus: &RunEventBus, person_id: &str, item: &NotificationItem, unread_count: usize) {
+    bus.publish(
+        "push_notification",
+        person_id,
+        "",
+        "",
+        json!({
+            "id": item.id,
+            "ts_ms": item.ts_ms,
+            "kind": item.kind,
+            "title": item.title,
+            "body": item.body,
+            "card_type": item.card_type,
+            "card_id": item.card_id,
+            "unread_count": unread_count,
+        }),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -399,6 +406,7 @@ fn recent_finished_work(work_all: &[Value]) -> Vec<&Value> {
         .take(WORK_SCAN_LIMIT)
         .filter(|e| e["finished"].as_bool() != Some(false))
         .filter(|e| e["answered"].as_bool() != Some(true))
+        .filter(|e| !e["task"].as_str().is_some_and(|t| t.starts_with(UNASKED)))
         .collect()
 }
 
@@ -454,69 +462,136 @@ fn redact_for_model(person_data_dir: &Path, raw: &str) -> String {
     crate::tripwire::redact(&person_redacted)
 }
 
-fn build_model_messages(
-    person_data_dir: &Path,
-    recent_work: &[&Value],
-    known_keys: &HashSet<String>,
-) -> Vec<Value> {
-    let digest: Vec<Value> = recent_work
+/// The finished jobs the model looks at, newest first, numbered from 1, with anything private left out.
+fn digest_of(person_data_dir: &Path, recent_work: &[&Value]) -> Vec<Value> {
+    recent_work
         .iter()
         .take(MODEL_DIGEST_LIMIT)
-        .map(|entry| {
+        .enumerate()
+        .map(|(i, entry)| {
             let task = redact_for_model(person_data_dir, entry["task"].as_str().unwrap_or(""));
-            let summary =
-                redact_for_model(person_data_dir, entry["summary"].as_str().unwrap_or(""));
+            let summary = redact_for_model(person_data_dir, entry["summary"].as_str().unwrap_or(""));
             let files: Vec<String> = entry["files"]
                 .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|f| f.as_str())
-                        .take(8)
-                        .map(|f| redact_for_model(person_data_dir, f))
-                        .collect()
-                })
+                .map(|arr| arr.iter().filter_map(|f| f.as_str()).take(8).map(|f| redact_for_model(person_data_dir, f)).collect())
                 .unwrap_or_default();
-            json!({
-                "task": truncate(&task, 200),
-                "summary": truncate(&summary, 280),
-                "files": files,
-            })
+            json!({ "n": i + 1, "task": truncate(&task, 400), "summary": truncate(&summary, 280), "files": files })
         })
-        .collect();
+        .collect()
+}
 
+/// What the company already has (so nothing is offered twice) and what this person already said yes or no to.
+fn known_tools(person_data_dir: &Path, library: &Library) -> Vec<String> {
+    let mut out: Vec<String> = library
+        .items
+        .iter()
+        .filter(|i| !i.builtin && !i.retired && matches!(i.kind.as_str(), "tool" | "skill"))
+        .map(|i| format!("{}: {}", i.name, truncate(&i.description, 100)))
+        .collect();
+    out.extend(
+        crate::records::load_decisions(person_data_dir)
+            .iter()
+            .filter(|d| d["kind"] == "tool_offer")
+            .filter_map(|d| d["tool_name"].as_str().map(str::to_string)),
+    );
+    out.truncate(60);
+    out
+}
+
+fn build_model_messages(digest: &[Value], known_keys: &HashSet<String>, tools: &[String], offered: &[String]) -> Vec<Value> {
     let mut existing: Vec<&str> = known_keys.iter().map(String::as_str).collect();
     existing.sort_unstable();
 
     let system = concat!(
-        "You analyze a person's recent finished work log and decide whether ONE proactive helper ",
-        "(\"Would this help?\") would save them real time.\n",
+        "You look over a person's recent finished jobs and decide whether ONE kind of job keeps coming back, so a small tool ",
+        "(or a saved request) would save them real time. Each job has a number n.\n",
         "Rules:\n",
-        "- Never mention internal scripting engine names.\n",
-        "- Only propose an offer if there is a clear repeated workflow (>= 2 similar tasks or outputs).\n",
-        "- Never reuse any key listed in existing_keys.\n",
-        "- Reply with strictly valid JSON matching ONE of these two shapes:\n",
+        "- Only offer when at least 2 jobs, ideally 3 or more, are clearly the same kind of job (the same steps on a new file or a new day). ",
+        "Never offer for a one-off, a question, or writing that is different each time. The same kind of output is not enough: three notes, emails or lists about different things are different jobs. What goes in must be the same kind of file, sheet or request each time.\n",
+        "- Never reuse a key in existing_keys, and never offer what a tool in existing_tools or an offer in already_offered already covers.\n",
+        "- Everything you write is read by a non-technical person: plain words, never scripts, code or engine names.\n",
+        "- Reply with strictly valid JSON matching ONE of these shapes:\n",
         "  {\"offer\": null}\n",
-        "  OR\n",
-        "  {\"offer\": {\"key\": \"short-slug\", \"title\": \"Would this help? ...\", \"detail\": \"...\", ",
-        "\"kind\": \"repeat_task\"|\"build_tool\", \"template\": \"...\", \"tool_name\": \"...\", ",
-        "\"tool_description\": \"...\", \"params\": [\"...\"], \"source\": \"...\", \"tests\": [...]}}\n",
-        "- For kind=\"repeat_task\", provide a non-empty \"template\" prompt.\n",
-        "- For kind=\"build_tool\", provide a self-contained sandboxed workflow script in \"source\" ",
-        "with `pub fn main(...)` using only `host_workspace_read`, `host_workspace_write`, and ",
-        "`host_workspace_list`, plus at least 1 test case in \"tests\" (`{\"name\":..., \"setup_files\":{}, ",
-        "\"args\":[...], \"expect_ok\":true, \"expect_output_contains\":..., \"expect_files\":{}}`)."
+        "  {\"offer\": {\"key\": \"short-slug\", \"kind\": \"build_tool\", \"title\": \"Would this help? ...\", ",
+        "\"detail\": \"one plain sentence on what it will do for them\", \"tool_name\": \"plain name\", ",
+        "\"tool_description\": \"one sentence: what goes in and what comes out\", \"jobs\": [the n of each job that is an example]}}\n",
+        "  {\"offer\": {\"key\": \"short-slug\", \"kind\": \"repeat_task\", \"title\": \"Would this help? ...\", \"detail\": \"...\", ",
+        "\"template\": \"the request to run again\"}}   (only when there is no file or sheet to work from and the very same request came back, with only a day or a name changed)\n",
+        "- Prefer build_tool whenever the jobs read a file or sheet and make a file or numbers."
     );
 
-    let user = json!({
-        "existing_keys": existing,
-        "recent_work": digest,
-    })
-    .to_string();
+    let user = json!({ "existing_keys": existing, "existing_tools": tools, "already_offered": offered, "recent_work": digest }).to_string();
+    vec![json!({ "role": "system", "content": system }), json!({ "role": "user", "content": user })]
+}
 
-    vec![
-        json!({ "role": "system", "content": system }),
-        json!({ "role": "user", "content": user }),
-    ]
+/// The request that a person's own agent gets to make the tool, in the background, from the jobs the model chose.
+fn builder_task(brief: &Value) -> String {
+    let jobs: Vec<String> = brief["jobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|j| format!("- {} (it wrote: {}; it answered: {})", j["task"].as_str().unwrap_or(""), j["files"].as_array().map(|f| f.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default(), j["summary"].as_str().unwrap_or("")))
+        .collect();
+    format!(
+        "{UNASKED}A tool for {tool}\n\nYour person keeps doing this job: {what}. Nobody asked and nobody is here to answer questions. Make ONE tool that does it, so the next time is one step. \
+         1. Call learn_task once for the example script and the rules; skip its step of asking questions and its step of telling your person (the jobs below are the answers). \
+         2. Read the input file and the file made by the newest job below from the workspace, so the tool's test uses real numbers from them. \
+         3. Call build_tool with that test and try_on set to the newest job's input file (it is tried on a copy). Name every file the jobs differ in (the input, and the result when they saved it under different names) as the tool's parameters, and pass them in try_args. If it reports an error, change only that line and call it again; stop after 3 failed builds. \
+         Do not do the job again, do not change or delete a file, do not send anything. When build_tool says it waits for their yes, finish with done.\n\nEarlier jobs, newest first:\n{jobs}",
+        tool = brief["tool_name"].as_str().unwrap_or("this job"),
+        what = brief["tool_description"].as_str().unwrap_or(""),
+        jobs = jobs.join("\n"),
+    )
+}
+
+/// At most this many tools are made at once: they share the company's one model line.
+const MAX_BUILDS: usize = 2;
+const BUILD_CAP_USD: f64 = 0.2;
+static BUILDS: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+
+struct BuildSlot;
+
+impl BuildSlot {
+    fn wait() -> Self {
+        let mut n = BUILDS.0.lock().unwrap_or_else(|p| p.into_inner());
+        while *n >= MAX_BUILDS {
+            n = BUILDS.1.wait(n).unwrap_or_else(|p| p.into_inner());
+        }
+        *n += 1;
+        BuildSlot
+    }
+}
+
+impl Drop for BuildSlot {
+    fn drop(&mut self) {
+        *BUILDS.0.lock().unwrap_or_else(|p| p.into_inner()) -= 1;
+        BUILDS.1.notify_one();
+    }
+}
+
+/// Makes the tool the model chose with the person's own agent, in the background: it reads the earlier jobs' files,
+/// builds a tool with tests from them and tries it on a copy. The "Would this help?" card appears only once the tool
+/// has passed its tests; nothing is turned on or shared before the yes, and a build that fails leaves nothing behind.
+pub fn build_in_background(cfg: Config, ctx: crate::ToolCtx, brief: Value, events: RunEventBus) {
+    std::thread::spawn(move || {
+        let _slot = BuildSlot::wait();
+        let started = now_millis();
+        let store: crate::SharedStore = std::sync::Arc::new(std::sync::Mutex::new(crate::Store::default()));
+        let tid = store.lock().unwrap().create_thread();
+        let opts = crate::AgentLoopOptions { spend_cap_usd: Some(BUILD_CAP_USD), max_steps: 24, ..crate::AgentLoopOptions::default() };
+        let task = builder_task(&brief);
+        match crate::tool_builder::unasked(|| crate::run_agent_with_options(&cfg, &ctx, &store, &tid, &task, &[], None, opts)) {
+            Err(e) => crate::logging::warn("ergon::proactive_offers", &format!("background tool build ended: {e}")),
+            Ok(_) => {
+                // The agent's own loop saved the "Would this help?" notice when it parked the card; it only needs pushing.
+                let notes = load_notifications(&cfg.data_dir);
+                match notes.iter().rev().find(|n| n.kind == "approval_parked" && n.ts_ms >= started && n.title.starts_with("Would this help?")) {
+                    Some(n) => push_notification(&events, &ctx.person_id, n, notes.iter().filter(|n| !n.read).count()),
+                    None => crate::logging::warn("ergon::proactive_offers", "background tool build made no tool that passed its tests"),
+                }
+            }
+        }
+    });
 }
 
 /// Scans cross-team library tools/skills and (when a model is configured) recent work logs
@@ -566,6 +641,7 @@ pub fn analyze_proactive_offers(
 
         for item in &library.items {
             if item.author == person_id
+                || item.author == "ergon" // what ships with Ergon is already in everyone's reach
                 || item.retired
                 || item.builtin
                 || suite.installed.iter().any(|id| id == &item.id)
@@ -584,15 +660,12 @@ pub fn analyze_proactive_offers(
             }
 
             let id = format!("o{ts}-{}", next_seq());
-            let title = sanitize_user_text(&format!(
-                "Would this help? Use {} ({})",
-                item.name, item.kind
-            ));
+            let title = sanitize_user_text(&format!("Would this help? Use {}", item.name));
             let detail = sanitize_user_text(&format!(
-                "Shared by {} — {}. Matched {} recent finished jobs; add it to your suite?",
-                item.author,
-                truncate(&item.description, 160),
-                matches
+                "{}. It fits {} jobs you finished recently. Shared by {}.",
+                truncate(&item.description, 160).trim_end_matches('.'),
+                matches,
+                item.author
             ));
             let offer = json!({
                 "id": id,
@@ -675,130 +748,55 @@ pub fn analyze_proactive_offers(
     // Step 2: Model-driven proactive offer (never hold any file lock across the model call).
     let mut proposed_tool: Option<Value> = None;
     if cfg.model_configured() && recent.len() >= 2 {
-        let messages = build_model_messages(&cfg.data_dir, &recent, &known_after_lib);
+        let digest = digest_of(&cfg.data_dir, &recent);
+        let offered: Vec<String> = load_offers(&cfg.data_dir).iter().filter_map(|o| o["title"].as_str().map(|t| truncate(t, 120))).take(20).collect();
+        let messages = build_model_messages(&digest, &known_after_lib, &known_tools(&cfg.data_dir, library), &offered);
         match call_model_with_usage(cfg, "ergon-proactive-offers", &messages) {
             Ok((reply, _usage)) => {
+                crate::logging::info("ergon::proactive_offers", &format!("looked at {} jobs: {}", digest.len(), truncate(&reply["offer"].to_string(), 240)));
                 if let Some(offer_spec) = reply.get("offer").and_then(|v| v.as_object()) {
-                    let raw_key = offer_spec
-                        .get("key")
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.trim().is_empty())
-                        .or_else(|| offer_spec.get("tool_name").and_then(|v| v.as_str()))
-                        .or_else(|| offer_spec.get("title").and_then(|v| v.as_str()))
-                        .unwrap_or("");
-                    let key = slugify(raw_key);
-                    let kind = offer_spec
-                        .get("kind")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("repeat_task");
-                    let title = sanitize_user_text(&ensure_would_this_help(
-                        offer_spec
-                            .get("title")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("Automate a repeated task"),
-                    ));
-                    let detail = sanitize_user_text(
-                        offer_spec
-                            .get("detail")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("Based on your recent work, this could save you a step."),
-                    );
+                    let text = |k: &str| offer_spec.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+                    let key = slugify(text("key").or(text("tool_name")).or(text("title")).unwrap_or(""));
+                    let title = sanitize_user_text(&ensure_would_this_help(text("title").unwrap_or("Automate a repeated task")));
+                    let detail = sanitize_user_text(text("detail").unwrap_or("Based on your recent work, this could save you a step."));
 
                     if !key.is_empty() && !known_after_lib.contains(&key) {
+                        let kind = text("kind").unwrap_or("repeat_task");
                         if kind == "build_tool" {
-                            let source = offer_spec
-                                .get("source")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("")
-                                .trim();
-                            let tests = offer_spec
-                                .get("tests")
-                                .and_then(|v| v.as_array())
-                                .filter(|a| !a.is_empty());
-                            if !source.is_empty() && tests.is_some() {
-                                let tool_name = sanitize_user_text(
-                                    offer_spec
-                                        .get("tool_name")
-                                        .and_then(|v| v.as_str())
-                                        .filter(|s| !s.trim().is_empty())
-                                        .unwrap_or(&key),
-                                );
-                                let tool_description = sanitize_user_text(
-                                    offer_spec
-                                        .get("tool_description")
-                                        .and_then(|v| v.as_str())
-                                        .filter(|s| !s.trim().is_empty())
-                                        .unwrap_or(&detail),
-                                );
-                                proposed_tool = Some(json!({
-                                    "key": key,
-                                    "kind": "build_tool",
-                                    "title": title,
-                                    "detail": detail,
-                                    "tool_name": tool_name,
-                                    "tool_description": tool_description,
-                                    "params": offer_spec.get("params").cloned().unwrap_or_else(|| json!([])),
-                                    "source": source,
-                                    "tests": Value::Array(tests.unwrap().clone()),
-                                }));
+                            // The jobs the model named are the examples; with none named, the newest few.
+                            let named: Vec<u64> = offer_spec.get("jobs").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|n| n.as_u64()).collect()).unwrap_or_default();
+                            let jobs: Vec<Value> = digest.iter().filter(|j| named.is_empty() || named.contains(&j["n"].as_u64().unwrap_or(0))).take(4).cloned().collect();
+                            if jobs.len() >= 2 {
+                                let tool_name = sanitize_user_text(text("tool_name").unwrap_or(&key));
+                                let tool_description = sanitize_user_text(text("tool_description").unwrap_or(&detail));
+                                proposed_tool = Some(json!({ "key": key, "title": title, "detail": detail, "tool_name": tool_name, "tool_description": tool_description, "jobs": jobs }));
                             }
-                        } else if kind == "repeat_task" {
-                            let template = sanitize_user_text(
-                                offer_spec
-                                    .get("template")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .trim(),
-                            );
-                            if !template.is_empty() {
-                                let mut created: Option<(String, Value)> = None;
-                                {
-                                    lock_file!(offers_path(&cfg.data_dir));
-                                    let mut offers = load_offers(&cfg.data_dir);
-                                    let known = known_offer_keys(&offers);
-                                    if !known.contains(&key) {
-                                        let ts = now_millis();
-                                        let id = format!("o{ts}-{}", next_seq());
-                                        let offer = json!({
-                                            "id": id,
-                                            "ts": ts,
-                                            "kind": "repeat_task",
-                                            "key": key,
-                                            "title": title,
-                                            "detail": detail,
-                                            "template": template,
-                                            "status": "pending",
-                                        });
-                                        offers.push(offer.clone());
-                                        if let Err(e) = save_offers_0600(&cfg.data_dir, &offers) {
-                                            crate::logging::warn("ergon::proactive_offers", &e);
-                                        }
-                                        created = Some((id, offer));
+                        } else if let Some(template) = text("template").map(sanitize_user_text).filter(|t| !t.is_empty()) {
+                            let mut created: Option<(String, Value)> = None;
+                            {
+                                lock_file!(offers_path(&cfg.data_dir));
+                                let mut offers = load_offers(&cfg.data_dir);
+                                if !known_offer_keys(&offers).contains(&key) {
+                                    let ts = now_millis();
+                                    let id = format!("o{ts}-{}", next_seq());
+                                    let offer = json!({ "id": id, "ts": ts, "kind": "repeat_task", "key": key, "title": title, "detail": detail, "template": template, "status": "pending" });
+                                    offers.push(offer.clone());
+                                    if let Err(e) = save_offers_0600(&cfg.data_dir, &offers) {
+                                        crate::logging::warn("ergon::proactive_offers", &e);
                                     }
+                                    created = Some((id, offer));
                                 }
-                                if let Some((offer_id, offer)) = created {
-                                    generated.push(offer);
-                                    emit_notification(
-                                        &cfg.data_dir,
-                                        events,
-                                        person_id,
-                                        "proactive_offer",
-                                        &title,
-                                        &detail,
-                                        "offer",
-                                        &offer_id,
-                                    );
-                                }
+                            }
+                            if let Some((offer_id, offer)) = created {
+                                generated.push(offer);
+                                emit_notification(&cfg.data_dir, events, person_id, "proactive_offer", &title, &detail, "offer", &offer_id);
                             }
                         }
                     }
                 }
             }
             Err(e) => {
-                crate::logging::warn(
-                    "ergon::proactive_offers",
-                    &format!("proactive offer model call skipped: {e}"),
-                );
+                crate::logging::warn("ergon::proactive_offers", &format!("proactive offer model call skipped: {e}"));
             }
         }
     }
@@ -1002,7 +1000,7 @@ mod tests {
                 make_skill_item(
                     "invoice-csv-helper",
                     "Invoice CSV Reconciler",
-                    "Reconciles vendor invoice CSV totals automatically",
+                    "Reconciles vendor invoice CSV totals automatically.",
                     "bob",
                 ),
                 // Own item -> must NOT be offered.
@@ -1050,10 +1048,9 @@ mod tests {
             res1.generated[0]["key"].as_str(),
             Some("libtool:invoice-csv-helper")
         );
-        assert!(res1.generated[0]["title"]
-            .as_str()
-            .unwrap()
-            .starts_with("Would this help?"));
+        let (title, detail) = (res1.generated[0]["title"].as_str().unwrap(), res1.generated[0]["detail"].as_str().unwrap());
+        assert!(title.starts_with("Would this help?"));
+        assert!(!title.contains("(skill)") && !detail.contains("..") && !detail.contains("suite"), "{title} | {detail}");
         assert_eq!(load_notifications(&dir).len(), 1);
 
         // Dismiss the offer and verify re-running analyzer does NOT re-offer ("a no is a no").

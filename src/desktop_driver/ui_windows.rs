@@ -5,20 +5,24 @@
 
 #![cfg(target_os = "windows")]
 
-use super::ui::{closed, needs_yes, waiting};
+use super::ui::{closed, needs_yes, program_name, waiting};
 use super::{encode_base64, windows::encode_rgb_png};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use windows::core::{Interface, BSTR, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Security::*;
 use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 use windows::Win32::System::Threading::*;
+use windows::Win32::System::JobObjects::*;
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
+use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
 use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -27,6 +31,12 @@ const MAX_ELEMENTS: usize = 400;
 /// What the last read of each window showed, so "e12" means the same control later.
 type Controls = Vec<(String, String)>;
 static SEEN: Mutex<Option<HashMap<isize, Controls>>> = Mutex::new(None);
+
+/// Windows with no readable controls where the person said yes to clicking by sight,
+/// and the part of each that was clicked last (it takes the typing).
+static BY_SIGHT: Mutex<Option<HashMap<isize, isize>>> = Mutex::new(None);
+
+const BLIND: &str = "This window shows no controls. screenshot shows you its picture; then click with x and y from that picture and text set to the words on what you are clicking, and type_text without an element. Never use run, scripts or SendKeys instead: they type into your person's own window.";
 
 struct Window {
     hwnd: HWND,
@@ -174,6 +184,11 @@ fn elements(hwnd: HWND) -> Result<Vec<Element>, String> {
     }
 }
 
+/// Nothing but the title bar's own buttons.
+fn blind(found: &[Element]) -> bool {
+    found.iter().all(|e| matches!(e.name.as_str(), "" | "System" | "Minimize" | "Maximize" | "Restore" | "Close"))
+}
+
 fn pattern<T: Interface>(node: &IUIAutomationElement, id: UIA_PATTERN_ID) -> Option<T> {
     unsafe { node.GetCurrentPattern(id).ok()?.cast().ok() }
 }
@@ -216,6 +231,9 @@ fn read_window(w: &Window) -> Result<Value, String> {
             line.push_str(" (off)");
         }
         lines.push(line);
+    }
+    if blind(&found) {
+        lines.push(BLIND.to_string());
     }
     SEEN.lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -369,6 +387,70 @@ fn virtual_key(key: &str) -> Option<usize> {
     })
 }
 
+fn blind_window(w: &Window) -> Result<(), String> {
+    if blind(&elements(w.hwnd)?) {
+        return Ok(());
+    }
+    Err("this window has controls: read_window and use an element".to_string())
+}
+
+/// Click a spot in the picture of a window, by posting the click to whatever part is there.
+fn click_at(w: &Window, x: i64, y: i64) -> Result<&'static str, String> {
+    unsafe {
+        let mut r = RECT::default();
+        GetWindowRect(w.hwnd, &mut r).map_err(|e| e.message())?;
+        let step = ((r.right - r.left) as usize).div_ceil(1280).max(1) as i64;
+        let screen = POINT { x: r.left + (x * step) as i32, y: r.top + (y * step) as i32 };
+        if screen.x < r.left || screen.x >= r.right || screen.y < r.top || screen.y >= r.bottom {
+            return Err("that spot is outside the window".to_string());
+        }
+        let mut part = w.hwnd;
+        loop {
+            let mut at = screen;
+            let _ = ScreenToClient(part, &mut at);
+            let child = ChildWindowFromPointEx(part, at, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT);
+            if child.0.is_null() || child == part {
+                let spot = LPARAM((((at.y as u16 as u32) << 16) | at.x as u16 as u32) as isize);
+                for (message, held) in [(WM_MOUSEMOVE, 0), (WM_LBUTTONDOWN, 1), (WM_LBUTTONUP, 0)] {
+                    PostMessageW(Some(part), message, WPARAM(held), spot).map_err(|e| format!("the window did not take the click: {}", e.message()))?;
+                }
+                BY_SIGHT.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert_default().insert(w.hwnd.0 as isize, part.0 as isize);
+                return Ok("clicked");
+            }
+            part = child;
+        }
+    }
+}
+
+/// Ctrl plus one key. The key state is set on the app's own input queue, never the person's.
+fn ctrl_key(w: &Window, to: HWND, code: usize) -> Result<(), String> {
+    unsafe {
+        let theirs = GetWindowThreadProcessId(w.hwnd, None);
+        if GetWindowThreadProcessId(GetForegroundWindow(), None) == theirs {
+            return Err("your person is using that app right now: try again later or use its button".to_string());
+        }
+        let mine = GetCurrentThreadId();
+        // A message queue of our own, which attaching needs.
+        let mut message = MSG::default();
+        let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
+        if !AttachThreadInput(mine, theirs, true).as_bool() {
+            return Err("that app does not take shortcuts in the background: use its menu or button".to_string());
+        }
+        let mut before = [0u8; 256];
+        let done = GetKeyboardState(&mut before).map_err(|e| e.message()).and_then(|_| {
+            let mut held = before;
+            held[0x11] |= 0x80;
+            SetKeyboardState(&held).map_err(|e| e.message())?;
+            let sent = post(to, WM_KEYDOWN, code).and_then(|_| post(to, WM_KEYUP, code));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let _ = SetKeyboardState(&before);
+            sent
+        });
+        let _ = AttachThreadInput(mine, theirs, false);
+        done
+    }
+}
+
 /// A picture of one window, covered or not, at most 1280 wide.
 fn picture(w: &Window) -> Result<(u32, u32, Vec<u8>), String> {
     unsafe {
@@ -463,7 +545,7 @@ fn ordinary_token() -> Result<Option<HANDLE>, String> {
 /// Start a program behind everything else, without giving it the focus.
 fn open_app(args: &Value) -> Result<Value, String> {
     let program = args["program"].as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or("open_app needs args.program, like notepad.exe")?;
-    let program = if program.contains('.') { program.to_string() } else { format!("{program}.exe") };
+    let program = program_name(program);
     if !crate::cli_anything::is_safe_binary_name(&program) || !program.to_ascii_lowercase().ends_with(".exe") {
         return Err("blocked: name an installed app, like notepad.exe".to_string());
     }
@@ -506,9 +588,25 @@ fn open_app(args: &Value) -> Result<Value, String> {
     }
     for _ in 0..150 {
         std::thread::sleep(std::time::Duration::from_millis(100));
+        // A browser that is already open asks to come forward; Windows refuses and flashes its
+        // taskbar button instead, which pulls at the person's eye. Stop that.
+        for w in windows_open().iter().filter(|w| w.app.eq_ignore_ascii_case(&program)) {
+            let calm = FLASHWINFO { cbSize: std::mem::size_of::<FLASHWINFO>() as u32, hwnd: w.hwnd, dwFlags: FLASHW_STOP, uCount: 0, dwTimeout: 0 };
+            unsafe {
+                let _ = FlashWindowEx(&calm);
+            }
+        }
         if let Some(w) = windows_open().into_iter().find(|w| !before.contains(&(w.hwnd.0 as isize))) {
             unsafe {
                 let _ = SetWindowPos(w.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                // No taskbar button either. The shell adds it a moment after the window shows.
+                if let Ok(bar) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
+                    let _ = bar.HrInit();
+                    for _ in 0..3 {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        let _ = bar.DeleteTab(w.hwnd);
+                    }
+                }
             }
             return Ok(json!({"ok": true, "window": (w.hwnd.0 as usize).to_string(), "title": w.title}));
         }
@@ -533,17 +631,28 @@ fn run(method: &str, args: &Value) -> Result<Value, String> {
         "screenshot" => {
             let w = window(args)?;
             let (width, height, png) = picture(&w)?;
-            Ok(json!({"ok": true, "width": width, "height": height, "frame": encode_base64(&png)}))
+            Ok(json!({"ok": true, "width": width, "height": height, "blind": blind(&elements(w.hwnd)?), "frame": encode_base64(&png)}))
         }
         "click" | "type_text" | "press" => {
             let w = window(args)?;
             let found = match args["element"].as_str() {
                 Some(_) => Some(element(&w, args)?),
                 None if method == "press" => None,
+                None if method == "click" && args["x"].is_i64() => {
+                    blind_window(&w)?;
+                    None
+                }
+                None if method == "type_text" && BY_SIGHT.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|m| m.contains_key(&(w.hwnd.0 as isize))) => {
+                    blind_window(&w)?;
+                    None
+                }
                 None => return Err("this needs args.element, like e12 from read_window".to_string()),
             };
+            let by_sight = method == "click" && found.is_none();
+            let spot = BY_SIGHT.lock().unwrap_or_else(|p| p.into_inner()).as_ref().and_then(|m| m.get(&(w.hwnd.0 as isize)).copied());
             // A key with no control named goes to whatever has the caret.
-            let (role, name) = found.as_ref().map_or(("window", ""), |e| (e.role, e.name.as_str()));
+            // By sight there is no real label: the model's own words decide, after one yes per window.
+            let (role, name) = found.as_ref().map_or(if by_sight { ("spot", args["text"].as_str().unwrap_or("")) } else { ("window", "") }, |e| (e.role, e.name.as_str()));
             // 0x0004 = ES_MULTILINE: only there is Enter just a new line.
             let multiline = found.as_ref().and_then(|e| edit_box(&e.node)).is_some_and(|h| unsafe { GetWindowLongPtrW(h, GWL_STYLE) } & 0x0004 != 0);
             let gate = match role {
@@ -551,20 +660,55 @@ fn run(method: &str, args: &Value) -> Result<Value, String> {
                 "document" => "page",
                 other => other,
             };
-            if let Some(question) = needs_yes(method, gate, name, &w.title, args) {
+            let first_by_sight = || (by_sight && spot.is_none()).then(|| format!("Let your assistant click by sight in {}, starting with \"{name}\"?", w.title));
+            if let Some(question) = needs_yes(method, gate, name, &w.title, args).or_else(first_by_sight) {
                 if args["confirmed"].as_str() != Some(question.as_str()) {
                     return Ok(waiting(&question));
                 }
             }
             let did = match (method, &found) {
                 ("click", Some(e)) => press_control(&e.node)?,
-                ("type_text", Some(e)) => type_into(&w, e, args["text"].as_str().ok_or("type_text needs args.text")?, args["append"] == true)?,
+                ("click", None) => click_at(&w, args["x"].as_i64().unwrap_or(-1), args["y"].as_i64().ok_or("click needs args.x and args.y")?)?,
+                ("type_text", None) => {
+                    let to = HWND(spot.unwrap_or(w.hwnd.0 as isize) as *mut _);
+                    for unit in args["text"].as_str().ok_or("type_text needs args.text")?.replace("\r\n", "\n").replace('\n', "\r").encode_utf16() {
+                        post(to, WM_CHAR, unit as usize)?;
+                    }
+                    "typed"
+                }
+                ("type_text", Some(e)) => {
+                    let text = args["text"].as_str().ok_or("type_text needs args.text")?;
+                    // A web address for the browser's own bar means "go there". Edge ignores a
+                    // posted Enter there, and a real one waits for a yes, so open it as open_app does.
+                    if e.name == "Address and search bar" && matches!(w.app.to_ascii_lowercase().as_str(), "msedge.exe" | "chrome.exe") && super::ui::is_web_address(text) {
+                        open_app(&json!({"program": w.app, "args": [text]}))?;
+                        "opened that address in a new tab: list windows and read_window to see the page, no Enter needed"
+                    } else {
+                        type_into(&w, e, text, args["append"] == true)?
+                    }
+                }
                 _ => {
                     let key = args["key"].as_str().unwrap_or("").to_ascii_lowercase();
-                    let code = virtual_key(&key).ok_or("press takes enter, tab, escape, space, backspace, delete, arrows, home, end, pageup or pagedown")?;
-                    let to = key_target(&w, found.as_ref().map(|e| &e.node));
-                    post(to, WM_KEYDOWN, code)?;
-                    post(to, WM_KEYUP, code)?;
+                    let (ctrl, key) = match key.strip_prefix("ctrl+") {
+                        Some(rest) => (true, rest),
+                        None => (false, key.as_str()),
+                    };
+                    // The clipboard is the person's: no copy, cut or paste.
+                    if ctrl && matches!(key, "c" | "v" | "x") {
+                        return Err("blocked: the clipboard belongs to your person; use type_text".to_string());
+                    }
+                    let letter = (ctrl && key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric()).then(|| key.as_bytes()[0].to_ascii_uppercase() as usize);
+                    let code = letter.or_else(|| virtual_key(key)).ok_or("press takes enter, tab, escape, space, backspace, delete, arrows, home, end, pageup, pagedown or ctrl+ a letter")?;
+                    let to = match (&found, spot) {
+                        (None, Some(part)) => HWND(part as *mut _),
+                        _ => key_target(&w, found.as_ref().map(|e| &e.node)),
+                    };
+                    if ctrl {
+                        ctrl_key(&w, to, code)?;
+                    } else {
+                        post(to, WM_KEYDOWN, code)?;
+                        post(to, WM_KEYUP, code)?;
+                    }
                     "pressed the key"
                 }
             };
@@ -583,6 +727,8 @@ pub fn execute(method: &str, args: &Value) -> Result<Value, String> {
     std::thread::spawn(move || unsafe {
         // The node agent already runs in the person's session; each call sets up COM for its thread.
         let com = CoInitializeEx(None, COINIT_MULTITHREADED);
+        // Pictures and click spots are in real pixels, also on scaled screens.
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = done.send(run(&method, &args));
         if com.is_ok() {
             CoUninitialize();
@@ -590,4 +736,79 @@ pub fn execute(method: &str, args: &Value) -> Result<Value, String> {
     });
     wait.recv_timeout(std::time::Duration::from_secs(25))
         .unwrap_or_else(|_| Err("that app did not answer in time: read the window again to see what happened".to_string()))
+}
+
+/// The node agent holds administrator rights for IT work. The assistant's own
+/// programs and files must not: hand them to a copy of Ergon started with the
+/// person's ordinary rights. `None` when this process has no extra rights.
+pub fn as_person(method: &str, params: &Value, tracker: &super::ActiveChildTracker) -> Option<Result<Value, String>> {
+    match ordinary_token() {
+        Ok(None) => None,
+        Ok(Some(token)) => Some(hand_over(token, method, params, tracker)),
+        Err(e) => Some(Err(e)),
+    }
+}
+
+fn hand_over(token: HANDLE, method: &str, params: &Value, tracker: &super::ActiveChildTracker) -> Result<Value, String> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("ergon-as-person-{}-{stamp}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let done = (|| {
+        std::fs::write(dir.join("ask.json"), json!({"method": method, "params": params}).to_string()).map_err(|e| e.to_string())?;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let mut line = wide(&format!("\"{}\" as-person \"{}\"", exe.display(), dir.display()));
+        let startup = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, dwFlags: STARTF_USESHOWWINDOW, wShowWindow: SW_HIDE.0 as u16, ..Default::default() };
+        let mut process = PROCESS_INFORMATION::default();
+        unsafe {
+            CreateProcessWithTokenW(token, Default::default(), None, Some(PWSTR(line.as_mut_ptr())), CREATE_NO_WINDOW, None, None, &startup, &mut process)
+                .map_err(|e| format!("could not run it with ordinary rights: {}", e.message()))?;
+            tracker.register(process.dwProcessId);
+            let wait = params["timeout_ms"].as_u64().unwrap_or(60_000).min(600_000) as u32 + 10_000;
+            if WaitForSingleObject(process.hProcess, wait).0 != 0 {
+                let _ = TerminateProcess(process.hProcess, 1);
+            }
+            tracker.unregister(process.dwProcessId);
+            let _ = CloseHandle(process.hProcess);
+            let _ = CloseHandle(process.hThread);
+        }
+        let said = std::fs::read(dir.join("said.json")).map_err(|_| "it was stopped before it finished".to_string())?;
+        let said: Value = serde_json::from_slice(&said).map_err(|e| e.to_string())?;
+        match said["error"].as_str() {
+            Some(e) => Err(e.to_string()),
+            None => Ok(said["ok"].clone()),
+        }
+    })();
+    unsafe {
+        let _ = CloseHandle(token);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    done
+}
+
+/// The other side of `as_person`: `ergon as-person <dir>`.
+pub fn as_person_child(dir: &std::path::Path) -> i32 {
+    // Everything started from here ends with this process, so Stop reaches it.
+    unsafe {
+        if let Ok(job) = CreateJobObjectW(None, None) {
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let _ = SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of_val(&limits) as u32);
+            let _ = AssignProcessToJobObject(job, GetCurrentProcess());
+        }
+    }
+    let Ok(ask) = std::fs::read(dir.join("ask.json")) else { return 2 };
+    let Ok(ask) = serde_json::from_slice::<Value>(&ask) else { return 2 };
+    let p = &ask["params"];
+    let done = match ask["method"].as_str().unwrap_or("") {
+        "exec.run" => super::run_bounded_exec(p, &Default::default(), None),
+        "fs.read" => super::run_fs_read(p),
+        "fs.write" => super::run_fs_write(p),
+        "fs.find" => super::run_fs_find(p),
+        other => Err(format!("unsupported '{other}'")),
+    };
+    let said = match done {
+        Ok(v) => json!({"ok": v}),
+        Err(e) => json!({"error": e}),
+    };
+    i32::from(std::fs::write(dir.join("said.json"), said.to_string()).is_err())
 }

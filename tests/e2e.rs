@@ -2135,7 +2135,7 @@ fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
     let cfg = test_config(&root, None, "http://127.0.0.1:9/v1".to_string());
     let site = cfg.workspace_dir.join("website");
     std::fs::create_dir_all(site.join("css")).unwrap();
-    std::fs::write(site.join("index.html"), "<h1>Hello RHL</h1>").unwrap();
+    std::fs::write(site.join("index.html"), "<h1>Hello Harbor</h1>").unwrap();
     std::fs::write(site.join("css").join("a.css"), "h1{color:red}").unwrap();
     std::fs::write(cfg.workspace_dir.join("secret.txt"), "private").unwrap();
     let port = start_app(cfg);
@@ -2144,9 +2144,9 @@ fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("\"exists\":true"), "{body}");
     let (status, body) = http(port, "GET", "/api/site/preview/index.html", None);
-    assert_eq!((status, body.as_str()), (200, "<h1>Hello RHL</h1>"));
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello Harbor</h1>"));
     let (status, body) = http(port, "GET", "/api/site/preview/", None);
-    assert_eq!((status, body.as_str()), (200, "<h1>Hello RHL</h1>"), "a folder shows its index page");
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello Harbor</h1>"), "a folder shows its index page");
     assert_eq!(http(port, "GET", "/api/site/preview/css/a.css", None).0, 200);
     for evil in ["../secret.txt", "..%2Fsecret.txt", "css/../../secret.txt", ".git/config"] {
         let (status, body) = http(port, "GET", &format!("/api/site/preview/{evil}"), None);
@@ -3033,16 +3033,17 @@ fn delegation_draws_from_one_shared_step_budget() {
         json!({"tool": "delegate", "args": {"subagent": "researcher", "task": "First sub-task"}})
             .to_string(),
     );
-    for _ in 0..11 {
-        replies.push(json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string());
+    // A different file each time: the very same failing read over and over is stopped long before the budget.
+    for i in 0..11 {
+        replies.push(json!({"tool": "read_file", "args": {"path": format!("notes{i}.txt")}}).to_string());
     }
     replies.push(json!({"done": true, "summary": "First sub-task done."}).to_string());
     replies.push(
         json!({"tool": "delegate", "args": {"subagent": "researcher", "task": "Second sub-task"}})
             .to_string(),
     );
-    for _ in 0..60 {
-        replies.push(json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string());
+    for i in 0..60 {
+        replies.push(json!({"tool": "read_file", "args": {"path": format!("more{i}.txt")}}).to_string());
     }
     replies.push(json!({"done": true, "summary": "Second sub-task done."}).to_string());
     replies.push(json!({"done": true, "summary": "All done."}).to_string());
@@ -3064,13 +3065,113 @@ fn delegation_draws_from_one_shared_step_budget() {
     );
     assert!(requests[40].contains("8 steps left"), "the agent hears the limit coming");
     assert!(requests[46].contains("2 steps left"));
+    assert!(requests[40].contains("The ask, word for word:"), "the request is repeated back near the limit");
+}
+
+/// A step that keeps giving the same answer ends the run with what was tried and a question, not at the step cap.
+#[test]
+fn the_same_failing_step_over_and_over_ends_with_a_question() {
+    let root = test_root("stuck-run");
+    let replies = vec![json!({"tool": "read_file", "args": {"path": "count-today.csv"}}).to_string(); ergon_rs::STEP_CAP];
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    let (status, body) = chat(port, "Total the units in count-today.csv");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("I got stuck") && body.contains("count-today.csv") && body.contains('?'), "{body}");
+    let requests = stub.raw_requests.lock().unwrap();
+    assert_eq!(requests.len(), 5, "told to stop after the fourth identical failure, ended when it did it again");
+    assert!(requests[4].contains("Stop repeating"), "the agent is told first: {}", requests[4]);
+}
+
+/// A look whose answer never changes ends the same way. Repeat reads come from the run's cache, so it is the seventh.
+#[test]
+fn the_same_unchanged_look_over_and_over_ends_with_a_question() {
+    let root = test_root("stuck-look");
+    let replies = vec![json!({"tool": "list_dir", "args": {"path": "."}}).to_string(); ergon_rs::STEP_CAP];
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    let (status, body) = chat(port, "Wait for the count file to show up");
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("I got stuck") && body.contains("where else to look"), "{body}");
+    assert_eq!(stub.raw_requests.lock().unwrap().len(), 7);
+}
+
+/// The same dead end inside a tracked goal is not reported as finished.
+#[test]
+fn a_stuck_goal_is_stopped_with_the_question_not_called_finished() {
+    let root = test_root("stuck-goal");
+    let replies = vec![json!({"tool": "read_file", "args": {"path": "count-today.csv"}}).to_string(); ergon_rs::STEP_CAP];
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    let goal = json!({"title": "Stock count", "objective": "Total count-today.csv", "finish_criteria": [{"metric": "Completed", "target": 1, "current": 0}]});
+    let (status, body) = http(port, "POST", "/api/goals", Some(&goal.to_string()));
+    assert_eq!(status, 201, "{body}");
+    let id = serde_json::from_str::<Value>(&body).unwrap()["goal"]["id"].clone();
+    let (status, body) = http(port, "POST", "/api/chat", Some(&json!({"message": "Total count-today.csv", "goal_id": id}).to_string()));
+    assert_eq!(status, 202, "{body}");
+    let mut main = String::new();
+    for _ in 0..300 {
+        main = http(port, "GET", "/api/threads/main", None).1;
+        if main.contains("Stock count") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(main.contains("Stopped: Stock count") && main.contains("I got stuck"), "{main}");
+    assert!(!main.contains("Finished: Stock count"), "{main}");
+    let goals = http(port, "GET", "/api/goals", None).1;
+    assert!(goals.contains("\"stopped\""), "{goals}");
+}
+
+/// A job that walked the same dead end in three runs is told to leave it at the second failure of the fourth.
+#[test]
+fn a_dead_end_hit_in_three_runs_is_called_out_in_the_fourth() {
+    let root = test_root("dead-end");
+    let read = |i: usize| json!({"tool": "write_file", "args": {"content": format!("q3 {i}")}}).to_string();
+    let done = json!({"done": true, "summary": "The Q3 sheet could not be made."}).to_string();
+    let replies = (0..4).flat_map(|run| (0..3).map(move |i| read(run * 10 + i)).chain([done.clone()])).collect();
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    for _ in 0..4 {
+        let (status, body) = chat(port, "Compare with Q3");
+        assert_eq!(status, 200, "{body}");
+    }
+    let requests = stub.raw_requests.lock().unwrap();
+    let told: Vec<bool> = requests.iter().map(|r| r.contains("hit this dead end")).collect();
+    assert!(!told[..12].contains(&true) && told[12..].contains(&true), "{told:?}");
+    // From the second run on, the note from the earlier ones is in front of the agent.
+    assert!(requests[4].contains("failed 3 times") && !requests[0].contains("failed 3 times"), "{}", requests[4]);
+}
+
+/// A goal that uses up its steps once ended in its own thread only: the person watching the main chat saw nothing.
+#[test]
+fn a_goal_that_runs_out_of_steps_says_so_in_the_main_chat() {
+    let root = test_root("goal-out-of-steps");
+    let replies = (0..ergon_rs::STEP_CAP).map(|i| json!({"tool": "read_file", "args": {"path": format!("notes{i}.txt")}}).to_string()).collect();
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    let goal = json!({"title": "Month close", "objective": "Close the month", "finish_criteria": [{"metric": "Completed", "target": 1, "current": 0}]});
+    let (status, body) = http(port, "POST", "/api/goals", Some(&goal.to_string()));
+    assert_eq!(status, 201, "{body}");
+    let id = serde_json::from_str::<Value>(&body).unwrap()["goal"]["id"].clone();
+    let (status, body) = http(port, "POST", "/api/chat", Some(&json!({"message": "Close the month", "goal_id": id}).to_string()));
+    assert_eq!(status, 202, "{body}");
+    let mut main = String::new();
+    for _ in 0..600 {
+        main = http(port, "GET", "/api/threads/main", None).1;
+        if main.contains("Month close") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(main.contains("Stopped: Month close") && main.contains("without finishing"), "{main}");
 }
 
 /// Asked about an invoice, the agent once went back to a quote that had failed before: it only saw the unanswered request.
 #[test]
 fn a_new_question_after_a_failed_one_shows_how_the_old_one_ended() {
     let root = test_root("failed-then-new");
-    let mut replies = vec![json!({"tool": "read_file", "args": {"path": "notes.txt"}}).to_string(); ergon_rs::STEP_CAP];
+    let mut replies: Vec<String> = (0..ergon_rs::STEP_CAP).map(|i| json!({"tool": "read_file", "args": {"path": format!("notes{i}.txt")}}).to_string()).collect();
     replies.push(json!({"done": true, "summary": "They are right."}).to_string());
     let stub = start_stub_model(replies);
     let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
@@ -3704,6 +3805,35 @@ fn a_run_waiting_on_a_decision_is_not_finished_in_the_brief() {
     assert_eq!(v["stopped"], json!([]), "{brief}");
 }
 
+/// A person keeps one chat for everything: a question still open holds the job that asked it, not the rest.
+#[test]
+fn an_open_question_holds_only_the_job_that_asked_it() {
+    let root = test_root("e4_one_chat");
+    let stub = start_stub_model(vec![
+        json!({"tool": "write_document", "args": {"title": "Before", "sections": ["a"]}}).to_string(),
+        json!({"done": true, "summary": "Before is written."}).to_string(),
+        json!({"tool": "delete_file", "args": {"path": "old.txt"}}).to_string(),
+        json!({"done": true, "summary": "The deletion of old.txt is waiting for your approval."}).to_string(),
+        json!({"tool": "write_document", "args": {"title": "After", "sections": ["b"]}}).to_string(),
+        json!({"done": true, "summary": "After is written."}).to_string(),
+    ]);
+    let cfg = test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port));
+    use_strict_workspace(&cfg);
+    std::fs::write(cfg.workspace_dir.join("old.txt"), "old").unwrap();
+    let port = start_app(cfg);
+    let (status, body) = chat(port, "Write the first document");
+    assert_eq!(status, 200, "{body}");
+    let tid = serde_json::from_str::<Value>(&body).unwrap()["id"].clone();
+    for ask in ["Delete old.txt", "Write the second document"] {
+        let (status, body) = http(port, "POST", "/api/chat", Some(&json!({"message": ask, "thread_id": tid}).to_string()));
+        assert_eq!(status, 200, "{body}");
+    }
+    let (_, brief) = http(port, "GET", "/api/brief", None);
+    let v: Value = serde_json::from_str(&brief).unwrap();
+    let tasks: Vec<&str> = v["finished"].as_array().unwrap().iter().filter_map(|f| f["task"].as_str()).collect();
+    assert_eq!(tasks, ["Write the second document", "Write the first document"], "{brief}");
+}
+
 /// Starts a server with an explicit gate token and extra allowed Host names
 /// (the env-driven `serve` passes these through `ERGON_ALLOWED_HOSTS`).
 fn start_app_hosts(cfg: Config, gate: Option<&str>, hosts: Vec<String>) -> u16 {
@@ -4006,6 +4136,64 @@ fn sse_runs_stream_emits_live_events_and_cancel_stops_active_run() {
     // 3. Cancel when idle returns 404.
     let (st, _) = http(port, "POST", "/api/runs/active/cancel", Some("{}"));
     assert_eq!(st, 404);
+}
+
+#[test]
+fn stop_ends_a_run_that_is_waiting_on_a_busy_model() {
+    // The model says "too many requests, wait 30 s"; Stop must end the run within seconds, as stopped, not as "could not reach the AI".
+    let root = test_root("stop_busy");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let model_port = listener.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = asked.clone();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for conn in listener.incoming().flatten() {
+            let mut conn = conn;
+            // Read the whole request first: closing with part of it unread resets the connection on a loaded runner.
+            let mut got = Vec::new();
+            let mut buf = [0u8; 8192];
+            let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            loop {
+                let Ok(n) = conn.read(&mut buf) else { break };
+                if n == 0 { break; }
+                got.extend_from_slice(&buf[..n]);
+                let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                let len = head.lines().find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                if got.len() >= end + 4 + len { break; }
+            }
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = conn.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy");
+        }
+    });
+    let cfg = test_config(&root, None, format!("http://127.0.0.1:{model_port}/v1"));
+    let port = start_app(cfg);
+    let asker = std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
+        let r = http(port, "POST", "/api/chat", Some(&json!({"thread_id": "", "message": "sort my files"}).to_string()));
+        (r, t0.elapsed())
+    });
+    // Press Stop once the run is registered (a loaded runner can be slow to start it), then time the end from there.
+    let mut pressed = None;
+    for _ in 0..300 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        // Only once the busy model has answered, so Stop lands in the wait.
+        if asked.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            continue;
+        }
+        let (st, _) = http(port, "POST", "/api/runs/active/cancel", Some("{}"));
+        if st == 200 {
+            pressed = Some(std::time::Instant::now());
+            break;
+        }
+    }
+    let pressed = pressed.expect("the run never started");
+    let ((st, body), _) = asker.join().unwrap();
+    let took = pressed.elapsed();
+    assert_eq!(st, 200, "{body}");
+    assert!(body.contains("\"cancelled\":true"), "{body}");
+    assert!(took < std::time::Duration::from_secs(8), "took {took:?}");
 }
 
 #[test]

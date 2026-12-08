@@ -20,6 +20,7 @@ import {
   type Connection,
   type ConnectionsPayload,
 } from "@/lib/api";
+import { splitUpdates } from "@/lib/catalog";
 
 /** What a permission means, in plain words. Anything not listed is shown as the provider names it. */
 const SCOPE_WORDS: Record<string, string> = {
@@ -311,16 +312,18 @@ function CatalogUpdates({ canManage }: { canManage: boolean }) {
     await load();
   };
   if (!updates.length && !canRollBack) return null;
+  const { listed, reworded } = splitUpdates(updates);
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-hairline bg-surface p-4 shadow-card" data-testid="catalog-updates">
       <h3 className="text-ui font-medium text-ink">{updates.length ? "App list updates are waiting for you" : "App list updates"}</h3>
       <ul className="flex flex-col gap-1 text-sm text-ink-2">
-        {updates.map((u) => (
+        {listed.map((u) => (
           <li key={u.id}>
             <span className="font-medium text-ink">{u.name}</span>: {u.changes.join(", ")}
             {u.refused && <span className="text-destructive-foreground"> Will not be applied, because {u.refused}.</span>}
           </li>
         ))}
+        {reworded > 0 && <li>{reworded === 1 ? "1 app has" : `${reworded} apps have`} small wording or setting changes.</li>}
       </ul>
       {canManage && (
         <div className="flex gap-2">

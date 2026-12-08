@@ -1,6 +1,7 @@
 // The brain maps: what one agent remembers, and what the whole company knows, as graphs you can search and click.
 // Memories are dots, the people and things they mention are rings, and links are drawn the way Hindsight's
 // graph draws them: similar wording, made around the same time, mentioned together, replaced by a newer belief.
+import { agentOnly } from "@/lib/flat";
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, type SimulationNodeDatum } from "d3-force";
 import { formatDistanceToNow } from "date-fns";
 import { call } from "@/lib/api";
@@ -177,7 +178,7 @@ export async function loadCompany(): Promise<Brain | string> {
   for (const e of clients.engagements ?? []) {
     tie(`c:${str(e.client_id)}`, `p:${str(e.person_id)}`);
   }
-  for (const e of mem.data.entries ?? []) {
+  for (const e of (mem.data.entries ?? []).filter((e) => !agentOnly(e.content))) {
     const who = (people.rows ?? []).find((p) => p.id === e.author_person_id);
     const cat = CATEGORIES.find((c) => c.id === e.category);
     const audience = scopes.find((s) => s.value === e.scope)?.label ?? e.scope;

@@ -66,14 +66,40 @@ fn record<'a>(db: &'a [Value], reference: &str) -> Option<&'a Value> {
     db.iter().find(|r| !k.is_empty() && key(s(r, "ref")) == k)
 }
 
-fn view(root: &Config, b: &Value) -> Value {
+/// Each job's box list from the job records, with the quantity of every item already added up (the model should not add).
+fn attach_items(root: &Config, jobs: &mut [Value]) {
     let db = records_of(root);
-    let mut jobs = b["jobs"].as_array().cloned().unwrap_or_default();
-    for j in &mut jobs {
+    for j in jobs {
         if let Some(items) = record(&db, s(j, "ref")).map(|r| r["items"].clone()) {
+            let mut totals = serde_json::Map::new();
+            for i in items.as_array().into_iter().flatten() {
+                let t = totals.entry(s(i, "name").to_string()).or_insert(json!(0));
+                *t = json!(t.as_u64().unwrap_or(0) + i["qty"].as_u64().unwrap_or(0));
+            }
+            // Ordered (from the job's own text) against what is boxed, worked out here so nobody does the sum.
+            let details = s(j, "details").to_lowercase();
+            let boxing: Vec<Value> = details.split(',').filter_map(|part| {
+                let part = part.trim();
+                let (n, what) = part.split_once(' ')?;
+                let ordered: u64 = n.parse().ok()?;
+                let boxed: u64 = items.as_array().into_iter().flatten()
+                    .filter(|i| { let (maker, name) = (s(i, "maker").to_lowercase(), s(i, "name").to_lowercase()); what.contains(&maker) && name.split_whitespace().last().is_some_and(|w| what.contains(w.trim_end_matches('s'))) })
+                    .map(|i| i["qty"].as_u64().unwrap_or(0)).sum();
+                Some(json!({"ordered": part, "ordered_qty": ordered, "boxed_qty": boxed, "short_by": ordered.saturating_sub(boxed)}))
+            }).collect();
+            if !boxing.is_empty() {
+                j["ready_to_ship"] = json!(boxing.iter().all(|b| b["short_by"] == json!(0)));
+                j["boxing"] = Value::Array(boxing);
+            }
             j["items"] = items;
+            j["item_totals"] = Value::Object(totals);
         }
     }
+}
+
+fn view(root: &Config, b: &Value) -> Value {
+    let mut jobs = b["jobs"].as_array().cloned().unwrap_or_default();
+    attach_items(root, &mut jobs);
     let lines: Vec<Value> = LINES.chars().map(|c| {
         let code = c.to_string();
         json!({"line": code, "jobs": jobs.iter().filter(|j| s(j, "line") == code).collect::<Vec<_>>()})
@@ -105,7 +131,9 @@ pub fn run(root: &Config, who: &str, args: &Value) -> Result<Value, String> {
                 && (line.is_empty() || s(j, "line") == line)
                 && (status.is_empty() || s(j, "status") == status)
         }).collect();
-        return Ok(json!({"ok": true, "count": hits.len(), "by_status": by_status(hits.iter().copied()), "matches": hits}));
+        let mut matches: Vec<Value> = hits.into_iter().cloned().collect();
+        attach_items(root, &mut matches);
+        return Ok(json!({"ok": true, "count": matches.len(), "by_status": by_status(&matches), "matches": matches}));
     }
     if !["save", "set_status", "remove"].contains(&action) {
         return Err("action must be get, find, save, set_status or remove".to_string());
@@ -307,6 +335,19 @@ mod tests {
         let got = scan(&cfg, &image).unwrap();
         assert_eq!((got["read_by"].clone(), got["found"][0]["ref"].clone(), got["found"][0]["boxes"].clone()), (json!("barcode"), json!("PO-4471"), json!([3])));
         assert!(scan(&cfg, "data:image/png;base64,PHN2Zy8+").is_err(), "a drawing dressed up as a photo is refused");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_job_says_by_how_much_its_boxes_fall_short_of_the_order() {
+        let dir = std::env::temp_dir().join(format!("ergon-boxing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = Config { memory_path: dir.join("memory.md"), data_dir: dir.join("data"), workspace_dir: dir.join("w"), model_base_url: "http://127.0.0.1:9".into(), model_id: "t".into(), api_key: None };
+        let items = json!([{"box": 1, "maker": "Agati", "name": "Library chairs", "qty": 4}, {"box": 2, "maker": "Agati", "name": "Library chairs", "qty": 4}, {"box": 3, "maker": "Borroughs", "name": "Shelving bays", "qty": 8}]);
+        write(&desk_dir(&cfg).join("jobs.json"), &json!({"jobs": [{"ref": "PO-4425", "customer": "Belmont", "title": "Library", "items": items}]})).unwrap();
+        let mut jobs = vec![json!({"ref": "PO-4425", "details": "48 Agati chairs, 8 Borroughs bays"})];
+        attach_items(&cfg, &mut jobs);
+        assert_eq!((jobs[0]["ready_to_ship"].clone(), jobs[0]["boxing"][0]["short_by"].clone(), jobs[0]["boxing"][1]["short_by"].clone()), (json!(false), json!(40), json!(0)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

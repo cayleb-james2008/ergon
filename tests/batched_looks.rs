@@ -178,3 +178,22 @@ fn a_second_email_card_in_one_run_replaces_the_first() {
     assert_eq!(cards.len(), 1, "one card for one draft");
     assert!(cards[0].card.to_json().to_string().contains("Wednesday"));
 }
+
+#[test]
+fn a_summary_card_without_a_title_gets_one_from_its_topic() {
+    let dir = std::env::temp_dir().join(format!("ergon-untitled-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let card = ergon_rs::ui_cards::validate_and_emit_from_args(&dir, "t1", &json!({"card": {"kind": "SummaryCard", "topic": "job", "status": "Ready", "fields": [{"label": "Line", "value": "C"}]}})).unwrap();
+    assert!(card.to_json().to_string().contains("Job status"));
+    assert!(ergon_rs::ui_cards::validate_and_emit_from_args(&dir, "t1", &json!({"card": {"kind": "SummaryCard", "topic": "job", "fields": []}})).is_err(), "an empty card is still an error");
+}
+
+// DeepSeek also names the batch "multi"; it was answered "unknown tool: multi" and the turn was lost.
+#[test]
+fn a_batch_the_model_calls_multi_runs_too() {
+    two_files_one_model_call("multi", json!({"tool": "multi", "args": {"calls": [
+        {"tool": "read_file", "args": {"path": "a.txt"}},
+        {"tool": "read_file", "args": {"path": "b.txt"}},
+        {"tool": "write_file", "args": {"path": "no.txt", "content": "x"}}
+    ]}}));
+}

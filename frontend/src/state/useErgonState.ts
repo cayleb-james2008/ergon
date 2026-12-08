@@ -67,9 +67,11 @@ import {
   type UiCard,
   type UiCardActionPayload,
 } from "@/lib/v050";
+import { answerAfterCutOff } from "@/lib/cutOff";
 import { visibleStreamText } from "../lib/streamText";
 import { openSharedStream } from "../lib/sharedStream";
 import { announce } from "@/lib/announce";
+import { thinkingLine } from "@/lib/thinking";
 
 // Helper re-export removed; use switchSwarmWorkerModel directly.
 
@@ -183,16 +185,6 @@ export function initialFaceFromLocation(serverMode?: "employee" | "manager"): Ap
   }
   if (serverMode === "manager") return "manage";
   return "today";
-}
-
-/** The latest finished sentence of a model's reasoning, as a short plain line (empty until one is readable). */
-export function thinkingLine(raw: string): string {
-  const sentences = raw.replace(/\s+/g, " ").match(/.+?[.!?](?=\s|$)/g) ?? [];
-  const pick = [...sentences].reverse().map((x) => x.trim()).find((x) => x.length > 12 && !/\buser\b|\bemit\b|\btools?\b|\bcalls?\b|\bcard\b|\bdone\b|\bjson\b|_|\w{2,}\d|\bexpected|\bsummarycard|["{}]/i.test(x));
-  if (!pick) return "";
-  const line = pick.replace(/^(ok(ay)?,? |so,? |now,? |hmm,? |let me |i('ll| will| need to| should| can) )/i, "").replace(/[`*_#]/g, "");
-  const out = scrubUserText(line.charAt(0).toUpperCase() + line.slice(1));
-  return out.length > 110 ? `${out.slice(0, 107)}…` : out;
 }
 
 export function useErgonState() {
@@ -333,7 +325,7 @@ export function useErgonState() {
       }
       landedRef.current = true;
       setBooted(true);
-      if (b.main_thread) {
+      if (b.main_thread && threadIdRef.current === "main") {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
           // Keep each message's id when the saved copy lands, so the streamed answer settles in place instead of remounting.
@@ -482,6 +474,12 @@ export function useErgonState() {
 
     // Raw model text per run, reset on each step; only its readable part is shown.
     const rawStreams = new Map<string, { step: number; raw: string }>();
+    // Runs that have looked something up: only then does streamed answer text show as it is written.
+    const grounded = new Set<string>();
+    const handleStepDone = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (d && !elsewhere(d) && typeof d.run_id === "string") grounded.add(d.run_id);
+    };
 
     const handleTokenDelta = (ev: MessageEvent) => {
       const d = parseData(ev);
@@ -500,6 +498,8 @@ export function useErgonState() {
       }
       delta = scrubUserText(delta);
       if (!delta) return;
+      // A first reply, before any lookup ran, is the kind the server turns down (made up, nothing behind it): it shows once the check passes, never as a draft.
+      if (!grounded.has(runId)) return;
       setMessages((prev) => {
         const idx = prev.findIndex((m) => m.id === `run-${runId}`);
         if (idx >= 0) {
@@ -514,6 +514,15 @@ export function useErgonState() {
       });
     };
 
+    // The server turned the streamed reply down (made up, or no tool behind it): it must not stay on screen as an answer.
+    const handleDraftDiscarded = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d || elsewhere(d)) return;
+      const runId = String(d.run_id || "stream");
+      rawStreams.delete(runId);
+      setMessages((prev) => prev.filter((m) => m.id !== `run-${runId}`));
+    };
+
     // What a reasoning model is considering, as it goes: its latest sentence with the "The user asks…" framing dropped.
     const thinking = new Map<string, string>();
     const handleReasoningDelta = (ev: MessageEvent) => {
@@ -522,7 +531,7 @@ export function useErgonState() {
       const id = `thinking-${String(d.run_id || "stream")}-${Number(d.step_index ?? 0)}`;
       const text = ((thinking.get(id) ?? "") + d.delta).slice(-800);
       thinking.set(id, text);
-      const line = thinkingLine(text);
+      const line = scrubUserText(thinkingLine(text));
       const step: ThoughtStep = { id, agent: "ergon", stage: "Thinking", text: line ? `Thinking: ${line}` : "Thinking…", elapsed_ms: 0, done: false, ts_ms: Date.now() };
       setThoughts((prev) => {
         const i = prev.findIndex((t) => t.id === id);
@@ -564,6 +573,12 @@ export function useErgonState() {
       const d = parseData(ev);
       if (!d || !d.card || typeof d.card !== "object") return;
       upsertCardInMessages(d.card as UiCard, typeof d.message_id === "string" ? d.message_id : undefined);
+    };
+
+    // Answered somewhere else (Today, a phone): update the card if this chat holds it, and add nothing if not.
+    const handleUiCardSettled = (ev: MessageEvent) => {
+      const card = parseData(ev)?.card as UiCard | undefined;
+      if (card) setMessages((prev) => prev.map((m) => (m.cards?.some((c) => c.id === card.id) ? { ...m, cards: m.cards.map((c) => (c.id === card.id ? card : c)) } : m)));
     };
 
     const handleSwarmBoardMsg = (ev: MessageEvent) => {
@@ -644,6 +659,11 @@ export function useErgonState() {
       void loadHarness();
     };
 
+    const handleSpaceChanged = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (d?.space) window.dispatchEvent(new CustomEvent("ergon:space-changed", { detail: { space: String(d.space) } }));
+    };
+
     const handleIdentityUpdated = (ev: MessageEvent) => {
       const d = parseData(ev);
       if (!d || !d.identity) return;
@@ -675,6 +695,13 @@ export function useErgonState() {
         announce(`Task could not finish: ${text}`);
       }
       void loadBootstrap();
+      // The bootstrap carries the main chat only: a side chat reads its own saved answer, or it never shows.
+      const id = threadIdRef.current;
+      if (id !== "main") {
+        void call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`).then((t) => {
+          if (t.ok && threadIdRef.current === id) setMessages((prev) => savedChatMessages(t.data.messages ?? []).map((m, i) => (prev[i]?.role === m.role ? { ...m, id: prev[i]!.id } : m)));
+        });
+      }
     };
 
     const connect = async () => {
@@ -696,11 +723,13 @@ export function useErgonState() {
           run_started: handleRunStarted,
           thought_delta: handleThoughtDelta,
           token_delta: handleTokenDelta,
+          draft_discarded: handleDraftDiscarded,
+          step_done: handleStepDone,
           reasoning_delta: handleReasoningDelta,
           agent_tool_activity: handleAgentToolActivity,
           file_written: handleFileWritten,
           ui_card_upsert: handleUiCard,
-          ui_card_resolve: handleUiCard,
+          ui_card_resolve: handleUiCardSettled,
           swarm_board_msg: handleSwarmBoardMsg,
           swarm_member_state: handleSwarmMemberState,
           swarm_plan_updated: handleSwarmPlanUpdated,
@@ -709,6 +738,7 @@ export function useErgonState() {
           node_status: handleNodeStatus,
           harness_updated: handleHarnessUpdated,
           identity_updated: handleIdentityUpdated,
+          space_changed: handleSpaceChanged,
           run_finished: handleRunFinished,
         },
       });
@@ -790,6 +820,25 @@ export function useErgonState() {
         });
       }
 
+      // No reply from Ergon itself (link dropped, or the proxy answered for a restarting server).
+      if (!res.ok && (res.status === 0 || (res.status >= 502 && res.status <= 504) || (res.status === 404 && !res.error))) {
+        setThoughts((prev) => prev.map((t) => ({ ...t, text: "The connection dropped. Checking on it..." })));
+        const chat = await answerAfterCutOff(
+          async () => {
+            const r = await call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(threadId)}`);
+            return r.ok ? (r.data.messages ?? []) : null;
+          },
+          text,
+          messages.filter((m) => m.role === "user" && m.content === text).length,
+        );
+        if (chat) {
+          setMessages(savedChatMessages(chat));
+          setBusy(false);
+          setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+          return;
+        }
+      }
+
       if (!res.ok) {
         setBusy(false);
         setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
@@ -823,7 +872,7 @@ export function useErgonState() {
         announce("Agent reply ready");
       }
     },
-    [attachments, draft, threadId]
+    [attachments, draft, messages, threadId]
   );
 
   // Signed in from a chat card: pick the task back up, no need to ask again.
@@ -919,8 +968,10 @@ export function useErgonState() {
             }))
           );
         }
-        const label =
-          payload.action === "approve"
+        const failed = r.data.card?.kind === "PermissionGateCard" && r.data.card.status === "failed";
+        const label = failed
+          ? "It did not go through."
+          : payload.action === "approve"
             ? "Action approved."
             : payload.action === "deny"
               ? "Action held."
@@ -929,10 +980,19 @@ export function useErgonState() {
                   ? "File put back."
                   : "Selection saved."
                 : "Updated card.";
-        toast.success(label);
+        (failed ? toast.error : toast.success)(label);
         announce(label);
         // The server rewrites the "not deleted yet" note once settled; reload to show it.
-        if (payload.action === "approve" || payload.action === "deny") void loadBootstrap();
+        if (payload.action === "approve" || payload.action === "deny") {
+          void loadBootstrap();
+          // The bootstrap carries the main chat only: a side chat is read again so what happened shows there too.
+          const id = threadIdRef.current;
+          if (id !== "main") {
+            void call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`).then((t) => {
+              if (t.ok && threadIdRef.current === id) setMessages(savedChatMessages(t.data.messages ?? []));
+            });
+          }
+        }
         return true;
       }
       toast.error(r.error || "Could not submit card action.");
@@ -1148,7 +1208,23 @@ export function useErgonState() {
     return null;
   }, []);
 
+  /** Open one of the person's chats (the sidebar's Chat list), or start a new one. */
+  const openThread = useCallback(async (id: string) => {
+    const r = await call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`);
+    if (!r.ok) { toast.error("That chat did not open. Please try again."); return; }
+    threadIdRef.current = id;
+    setThreadId(id);
+    setMessages(savedChatMessages(r.data.messages ?? []));
+  }, []);
+  const newChat = useCallback(async () => {
+    const r = await call<{ id?: string }>("/api/threads", { method: "POST", body: {} });
+    if (r.ok && r.data.id) await openThread(r.data.id);
+    else toast.error("Could not start a new chat. Please try again.");
+  }, [openThread]);
+
   return {
+    openThread,
+    newChat,
     auth,
     authLoading,
     reloadAuth: loadBootstrap,

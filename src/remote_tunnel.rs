@@ -4,7 +4,7 @@
 
 use crate::desktop_control;
 use crate::desktop_driver::{
-    self, decode_base64, encode_base64, run_bounded_exec, run_fs_read, run_fs_write,
+    self, decode_base64, encode_base64, run_bounded_exec, run_fs_list, run_fs_dirs, run_fs_read, run_fs_remove, run_fs_write,
     ActiveChildTracker,
 };
 use crate::receipts::sha256_hex;
@@ -1147,7 +1147,7 @@ pub fn get_node_lease(node_id: &str) -> Option<NodeWriteLease> {
 
 fn is_mutating_rpc_method(method: &str) -> bool {
     match method {
-        "screen.capture" | "a11y.tree" | "fs.read" | "fs.find" | "diag.bundle" | "session.status"
+        "screen.capture" | "a11y.tree" | "fs.read" | "fs.find" | "fs.list" | "fs.dirs" | "diag.bundle" | "session.status"
         | "list_windows" | "ticket.sync" | "exec.stop" => false,
         // Any command can change the machine; a caller's `read_only` flag
         // proves nothing about what the command does.
@@ -2079,9 +2079,22 @@ pub fn handle_node_rpc_request(
         m if m.starts_with("input.") || m.starts_with("ui.") => {
             desktop_driver::execute_native_or_sim(driver_hint, m, params, Some(sim_state))
         }
+        // The assistant's own programs and files get the person's rights, not the helper's.
+        #[cfg(target_os = "windows")]
+        "exec.run" | "fs.read" | "fs.write" | "fs.find" if params["as_person"] == true => {
+            desktop_driver::ui_windows::as_person(method, params, tracker).unwrap_or_else(|| match method {
+                "exec.run" => run_bounded_exec(params, tracker, driver_hint),
+                "fs.read" => run_fs_read(params),
+                "fs.write" => run_fs_write(params),
+                _ => desktop_driver::run_fs_find(params),
+            })
+        }
         "exec.run" => run_bounded_exec(params, tracker, driver_hint),
         "fs.read" => run_fs_read(params),
         "fs.write" => run_fs_write(params),
+        "fs.list" => run_fs_list(params),
+        "fs.dirs" => run_fs_dirs(params),
+        "fs.remove" => run_fs_remove(params),
         "fs.find" => desktop_driver::run_fs_find(params),
         "diag.bundle" => {
             let summary = crate::support_tickets::build_sanitized_diagnostics(

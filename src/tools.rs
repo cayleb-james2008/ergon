@@ -156,6 +156,23 @@ fn check_not_a_given_file(cfg: &Config, root_data_dir: &Path, rel: &str) -> Resu
     Ok(())
 }
 
+thread_local! {
+    /// A window picture waiting to be shown to the model with the next tool result.
+    static PICTURE: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn take_picture() -> Option<String> {
+    PICTURE.take()
+}
+
+/// A missing file with what really sits in its folder, so the next step names a real file instead of guessing again.
+fn missing_file_hint(tool: &str, rel: &str, full: &Path) -> String {
+    let mut names: Vec<String> = full.parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| rd.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect()).unwrap_or_default();
+    names.sort();
+    names.truncate(30);
+    if names.is_empty() { format!("{tool} {rel}: no such file, and its folder does not exist either: list_dir the parent folders first") } else { format!("{tool} {rel}: no such file. That folder holds: {}", names.join(", ")) }
+}
+
 pub fn sandbox_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     sandbox_path_resolving(root, rel, true)
 }
@@ -469,9 +486,10 @@ pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
     if by_rep.starts_with("error") { return by_rep; }
     let all = host_query_table(`{"path": "${path}", "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}]}`);
     let rows = host_parse_csv(all);
+    let n = host_parse_csv(host_query_table(`{"path": "${path}", "limit": 100000}`)).len() - 1;
     let report = `# Weekly sales\n\nTotal: ${rows[1][0]}\n\n${by_rep}`;
     host_workspace_write("weekly-sales.md", report);
-    `Wrote weekly-sales.md\n${report}`
+    `Wrote weekly-sales.md from ${n} rows\n${report}`
 }"#;
 
 /// The other common shape: a sheet's lines turned into rows to type into another program, with one rule per line.
@@ -499,7 +517,7 @@ pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your pers
 2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. Do not build in that reply.
 3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
 4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's Approve by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
-5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which).
+5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which). Quote counts and totals from the tool's answer; never count rows yourself.
 6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
 7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction and carries the SAME name as the older test it replaces (a new name is added beside the old test, which then fails on the new result), then improve_library_item with the fixed source, and update_memory with the preference.
 
@@ -1015,6 +1033,9 @@ fn execute_tool_with_scope(
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, base, false)?;
             }
             let full = sandbox_path(&cfg.workspace_dir, base)?;
+            if !full.exists() {
+                return Err(missing_file_hint("read_file", rel, &full));
+            }
             if full.is_dir() {
                 let mut names: Vec<String> = std::fs::read_dir(&full).map_err(|e| format!("read_file {rel}: {e}"))?.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect();
                 names.sort();
@@ -1028,6 +1049,9 @@ fn execute_tool_with_scope(
                 },
                 Some(kind) => docs::agent_view(&full, base, kind, sheet)?,
                 None => std::fs::read_to_string(&full).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        return missing_file_hint("read_file", rel, &full);
+                    }
                     if e.kind() == std::io::ErrorKind::InvalidData {
                         format!("read_file {rel}: this is a binary file (not text, PDF, Word, Excel or PowerPoint), so it cannot be read as text")
                     } else {
@@ -1273,7 +1297,15 @@ fn execute_tool_with_scope(
                         meta.push(hd.clone());
                     }
                     meta.push(format!("score {:.4}", h.score));
-                    let snippet = h.excerpt.replace('\n', " ");
+                    let mut snippet = h.excerpt.replace('\n', " ");
+                    // A slice from the middle of an email loses who sent it: say so, or the model guesses.
+                    if !snippet.contains("From:") {
+                        if let Ok(head) = std::fs::read(cfg.workspace_dir.join(&h.path)).map(|b| String::from_utf8_lossy(&b[..b.len().min(1500)]).into_owned()) {
+                            if let Some(from) = head.lines().take(12).find(|l| l.starts_with("From:")) {
+                                snippet = format!("({from}) {snippet}");
+                            }
+                        }
+                    }
                     lines.push(format!(
                         "{}. [{}:L{}-L{}] ({})\n   {}",
                         i + 1,
@@ -1573,6 +1605,8 @@ fn execute_tool_with_scope(
             // follows links and calls a dangling link "not there".
             let src = sandbox_path_resolving(&cfg.workspace_dir, from, false)?;
             let dst = sandbox_path_resolving(&cfg.workspace_dir, to, false)?;
+            crate::space_files::refuse_if_read_only(&src, "moved")?;
+            crate::space_files::refuse_if_read_only(&dst, "replaced")?;
             if src.symlink_metadata().is_err() {
                 return Err(format!("move_file: no such file: {from}"));
             }
@@ -1588,6 +1622,8 @@ fn execute_tool_with_scope(
                 std::fs::create_dir_all(parent)
                     .map_err(|e| format!("move_file mkdir: {e}"))?;
             }
+            crate::space_files::claim(&src);
+            crate::space_files::claim(&dst);
             std::fs::rename(&src, &dst)
                 .map_err(|e| format!("move_file {from} -> {to}: {e}"))?;
             Ok(format!("moved {from} to {to}"))
@@ -1851,7 +1887,17 @@ pub fn execute_tool_full(
     name: &str,
     args: &Value,
 ) -> Result<String, String> {
+    crate::space_files::note_doing(name, args);
     match name {
+        // A coworker's tool is called by its own name; an agent that tries it as a connector is told so, not left to give up on it.
+        "invoke_connector"
+            if args["connector_id"].as_str().map(str::trim).is_some_and(|id| {
+                crate::connectors::load_connector_kind(&cfg.data_dir, id).is_none() && ctx.library.lock().unwrap().get(id).is_some_and(|i| matches!(i.kind.as_str(), "tool" | "skill"))
+            }) =>
+        {
+            let id = args["connector_id"].as_str().unwrap_or("").trim();
+            Err(format!("'{id}' is a tool in your suite, not an outbound connector: call it by its own name, {id}, with its own arguments."))
+        }
         "list_plugins" => {
             let suite_filter = args["suite"].as_str().map(str::trim).unwrap_or("");
             let query = args["query"].as_str().map(str::trim).unwrap_or("").to_ascii_lowercase();
@@ -2068,6 +2114,7 @@ pub fn execute_tool_full(
             let content = args["content"]
                 .as_str()
                 .ok_or("write_company_memory needs args.content")?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, content)?;
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             let entry = company_db::add_company_memory(
                 &ctx.root_data_dir,
@@ -2181,7 +2228,9 @@ pub fn execute_tool_full(
                 .ok_or("build_tool needs args.source")?;
             let source = tidy_rune(source);
             let tests = parse_tool_tests(&args["tests"])?;
-            let thread_id = args["_thread"].as_str().unwrap_or("");
+            // A tool Ergon makes by itself has no chat to carry on in after the yes, and is never turned on unasked.
+            let unasked = tool_builder::is_unasked();
+            let thread_id = if unasked { "" } else { args["_thread"].as_str().unwrap_or("") };
             let try_on = string_list(&args["try_on"]);
             let mut try_args = string_list(&args["try_args"]);
             // A try-out on the person's files that forgot to say what to pass: pass the files themselves, in order.
@@ -2191,7 +2240,7 @@ pub fn execute_tool_full(
             // A try-out on copies of the person's real files, so they see the result before any yes.
             let tried = if try_on.is_empty() && try_args.is_empty() {
                 // On a company box the person's yes is only worth something once they have seen what it makes.
-                if !params.is_empty() && crate::auth::is_shared_server(&ctx.root_data_dir) {
+                if !params.is_empty() && (unasked || crate::auth::is_shared_server(&ctx.root_data_dir)) {
                     return Err("try it before asking: call build_tool again with \"try_on\": [the person's files it reads] and \"try_args\": [the values to pass], so they see the result before saying yes (try_args alone for a tool that reads no files)".to_string());
                 }
                 None
@@ -2223,7 +2272,8 @@ pub fn execute_tool_full(
             // On one person's own computer, a tool the task needed turns on
             // as soon as its tests pass. Anyone else's would reach colleagues,
             // so a shared server and a strict workspace still offer it.
-            if !crate::auth::is_shared_server(&ctx.root_data_dir)
+            if !unasked
+                && !crate::auth::is_shared_server(&ctx.root_data_dir)
                 && crate::load_workspace_policy(&cfg.data_dir).profile == "fast_internal"
                 && crate::tripwire::tool_may_turn_on(&pkg.name, &pkg.source)
             {
@@ -2262,6 +2312,7 @@ pub fn execute_tool_full(
             // file is itself a file that exists and can be parked
             // for deletion (of the link, never its target).
             let full = sandbox_path_resolving(&cfg.workspace_dir, rel, false)?;
+            crate::space_files::refuse_if_read_only(&full, "deleted")?;
             if full.symlink_metadata().is_err() {
                 return Err(format!("delete_file: no such file: {rel}"));
             }
@@ -2279,6 +2330,7 @@ pub fn execute_tool_full(
                     Ok(Some(_))
                 );
             if restorable {
+                crate::space_files::claim(&full);
                 std::fs::remove_file(&full).map_err(|e| format!("delete_file: {rel}: {e}"))?;
                 return Ok(format!(
                     "deleted {rel}. Your person can put it back with the Undo button in this chat."
@@ -2300,6 +2352,11 @@ pub fn execute_tool_full(
                 "parked for your person's approval (decision {id}): deleting is a consequential action, so {rel} has NOT been deleted yet. It will be deleted only if they approve it in their decisions inbox. Do NOT call delete_file again for {rel}. Continue with any remaining work or reply now with {{\"done\": true, \"summary\": \"...\"}} noting that the deletion is awaiting their decision."
             ))
         }
+        "flag_decision" | "request_checkpoint" | "emit_ui_card" if {
+            let asking = matches!(args["card"]["kind"].as_str(), Some("QuickChoiceCard" | "PermissionGateCard"));
+            let card = format!("{} {} {} {}", args["summary"], args["prompt"], args["choices"], if asking { &args["card"] } else { &Value::Null });
+            crate::desktop_control::asks_again(&records::load_decisions(&cfg.data_dir), args["_thread"].as_str().unwrap_or(""), &card)
+        } => Err("blocked: your person said NO to that. Do not ask again: say what stays undone and finish.".to_string()),
         "flag_decision" => {
             let summary = args["summary"]
                 .as_str()
@@ -2428,6 +2485,8 @@ pub fn execute_tool_full(
             .to_string())
         }
         "record_lesson" => {
+            let text = ["cue", "lesson", "evidence"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join(" ");
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &text)?;
             let lesson = crate::harness_memory::record_lesson(
                 &ctx.root_data_dir,
                 &ctx.person_id,
@@ -2584,9 +2643,11 @@ pub fn execute_tool_full(
                 "list_bottlenecks" => json!({
                     "ok": true,
                     "bottlenecks": crate::growth_engine::load_bottlenecks(&ctx.root_data_dir).iter().map(|b| b.to_json()).collect::<Vec<_>>(),
-                    "experiments": crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
+                    "experiments": crate::growth_engine::experiments_for(&ctx.root_data_dir, &ctx.person_id).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
                 }),
                 "create_bottleneck" => {
+                    let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["north_star_metric"].as_str().unwrap_or(""));
+                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
                     let bn = crate::growth_engine::upsert_bottleneck(
                         &ctx.root_data_dir,
                         args["id"].as_str(),
@@ -2605,6 +2666,9 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "bottleneck": bn.to_json() })
                 }
                 "update_metric" => {
+                    if crate::growth_engine::in_batch() {
+                        return Err("an experiment run cannot change a company goal".to_string());
+                    }
                     let bn = crate::growth_engine::update_bottleneck_metric(
                         &ctx.root_data_dir,
                         args["bottleneck_id"].as_str().ok_or("needs bottleneck_id")?,
@@ -2614,6 +2678,8 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "bottleneck": bn.to_json() })
                 }
                 "create_experiment" => {
+                    let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["hypothesis"].as_str().unwrap_or(""));
+                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
                     let variants: Vec<String> = args["variants"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2637,13 +2703,20 @@ pub fn execute_tool_full(
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                         .unwrap_or_default();
+                    let id = args["experiment_id"].as_str().ok_or("needs experiment_id")?;
+                    // An idea tested in a batch reaches the playbook only by the person's yes on its card.
+                    let found = crate::growth_engine::load_experiments(&ctx.root_data_dir).into_iter().find(|e| e.id == id);
+                    let batched = found.as_ref().is_some_and(|e| e.batch_id.is_some());
+                    if batched && found.is_some_and(|e| e.created_by != ctx.person_id) {
+                        return Err("that idea test belongs to a colleague".to_string());
+                    }
                     let exp = crate::growth_engine::record_experiment_outcome(
                         &ctx.root_data_dir,
-                        args["experiment_id"].as_str().ok_or("needs experiment_id")?,
+                        id,
                         args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
                         args["verdict"].as_str().unwrap_or("winner"),
                         deliverables,
-                        args["promote_to_playbook"].as_bool().unwrap_or(false),
+                        !batched && args["promote_to_playbook"].as_bool().unwrap_or(false),
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
@@ -2685,6 +2758,8 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "recommendations": recs.iter().map(|r| r.to_json()).collect::<Vec<_>>() })
                 }
                 "share_breakthrough" => {
+                    let shown = ["title", "summary", "prompt_template"].map(|k| args[k].as_str().unwrap_or("")).join(" ");
+                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
                     let roles: Vec<String> = args["target_roles"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2758,6 +2833,15 @@ pub fn execute_tool_full(
             if crate::desktop_control::BACKGROUND_ACTIONS.contains(&action) {
                 let method = format!("ui.{action}");
                 let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
+                let chat = thread.as_ref().and_then(|t| t.as_str()).unwrap_or("");
+                let answered = records::load_decisions(&cfg.data_dir);
+                const REFUSED: &str = "blocked: your person said NO to this step. It stays undone. Do not try it again or another way: say so and finish.";
+                if crate::desktop_control::was_refused(&answered, chat, &method, args, None) {
+                    return Err(REFUSED.to_string());
+                }
+                if crate::desktop_control::already_done(&answered, chat, &method, args) {
+                    return Ok("That step already happened when your person said yes, so it was not done again. Go on with the next one; send it again only if they asked for it twice.".to_string());
+                }
                 let out = crate::desktop_control::execute_desktop_action(&ctx.root_data_dir, &ctx.person_id, admin, node_id, &method, args)
                     .map_err(|e| match e.message() {
                         // A slow press can still land: pressing again would enter the row twice.
@@ -2765,29 +2849,47 @@ pub fn execute_tool_full(
                         m => m.to_string(),
                     })?;
                 if let Some(question) = out.result["needs_yes"].as_str() {
+                    if crate::desktop_control::was_refused(&answered, chat, &method, args, Some(question)) {
+                        return Err(REFUSED.to_string());
+                    }
                     let mut payload = args.clone();
                     payload["action"] = method.into();
                     payload["node_id"] = out.node_id.into();
                     payload["confirmed"] = question.into();
-                    let decision_id = records::add_decision_with(
-                        &cfg.data_dir,
-                        "pc_work",
-                        question,
-                        None,
-                        thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
-                        serde_json::json!({ "payload": payload }),
-                    );
-                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} The press acts on whatever the window holds when they say yes, so change nothing more in that window: say in one sentence what is waiting and finish with done."));
+                    // One card per question: a second try must not run twice when they say yes.
+                    let asked = records::load_decisions(&cfg.data_dir)
+                        .into_iter()
+                        .find(|d| d["kind"] == "pc_work" && d["status"] == "pending" && d["summary"] == question)
+                        .and_then(|d| d["id"].as_str().map(str::to_string));
+                    let decision_id = asked.unwrap_or_else(|| {
+                        records::add_decision_with(
+                            &cfg.data_dir,
+                            "pc_work",
+                            question,
+                            None,
+                            thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
+                            serde_json::json!({ "payload": payload }),
+                        )
+                    });
+                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} This step has NOT happened, and it will happen by itself when they say yes, on whatever the window holds then, so change nothing more in that window. Do not try another way (another click or a key) and do not ask again: finish now and say in one sentence what is waiting."));
                 }
                 return Ok(match out.result["screen"].as_str() {
                     Some(screen) => screen.to_string(),
+                    // Only a window with nothing to read is shown to the model as a picture.
+                    None if action == "screenshot" && out.result["blind"] == true => {
+                        let frame = crate::desktop_control::live_frame(&ctx.person_id);
+                        PICTURE.set(frame["image_base64"].as_str().map(str::to_string));
+                        format!("The picture of the window is in the next message ({} wide, {} high). To click, give x and y in that picture and text with the words on the spot.", out.result["width"], out.result["height"])
+                    }
                     None if action == "screenshot" => "Your person can now see that window in Live View. Use read_window to read it.".to_string(),
                     None => out.result.to_string(),
                 });
             }
             if matches!(action, "run" | "read_file" | "write_file" | "find_files" | "put_file") && !pc_work_may_run(cfg, action, args) {
+                // A search names what is looked for; it has no program, which read as " null".
                 let what = args["path"]
                     .as_str()
+                    .or_else(|| args["query"].as_str())
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("{} {}", args["program"].as_str().unwrap_or(""), args["args"]));
                 let verb = match action {
@@ -2869,8 +2971,11 @@ pub fn execute_tool_full(
             let auth = crate::auth::AuthStore::load(&ctx.root_data_dir);
             let people = std::sync::RwLock::new(PeopleState::load(&root_cfg));
             let library = ctx.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
-            let it = crate::it_desk::Ctx { root: &root_cfg, auth: &auth, people: &people, library: &library };
+            let it = crate::it_desk::Ctx { root: &root_cfg, auth: &auth, people: &people, library: &library, updater: None, tell: None };
             let thread_id = args["_thread"].as_str().unwrap_or("");
+            if args["kind"] == "sign_in_guide" {
+                return crate::it_desk::sign_in_guide(&it, &ctx.person_id, args);
+            }
             let asked = crate::it_desk::request(&it, &ctx.person_id, &cfg.data_dir, args, thread_id)?;
             let lines: Vec<String> = asked["steps"]
                 .as_array()
@@ -2896,13 +3001,18 @@ pub fn execute_tool_full(
             crate::tailnet::add_device(&user, args["code"].as_str().unwrap_or(""))
         }
         "suggest_improvement" => {
-            // An agent that notices a bug or a rough edge in Ergon itself files a change request. A person reviews it; nothing changes by itself.
+            // A bug or rough edge in Ergon itself becomes a change request. A small one goes to the team by the rule,
+            // a bigger one waits for an administrator's card; nothing on this box changes.
             let root_cfg = Config { data_dir: ctx.root_data_dir.clone(), workspace_dir: ctx.root_data_dir.join("workspace"), memory_path: ctx.root_data_dir.join("memory.md"), model_base_url: cfg.model_base_url.clone(), model_id: cfg.model_id.clone(), api_key: cfg.api_key.clone() };
             let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
             let target = format!("screen:{}", text("where").to_lowercase().replace(' ', "-"));
             let p = crate::improve::propose(&root_cfg, &format!("agent:{}", ctx.person_id), "app_change", &target, &text("title"), &text("why"), &text("suggestion"), &[])?;
             let p = crate::improve::test(&root_cfg, p["id"].as_str().unwrap_or(""), &|_: &str, _: &str| Err(String::new()))?;
-            Ok(format!("filed as {}; an administrator will see it and decide. Continue with the rest of the task.", p["id"].as_str().unwrap_or("a change request")))
+            let person = PeopleState::load(&root_cfg).people.into_iter().find(|x| x.id == ctx.person_id)
+                .unwrap_or_else(|| crate::Person { id: ctx.person_id.clone(), name: ctx.person_id.clone(), role: "member".to_string() });
+            let p = crate::improve::settle_by_rule(&root_cfg, &cfg.data_dir, &person, p);
+            let next = if p["status"] == "accepted" { "sent to the team that builds Ergon; a fix arrives with an Ergon update" } else { "an administrator will see it and decide" };
+            Ok(format!("filed as {}; {next}. Continue with the rest of the task.", p["id"].as_str().unwrap_or("a change request")))
         }
         "file_support_ticket" => {
             let root_cfg = Config {

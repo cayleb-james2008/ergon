@@ -192,11 +192,10 @@ fn parse_url_input(raw: &str, depth: usize, out: &mut Pairing) -> Result<(), Str
 
 fn parse_code(code: &str, out: &mut Pairing) -> Result<(), String> {
     let body = code.strip_prefix(CODE_PREFIX).unwrap_or(code);
-    let bytes = URL_SAFE_NO_PAD
-        .decode(body.trim_end_matches('='))
-        .map_err(|_| "the pairing code is damaged (it was cut off or changed while copying). Copy it again, the whole line".to_string())?;
-    let v: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| "the pairing code is damaged (not readable after decoding)".to_string())?;
+    // A cut-off code fails to decode or to parse, depending on where it was cut: one message for both.
+    let damaged = || "the pairing code is damaged (it was cut off or changed while copying). Copy it again, the whole line".to_string();
+    let bytes = URL_SAFE_NO_PAD.decode(body.trim_end_matches('=')).map_err(|_| damaged())?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
     if v["v"].as_u64() != Some(1) {
         return Err(
             "this pairing code is from a newer Ergon console; download the latest Ergon-Setup.exe"
@@ -379,8 +378,11 @@ mod tests {
     #[test]
     fn damaged_code_is_a_clear_error() {
         let code = encode_code(&sample());
-        let e = resolve(&[&code[..code.len() - 9]]).unwrap_err();
-        assert!(e.contains("damaged"), "{e}");
+        // However much was cut off, the person is told the one thing to do.
+        for cut in [1, 2, 3, 9, code.len() / 2] {
+            let e = resolve(&[&code[..code.len() - cut]]).unwrap_err();
+            assert!(e.contains("damaged") && e.contains("Copy it again"), "cut {cut}: {e}");
+        }
     }
 
     #[test]

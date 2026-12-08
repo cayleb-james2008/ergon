@@ -59,6 +59,12 @@ pub(super) fn try_route_improve(
             done(stream, r.map(|_| library_view(state)))
         }
         ("GET", "/report") => respond_json(stream, 200, &improve::with_ai_check(improve::weekly_report(root, now), &state.updater.snapshot()["ai_check"])),
+        ("GET", "/mistakes") => respond_json(stream, 200, &json!({"cases": improve::mistakes::cases(root)})),
+        // The one place a reply is judged against a case's checks, so the nightly script never has its own copy of the rules.
+        ("POST", "/check") => {
+            let out = text(&body, "output");
+            respond_json(stream, 200, &json!({"passed": body["checks"].as_array().into_iter().flatten().map(|c| improve::check(c, out)).collect::<Vec<_>>()}))
+        }
         ("POST", "/cases") => {
             let r = improve::add_case(root, text(&body, "target"), text(&body, "id"), text(&body, "input"), body["checks"].clone(), text(&body, "split"), body["gold"].as_str());
             done(stream, r.map(|_| json!({"ok": true})))
@@ -95,10 +101,7 @@ fn test_and_offer(state: &AppState, runtime: &Arc<PersonRuntime>, person: &Perso
     let id = text(p, "id");
     let run = crate::duties::model_runner(&runtime.cfg);
     let tested = improve::test(&state.cfg, id, &run).unwrap_or_else(|e| json!({"id": id, "status": "proposed", "note": e}));
-    let tested = if text(&tested, "status") == "ready" { improve::auto_decide(&state.cfg, id).unwrap_or(tested) } else { tested };
-    if text(&tested, "status") == "accepted" {
-        improve::open_ticket(&state.cfg, &runtime.cfg.data_dir, person, id);
-    }
+    let tested = improve::settle_by_rule(&state.cfg, &runtime.cfg.data_dir, person, tested);
     if text(&tested, "status") == "ready" {
         let admins: Vec<PathBuf> = state
             .auth
