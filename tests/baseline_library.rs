@@ -187,7 +187,7 @@ fn learn_example_tool_runs_as_shown() {
     let (root, cfg) = config("learn-example");
     std::fs::write(cfg.workspace_dir.join("sales.csv"), "rep,amount\nAna,100.10\nBen,20\nAna,5.25\n").unwrap();
     let out = skills::run_library_skill(&cfg, ergon_rs::tools::LEARN_EXAMPLE, &["sales.csv".into()]).unwrap();
-    assert!(out.contains("Total: 125.35") && out.contains("Ana,105.35"), "{out}");
+    assert!(out.contains("Total: 125.35") && out.contains("Ana,105.35") && out.contains("from 3 rows"), "{out}");
     assert!(std::fs::read_to_string(cfg.workspace_dir.join("weekly-sales.md")).unwrap().contains("Ben,20"));
     let _ = std::fs::remove_dir_all(root);
 }

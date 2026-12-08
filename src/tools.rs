@@ -486,9 +486,10 @@ pub const LEARN_EXAMPLE: &str = r#"pub fn main(path) {
     if by_rep.starts_with("error") { return by_rep; }
     let all = host_query_table(`{"path": "${path}", "aggregates": [{"col": "amount", "fn": "sum", "as": "total"}]}`);
     let rows = host_parse_csv(all);
+    let n = host_parse_csv(host_query_table(`{"path": "${path}", "limit": 100000}`)).len() - 1;
     let report = `# Weekly sales\n\nTotal: ${rows[1][0]}\n\n${by_rep}`;
     host_workspace_write("weekly-sales.md", report);
-    `Wrote weekly-sales.md\n${report}`
+    `Wrote weekly-sales.md from ${n} rows\n${report}`
 }"#;
 
 /// The other common shape: a sheet's lines turned into rows to type into another program, with one rule per line.
@@ -516,7 +517,7 @@ pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your pers
 2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, and anything that must never happen. If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. Do not build in that reply.
 3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files) and \"try_on\": [their files] with \"try_args\": [...]. If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
 4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. Use clicks (desktop_action) only when no route was found. Save the confirmed steps with record_workflow so next time follows them.
-5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which).
+5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which). Quote counts and totals from the tool's answer; never count rows yourself.
 6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
 7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction and carries the SAME name as the older test it replaces (a new name is added beside the old test, which then fails on the new result), then improve_library_item with the fixed source, and update_memory with the preference.
 
@@ -1888,6 +1889,15 @@ pub fn execute_tool_full(
 ) -> Result<String, String> {
     crate::space_files::note_doing(name, args);
     match name {
+        // A coworker's tool is called by its own name; an agent that tries it as a connector is told so, not left to give up on it.
+        "invoke_connector"
+            if args["connector_id"].as_str().map(str::trim).is_some_and(|id| {
+                crate::connectors::load_connector_kind(&cfg.data_dir, id).is_none() && ctx.library.lock().unwrap().get(id).is_some_and(|i| matches!(i.kind.as_str(), "tool" | "skill"))
+            }) =>
+        {
+            let id = args["connector_id"].as_str().unwrap_or("").trim();
+            Err(format!("'{id}' is a tool in your suite, not an outbound connector: call it by its own name, {id}, with its own arguments."))
+        }
         "list_plugins" => {
             let suite_filter = args["suite"].as_str().map(str::trim).unwrap_or("");
             let query = args["query"].as_str().map(str::trim).unwrap_or("").to_ascii_lowercase();
@@ -2218,7 +2228,9 @@ pub fn execute_tool_full(
                 .ok_or("build_tool needs args.source")?;
             let source = tidy_rune(source);
             let tests = parse_tool_tests(&args["tests"])?;
-            let thread_id = args["_thread"].as_str().unwrap_or("");
+            // A tool Ergon makes by itself has no chat to carry on in after the yes, and is never turned on unasked.
+            let unasked = tool_builder::is_unasked();
+            let thread_id = if unasked { "" } else { args["_thread"].as_str().unwrap_or("") };
             let try_on = string_list(&args["try_on"]);
             let mut try_args = string_list(&args["try_args"]);
             // A try-out on the person's files that forgot to say what to pass: pass the files themselves, in order.
@@ -2228,7 +2240,7 @@ pub fn execute_tool_full(
             // A try-out on copies of the person's real files, so they see the result before any yes.
             let tried = if try_on.is_empty() && try_args.is_empty() {
                 // On a company box the person's yes is only worth something once they have seen what it makes.
-                if !params.is_empty() && crate::auth::is_shared_server(&ctx.root_data_dir) {
+                if !params.is_empty() && (unasked || crate::auth::is_shared_server(&ctx.root_data_dir)) {
                     return Err("try it before asking: call build_tool again with \"try_on\": [the person's files it reads] and \"try_args\": [the values to pass], so they see the result before saying yes (try_args alone for a tool that reads no files)".to_string());
                 }
                 None
@@ -2260,7 +2272,8 @@ pub fn execute_tool_full(
             // On one person's own computer, a tool the task needed turns on
             // as soon as its tests pass. Anyone else's would reach colleagues,
             // so a shared server and a strict workspace still offer it.
-            if !crate::auth::is_shared_server(&ctx.root_data_dir)
+            if !unasked
+                && !crate::auth::is_shared_server(&ctx.root_data_dir)
                 && crate::load_workspace_policy(&cfg.data_dir).profile == "fast_internal"
                 && crate::tripwire::tool_may_turn_on(&pkg.name, &pkg.source)
             {
