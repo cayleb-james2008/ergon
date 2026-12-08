@@ -2126,7 +2126,7 @@ fn without_pc_tools(prompt: String) -> String {
     for line in prompt.split_inclusive('\n') {
         if line.trim_start().starts_with("- desktop_action ") {
             if !noted {
-                out.push_str("- (desktop_action is off: this person has no computer paired to Ergon yet, so files and programs on their PC are out of reach. Say so if a task needs them.)\n");
+                out.push_str("- (desktop_action is off: no computer is connected to Ergon yet, so their PC is out of reach. If a task needs it, say they can connect it in Settings, under Connections, Your computer.)\n");
                 noted = true;
             }
             continue;

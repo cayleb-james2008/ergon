@@ -9,6 +9,8 @@ itself from the newest release (see README, "Versions and updates").
 ### Fixed
 - **Your agent no longer saves habits it made up as your preferences.** It records a preference only when you said it or corrected it, and the move-file example no longer points at an `archive/` folder, so it stops filing old versions there unasked and then remembering that you "want" that.
 - **The new-tool card keeps its "Show exactly what will run" fold** after its title became "Keep this new tool?"; the weekly time test follows the new title.
+- **A released Ergon can connect a computer.** Published builds were missing the part that pairs a PC, so computer use could not be set up. They include it again, and Settings, Connections has a "Connect a computer" button.
+- **Background computer use no longer takes the keyboard from a writing area.** "Clicking" a document (seen in LibreOffice Writer) moved what you were typing into it. Ergon now types there without clicking, and no longer asks approval for plain wording on a page.
 
 ## 0.51.11 - 2026-12-08
 
