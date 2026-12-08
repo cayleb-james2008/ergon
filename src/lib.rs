@@ -3214,6 +3214,7 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "audit_contract" => "Reviewing contract clauses".to_string(),
         "triage_inbox" => "Triaging incoming items".to_string(),
         "clean_dataset" => "Cleaning and normalizing dataset".to_string(),
+        "growth_loop" => "Working through your ideas".to_string(),
         "compare_documents" => "Comparing document changes".to_string(),
         "draft_brief" => "Drafting brief from sources".to_string(),
         "extract_tables" => "Extracting structured table".to_string(),
