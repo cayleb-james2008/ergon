@@ -2126,7 +2126,7 @@ fn without_pc_tools(prompt: String) -> String {
     for line in prompt.split_inclusive('\n') {
         if line.trim_start().starts_with("- desktop_action ") {
             if !noted {
-                out.push_str("- (desktop_action is off: this person has no computer paired to Ergon yet, so files and programs on their PC are out of reach. Say so if a task needs them.)\n");
+                out.push_str("- (desktop_action is off: no computer is connected to Ergon yet, so their PC is out of reach. If a task needs it, say they can connect it in Settings, under Connections, Your computer.)\n");
                 noted = true;
             }
             continue;
@@ -3857,6 +3857,24 @@ fn park_budget_gate_decision(
     (did, msg, card)
 }
 
+/// The look nearly every task opens with, done before the first model call so the model starts on the file it
+/// needs: a leading `list_dir` was the first step of half the asks, about 2 s each. It reads exactly as if the model
+/// had asked (and is as untrusted as any tool result).
+fn prefetch_listing(cfg: &Config, ctx: &ToolCtx, messages: &mut Vec<Value>) {
+    const SHOWN: usize = 60;
+    let Ok(listing) = execute_tool_full(cfg, ctx, "list_dir", &json!({"path": "."})) else { return };
+    let names: Vec<&str> = listing.lines().filter(|l| !l.starts_with('(')).collect();
+    if names.is_empty() {
+        return;
+    }
+    let mut text = names.iter().take(SHOWN).copied().collect::<Vec<_>>().join("\n");
+    if names.len() > SHOWN {
+        text.push_str(&format!("\n…and {} more: list_dir or search_vault finds them", names.len() - SHOWN));
+    }
+    messages.push(json!({"role": "assistant", "content": json!({"tool": "list_dir", "args": {"path": "."}}).to_string()}));
+    messages.push(json!({"role": "user", "content": tripwire::spotlight("list_dir", &text)}));
+}
+
 /// One agent loop: model → tool → model → … until done or the step
 /// cap. Steps are pushed into the thread as they happen (subagent
 /// steps are labelled with the subagent's name). Returns the done
@@ -3909,6 +3927,10 @@ fn run_loop(
             .cloned(),
     );
     messages.push(json!({"role": "user", "content": prompt_override.unwrap_or(task)}));
+    // Not in a shared space: there the folder is somebody else's, reached through the space's own rules.
+    if label.is_none() && allow_delegate && prior_steps.is_empty() && space_files::current().is_none() {
+        prefetch_listing(cfg, ctx, &mut messages);
+    }
     let mut steps: Vec<String> = prior_steps.to_vec();
 
     // Two caps, both enforced: this loop's own step cap, and the
@@ -3994,7 +4016,11 @@ fn run_loop(
             thread_id,
             step_index: local_steps,
         });
-        llm::think_next_step(local_steps == 1 || matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
+        if local_steps == 1 {
+            llm::think_first_step();
+        } else {
+            llm::think_next_step(matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
+        }
         let call_t0 = std::time::Instant::now();
         let (mut reply, call_usage) = if let Some(next) = queued.pop_front() {
             (next, llm::ModelCallUsage::default())
@@ -4596,7 +4622,10 @@ fn run_loop(
             }
         }
 
+        // A repeat ask that names no waiting decision was a choice card already on screen: it gets no second card.
+        let repeat_of_card = result_text.starts_with(tools::ALREADY_WAITING) && !result_text.contains("(decision ");
         let is_parked_event = ok
+            && !repeat_of_card
             && (offers_a_decision(&tool, &result_text)
                 || (tool == "delete_file"
                     && result_text.contains("parked for your person's approval"))

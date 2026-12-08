@@ -112,6 +112,9 @@ jobs:
         run: cargo nextest run --locked --no-fail-fast
       - name: Doc tests
         run: cargo test --locked --doc
+      # Releases leave the management code out; a computer must still be able to connect to them.
+      - name: A release-style build pairs a computer
+        run: cargo test --locked --no-default-features --test release_pairing
       # The one test that really patches a Debian machine (installs and removes five tiny ergon-proof-* packages) needs root.
       - name: Real apt patch proof (as root)
         run: |

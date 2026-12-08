@@ -26,6 +26,10 @@ fn body_of(stream: &TcpStream) -> String {
 
 /// Runs one chat message against a scripted model and returns every request the model got.
 fn run(replies: Vec<Value>, message: &str) -> Vec<Value> {
+    run_on("hy4-flash", replies, message)
+}
+
+fn run_on(model_id: &str, replies: Vec<Value>, message: &str) -> Vec<Value> {
     std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
     let model = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = model.local_addr().unwrap().port();
@@ -46,7 +50,7 @@ fn run(replies: Vec<Value>, message: &str) -> Vec<Value> {
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::write(workspace.join("stock.csv"), "item,qty\nblanket,4\n").unwrap();
     std::fs::write(root.join("memory.md"), "# Memory\n").unwrap();
-    let cfg = Config { data_dir: root.clone(), workspace_dir: workspace, memory_path: root.join("memory.md"), model_base_url: format!("http://127.0.0.1:{port}/v1"), model_id: "hy4-flash".into(), api_key: Some("k".into()) };
+    let cfg = Config { data_dir: root.clone(), workspace_dir: workspace, memory_path: root.join("memory.md"), model_base_url: format!("http://127.0.0.1:{port}/v1"), model_id: model_id.into(), api_key: Some("k".into()) };
     let app = TcpListener::bind("127.0.0.1:0").unwrap();
     let app_port = app.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -102,4 +106,19 @@ fn an_app_answer_with_no_tool_behind_it_is_questioned_once() {
     assert_eq!(bodies.len(), 2, "asked once more");
     assert!(bodies[1]["messages"].to_string().contains("no tool"), "told it used no tool");
     assert_eq!(run(vec![honest], "Pull this week's Shopify orders and show the top 5 products").len(), 1, "an honest 'not connected' goes straight through");
+}
+
+#[test]
+fn deepseek_thinks_on_the_first_step_only_and_starts_with_the_folder_listing() {
+    std::env::remove_var("ERGON_REASONING_EFFORT"); // the DeepSeek default
+    let replies = vec![
+        json!({"tool": "read_file", "args": {"path": "stock.csv"}}),
+        json!({"tool": "read_file", "args": {"path": "stock.csv"}}),
+        json!({"done": true, "summary": "Only 4 blankets are on hand."}),
+    ];
+    let bodies = run_on("deepseek-v4.1-flash", replies, "How many blankets are in stock.csv?");
+    let efforts: Vec<&str> = bodies.iter().map(|b| b["reasoning_effort"].as_str().unwrap_or("")).collect();
+    assert_eq!(efforts, ["high", "none", "none"], "plan once, then answer straight away");
+    let first = bodies[0]["messages"].to_string();
+    assert!(first.contains("stock.csv") && first.contains("list_dir"), "the folder look is already in the first request: {first}");
 }
