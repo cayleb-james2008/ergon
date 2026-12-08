@@ -136,6 +136,7 @@ pub use tools::{
 pub mod ui;
 pub mod ui_cards;
 pub mod update;
+pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
 pub mod voice_vocab;
@@ -2345,7 +2346,7 @@ fn system_prompt_for_session(
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), or set how many days chat is kept for everyone (retention: days, 0 keeps all). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|update\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), set how many days chat is kept for everyone (retention: days, 0 keeps all), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
@@ -3304,6 +3305,13 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
     crate::contracts::scrub_user_text(&tripwire::redact(&msg))
 }
 
+/// A reply that was streamed to the screen but then turned down (made up, no tool behind it, broken) must not stay there as if it were the answer.
+fn discard_draft(live: Option<LiveStreamCtx<'_>>, thread_id: &str) {
+    if let Some(l) = live {
+        l.events.publish("draft_discarded", l.person_id, l.run_id, thread_id, json!({ "run_id": l.run_id, "thread_id": thread_id }));
+    }
+}
+
 fn publish_thought_delta(
     live: Option<LiveStreamCtx<'_>>,
     thread_id: &str,
@@ -3899,6 +3907,7 @@ fn run_loop(
                 // Thrown-away replies cost real time and were invisible: say how long this one took.
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
+                discard_draft(live, thread_id);
                 improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
                 improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), task, &[last_tool.as_str()]);
                 model_gate::note_reply(1);
@@ -3916,6 +3925,7 @@ fn run_loop(
             }
             Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
                 // The next step takes this line's place.
+                discard_draft(live, thread_id);
                 publish_thought_delta(
                     live,
                     thread_id,
@@ -4013,6 +4023,7 @@ fn run_loop(
                     "role": "user",
                     "content": "Protocol reminder: you have not called any tool yet. Do NOT reply {\"done\": true} before running the requested workspace tool. Call {\"tool\": \"<name>\", \"args\": {...}} against the real workspace now so missing source files or real tool results are checked honestly."
                 }));
+                discard_draft(live, thread_id);
                 continue;
             }
             let summary = reply["summary"]
@@ -4035,6 +4046,7 @@ fn run_loop(
                         "role": "user",
                         "content": format!("You called no tool, yet your summary speaks of {}. Only report what a tool returned: check it with a tool now, or say plainly that it isn't connected.", app.name)
                     }));
+                    discard_draft(live, thread_id);
                     continue;
                 }
             }
@@ -4048,6 +4060,7 @@ fn run_loop(
                         "role": "user",
                         "content": "You called no tool, so those names and numbers did not come from the company's records. Look them up now with query_company_db (or import_records, board, query_table) and answer only from what it returns; if nothing is there, say so. Do not mention this check in your answer: just give the answer."
                     }));
+                    discard_draft(live, thread_id);
                     continue;
                 }
             }
@@ -4058,6 +4071,7 @@ fn run_loop(
                     "role": "user",
                     "content": format!("Your summary names {}, which is not in your person's files. If it should exist, make it now with a tool. If not, finish again with a summary that does not say it was made.", missing.join(", "))
                 }));
+                discard_draft(live, thread_id);
                 continue;
             }
             let raw_done_thought = reply["thought"]
