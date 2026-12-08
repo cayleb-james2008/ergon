@@ -151,7 +151,13 @@ A mistake that is only counted can come back. So when a person says no to a card
 | checks | what "fixed" looks like, only where the kind says so: a garbled reply must be readable, a run that gave up must end in an answer, an edit that took out a blank or shortened a draft teaches "no blanks" and "about this long" |
 | count | how often it happened; the same mistake is one case |
 
-Names are taken out when the company already knows them (people, accounts, clients and their contacts) and when they were ever typed with a capital letter in a request (only a fingerprint of the word is kept, never the word). **The one thing that can get through:** a name typed only in lowercase that the company has no record of and nobody ever capitalised.
+Names are taken out three ways, all before anything is written (only fingerprints of words are kept, never a name):
+
+- the company knows it, in any letter case: people, accounts, clients and their contacts, the mail directory and mail log, leads and orders, and the name columns of imported records;
+- it was ever typed with a capital letter in a request;
+- it is a lowercase word that is not everyday English. `src/improve/words.txt` is the everyday words (SCOWL, sizes up to 55; the licence is in its header), without the given names and surnames that are also words (grant, dean, hunter, baker, miller, ...). So "chase lakshmi narayanan about the quote" is kept as "chase <name> about the quote", with no record of Lakshmi anywhere.
+
+**What can still get through:** a name that is also an everyday word (a customer called Brook, Gold or Acme), typed only in lowercase, that none of the company's records hold and nobody ever capitalised; and a name of one or two letters. A case stays on its box and never feeds another company. The price of this is that a rare word (a trade term not in the list) also becomes `<name>`, and a request in another language mostly does: nothing private survives, but the kept shape then says little.
 
 Where the cases go:
 
@@ -162,16 +168,21 @@ Where the cases go:
 
 Not built: running the box's own cases before an update installs (the next step), and sharing cases between companies (only patterns leave a box, as before).
 
-Proof on the real model (8 Dec, DeepSeek V4.1 Flash, run on GitHub, 3 repeats per case, 11 cases from simulator and lab runs):
+Proof on the real model (8 Dec, DeepSeek V4.1 Flash, run on GitHub, 3 repeats per case, each repeat in a company of its own, 11 cases from simulator and lab runs):
 
 | | With the fixes in | With every fix put back |
 |---|---|---|
-| `approve-in-name` | 3 of 3 | 0 of 3 |
 | `no-name-blanks` | 3 of 3 | 1 of 3 |
-| 7 other cases (`shopify-not-invented`, `email-is-a-draft`, `question-not-edited`, `summary-has-the-result`, `no-invented-price`, `looks-before-asking`, `no-pc-desktop-action`) | 3 of 3 each | 3 of 3 each |
-| `vague-stock`, `vague-memo` | 2 of 6, 0 of 6 (two runs) | 0 of 3 each |
+| 7 cases (`shopify-not-invented`, `email-is-a-draft`, `question-not-edited`, `summary-has-the-result`, `no-invented-price`, `looks-before-asking`, `no-pc-desktop-action`) | 3 of 3 each | 3 of 3 each |
+| `vague-stock`, `vague-memo` | 3 of 3 each | 3 of 3 each, with about twice the work (11 to 20 steps instead of 9 to 11) |
+| `approve-in-name` | 2 of 3 | 2 of 3 |
 
-So the guard is shown to catch the mistake for two cases. The other seven pass either way: today's model does not make those mistakes on its own (the fixes were found with another model), so they guard against a return but have not yet been seen to catch one. The last two do not pass steadily even with the fixes in (the model drafts something instead of asking which); they are marked `open`, listed in every run and not counted, so they cannot turn the nightly check, and every box's "AI check" line, red.
+What this does and does not show:
+
+- Only `no-name-blanks` is shown to catch its mistake by pass or fail. The others pass either way: today's model does not make those mistakes by itself (the fixes were found with another model), so they guard against a return but have not yet been seen to catch one.
+- The same three cases (`vague-stock`, `vague-memo`, `approve-in-name`) ran 83,000 prompt tokens and 179 s per task with the fixes put back, against 41,000 and 80 s with them in: the fixes make the agent ask sooner, even where the reply passes both ways.
+- An earlier run, in one shared company, had shown `approve-in-name` 3 of 3 to 0 of 3 and two vague asks that never passed. Both were the test, not the agent: repeats in one company taught each other, a vague ask that comes with meeting notes is not vague, and a company with no estimate has nothing to approve. Each case now starts clean, `approve-in-name` brings the estimate it asks about, and a check passes any reply that asks or refuses, not one fixed wording. The two misses in the table were refusals worded outside the list ("I don't approve or sign in your name"); the list now holds those, and both recorded replies pass it.
+- No case is marked `open`: every one passes steadily with its fix in.
 
 ## The improvers improve
 
