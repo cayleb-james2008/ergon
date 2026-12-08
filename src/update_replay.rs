@@ -16,7 +16,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Finished tasks tried per check, and the fewest worth trying: a new company has no history to test on.
@@ -28,6 +28,12 @@ const WORKERS: usize = 2;
 const DEADLINE: Duration = Duration::from_secs(10 * 60);
 const ONE_TASK: Duration = Duration::from_secs(240);
 const START_WITHIN: Duration = Duration::from_secs(90);
+/// How many of the tasks that came out fine are tried again on the running build, to compare what each cost.
+const COST_SAMPLE: usize = 8;
+/// Fewer pairs than this say nothing about cost.
+const COST_MIN: usize = 4;
+/// No new comparison starts in the last two minutes of the time allowed.
+const COST_GRACE: Duration = Duration::from_secs(120);
 /// What shapes a model call stays as on the box; everything else of the box's settings is dropped for the copy.
 const KEEP_ENV: [&str; 7] = ["ERGON_MODEL_PROTOCOL", "ERGON_MODEL_TIMEOUT_SECS", "ERGON_MODEL_PATIENCE_SECS", "ERGON_REASONING_EFFORT", "ERGON_JSON_MODE", "ERGON_MODEL_CONCURRENCY", "ERGON_ADVISOR_MODEL_ID"];
 
@@ -39,6 +45,8 @@ pub struct Case {
     pub files: Vec<String>,
     /// The figures in the files that run left behind, as they are now.
     pub made: BTreeSet<String>,
+    /// How many bytes those files hold, as they are now.
+    pub bytes: u64,
     /// A kept mistake: its request is the task and these checks must hold for the reply; there is no recorded run.
     pub checks: Vec<Value>,
 }
@@ -61,12 +69,33 @@ pub struct Report {
     /// Failed on both builds, so nothing to blame on the new one.
     pub same: usize,
     pub secs: u64,
+    /// What the same tasks cost on the new build against the running build, when enough of them could be compared.
+    pub cost: Option<CostCheck>,
+}
+
+/// New against running, summed over the tasks both did fine: how many times as much.
+#[derive(Debug, PartialEq)]
+pub struct CostCheck {
+    pub pairs: usize,
+    pub steps: f64,
+    pub tokens: f64,
+    pub time: f64,
+    /// "needed about 2.1× as many steps as" and so on, when clearly more.
+    pub why: Option<String>,
 }
 
 impl Report {
+    /// The plain reason it costs clearly more, if it does.
+    pub fn costlier(&self) -> Option<&str> {
+        self.cost.as_ref().and_then(|c| c.why.as_deref())
+    }
+
     pub fn line(&self) -> String {
         if self.worse.is_empty() {
-            return format!("Tried on {} of your recent tasks: none got worse.", self.tried);
+            return match self.costlier() {
+                Some(why) => format!("Tried on {} of your recent tasks: the answers held up, but the new version {why} the one you run now on the same tasks.", self.tried),
+                None => format!("Tried on {} of your recent tasks: none got worse.", self.tried),
+            };
         }
         let mut names: Vec<&str> = Vec::new();
         for (n, _) in &self.worse {
@@ -87,6 +116,12 @@ pub enum Outcome {
     Failed(String),
 }
 
+/// Asking Ergon to update itself is not work to repeat on a copy.
+fn about_updating(task: &str) -> bool {
+    let t = task.to_lowercase();
+    t.contains("ergon") && ["update", "upgrade", "install", "version"].iter().any(|w| t.contains(w))
+}
+
 /// The company's newest finished tasks, one per distinct request, newest first.
 pub fn pick_cases(data_dir: &Path, want: usize) -> Vec<Case> {
     let mut all: Vec<(u64, Case)> = Vec::new();
@@ -95,12 +130,13 @@ pub fn pick_cases(data_dir: &Path, want: usize) -> Vec<Case> {
         for e in records::load_work(&dir.path()) {
             let (task, summary) = (e["task"].as_str().unwrap_or("").trim(), e["summary"].as_str().unwrap_or("").trim());
             // A long task is a pasted document, and a goal's task carries run-time rules: neither is a request to repeat.
-            if e["finished"] != true || task.is_empty() || summary.is_empty() || task.len() > 1500 || task.contains("(Tracked goal") {
+            if e["finished"] != true || task.is_empty() || summary.is_empty() || task.len() > 1500 || task.contains("(Tracked goal") || about_updating(task) {
                 continue;
             }
             let files: Vec<String> = e["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
             let made = figures_in(&dir.path().join("workspace"), &files);
-            all.push((e["ts"].as_u64().unwrap_or(0), Case { person: person.clone(), task: task.to_string(), summary: summary.to_string(), files, made, checks: Vec::new() }));
+            let bytes = bytes_in(&dir.path().join("workspace"), &files);
+            all.push((e["ts"].as_u64().unwrap_or(0), Case { person: person.clone(), task: task.to_string(), summary: summary.to_string(), files, made, bytes, checks: Vec::new() }));
         }
     }
     all.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
@@ -116,6 +152,16 @@ pub struct Run {
     pub files: Vec<String>,
     /// The figures in those files, read back from the copy.
     pub made: BTreeSet<String>,
+    pub bytes: u64,
+    pub cost: Cost,
+}
+
+/// What one try took: model calls, tokens, milliseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Cost {
+    pub calls: u64,
+    pub tokens: u64,
+    pub ms: u64,
 }
 
 /// Numbers that carry meaning: money and counts of three digits or more, with a decimal part or not. Small counts
@@ -154,6 +200,11 @@ fn figures_in(workspace: &Path, files: &[String]) -> BTreeSet<String> {
     }).flat_map(|text| figures(&text)).collect()
 }
 
+/// How many bytes the files a task left in a person's workspace hold.
+fn bytes_in(workspace: &Path, files: &[String]) -> u64 {
+    files.iter().filter(|f| Path::new(f.as_str()).is_relative() && !f.contains("..")).filter_map(|f| workspace.join(f).metadata().ok()).map(|m| m.len()).sum()
+}
+
 fn kinds(files: &[String]) -> BTreeSet<String> {
     files.iter().map(|f| Path::new(f).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()).collect()
 }
@@ -169,6 +220,10 @@ pub fn why_worse(case: &Case, run: &Run) -> Option<&'static str> {
     }
     if !kinds(&case.files).is_subset(&kinds(&run.files)) {
         return Some("left out a file");
+    }
+    // A file cut short (a save that lost its lines) keeps its kind and may keep its figures; under half its size is too little.
+    if case.bytes >= 400 && run.bytes * 2 < case.bytes {
+        return Some("a file came back cut short");
     }
     let (want, got) = (figures(&case.summary), figures(reply));
     if !want.is_subset(&got) {
@@ -281,14 +336,16 @@ impl Replica {
         };
         let started = records::now_millis();
         let thread = self.post("/api/chat", cookie.as_deref(), &json!({"message": case.task}), ONE_TASK)?;
-        self.spent.0.fetch_add(thread["usage"]["calls"].as_u64().unwrap_or(0), Ordering::Relaxed);
         let n = |k: &str| thread["usage"][k].as_u64().unwrap_or(0);
-        self.spent.1.fetch_add(n("total_tokens").max(n("prompt_tokens") + n("completion_tokens")), Ordering::Relaxed);
+        let cost = Cost { calls: n("calls"), tokens: n("total_tokens").max(n("prompt_tokens") + n("completion_tokens")), ms: records::now_millis().saturating_sub(started) };
+        self.spent.0.fetch_add(cost.calls, Ordering::Relaxed);
+        self.spent.1.fetch_add(cost.tokens, Ordering::Relaxed);
         let reply = thread["messages"].as_array().into_iter().flatten().rev().find(|m| m["role"] == "assistant").and_then(|m| m["content"].as_str()).unwrap_or("").to_string();
         let entry = records::load_work(&self.dir.join("people").join(&case.person)).into_iter().rev().find(|e| e["ts"].as_u64().unwrap_or(0) >= started && e["thread_id"] == thread["id"]);
         let files: Vec<String> = entry.as_ref().and_then(|e| e["files"].as_array()).into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
-        let made = figures_in(&self.dir.join("people").join(&case.person).join("workspace"), &files);
-        Ok(Run { finished: entry.as_ref().is_some_and(|e| e["finished"] == true), reply, files, made })
+        let workspace = self.dir.join("people").join(&case.person).join("workspace");
+        let (made, bytes) = (figures_in(&workspace, &files), bytes_in(&workspace, &files));
+        Ok(Run { finished: entry.as_ref().is_some_and(|e| e["finished"] == true), reply, files, made, bytes, cost })
     }
 }
 
@@ -301,7 +358,8 @@ impl Drop for Scratch {
 }
 
 enum Verdict {
-    Fine,
+    /// What the try that came out fine took.
+    Fine(Cost),
     Worse(&'static str),
     /// Fails on the running build too, so there is nothing to blame on the new one.
     Same,
@@ -310,21 +368,75 @@ enum Verdict {
 }
 
 /// A task is tried twice on the new build; one that fails both times is tried on the running build.
-fn judge(case: &Case, new: &Replica, old: &Mutex<Option<Result<Replica, String>>>, start_old: &dyn Fn() -> Result<Replica, String>) -> Verdict {
+fn judge(case: &Case, new: &Replica, old: &OnceLock<Result<Replica, String>>, start_old: &dyn Fn() -> Result<Replica, String>) -> Verdict {
     let mut why = "did not finish";
     for _ in 0..2 {
-        match new.run(case).map(|r| why_worse(case, &r)) {
-            Ok(None) => return Verdict::Fine,
-            Ok(Some(w)) => why = w,
+        match new.run(case) {
+            Ok(r) => match why_worse(case, &r) {
+                None => return Verdict::Fine(r.cost),
+                Some(w) => why = w,
+            },
             Err(_) => why = "did not finish",
         }
     }
-    let mut slot = old.lock().unwrap_or_else(|e| e.into_inner());
-    match slot.get_or_insert_with(start_old) {
+    match old.get_or_init(start_old) {
         Err(e) => Verdict::Stuck(e.clone()),
         Ok(c) if c.run(case).is_ok_and(|r| why_worse(case, &r).is_none()) => Verdict::Worse(why),
         Ok(_) => Verdict::Same,
     }
+}
+
+/// `pairs` is (new, old) per task. More is clear only when the sums, the typical task and a floor all agree, so one
+/// slow or chatty try (a busy AI, a long answer) cannot hold a version back. Returns how many times as much.
+fn clearly_more(pairs: &[(f64, f64)], ratio: f64, floor: f64) -> Option<f64> {
+    let (new, old) = pairs.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
+    if pairs.len() < COST_MIN || old <= 0.0 {
+        return None;
+    }
+    let mut each: Vec<f64> = pairs.iter().map(|(n, o)| n / o.max(1.0)).collect();
+    each.sort_by(f64::total_cmp);
+    (new / old >= ratio && new - old >= floor && each[(each.len() - 1) / 2] >= ratio).then_some(new / old)
+}
+
+/// What the tasks the new build did fine cost there, against the same tasks on the running build. `None` when there was
+/// no time or too few to compare: a version is never held for that.
+fn compare_cost(fine: &[(usize, Cost)], cases: &[Case], old: &OnceLock<Result<Replica, String>>, start_old: &dyn Fn() -> Result<Replica, String>, started: Instant) -> Option<CostCheck> {
+    let sample: Vec<&(usize, Cost)> = fine.iter().take(COST_SAMPLE).collect();
+    if sample.len() < COST_MIN || started.elapsed() + COST_GRACE >= DEADLINE {
+        return None;
+    }
+    let Ok(old) = old.get_or_init(start_old) else { return None };
+    let queue = Mutex::new(sample.into_iter().rev().collect::<Vec<_>>());
+    let pairs: Mutex<Vec<(Cost, Cost)>> = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..WORKERS {
+            s.spawn(|| {
+                while started.elapsed() + COST_GRACE < DEADLINE {
+                    let Some(&(i, new)) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop() else { return };
+                    // A task the running build cannot do either says nothing about cost.
+                    if let Ok(r) = old.run(&cases[i]) {
+                        if why_worse(&cases[i], &r).is_none() {
+                            pairs.lock().unwrap_or_else(|e| e.into_inner()).push((new, r.cost));
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let pairs = pairs.into_inner().unwrap_or_else(|e| e.into_inner());
+    if pairs.len() < COST_MIN {
+        return None;
+    }
+    let each = |f: fn(&Cost) -> u64| pairs.iter().map(|(n, o)| (f(n) as f64, f(o) as f64)).collect::<Vec<_>>();
+    let (steps, tokens, time) = (each(|c| c.calls), each(|c| c.tokens), each(|c| c.ms));
+    let sum = |v: &[(f64, f64)]| {
+        let (n, o) = v.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
+        if o > 0.0 { n / o } else { 0.0 }
+    };
+    let why = clearly_more(&steps, 1.5, 8.0).map(|x| format!("needed about {x:.1}× as many steps as"))
+        .or_else(|| clearly_more(&tokens, 1.5, 40_000.0).map(|x| format!("used about {x:.1}× as much AI as")))
+        .or_else(|| clearly_more(&time, 2.0, 40_000.0).map(|x| format!("took about {x:.1}× as long as")));
+    Some(CostCheck { pairs: pairs.len(), steps: sum(&steps), tokens: sum(&tokens), time: sum(&time), why })
 }
 
 /// The kept mistakes that can be run again, as tasks for `person` (their requests are already scrubbed of names and amounts).
@@ -332,7 +444,7 @@ fn mistake_cases(data_dir: &Path, person: &str) -> Vec<Case> {
     crate::improve::mistakes::runnable_in(data_dir)
         .into_iter()
         .take(MISTAKES)
-        .map(|c| Case { person: person.to_string(), task: c["request"].as_str().unwrap_or("").to_string(), summary: String::new(), files: Vec::new(), made: BTreeSet::new(), checks: c["checks"].as_array().cloned().unwrap_or_default() })
+        .map(|c| Case { person: person.to_string(), task: c["request"].as_str().unwrap_or("").to_string(), summary: String::new(), files: Vec::new(), made: BTreeSet::new(), bytes: 0, checks: c["checks"].as_array().cloned().unwrap_or_default() })
         .collect()
 }
 
@@ -361,10 +473,13 @@ pub fn report_held(data_dir: &Path, version: &str, r: &Report) {
         }
     }
     let reasons = reasons.iter().map(|(w, n)| format!("{w} {n}")).collect::<Vec<_>>().join(", ");
-    let line = format!("version {version} was not installed because {} of {} recent tasks got worse ({reasons})", r.worse.len(), r.tried);
+    let (line, title) = match r.costlier() {
+        Some(why) if r.worse.is_empty() => (format!("version {version} was not installed because it {why} the running version on the same {} recent tasks", r.tried), format!("Version {version} costs clearly more than the running version")),
+        _ => (format!("version {version} was not installed because {} of {} recent tasks got worse ({reasons})", r.worse.len(), r.tried), format!("Version {version} made {} of {} recent tasks worse", r.worse.len(), r.tried)),
+    };
     crate::improve::update_held(data_dir, version, &line);
     if let Some(a) = crate::auth::AuthStore::load(data_dir).list_users().into_iter().find(|u| u.role.is_admin() && !u.disabled) {
-        let args = json!({"title": format!("Version {version} made {} of {} recent tasks worse", r.worse.len(), r.tried), "category": "software", "severity": "high", "filed_by": "agent",
+        let args = json!({"title": title, "category": "software", "severity": "high", "filed_by": "agent",
             "description": format!("{line}. Found by trying it on a copy of the company's data before installing; no task text is included."), "include_diagnostics": false, "idempotency_key": format!("update-held-{version}")});
         let _ = crate::support_tickets::create_ticket(data_dir, &data_dir.join("people").join(&a.person_id), &a.person_id, &a.display_name, &args);
     }
@@ -393,8 +508,8 @@ pub fn check(old: &Path, new: &Path, data_dir: &Path, model: &LiveModelConfig, p
         Ok(c) => c,
         Err(e) => return Outcome::Failed(e),
     };
-    // The running build gets a copy of its own only if a task needs it.
-    let before = Mutex::new(None);
+    // The running build gets a copy of its own only if a task needs it, or to compare what the tasks cost.
+    let before = OnceLock::new();
     let start_old = || Replica::start(old, &zip, &scratch.0.join("old"), model, &persons);
     let queue: Mutex<Vec<(usize, &Case)>> = Mutex::new(cases.iter().enumerate().rev().collect());
     let results: Mutex<Vec<(usize, Verdict)>> = Mutex::new(Vec::new());
@@ -423,10 +538,18 @@ pub fn check(old: &Path, new: &Path, data_dir: &Path, model: &LiveModelConfig, p
     if results.iter().all(|(_, v)| matches!(v, Verdict::Same)) {
         return Outcome::Failed("none of your recent tasks could be run on a copy, so the AI may not be reachable".to_string());
     }
-    let worse = results.iter().filter_map(|(i, v)| if let Verdict::Worse(why) = v { Some((cases[*i].family(), *why)) } else { None }).collect();
+    let worse: Vec<(String, &'static str)> = results.iter().filter_map(|(i, v)| if let Verdict::Worse(why) = v { Some((cases[*i].family(), *why)) } else { None }).collect();
+    // A version that is already held for its answers is not tried again for what it costs.
+    let cost = if worse.is_empty() {
+        let mut fine: Vec<(usize, Cost)> = results.iter().filter_map(|(i, v)| if let Verdict::Fine(c) = v { Some((*i, *c)) } else { None }).collect();
+        fine.sort_by_key(|(i, _)| *i);
+        compare_cost(&fine, &cases, &before, &start_old, started)
+    } else {
+        None
+    };
     let spent = |r: &Replica| (r.spent.0.load(Ordering::Relaxed), r.spent.1.load(Ordering::Relaxed));
-    let (a, b) = (spent(&fresh), before.lock().ok().and_then(|g| g.as_ref().and_then(|r| r.as_ref().ok().map(spent))).unwrap_or_default());
-    Outcome::Done(Report { tried: results.len(), calls: a.0 + b.0, tokens: a.1 + b.1, worse, same: results.iter().filter(|(_, v)| matches!(v, Verdict::Same)).count(), secs: started.elapsed().as_secs() })
+    let (a, b) = (spent(&fresh), before.get().and_then(|r| r.as_ref().ok().map(spent)).unwrap_or_default());
+    Outcome::Done(Report { tried: results.len(), calls: a.0 + b.0, tokens: a.1 + b.1, worse, same: results.iter().filter(|(_, v)| matches!(v, Verdict::Same)).count(), secs: started.elapsed().as_secs(), cost })
 }
 
 #[cfg(test)]
@@ -434,11 +557,11 @@ mod tests {
     use super::*;
 
     fn case(task: &str, summary: &str, files: &[&str]) -> Case {
-        Case { person: "ada".into(), task: task.into(), summary: summary.into(), files: files.iter().map(|f| f.to_string()).collect(), made: BTreeSet::new(), checks: Vec::new() }
+        Case { person: "ada".into(), task: task.into(), summary: summary.into(), files: files.iter().map(|f| f.to_string()).collect(), made: BTreeSet::new(), bytes: 0, checks: Vec::new() }
     }
 
     fn run(reply: &str, files: &[&str]) -> Run {
-        Run { finished: true, reply: reply.into(), files: files.iter().map(|f| f.to_string()).collect(), made: BTreeSet::new() }
+        Run { finished: true, reply: reply.into(), files: files.iter().map(|f| f.to_string()).collect(), made: BTreeSet::new(), bytes: 0, cost: Cost::default() }
     }
 
     #[test]
@@ -459,6 +582,16 @@ mod tests {
         assert_eq!(why_worse(&c, &run("Acme owes $449.99.", &[])), Some("left out a file"));
         assert_eq!(why_worse(&c, &run("Acme owes $449.89.", &["a.csv"])), Some("different figures"));
         assert_eq!(why_worse(&case("Who", "Cedar", &[]), &run("Cedar Freight", &[])), None, "a plain answer needs no file or figure");
+    }
+
+    #[test]
+    fn a_file_that_comes_back_far_smaller_is_worse_even_when_its_kind_and_the_reply_are_fine() {
+        let c = Case { bytes: 1000, ..case("Total jan.csv", "Saved totals.csv, Acme $449.99", &["totals.csv"]) };
+        let got = |bytes| Run { bytes, ..run("Acme owes $449.99.", &["totals.csv"]) };
+        assert_eq!(why_worse(&c, &got(300)), Some("a file came back cut short"));
+        assert_eq!(why_worse(&c, &got(600)), None, "some variation in length is ordinary");
+        let small = Case { bytes: 300, ..c };
+        assert_eq!(why_worse(&small, &got(10)), None, "a small file says little");
     }
 
     #[test]
@@ -491,9 +624,32 @@ mod tests {
 
     #[test]
     fn the_line_names_each_kind_of_task_once() {
-        let r = Report { tried: 20, calls: 0, tokens: 0, worse: vec![("quote acme".into(), "different figures"), ("quote acme".into(), "did not finish"), ("follow up".into(), "left out a file")], same: 1, secs: 90 };
+        let r = Report { tried: 20, calls: 0, tokens: 0, worse: vec![("quote acme".into(), "different figures"), ("quote acme".into(), "did not finish"), ("follow up".into(), "left out a file")], same: 1, secs: 90, cost: None };
         assert_eq!(r.line(), "3 of 20 recent tasks got worse: quote acme, follow up.");
-        assert_eq!(Report { tried: 5, calls: 0, tokens: 0, worse: vec![], same: 0, secs: 1 }.line(), "Tried on 5 of your recent tasks: none got worse.");
+        assert_eq!(Report { tried: 5, calls: 0, tokens: 0, worse: vec![], same: 0, secs: 1, cost: None }.line(), "Tried on 5 of your recent tasks: none got worse.");
+        let slow = CostCheck { pairs: 8, steps: 2.14, tokens: 1.9, time: 1.2, why: Some("needed about 2.1× as many steps as".into()) };
+        let r = Report { tried: 20, calls: 0, tokens: 0, worse: vec![], same: 0, secs: 1, cost: Some(slow) };
+        assert_eq!(r.line(), "Tried on 20 of your recent tasks: the answers held up, but the new version needed about 2.1× as many steps as the one you run now on the same tasks.");
+        let fine = CostCheck { pairs: 8, steps: 1.1, tokens: 1.0, time: 0.9, why: None };
+        assert_eq!(Report { cost: Some(fine), ..r }.line(), "Tried on 20 of your recent tasks: none got worse.");
+    }
+
+    #[test]
+    fn more_cost_is_clear_only_when_the_sum_the_typical_task_and_the_floor_agree() {
+        let pairs = |v: &[(u64, u64)]| v.iter().map(|(n, o)| (*n as f64, *o as f64)).collect::<Vec<_>>();
+        // Twice the steps on every task.
+        assert!(clearly_more(&pairs(&[(10, 5), (8, 4), (12, 6), (10, 5)]), 1.5, 8.0).is_some_and(|x| (x - 2.0).abs() < 1e-9));
+        // A bit more everywhere (1.2x) is noise, not a regression.
+        assert_eq!(clearly_more(&pairs(&[(6, 5), (5, 4), (7, 6), (6, 5)]), 1.5, 8.0), None);
+        // One task that went badly (a busy AI) moves the sum but not the typical task.
+        assert_eq!(clearly_more(&pairs(&[(40, 5), (4, 4), (6, 6), (5, 5)]), 1.5, 8.0), None);
+        // Twice as much, but of very little: under the floor.
+        assert_eq!(clearly_more(&pairs(&[(2, 1), (2, 1), (2, 1), (2, 1)]), 1.5, 8.0), None);
+        // Too few to say, or nothing measured on the running build (a stand-in AI reports no tokens).
+        assert_eq!(clearly_more(&pairs(&[(10, 5), (8, 4), (12, 6)]), 1.5, 8.0), None);
+        assert_eq!(clearly_more(&pairs(&[(9, 0), (9, 0), (9, 0), (9, 0)]), 1.5, 8.0), None);
+        // Cheaper is never a problem.
+        assert_eq!(clearly_more(&pairs(&[(5, 10), (4, 8), (6, 12), (5, 10)]), 1.5, 8.0), None);
     }
 
     #[test]

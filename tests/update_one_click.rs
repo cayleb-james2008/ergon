@@ -229,6 +229,10 @@ const GOOD: u8 = 0;
 const WRONG: u8 = 1;
 /// Hangs up on every request.
 const DOWN: u8 = 2;
+/// The same answers, but four more saves of the file before it says so: three times the steps.
+const CHATTY: u8 = 3;
+/// One more save of the file than needed: a bit more, not clearly more.
+const A_BIT_MORE: u8 = 4;
 
 /// An AI that does "Total <vendor> for me": it writes <vendor>.csv, then says the total. `mode` can be changed later.
 fn totals_model(mode: u8) -> (u16, Arc<AtomicU8>) {
@@ -243,7 +247,8 @@ fn totals_model(mode: u8) -> (u16, Arc<AtomicU8>) {
                 if mode.load(Ordering::SeqCst) == DOWN {
                     return;
                 }
-                let bad = mode.load(Ordering::SeqCst) == WRONG;
+                let now = mode.load(Ordering::SeqCst);
+                let (bad, extra) = (now == WRONG, match now { CHATTY => 4, A_BIT_MORE => 1, _ => 0 });
                 let mut reader = std::io::BufReader::new(stream);
                 let (mut len, mut line) = (0usize, String::new());
                 while std::io::BufRead::read_line(&mut reader, &mut line).is_ok() {
@@ -263,7 +268,8 @@ fn totals_model(mode: u8) -> (u16, Arc<AtomicU8>) {
                 let task = users.iter().rev().find(|u| !u.starts_with("Tool result")).cloned().unwrap_or_default();
                 let (name, good, wrong) = TOTALS.iter().find(|v| task.contains(v.0)).copied().unwrap_or(("Nobody", "0", "0"));
                 let total = if bad { wrong } else { good };
-                let reply = if users.last().is_some_and(|u| u.starts_with("Tool result")) {
+                let saved = users.iter().filter(|u| u.starts_with("Tool result")).count();
+                let reply = if users.last().is_some_and(|u| u.starts_with("Tool result")) && saved > extra {
                     json!({"done": true, "summary": format!("Saved {name}.csv. {name} owes ${total}.")})
                 } else if task.contains("Update Ergon") {
                     json!({"tool": "request_it_change", "args": {"kind": "update"}})
@@ -401,6 +407,44 @@ fn an_admin_can_just_ask_to_update_ergon_and_the_new_version_is_tried_before_it_
 }
 
 #[test]
+fn a_version_that_gets_the_same_answers_in_far_more_steps_is_held_back_and_a_bit_more_is_not() {
+    let real = real_build();
+    let (good, _) = totals_model(GOOD);
+    // The same answers, three times the steps: nothing a person reads is wrong, but it costs and takes far more.
+    let (chatty, _) = totals_model(CHATTY);
+    let mut b = Box_::new("costly", release_server(wrapped(&real, &format!("export ERGON_MODEL_BASE_URL=http://127.0.0.1:{chatty}"))), &real);
+    b.model = format!("http://127.0.0.1:{good}");
+    let _box = b.start(&[]);
+    assert!(wait_for(30, || call(b.port, "GET", "/api/health").0 == 200), "never listened:\n{}", b.log());
+    let admin = company_with_history(&b);
+    let original = std::fs::read(b.dir.join("ergon")).unwrap();
+    let (st, held) = call_as(b.port, "POST", "/api/update/install", "{}", Some(&admin));
+    assert_eq!(st, 409, "{held}\n{}", b.log());
+    assert_eq!(held["error"], format!("Tried on 4 of your recent tasks: the answers held up, but the new version needed about 3.0× as many steps as the one you run now on the same tasks. Version {NEXT} was not installed."));
+    assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "nothing was swapped");
+    let (_, report) = call_as(b.port, "GET", "/api/improve/report", "{}", Some(&admin));
+    assert!(report["text"].as_str().unwrap().contains("Held back before installing: version 99.0.0 was not installed because it needed about 3.0× as many steps as the running version on the same 4 recent tasks"), "{report}");
+    let (_, tickets) = call_as(b.port, "GET", "/api/support/tickets", "{}", Some(&admin));
+    assert!(tickets.to_string().contains("Version 99.0.0 costs clearly more than the running version") && !tickets.to_string().contains("Acme"), "{tickets}");
+
+    // One step more on every task is within the noise of a real AI: it installs, and the page still shows the numbers.
+    let (more, _) = totals_model(A_BIT_MORE);
+    let mut c = Box_::new("abitmore", release_server(wrapped(&real, &format!("export ERGON_MODEL_BASE_URL=http://127.0.0.1:{more}"))), &real);
+    c.model = format!("http://127.0.0.1:{good}");
+    let _c_box = c.start(&[]);
+    assert!(wait_for(30, || call(c.port, "GET", "/api/health").0 == 200), "{}", c.log());
+    let admin = company_with_history(&c);
+    let (st, done) = call_as(c.port, "POST", "/api/update/install", "{}", Some(&admin));
+    assert_eq!(st, 200, "{done}\n{}", c.log());
+    assert_eq!(done["tried"], "Tried on 4 of your recent tasks: none got worse.");
+    let (_, page) = call_as(c.port, "GET", "/api/update", "{}", Some(&admin));
+    assert_eq!((page["trial"]["cost"]["pairs"].clone(), page["trial"]["cost"]["steps"].as_f64()), (json!(4), Some(1.5)), "{page}");
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_dir_all(&b.dir);
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+#[test]
 fn asking_for_the_update_in_a_chat_is_answered_in_that_chat_when_the_try_is_over() {
     let real = real_build();
     let (b, _box, admin, _) = box_with_history("chatask", &real, "", vec![]);
@@ -414,7 +458,34 @@ fn asking_for_the_update_in_a_chat_is_answered_in_that_chat_when_the_try_is_over
     // The try takes a few minutes in real life; the person who asked hears how it went right where they asked.
     let told = |text: &str| call_as(b.port, "GET", "/api/threads/main", "{}", Some(&admin)).1.to_string().contains(text);
     assert!(wait_for(120, || told("tried version 99.0.0 on a copy of your recent work and none of it got worse")), "no answer in the chat:\n{}", b.log());
-    // The asked-for task is one the running build is started on a copy for; that must not remove the staged file.
+    // The running build is started on a copy to compare what the tasks cost; that must not remove the staged file.
+    assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "installed");
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_dir_all(&b.dir);
+}
+
+#[test]
+fn a_one_pc_install_with_no_accounts_can_ask_for_the_update_too() {
+    let real = real_build();
+    let (good, _) = totals_model(GOOD);
+    let mut b = Box_::new("onepc", release_server(wrapped(&real, "")), &real);
+    b.model = format!("http://127.0.0.1:{good}");
+    let _box = b.start(&[]);
+    assert!(wait_for(30, || call(b.port, "GET", "/api/health").0 == 200), "never listened:\n{}", b.log());
+    let original = std::fs::read(b.dir.join("ergon")).unwrap();
+    // No accounts: the person at the PC just chats.
+    for vendor in ["Acme", "Bolt", "Cedar", "Dana"] {
+        let (st, done) = call_as(b.port, "POST", "/api/chat", &json!({"thread_id": "main", "message": format!("Total {vendor} for me")}).to_string(), None);
+        assert_eq!(st, 200, "{done}");
+    }
+    let (_, said) = call_as(b.port, "POST", "/api/chat", &json!({"thread_id": "main", "message": "Please Update Ergon"}).to_string(), None);
+    let (_, all) = call_as(b.port, "GET", "/api/decisions", "{}", None);
+    let card = all["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "it_change" && d["status"] == "pending").unwrap_or_else(|| panic!("no card was asked: {said}\n{all}")).clone();
+    let (st, approved) = call_as(b.port, "POST", &format!("/api/decisions/{}/approve", card["id"].as_str().unwrap()), "{}", None);
+    assert_eq!(st, 200, "{approved}");
+    assert!(approved["outcome"].as_str().unwrap().starts_with("Started."), "nothing is done yet, so it does not say so: {approved}");
+    let told = |text: &str| call_as(b.port, "GET", "/api/threads/main", "{}", None).1.to_string().contains(text);
+    assert!(wait_for(120, || told("tried version 99.0.0 on a copy of your recent work and none of it got worse, so it is installed. It starts when Ergon is next restarted")), "no answer in the chat:\n{}", b.log());
     assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "installed");
     let _ = std::fs::remove_file(&real);
     let _ = std::fs::remove_dir_all(&b.dir);
