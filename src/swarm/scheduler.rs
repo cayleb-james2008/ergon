@@ -41,6 +41,13 @@ pub struct SwarmRuntimeState {
     pub channels: ChannelRegistry,
     pub plan: SwarmPlan,
     pub active_threads: HashSet<String>,
+    /// Helpers in a turn and not waiting on the board: when each last did something.
+    progress: HashMap<String, u64>,
+    /// Counts the turns left behind, so a silent one that answers late does nothing.
+    turns: HashMap<String, u64>,
+    /// The card in front of the person for each helper gone quiet.
+    stuck_cards: HashMap<String, String>,
+    watching: bool,
     pub shutdown: bool,
     pub worker_executor: Option<WorkerTurnExecutor>,
     pub monitor: MonitorState,
@@ -187,6 +194,10 @@ pub fn open_or_create_swarm(
                 channels,
                 plan,
                 active_threads: HashSet::new(),
+                progress: HashMap::new(),
+                turns: HashMap::new(),
+                stuck_cards: HashMap::new(),
+                watching: false,
                 shutdown: false,
                 worker_executor: None,
                 monitor: MonitorState::default(),
@@ -196,6 +207,59 @@ pub fn open_or_create_swarm(
     });
     reg_guard.insert(key, Arc::clone(&handle));
     Ok(handle)
+}
+
+/// Fleet's limit: a helper in a turn this long with no model reply or tool result is stuck.
+const STUCK_MS: u64 = 10 * 60 * 1000;
+
+fn stuck_after_ms() -> u64 {
+    std::env::var("ERGON_STUCK_SECS").ok().and_then(|s| s.parse::<u64>().ok()).map_or(STUCK_MS, |s| s.max(1) * 1000)
+}
+
+/// (name, quiet since) of each helper that is in a turn and has gone quiet.
+fn stuck_helpers(st: &SwarmRuntimeState) -> Vec<(String, u64)> {
+    let (now, limit) = (now_millis(), stuck_after_ms());
+    st.progress.iter().filter(|(_, since)| now.saturating_sub(**since) > limit).map(|(n, since)| (n.clone(), *since)).collect()
+}
+
+fn brief_of(board: &[BoardMessage], name: &str) -> String {
+    let lead = format!("@{name} ");
+    board.iter().find_map(|m| m.text.strip_prefix(&lead).filter(|_| m.kind == "brief")).unwrap_or("").to_string()
+}
+
+/// What a person should look at, as Fleet lists it: a failed step wins over being stuck.
+pub fn attention(st: &SwarmRuntimeState) -> Vec<Value> {
+    let stuck: HashMap<String, u64> = stuck_helpers(st).into_iter().collect();
+    st.members
+        .iter()
+        .filter(|(name, m)| name.as_str() != "coordinator" && m.state != "killed" && !matches!(m.role.as_str(), "monitor" | "narrator"))
+        .filter_map(|(name, m)| match (&m.last_error, stuck.get(name)) {
+            (Some(e), _) => {
+                let low = e.to_lowercase();
+                let kind = if ["quota", "429", "exhausted", "rate limit", "rate-limit", "ratelimit"].iter().any(|w| low.contains(w)) { "quota" } else { "error" };
+                Some(json!({"id": format!("sys-{name}-{kind}"), "kind": kind, "member": name, "text": format!("{name}: last step failed ({kind})"), "detail": e}))
+            }
+            (None, Some(since)) => Some(json!({"id": format!("sys-{name}-stuck"), "kind": "stuck", "member": name, "text": format!("{name}: no progress and not waiting on the board"), "since": since})),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The person's answer on a stuck card.
+pub fn settle_stuck(person_cfg: &Config, root_data_dir: &Path, person_id: &str, card: &Value, again: bool) -> String {
+    let field = |k: &str| card[k].as_str().unwrap_or("").to_string();
+    let done = open_or_create_swarm(Path::new(&field("swarm_dir")), &field("swarm_id"), "", person_id, None, person_cfg, root_data_dir, None, None).and_then(|h| {
+        if again {
+            h.start_again(&field("member"))
+        } else {
+            h.kill_worker("coordinator", &field("member")).map(drop).map_err(|(_, why)| why)
+        }
+    });
+    match done {
+        Ok(()) if again => "Started again.".to_string(),
+        Ok(()) => "Stopped.".to_string(),
+        Err(why) => format!("Nothing was changed: {why}"),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -317,6 +381,7 @@ impl SwarmHandle {
             .collect();
         json!({
             "ok": true,
+            "attention": attention(&st),
             "swarm_id": self.swarm_id,
             "title": st.meta.title,
             "status": st.meta.status,
@@ -1057,11 +1122,14 @@ impl SwarmHandle {
                                 None
                             };
                             if snap.is_some() {
+                                st.progress.insert(name.clone(), now_millis());
                                 let _ =
                                     board::save_members_unlocked(&handle.swarm_dir, &st.members);
                             }
                             snap
                         };
+                        handle.watch_for_stuck();
+                        let turn = handle.lock_state().turns.get(&name).copied().unwrap_or(0);
                         if let Some(ref ws) = working_snap {
                             handle.emit_member_state(&name, ws);
                         }
@@ -1090,8 +1158,15 @@ impl SwarmHandle {
                                 &member_snap,
                                 &pending_msgs,
                                 &turn_cfg,
+                                turn,
                             )
                         };
+                        // Left behind while it was silent: another thread is this helper now.
+                        if handle.lock_state().turns.get(&name).copied().unwrap_or(0) != turn {
+                            return;
+                        }
+                        handle.touch(&name);
+                        handle.lock_state().progress.remove(&name);
 
                         if let Err(ref e) = turn_res {
                             let _ = handle.post_message(&name, None, "post", &format!("@coordinator {name} stopped with an error: {}", truncate(e, 300)));
@@ -1181,6 +1256,80 @@ impl SwarmHandle {
                 let mut st = handle.lock_state();
                 st.active_threads.remove(&name);
             });
+    }
+
+    /// The helper did something: its clock starts again, and a card saying it was stuck is set aside.
+    fn touch(self: &Arc<Self>, name: &str) {
+        let card = {
+            let mut st = self.lock_state();
+            let Some(at) = st.progress.get_mut(name) else { return };
+            *at = now_millis();
+            st.stuck_cards.remove(name)
+        };
+        if let Some(id) = card {
+            crate::records::expire_decision(&self.base_cfg.data_dir, &id, "It started moving again.");
+        }
+        self.watch_for_stuck();
+    }
+
+    /// Looks in while helpers are in a turn; each one gone quiet gets one card for its person.
+    fn watch_for_stuck(self: &Arc<Self>) {
+        if std::mem::replace(&mut self.lock_state().watching, true) {
+            return;
+        }
+        let handle = Arc::clone(self);
+        let every = Duration::from_millis((stuck_after_ms() / 4).min(60_000));
+        let _ = std::thread::Builder::new().name(format!("swarm-watch-{}", self.swarm_id)).spawn(move || loop {
+            let ended = handle.wait_interval_or_shutdown(every);
+            let quiet: Vec<String> = {
+                let mut st = handle.lock_state();
+                if ended || st.progress.is_empty() {
+                    st.watching = false;
+                    return;
+                }
+                stuck_helpers(&st).into_iter().map(|(name, _)| name).filter(|n| !st.stuck_cards.contains_key(n)).collect()
+            };
+            for name in quiet {
+                handle.say_stuck(&name);
+            }
+        });
+    }
+
+    fn say_stuck(self: &Arc<Self>, name: &str) {
+        let minutes = stuck_after_ms().div_ceil(60_000);
+        let (brief, thread) = {
+            let st = self.lock_state();
+            (brief_of(&st.board, name), st.members.get("coordinator").map(|m| m.thread_id.clone()).unwrap_or_default())
+        };
+        let id = crate::records::add_decision_with(
+            &self.base_cfg.data_dir,
+            "helper_stuck",
+            &format!("The helper \"{name}\" has made no progress for {minutes} minute(s). It was asked to: {}", truncate(&brief, 300)),
+            None,
+            &thread,
+            json!({"title": "A helper has stopped moving", "yes": "Start it again", "no": "Stop it", "swarm_id": self.swarm_id, "swarm_dir": self.swarm_dir.to_string_lossy(), "member": name}),
+        );
+        self.lock_state().stuck_cards.insert(name.to_string(), id);
+        let _ = self.post_message("monitor", Some("main"), "control", &format!("@coordinator [stall] {name} has made no progress for {minutes} minute(s); your person was asked whether to start it again."));
+    }
+
+    /// Leaves the silent turn behind and gives the helper its task again.
+    fn start_again(self: &Arc<Self>, name: &str) -> Result<(), String> {
+        let brief = {
+            let mut st = self.lock_state();
+            let head = st.meta.head_seq;
+            let m = st.members.get_mut(name).filter(|m| m.state != "killed").ok_or("that helper has already been stopped")?;
+            m.state = "waiting".to_string();
+            m.wait_since = head;
+            m.last_error = None;
+            *st.turns.entry(name.to_string()).or_default() += 1;
+            st.active_threads.remove(name);
+            st.progress.remove(name);
+            st.stuck_cards.remove(name);
+            board::save_members_unlocked(&self.swarm_dir, &st.members)?;
+            brief_of(&st.board, name)
+        };
+        self.post_message("coordinator", Some("main"), "post", &format!("@{name} Your last step appears stuck. Check what happened and continue. Your task: {brief}")).map(drop)
     }
 
     pub fn switch_model(
@@ -1301,7 +1450,9 @@ impl SwarmHandle {
                 if let Some(m) = st.members.get_mut(&name) {
                     if m.state != "killed" {
                         m.state = "killed".to_string();
-                        killed_members.push((name, m.clone()));
+                        killed_members.push((name.clone(), m.clone()));
+                        st.progress.remove(&name);
+                        st.stuck_cards.remove(&name);
                     }
                 }
             }
@@ -1544,6 +1695,7 @@ fn run_ergon_worker_turn(
     member: &SwarmMember,
     waking_messages: &[BoardMessage],
     cfg: &Config,
+    turn: u64,
 ) -> Result<(), String> {
     let mut prompt = format!(
         "You are swarm worker `{worker_name}` (role: `{}`).\n\
@@ -1583,21 +1735,21 @@ fn run_ergon_worker_turn(
         person_id: handle.person_id.clone(),
     });
 
+    let over = || {
+        let st = handle.lock_state();
+        st.shutdown || st.meta.status == "killed" || st.members.get(worker_name).is_some_and(|m| m.state == "killed") || st.turns.get(worker_name).copied().unwrap_or(0) != turn
+    };
     for _step in 0..16 {
-        {
-            let st = handle.lock_state();
-            if st.shutdown
-                || st.meta.status == "killed"
-                || st
-                    .members
-                    .get(worker_name)
-                    .is_some_and(|m| m.state == "killed")
-            {
-                return Ok(());
-            }
+        if over() {
+            return Ok(());
         }
 
         let (parsed, _) = call_model_with_usage(cfg, &member.thread_id, &messages)?;
+        // Stopped or started again while the model was silent: the late answer is not acted on.
+        if over() {
+            return Ok(());
+        }
+        handle.touch(worker_name);
         let reply_text = parsed.to_string();
         if parsed["done"].as_bool() == Some(true) {
             // The coordinator is woken by this: a worker that finishes always reports.
@@ -1661,6 +1813,7 @@ fn run_ergon_worker_turn(
             crate::execute_tool_full(cfg, &ctx, &tool, &args)
         };
 
+        handle.touch(worker_name);
         let (state_str, result_str) = match tool_res {
             Ok(s) => ("done", s),
             Err(e) => ("error", format!("error: {e}")),
@@ -1949,7 +2102,14 @@ fn execute_swarm_tool_inner(
             // Never wait forever: a coordinator that hears nothing checks the board and decides.
             let timeout = Duration::from_millis(args["timeout_ms"].as_u64().unwrap_or(90_000).min(600_000));
             let timeout = Some(timeout);
-            let outcome = handle.swarm_wait(caller, since, mentions_only, timeout)?;
+            // Waiting on the board is not being stuck.
+            let in_turn = handle.lock_state().progress.remove(caller).is_some();
+            let outcome = handle.swarm_wait(caller, since, mentions_only, timeout);
+            if in_turn {
+                handle.lock_state().progress.insert(caller.to_string(), now_millis());
+                handle.watch_for_stuck();
+            }
+            let outcome = outcome?;
             let msgs: Vec<Value> = outcome.messages.iter().map(BoardMessage::to_json).collect();
             Ok(json!({
                 "ok": true,
