@@ -1,6 +1,6 @@
 name: phone-real-trial
 
-# Temporary: five everyday asks to the real AI, and what reaches the phone. Removed before the pull request merges.
+# Temporary: five everyday asks to the real AI, and what reaches the phone (run 3). Removed before the pull request merges.
 on:
   push:
     branches: [claude/project-thread-0ic85f]
