@@ -91,7 +91,7 @@ pub struct AppState {
     pub runtimes: Arc<RwLock<HashMap<String, Arc<PersonRuntime>>>>,
     /// In-flight runs per person for live step progress streaming (`GET /api/runs/status` & `/api/runs/stream`).
     pub live_runs: LiveRuns,
-    /// Backup filename if corrupt `live_runs.json` was quarantined on boot.
+    /// Backup filename if a corrupt live-runs file was quarantined on boot.
     pub live_runs_recovered: Option<String>,
     /// Broadcast SSE event bus for real-time run events (`GET /api/runs/stream`).
     pub events: sse::RunEventBus,

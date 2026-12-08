@@ -16,7 +16,6 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Duration;
 
 const EMBEDDED_CATALOG_JSON: &str = include_str!("../catalog/plugins.json");
@@ -34,10 +33,9 @@ const MAX_SYNC_INTERVAL_SECS: u64 = 7 * 86_400;
 const MAX_FETCH_BYTES: usize = 2 * 1024 * 1024;
 const MAX_COMMUNITY_CACHED: usize = 250;
 
-static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
-
-fn with_registry_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = REGISTRY_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+/// Holds the lock for the one registry file the closure changes (its sources or its cache).
+fn with_registry_lock<T>(file: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(file);
     f()
 }
 
@@ -669,7 +667,7 @@ pub fn embedded_baseline() -> Vec<DynamicPluginSpec> {
 }
 
 pub fn load_registry_config(root_data_dir: &Path) -> RegistryConfig {
-    let mut cfg = with_registry_lock(|| load_registry_config_unlocked(root_data_dir));
+    let mut cfg = with_registry_lock(&sources_path(root_data_dir), || load_registry_config_unlocked(root_data_dir));
     if let Ok(mode) = std::env::var("ERGON_PLUGIN_AUTO_UPDATE") {
         let m = mode.trim().to_ascii_lowercase();
         if matches!(m.as_str(), "auto" | "manual" | "off") {
@@ -743,7 +741,7 @@ fn save_registry_config_unlocked(root_data_dir: &Path, cfg: &RegistryConfig) -> 
 }
 
 pub fn load_registry_cache(root_data_dir: &Path) -> RegistryCache {
-    with_registry_lock(|| load_registry_cache_unlocked(root_data_dir))
+    with_registry_lock(&cache_path(root_data_dir), || load_registry_cache_unlocked(root_data_dir))
 }
 
 fn load_registry_cache_unlocked(root_data_dir: &Path) -> RegistryCache {
@@ -901,7 +899,7 @@ pub fn update_registry_config(
     } else {
         root_data_dir
     };
-    with_registry_lock(|| {
+    with_registry_lock(&sources_path(root_data_dir), || {
         let mut cfg = load_registry_config_unlocked(root_data_dir);
         if let Some(m) = body["auto_update"].as_str().map(str::trim) {
             if !matches!(m, "auto" | "manual" | "off") {
@@ -1330,7 +1328,7 @@ pub fn sync_registry_now(
     next_community.truncate(MAX_COMMUNITY_CACHED);
 
     let combined_sha = tripwire::sha256_hex(digest_inputs.join(":").as_bytes());
-    with_registry_lock(|| {
+    with_registry_lock(&cache_path(root_data_dir), || {
         let prev = load_registry_cache_unlocked(root_data_dir);
         let cache = RegistryCache {
             synced_at_ms: now,
@@ -1434,7 +1432,7 @@ pub fn approve_pending_updates(root_data_dir: &Path) -> Result<Value, String> {
         }
         applied += 1;
     }
-    with_registry_lock(|| {
+    with_registry_lock(&cache_path(root_data_dir), || {
         let mut c = load_registry_cache_unlocked(root_data_dir);
         c.previous_curated = c.curated_overrides.clone();
         c.curated_overrides = next;
@@ -1469,7 +1467,7 @@ pub fn apply_quiet_updates(root_data_dir: &Path) -> Result<usize, String> {
     if applied == 0 {
         return Ok(0);
     }
-    with_registry_lock(|| {
+    with_registry_lock(&cache_path(root_data_dir), || {
         let mut c = load_registry_cache_unlocked(root_data_dir);
         c.curated_overrides = next;
         c.pending_curated = rest;
@@ -1480,7 +1478,7 @@ pub fn apply_quiet_updates(root_data_dir: &Path) -> Result<usize, String> {
 
 /// Undo the last approved update.
 pub fn roll_back_updates(root_data_dir: &Path) -> Result<(), String> {
-    with_registry_lock(|| {
+    with_registry_lock(&cache_path(root_data_dir), || {
         let mut c = load_registry_cache_unlocked(root_data_dir);
         if c.previous_curated.is_empty() && c.curated_overrides.is_empty() {
             return Err("there is no approved update to undo".to_string());
@@ -1649,7 +1647,7 @@ mod update_tests {
     fn stage(dir: &Path, pending: Vec<DynamicPluginSpec>) {
         let mut c = load_registry_cache(dir);
         c.pending_curated = pending;
-        with_registry_lock(|| save_registry_cache_unlocked(dir, &c)).unwrap();
+        with_registry_lock(&cache_path(dir), || save_registry_cache_unlocked(dir, &c)).unwrap();
     }
 
     #[test]
