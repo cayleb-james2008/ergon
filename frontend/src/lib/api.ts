@@ -4904,9 +4904,9 @@ export async function startGoalRun(goalId: string, message: string): Promise<Res
   return call("/api/chat", { method: "POST", body: { message, goal_id: goalId } });
 }
 
-/** Everything that repeats: your own routines, plus the company's standing jobs when you manage the company. */
+/** Everything that repeats: your own routines, plus the company's standing jobs when you manage the company. `brief` leaves out each run's receipt check, which the list in a chat does not show. */
 export async function getRoutines(): Promise<Res<{ routines: Routine[] }>> {
-  const r = await call<{ routines?: Routine[] }>("/api/routines");
+  const r = await call<{ routines?: Routine[] }>("/api/routines?brief=1");
   if (!r.ok) return r;
   return { ok: true, data: { routines: Array.isArray(r.data.routines) ? r.data.routines : [] } };
 }

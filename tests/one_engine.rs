@@ -248,6 +248,10 @@ fn on_a_real_server_the_scheduler_runs_the_company_jobs_and_only_the_company_see
     assert!(ran && mine.len() == 4, "the scheduler did not run the company jobs: {v}");
     assert!(mine.iter().all(|r| r["template"].is_string() && r["last_status"] == "ok"));
     assert!(mine.iter().any(|r| r["id"] == "tpl-brief" && r["cadence_label"] == "every 1h"));
+    // The chat's tray asks for the brief list: the same jobs, without the receipt check.
+    let (_, brief, _) = http(port, "GET", "/api/routines?brief=1", None, &admin);
+    let ids = |v: &Value| v["routines"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(ids(&brief), ids(&v), "{brief}");
 
     // A member sees none of them and cannot touch one; the admin pauses one with the same call as any routine.
     assert_eq!(http(port, "GET", "/api/routines", None, &sam).1["routines"].as_array().unwrap().len(), 0);

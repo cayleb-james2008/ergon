@@ -213,17 +213,16 @@ pub(super) fn try_route_knowledge_and_routines(
             let now_ms = records::now_millis();
             let raw = routines::list_routines(&runtime.cfg.data_dir);
             let history = scheduler::list_run_history(&runtime.cfg.data_dir, None, 500);
-            let idx = person_idx(state, person, runtime);
+            // `?brief=1` (the chat's Background work tray) skips checking each run's receipt: that builds the person's
+            // whole search index, too much to pay every time a chat opens.
+            let idx = query_param(&req.query, "brief").is_none().then(|| person_idx(state, person, runtime));
             let mut enriched: Vec<Value> = raw
                 .iter()
                 .map(|r| {
-                    let mut v = scheduler::enrich_routine_with_verification(
-                        r,
-                        now_ms,
-                        &history,
-                        &idx.chain,
-                        idx.chain_valid,
-                    );
+                    let mut v = match &idx {
+                        Some(idx) => scheduler::enrich_routine_with_verification(r, now_ms, &history, &idx.chain, idx.chain_valid),
+                        None => scheduler::enrich_routine_json(r, now_ms, &history),
+                    };
                     if let Some(obj) = v.as_object_mut() {
                         obj.insert(
                             "offline_deterministic".to_string(),
