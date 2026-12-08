@@ -175,25 +175,29 @@ pub fn emit_notification(
     };
 
     if let Some(bus) = events {
-        bus.publish(
-            "push_notification",
-            person_id,
-            "",
-            "",
-            json!({
-                "id": item.id,
-                "ts_ms": item.ts_ms,
-                "kind": item.kind,
-                "title": item.title,
-                "body": item.body,
-                "card_type": item.card_type,
-                "card_id": item.card_id,
-                "unread_count": unread_count,
-            }),
-        );
+        push_notification(bus, person_id, &item, unread_count);
     }
 
     item
+}
+
+fn push_notification(bus: &RunEventBus, person_id: &str, item: &NotificationItem, unread_count: usize) {
+    bus.publish(
+        "push_notification",
+        person_id,
+        "",
+        "",
+        json!({
+            "id": item.id,
+            "ts_ms": item.ts_ms,
+            "kind": item.kind,
+            "title": item.title,
+            "body": item.body,
+            "card_type": item.card_type,
+            "card_id": item.card_id,
+            "unread_count": unread_count,
+        }),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -578,14 +582,10 @@ pub fn build_in_background(cfg: Config, ctx: crate::ToolCtx, brief: Value, event
         match crate::tool_builder::unasked(|| crate::run_agent_with_options(&cfg, &ctx, &store, &tid, &task, &[], None, opts)) {
             Err(e) => crate::logging::warn("ergon::proactive_offers", &format!("background tool build ended: {e}")),
             Ok(_) => {
-                let card = crate::records::load_decisions(&cfg.data_dir)
-                    .into_iter()
-                    .find(|d| d["kind"] == "tool_offer" && d["status"] == "pending" && d["ts"].as_u64().unwrap_or(0) >= started);
-                match card {
-                    Some(d) => {
-                        let (title, detail, id) = (d["summary"].as_str().unwrap_or(""), d["detail"].as_str().unwrap_or(""), d["id"].as_str().unwrap_or(""));
-                        emit_notification(&cfg.data_dir, Some(&events), &ctx.person_id, "approval_parked", title, &truncate(detail, 200), "decision", id);
-                    }
+                // The agent's own loop saved the "Would this help?" notice when it parked the card; it only needs pushing.
+                let notes = load_notifications(&cfg.data_dir);
+                match notes.iter().rev().find(|n| n.kind == "approval_parked" && n.ts_ms >= started && n.title.starts_with("Would this help?")) {
+                    Some(n) => push_notification(&events, &ctx.person_id, n, notes.iter().filter(|n| !n.read).count()),
                     None => crate::logging::warn("ergon::proactive_offers", "background tool build made no tool that passed its tests"),
                 }
             }

@@ -134,6 +134,11 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     assert_eq!(card["thread_id"], "", "no chat to carry on in after the yes");
     assert!(std::fs::read_to_string(workspace.join("tries/sales-by-category/sales-by-category.csv")).unwrap().contains("bread"));
 
+    // One notice for the card, not two.
+    let notes = json_of(app, "/api/notifications", &cookie);
+    let titles: Vec<&str> = notes["notifications"].as_array().unwrap().iter().filter_map(|n| n["title"].as_str()).filter(|t| t.starts_with("Would this help? New tool")).collect();
+    assert_eq!(titles.len(), 1, "{notes}");
+
     // Nothing is on, shared or written for real before the yes.
     assert_eq!(json_of(app, "/api/library", &cookie)["items"].as_array().unwrap().len(), before);
     assert!(!workspace.join("sales-by-category.csv").exists());
