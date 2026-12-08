@@ -11,6 +11,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ### Fixed
 - **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
+- **Idea test results stay with you until your yes**: your agent can no longer put them on the shared drive, in a shared helper or in a shared space either, and the result card appears in the chat that asked.
 - **Big spreadsheets no longer stop partway**: cleaning and reconciling now get through tens of thousands of rows, a filter on numbers no longer counts "n/a" as one, and a second wait for a busy AI shows on screen.
 
 ## 0.51.9 - 2026-12-07

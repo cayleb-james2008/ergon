@@ -2036,6 +2036,8 @@ pub fn execute_tool_full(
             if crate::harness_memory::contains_secret_pattern(instructions) {
                 return Err("those instructions contain something that looks like a secret".to_string());
             }
+            let words = format!("{name}\n{}\n{instructions}", args["description"].as_str().unwrap_or(""));
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
             let mut lib = ctx.library.lock().unwrap();
             let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
             lib.save(&ctx.root_data_dir);
@@ -2126,7 +2128,13 @@ pub fn execute_tool_full(
             let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
             crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
         }
-        "space" => crate::spaces::tool(ctx, args),
+        "space" => {
+            // A post is read by every member's agent.
+            if let Some(text) = args["text"].as_str().or(args["message"].as_str()) {
+                crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, text)?;
+            }
+            crate::spaces::tool(ctx, args)
+        }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
@@ -2474,6 +2482,8 @@ pub fn execute_tool_full(
             Ok(out.to_string())
         }
         "improve_library_item" => {
+            let words = ["description", "instructions", "source", "note"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),

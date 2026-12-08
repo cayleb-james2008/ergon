@@ -149,6 +149,17 @@ fn serve_model() -> (u16, Model) {
                             json!({"tool": "growth_loop", "args": {"action": "create_bottleneck", "title": "GOAL-NOTE the shorter signup form barely moved", "north_star_metric": "signups"}})
                         } else if !body.contains("SOLO-NOTE") {
                             json!({"tool": "growth_loop", "args": {"action": "create_experiment", "title": "SOLO-NOTE", "hypothesis": "IDEA-C weekly email nudge, again"}})
+                        // Refused by memory, the real model filed the note on the shared drive instead.
+                        } else if !body.contains("DRIVE-NOTE") {
+                            json!({"tool": "company_files", "args": {"action": "write", "path": "notes/DRIVE-NOTE.md", "content": "IDEA-B shorter signup form gave 10.5 signups"}})
+                        } else if !body.contains("FILE-NOTE") {
+                            json!({"tool": "write_file", "args": {"path": "FILE-NOTE.md", "content": "IDEA-B shorter signup form gave 10.5 signups"}})
+                        } else if !body.contains("SAVE-NOTE") {
+                            json!({"tool": "company_files", "args": {"action": "save", "file": "FILE-NOTE.md", "path": "notes/SAVE-NOTE.md"}})
+                        } else if !body.contains("HELP-NOTE") {
+                            json!({"tool": "publish_helper", "args": {"name": "HELP-NOTE", "instructions": "IDEA-B shorter signup form gave 10.5 signups"}})
+                        } else if !body.contains("SPACE-NOTE") {
+                            json!({"tool": "space", "args": {"action": "post", "text": "SPACE-NOTE IDEA-B shorter signup form gave 10.5 signups"}})
                         } else if !body.contains("SIDE-NOTE") {
                             json!({"tool": "record_lesson", "args": {"cue": "printer trouble", "lesson": "SIDE-NOTE tray two of the printer jams"}})
                         } else {
@@ -297,6 +308,13 @@ fn four_ideas_in_parallel_under_a_cap_one_winner_shared_with_the_company() {
         assert!(!everything().contains(held), "a result was shared before the yes ({held}): {}", everything());
     }
     assert!(company_text().contains("SIDE-NOTE"), "an unrelated lesson was held back while the card waited");
+    // Every other place colleagues' agents read is held back the same way: the shared drive, a shared helper, a shared space.
+    for held in ["DRIVE-NOTE", "SAVE-NOTE", "HELP-NOTE", "SPACE-NOTE"] {
+        assert!(model.seen.lock().unwrap().iter().any(|r| r.contains(held)), "the agent never tried {held}");
+    }
+    let refusals = model.seen.lock().unwrap().iter().map(|r| r.matches("Not shared:").count()).max().unwrap_or(0);
+    assert_eq!(refusals, 9, "LOSER, MEMO, PLAY, GOAL, SOLO, DRIVE, SAVE, HELP and SPACE should each be refused");
+    assert!(!data.join("company/files/notes").exists(), "a result reached the shared drive before the yes");
     let (_, b) = http(app, "GET", "/api/growth/overview", None);
     assert!(b.contains("IDEA-B"), "Alice sees her own test: {b}");
     switch(&bob);

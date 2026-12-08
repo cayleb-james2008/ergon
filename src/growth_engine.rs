@@ -947,21 +947,25 @@ fn telling_words(text: &str) -> std::collections::HashSet<String> {
 }
 
 /// Whether the agent may put `text` where colleagues' agents read it (lessons, company memory,
-/// playbook, goals). Never from inside an idea test or about an idea that was not approved; and
+/// playbook, goals, shared drive, shared helpers and spaces). Never from inside an idea test or about an idea that was not approved; and
 /// while its person has a winner card to answer, nothing that mentions an idea or retells the test.
 pub fn may_share(root_data_dir: &Path, person_data_dir: &Path, person_id: &str, text: &str) -> Result<(), String> {
     let waiting = crate::records::load_decisions(person_data_dir).iter().any(|d| d["kind"] == "growth_winner" && d["status"] == "pending");
-    let said = telling_words(text);
+    // Line by line: words that only meet across the paragraphs of a long document are not a retelling.
+    let lines: Vec<_> = text.lines().map(telling_words).collect();
     let about_the_test = || {
         load_experiments(root_data_dir).iter().filter(|e| e.batch_id.is_some() && e.created_by == person_id && e.verdict != "winner").any(|e| {
             let idea = telling_words(&e.hypothesis);
+            let goal = telling_words(&format!("{} {}", e.goal, e.metric_name));
             // One everyday word of the goal ("order") must not silence a shop's notes for as long as a card waits.
-            (!idea.is_empty() && idea.intersection(&said).count() >= idea.len().min(2))
-                || (waiting && (!idea.is_disjoint(&said) || telling_words(&format!("{} {}", e.goal, e.metric_name)).intersection(&said).count() >= 3))
+            lines.iter().any(|said| {
+                (!idea.is_empty() && idea.intersection(said).count() >= idea.len().min(2))
+                    || (waiting && (!idea.is_disjoint(said) || goal.intersection(said).count() >= 3))
+            })
         })
     };
     if in_batch() || about_the_test() {
-        return Err("Not shared: idea test results stay with your person. Only the idea they approve on its card goes to the company. If you need this later, keep it in your own notes with update_memory.".to_string());
+        return Err("Not shared: idea test results stay with your person. Only the idea they approve on its card goes to the company, so don't put them anywhere else colleagues can read. If you need this later, keep it in your own notes with update_memory.".to_string());
     }
     Ok(())
 }
@@ -1228,6 +1232,10 @@ mod sharing_tests {
         assert!(may("When an order total says n/a, leave that order out and say how many were left out."));
         assert!(!may("The bundle did well."), "an idea's own word");
         assert!(!may("The average order value went up a third."), "the test retold without naming an idea");
+        // With the card answered, words that only meet across the lines of a long document are not a retelling.
+        let later = dir.join("later");
+        assert!(may_share(&dir, &later, "ada", "Staff discount rules are on the wall.\n\nThe door code changes on Mondays.").is_ok());
+        assert!(may_share(&dir, &later, "ada", "Results\nThe bundle discount code lost.").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
