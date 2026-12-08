@@ -17,13 +17,10 @@ itself from the newest release (see README, "Versions and updates").
 - **Idea tests work out their own numbers**: point your agent at a spreadsheet or imported company data and Ergon calculates each idea's result itself, compares it with the rows none of the ideas used, and turns down a figure that does not match the data. Idea tests can also be started over the web.
 
 ### Fixed
-<<<<<<< HEAD
 - **The phone's answer buttons read cleanly.** A question with named answers (for example "Yes, send the $4,680 quote" and "No, don't send it") now lists each answer on its own line with its words wrapping, and walking away is a quiet "Not now", instead of cramped dark buttons with two different "No"s.
 - **A used or run-out phone code says what to do** (press New code in Settings on your computer), the code is brought fully into view when it opens, a phone no longer offers a code for itself, and the "Phone can't open it?" fold lists the steps. A phone that has not joined the company network is told so on a plain page (trial boxes on a public address) instead of "Forbidden". Raw "Tool result for ... (untrusted data" text no longer shows in Today.
-=======
 - **Idea test results stay with you until your yes**: your agent can no longer put them on the shared drive, in a shared helper or in a shared space either, and the result card appears in the chat that asked.
 - **Big spreadsheets no longer stop partway**: cleaning and reconciling now get through tens of thousands of rows, a filter on numbers no longer counts "n/a" as one, and a second wait for a busy AI shows on screen.
->>>>>>> origin/main
 - Opening a web page for you no longer leaves your browser flashing in the taskbar, and your agent cannot put up its own card to ask again for something you said no to.
 
 ## 0.51.10 - 2026-12-08
