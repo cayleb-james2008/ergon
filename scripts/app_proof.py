@@ -87,12 +87,15 @@ def build(binary, key, llm, brief, out, root):
                 "in the company library after yes", "live page served after yes", "passes the real-window grade")
         if offer:
             slug = offer["app_slug"]
-            st, html = e.call("GET", offer["preview_url"])
-            html = html if isinstance(html, str) else ""
+            st, shown = e.call("GET", offer["preview_url"])
+            # What the model wrote (the served page also carries the kit and style inline).
+            html = open(os.path.join(data, "company", "apps", slug, "pending.html")).read()
             names = tables_of(html)
-            checks[keys[0]] = st == 200 and bool(names) and "mount(" in html
-            own_code = re.sub(r"<link[^>]*>|<script src=[^>]*></script>", "", html)
-            checks[keys[1]] = bool(html) and not SKIPPED_BY_THE_PAGE.search(own_code)
+            checks[keys[0]] = st == 200 and isinstance(shown, str) and bool(names) and "mount(" in html
+            hit = SKIPPED_BY_THE_PAGE.search(html)
+            checks[keys[1]] = bool(html) and not hit
+            if hit:
+                print(f"--- {brief['name']}: own storage, login or network? matched {html[max(0, hit.start() - 80):hit.end() + 80]!r}", flush=True)
             seeded = {t: e.call("GET", f"/api/company/apps/{slug}/t/{t}") for t in names}
             checks[keys[2]] = bool(seeded) and all(s == 200 and len(js.get("rows", [])) >= 3 for s, js in seeded.values())
             pdir = os.path.join(out, brief["name"])
@@ -116,7 +119,7 @@ def build(binary, key, llm, brief, out, root):
             grade = (g.stdout + g.stderr[-600:]).strip()
             checks[keys[5]] = g.returncode == 0
             if g.returncode != 0 or brief.get("notifies"):  # the job log is all a cloud run keeps: show the page that failed
-                print(f"--- page of {brief['name']} ---\n{html[:14000]}\n--- end of page ---", flush=True)
+                print(f"--- page of {brief['name']} (scope {meta.get('scope')}) ---\n{html[:14000]}\n--- end of page ---", flush=True)
             if brief.get("notifies"):  # the grade filled the form in: the owner (who is signed in there) must have a note on Today
                 _, dec = e.call("GET", "/api/decisions")
                 checks["the owner has a note on Today after a request was logged"] = any(x.get("kind") == "app_note" for x in dec.get("decisions", []))

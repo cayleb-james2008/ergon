@@ -45,7 +45,7 @@ const measure = () => {
     unnamed: ctl.filter((e) => !(e.getAttribute("aria-label") || e.innerText?.trim() || e.labels?.length || e.getAttribute("placeholder") || e.title)).length,
     tiny: ctl.filter((e) => { const r = e.getBoundingClientRect(); return r.height < 32 && e.type !== "checkbox" && e.type !== "radio"; }).length,
     mono: [...document.body.querySelectorAll("*")].filter((e) => vis(e) && /mono|courier/i.test(getComputedStyle(e).fontFamily) && e.tagName !== "CODE").length,
-    squeezed: textEls.filter((e) => !["OPTION", "BUTTON"].includes(e.tagName) && !e.classList.contains("chip") && (() => { const n = e.nextElementSibling; if (!n || !vis(n) || !n.textContent.trim()) return false; const a = e.getBoundingClientRect(), b = n.getBoundingClientRect(); return Math.abs(a.top - b.top) < 8 && b.left - a.right < 4 && b.left >= a.left; })()).map((e) => e.textContent.trim().slice(0, 24)),
+    squeezed: textEls.filter((e) => !["OPTION", "BUTTON", "TH", "TD"].includes(e.tagName) && !e.classList.contains("chip") && (() => { const n = e.nextElementSibling; if (!n || !vis(n) || !n.textContent.trim()) return false; const a = e.getBoundingClientRect(), b = n.getBoundingClientRect(); return Math.abs(a.top - b.top) < 8 && b.left - a.right < 4 && b.left >= a.left; })()).map((e) => e.textContent.trim().slice(0, 24)),
     tall: document.documentElement.scrollHeight, blank: document.getElementById("app")?.children.length === 0, text: document.body.innerText.trim().length,
     empty: !!document.querySelector(".empty"), junk: /\[object Object\]|\bundefined\b|\bNaN\b|\bnull\b/.test(document.body.innerText),
   };

@@ -247,7 +247,8 @@ pub fn open(root: &Path, slug: &str, who: &str, role: Role) -> Result<Value, Fai
         return bad(404, "no such app");
     }
     let roles = roles_of(&meta["scope"]);
-    if !role.is_admin() && !roles.is_empty() && !roles.iter().any(|r| r == role.as_str()) {
+    // Whoever asked for the app can always open it, even when they chose a list of roles that leaves their own out.
+    if !role.is_admin() && meta["author"] != who && !roles.is_empty() && !roles.iter().any(|r| r == role.as_str()) {
         return Err((403, format!("this app is for {}", roles.join(", "))));
     }
     Ok(meta)
@@ -700,6 +701,7 @@ mod tests {
         assert_eq!(lib.get("job-board").unwrap().url, "/api/company/apps/job-board/");
         assert!(open(&b.root, "job-board", "lena", Role::Office).is_ok());
         assert_eq!(open(&b.root, "job-board", "bob", Role::Member).unwrap_err().0, 403, "a role the app is not for is told so");
+        assert!(open(&b.root, "job-board", "sam", Role::Member).is_ok(), "whoever asked for the app can always open it");
         // The ask comes first, and a page that misses the bar is refused with the list.
         let chat = |turns: u64| json!({ "action": "build", "name": "Asked", "html": good(), "seed": { "t": [] }, "_turns": turns });
         assert!(tool(&b.cfg, &b.root, Role::Member, "sam", &chat(0)).unwrap_err().starts_with("ask first"));
