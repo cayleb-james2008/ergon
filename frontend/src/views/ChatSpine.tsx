@@ -18,6 +18,7 @@ import { Pill, PillButton } from "@/components/kibo-ui/pill";
 import { InlineAsks } from "@/views/InlineAsks";
 import { WorkingThoughtStrip } from "@/cards/WorkingThoughtStrip";
 import { UiCardRenderer } from "@/cards/UiCardRenderer";
+import { ApprovalGroup, bundle, rowOf } from "@/cards/ApprovalGroup";
 import { McpAppFrame } from "@/cards/McpAppFrame";
 import { PhasePill, Tag } from "@/parts";
 import { announce } from "@/lib/announce";
@@ -559,15 +560,20 @@ export function ChatSpine({
 
                     {msg.cards && msg.cards.length > 0 && (
                       <div className="flex w-full min-w-0 max-w-full flex-col gap-3">
-                        {msg.cards.map((card) => (
-                          <UiCardRenderer
-                            key={card.id}
-                            card={card}
-                            onAction={onCardAction}
-                            onOpenFile={(path) => openThing(`file:${path}`)}
-                            onOpenLiveView={onOpenLiveView}
-                          />
-                        ))}
+                        {bundle(msg.cards, (c) => (c.kind === "PermissionGateCard" ? c.group : undefined)).map((group) => {
+                          const rows = group.flatMap((c) => (c.kind === "PermissionGateCard" ? [rowOf(c)] : []));
+                          return rows.length > 1 ? (
+                            <ApprovalGroup key={group[0]!.id} rows={rows} />
+                          ) : (
+                            <UiCardRenderer
+                              key={group[0]!.id}
+                              card={group[0]!}
+                              onAction={onCardAction}
+                              onOpenFile={(path) => openThing(`file:${path}`)}
+                              onOpenLiveView={onOpenLiveView}
+                            />
+                          );
+                        })}
                       </div>
                     )}
 

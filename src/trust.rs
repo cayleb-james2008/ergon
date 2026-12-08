@@ -1,8 +1,9 @@
-//! Approvals that shrink as trust builds, for one narrow thing: a plain email from the agent to one
-//! person you have already said yes to, five times in a row. Ergon then asks once whether to stop
-//! asking. Everything else always asks: money, attachments, several or new recipients, deletes,
-//! access changes, and any workspace set to strict or air-gapped. A no or an edit starts over,
-//! each message sent this way is listed, and one tap turns it off.
+//! Approvals that shrink as trust builds, for two narrow things: a plain email from the agent to one
+//! person you have already said yes to, five times in a row, and a plain row for one web app's route
+//! (see `approval_groups`), five yeses in a row, where rows answered together count as one yes.
+//! Ergon then asks once whether to stop asking. Everything else always asks: money, attachments,
+//! several or new recipients, deletes, access changes, and any workspace set to strict or air-gapped.
+//! A no or an edit starts over, each message sent this way is listed, and one tap turns it off.
 //!
 //! State is `trust.json` in the person's data folder, outside the agent's workspace.
 
@@ -13,8 +14,11 @@ use std::sync::Mutex;
 
 pub const OFFER: &str = "trust_offer";
 const ENOUGH: u64 = 5;
-/// The most messages one rule sends in a day before it asks again.
+/// The most messages one rule sends in a day before it asks again; a rule for a web app's rows allows a working day's worth.
 const PER_DAY: usize = 10;
+const ROWS_PER_DAY: usize = 100;
+/// Rows answered within this long of a counted yes are the same yes: a group of rows is answered with one tap.
+const SAME_TAP_MS: u64 = 600_000;
 const KEEP: usize = 200;
 const MONEY: &[&str] = &["usd", "invoice", "payment", "gift card", "venmo", "paypal", "crypto", "iban", "routing", "account", "price", "quote", "refund", "bank", "wire", "transfer", "deposit", "payroll", "salary", "contract", "password"];
 
@@ -55,6 +59,11 @@ fn edit<T>(data_dir: &Path, f: impl FnOnce(&mut Value) -> T) -> T {
     out
 }
 
+/// Whether lowercase text mentions money, an account or a contract. A number alone is not asked about here.
+pub(crate) fn money_words(text: &str) -> bool {
+    text.chars().any(|c| "$€£¥₹₿".contains(c)) || text.split(|c: char| !c.is_alphabetic()).any(|w| w == "pay") || MONEY.iter().any(|w| text.contains(w))
+}
+
 /// What a message would be trusted under, or `None` when it must always be asked about.
 pub fn key(connector_id: &str, payload: &Value, has_attachment: bool) -> Option<String> {
     let to = match &payload["to"] {
@@ -76,10 +85,17 @@ pub fn key(connector_id: &str, payload: &Value, has_attachment: bool) -> Option<
         .collect::<String>()
         .to_lowercase();
     // Any number could be an amount or an account, so it asks.
-    let money = words.chars().any(|c| c.is_numeric() || "$€£¥₹₿".contains(c))
-        || words.split(|c: char| !c.is_alphabetic()).any(|w| w == "pay")
-        || MONEY.iter().any(|w| words.contains(w));
+    let money = words.chars().any(char::is_numeric) || money_words(&words);
     (!money).then(|| format!("{connector_id}:{to}"))
+}
+
+/// What a plain row for a web app's route would be trusted under, or `None` when it must always be asked about.
+pub fn row_key(connector_id: &str, connector_name: &str, payload: &Value) -> Option<String> {
+    crate::approval_groups::plain_row(connector_id, connector_name, payload).map(|app| format!("{connector_id}:{app}"))
+}
+
+fn is_rows(key: &str) -> bool {
+    key.starts_with(crate::connectors::ROUTE_PREFIX)
 }
 
 /// Whether this message may go without asking. If so it is written to the list first.
@@ -93,7 +109,8 @@ pub fn take(data_dir: &Path, key: &str, summary: &str) -> bool {
             return false;
         }
         let Some(sent) = state["sent"].as_array_mut() else { return false };
-        if sent.iter().filter(|e| e["key"] == key && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < 86_400_000).count() >= PER_DAY {
+        let cap = if is_rows(key) { ROWS_PER_DAY } else { PER_DAY };
+        if sent.iter().filter(|e| e["key"] == key && now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) < 86_400_000).count() >= cap {
             return false;
         }
         sent.push(json!({"ts": now, "key": key, "summary": summary}));
@@ -107,6 +124,7 @@ pub fn take(data_dir: &Path, key: &str, summary: &str) -> bool {
 pub fn note(data_dir: &Path, decision: &Value, approved: bool) {
     // A no, or a changed message, starts over for that person, whether or not that card could have counted.
     if decision["kind"] != OFFER && (!approved || decision["edited"] == true) {
+        forget_route(data_dir, decision);
         return forget_recipients(data_dir, decision);
     }
     let Some(key) = decision["trust_key"].as_str() else { return };
@@ -118,10 +136,14 @@ pub fn note(data_dir: &Path, decision: &Value, approved: bool) {
         return;
     }
     let ask = edit(data_dir, |state| {
+        let now = records::now_millis();
         let rule = &mut state["rules"][key];
-        let yes = rule["yes"].as_u64().unwrap_or(0) + 1;
-        rule["yes"] = json!(yes);
-        let ask = yes >= ENOUGH && rule["asked"] != true && rule["on"] != true && enabled(data_dir);
+        let same_tap = is_rows(key) && now.saturating_sub(rule["at"].as_u64().unwrap_or(0)) < SAME_TAP_MS;
+        if !same_tap {
+            rule["yes"] = json!(rule["yes"].as_u64().unwrap_or(0) + 1);
+            rule["at"] = json!(now);
+        }
+        let ask = rule["yes"].as_u64().unwrap_or(0) >= ENOUGH && rule["asked"] != true && rule["on"] != true && enabled(data_dir);
         if ask {
             rule["asked"] = json!(true);
         }
@@ -129,10 +151,15 @@ pub fn note(data_dir: &Path, decision: &Value, approved: bool) {
     });
     if ask {
         let to = key.split_once(':').map_or(key, |(_, to)| to);
+        let said = if is_rows(key) {
+            format!("You have said yes to rows for {to} {ENOUGH} times in a row. Plain rows like these could go in without asking. A row that looks like money, mail or a person's address would still ask.")
+        } else {
+            format!("You have said yes to {ENOUGH} emails to {to} in a row. Plain emails to them could go without asking. Anything about money, with a number in it, or with a file would still ask.")
+        };
         records::add_decision_with(
             data_dir,
             OFFER,
-            &format!("You have said yes to {ENOUGH} emails to {to} in a row. Plain emails to them could go without asking. Anything about money, with a number in it, or with a file would still ask."),
+            &said,
             None,
             "",
             json!({"trust_key": key, "title": "Do this automatically from now on?", "yes": "Yes", "no": "Keep asking me"}),
@@ -173,6 +200,15 @@ pub fn forget_recipients(data_dir: &Path, decision: &Value) {
     }
 }
 
+/// Starts over for the web app a row card was for.
+fn forget_route(data_dir: &Path, decision: &Value) {
+    let Some(id) = decision["connector_id"].as_str().filter(|id| is_rows(id)) else { return };
+    let keys: Vec<String> = load(data_dir)["rules"].as_object().into_iter().flatten().filter(|(k, _)| k.starts_with(&format!("{id}:"))).map(|(k, _)| k.clone()).collect();
+    for key in keys {
+        forget(data_dir, &key);
+    }
+}
+
 /// What the person can see: who goes without asking, and what was sent that way, newest first.
 pub fn status(data_dir: &Path) -> Value {
     let state = load(data_dir);
@@ -181,7 +217,10 @@ pub fn status(data_dir: &Path) -> Value {
         .into_iter()
         .flatten()
         .filter(|(_, r)| r["on"] == true)
-        .map(|(k, _)| json!({"key": k, "to": k.split_once(':').map_or(k.as_str(), |(_, to)| to)}))
+        .map(|(k, _)| {
+            let to = k.split_once(':').map_or(k.as_str(), |(_, to)| to);
+            json!({"key": k, "to": if is_rows(k) { format!("Rows for {to}") } else { to.to_string() }})
+        })
         .collect();
     let sent: Vec<Value> = state["sent"].as_array().into_iter().flatten().rev().take(20).cloned().collect();
     json!({"enabled": enabled(data_dir), "rules": rules, "sent": sent})

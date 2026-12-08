@@ -328,6 +328,7 @@ pub fn permission_gate_card(
         diff_preview: diff_preview.map(|d| truncate(&scrub_user_text(&d), 2200)),
         status: "pending".to_string(),
         yes: String::new(),
+        group: String::new(),
     }
 }
 

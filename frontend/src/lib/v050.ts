@@ -78,6 +78,8 @@ export type PermissionGateCardData = {
   diff_preview?: string | null;
   status: "pending" | "approved" | "denied" | "revised" | "failed";
   yes?: string;
+  /** Cards with the same group (rows for one web app) are shown and answered together. */
+  group?: string;
 };
 
 export type SetupWizardCardData = {
