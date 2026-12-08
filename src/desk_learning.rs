@@ -50,8 +50,8 @@ impl Moment {
         let mut came = a.iter().filter(|l| !b.contains(l) && !l.trim().is_empty()).map(|l| l.to_string()).collect::<Vec<_>>();
         // A line moved to the top or the bottom changes no text, but "starts with" and "ends with" are the commonest habits.
         let ends = |t: &str| {
-            let mut ls = t.lines().map(str::trim).filter(|l| !l.is_empty());
-            (ls.next().unwrap_or("").to_string(), ls.last().unwrap_or("").to_string())
+            let ls: Vec<&str> = t.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            (ls.first().unwrap_or(&"").to_string(), ls.last().unwrap_or(&"").to_string())
         };
         let ((bf, bl), (af, al)) = (ends(before), ends(after));
         for (word, was, now) in [("starts", bf, af), ("ends", bl, al)] {
