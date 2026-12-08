@@ -813,7 +813,7 @@ pub(super) fn try_route_files_and_audit(
                 );
             })
         }
-        // The website the agent is editing, shown inside Ergon. The page runs sandboxed (no access to the app).
+        // The website the agent is editing, shown inside Ergon. The page runs sandboxed: its scripts never reach the app.
         ("GET", "/api/site/status") => {
             let dir = runtime.cfg.workspace_dir.join("website");
             let exists = dir.join("index.html").is_file();
@@ -862,6 +862,9 @@ pub(super) fn try_route_files_and_audit(
                 Ok(text) if matches!(ext.as_str(), "html" | "htm" | "css") => keep_links_in_preview(text.to_string()).into_bytes(),
                 _ => bytes,
             };
+            // With a sign-in, the page's own styles and pictures load only if it may send the cookie. It then keeps
+            // Ergon's origin, so it runs no scripts or forms at all.
+            let sandbox = if state.auth.is_enforced(state.tls.is_some(), state.network_exposed) { "sandbox allow-same-origin" } else { "sandbox allow-scripts allow-forms" };
             respond_bytes(
                 stream,
                 200,
@@ -870,7 +873,7 @@ pub(super) fn try_route_files_and_audit(
                 &[
                     ("X-Content-Type-Options", "nosniff".to_string()),
                     ("X-Frame-Options", "SAMEORIGIN".to_string()),
-                    ("Content-Security-Policy", "sandbox allow-scripts allow-forms".to_string()),
+                    ("Content-Security-Policy", sandbox.to_string()),
                     ("Cross-Origin-Resource-Policy", "cross-origin".to_string()),
                     ("Cache-Control", "no-store".to_string()),
                 ],

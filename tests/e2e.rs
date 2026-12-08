@@ -2163,6 +2163,23 @@ fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
         assert!(status == 403 || status == 404, "{evil} must not be served: {status} {body}");
         assert!(!body.contains("private"), "{evil}");
     }
+
+    // With a sign-in, a page's styles only load if it may send the cookie: it keeps Ergon's origin and runs no scripts.
+    assert!(http_cookie(port, "GET", "/api/site/preview/index.html", None, None).1.contains("sandbox allow-scripts allow-forms\r\n"));
+    let (status, raw, body) = http_cookie(port, "POST", "/api/auth/setup", Some(r#"{"username":"owner","password":"Preview-Test-Pass-1"}"#), None);
+    assert_eq!(status, 201, "{body}");
+    // Session ids are case-sensitive, so take this one as sent.
+    let cookie = raw[raw.find("ergon_session=").unwrap()..].split(';').next().unwrap().to_string();
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["user"]["person_id"].as_str().unwrap().to_string();
+    let mine = root.join("data/people").join(id).join("workspace/website");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(mine.join("index.html"), "<h1>Mine</h1>").unwrap();
+    std::fs::write(mine.join("logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+    for page in ["index.html", "logo.svg"] {
+        let (status, raw, _) = http_cookie(port, "GET", &format!("/api/site/preview/{page}"), None, Some(&cookie));
+        assert_eq!(status, 200, "{raw}");
+        assert!(raw.contains("sandbox allow-same-origin\r\n"), "{raw}");
+    }
 }
 
 /// A strict workspace still asks before every delete; the tests of the
