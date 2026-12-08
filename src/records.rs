@@ -592,7 +592,7 @@ pub fn refresh_waiting_saves(cfg: &Config, thread_id: &str) -> Vec<String> {
 /// for a real answer. Returns how many were set aside.
 pub fn set_aside_unanswered(person_data_dir: &Path, now: u64) -> usize {
     const DAY: u64 = 86_400_000;
-    const STAY: [&str; 10] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "needs_review", "growth_winner"];
+    const STAY: [&str; 11] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "change_packet", "needs_review", "growth_winner"];
     with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let (mut n, mut changed) = (0, false);

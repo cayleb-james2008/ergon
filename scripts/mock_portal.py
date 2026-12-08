@@ -2,8 +2,9 @@
 """Stand-in for the separate website an estimator files lead tickets on (demo data only).
 
 Run:  python3 scripts/mock_portal.py [port]      (default 18490)
-Pages: /  tickets filed so far, /new  the form a person fills by hand.
-API:   GET /api/accounts?q=  /api/catalog?q=  /api/history?account=   POST /api/tickets
+Pages: /  tickets and order changes filed so far, /new  the form a person fills by hand.
+API:   GET /api/accounts?q=  /api/catalog?q=  /api/history?account=   POST /api/tickets   GET, POST /api/changes
+       (/api/changes stands in for the manufacturer's page where an order change is filed)
 """
 import html, json, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,6 +27,8 @@ TICKETS = [
     {"id": "TKT-1000", "account_id": "A-1042", "project": "Library and classroom refresh", "status": "closed", "total_cents": 2108000, "filed": "2026-09-14"},
 ]
 REQUIRED = ["account_id", "contact", "email", "lines", "ship_to", "need_by"]
+CHANGES = []  # order changes filed on the manufacturer's page
+CHANGE_REQUIRED = ["order_id", "changes", "new_total_cents"]
 
 
 def match(row, q, fields):
@@ -55,7 +58,13 @@ def tickets_page():
         f"<li><b>{e(t.get('project') or t['id'])}</b><span class='{'open' if t['status'] == 'open' else ''}'>{e(t['status'].capitalize())}</span>"
         f"<small>{e(t['id'])}, {e(names.get(t['account_id'], t['account_id']))}, filed {e(t['filed'])}</small><div class=end>${t['total_cents']/100:,.2f}</div></li>"
         for t in reversed(TICKETS))
-    return page("Tickets", f"<p>Quote tickets filed so far. <a href=/new>File a new ticket</a></p><ul>{rows}</ul>")
+    what = lambda c: ", ".join("%s %s to %s" % (x["name"], x["from"], x["to"]) for x in c["changes"])
+    changes = "".join(
+        f"<li><b>{e(c['order_id'])}: {e(what(c))}</b><span class=open>Filed</span>"
+        f"<small>{e(c['id'])}, {e(c['customer'])}, version {e(c['from_version'])} to {e(c['to_version'])}</small><div class=end>${c['new_total_cents']/100:,.2f}</div></li>"
+        for c in reversed(CHANGES))
+    more = f"<p>Order changes filed so far.</p><ul>{changes}</ul>" if CHANGES else ""
+    return page("Tickets", f"<p>Quote tickets filed so far. <a href=/new>File a new ticket</a></p><ul>{rows}</ul>{more}")
 
 
 class H(BaseHTTPRequestHandler):
@@ -88,15 +97,25 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"tickets": [t for t in TICKETS if t["account_id"] == one("account")]})
         if u.path == "/api/tickets":
             return self.send(200, {"tickets": TICKETS})
+        if u.path == "/api/changes":
+            return self.send(200, {"changes": CHANGES})
         self.send(404, {"error": "not found"})
 
     def do_POST(self):
-        if urlparse(self.path).path != "/api/tickets":
+        path = urlparse(self.path).path
+        if path not in ("/api/tickets", "/api/changes"):
             return self.send(404, {"error": "not found"})
         try:
             t = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         except ValueError:
             return self.send(400, {"error": "bad json"})
+        if path == "/api/changes":
+            missing = [k for k in CHANGE_REQUIRED if not t.get(k)]
+            if missing:
+                return self.send(422, {"error": "missing fields", "missing": missing})
+            c = {**t, "id": f"CHG-{1001 + len(CHANGES)}", "filed": time.strftime("%Y-%m-%d")}
+            CHANGES.append(c)
+            return self.send(201, {"change_id": c["id"], "status": "filed"})
         missing = [k for k in REQUIRED if not t.get(k)]
         if missing:
             return self.send(422, {"error": "missing fields", "missing": missing})
