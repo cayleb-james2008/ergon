@@ -53,6 +53,12 @@ Each layer has one **thing that changes**, one **signal that scores it**, and on
 
 Not yet built: rewriting a routine's own wording from failures (its tools are rewritten, the step list changes only when its author saves it again). Proof so far: `tests/library_upkeep.rs` and `scripts/simulate.py --library` (`evidence/self-improvement/library/`), scripted model unless the folder says otherwise.
 
+### Ergon builds the tool before anyone asks
+
+Nobody has to say "make me a tool". After three more finished jobs (at most once a day), the hourly pass has the model read the person's recent jobs and pick the one kind that keeps coming back (a job with a file or sheet in and a file or numbers out). The model only names the job and which earlier jobs are the examples; it never writes the program. The person's own agent then makes the tool in the background, with the same rules, example and error hints as when someone teaches it a task: it reads the earlier jobs' input and result files, builds a tool whose tests use their real numbers, and tries it on a copy of the newest file. Only when the tool has passed its tests does a "Would this help?" card appear, saying it was tried and opening the try-out. Nothing is switched on, shared or written for real before the yes, a build that fails leaves no trace, and Ergon's own build run is not counted as the person's work. The yes puts the tool in the person's suite and the company library; the next job, theirs or a coworker's, finds it by what it does.
+
+Limits, stated plainly: it only sees jobs done through Ergon (nothing about what happens on the screen outside it); the earlier input files must still be in the workspace for the tool to be tried; at most 2 tools are built at once and each build is capped at 20 cents; one proposal per person per look. Proof: `scripts/notice_proof.py` on the real model (`evidence/notice/`), plus `tests/notices_repeated_work.rs` with a scripted model.
+
 ## The signals
 
 Everything below is recorded as a plain event: what happened, to what, by whom, when. Events never contain the text of a customer's mail or document, only counts, names of things, and short reasons.
