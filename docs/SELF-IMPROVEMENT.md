@@ -201,7 +201,19 @@ Built and tested with a scripted model (`tests/improve_writers.rs`, 8 tests, plu
 
 What this does not show: that the adopted writer is better. The adoption test is one comparison of twelve rewrites, so a gain of one rewrite in twelve can pass it. The safety around it holds (the live check undoes a writer whose own proposals pass clearly less often, the weekly cap and the one-step undo apply, guard cases are code), but the gate is looser than the noise. The next step is to adopt only when a second comparison agrees; here it would have refused the candidate, because the second repeat showed no gain.
 
-**Not built:** improving the tool fixer's own instructions (it is scored; its practice cases would be broken scripts with replay checks, and the real model writing them is the next step), and sharing a better writer between companies (only patterns leave a box, as before).
+### The tool fixer improves itself too
+
+The fixer is the helper that rewrites a failing shared tool (`default-improver` in the library; `self_improve.rs`). Its instructions sit in the same versioned store as every library item, with replay cases, automatic rollback and a manual undo, so they are improved by the same loop rather than a second one.
+
+| Part | What it does |
+|---|---|
+| Practice cases | Every shared tool that fails becomes a practice case for the fixer: the broken script, its sample, and the check that a fixed run must not error. Which cases the fixer may learn from is decided by a hash of the case id, as for the writer: a third are shown, the rest judge. |
+| Look | Only when the fixer has made at least two fixes and a third or more were turned down or rolled back, at most once every three days, and never without practice cases it may learn from (`upkeep::improve_the_fixer`, part of the weekly library care). |
+| Better instructions | The model is shown the current instructions, what they wrote on the practice cases it may see (the request, the script, whether every check passed, what happened) and any earlier tries that did not help. It writes new instructions inside fixed rules (the reply format and the safety rules are code, not part of what it writes). |
+| Test | Each held-back case is fixed four times with the current instructions and four with the new ones, the script is run, and the checks decide. Adopted only by the same bar as the writer: at least three held-back cases, an average lift of at least 5 points and twice the noise, both halves positive. |
+| Undo | Automatic rollback and the one-step manual rollback of any library item. |
+
+**Not built:** sharing a better writer or fixer between companies (only patterns leave a box, as before).
 
 ## Guardrails
 
