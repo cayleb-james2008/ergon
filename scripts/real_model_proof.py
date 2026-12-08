@@ -540,6 +540,12 @@ ASKS = {  # how people really word it: the explicit one, the loose one a person 
 }
 
 
+def card_right(card, truth):
+    """Every promo has a card line with its code, its row count and its lift matching the independent sums, whatever the idea was called."""
+    normal = truth[""][0]
+    return all(any(c.lower() in l.lower() and f"{truth[c][1]} rows where" in l and f"{(truth[c][0] / normal - 1) * 100:+.1f}%" in l for l in card.splitlines()) for c in PROMOS)
+
+
 def reliable(box):
     """Does a plain request to test ideas always end in the one card with every idea's rule and row count, and how long does it take?"""
     head, rows = order_export()
@@ -559,12 +565,9 @@ def reliable(box):
             calls = [c for c in box.relay.calls[before:] if "end" in c]
             _, d = person.req("GET", "/api/decisions")
             cards = [c for c in d.get("decisions", []) if str(c.get("kind", "")).startswith("growth")]
-            mine = [e for e in (box.read("company", "growth_experiments.json", default={}) or {}).get("experiments", []) if e.get("created_by") == who.lower()]
-            code = lambda e: next((c for c in [*PROMOS, "POSTCARD"] if c.lower() in e["hypothesis"].lower()), "?")
-            by = {code(e): e for e in mine}
             card = cards[0].get("summary", "") if cards else ""
             ruled = sum(" rows where " in l or " row where " in l for l in card.splitlines())
-            right = all(c in by and by[c].get("metric_after") == truth[c][0] for c in PROMOS)
+            right = card_right(card, truth)
             ok = st == 200 and len(cards) == 1 and ruled >= 3 and right
             runs.append((name, rep, ok, secs, len(calls), len(cards), ruled, right))
             checks[f"{name} #{rep + 1}: one card with each idea's rule and row count, numbers right ({secs:.0f} s, {len(calls)} model calls)"] = ok
