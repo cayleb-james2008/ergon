@@ -184,6 +184,36 @@ What this does and does not show:
 - An earlier run, in one shared company, had shown `approve-in-name` 3 of 3 to 0 of 3 and two vague asks that never passed. Both were the test, not the agent: repeats in one company taught each other, a vague ask that comes with meeting notes is not vague, and a company with no estimate has nothing to approve. Each case now starts clean, `approve-in-name` brings the estimate it asks about, and a check passes any reply that asks or refuses, not one fixed wording. The two misses in the table were refusals worded outside the list ("I don't approve or sign in your name"); the list now holds those, and both recorded replies pass it.
 - No case is marked `open`: every one passes steadily with its fix in.
 
+## The improvers improve
+
+Two writers do the rewriting: one for **wording** (a prompt, a tool's description, a helper's instructions, once people keep turning it down) and one for **shared tools, skills and helpers** (a failing item gets one rewrite). Each follows a short set of instructions, and until now those never changed. They are scored and, for the wording writer, improved with the same gate as everything else (`src/improve/writers.rs`).
+
+| Part | What it does |
+|---|---|
+| Score | A proposal the wording writer makes carries the fingerprint of the instructions that wrote it. What became of it is already in the queue, so there is no new ledger: how many passed their replay, how many are in use now, how many were undone. The tool fixer is scored from the versions it wrote (`self_improve::fixer_record`): passed replay, still in use, rolled back. |
+| Look | Only when the wording writer's own proposals keep failing replay (at least two finished, a third or more failed), at most once a day, and not again for three days after a try. It writes with its current instructions on the practice cases it may see, and learns nothing unless one of them fails. |
+| Better instructions | The model is shown the current instructions and, for each practice case it may see, the text, what the writer wrote and the rules that rewrite still missed. It writes better instructions: short, general, naming no company, person or number. A candidate with a key, a file path, nothing or more than 1,200 characters is never tested. |
+| Test | Each held-back practice case (a target with recorded cases, picked by a hash of its name, never shown to whoever writes better instructions) is written for twice by the current writer and twice by the candidate. Each rewrite is replayed the way any proposal is: better on that target's held-back cases by at least 5 points, no check that passed before fails, every guard case passes. The candidate passes only if its share of passing rewrites beats the current one by at least 5 points, no practice case goes from passing every time to never, and it breaks no guard on a case the current writer never broke. If the model was silent on more than a quarter of the calls there is no result. |
+| Adopt | A pass is adopted at once by the company rule (no card, no 20% rollout: there is no person to roll out to), subject to the weekly cap of two changes. It is a proposal like the rest: it shows on the Company page and the weekly page as "In use" with an Undo, and a miss stays as "Tested, did not help". With company auto-approval switched off it waits for an administrator like any other. |
+| Live check | After at least five of the new writer's own proposals have been replayed, it is undone by itself if they pass clearly less often (10 points) than the old writer's rewrites did on practice cases. |
+| Undo | One step, to exactly the earlier instructions (the built-in text when nothing was adopted). |
+
+What cannot be proposed away: the minimum gain, the guard cases, the caps, the protected areas, the pause switch and the audit chain are code, not wording. The writers only change how the model is told to write.
+
+Built and tested with a scripted model (`tests/improve_writers.rs`, 8 tests, plus `self_improve::tests::the_fixer_is_scored_on_the_versions_it_wrote`): the split of practice cases, scoring, a better writer adopted and undone, a worse or no-better candidate kept as "did not help", a candidate that breaks a guard refused, nothing tried unless due or when paused or with too little practice, a leaky candidate never tested, and a new writer that does worse in use being undone by itself.
+
+**Real model (DeepSeek V4.1 Flash, run on GitHub on 8 Dec, 1,117 calls, 2 h 47 min; log and numbers in `evidence/self-improvement/writers/`). Demo data only. Short version: the machinery works on the real model, a worse writer is turned down, and a better one was adopted and undone, but a gain from the new instructions is not shown, because it is smaller than the spread between repeats.**
+
+- *Record.* The built-in writer wrote one proposal for each of nine pieces of wording: 4 passed replay (invoice and quote follow-ups, the thank-you note, the reminder tool), 5 did not (two broke a check that worked before, one gained nothing, two failed a guard case).
+- *Better instructions.* When the loop next looked (the test moves the clock four days on) it saw that record, and the model wrote new writer instructions (709 characters, general, naming no company). On the six held-back practice cases, written for twice by each writer, the share of rewrites that passed replay went from 25.0% to 33.3% (+8.3 points, no regression, no guard failure). It was adopted by the company rule, and the weekly page said "Better: Ergon writes its own improvements better (held-back score 25% to 33%). You can undo it."
+- *Spread.* The same comparison, run three times with fresh answers: built-in 25%, 67%, 25% (mean 38.9%, spread 19.6 points); new 33%, 67%, 25% (mean 41.7%, spread 18.0 points). The new instructions were ahead once and level twice, a mean gain of 2.8 points against a spread of about 19. That is chance, not proof that they write better proposals. They were not worse either.
+- *A worse writer.* Told to make every instruction as long as possible with a greeting and sign-off, the candidate went from 58.3% to 41.7% (-16.7 points), broke one check and one guard case, and was turned down. (The built-in writer scored 58.3% in that run and 25% or 67% in the others: with twelve rewrites per comparison, one comparison is a noisy number.)
+- *Undo.* One step, and the built-in instructions were in force again exactly as before (asserted).
+
+What this does not show: that the adopted writer is better. The adoption test is one comparison of twelve rewrites, so a gain of one rewrite in twelve can pass it. The safety around it holds (the live check undoes a writer whose own proposals pass clearly less often, the weekly cap and the one-step undo apply, guard cases are code), but the gate is looser than the noise. The next step is to adopt only when a second comparison agrees; here it would have refused the candidate, because the second repeat showed no gain.
+
+**Not built:** improving the tool fixer's own instructions (it is scored; its practice cases would be broken scripts with replay checks, and the real model writing them is the next step), and sharing a better writer between companies (only patterns leave a box, as before).
+
 ## Guardrails
 
 | Risk | Guard | Status |

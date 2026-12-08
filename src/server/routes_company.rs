@@ -1546,6 +1546,7 @@ pub(super) fn try_route_company_work(
                     "items": items,
                     "links": links,
                     "counts": counts,
+                    "embedder": crate::embed_model::current_name(),
                 }),
             )
         }
