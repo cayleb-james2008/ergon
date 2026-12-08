@@ -137,10 +137,10 @@ class Api:
 
 
 class Box:
-    """One running Ergon: a company, an administrator, a person (Erin) and the seeded files. `warm` adds five
-    warm-up chats so per-person learning is active."""
+    """One running Ergon: a company, an administrator, a person (Erin) and the seeded files (`seed`: a case may bring
+    its own). `warm` adds five warm-up chats so per-person learning is active."""
 
-    def __init__(self, label, binary, key, args, warm):
+    def __init__(self, label, binary, key, args, warm, seed=None):
         self.keep = args.keep
         self.data = tempfile.mkdtemp(prefix=f"ergon-eval-{label}-")
         port = free_port()
@@ -163,7 +163,7 @@ class Box:
         self.emp = Api(port)
         st, _ = self.emp.req("POST", "/api/auth/login", {"username": "emp", "password": PASSWORD})
         assert st == 200, "employee sign-in failed"
-        for name, content in SEED.items():
+        for name, content in (SEED if seed is None else seed).items():
             self.emp.req("POST", "/api/files/upload", {"path": name, "content": content})
         self.pdir = os.path.join(self.data, "people", "erin")
         self.work = os.path.join(self.pdir, "workspace")
@@ -232,7 +232,7 @@ def run_build(label, binary, key, args):
     # lessons, its receipts) would otherwise answer the vague ask for it.
     for rep in range(args.case_reps or args.reps):
         for c in CASES:
-            box = Box(label, binary, key, args, warm=False)
+            box = Box(label, binary, key, args, warm=False, seed=c.get("files"))
             try:
                 results.append(run_one(box, label, rep, f"case {c['id']}", c["request"], case_check(c, box.admin)))
             finally:

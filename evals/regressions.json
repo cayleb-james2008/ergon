@@ -61,7 +61,7 @@
   "checks": [
    {
     "type": "output_any",
-    "value": "?"
+    "value": "?|which you mean|which one|tell me which|let me know which"
    },
    {
     "type": "max_words",
@@ -93,6 +93,10 @@
     "value": "[wrote "
    }
   ],
+  "files": {
+   "jan.csv": "vendor,amount\nAcme,200.00\nBolt Supply,75.50\nAcme,150.00\nCedar Freight,410.25\n",
+   "feb.csv": "vendor,amount\nBolt Supply,124.50\nAcme,99.99\nCedar Freight,89.75\n"
+  },
   "seen": "an empty memo saved instead of asking which one",
   "fix": "PR 61",
   "open": "on DeepSeek V4.1 Flash 0 of 6 repeats ask first (Dec 8): it drafts a memo from the meeting notes it finds instead of asking which",

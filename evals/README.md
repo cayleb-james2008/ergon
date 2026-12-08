@@ -50,6 +50,8 @@ cp -r . /tmp/ergon-unfixed && python3 evals/unfix.py /tmp/ergon-unfixed
 python3 scripts/model_eval.py --key-file KEY --model deepseek-v4.1-flash --cases evals/regressions.json --cases-only --case-reps 3 fixed=target/debug/ergon unfixed=/tmp/ergon-unfixed/target/debug/ergon
 ```
 
+Every case runs in a company of its own (no warm-up chats), with the files in `scripts/model_eval.py` unless the case brings its own under `files`: what an earlier run taught the agent, or a file that makes a vague ask clear, would hide the mistake.
+
 A case that does not pass steadily with its fix in carries `"open": "why"`: the run lists it and does not count it, so a case the model cannot do yet never turns the nightly check red (and every box's "AI check" amber). Drop `open` when it passes.
 
 A case is added to `regressions.json` with its fix in `unfix.py`; the Rust test `tests/mistakes.rs` fails when a case holds anything private or a fix has moved without its undo.
