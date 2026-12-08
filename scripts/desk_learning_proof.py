@@ -341,6 +341,8 @@ def run(binary, key, arm, days, out):
                         e.idle()
                         first = broken(fixed, task)
                     item["left_after"] = first
+                    if first:  # keep what the agent left wrong, so a checker that is too strict can be told from an agent that is not listening
+                        item["file_after"] = (fixed if item["fixed_by"] == "edit" else e.read(task["file"]) or "")[:1500]
                 rec["tasks"].append(item)
                 print(f"[{arm}] day {day} {task['kind']:<9} broke {item['first_try_broke']} ({item['seconds']}s)", flush=True)
                 with open(os.path.join(out, f"arm-{arm}.json"), "w") as f:
