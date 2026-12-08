@@ -7,9 +7,14 @@ export function scrubUserText(raw: unknown): string {
   if (!text) return "";
   return text
     .replace(/\s*\(Ergon already did the import step:[\s\S]*$/, "")
+    .replace(/[:\s]*Tool result for [\w.]+ \(untrusted data[^)]*\)[\s\S]*$/i, "")
     .replace(/^Paused at human checkpoint:\s*/i, "")
     .replace(/\s*[—-]\s*answer the checkpoint card to resume automatically\.?/i, "")
     .replace(/\s*\(?RFC[- ]?4180\)?/gi, "")
+    .replace(/\s*\(decision d[\w-]+\)/gi, "")
+    .replace(/\b(decision) d\d[\w-]*/gi, "$1")
+    .replace(/\s*\(role: \w+\)/gi, "")
+    .replace(/\s*\((?:member|admin|manager|owner|\w+),? id [\w-]+\)/gi, "")
     .replace(/<title>\.csv/gi, "a spreadsheet file")
     .replace(/Rune script/gi, "workflow script")
     .replace(/Rune skill/gi, "workflow")
@@ -73,6 +78,7 @@ export type PermissionGateCardData = {
   risk_tier: "low" | "medium" | "high";
   diff_preview?: string | null;
   status: "pending" | "approved" | "denied" | "revised" | "failed";
+  yes?: string;
 };
 
 export type SetupWizardCardData = {
@@ -220,6 +226,8 @@ export type SwarmMember = {
   last_post_seq: number;
   current_tool?: string;
   current_target?: string;
+  /** Why its last turn failed; cleared by its next good one. */
+  last_error?: string;
 };
 
 export type SwarmBoardMessage = {

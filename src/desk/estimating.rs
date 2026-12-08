@@ -9,7 +9,7 @@
 
 use super::{desk_dir, money, read, s, with_lock, write, Mail};
 use crate::connectors::{self, InvokeOutcome};
-use crate::{records, Config};
+use crate::{llm, records, Config};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -86,6 +86,8 @@ pub fn parse_changes(book: &Value, text: &str) -> (Vec<(String, Op, i64)>, Vec<S
     let mut unresolved: Vec<(String, String)> = vec![];
     for clause in text.split(['.', '?', '!', ';', '\n']) {
         let toks = tokens(clause);
+        // "by 50%" is not 50 units: the clause goes to the model, which works it out from the order as it stands.
+        let pct = clause.contains('%') || toks.iter().any(|t| t == "percent");
         let mut used = vec![false; toks.len()];
         for (alias, item) in &aliases {
             let n = alias.len();
@@ -102,7 +104,9 @@ pub fn parse_changes(book: &Value, text: &str) -> (Vec<(String, Op, i64)>, Vec<S
                 let after = &toks[i + n..];
                 let lo = i.saturating_sub(4);
                 let back = (lo..i).rev().find(|&j| num(&toks[j]).is_some());
-                let parsed = if let Some(j) = back {
+                let parsed = if pct {
+                    None
+                } else if let Some(j) = back {
                     let op = if j > 0 && toks[j - 1] == "to" {
                         Some(Op::Set)
                     } else {
@@ -221,9 +225,9 @@ fn first_name(name: &str) -> &str {
     name.split_whitespace().next().filter(|n| !n.contains('@')).unwrap_or("there")
 }
 
-fn quote_body(cfg: &Value, contract: &Value, est: &Value, case_id: &str) -> String {
-    let about = [s(contract, "project"), s(contract, "customer")].into_iter().find(|x| !x.is_empty()).unwrap_or("your order");
-    let mut b = format!("Hi {},\n\nThanks for the change request on {about}. Here is the price of the change against contract {}:\n\n", first_name(s(contract, "contact")), s(contract, "id"));
+/// One line per priced change, then the change-order fee.
+fn change_lines(est: &Value) -> String {
+    let mut b = String::new();
     for l in est["lines"].as_array().into_iter().flatten() {
         b += &format!("  {}: {} -> {} ({:+}): {}\n", s(l, "name"), l["from"], l["to"], l["delta"].as_i64().unwrap_or(0), money(l["amount_cents"].as_i64().unwrap_or(0)));
     }
@@ -231,6 +235,13 @@ fn quote_body(cfg: &Value, contract: &Value, est: &Value, case_id: &str) -> Stri
     if fee != 0 {
         b += &format!("  Change-order handling fee: {}\n", money(fee));
     }
+    b
+}
+
+fn quote_body(cfg: &Value, contract: &Value, est: &Value, case_id: &str) -> String {
+    let about = [s(contract, "project"), s(contract, "customer")].into_iter().find(|x| !x.is_empty()).unwrap_or("your order");
+    let mut b = format!("Hi {},\n\nThanks for the change request on {about}. Here is the price of the change against contract {}:\n\n", first_name(s(contract, "contact")), s(contract, "id"));
+    b += &change_lines(est);
     b += &format!(
         "\nChange total: {}\nContract total today: {}\nContract total if you approve: {}\n\nReply \"approved\" to this email and we will issue the amended contract right away. Lead times stay as quoted unless we tell you otherwise.\n\n{}\n[{case_id}]\n",
         money(est["total_change_cents"].as_i64().unwrap_or(0)),
@@ -241,10 +252,12 @@ fn quote_body(cfg: &Value, contract: &Value, est: &Value, case_id: &str) -> Stri
     b
 }
 
-fn clarify_body(cfg: &Value, who: &str, unresolved: &[String], known_contract: bool, case_id: &str) -> String {
+fn clarify_body(cfg: &Value, who: &str, unresolved: &[String], known_contract: bool, case_id: &str, ask: &str) -> String {
     let mut b = format!("Hi {},\n\nThanks for reaching out. ", first_name(who));
     if !known_contract {
         b += "I could not match your email address to an open contract. Could you send the contract number or project name?\n";
+    } else if !ask.is_empty() {
+        b += &format!("{ask}\n");
     } else if unresolved.is_empty() {
         b += "I could not find a specific item and quantity in your note. Which items would you like changed, and to what quantities?\n";
     } else {
@@ -280,6 +293,22 @@ fn load_cases(root: &Config) -> Vec<Value> {
 
 fn save_cases(root: &Config, cases: &[Value]) -> Result<(), String> {
     write(&cases_path(root), &json!(cases))
+}
+
+/// Wipes the customer's email text saved on cases older than `cutoff_ms`; the case, its prices and status stay.
+pub fn expire_requests(root: &Config, cutoff_ms: u64, dry: bool) -> usize {
+    with_lock(|| {
+        let mut cases = load_cases(root);
+        let mut n = 0;
+        for c in cases.iter_mut().filter(|c| c["ts"].as_u64().is_some_and(|t| t > 0 && t < cutoff_ms) && !s(c, "request").is_empty()) {
+            c["request"] = json!("");
+            n += 1;
+        }
+        if n > 0 && !dry && save_cases(root, &cases).is_err() {
+            return 0;
+        }
+        n
+    })
 }
 
 fn update_case(root: &Config, id: &str, f: impl FnOnce(&mut Value)) -> Result<Value, String> {
@@ -341,9 +370,69 @@ fn new_case(root: &Config, mode: &str, mail: &Mail, contract_id: &str) -> Value 
     })
 }
 
-fn find_contract(root: &Config, from: &str) -> Option<Value> {
-    let from = from.to_lowercase();
-    read(&contracts_path(root), json!({})).as_object()?.values().find(|c| s(c, "contact_email").to_lowercase() == from).cloned()
+/// The job an email is about. When `by_message` (the company files changes with a manufacturer, so a website form may
+/// write from its own address) a job number in the text wins, then the sender's own job, then the customer's email in
+/// the text; the card says so whenever the sender is not the job's contact.
+fn find_contract(root: &Config, mail: &Mail, by_message: bool) -> Option<Value> {
+    let all = read(&contracts_path(root), json!({}));
+    let jobs: Vec<&Value> = all.as_object()?.values().collect();
+    let (from, text) = (mail.from.to_lowercase(), format!("{} {}", mail.subject, mail.body).to_lowercase());
+    let says = |c: &&&Value, key: &str| by_message && !s(c, key).is_empty() && text.contains(&s(c, key).to_lowercase());
+    jobs.iter().find(|c| says(c, "id")).or_else(|| jobs.iter().find(|c| s(c, "contact_email").to_lowercase() == from)).or_else(|| jobs.iter().find(|c| says(c, "contact_email"))).map(|c| (*c).clone())
+}
+
+/// What the customer just wrote: the mail up to where the earlier mail it quotes begins, so old numbers are never read as the request.
+fn fresh_text(body: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for line in body.lines() {
+        let t = line.trim();
+        if t.starts_with('>') || t.starts_with("-----Original Message") || t.starts_with("________") || (t.starts_with("On ") && t.ends_with("wrote:")) || (t.starts_with("From:") && !out.is_empty()) {
+            break;
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
+/// Does the mail call itself a change request (so it reaches estimating even when no item word is in it)?
+pub fn says_change(mail: &Mail) -> bool {
+    let t = format!("{} {}", mail.subject, mail.body).to_lowercase();
+    ["change request", "change order", "order change"].iter().any(|k| t.contains(k))
+}
+
+const READ_PROMPT: &str = "You read a customer's email asking to change an order for a school and library furniture dealer. \
+Reply with ONLY one JSON object: {\"changes\": [{\"sku\": a sku from the list, \"op\": \"set\" if they say what the new total should be, \"add\" if they want that many more, \"remove\" if they want that many fewer, \"qty\": whole number}], \"question\": \"\"}. \
+For words like double, half or a percentage, work out the new total from the order as it stands now and use set; if that is not a whole number, ask instead. \
+If you cannot tell which item or how many, or the email asks for nothing about these items, put ONE short plain question for the customer in question. Never invent an item or a quantity.";
+
+/// What the model makes of an email the parser could not read all of: the changes and, if it could not tell, one
+/// question. It only reads: every price comes from `estimate`, and an unknown item, a bad number or a question
+/// means nothing is priced.
+fn read_with_model(est_cfg: &Config, book: &Value, contract: &Value, mail: &Mail) -> Option<(Vec<(String, Op, i64)>, String)> {
+    let list = |rows: &Value, f: &dyn Fn(&Value) -> String| rows.as_array().into_iter().flatten().map(f).collect::<Vec<_>>().join("\n");
+    let user = format!(
+        "Items we sell:\n{}\n\nTheir order now:\n{}\n\nEmail:\nSubject: {}\n\n{}",
+        list(&book["items"], &|i| format!("{}: {}", s(i, "sku"), s(i, "name"))),
+        list(&contract["lines"], &|l| format!("{} x {}", s(l, "sku"), l["qty"])),
+        mail.subject,
+        mail.body
+    );
+    let v = llm::call_model(est_cfg, "desk-changes", &[json!({"role": "system", "content": READ_PROMPT}), json!({"role": "user", "content": user})]).ok()?;
+    let mut out: Vec<(String, Op, i64)> = Vec::new();
+    for c in v["changes"].as_array().into_iter().flatten() {
+        let op = match s(c, "op") {
+            "set" => Op::Set,
+            "add" => Op::Add,
+            "remove" => Op::Remove,
+            _ => return None,
+        };
+        let qty = c["qty"].as_i64().or_else(|| c["qty"].as_str()?.trim().parse().ok()).filter(|n| (0..=100_000).contains(n))?;
+        item(book, s(c, "sku"))?;
+        if !out.iter().any(|(k, _, _)| k == s(c, "sku")) {
+            out.push((s(c, "sku").to_string(), op, qty));
+        }
+    }
+    Some((out, s(&v, "question").trim().to_string()))
 }
 
 /// A customer wrote asking for a change. `mode` is `"draft"` (reply held for
@@ -352,14 +441,27 @@ fn find_contract(root: &Config, from: &str) -> Option<Value> {
 pub fn handle_request(root: &Config, est_cfg: &Config, mode: &str, mail: &Mail) -> Result<Value, String> {
     let cfg = config(root)?;
     let book = read(&book_path(root), Value::Null);
-    let contract = find_contract(root, &mail.from);
+    let filing = !s(&cfg, "manufacturer_connector").is_empty();
+    let contract = find_contract(root, mail, filing);
     let case = new_case(root, mode, mail, contract.as_ref().map(|c| s(c, "id")).unwrap_or(""));
     let id = s(&case, "id").to_string();
-    let (changes, unresolved) = parse_changes(&book, &format!("{} . {}", mail.subject, mail.body));
-    let priced = match (&contract, changes.is_empty() || !unresolved.is_empty()) {
+    let mail = &Mail { body: fresh_text(&mail.body), ..mail.clone() };
+    let (mut changes, mut unresolved) = parse_changes(&book, &format!("{} . {}", mail.subject, mail.body));
+    let mut ask = String::new();
+    if let (Some(c), true) = (&contract, changes.is_empty() || !unresolved.is_empty()) {
+        if let Some((read, question)) = read_with_model(est_cfg, &book, c, mail) {
+            (changes, unresolved, ask) = (read, vec![], question);
+        }
+    }
+    let priced = match (&contract, changes.is_empty() || !unresolved.is_empty() || !ask.is_empty()) {
         (Some(c), false) => estimate(&book, c, &changes).map(|e| (c, e)).ok(),
         _ => None,
     };
+    let to = contract.as_ref().map(|c| s(c, "contact_email")).filter(|e| !e.is_empty()).unwrap_or(&mail.from).to_string();
+    // A company that files changes with the manufacturer gets ONE card for the whole change, held even in auto mode.
+    if let (Some((c, e)), true) = (&priced, filing) {
+        return hold_change(root, est_cfg, &cfg, &id, mail, c, e);
+    }
     let subject = format!("Re: {} [{id}]", mail.subject.trim_start_matches("Re: "));
     let (connector, body, est) = match &priced {
         Some((c, e)) => (
@@ -367,9 +469,9 @@ pub fn handle_request(root: &Config, est_cfg: &Config, mode: &str, mail: &Mail) 
             quote_body(&cfg, c, e, &id),
             Some(e.clone()),
         ),
-        None => (s(&cfg, "draft_connector"), clarify_body(&cfg, &mail.from, &unresolved, contract.is_some(), &id), None),
+        None => (s(&cfg, "draft_connector"), clarify_body(&cfg, &mail.from, &unresolved, contract.is_some(), &id, &ask), None),
     };
-    let (state, decision) = send(est_cfg, connector, json!({"to": mail.from, "subject": subject, "body": body}), None)?;
+    let (state, decision) = send(est_cfg, connector, json!({"to": to, "subject": subject, "body": body}), None)?;
     let status = match (&est, state.as_str()) {
         (None, _) => "needs_review",
         (_, "sent") => "reply_sent",
@@ -436,8 +538,9 @@ pub fn handle_reply(root: &Config, est_cfg: &Config, mail: &Mail) -> Result<Valu
     }
 }
 
-fn amend(root: &Config, est_cfg: &Config, case: &Value) -> Result<Value, String> {
-    let cfg = config(root)?;
+/// Apply a case's priced change to its contract as the next version and write that version's document.
+/// Returns (contract id, version, document path, the contract).
+fn issue_amendment(root: &Config, est_cfg: &Config, case: &Value, status: &str) -> Result<(String, i64, String, Value), String> {
     let book = read(&book_path(root), Value::Null);
     let id = s(case, "id").to_string();
     let est = &case["estimate"];
@@ -459,7 +562,7 @@ fn amend(root: &Config, est_cfg: &Config, case: &Value) -> Result<Value, String>
         let v = c["version"].as_i64().unwrap_or(1) + 1;
         c["lines"] = json!(c["lines"].as_array().unwrap().iter().filter(|l| l["qty"].as_i64().unwrap_or(0) > 0).cloned().collect::<Vec<_>>());
         c["version"] = json!(v);
-        c["status"] = json!("issued");
+        c["status"] = json!(status);
         c["total_cents"] = json!(c["total_cents"].as_i64().unwrap_or(0) + delta);
         c["history"].as_array_mut().unwrap().push(json!({"version": v, "note": format!("Change order {id}"), "delta_cents": delta, "case": id, "prev_lines": prev}));
         let snapshot = c.clone();
@@ -470,6 +573,14 @@ fn amend(root: &Config, est_cfg: &Config, case: &Value) -> Result<Value, String>
     let full = est_cfg.workspace_dir.join(&doc_rel);
     std::fs::create_dir_all(full.parent().unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(&full, contract_doc(&contract, &book)).map_err(|e| e.to_string())?;
+    Ok((cid, version, doc_rel, contract))
+}
+
+fn amend(root: &Config, est_cfg: &Config, case: &Value) -> Result<Value, String> {
+    let cfg = config(root)?;
+    let id = s(case, "id").to_string();
+    let est = &case["estimate"];
+    let (cid, version, doc_rel, contract) = issue_amendment(root, est_cfg, case, "issued")?;
     let body = format!("Hi {},\n\nThank you for approving. Your amended contract {cid} (version {version}) is attached. The new contract total is {}.\n\n{}\n[{id}]\n", first_name(s(&contract, "contact")), money(contract["total_cents"].as_i64().unwrap_or(0)), s(&cfg, "signature"));
     // The amended contract leaves without review only when the desk runs in auto mode.
     let connector = s(&cfg, if s(case, "mode") == "auto" { "auto_connector" } else { "draft_connector" });
@@ -539,6 +650,143 @@ pub fn refresh(root: &Config, est_cfg: &Config) {
         };
         let _ = update_case(root, s(c, "id"), |c| c["status"] = json!(next));
     }
+}
+
+// ---------------------------------------------------------------------------
+// Change packets: one yes for the quote, the manufacturer and the customer
+// ---------------------------------------------------------------------------
+
+/// A company that files changes with the manufacturer sets `manufacturer_connector` (a connector in the estimator's
+/// data dir that is held for approval like any other). A priced change then waits as ONE card; a yes does all three
+/// steps in this order: file with the manufacturer (the step that can fail outside), update the quote, tell the
+/// customer. It is held even when the desk sends quotes by itself, because it commits the company.
+pub const PACKET: &str = "change_packet";
+
+fn how_much(cents: i64) -> String {
+    format!("{} {}", money(cents.abs()), if cents < 0 { "less" } else { "more" })
+}
+
+/// What the customer is told once the change is made. It carries no case token: a reply to it is a new request.
+fn change_reply(cfg: &Value, contract: &Value, est: &Value) -> String {
+    let about = [s(contract, "project"), s(contract, "customer")].into_iter().find(|x| !x.is_empty()).unwrap_or("your order");
+    format!(
+        "Hi {},\n\nThanks for the change request on {about}. We have made the change on contract {} (now version {}):\n\n{}\nChange total: {}\nContract total before: {}\nNew contract total: {}\n\nThe amended contract is attached and the change is with the manufacturer. If anything here is not what you meant, reply to this email and we will put it right.\n\n{}\n",
+        first_name(s(contract, "contact")),
+        s(contract, "id"),
+        contract["version"].as_i64().unwrap_or(1) + 1,
+        change_lines(est),
+        money(est["total_change_cents"].as_i64().unwrap_or(0)),
+        money(est["old_total_cents"].as_i64().unwrap_or(0)),
+        money(est["new_total_cents"].as_i64().unwrap_or(0)),
+        s(cfg, "signature"),
+    )
+}
+
+/// The estimator's one card for a worked-out change. The case holds everything it will do. `retry` leads the card
+/// with why it is back.
+fn packet_card(est_cfg: &Config, case: &Value, retry: &str) -> String {
+    let (e, p) = (&case["estimate"], &case["packet"]);
+    let delta = e["total_change_cents"].as_i64().unwrap_or(0);
+    let changes: Vec<String> = e["lines"].as_array().into_iter().flatten().map(|l| format!("{} {} to {}", s(l, "name"), l["from"], l["to"])).collect();
+    let said: String = s(case, "request").split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut steps: Vec<(String, bool)> = Vec::new();
+    if s(p, "matched") == "message" {
+        steps.push((format!("Check first: this came from {}, not {}. It was matched by the job number in the message.", s(case, "from"), s(&case["reply"], "to")), false));
+    }
+    steps.push((format!("They wrote: \"{}{}\"", said.chars().take(200).collect::<String>(), if said.chars().count() > 200 { "..." } else { "" }), false));
+    steps.push((format!("Update the quote for {} (job {}): {}. New total {}, {}.", s(p, "customer"), s(p, "job"), changes.join(", "), money(e["new_total_cents"].as_i64().unwrap_or(0)), how_much(delta)), false));
+    steps.push((format!("File the change with the manufacturer (order {}).", s(p, "job")), true));
+    steps.push((format!("Reply to {} with the new total and the amended contract.", s(p, "contact")), true));
+    let steps: Vec<Value> = steps.iter().enumerate().map(|(i, (text, later))| json!({"id": format!("s{i}"), "text": text, "later": later})).collect();
+    let summary = format!("{retry}Change for {}: {}. One yes updates the quote, files it with the manufacturer and replies.", s(p, "customer"), how_much(delta));
+    records::add_decision_with(&est_cfg.data_dir, PACKET, &summary, None, "", json!({
+        "title": format!("Make the change for {}?", s(p, "customer")), "yes": "Do all three", "no": "Not now",
+        "steps": steps, "detail": s(&case["reply"], "body"), "severity": "warning", "case_id": s(case, "id"),
+        // The reply, so the card can show it and the estimator can reword it before the yes (like any held mail).
+        "payload": {"to": case["reply"]["to"], "subject": case["reply"]["subject"], "body": case["reply"]["body"]},
+    }))
+}
+
+fn hold_change(root: &Config, est_cfg: &Config, cfg: &Value, id: &str, mail: &Mail, contract: &Value, est: &Value) -> Result<Value, String> {
+    let matched = if s(contract, "contact_email").eq_ignore_ascii_case(&mail.from) { "sender" } else { "message" };
+    let (subject, body) = (format!("Re: {}", mail.subject.trim_start_matches("Re: ")), change_reply(cfg, contract, est));
+    let case = update_case(root, id, |c| {
+        c["status"] = json!("change_held");
+        c["estimate"] = est.clone();
+        c["reply"] = json!({"to": s(contract, "contact_email"), "subject": subject, "body": body});
+        c["packet"] = json!({"matched": matched, "job": s(contract, "id"), "customer": s(contract, "customer"), "contact": s(contract, "contact"), "base_version": contract["version"]});
+    })?;
+    let card = packet_card(est_cfg, &case, "");
+    update_case(root, id, |c| c["reply"]["decision_id"] = json!(card))
+}
+
+/// The estimator's yes or no on a change card; `None` for any other kind of decision.
+pub fn settle_packet(root: &Config, est_cfg: &Config, decision: &Value, approve: bool) -> Option<String> {
+    if s(decision, "kind") != PACKET {
+        return None;
+    }
+    let id = s(decision, "case_id");
+    let Some(case) = load_cases(root).into_iter().find(|c| s(c, "id") == id && s(c, "status") == "change_held" && s(&c["reply"], "decision_id") == s(decision, "id")) else {
+        return Some("This change was already dealt with, so nothing more was done.".to_string());
+    };
+    if !approve {
+        let _ = update_case(root, id, |c| c["status"] = json!("change_denied"));
+        return Some("You said no: nothing was changed, filed or sent.".to_string());
+    }
+    let now = read(&contracts_path(root), json!({}))[s(&case["packet"], "job")]["version"].clone();
+    if now != case["packet"]["base_version"] {
+        let _ = update_case(root, id, |c| c["status"] = json!("needs_review"));
+        return Some(format!("Nothing was done: job {} changed after this was worked out (it is version {now} now). Ask for the change again to price it afresh.", s(&case["packet"], "job")));
+    }
+    Some(match carry_out(root, est_cfg, &case, &decision["payload"]) {
+        Ok(done) => done,
+        // Nothing has changed yet: a manufacturer's page that was down for a minute must not end the job.
+        Err(why) => {
+            let mut again = case.clone();
+            again["reply"]["body"] = decision["payload"]["body"].clone();
+            again["reply"]["decision_id"] = json!(packet_card(est_cfg, &again, &format!("Try again, it did not go through ({why}). ")));
+            let _ = update_case(root, id, |c| c["reply"] = again["reply"].clone());
+            format!("Nothing was changed: {why}. A new card is waiting so you can try again.")
+        }
+    })
+}
+
+/// The three steps after a yes. `reply` is the mail as the estimator left it on the card. `Err` only while nothing at all has been done.
+fn carry_out(root: &Config, est_cfg: &Config, case: &Value, reply: &Value) -> Result<String, String> {
+    let (cfg, id, e, p) = (config(root)?, s(case, "id"), &case["estimate"], &case["packet"]);
+    let lines: Vec<Value> = e["lines"].as_array().into_iter().flatten().map(|l| json!({"sku": l["sku"], "name": l["name"], "from": l["from"], "to": l["to"]})).collect();
+    let filing = json!({
+        "approval_summary": format!("File the change for {} on the manufacturer's page", s(p, "customer")),
+        "order_id": s(p, "job"), "customer": s(p, "customer"), "from_version": p["base_version"], "to_version": p["base_version"].as_i64().unwrap_or(1) + 1,
+        "changes": lines, "change_cents": e["total_change_cents"], "new_total_cents": e["new_total_cents"],
+        "source": "customer change request", "notes": format!("Prepared by the estimator's agent from the customer's email. Case {id}."),
+    });
+    let sent = connectors::invoke_approved(est_cfg, s(&cfg, "manufacturer_connector"), &filing, None)?;
+    let filed = serde_json::from_str::<Value>(&sent.response_preview).ok().map(|v| s(&v, "change_id").to_string()).filter(|c| !c.is_empty()).unwrap_or_else(|| "filed".to_string());
+    // The one yes also stands for the estimator's sign-off and the customer's go-ahead, so the job's own people get their cards.
+    let (cid, version, doc_rel, contract) = match issue_amendment(root, est_cfg, case, "verified") {
+        Ok(done) => done,
+        Err(why) => {
+            let _ = update_case(root, id, |c| c["status"] = json!("needs_review"));
+            return Ok(format!("The change is filed with the manufacturer ({filed}) but the quote could not be updated: {why}. Nothing was sent to the customer."));
+        }
+    };
+    let handoff = crate::desk::orders::hand_off(root, &cid);
+    let draft = s(&cfg, "draft_connector");
+    let delivery = if draft.is_empty() { "not_connected".to_string() } else { connectors::invoke_approved(est_cfg, draft, reply, Some(&doc_rel)).map_or_else(|e| format!("failed: {e}"), |_| "sent".to_string()) };
+    let _ = update_case(root, id, |c| {
+        c["status"] = json!("change_filed");
+        c["reply"]["body"] = reply["body"].clone();
+        c["filing"] = json!({"id": filed, "status": "filed"});
+        c["amendment"] = json!({"version": version, "file": doc_rel});
+        c["reply"]["delivery"] = json!(delivery);
+    });
+    let told = match delivery.as_str() {
+        "sent" => format!("{} has the reply", s(p, "contact")),
+        "not_connected" => "the reply is written for a person to send".to_string(),
+        d => format!("the reply to the customer did not go ({d}); it is saved on the case"),
+    };
+    Ok(format!("Done. {cid} is now version {version} ({}), the change is filed with the manufacturer ({filed}) and {told}. {handoff}", money(contract["total_cents"].as_i64().unwrap_or(0))))
 }
 
 /// Switch how replies leave: `draft` (held for the estimator) or `auto` (sent now, needs `confirm`).
@@ -618,6 +866,18 @@ fn sending_connectors(est_cfg: &Config, smtp: &Value, prev: &Value) -> Result<[S
         ids[i] = s(&v, "id").to_string();
     }
     Ok(ids)
+}
+
+/// Demo: turn on change packets with a connector (held for approval like any other) that files on the stand-in
+/// manufacturer's page.
+pub fn seed_manufacturer(root: &Config, est_cfg: &Config, portal_url: &str) -> Result<Value, String> {
+    let body = json!({"name": "Manufacturer order changes (held for approval)", "kind": "http_webhook", "method": "POST", "url": format!("{}/api/changes", portal_url.trim_end_matches('/')), "require_approval": true});
+    let (c, _) = connectors::upsert_outbound_connector(&est_cfg.data_dir, &body, &crate::load_workspace_policy(&est_cfg.data_dir)).map_err(|(_, e)| e)?;
+    with_lock(|| {
+        let mut cfg = config(root)?;
+        cfg["manufacturer_connector"] = c["id"].clone();
+        write(&config_path(root), &cfg).map(|_| cfg)
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -744,12 +1004,22 @@ pub fn setup(root: &Config, est_cfg: &Config, body: &Value) -> Result<Value, Str
         } else {
             [String::new(), String::new()]
         };
+        // Like the mailbox, the manufacturer connection lives with the estimator.
+        let manufacturer = match body["manufacturer_connector"].as_str().map(str::trim) {
+            Some(m) => m,
+            None if same => s(&prev, "manufacturer_connector"),
+            None => "",
+        };
+        if !manufacturer.is_empty() && connectors::load_connector_kind(&est_cfg.data_dir, manufacturer).is_none() {
+            return Err("that manufacturer connection does not exist yet: make it on the Connectors page first".to_string());
+        }
         let cfg = json!({
             "estimator": estimator,
             "draft_connector": draft,
             "auto_connector": auto,
             "default_mode": if same && s(&prev, "default_mode") == "auto" { "auto" } else { "draft" },
             "signature": body["signature"].as_str().map(str::trim).unwrap_or(s(&prev, "signature")),
+            "manufacturer_connector": manufacturer,
         });
         write(&book_path(root), &book)?;
         write(&config_path(root), &cfg)?;

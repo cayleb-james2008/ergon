@@ -517,6 +517,7 @@ pub fn route_access(method: &str, path: &str) -> RouteAccess {
                 | "/api/context/forget"
                 | "/api/self-heal/recover"
                 | "/api/growth/experiments"
+                | "/api/growth/experiments/run"
                 | "/api/routines/quick-schedule",
         ) => RouteAccess::AuthenticatedSelf,
         ("POST", "/api/library/apps") => RouteAccess::RequireAdmin,
@@ -2146,7 +2147,7 @@ impl AuthStore {
             .filter(|u| !u.disabled && u.oidc_sub.is_none());
         let Some(user) = user else {
             self.failed_logins.lock().unwrap().entry(link_key).or_default().push(now_millis());
-            return Err((401, "This link has expired or was already used. Ask for a new one.".to_string()));
+            return Err((401, "This link was already used or has run out. Press New code in Settings on your computer, or ask your administrator for a new link.".to_string()));
         };
         if !take {
             return Ok((user, None));

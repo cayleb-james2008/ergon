@@ -463,12 +463,13 @@ export function useErgonState() {
       };
       setThoughts((prev) => {
         const idx = prev.findIndex((t) => t.id === step.id);
-        if (idx >= 0) {
+        // A line that starts again (waiting for the AI a second time) is the newest thing happening.
+        if (idx >= 0 && !(prev[idx].done && !step.done)) {
           const next = [...prev];
           next[idx] = step;
           return next;
         }
-        return [...prev.slice(-24), step];
+        return [...prev.filter((t) => t.id !== step.id).slice(-24), step];
       });
     };
 
@@ -974,7 +975,7 @@ export function useErgonState() {
           : payload.action === "approve"
             ? "Action approved."
             : payload.action === "deny"
-              ? "Action held."
+              ? "Okay, nothing done."
               : payload.action === "choose"
                 ? payload.choice_id === "undo"
                   ? "File put back."

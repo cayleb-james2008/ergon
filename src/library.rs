@@ -1099,12 +1099,12 @@ pub const DEFAULT_METHOD_PACK: &[MethodArea] = &[
             MethodEntry {
                 id: "hindsight_memory",
                 label: "Hindsight memory",
-                summary: "Use memory_retain, memory_recall, and memory_reflect across sessions",
+                summary: "Remembers across sessions and looks it all up with memory_recall",
             },
             MethodEntry {
                 id: "company_lessons",
                 label: "Company lessons",
-                summary: "Check recall_lessons first and save verified patterns via record_lesson",
+                summary: "Check memory_recall first and save what worked with update_memory",
             },
         ],
     },
@@ -1159,7 +1159,7 @@ pub const DEFAULT_METHOD_PACK: &[MethodArea] = &[
             MethodEntry {
                 id: "main_agent_swarm",
                 label: "Main agent coordination",
-                summary: "Hand one focused job to a helper with delegate, or run several side by side with swarm",
+                summary: "One helper with delegate, several side by side with swarm",
             },
             MethodEntry {
                 id: "tactful_proactivity",
