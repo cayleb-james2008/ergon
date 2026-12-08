@@ -24,10 +24,17 @@ try {
   await p.locator("#composer-input").fill("List our vendor rates");
   await p.locator("#composer-input").press("Enter");
   const seen = [];
-  for (let t = 0; t < 14; t++) { await p.waitForTimeout(1000); seen.push((await p.locator("#chat-spine-view").innerText()).includes("Acme")); if (t === 4) await shot(p, "busy-wait"); }
+  let flash = false;
+  for (let t = 0; t < 140; t++) {
+    await p.waitForTimeout(100);
+    const text = await p.locator("#chat-spine-view").innerText();
+    if (/Acme|Corner Metals|12\.40/.test(text) && !flash) { flash = true; console.log("FLASH at", t * 100, "ms:", text.replace(/\s+/g, " ").slice(0, 300)); await shot(p, "flash"); }
+    if (t % 10 === 9) seen.push(/Acme/.test(text));
+    if (t === 49) await shot(p, "busy-wait");
+  }
   await step("a made-up reply that was turned down is gone from the screen while the AI is busy", async () => {
     const late = seen.slice(4, 8);
-    return { pass: late.every((x) => !x), detail: "Acme on screen by second: " + seen.map((x) => (x ? "1" : "0")).join("") };
+    return { pass: late.every((x) => !x) && !flash, detail: (flash ? "flashed on screen; " : "") + "Acme on screen by second: " + seen.map((x) => (x ? "1" : "0")).join("") };
   });
   await step("the honest answer arrives in its place", async () => {
     await p.getByText(/could not find any vendor rates/).first().waitFor({ timeout: 40000 });
