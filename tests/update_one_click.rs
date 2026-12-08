@@ -377,6 +377,10 @@ fn an_admin_can_just_ask_to_update_ergon_and_the_new_version_is_tried_before_it_
     let real = real_build();
     let (b, _box, admin, _) = box_with_history("ask", &real, "", vec![]);
     let original = std::fs::read(b.dir.join("ergon")).unwrap();
+    // One kept mistake (docs/SELF-IMPROVEMENT.md): it is tried on the new version as well, and counted.
+    let improve = b.dir.join("data/company/improve");
+    std::fs::create_dir_all(&improve).unwrap();
+    std::fs::write(improve.join("mistakes.json"), json!({"m1": {"id": "m1", "kind": "gave_up", "target": "chat", "what": "ended without an answer", "request": "Total Acme for me", "tools": [], "checks": [{"type": "no_give_up"}, {"type": "output_contains", "value": "Acme owes"}], "n": 2, "first": 1, "last": 2}}).to_string()).unwrap();
     let (st, asked) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
     assert_eq!(st, 200, "{asked}");
     assert!(asked["steps"].to_string().contains("Try the newest version on a copy"), "{asked}");
@@ -389,7 +393,7 @@ fn an_admin_can_just_ask_to_update_ergon_and_the_new_version_is_tried_before_it_
     // The try runs on its own; when it is clean the new version is in place and the page says what it was tried on.
     assert!(wait_for(120, || std::fs::read(b.dir.join("ergon")).unwrap() != original), "never installed:\n{}", b.log());
     let (_, page) = call_as(b.port, "GET", "/api/update", "{}", Some(&admin));
-    assert_eq!(page["tried"].as_str(), Some("Tried on 4 of your recent tasks: none got worse."), "{page}");
+    assert_eq!(page["tried"].as_str(), Some("Tried on 5 of your recent tasks: none got worse."), "4 recent tasks and the kept mistake: {page}");
     let _ = std::fs::remove_file(&real);
     let _ = std::fs::remove_dir_all(&b.dir);
 }

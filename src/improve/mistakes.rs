@@ -265,6 +265,11 @@ pub fn cases(root: &Config) -> Vec<Value> {
     v
 }
 
+/// The cases that can be run again (a request and a check), for code that only holds the company folder.
+pub fn runnable_in(root_data_dir: &std::path::Path) -> Vec<Value> {
+    cases(&super::cfg_in(root_data_dir)).into_iter().filter(|c| c["runnable"] == true).collect()
+}
+
 /// (kept in all, first seen in the last week, able to run every night)
 pub fn counts(root: &Config, now: u64) -> (usize, usize, usize) {
     let all = cases(root);

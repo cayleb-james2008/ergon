@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 /// Finished tasks tried per check, and the fewest worth trying: a new company has no history to test on.
 pub const WANT: usize = 20;
 pub const MIN: usize = 3;
+/// Kept mistakes (docs/SELF-IMPROVEMENT.md, "Mistakes kept as tests") tried on top of the recent tasks, most repeated first.
+const MISTAKES: usize = 4;
 const WORKERS: usize = 2;
 const DEADLINE: Duration = Duration::from_secs(10 * 60);
 const ONE_TASK: Duration = Duration::from_secs(240);
@@ -37,6 +39,8 @@ pub struct Case {
     pub files: Vec<String>,
     /// The figures in the files that run left behind, as they are now.
     pub made: BTreeSet<String>,
+    /// A kept mistake: its request is the task and these checks must hold for the reply; there is no recorded run.
+    pub checks: Vec<Value>,
 }
 
 impl Case {
@@ -96,7 +100,7 @@ pub fn pick_cases(data_dir: &Path, want: usize) -> Vec<Case> {
             }
             let files: Vec<String> = e["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
             let made = figures_in(&dir.path().join("workspace"), &files);
-            all.push((e["ts"].as_u64().unwrap_or(0), Case { person: person.clone(), task: task.to_string(), summary: summary.to_string(), files, made }));
+            all.push((e["ts"].as_u64().unwrap_or(0), Case { person: person.clone(), task: task.to_string(), summary: summary.to_string(), files, made, checks: Vec::new() }));
         }
     }
     all.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
@@ -172,6 +176,9 @@ pub fn why_worse(case: &Case, run: &Run) -> Option<&'static str> {
     }
     if !case.made.is_subset(&run.made) {
         return Some("lost figures in a file");
+    }
+    if case.checks.iter().any(|k| !crate::improve::check(k, reply)) {
+        return Some("a kept mistake came back");
     }
     None
 }
@@ -320,6 +327,15 @@ fn judge(case: &Case, new: &Replica, old: &Mutex<Option<Result<Replica, String>>
     }
 }
 
+/// The kept mistakes that can be run again, as tasks for `person` (their requests are already scrubbed of names and amounts).
+fn mistake_cases(data_dir: &Path, person: &str) -> Vec<Case> {
+    crate::improve::mistakes::runnable_in(data_dir)
+        .into_iter()
+        .take(MISTAKES)
+        .map(|c| Case { person: person.to_string(), task: c["request"].as_str().unwrap_or("").to_string(), summary: String::new(), files: Vec::new(), made: BTreeSet::new(), checks: c["checks"].as_array().cloned().unwrap_or_default() })
+        .collect()
+}
+
 /// Recent tasks of people who can be signed in on the copy (or of the one local person, when there are no accounts).
 fn replayable(data_dir: &Path) -> Vec<Case> {
     let users = crate::auth::AuthStore::load(data_dir).list_users();
@@ -357,10 +373,12 @@ pub fn report_held(data_dir: &Path, version: &str, r: &Report) {
 /// Tries `new` on the company's recent finished tasks, as against `old` (the build that is running).
 /// `progress(done, of)` is called as tasks finish.
 pub fn check(old: &Path, new: &Path, data_dir: &Path, model: &LiveModelConfig, progress: &(dyn Fn(usize, usize) + Sync)) -> Outcome {
-    let cases = replayable(data_dir);
+    let mut cases = replayable(data_dir);
     if cases.len() < MIN {
         return Outcome::Skipped;
     }
+    let who = cases[0].person.clone();
+    cases.extend(mistake_cases(data_dir, &who));
     let started = Instant::now();
     let scratch = Scratch(data_dir.join("update-check"));
     let _ = std::fs::remove_dir_all(&scratch.0);
@@ -416,7 +434,7 @@ mod tests {
     use super::*;
 
     fn case(task: &str, summary: &str, files: &[&str]) -> Case {
-        Case { person: "ada".into(), task: task.into(), summary: summary.into(), files: files.iter().map(|f| f.to_string()).collect(), made: BTreeSet::new() }
+        Case { person: "ada".into(), task: task.into(), summary: summary.into(), files: files.iter().map(|f| f.to_string()).collect(), made: BTreeSet::new(), checks: Vec::new() }
     }
 
     fn run(reply: &str, files: &[&str]) -> Run {
@@ -460,6 +478,15 @@ mod tests {
         r.made = BTreeSet::from(["200".to_string(), "449.99".to_string(), "99".to_string()]);
         assert_eq!(why_worse(&c, &r), None, "more figures is not worse");
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn a_kept_mistake_is_worse_when_its_check_fails_on_the_reply() {
+        let mut c = case("Total the invoices", "", &[]);
+        c.checks = vec![json!({"type": "readable"}), json!({"type": "no_give_up"})];
+        assert_eq!(why_worse(&c, &run("Here are the totals.", &[])), None);
+        assert_eq!(why_worse(&c, &run("I got stuck, so I stopped.", &[])), Some("a kept mistake came back"));
+        assert_eq!(why_worse(&c, &run("Result: <tool_call>", &[])), Some("a kept mistake came back"));
     }
 
     #[test]
