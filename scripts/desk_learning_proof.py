@@ -18,7 +18,7 @@ but not from chat); --arm learn is the product as built (all of it). Written dow
 the chat reader is dropped (one way per job); if learn beats edits on chat corrections it stays; if edits is no better than off,
 nothing here is claimed. The key goes to the server and Sam's stand-in in memory only; it is never printed or written. Demo data only.
 """
-import argparse, http.client, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, glob, http.client, json, os, random, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
 MODEL = "deepseek-v4.1-flash"
@@ -422,9 +422,24 @@ def run(binary, key, arm, days, out, seed=7, edit_share=EDIT_SHARE, known=False,
     return result
 
 
-def trims(binary, key, reps, out, tag=""):
-    """The reader alone: Sam only cuts a long list down by hand, `reps` times for each of two kinds of work, with memory cleared before each cut.
-    A cut is learned when a saved rule carries the number he kept. One model call each, so a hundred cuts cost what one day does."""
+def real_files(kind):
+    """Over-long files the agent really wrote in the earlier runs (before Sam cut them): one per distinct text, whole files only. The runs of this follow-up are left out so that every build is given the same files."""
+    seen = {}
+    for f in sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "evidence", "desk-learning", "arm-*.json"))):
+        if "followup" in f or "workings" in f:
+            continue
+        for day in json.load(open(f))["days"]:
+            for t in day["tasks"]:
+                text = t.get("file_first") or ""
+                if t["kind"] == kind and "short" in t.get("first_try_broke", []) and len(text) < 1500 and len(bullets(text)) >= 6:
+                    seen[text] = 1
+    return list(seen)
+
+
+def trims(binary, key, rounds, out, tag=""):
+    """The reader alone, on cuts Sam really makes: the over-long files the agent wrote in the earlier runs, each cut to five bullet points by hand
+    (nothing added), `rounds` times, memory cleared before each cut. A cut is learned when a saved rule carries the number he kept.
+    One model call each, so a hundred cuts cost what one day does."""
     os.makedirs(out, exist_ok=True)
     root = tempfile.mkdtemp(prefix="desk-learning-trims-")
     data = os.path.join(root, "data")
@@ -433,7 +448,6 @@ def trims(binary, key, reps, out, tag=""):
     rng = random.Random(5)
     person = os.path.dirname(e.workspace)
     mem, ledger = os.path.join(person, "memory.md"), os.path.join(person, "desk_learning.jsonl")
-    words = {3: "three", 4: "four", 5: "five", 7: "seven"}
     result = {"arm": "trims", "model": MODEL, "tag": tag, "cases": []}
     try:
         for build in (task_sales, task_status):
@@ -444,21 +458,18 @@ def trims(binary, key, reps, out, tag=""):
                 if e.read(task["file"]) is None:
                     e.say(tid, f"Please just do it now and save it as {task['file']}; everything is in my workspace.")
             assert e.read(task["file"]) is not None, "the agent made no file"
-            for i in range(reps):
-                keep = [5, 5, 5, 3, 5, 7][i % 6]
-                items = [f"- {rng.choice(REPS)}: {rng.choice(CUSTOMERS)}, ${rng.randint(300, 4000)} on {dmon(iso(rng))}" for _ in range(12)]
-                before = f"# {task['kind'].title()} note\n\nBottom line: week {i} in short.\n\n" + "\n".join(items) + f"\n\nSource: {task['src']}\n"
+            for before in real_files(task["kind"]) * rounds:
                 with open(os.path.join(e.workspace, task["file"]), "w") as f:
                     f.write(before)
                 for path in (mem, ledger):
                     open(path, "w").close()
-                st, _ = e.call("PUT", "/api/files/content", {"path": task["file"], "content": fix_short(before, keep)})
+                st, _ = e.call("PUT", "/api/files/content", {"path": task["file"], "content": fix_short(before, 5)})
                 e.idle()
                 entry = json.loads(open(ledger).read().splitlines()[-1]) if os.path.exists(ledger) and open(ledger).read().strip() else {"rules": [], "skipped": []}
                 rules = entry.get("rules", []) + entry.get("skipped", [])
-                said = [r for r in rules if re.search(rf"\b({keep}|{words[keep]})\b", r, re.I) and re.search(r"bullet|point|list|item", r, re.I)]
-                result["cases"].append({"kind": task["kind"], "kept": keep, "status": st, "learned_the_count": bool(said), "rules": rules})
-                print(f"[trims] {task['kind']:<7} 12 -> {keep}: {'COUNT' if said else 'no count'}  {rules}", flush=True)
+                said = [r for r in rules if re.search(r"\b(5|five)\b", r, re.I) and re.search(r"bullet|point|list|item", r, re.I)]
+                result["cases"].append({"kind": task["kind"], "bullets_before": len(bullets(before)), "status": st, "learned_the_count": bool(said), "rules": rules})
+                print(f"[trims] {task['kind']:<7} {len(bullets(before))} -> 5: {'COUNT' if said else 'no count'}  {rules}", flush=True)
                 with open(os.path.join(out, f"trims-{tag or 'run'}.json"), "w") as f:
                     json.dump(result, f, indent=2)
     finally:
@@ -477,7 +488,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("binary")
     ap.add_argument("--key-file", required=True)
-    ap.add_argument("--arm", choices=["learn", "edits", "off", "trims"], required=True, help="trims = only the reader, on bullet lists Sam cuts down by hand (see --days for the cuts per kind of work)")
+    ap.add_argument("--arm", choices=["learn", "edits", "off", "trims"], required=True, help="trims = only the reader, on the over-long files of the earlier runs cut to five bullets by hand (--days = rounds over those files)")
     ap.add_argument("--days", type=int, default=6)
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "evidence", "desk-learning"))
     ap.add_argument("--seed", type=int, default=7, help="a different seed is different customers, dates and amounts")
