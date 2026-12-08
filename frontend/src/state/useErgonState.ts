@@ -506,6 +506,15 @@ export function useErgonState() {
       });
     };
 
+    // The server turned the streamed reply down (made up, or no tool behind it): it must not stay on screen as an answer.
+    const handleDraftDiscarded = (ev: MessageEvent) => {
+      const d = parseData(ev);
+      if (!d || elsewhere(d)) return;
+      const runId = String(d.run_id || "stream");
+      rawStreams.delete(runId);
+      setMessages((prev) => prev.filter((m) => m.id !== `run-${runId}`));
+    };
+
     // What a reasoning model is considering, as it goes: its latest sentence with the "The user asks…" framing dropped.
     const thinking = new Map<string, string>();
     const handleReasoningDelta = (ev: MessageEvent) => {
@@ -701,6 +710,7 @@ export function useErgonState() {
           run_started: handleRunStarted,
           thought_delta: handleThoughtDelta,
           token_delta: handleTokenDelta,
+          draft_discarded: handleDraftDiscarded,
           reasoning_delta: handleReasoningDelta,
           agent_tool_activity: handleAgentToolActivity,
           file_written: handleFileWritten,
