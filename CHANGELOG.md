@@ -6,6 +6,7 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+- **Ergon builds the tool before you ask.** Do the same kind of job three times and your own agent, on its own and in the background, makes a tool for it from your earlier files, checks it against your real numbers and tries it on a copy of your newest file. You then see one plain "Would this help?" card with the try-out; nothing is switched on or shared before your yes, and the next job (yours or a coworker's) is one step. Proven on the real AI with two kinds of job (`evidence/notice/`). Gone: the guess that offered an Expense sheet to anyone who made a spreadsheet, and "use this" offers of what ships with Ergon.
 - Your agent can now use apps that show no buttons it can read (by looking at their picture), press Ctrl shortcuts, and opens apps without adding them to your taskbar. Commands it runs on your Windows computer no longer have administrator rights.
 
 ## 0.51.6 - 2026-12-07
