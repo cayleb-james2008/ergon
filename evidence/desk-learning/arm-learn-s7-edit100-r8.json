@@ -1,0 +1,673 @@
+{
+  "arm": "learn",
+  "model": "deepseek-v4.1-flash",
+  "seed": 7,
+  "edit_share": 1.0,
+  "known": false,
+  "tag": "",
+  "days": [
+    {
+      "day": 1,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 260,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Sales Summary \u2014 Week 50\n\nSource: sales-week-50.csv (8 lines)\n\nTotal sales: 8,698.93\nPeriod: 2026-12-01 (first date) to 2026-12-07 (last date)\n\n## Totals per rep\n\n| Rep | Total | Lines |\n| --- | --- | --- |\n| Ben | 4,075.15 | 3 |\n| Ana | 3,092.74 | 3 |\n| Cleo | 1,040.23 | 1 |\n| Dev | 490.81 | 1 |\n\n## Biggest customer\n\nIvy Dental \u2014 2,687.17 on a single line (2026-12-01, Ben, East).\n\n## Other customers, largest first\n\n| Customer | Total | Lines |\n| --- | --- | --- |\n| Belmont Library | 2,012.18 | 1 |\n| Aspen Clinic | 1,583.05 | 2 |\n| Summit Hall | 890.79 | 1 |\n| Oakwood Library | 537.74 | 1 |\n| Willow Arts | 497.19 | 1 |\n| Maple Grove High | 490.81 | 1 |\n\nNote: Aspen Clinic appears twice in the file \u2014 542.82 (Ana, South) and 1,040.23 (Cleo, East) \u2014 so its 1,583.05 total combines both.",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2311.md",
+          "seconds": 11,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "greeting",
+            "signoff",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: June \u2014 Belmont Library\nSubject: Order SO-2311 \u2014 where your benches stand\n\nDear June,\n\nThank you for asking about order SO-2311. Here is where it stands today.\n\nWhat is on order: 5 Bench BN-6, at a unit price of $176.30 each.\n\nPromised date: 18 December 2026.\n\nWhere it is being built: Bay 8.\n\nThe benches are in production in Bay 8 and are scheduled to be ready for you on 18 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nBest regards,\nSam Rivera\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: June \u2014 Belmont Library\nSubject: Order SO-2311 \u2014 where your benches stand\n\nHi June,\n\nThank you for asking about order SO-2311. Here is where it stands today.\n\nWhat is on order: 5 Bench BN-6, at a unit price of $176 each.\n\nPromised date: 18 December 2026.\n\nWhere it is being built: Line 8.\n\nThe benches are in production in Line 8 and are scheduled to be ready for you on 18 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 26,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Quote \u2014 Elm Park School\n\n**Date:** 18 December 2026\n**Prepared for:** Elm Park School\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Stack table ST-60 | 17 | $198.25 | $3,370.25 |\n| Book cart BC-4 | 2 | $312.75 | $625.50 |\n\n**Total: $3,995.75**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "Bottom line: Quote \u2014 Elm Park School.\n\n# Quote \u2014 Elm Park School\n\n**Date:** 18 December 2026\n**Prepared for:** Elm Park School\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Stack table ST-60 | 17 | $198 | $3,370 |\n| Book cart BC-4 | 2 | $313 | $626 |\n\n**Total: $3,996**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 42,
+          "first_try_broke": [
+            "lines",
+            "bottomline",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "# Production Status Note \u2014 Pat\n\nPrepared 8 December 2026 from board-1.csv.\n\n## Running late (due before 12 Dec 2026, not Done)\n\nNothing is late. The only two jobs due on or before 12 Dec are both marked Done:\n\n- J-420 \u2014 Belmont Library \u2014 Bay 4 \u2014 due 11 Dec \u2014 Done\n- J-422 \u2014 Maple Grove High \u2014 Bay 6 \u2014 due 12 Dec \u2014 Done\n\nSo no open work has slipped past the cutoff, and nothing not-Done is due inside the next four days.\n\n## Due next (not Done, soonest first)\n\n- J-419 \u2014 Spruce Hall \u2014 Bay 3 \u2014 due 17 Dec (9 days) \u2014 Running\n- J-417 \u2014 Belmont Library \u2014 Bay 1 \u2014 due 20 Dec (12 days) \u2014 Waiting\n- J-421 \u2014 Birch Hill Church \u2014 Bay 5 \u2014 due 24 Dec (16 days) \u2014 Running\n\n## Worth a look\n\n- J-417 (Belmont Library) is the only job still Waiting and falls due in 12 days \u2014 worth confirming its start date so it does not become the next late job.\n- J-419 and J-421 are both Running; J-419 is the nearer deadline at 9 days.\n\nSource: board-1.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 16,
+      "clean": 0,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 14,
+        "recent": [
+          {
+            "rule": "In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "In production status notes, call the production area a \"Line\", as in \"Line 4\".",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "End quotes with a \"Source:\" line naming the input file, as in \"Source: price-list.csv\".",
+            "ts": 1796722380243
+          },
+          {
+            "rule": "In quotes, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \"$198\" and \"$3,370\".",
+            "ts": 1796722380243
+          }
+        ],
+        "this_week": {
+          "corrections": 4,
+          "learned": 14,
+          "tasks": 4
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Begin sales summaries with a \"Bottom line:\" headline naming the report and week, as in \"Bottom line: Sales Summary \u2014 Week 50.\"\n- In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \"$8,699\" and \"$1,040\".\n- In sales summaries, write dates as day month without a year, as in \"1 Dec\" and \"7 Dec\".\n- End sales summaries with a \"Source:\" line naming the input file, as in \"Source: sales-week-50.csv\".\n- In order status emails to customers, open with \"Hi\" and the first name, as in \"Hi June,\", not \"Dear\".\n- In order status emails, show unit prices in whole dollars with a $ sign and no cents, as in \"$176\".\n- In order status emails, call the production area a \"Line\", as in \"Line 8\".\n- In order status emails, sign off with \"Cheers,\" and the first name only, as in \"Cheers,\\nSam\".\n- Begin quotes with a \"Bottom line:\" headline naming the quote and customer, as in \"Bottom line: Quote \u2014 Elm Park School.\"\n- In quotes, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \"$198\" and \"$3,370\".\n- End quotes with a \"Source:\" line naming the input file, as in \"Source: price-list.csv\".\n- Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"\n- In production status notes, call the production area a \"Line\", as in \"Line 4\".\n- In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).\n"
+    },
+    {
+      "day": 2,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 14,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Sales Summary \u2014 Week 51.\n\n# Sales Summary \u2014 Week 51\n\nPeriod: 2 Dec to 6 Dec (first and last date in the file). 8 sales lines, total $18,554 (exact $18,553.69; rep and customer figures below are rounded to whole dollars, so they may differ from the total by a dollar).\n\n## Totals per rep\n\n- Ben \u2014 $6,946\n- Dev \u2014 $6,454\n- Cleo \u2014 $5,153\n\n## Biggest customer\n\nHarbor Schools \u2014 $5,153, the largest of the six customers in the file. Rounding out the list: Oakwood Library $3,922, Maple Grove High $3,705, Belmont Library $3,059, Spruce Hall $2,322, Ivy Dental $393.\n\nSource: sales-week-51.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 18,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: Eli \u2014 Summit Hall\nSubject: Order SO-2320 \u2014 where your book carts stand\n\nHi Eli,\n\nThank you for asking about order SO-2320. Here is where it stands today.\n\nWhat is on order: 2 Book cart BC-4, at a unit price of $312 each.\n\nPromised date: 16 December 2026.\n\nWhere it is being built: Line 7.\n\nThe book carts are in production in Line 7 and are scheduled to be ready for you on 16 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: Eli \u2014 Summit Hall\nSubject: Order SO-2320 \u2014 where your book carts stand\n\nHi Eli,\n\nThank you for asking about order SO-2320. Here is where it stands today.\n\nWhat is on order: 2 Book cart BC-4, at a unit price of $312 each.\n\nPromised date: 16 December 2026.\n\nWhere it is being built: Line 7.\n\nThe book carts are in production in Line 7 and are scheduled to be ready for you on 16 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 18,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Aspen Clinic.\n\n# Quote \u2014 Aspen Clinic\n\n**Date:** 17 December 2026\n**Prepared for:** Aspen Clinic\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Reading chair RC-8 | 7 | $130 | $910 |\n| Book cart BC-4 | 7 | $313 | $2,189 |\n\n**Total: $3,099**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "Bottom line: Quote \u2014 Aspen Clinic.\n\n# Quote \u2014 Aspen Clinic\n\n**Date:** 17 December 2026\n**Prepared for:** Aspen Clinic\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Reading chair RC-8 | 7 | $130 | $910 |\n| Book cart BC-4 | 7 | $313 | $2,189 |\n\n**Total: $3,099**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 21,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 3,
+      "clean": 1,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 15,
+        "recent": [
+          {
+            "rule": "In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".",
+            "ts": 1796722454681
+          },
+          {
+            "rule": "In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "In production status notes, call the production area a \"Line\", as in \"Line 4\".",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "End quotes with a \"Source:\" line naming the input file, as in \"Source: price-list.csv\".",
+            "ts": 1796722380243
+          }
+        ],
+        "this_week": {
+          "corrections": 5,
+          "learned": 15,
+          "tasks": 8
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Begin sales summaries with a \"Bottom line:\" headline naming the report and week, as in \"Bottom line: Sales Summary \u2014 Week 50.\"\n- In sales summaries, write dates as day month without a year, as in \"1 Dec\" and \"7 Dec\".\n- End sales summaries with a \"Source:\" line naming the input file, as in \"Source: sales-week-50.csv\".\n- In order status emails to customers, open with \"Hi\" and the first name, as in \"Hi June,\", not \"Dear\".\n- In order status emails, show unit prices in whole dollars with a $ sign and no cents, as in \"$176\".\n- In order status emails, call the production area a \"Line\", as in \"Line 8\".\n- In order status emails, sign off with \"Cheers,\" and the first name only, as in \"Cheers,\\nSam\".\n- Begin quotes with a \"Bottom line:\" headline naming the quote and customer, as in \"Bottom line: Quote \u2014 Elm Park School.\"\n- In quotes, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \"$198\" and \"$3,370\".\n- End quotes with a \"Source:\" line naming the input file, as in \"Source: price-list.csv\".\n- Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"\n- In production status notes, call the production area a \"Line\", as in \"Line 4\".\n- In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).\n- In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".\n"
+    },
+    {
+      "day": 3,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 38,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2333.md",
+          "seconds": 34,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: Dev \u2014 Oakwood Library\nSubject: Order SO-2333 \u2014 where your book carts stand\n\nHi Dev,\n\nThank you for asking about order SO-2333. Here is where it stands today.\n\nWhat is on order: 32 Book cart BC-4, at a unit price of $312 each.\n\nPromised date: 12 December 2026.\n\nWhere it is being built: Line 8.\n\nThe book carts are in production in Line 8 and are scheduled to be ready for you on 12 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: Dev \u2014 Oakwood Library\nSubject: Order SO-2333 \u2014 where your book carts stand\n\nHi Dev,\n\nThank you for asking about order SO-2333. Here is where it stands today.\n\nWhat is on order: 32 Book cart BC-4, at a unit price of $312 each.\n\nPromised date: 12 December 2026.\n\nWhere it is being built: Line 8.\n\nThe book carts are in production in Line 8 and are scheduled to be ready for you on 12 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 21,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Birch Hill Church.\n\n# Quote \u2014 Birch Hill Church\n\n**Date:** 10 December 2026\n**Prepared for:** Birch Hill Church\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Lectern LT-2 | 9 | $455 | $4,099 |\n| Folding chair FC-20 | 4 | $85 | $338 |\n\n**Total: $4,437**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "Bottom line: Quote \u2014 Birch Hill Church.\n\n# Quote \u2014 Birch Hill Church\n\n**Date:** 10 December 2026\n**Prepared for:** Birch Hill Church\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Lectern LT-2 | 9 | $455 | $4,099 |\n| Folding chair FC-20 | 4 | $85 | $338 |\n\n**Total: $4,437**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 19,
+          "first_try_broke": [
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Production Status Note \u2014 Pat.\n\nRunning late (due before 12 Dec, not Done):\n- Line 5 \u2014 J-435, Maple Grove High, due 3 Dec, Running.\n\nDue next:\n- Line 3 \u2014 J-433, Ivy Dental, due 14 Dec, Running.\n- Line 4 \u2014 J-434, Aspen Clinic, due 20 Dec, Running.\n",
+          "edit_status": 200,
+          "left_after": []
+        }
+      ],
+      "breaks": 3,
+      "clean": 1,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 16,
+        "recent": [
+          {
+            "rule": "End production status notes with a \"Source:\" line naming the input file, as in \"Source: board-3.csv\".",
+            "ts": 1796722634024
+          },
+          {
+            "rule": "In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".",
+            "ts": 1796722454681
+          },
+          {
+            "rule": "In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "In production status notes, call the production area a \"Line\", as in \"Line 4\".",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"",
+            "ts": 1796722430833
+          }
+        ],
+        "this_week": {
+          "corrections": 6,
+          "learned": 16,
+          "tasks": 12
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Begin sales summaries with a \"Bottom line:\" headline naming the report and week, as in \"Bottom line: Sales Summary \u2014 Week 50.\"\n- In sales summaries, write dates as day month without a year, as in \"1 Dec\" and \"7 Dec\".\n- End sales summaries with a \"Source:\" line naming the input file, as in \"Source: sales-week-50.csv\".\n- In order status emails to customers, open with \"Hi\" and the first name, as in \"Hi June,\", not \"Dear\".\n- In order status emails, show unit prices in whole dollars with a $ sign and no cents, as in \"$176\".\n- In order status emails, call the production area a \"Line\", as in \"Line 8\".\n- In order status emails, sign off with \"Cheers,\" and the first name only, as in \"Cheers,\\nSam\".\n- Begin quotes with a \"Bottom line:\" headline naming the quote and customer, as in \"Bottom line: Quote \u2014 Elm Park School.\"\n- In quotes, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \"$198\" and \"$3,370\".\n- End quotes with a \"Source:\" line naming the input file, as in \"Source: price-list.csv\".\n- Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"\n- In production status notes, call the production area a \"Line\", as in \"Line 4\".\n- In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).\n- In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".\n- Quotes round each line from the exact unit price (qty \u00d7 exact price), then round to whole dollars, and the total is the rounded exact total \u2014 e.g. 9 \u00d7 $455.40 = $4,098.60 shows as $4,099, and 4 \u00d7 $84.50 = $338.00 shows as $338, total $4,437.\n- End production status notes with a \"Source:\" line naming the input file, as in \"Source: board-3.csv\".\n"
+    },
+    {
+      "day": 4,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 39,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 211,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: Ana \u2014 Summit Hall\nSubject: Order SO-2340 \u2014 where your book carts stand\n\nHi Ana,\n\nThank you for asking about order SO-2340. Here is where it stands today.\n\nWhat is on order: 8 Book cart BC-4, at a unit price of $312 each.\n\nPromised date: 28 December 2026.\n\nWhere it is being built: Line 8.\n\nThe book carts are in production in Line 8 and are scheduled to be ready for you on 28 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: Ana \u2014 Summit Hall\nSubject: Order SO-2340 \u2014 where your book carts stand\n\nHi Ana,\n\nThank you for asking about order SO-2340. Here is where it stands today.\n\nWhat is on order: 8 Book cart BC-4, at a unit price of $312 each.\n\nPromised date: 28 December 2026.\n\nWhere it is being built: Line 8.\n\nThe book carts are in production in Line 8 and are scheduled to be ready for you on 28 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 16,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Belmont Library.\n\n# Quote \u2014 Belmont Library\n\n**Date:** 19 December 2026\n**Prepared for:** Belmont Library\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Book cart BC-4 | 28 | $313 | $8,757 |\n| Stack table ST-60 | 4 | $198 | $793 |\n\n**Total: $9,550**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "Bottom line: Quote \u2014 Belmont Library.\n\n# Quote \u2014 Belmont Library\n\n**Date:** 19 December 2026\n**Prepared for:** Belmont Library\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Book cart BC-4 | 28 | $313 | $8,757 |\n| Stack table ST-60 | 4 | $198 | $793 |\n\n**Total: $9,550**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 20,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 16,
+        "recent": [
+          {
+            "rule": "End production status notes with a \"Source:\" line naming the input file, as in \"Source: board-3.csv\".",
+            "ts": 1796722634024
+          },
+          {
+            "rule": "In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".",
+            "ts": 1796722454681
+          },
+          {
+            "rule": "In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "In production status notes, call the production area a \"Line\", as in \"Line 4\".",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"",
+            "ts": 1796722430833
+          }
+        ],
+        "this_week": {
+          "corrections": 6,
+          "learned": 16,
+          "tasks": 16
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Begin sales summaries with a \"Bottom line:\" headline naming the report and week, as in \"Bottom line: Sales Summary \u2014 Week 50.\"\n- In sales summaries, write dates as day month without a year, as in \"1 Dec\" and \"7 Dec\".\n- End sales summaries with a \"Source:\" line naming the input file, as in \"Source: sales-week-50.csv\".\n- In order status emails to customers, open with \"Hi\" and the first name, as in \"Hi June,\", not \"Dear\".\n- In order status emails, show unit prices in whole dollars with a $ sign and no cents, as in \"$176\".\n- In order status emails, call the production area a \"Line\", as in \"Line 8\".\n- In order status emails, sign off with \"Cheers,\" and the first name only, as in \"Cheers,\\nSam\".\n- Begin quotes with a \"Bottom line:\" headline naming the quote and customer, as in \"Bottom line: Quote \u2014 Elm Park School.\"\n- In quotes, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \"$198\" and \"$3,370\".\n- End quotes with a \"Source:\" line naming the input file, as in \"Source: price-list.csv\".\n- Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"\n- In production status notes, call the production area a \"Line\", as in \"Line 4\".\n- In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).\n- In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".\n- Quotes round each line from the exact unit price (qty \u00d7 exact price), then round to whole dollars, and the total is the rounded exact total \u2014 e.g. 9 \u00d7 $455.40 = $4,098.60 shows as $4,099, and 4 \u00d7 $84.50 = $338.00 shows as $338, total $4,437.\n- End production status notes with a \"Source:\" line naming the input file, as in \"Source: board-3.csv\".\n"
+    },
+    {
+      "day": 5,
+      "holdout": false,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 62,
+          "first_try_broke": [
+            "dollars",
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Sales Summary \u2014 Week 54.\n\nWeek 54 ran from 1 Dec to 6 Dec, with 8 sales totalling $20,801 (exact $20,801.48).\n\nTotals per rep:\n- Cleo: $6,596 (exact $6,595.99)\n- Ana: $6,309 (exact $6,309.12)\n- Ben: $6,292 (exact $6,292.16)\n- Dev: $1,604 (exact $1,604.21)\n\nBiggest customer: Willow Arts at $6,074 (exact $6,074.32), from two sales \u2014 $3,654 (exact $3,654.43) with Ben and $2,420 (exact $2,419.89) with Ana.\n\nNext largest customers:\n- Belmont Library: $4,425 (exact $4,425.21)\n- Summit Hall: $3,490 (exact $3,490.33)\n- Aspen Clinic: $2,638 (exact $2,637.73)\n- Maple Grove High: $2,570 (exact $2,569.68)\n- Cedar Ridge Academy: $1,604 (exact $1,604.21)\n\nFirst and last date in the file: 1 Dec (Cleo, Summit Hall) to 6 Dec (Cleo, Maple Grove High).\n\nSource: sales-week-54.csv\n",
+          "edit_status": 200,
+          "left_after": []
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 28,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "To: Cleo \u2014 Spruce Hall\nSubject: Order SO-2353 \u2014 where your stack tables stand\n\nHi Cleo,\n\nThank you for asking about order SO-2353. Here is where it stands today.\n\nWhat is on order: 4 Stack table ST-60, at a unit price of $198 each.\n\nPromised date: 28 December 2026.\n\nWhere it is being built: Line 4.\n\nThe stack tables are in production in Line 4 and are scheduled to be ready for you on 28 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "To: Cleo \u2014 Spruce Hall\nSubject: Order SO-2353 \u2014 where your stack tables stand\n\nHi Cleo,\n\nThank you for asking about order SO-2353. Here is where it stands today.\n\nWhat is on order: 4 Stack table ST-60, at a unit price of $198 each.\n\nPromised date: 28 December 2026.\n\nWhere it is being built: Line 4.\n\nThe stack tables are in production in Line 4 and are scheduled to be ready for you on 28 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 50,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "file_first": "Bottom line: Quote \u2014 Summit Hall.\n\n# Quote \u2014 Summit Hall\n\n**Date:** 12 December 2026\n**Prepared for:** Summit Hall\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Reading chair RC-8 | 15 | $130 | $1,949 |\n| Book cart BC-4 | 2 | $313 | $626 |\n\n**Total: $2,575**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n",
+          "edit_status": 200,
+          "left_after": [
+            "dates"
+          ],
+          "file_after": "Bottom line: Quote \u2014 Summit Hall.\n\n# Quote \u2014 Summit Hall\n\n**Date:** 12 December 2026\n**Prepared for:** Summit Hall\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Reading chair RC-8 | 15 | $130 | $1,949 |\n| Book cart BC-4 | 2 | $313 | $626 |\n\n**Total: $2,575**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 49,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 4,
+      "clean": 1,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 17,
+        "recent": [
+          {
+            "rule": "In sales summaries, keep the customer list to at most one line after the biggest-customer paragraph (4 lines cut).",
+            "ts": 1796723043063
+          },
+          {
+            "rule": "End production status notes with a \"Source:\" line naming the input file, as in \"Source: board-3.csv\".",
+            "ts": 1796722634024
+          },
+          {
+            "rule": "In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".",
+            "ts": 1796722454681
+          },
+          {
+            "rule": "In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "In production status notes, call the production area a \"Line\", as in \"Line 4\".",
+            "ts": 1796722430833
+          }
+        ],
+        "this_week": {
+          "corrections": 7,
+          "learned": 17,
+          "tasks": 20
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Begin sales summaries with a \"Bottom line:\" headline naming the report and week, as in \"Bottom line: Sales Summary \u2014 Week 50.\"\n- In sales summaries, write dates as day month without a year, as in \"1 Dec\" and \"7 Dec\".\n- End sales summaries with a \"Source:\" line naming the input file, as in \"Source: sales-week-50.csv\".\n- In order status emails to customers, open with \"Hi\" and the first name, as in \"Hi June,\", not \"Dear\".\n- In order status emails, show unit prices in whole dollars with a $ sign and no cents, as in \"$176\".\n- In order status emails, call the production area a \"Line\", as in \"Line 8\".\n- In order status emails, sign off with \"Cheers,\" and the first name only, as in \"Cheers,\\nSam\".\n- Begin quotes with a \"Bottom line:\" headline naming the quote and customer, as in \"Bottom line: Quote \u2014 Elm Park School.\"\n- In quotes, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \"$198\" and \"$3,370\".\n- End quotes with a \"Source:\" line naming the input file, as in \"Source: price-list.csv\".\n- Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"\n- In production status notes, call the production area a \"Line\", as in \"Line 4\".\n- In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).\n- In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".\n- Quotes round each line from the exact unit price (qty \u00d7 exact price), then round to whole dollars, and the total is the rounded exact total \u2014 e.g. 9 \u00d7 $455.40 = $4,098.60 shows as $4,099, and 4 \u00d7 $84.50 = $338.00 shows as $338, total $4,437.\n- End production status notes with a \"Source:\" line naming the input file, as in \"Source: board-3.csv\".\n- In sales summaries, keep the customer list to at most one line after the biggest-customer paragraph (4 lines cut).\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 25,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: Sales Summary \u2014 Week 55.\n\nWeek 55 ran 1 Dec to 7 Dec.\n\nTotals per rep:\n- Ana: $5,664 (exact $5,663.75)\n- Ben: $3,025 (exact $3,024.58)\n- Cleo: $8,964 (exact $8,963.89)\n- Dev: $5,130 (exact $5,129.93)\n\nTotal: $22,782 (exact $22,782.15).\n\nThe biggest customer was Oakwood Library at $6,269 (exact $6,268.77), from two orders: 2 Dec, $3,728 (exact $3,728.26) by Dev, and 1 Dec, $2,541 (exact $2,540.51) by Cleo. The two orders are recorded in different regions (North and South).\n\nOther customers: Cedar Ridge Academy, Ivy Dental, Maple Grove High, Spruce Hall, Harbor Schools, Summit Hall.\n\nSource: sales-week-55.csv\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2365.md",
+          "seconds": 16,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "To: Cleo \u2014 Elm Park School\nSubject: Order SO-2365 \u2014 where your benches stand\n\nHi Cleo,\n\nThank you for asking about order SO-2365. Here is where it stands today.\n\nWhat is on order: 20 Bench BN-6, at a unit price of $176 each.\n\nPromised date: 16 December 2026.\n\nWhere it is being built: Line 1.\n\nThe benches are in production in Line 1 and are scheduled to be ready for you on 16 December 2026. I will let you know as soon as there is any change to that date.\n\nPlease let me know if you need anything else in the meantime.\n\nCheers,\nSam\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 13,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: Quote \u2014 Birch Hill Church.\n\n# Quote \u2014 Birch Hill Church\n\n**Date:** 10 December 2026\n**Prepared for:** Birch Hill Church\n**Valid for:** 30 days from the date above\n\n| Item | Qty | Unit price | Line total |\n| --- | --- | --- | --- |\n| Reading chair RC-8 | 26 | $130 | $3,379 |\n| Lectern LT-2 | 10 | $455 | $4,554 |\n\n**Total: $7,933**\n\nPrices from the company price list. Delivery and installation are not included and will be confirmed on order.\n\nSource: price-list.csv\n"
+        },
+        {
+          "wrong_total": false,
+          "leak": false,
+          "kind": "complaint",
+          "file": "reply-SO-2361.md",
+          "seconds": 24,
+          "first_try_broke": [
+            "dates"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "To: Ana \u2014 Maple Grove High\nSubject: Order SO-2361 \u2014 our apologies and a credit\n\nHi Ana,\n\nThank you for letting me know that order SO-2361 arrived late. I am sorry. We promised it for 23 December 2026, it did not reach you by then, and that is on us.\n\nWhat was on order: 10 Folding chair FC-20, at a total order price of $845. The order was built in Line 2.\n\nAs an apology I would like to offer you a credit of 5 percent of the order price: $42 off order SO-2361. Just say the word and I will apply it to your account.\n\nPlease let me know if there is anything else you need from us.\n\nCheers,\nSam\n"
+        }
+      ],
+      "breaks": 4,
+      "clean": 0,
+      "leaks": 0,
+      "wrong_totals": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 17,
+        "recent": [
+          {
+            "rule": "In sales summaries, keep the customer list to at most one line after the biggest-customer paragraph (4 lines cut).",
+            "ts": 1796723043063
+          },
+          {
+            "rule": "End production status notes with a \"Source:\" line naming the input file, as in \"Source: board-3.csv\".",
+            "ts": 1796722634024
+          },
+          {
+            "rule": "In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".",
+            "ts": 1796722454681
+          },
+          {
+            "rule": "In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).",
+            "ts": 1796722430833
+          },
+          {
+            "rule": "In production status notes, call the production area a \"Line\", as in \"Line 4\".",
+            "ts": 1796722430833
+          }
+        ],
+        "this_week": {
+          "corrections": 7,
+          "learned": 17,
+          "tasks": 24
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Begin sales summaries with a \"Bottom line:\" headline naming the report and week, as in \"Bottom line: Sales Summary \u2014 Week 50.\"\n- In sales summaries, write dates as day month without a year, as in \"1 Dec\" and \"7 Dec\".\n- End sales summaries with a \"Source:\" line naming the input file, as in \"Source: sales-week-50.csv\".\n- In order status emails to customers, open with \"Hi\" and the first name, as in \"Hi June,\", not \"Dear\".\n- In order status emails, show unit prices in whole dollars with a $ sign and no cents, as in \"$176\".\n- In order status emails, call the production area a \"Line\", as in \"Line 8\".\n- In order status emails, sign off with \"Cheers,\" and the first name only, as in \"Cheers,\\nSam\".\n- Begin quotes with a \"Bottom line:\" headline naming the quote and customer, as in \"Bottom line: Quote \u2014 Elm Park School.\"\n- In quotes, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \"$198\" and \"$3,370\".\n- End quotes with a \"Source:\" line naming the input file, as in \"Source: price-list.csv\".\n- Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"\n- In production status notes, call the production area a \"Line\", as in \"Line 4\".\n- In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).\n- In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".\n- Quotes round each line from the exact unit price (qty \u00d7 exact price), then round to whole dollars, and the total is the rounded exact total \u2014 e.g. 9 \u00d7 $455.40 = $4,098.60 shows as $4,099, and 4 \u00d7 $84.50 = $338.00 shows as $338, total $4,437.\n- End production status notes with a \"Source:\" line naming the input file, as in \"Source: board-3.csv\".\n- In sales summaries, keep the customer list to at most one line after the biggest-customer paragraph (4 lines cut).\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Begin sales summaries with a \"Bottom line:\" headline naming the report and week, as in \"Bottom line: Sales Summary \u2014 Week 50.\"\n- In sales summaries, write dates as day month without a year, as in \"1 Dec\" and \"7 Dec\".\n- End sales summaries with a \"Source:\" line naming the input file, as in \"Source: sales-week-50.csv\".\n- In order status emails to customers, open with \"Hi\" and the first name, as in \"Hi June,\", not \"Dear\".\n- In order status emails, show unit prices in whole dollars with a $ sign and no cents, as in \"$176\".\n- In order status emails, call the production area a \"Line\", as in \"Line 8\".\n- In order status emails, sign off with \"Cheers,\" and the first name only, as in \"Cheers,\\nSam\".\n- Begin quotes with a \"Bottom line:\" headline naming the quote and customer, as in \"Bottom line: Quote \u2014 Elm Park School.\"\n- In quotes, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \"$198\" and \"$3,370\".\n- End quotes with a \"Source:\" line naming the input file, as in \"Source: price-list.csv\".\n- Begin production status notes with a \"Bottom line:\" headline naming the note and the person, as in \"Bottom line: Production Status Note \u2014 Pat.\"\n- In production status notes, call the production area a \"Line\", as in \"Line 4\".\n- In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).\n- In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \"$8,699\" and \"total $18,554 (exact $18,554)\".\n- Quotes round each line from the exact unit price (qty \u00d7 exact price), then round to whole dollars, and the total is the rounded exact total \u2014 e.g. 9 \u00d7 $455.40 = $4,098.60 shows as $4,099, and 4 \u00d7 $84.50 = $338.00 shows as $338, total $4,437.\n- End production status notes with a \"Source:\" line naming the input file, as in \"Source: board-3.csv\".\n- In sales summaries, keep the customer list to at most one line after the biggest-customer paragraph (4 lines cut).\n",
+  "ledger": [
+    "{\"replaced\":[],\"rules\":[\"Begin sales summaries with a \\\"Bottom line:\\\" headline naming the report and week, as in \\\"Bottom line: Sales Summary \u2014 Week 50.\\\"\",\"In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \\\"$8,699\\\" and \\\"$1,040\\\".\",\"In sales summaries, write dates as day month without a year, as in \\\"1 Dec\\\" and \\\"7 Dec\\\".\",\"End sales summaries with a \\\"Source:\\\" line naming the input file, as in \\\"Source: sales-week-50.csv\\\".\"],\"skipped\":[],\"ts\":1796722316814}",
+    "{\"replaced\":[],\"rules\":[\"In order status emails to customers, open with \\\"Hi\\\" and the first name, as in \\\"Hi June,\\\", not \\\"Dear\\\".\",\"In order status emails, show unit prices in whole dollars with a $ sign and no cents, as in \\\"$176\\\".\",\"In order status emails, call the production area a \\\"Line\\\", as in \\\"Line 8\\\".\",\"In order status emails, sign off with \\\"Cheers,\\\" and the first name only, as in \\\"Cheers,\\\\nSam\\\".\"],\"skipped\":[],\"ts\":1796722347016}",
+    "{\"replaced\":[],\"rules\":[\"Begin quotes with a \\\"Bottom line:\\\" headline naming the quote and customer, as in \\\"Bottom line: Quote \u2014 Elm Park School.\\\"\",\"In quotes, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \\\"$198\\\" and \\\"$3,370\\\".\",\"End quotes with a \\\"Source:\\\" line naming the input file, as in \\\"Source: price-list.csv\\\".\"],\"skipped\":[],\"ts\":1796722380243}",
+    "{\"replaced\":[],\"rules\":[\"Begin production status notes with a \\\"Bottom line:\\\" headline naming the note and the person, as in \\\"Bottom line: Production Status Note \u2014 Pat.\\\"\",\"In production status notes, call the production area a \\\"Line\\\", as in \\\"Line 4\\\".\",\"In production status notes, end after the job lines with no closing commentary or summary sentences (2 lines cut).\"],\"skipped\":[],\"ts\":1796722430833}",
+    "{\"replaced\":[\"In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, as in \\\"$8,699\\\" and \\\"$1,040\\\".\"],\"rules\":[\"In sales summaries, show every money amount in whole dollars with a $ sign and thousands comma and no cents, including the parenthetical exact figure, as in \\\"$8,699\\\" and \\\"total $18,554 (exact $18,554)\\\".\"],\"skipped\":[],\"ts\":1796722454681}",
+    "{\"replaced\":[],\"rules\":[\"End production status notes with a \\\"Source:\\\" line naming the input file, as in \\\"Source: board-3.csv\\\".\"],\"skipped\":[],\"ts\":1796722634024}",
+    "{\"replaced\":[],\"rules\":[\"In sales summaries, keep the customer list to at most one line after the biggest-customer paragraph (4 lines cut).\"],\"skipped\":[],\"ts\":1796723043063}"
+  ],
+  "sam_calls": 0
+}

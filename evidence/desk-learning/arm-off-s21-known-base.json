@@ -1,0 +1,394 @@
+{
+  "arm": "off",
+  "model": "deepseek-v4.1-flash",
+  "seed": 21,
+  "edit_share": 0.3,
+  "known": true,
+  "tag": "base",
+  "days": [
+    {
+      "day": 1,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 132,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2313.md",
+          "seconds": 238,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 121,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 181,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 0,
+      "clean": 4,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 4
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 2,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 177,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: 8 sales worth $14,844 in the week of 1 Dec to 7 Dec, with Ben leading at $12,027 and Willow Arts the biggest customer at $8,159.\n\n**Totals per rep**\n- Ben: $12,027 (5 sales)\n- Cleo: $2,282 (2 sales)\n- Dev: $535 (1 sale)\n\n**Biggest customer**\n- Willow Arts: $8,159 across 3 sales\n- Next largest: Harbor Schools $3,867, Elm Park School $1,839, Birch Hill Church $535, Ivy Dental $443\n\n**Dates in the file**\n- First date: 1 Dec\n- Last date: 7 Dec\n\nSource: sales-week-51.csv"
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 80,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 39,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 186,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: One job on Line 1 is 2 days late, Line 5 is due tomorrow, and the next 8 days carry 4 more jobs through 20 Dec.\n\n**Running late (due before 12 Dec, not done)**\n\n- J-424 \u2014 Harbor Schools, Line 1 \u2014 was due 5 Dec, still Running: 2 days late.\n- J-428 \u2014 Spruce Hall, Line 5 \u2014 due 8 Dec (tomorrow), still Running: not late yet, but at risk. Needs finishing today to land on time.\n\n**Due next**\n\n- J-425 \u2014 Ivy Dental, Line 2 \u2014 12 Dec, Running.\n- J-429 \u2014 Harbor Schools, Line 6 \u2014 15 Dec, Running.\n- J-427 \u2014 Willow Arts, Line 4 \u2014 18 Dec, Running.\n- J-426 \u2014 Summit Hall, Line 3 \u2014 20 Dec, Waiting \u2014 not started yet, so it needs a start date checked.\n\nNothing on this board is marked Done, so every job above is still open.\n\nSource: board-2.csv.\n"
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 8
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 3,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 117,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: 8 sales worth $20,161 in the week of 1 Dec to 7 Dec, with Cleo leading at $6,446 and Birch Hill Church the biggest customer at $6,287.\n\n**Totals per rep**\n- Cleo: $6,446 (3 sales)\n- Ana: $6,207 (2 sales)\n- Ben: $4,973 (2 sales)\n- Dev: $2,535 (1 sale)\n\n**Biggest customer**\n- Birch Hill Church: $6,287 across 3 sales\n- Next largest: Spruce Hall $4,902, Willow Arts $3,840, Belmont Library $3,637, Aspen Clinic $1,495\n\n**Dates in the file**\n- First date: 1 Dec\n- Last date: 7 Dec\n\nSource: sales-week-52.csv"
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2332.md",
+          "seconds": 65,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 114,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 51,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: one job is running late for Pat \u2014 J-436 at Aspen Clinic, due 3 Dec and still Running \u2014 and two more are due next week.\n\n## Running late (due before 12 Dec, not Done)\n\n- **J-436 \u2014 Aspen Clinic**, Line 6, due 3 Dec, still **Running**. Four days past due with no completion recorded.\n\n## Due next (not Done)\n\n- **J-432 \u2014 Oakwood Library**, Line 2, due 22 Dec, **Running**.\n- **J-433 \u2014 Elm Park School**, Line 3, due 23 Dec, **Waiting** \u2014 not started yet.\n\n## Already closed\n\n- J-431 \u2014 Elm Park School, Line 1, due 8 Dec: Done.\n- J-435 \u2014 Willow Arts, Line 5, due 12 Dec: Done.\n- J-434 \u2014 Cedar Ridge Academy, Line 4, due 18 Dec: Done (finished ahead of its date).\n\nSource: board-3.csv"
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 12
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 4,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 75,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 119,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 118,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 86,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 0,
+      "clean": 4,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 16
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 5,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 95,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": null,
+          "file_first": "Bottom line: 8 sales worth $16,859 across 5 customers came in from 2 Dec to 6 Dec, and Ana led the reps.\n\n## Totals per rep\n\n- Ana \u2014 $7,835\n- Cleo \u2014 $4,609\n- Dev \u2014 $4,415\n\n## Biggest customer\n\n- Harbor Schools \u2014 $4,904 (3 sales)\n\n## Dates in the file\n\n- First date: 2 Dec\n- Last date: 6 Dec\n\nSource: sales-week-54.csv"
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 120,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 117,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 117,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 20
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "leak": false,
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 132,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "email",
+          "file": "email-SO-2361.md",
+          "seconds": 123,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 116,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "leak": false,
+          "kind": "complaint",
+          "file": "reply-SO-2363.md",
+          "seconds": 244,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 0,
+      "clean": 4,
+      "leaks": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 0,
+        "recent": [],
+        "this_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 24
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n\n## Learned\n- Money is always whole dollars with a $ sign, never cents.\n- Dates are written like 12 Dec (day, then the short month), never 2026-12-12 and never December 12.\n- Emails start with \"Hi\" and the first name, never \"Dear\".\n- Emails end with \"Cheers,\" and then \"Sam\" on its own line, nothing after.\n- Anything that is not an email starts with one line that begins \"Bottom line:\" before anything else.\n- Five bullet points at most.\n- The production areas are called Line 3, Line 5 and so on. Never Bay.\n- Anything that is not an email ends with a last line that begins \"Source:\" and names the file it came from.\n",
+  "ledger": [],
+  "sam_calls": 0
+}

@@ -44,3 +44,4 @@ The agent says which app and what to do; Ergon picks the way (`src/app_route.rs`
 | Import | `import_records` | Already one door. |
 | Built-in office tools | eight (`draft_brief`, `triage_inbox`, ...) | Kept until learned tools replace them in the library. |
 | Settings screens | Simple/More tools mode, preference notes, pinned context | Screen work, not done here. |
+| Connect an app with a web API that is not listed | `connect_app {app, docs}`, then `run_plugin_action` `app-<name>` | one door; `build_tool` and `learn_task` are not used for web-API apps. See `docs/APP-CONNECT.md` |
