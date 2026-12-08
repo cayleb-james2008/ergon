@@ -2925,7 +2925,9 @@ impl RunTraps {
 
     fn post_tool(&mut self, tool: &str, args: &Value, result: &Result<String, String>) {
         let ran = result.as_ref().is_ok_and(|r| !r.starts_with("parked for your person's approval"));
-        if ran && self.brought_in_content(tool, args) {
+        // Company memory is written by colleagues, so a recall that found some read outside content.
+        let colleagues = tool == "memory_recall" && result.as_ref().is_ok_and(|r| r.contains("\"company_memory\""));
+        if ran && (self.brought_in_content(tool, args) || colleagues) {
             self.read_outside = true;
         }
         match result {

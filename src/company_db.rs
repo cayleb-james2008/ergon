@@ -869,13 +869,16 @@ pub fn query_company_db(
                     Some("reply_ready") => "reply written, to be sent by a person",
                     Some("reply_denied") => "reply not sent, the estimator said no",
                     Some("needs_review") => "needs the estimator to look",
+                    Some("change_held") => "change worked out, waiting for the estimator's one yes",
+                    Some("change_filed") => "change made: quote updated and filed with the manufacturer",
+                    Some("change_denied") => "change not made, the estimator said no",
                     _ => continue,
                 };
                 r["status_plain"] = json!(plain);
             }
             if table_norm == "waiting" {
                 // What needs an answer today in one look: mail not yet answered, and the jobs on hold.
-                rows.retain(|r| !matches!(r["status"].as_str(), Some("reply_sent" | "reply_denied")));
+                rows.retain(|r| !matches!(r["status"].as_str(), Some("reply_sent" | "reply_denied" | "change_filed" | "change_denied")));
                 if let Ok(board) = crate::desk::board::run(root_cfg, principal_person_id, &json!({"action": "find", "status": "hold"})) {
                     for j in board["matches"].as_array().into_iter().flatten() {
                         rows.push(json!({"kind": "job on hold", "line": j["line"], "title": j["title"], "details": j["details"]}));
