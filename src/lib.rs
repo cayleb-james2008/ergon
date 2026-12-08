@@ -3255,6 +3255,8 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
             Some("categorize") => "Filing a company file".to_string(),
+            Some("delete") => "Removing a company file".to_string(),
+            Some("restore") => "Putting a company file back".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
             _ => "Looking through the company files".to_string(),
         },

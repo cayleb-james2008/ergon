@@ -701,7 +701,20 @@ pub(super) fn try_route_files_and_audit(
         // The company files library: one shared drive on the box (src/shared_files.rs).
         ("GET", "/api/company/files") => {
             let role = auth::resolve_person_role(&state.cfg.data_dir, &person.id);
-            respond_json(stream, 200, &shared_files::listing(&state.cfg.data_dir, role, &person.id, &query_param(&req.query, "q").unwrap_or_default(), &query_param(&req.query, "category").unwrap_or_default()))
+            let mut listing = shared_files::listing(&state.cfg.data_dir, role, &person.id, &query_param(&req.query, "q").unwrap_or_default(), &query_param(&req.query, "category").unwrap_or_default());
+            listing["removed"] = json!(shared_files::removed(&state.cfg.data_dir, role, &person.id));
+            respond_json(stream, 200, &listing)
+        }
+        ("POST", "/api/company/files/restore") => {
+            let role = auth::resolve_person_role(&state.cfg.data_dir, &person.id);
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            match shared_files::restore(&state.cfg.data_dir, role, &person.id, body["path"].as_str().unwrap_or(""), body["removed_ms"].as_u64()) {
+                Ok(row) => {
+                    crate::filing::kick(&effective_cfg(state, runtime), &state.cfg.data_dir);
+                    respond_json(stream, 200, &row)
+                }
+                Err(e) => respond_err(stream, if e.starts_with("nothing removed") { 404 } else { 400 }, &e),
+            }
         }
         ("POST", "/api/company/files/category") => {
             let role = auth::resolve_person_role(&state.cfg.data_dir, &person.id);
@@ -765,7 +778,7 @@ pub(super) fn try_route_files_and_audit(
         ("DELETE", "/api/company/files") => {
             let role = auth::resolve_person_role(&state.cfg.data_dir, &person.id);
             match shared_files::delete(&state.cfg.data_dir, role, &person.id, &query_param(&req.query, "path").unwrap_or_default()) {
-                Ok(()) => respond_json(stream, 200, &json!({ "ok": true })),
+                Ok(removed) => respond_json(stream, 200, &json!({ "ok": true, "removed": removed })),
                 Err(e) => respond_err(stream, if e.contains("only the person") { 403 } else { 404 }, &e),
             }
         }

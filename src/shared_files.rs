@@ -4,7 +4,8 @@
 //! list, read, save and fetch files; people use the same files from the Library screen.
 //! Files sit under `<root>/company/files/<path>`; `<root>/company/files.json` records who saved each
 //! one and which roles may see it (none listed = everyone). Writing over or deleting a file keeps
-//! the old copy in `<root>/company/files-versions/`, so nothing a person's agent does is final.
+//! the old copy in `<root>/company/files-versions/`, and a deleted file is listed in
+//! `<root>/company/files-removed.json` for 30 days so it can be put back, so nothing a person's agent does is final.
 
 use crate::auth::Role;
 use crate::import;
@@ -77,14 +78,35 @@ fn parse_roles(v: &Value) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn keep_old(root: &Path, path: &str, full: &Path) {
-    if let Ok(bytes) = std::fs::read(full) {
-        let dest = base(root).join("files-versions").join(path).join(now_ms().to_string());
-        if let Some(dir) = dest.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(dest, bytes);
-    }
+/// Copies the file's current bytes into the versions folder; the copy's name (its key) when that worked.
+fn keep_old(root: &Path, path: &str, full: &Path) -> Option<String> {
+    let bytes = std::fs::read(full).ok()?;
+    let key = now_ms().to_string();
+    let dest = base(root).join("files-versions").join(path).join(&key);
+    std::fs::create_dir_all(dest.parent()?).ok()?;
+    std::fs::write(dest, bytes).ok().map(|_| key)
+}
+
+/// How long a deleted file can be put back.
+const KEEP_REMOVED_MS: u64 = 30 * 24 * 3600 * 1000;
+
+fn removed_path(root: &Path) -> PathBuf {
+    base(root).join("files-removed.json")
+}
+
+fn load_removed(root: &Path) -> Vec<Value> {
+    std::fs::read(removed_path(root)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn save_removed(root: &Path, gone: &[Value]) -> Result<(), String> {
+    let bytes = serde_json::to_vec(gone).map_err(|e| e.to_string())?;
+    crate::tools::atomic_write_bytes(&removed_path(root), &bytes).map_err(|e| format!("save removed list: {e}"))
+}
+
+fn removed_row(r: &Value) -> Value {
+    let path = r["path"].as_str().unwrap_or("");
+    json!({ "path": path, "name": path.rsplit('/').next().unwrap_or(path), "size": r["size"], "author": r["author"], "category": r["category"],
+            "removed_ms": r["removed_ms"], "removed_by": r["removed_by"] })
 }
 
 fn row(path: &str, e: &Value) -> Value {
@@ -156,20 +178,88 @@ pub fn write(root: &Path, role: Role, person: &str, path: &str, bytes: &[u8], ro
     Ok(row(&path, &e))
 }
 
-/// Take a file off the shelf (its last copy stays in the versions folder). Author or admin only.
-pub fn delete(root: &Path, role: Role, person: &str, path: &str) -> Result<(), String> {
+/// Take a file off the shelf, for 30 days: it is listed under `removed` and `restore` puts it back as it was.
+/// Author or admin only. Returns the removed entry.
+pub fn delete(root: &Path, role: Role, person: &str, path: &str) -> Result<Value, String> {
     let path = clean_path(path)?;
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut idx = load(root);
-    let e = idx.get(&path).filter(|e| can_see(e, role, person)).ok_or("no such file in the company files")?;
-    if !can_own(e, role, person) {
+    let e = idx.get(&path).filter(|e| can_see(e, role, person)).ok_or("no such file in the company files")?.clone();
+    if !can_own(&e, role, person) {
         return Err("only the person who saved this file, or an admin, can delete it".into());
     }
     let full = base(root).join("files").join(&path);
-    keep_old(root, &path, &full);
+    let version = if full.exists() { Some(keep_old(root, &path, &full).ok_or("could not keep a copy of that file, so it was not removed")?) } else { None };
+    let now = now_ms();
+    let mut gone: Vec<Value> = load_removed(root).into_iter().filter(|r| now.saturating_sub(r["removed_ms"].as_u64().unwrap_or(0)) < KEEP_REMOVED_MS).collect();
+    let mut rec = json!({ "path": path, "author": e["author"], "roles": e["roles"], "size": e["size"], "removed_ms": now, "removed_by": person });
+    for k in ["category", "cat_by"] {
+        rec[k] = e[k].clone();
+    }
+    if let Some(v) = version {
+        rec["version"] = json!(v);
+        gone.push(rec.clone());
+        save_removed(root, &gone)?;
+    }
     let _ = std::fs::remove_file(full);
     idx.remove(&path);
-    save(root, &idx)
+    save(root, &idx)?;
+    Ok(removed_row(&rec))
+}
+
+/// Files this person removed or may put back (their own, or any for an admin), newest first.
+pub fn removed(root: &Path, role: Role, person: &str) -> Vec<Value> {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let now = now_ms();
+    let mut rows: Vec<Value> = load_removed(root).iter().filter(|r| can_own(r, role, person) && now.saturating_sub(r["removed_ms"].as_u64().unwrap_or(0)) < KEEP_REMOVED_MS).map(removed_row).collect();
+    rows.reverse();
+    rows
+}
+
+/// A name for a restored file that nothing else uses: "a.txt" becomes "a (restored).txt", then "a (restored 2).txt".
+fn free_name(idx: &Index, path: &str) -> String {
+    let taken = |p: &str| idx.keys().any(|k| k == p || k.starts_with(&format!("{p}/")) || p.starts_with(&format!("{k}/")));
+    let (dir, file) = path.rsplit_once('/').map(|(d, f)| (format!("{d}/"), f)).unwrap_or((String::new(), path));
+    let (stem, ext) = file.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map(|(s, e)| (s, format!(".{e}"))).unwrap_or((file, String::new()));
+    let mut cand = path.to_string();
+    let mut n = 0;
+    while taken(&cand) {
+        n += 1;
+        cand = format!("{dir}{stem} (restored{}){ext}", if n > 1 { format!(" {n}") } else { String::new() });
+    }
+    cand
+}
+
+/// Puts a removed file back as it was (who saved it, who sees it, its category). `removed_ms` picks one of several removals
+/// of the same name; without it the latest. If the name has been used since, it comes back as "name (restored)".
+pub fn restore(root: &Path, role: Role, person: &str, path: &str, removed_ms: Option<u64>) -> Result<Value, String> {
+    let path = clean_path(path)?;
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut gone = load_removed(root);
+    let now = now_ms();
+    let at = gone.iter().rposition(|r| r["path"] == path.as_str() && removed_ms.is_none_or(|m| r["removed_ms"] == m) && can_own(r, role, person) && now.saturating_sub(r["removed_ms"].as_u64().unwrap_or(0)) < KEEP_REMOVED_MS)
+        .ok_or("nothing removed under that name that you can put back")?;
+    let rec = gone[at].clone();
+    let kept = base(root).join("files-versions").join(&path).join(rec["version"].as_str().unwrap_or(""));
+    let bytes = std::fs::read(kept).map_err(|_| "the removed copy is no longer there".to_string())?;
+    let mut idx = load(root);
+    let dest = free_name(&idx, &path);
+    let full = base(root).join("files").join(&dest);
+    if let Some(dir) = full.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    crate::tools::atomic_write_bytes(&full, &bytes).map_err(|e| format!("restore file: {e}"))?;
+    let mut e = json!({ "author": rec["author"], "roles": rec["roles"], "size": bytes.len(), "updated_ms": now, "updated_by": person });
+    for k in ["category", "cat_by"] {
+        if !rec[k].is_null() {
+            e[k] = rec[k].clone();
+        }
+    }
+    idx.insert(dest.clone(), e.clone());
+    save(root, &idx)?;
+    gone.remove(at);
+    save_removed(root, &gone)?;
+    Ok(row(&dest, &e))
 }
 
 /// Paths still waiting for a category, new arrivals first; `retry` also takes those filed by name while the model was
@@ -253,10 +343,11 @@ fn under_asked_category(root: &Path, role: Role, person: &str, args: &Value, sav
     Ok(json!({ "saved": saved }).to_string())
 }
 
-/// Agent tool `company_files`: list | read | write | save | get | delete | categorize.
+/// Agent tool `company_files`: list | read | write | save | get | delete | restore | categorize.
 pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &Value) -> Result<String, String> {
     let path = args["path"].as_str().unwrap_or("");
     match args["action"].as_str().unwrap_or("list") {
+        "list" if args["category"].as_str().is_some_and(|c| c.trim().eq_ignore_ascii_case("removed")) => Ok(json!({ "removed": removed(root, role, person) }).to_string()),
         "list" => Ok(listing(root, role, person, args["q"].as_str().unwrap_or(""), args["category"].as_str().unwrap_or("")).to_string()),
         "read" => {
             let (row, bytes) = read(root, role, person, path)?;
@@ -291,7 +382,12 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             crate::tools::atomic_write_bytes(&dest, &bytes).map_err(|e| e.to_string())?;
             Ok(json!({ "copied_to": dest.strip_prefix(&cfg.workspace_dir).unwrap_or(&dest).to_string_lossy() }).to_string())
         }
-        "delete" => delete(root, role, person, path).map(|_| json!({ "deleted": path }).to_string()),
+        "delete" => delete(root, role, person, path).map(|_| json!({ "deleted": path, "can_restore_for_30_days": true }).to_string()),
+        "restore" => {
+            let back = restore(root, role, person, path, None).map(|r| json!({ "restored": r }).to_string());
+            crate::filing::kick(cfg, root);
+            back
+        }
         "categorize" => {
             let choice = crate::filing::parse_choice(args["category"].as_str().unwrap_or(""))?;
             let filed = match args["table"].as_str() {
@@ -301,6 +397,6 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             crate::filing::kick(cfg, root);
             filed.map(|r| json!({ "filed": r }).to_string())
         }
-        other => Err(format!("unknown action \"{other}\": use list, read, write, save, get, delete or categorize")),
+        other => Err(format!("unknown action \"{other}\": use list, read, write, save, get, delete, restore or categorize")),
     }
 }

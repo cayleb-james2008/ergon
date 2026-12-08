@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { Calculator, ChartColumn, Check, ChevronRight, Database, FilePlus2, Folder, FolderInput, FolderOpen, IdCard, Image, Inbox, Lock, Mail, Receipt, Scale, ShoppingCart, Sparkles, Tag, Trash2, Truck, Users, type LucideIcon } from "lucide-react";
+import { Calculator, ChartColumn, Check, ChevronRight, Database, FilePlus2, Folder, FolderInput, FolderOpen, IdCard, Image, Inbox, Lock, Mail, Receipt, Scale, ShoppingCart, Sparkles, Tag, Trash2, Truck, Undo2, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { PinButton } from "@/components/PinButton";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, fileUploadBody, MAX_UPLOAD_BYTES } from "@/lib/api";
 
 type CompanyFile = { path: string; name: string; size: number; mtime_ms: number; ext: string; author?: string; roles?: string[]; category?: string | null };
+type Removed = { path: string; name: string; removed_ms: number; size?: number };
 type Table = { source: string; rows: number; category?: string | null; imported_ms?: number };
 
 /** Each category's picture; Ergon sends the names, so a new category just falls back to a folder. */
@@ -38,6 +39,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
   const [files, setFiles] = useState<CompanyFile[] | null>(null);
   const [tables, setTables] = useState<Table[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
+  const [removed, setRemoved] = useState<Removed[]>([]);
   const [own, setQ] = useState("");
   const tries = useRef(0);
   const keep = useRef<string | null>(null);
@@ -46,11 +48,12 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
   const pick = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
-    const r = await call<{ files?: CompanyFile[]; tables?: Table[]; categories?: string[] }>(`/api/company/files?q=${encodeURIComponent(q.trim())}`);
+    const r = await call<{ files?: CompanyFile[]; tables?: Table[]; categories?: string[]; removed?: Removed[] }>(`/api/company/files?q=${encodeURIComponent(q.trim())}`);
     if (!r.ok) return;
     setFiles(r.data.files ?? []);
     setTables(r.data.tables ?? []);
     setCategories(r.data.categories ?? []);
+    setRemoved(r.data.removed ?? []);
   }, [q]);
 
   useEffect(() => {
@@ -101,9 +104,20 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
     await load();
   };
 
+  // A put-back file returns with its saver, who can see it and its category; Ergon only re-files what had none.
+  const putBack = async (name: string, path: string, removed_ms: number) => {
+    tries.current = 0;
+    const r = await call<{ name?: string }>("/api/company/files/restore", { method: "POST", body: { path, removed_ms } });
+    if (r.ok) toast.success(r.data.name && r.data.name !== name ? `${name} is back as ${r.data.name}.` : `${name} is back.`);
+    else toast.error(r.error || `Could not put ${name} back.`);
+    await load();
+  };
+
+  // No question first: a removed file is kept for 30 days, so the toast carries the one-click undo.
   const remove = async (f: CompanyFile) => {
-    const r = await call(`/api/company/files?path=${encodeURIComponent(f.path)}`, { method: "DELETE" });
-    if (r.ok) toast.success(`${f.name} was removed.`);
+    const r = await call<{ removed?: Removed }>(`/api/company/files?path=${encodeURIComponent(f.path)}`, { method: "DELETE" });
+    const gone = r.ok ? r.data.removed : undefined;
+    if (r.ok) toast.success(`${f.name} was removed.`, { duration: 10000, action: gone ? { label: "Undo", onClick: () => void putBack(f.name, f.path, gone.removed_ms) } : undefined });
     else toast.error(r.error || "Could not remove that.");
     await load();
   };
@@ -202,6 +216,28 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
             </details>
           ))}
         </div>
+      )}
+      {removed.length > 0 && !q && (
+        <details className="group mt-2" data-testid="company-files-removed" onToggle={(e) => e.currentTarget.open && e.currentTarget.scrollIntoView({ block: "nearest", behavior: "smooth" })}>
+          <summary className="flex cursor-pointer list-none items-center gap-1 rounded-lg [&::-webkit-details-marker]:hidden">
+            <ChevronRight className="size-4 shrink-0 text-icon transition-transform group-open:rotate-90 motion-reduce:transition-none" strokeWidth={1.75} aria-hidden="true" />
+            <SectionTitle icon={Undo2} title="Recently removed" count={removed.length} as="h3" />
+          </summary>
+          <ul className="mt-2.5 divide-y divide-hairline rounded-xl border border-hairline bg-surface">
+            {removed.map((f) => (
+              <li key={`${f.path}:${f.removed_ms}`} className="flex items-center gap-2 py-2 pl-4 pr-2">
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="whitespace-normal break-words text-ui font-medium text-ink sm:truncate">{f.name}</span>
+                  <span className="text-sm text-ink-2">Removed {new Date(f.removed_ms).toLocaleDateString()} · kept for 30 days</span>
+                </span>
+                <Button variant="outline" size="sm" aria-label={`Put back ${f.name}`} onClick={() => void putBack(f.name, f.path, f.removed_ms)}>
+                  <Undo2 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  Put back
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );

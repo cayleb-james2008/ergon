@@ -26,6 +26,10 @@ It fills a fresh company box with 46 badly named files (`Copy of Book1.csv`, `sc
 - A person's own pick is never overwritten; "Let Ergon decide" hands the file back.
 - Installers and members cannot move tables, and the `[import:...]` note about a table is only readable by people who manage clients.
 
+## Removing a file is undoable
+
+Removing a company file asks nothing. A toast offers Undo; for 30 days the file waits under "Recently removed" (collapsed, at the bottom of the Files screen) with a Put back button, and the agent can list (`list` with category "removed") and `restore` it. It comes back with its saver, who sees it and its category; if its name was used meanwhile it returns as "name (restored)". Only the saver and admins see or restore it. Proof: `tests/shared_files.rs` (routes and agent tool, role limits, name reuse) and `frontend/e2e/files.mjs` (no question asked, one-click undo, list starts closed, put back, sizes and contrast). Agent restore on a plain request with the real model is checked in the lab by-screen pass.
+
 ## By-screen (browser, `frontend/e2e/files.mjs`, 12 of 12 pass)
 
 Desktop, phone and dark: groups appear without anyone choosing, a table reads as a table, the move menu marks the current category and works by keyboard, a long group shows twelve rows and "Show all 16" opens the rest, search finds by file name and by category name without a false "Nothing matches", all touch targets at least 44 px, no clipped text, no page errors. Screenshots are produced in `frontend/e2e/.out/files/`.

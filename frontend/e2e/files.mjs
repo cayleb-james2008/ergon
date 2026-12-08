@@ -129,6 +129,31 @@ try {
     return { pass: on === "scan-0007.txt" && stillOther === 0, detail: `focus on ${on}, still under Other ${stillOther}` };
   });
 
+  await step("removing a file asks nothing, is undone in one click, and waits in 'Recently removed'", async () => {
+    await p.getByTestId("company-files-input").setInputFiles([{ name: "temp-price-list.txt", mimeType: "text/plain", buffer: Buffer.from("prices") }]);
+    await group("Products & prices").waitFor({ timeout: 15000 });
+    await p.waitForFunction(() => !document.body.innerText.includes("Just added"), null, { timeout: 15000 });
+    await p.getByRole("button", { name: "Remove temp-price-list.txt" }).click();
+    const asked = (await p.getByRole("alertdialog").count()) + (await p.getByRole("dialog").count());
+    await p.getByRole("button", { name: "Undo" }).click();
+    await group("Products & prices").waitFor({ timeout: 8000 });
+    const undone = await inGroup("Products & prices", "temp-price-list.txt");
+    await p.getByRole("button", { name: "Remove temp-price-list.txt" }).click();
+    const section = p.getByTestId("company-files-removed");
+    await section.waitFor({ timeout: 8000 });
+    const closed = !(await section.evaluate((d) => d.open));
+    await section.locator("summary").click();
+    await p.getByRole("button", { name: "Put back temp-price-list.txt" }).waitFor();
+    const m = await p.evaluate(MEASURE);
+    await shot(p, "06-recently-removed");
+    await p.getByRole("button", { name: "Put back temp-price-list.txt" }).click();
+    await group("Products & prices").waitFor({ timeout: 8000 });
+    const back = await inGroup("Products & prices", "temp-price-list.txt");
+    const gone = await p.getByTestId("company-files-removed").count();
+    const fine = m.smallTargets === 0 && m.lowContrast === 0 && m.unnamed.length === 0;
+    return { pass: asked === 0 && undone && closed && back && gone === 0 && fine, detail: `questions ${asked}, undone ${undone}, list starts closed ${closed}, put back ${back}, list gone when empty ${gone === 0}, small ${m.smallTargets} ${m.smallSample.join("|")} low ${m.lowContrast} unnamed ${m.unnamed.join("|")}` };
+  });
+
   await step("search narrows across the groups, also by a category's name", async () => {
     const box = p.getByRole("searchbox", { name: "Search the library" });
     await box.fill("invoice");
