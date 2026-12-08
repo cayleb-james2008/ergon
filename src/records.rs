@@ -837,7 +837,7 @@ pub(crate) fn pattern_key(task: &str) -> String {
 /// work earns offers, and re-running an existing app does not count:
 /// an app's own template in the log is the app being used, not a new
 /// repeated request (counting it offered an app of an app run).
-pub fn refresh_offers(cfg: &Config, suite: &Suite, library: &Library) -> Vec<Value> {
+pub fn refresh_offers(cfg: &Config, _suite: &Suite, library: &Library) -> Vec<Value> {
     with_records_lock(&cfg.data_dir, || {
         let work_all = load_work(&cfg.data_dir);
         // The scan is over recent work only — the log grows forever,
@@ -901,37 +901,6 @@ pub fn refresh_offers(cfg: &Config, suite: &Suite, library: &Library) -> Vec<Val
                 }));
                 changed = true;
             }
-        }
-
-        // Rule 2: spreadsheets keep getting produced by hand.
-        let csv_count = work
-            .iter()
-            .filter(|e| {
-                e["files"]
-                    .as_array()
-                    .map(|files| files.iter().any(|f| f.as_str().map(|s| s.ends_with(".csv")).unwrap_or(false)))
-                    .unwrap_or(false)
-            })
-            .count();
-        let artefact_key = "artefact:csv".to_string();
-        if csv_count >= 3
-            && !known.contains(&artefact_key)
-            && !suite.installed.iter().any(|i| i == "expense-sheet")
-            && library.get("expense-sheet").is_some()
-        {
-            offers.push(json!({
-                "id": format!("o{ts}-{}", next_seq()),
-                "ts": ts,
-                "kind": "install_app",
-                "key": artefact_key,
-                "title": "You keep ending up with spreadsheets".to_string(),
-                "detail": format!(
-                    "{csv_count} finished jobs produced a spreadsheet. Add the Expense sheet app to your suite so the next one starts from a form, not a blank request?"
-                ),
-                "item_id": "expense-sheet",
-                "status": "pending",
-            }));
-            changed = true;
         }
 
         if changed {
