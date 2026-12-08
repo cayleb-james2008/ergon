@@ -2360,15 +2360,19 @@ fn system_prompt_for_session(
         }
     }
     let mut today_line = records::today_line(&cfg.data_dir, records::now_millis());
-    // What became of the requests asked in this chat comes from the record, never from memory of the chat.
-    if let Some(tid) = thread_id.map(str::trim).filter(|s| !s.is_empty()) {
-        for d in records::load_decisions(&cfg.data_dir).iter().filter(|d| d["thread_id"].as_str() == Some(tid)).rev().take(5) {
-            let said = match d["status"].as_str() {
-                Some("approved") => "YES",
-                Some("denied") => "NO",
-                _ => continue,
-            };
-            today_line.push_str(&format!("\nYour person answered {said} to \"{}\": {}", truncate(d["summary"].as_str().unwrap_or(""), 120), truncate(d["outcome"].as_str().unwrap_or(""), 160)));
+    // What became of the requests asked recently comes from the record, never from memory of a chat.
+    {
+        let now = records::now_millis();
+        let mut asked: Vec<Value> = records::load_decisions(&cfg.data_dir).into_iter().filter(|d| now.saturating_sub(d["ts"].as_u64().unwrap_or(0)) < 7 * 86_400_000).collect();
+        asked.sort_by_key(|d| d["resolved_ts"].as_u64().or(d["ts"].as_u64()).unwrap_or(0));
+        for d in asked.iter().rev().take(6) {
+            let what = truncate(d["summary"].as_str().unwrap_or(""), 120);
+            match d["status"].as_str() {
+                Some("approved") => today_line.push_str(&format!("\nYour person answered YES to \"{what}\": {}", truncate(d["outcome"].as_str().unwrap_or(""), 160))),
+                Some("denied") => today_line.push_str(&format!("\nYour person answered NO to \"{what}\": nothing was done, and it is NOT waiting any more")),
+                Some("pending") => today_line.push_str(&format!("\nStill waiting for your person's answer: \"{what}\"")),
+                _ => {}
+            }
         }
     }
     let computer_line = desktop_control::list_nodes_for(&root_dir, &person_id, false)
