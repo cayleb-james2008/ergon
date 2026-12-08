@@ -2,6 +2,10 @@
 
 Newest first. DeepSeek V4.1 Flash throughout.
 
+## Round 8: the final code (8c90cc6), two data sets
+
+Baseline for the second data set (seed 11, learning off, hand edits only, older build b294a72): 61 habits broken, 0 of 24 tasks clean (by day 18, 7, 10, 5, 9, 12). All 6 quote totals right. No "Cheers" on any of the 17 non-email documents. The learner runs on the final code follow.
+
 ## Round 7: the same test with the learner fixed (b294a72)
 
 Round 5's hand-edit Sam again, same seed and days, with build b294a72 (the three fixes, chat reader removed). `--arm learn --edit-share 1.0`. Compare with round 5's two arms below. One run.
