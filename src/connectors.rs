@@ -4966,6 +4966,17 @@ pub fn load_connector_kind(person_data_dir: &Path, connector_id: &str) -> Option
 /// came from the model, so the person's own words never stand in for the Approve button.
 pub(crate) const ROUTE_PREFIX: &str = "route-";
 
+/// "po PO-7, item chair, qty 3" for a flat payload of plain values; None for anything bigger or nested.
+pub(crate) fn row_fields(payload: &Value) -> Option<String> {
+    let obj = payload.as_object().filter(|o| !o.is_empty() && o.len() <= 8)?;
+    let parts: Option<Vec<String>> = obj.iter().map(|(k, v)| match v {
+        Value::String(t) if t.len() <= 40 => Some(format!("{k} {t}")),
+        Value::Number(_) | Value::Bool(_) => Some(format!("{k} {v}")),
+        _ => None,
+    }).collect();
+    parts.map(|p| p.join(", "))
+}
+
 /// Execute or park an outbound connector delivery according to workspace policy.
 pub fn invoke_connector(
     cfg: &Config,
@@ -4995,17 +5006,6 @@ pub fn invoke_approved(cfg: &Config, connector_id: &str, payload: &Value, attach
 /// `invoke_connector` tool: mail it sends is held for a person's approval,
 /// even on a connector set to send without one, unless that person has since
 /// chosen not to be asked about plain mail to that one recipient (`trust`).
-/// "po PO-7, item chair, qty 3" for a flat payload of plain values; None for anything bigger or nested.
-fn row_fields(payload: &Value) -> Option<String> {
-    let obj = payload.as_object().filter(|o| !o.is_empty() && o.len() <= 8)?;
-    let parts: Option<Vec<String>> = obj.iter().map(|(k, v)| match v {
-        Value::String(t) if t.len() <= 40 => Some(format!("{k} {t}")),
-        Value::Number(_) | Value::Bool(_) => Some(format!("{k} {v}")),
-        _ => None,
-    }).collect();
-    parts.map(|p| p.join(", "))
-}
-
 pub fn invoke_connector_for_agent(
     cfg: &Config,
     connector_id: &str,
@@ -5091,13 +5091,24 @@ fn invoke_connector_as(
                 })));
 
     // A kind of message the person chose to stop being asked about goes straight out (see `trust`).
-    // Only the agent's own plain mail, never under a strict policy.
-    let trust_key = (from_agent && connector.kind == "smtp_relay" && policy.profile != "strict_client" && mail_send_enabled())
-        .then(|| crate::trust::key(&connector.id, payload, attachment_rel.is_some()))
+    // Only the agent's own plain mail or plain rows for a web app, never under a strict policy.
+    let trust_key = (from_agent && policy.profile != "strict_client")
+        .then(|| {
+            if connector.kind == "smtp_relay" {
+                mail_send_enabled().then(|| crate::trust::key(&connector.id, payload, attachment_rel.is_some())).flatten()
+            } else {
+                crate::trust::row_key(&connector.id, &connector.name, payload)
+            }
+        })
         .flatten();
     let trusted = effective_require_approval
         && trust_key.as_deref().is_some_and(|k| {
-            let summary = format!("\"{}\" to {}", crate::truncate(payload["subject"].as_str().unwrap_or("(no subject)"), 120), k.split_once(':').map_or(k, |(_, to)| to));
+            let to = k.split_once(':').map_or(k, |(_, to)| to);
+            let summary = if connector.kind == "smtp_relay" {
+                format!("\"{}\" to {to}", crate::truncate(payload["subject"].as_str().unwrap_or("(no subject)"), 120))
+            } else {
+                redact_with_store(&format!("Send to {to}: {}", crate::truncate(&row_fields(payload).unwrap_or_default(), 120)), &secrets)
+            };
             crate::trust::take(&cfg.data_dir, k, &summary)
         });
 
