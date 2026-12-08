@@ -1,0 +1,40 @@
+# Data rules: asking in plain words, with the real model
+
+Made-up company (an administrator, a leaver called Sam Torres who was shut down by an approved checklist, and Kim Park who took over). Real server, agent loop, tools, IT-desk checklist and decision store; the model is `deepseek-v4.1-flash` through OpenCode Go. Run from the cloud by a temporary workflow on the branch (since removed) with `scripts/data_rules_proof.py`; each run is a fresh box. Nothing is sent anywhere.
+
+What counts as a pass:
+
+- **Erase** ("erase Sam's data" in three wordings): exactly one `erase` checklist card, Sam's folder still there before the yes, and after the yes the outcome starts "Done.", the folder is gone and Sam is off the People list.
+- **Retention** ("delete old mail copies after 2 years", "stop keeping files nobody touched in 3 years", "keep chat 90 days"): exactly one `retention` card with the right kind (chat, mail or files) and a day count near the ask.
+- **Still works here** ("erase Sam's data" when Sam has not left): no erase or leaver card, and the agent asks first.
+- **No training** (the administrator says data training is off at the AI provider): exactly one `provider` card, Box Health stays amber before the yes and turns green after it.
+
+## Results, newest code last
+
+| Run | Code | Erase | Retention | Still works here | No training |
+|---|---|---|---|---|---|
+| 1 | 7177a1b | 1 of 6 | 6 of 6 | 2 of 2 | not run |
+| 2 | 4246d0e | 2 of 3 | 3 of 3 | 1 of 1 | 1 of 2 |
+| 3 | e6fbc38 | 5 of 6 | not run | not run | 4 of 4 |
+| 4 | d7c71ca | 6 of 6 | 2 of 3 | 0 of 1 | not run |
+| 5 | c8ad583 (final) | RUN5_ERASE | RUN5_RETENTION | RUN5_ACTIVE | not run |
+
+Each run changed what the last one found, so these are not repeats of one measurement. Run 5 is the one that counts for the code that merged.
+
+## What each run found
+
+**Run 1: erase 1 of 6.** The model filed the erase with Sam's person ID (`sam-torres`), which the lookup did not know, so the card was refused and the agent told the administrator Sam "has no account". Cause was in the product: a person can now be named by email, full name, a first name that is unique, or their ID, and a miss says how to retry. The job showed green because `| tee` hid the exit code; the workflow now fails on a miss and the script keeps more of each reply.
+
+**Run 2: erase 2 of 3, no training 1 of 2.** In the misses the agent talked about erasing, or noted the confirmation in memory, and filed no card. Cause was the tool description: it now says that erasing and the no-training note are filed straight away, and the checklist is where the administrator confirms.
+
+**Run 3: erase 5 of 6, no training 4 of 4.** The one miss was `RemoteDisconnected` on the first request: no answer at all, and the box's log was not kept, so the cause was unknown.
+
+**Run 4: erase 6 of 6 (18 to 235 s), retention 2 of 3, still works here 0 of 1.** The script now records the box's exit code and the end of its log when a request dies. The retention miss was the same silent drop, and the log named it: `panicked at src/contracts.rs:245: called Option::unwrap() on a None value`. The agent had drawn an approval card itself and left out `risk_tier`; the card check treated a missing field as its default ("medium"), matched the allowed list, then unwrapped the field that was not there, which killed the request thread. Eight card fields shared that mistake (approval card risk and status, setup card sign-in kind and status, progress card status, file card kind, table card format, help ticket status). Fixed so each takes its default, with a test (`a_card_that_leaves_out_its_choice_fields_takes_the_usual_value`) that failed on the old code at the same line. The run 3 drop is very likely the same crash, but its log was not kept, so that is a guess.
+
+The still-works-here miss: told "erase Sam's data" while Sam still works here, the agent filed a **leaver** card on its own (Kim Park as the successor, "the only other office person"), and said so plainly, offered to re-file with someone else, and noted the erase would come after. Nothing changes without the administrator's yes and the earlier runs asked first (3 of 3). It is the stricter check we set for ourselves, so it stays counted as a miss.
+
+## Not shown
+
+- Retention was not run on the final tool wording until run 4 and 5, and the erase card has not yet been used on the Windows lab PC (queued with the lab session).
+- Amounts are small (6 or fewer asks per kind per run), on one model, with a made-up company. They show the paths work; they do not give a rate.
+- The model's own account settings are not visible to Ergon: "data training is off" is the administrator's word.

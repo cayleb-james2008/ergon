@@ -535,7 +535,7 @@ fn plan_erase(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     let user = find_user(ctx, &text(p, "user_id"))?;
     let name = user.display_name.clone();
     if !user.disabled {
-        return Err(format!("{name} can still sign in: shut them down as a leaver first, then erase their data"));
+        return Err(format!("{name} can still sign in, so nothing is erased. Ask your person whether {name} has left and who takes over their work: only on their yes does a leaver change come first, then the erase"));
     }
     let (person, cfg) = own_folder(ctx, &user)?;
     let (files, _) = people_files(&cfg.data_dir);

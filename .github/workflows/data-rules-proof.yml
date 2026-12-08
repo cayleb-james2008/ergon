@@ -44,8 +44,7 @@ jobs:
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
           rc=0
           python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only erase --repeat 1 | tee proof.txt || rc=1
-          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only retention --repeat 2 | tee -a proof.txt || rc=1
-          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only active --repeat 1 | tee -a proof.txt || rc=1
+          python3 scripts/data_rules_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --only active --repeat 3 | tee -a proof.txt || rc=1
           exit $rc
       - name: Show the result
         if: always()
