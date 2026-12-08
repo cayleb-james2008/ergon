@@ -1035,7 +1035,7 @@ pub fn try_route_manage(
                 .into_iter()
                 .map(|b| b.to_json())
                 .collect::<Vec<_>>();
-            let experiments = crate::growth_engine::load_experiments(&root_cfg.data_dir)
+            let experiments = crate::growth_engine::experiments_for(&root_cfg.data_dir, &person.id)
                 .into_iter()
                 .map(|e| e.to_json())
                 .collect::<Vec<_>>();

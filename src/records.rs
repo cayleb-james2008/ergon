@@ -970,21 +970,27 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     let today = date_string_local(now);
     let work = load_work(&cfg.data_dir);
     let decisions = load_decisions(&cfg.data_dir);
-    // A run that parked a decision ended, but its job waits on the
-    // person: not finished until the decision is settled. Same rule as
-    // the paper: any pending decision, matched by its thread.
-    let waiting: Vec<&str> = decisions
+    // A run that parked a decision ended, but its job waits on the person: not finished until the
+    // decision is settled. That job is the first to end in its chat after the question was put;
+    // holding the whole chat instead hid everything behind one forgotten yes.
+    let waiting: Vec<usize> = decisions
         .iter()
         .filter(|d| d["status"].as_str() == Some("pending"))
-        .filter_map(|d| d["thread_id"].as_str().filter(|t| !t.is_empty()))
+        .filter_map(|d| {
+            let thread = d["thread_id"].as_str().filter(|t| !t.is_empty())?;
+            let asked = d["ts"].as_u64().unwrap_or(0);
+            work.iter().position(|e| e["thread_id"] == thread && e["ts"].as_u64().unwrap_or(0) >= asked)
+        })
         .collect();
     // Only finished work counts as finished in the brief — a run
     // that stopped early is visible in Today, not celebrated here.
     let recent: Vec<&Value> = work
         .iter()
+        .enumerate()
+        .filter(|(i, _)| !waiting.contains(i))
+        .map(|(_, e)| e)
         .filter(|e| e["finished"].as_bool() != Some(false))
         .filter(|e| e["answered"].as_bool() != Some(true))
-        .filter(|e| !e["thread_id"].as_str().is_some_and(|t| waiting.contains(&t)))
         .filter(|e| now.saturating_sub(e["ts"].as_u64().unwrap_or(0)) <= 48 * 3_600_000)
         .collect();
     let quality_bars = crate::quality_bar::load_quality_bars(&cfg.data_dir);

@@ -297,7 +297,7 @@ export function Today({
                     key={o.id}
                     icon={Lightbulb}
                     title="Would this help?"
-                    detail={`${scrubUserText(o.title)}. ${scrubUserText(o.detail)}`}
+                    detail={`${scrubUserText(o.title).replace(/^Would this help\?\s*/, "")}. ${scrubUserText(o.detail)}`}
                     yes="Yes, use it"
                     no="No thanks"
                     onYes={() => answer(`${path}/accept`)}

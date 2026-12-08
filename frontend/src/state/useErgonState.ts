@@ -67,6 +67,7 @@ import {
   type UiCard,
   type UiCardActionPayload,
 } from "@/lib/v050";
+import { answerAfterCutOff } from "@/lib/cutOff";
 import { visibleStreamText } from "../lib/streamText";
 import { openSharedStream } from "../lib/sharedStream";
 import { announce } from "@/lib/announce";
@@ -324,7 +325,7 @@ export function useErgonState() {
       }
       landedRef.current = true;
       setBooted(true);
-      if (b.main_thread) {
+      if (b.main_thread && threadIdRef.current === "main") {
         setThreadId(b.main_thread.id || "main");
         if (Array.isArray(b.main_thread.messages)) {
           // Keep each message's id when the saved copy lands, so the streamed answer settles in place instead of remounting.
@@ -787,6 +788,25 @@ export function useErgonState() {
         });
       }
 
+      // No reply from Ergon itself (link dropped, or the proxy answered for a restarting server).
+      if (!res.ok && (res.status === 0 || (res.status >= 502 && res.status <= 504) || (res.status === 404 && !res.error))) {
+        setThoughts((prev) => prev.map((t) => ({ ...t, text: "The connection dropped. Checking on it..." })));
+        const chat = await answerAfterCutOff(
+          async () => {
+            const r = await call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(threadId)}`);
+            return r.ok ? (r.data.messages ?? []) : null;
+          },
+          text,
+          messages.filter((m) => m.role === "user" && m.content === text).length,
+        );
+        if (chat) {
+          setMessages(savedChatMessages(chat));
+          setBusy(false);
+          setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+          return;
+        }
+      }
+
       if (!res.ok) {
         setBusy(false);
         setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
@@ -820,7 +840,7 @@ export function useErgonState() {
         announce("Agent reply ready");
       }
     },
-    [attachments, draft, threadId]
+    [attachments, draft, messages, threadId]
   );
 
   // Signed in from a chat card: pick the task back up, no need to ask again.
@@ -916,8 +936,10 @@ export function useErgonState() {
             }))
           );
         }
-        const label =
-          payload.action === "approve"
+        const failed = r.data.card?.kind === "PermissionGateCard" && r.data.card.status === "failed";
+        const label = failed
+          ? "It did not go through."
+          : payload.action === "approve"
             ? "Action approved."
             : payload.action === "deny"
               ? "Action held."
@@ -926,10 +948,19 @@ export function useErgonState() {
                   ? "File put back."
                   : "Selection saved."
                 : "Updated card.";
-        toast.success(label);
+        (failed ? toast.error : toast.success)(label);
         announce(label);
         // The server rewrites the "not deleted yet" note once settled; reload to show it.
-        if (payload.action === "approve" || payload.action === "deny") void loadBootstrap();
+        if (payload.action === "approve" || payload.action === "deny") {
+          void loadBootstrap();
+          // The bootstrap carries the main chat only: a side chat is read again so what happened shows there too.
+          const id = threadIdRef.current;
+          if (id !== "main") {
+            void call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`).then((t) => {
+              if (t.ok && threadIdRef.current === id) setMessages(savedChatMessages(t.data.messages ?? []));
+            });
+          }
+        }
         return true;
       }
       toast.error(r.error || "Could not submit card action.");
@@ -1145,7 +1176,23 @@ export function useErgonState() {
     return null;
   }, []);
 
+  /** Open one of the person's chats (the sidebar's Chat list), or start a new one. */
+  const openThread = useCallback(async (id: string) => {
+    const r = await call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`);
+    if (!r.ok) { toast.error("That chat did not open. Please try again."); return; }
+    threadIdRef.current = id;
+    setThreadId(id);
+    setMessages(savedChatMessages(r.data.messages ?? []));
+  }, []);
+  const newChat = useCallback(async () => {
+    const r = await call<{ id?: string }>("/api/threads", { method: "POST", body: {} });
+    if (r.ok && r.data.id) await openThread(r.data.id);
+    else toast.error("Could not start a new chat. Please try again.");
+  }, [openThread]);
+
   return {
+    openThread,
+    newChat,
     auth,
     authLoading,
     reloadAuth: loadBootstrap,

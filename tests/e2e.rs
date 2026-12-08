@@ -2137,7 +2137,7 @@ fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
     let cfg = test_config(&root, None, "http://127.0.0.1:9/v1".to_string());
     let site = cfg.workspace_dir.join("website");
     std::fs::create_dir_all(site.join("css")).unwrap();
-    std::fs::write(site.join("index.html"), "<h1>Hello RHL</h1>").unwrap();
+    std::fs::write(site.join("index.html"), "<h1>Hello Harbor</h1>").unwrap();
     std::fs::write(site.join("css").join("a.css"), "h1{color:red}").unwrap();
     std::fs::write(cfg.workspace_dir.join("secret.txt"), "private").unwrap();
     let port = start_app(cfg);
@@ -2146,9 +2146,9 @@ fn the_website_preview_serves_the_agents_pages_and_nothing_outside() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("\"exists\":true"), "{body}");
     let (status, body) = http(port, "GET", "/api/site/preview/index.html", None);
-    assert_eq!((status, body.as_str()), (200, "<h1>Hello RHL</h1>"));
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello Harbor</h1>"));
     let (status, body) = http(port, "GET", "/api/site/preview/", None);
-    assert_eq!((status, body.as_str()), (200, "<h1>Hello RHL</h1>"), "a folder shows its index page");
+    assert_eq!((status, body.as_str()), (200, "<h1>Hello Harbor</h1>"), "a folder shows its index page");
     assert_eq!(http(port, "GET", "/api/site/preview/css/a.css", None).0, 200);
     for evil in ["../secret.txt", "..%2Fsecret.txt", "css/../../secret.txt", ".git/config"] {
         let (status, body) = http(port, "GET", &format!("/api/site/preview/{evil}"), None);
@@ -3125,6 +3125,26 @@ fn a_stuck_goal_is_stopped_with_the_question_not_called_finished() {
     assert!(goals.contains("\"stopped\""), "{goals}");
 }
 
+/// A job that walked the same dead end in three runs is told to leave it at the second failure of the fourth.
+#[test]
+fn a_dead_end_hit_in_three_runs_is_called_out_in_the_fourth() {
+    let root = test_root("dead-end");
+    let read = |i: usize| json!({"tool": "write_file", "args": {"content": format!("q3 {i}")}}).to_string();
+    let done = json!({"done": true, "summary": "The Q3 sheet could not be made."}).to_string();
+    let replies = (0..4).flat_map(|run| (0..3).map(move |i| read(run * 10 + i)).chain([done.clone()])).collect();
+    let stub = start_stub_model(replies);
+    let port = start_app(test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port)));
+    for _ in 0..4 {
+        let (status, body) = chat(port, "Compare with Q3");
+        assert_eq!(status, 200, "{body}");
+    }
+    let requests = stub.raw_requests.lock().unwrap();
+    let told: Vec<bool> = requests.iter().map(|r| r.contains("hit this dead end")).collect();
+    assert!(!told[..12].contains(&true) && told[12..].contains(&true), "{told:?}");
+    // From the second run on, the note from the earlier ones is in front of the agent.
+    assert!(requests[4].contains("failed 3 times") && !requests[0].contains("failed 3 times"), "{}", requests[4]);
+}
+
 /// A goal that uses up its steps once ended in its own thread only: the person watching the main chat saw nothing.
 #[test]
 fn a_goal_that_runs_out_of_steps_says_so_in_the_main_chat() {
@@ -3785,6 +3805,35 @@ fn a_run_waiting_on_a_decision_is_not_finished_in_the_brief() {
         assert!(f["thread_id"].as_str().is_some() && f["ts"].as_u64().is_some(), "{brief}");
     }
     assert_eq!(v["stopped"], json!([]), "{brief}");
+}
+
+/// A person keeps one chat for everything: a question still open holds the job that asked it, not the rest.
+#[test]
+fn an_open_question_holds_only_the_job_that_asked_it() {
+    let root = test_root("e4_one_chat");
+    let stub = start_stub_model(vec![
+        json!({"tool": "write_document", "args": {"title": "Before", "sections": ["a"]}}).to_string(),
+        json!({"done": true, "summary": "Before is written."}).to_string(),
+        json!({"tool": "delete_file", "args": {"path": "old.txt"}}).to_string(),
+        json!({"done": true, "summary": "The deletion of old.txt is waiting for your approval."}).to_string(),
+        json!({"tool": "write_document", "args": {"title": "After", "sections": ["b"]}}).to_string(),
+        json!({"done": true, "summary": "After is written."}).to_string(),
+    ]);
+    let cfg = test_config(&root, Some("test-key"), format!("http://127.0.0.1:{}/v1", stub.port));
+    use_strict_workspace(&cfg);
+    std::fs::write(cfg.workspace_dir.join("old.txt"), "old").unwrap();
+    let port = start_app(cfg);
+    let (status, body) = chat(port, "Write the first document");
+    assert_eq!(status, 200, "{body}");
+    let tid = serde_json::from_str::<Value>(&body).unwrap()["id"].clone();
+    for ask in ["Delete old.txt", "Write the second document"] {
+        let (status, body) = http(port, "POST", "/api/chat", Some(&json!({"message": ask, "thread_id": tid}).to_string()));
+        assert_eq!(status, 200, "{body}");
+    }
+    let (_, brief) = http(port, "GET", "/api/brief", None);
+    let v: Value = serde_json::from_str(&brief).unwrap();
+    let tasks: Vec<&str> = v["finished"].as_array().unwrap().iter().filter_map(|f| f["task"].as_str()).collect();
+    assert_eq!(tasks, ["Write the second document", "Write the first document"], "{brief}");
 }
 
 /// Starts a server with an explicit gate token and extra allowed Host names
