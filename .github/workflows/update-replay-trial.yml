@@ -1,8 +1,7 @@
 name: update-replay-trial
 
-# TEMPORARY: removed from the branch before it merges. Real-AI proof that a new version is tried on the company's
-# own work first: a build with a planted fault must be held, a clean build must install. One push runs it once.
-# The second job only builds the same pair for Windows (and the installer) so the lab PC can be shown the same thing.
+# TEMPORARY: removed from the branch before it merges. Builds a good version, its installer and a version with a
+# planted fault for Windows, so the lab PC can be shown that a new version is tried on the company's own work first.
 on:
   push:
     branches: [claude/project-thread-skutlp]
@@ -11,65 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  trial:
-    name: A planted fault is held, a clean build installs
-    if: github.repository == 'cayleb-james2008/ergon'
-    runs-on: ubuntu-latest
-    timeout-minutes: 80
-    env:
-      ERGON_NO_OPEN: "1"
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal && rustup default stable
-      - name: Reuse the build cache
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-real-model-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-assets-
-            ${{ runner.os }}-cargo-linux-
-      - name: Build the good version
-        run: |
-          cargo build --locked --bin ergon
-          cp target/debug/ergon "$RUNNER_TEMP/good" && strip "$RUNNER_TEMP/good"
-      - name: Build the same version with a planted fault in reading (read_file shows only the first 3 lines)
-        run: |
-          test "$(grep -c 'Ok(page_text(&content, rel, offset))' src/tools.rs)" = 1
-          perl -0pi -e 's/Ok\(page_text\(&content, rel, offset\)\)/Ok(page_text(&content.lines().take(3).collect::<Vec<_>>().join("\\n"), rel, offset))/' src/tools.rs
-          git diff --stat src/tools.rs
-          cargo build --locked --bin ergon
-          cp target/debug/ergon "$RUNNER_TEMP/reads" && strip "$RUNNER_TEMP/reads"
-          git checkout src/tools.rs
-      - name: Build the same version with a planted fault in saving (write_file keeps only the first 2 lines)
-        run: |
-          test "$(grep -c 'atomic_write_bytes(&full, content.as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;' src/tools.rs)" = 1
-          perl -0pi -e 's/atomic_write_bytes\(&full, content\.as_bytes\(\)\)\.map_err\(\|e\| format!\("write_file \{rel\}: \{e\}"\)\)\?;/atomic_write_bytes(&full, content.lines().take(2).collect::<Vec<_>>().join("\\n").as_bytes()).map_err(|e| format!("write_file {rel}: {e}"))?;/' src/tools.rs
-          git diff --stat src/tools.rs
-          cargo build --locked --bin ergon
-          cp target/debug/ergon "$RUNNER_TEMP/writes" && strip "$RUNNER_TEMP/writes"
-          git checkout src/tools.rs
-      - name: Try both on a company made with the real AI
-        env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-        run: |
-          umask 077
-          printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/update_replay_proof.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 2 \
-            --good "$RUNNER_TEMP/good" --regressed reads="$RUNNER_TEMP/reads" --regressed writes="$RUNNER_TEMP/writes" --out proof.json | tee proof.txt
-      - name: Show the result
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/model-key"
-          { echo '```'; tail -n 10 proof.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-
   windows:
     name: Windows builds for the lab PC (good, planted fault, installer)
     if: github.repository == 'cayleb-james2008/ergon'

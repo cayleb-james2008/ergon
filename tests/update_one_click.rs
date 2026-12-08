@@ -339,8 +339,8 @@ fn a_new_version_that_makes_recent_work_worse_is_held_back_and_a_clean_one_is_in
     assert!(done.to_string().contains(&format!("Installed version {NEXT}")), "{done}");
     assert_ne!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "swapped");
     assert!(call_as(b.port, "GET", "/api/update", "{}", Some(&admin)).1["held"].is_null());
-    let (st, again) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
-    assert_eq!(st, 400, "nothing is held any more: {again}");
+    let (_, again) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
+    assert_eq!(again["summary"], "Update Ergon to the newest version", "nothing is held any more, so asking is the plain update: {again}");
 
     // A clean new build is tried the same way and installs.
     let clean = newer_build(&real);
@@ -370,6 +370,28 @@ fn box_with_history(tag: &str, real: &Path, setup: &str, env: Vec<(&'static str,
     let admin = company_with_history(&b);
     assert_eq!(call_as(b.port, "POST", "/api/update/check", "{}", Some(&admin)).1["available"], json!(true));
     (b, p, admin, mode)
+}
+
+#[test]
+fn an_admin_can_just_ask_to_update_ergon_and_the_new_version_is_tried_before_it_installs() {
+    let real = real_build();
+    let (b, _box, admin, _) = box_with_history("ask", &real, "", vec![]);
+    let original = std::fs::read(b.dir.join("ergon")).unwrap();
+    let (st, asked) = call_as(b.port, "POST", "/api/management/it/changes", r#"{"kind":"update"}"#, Some(&admin));
+    assert_eq!(st, 200, "{asked}");
+    assert!(asked["steps"].to_string().contains("Try the newest version on a copy"), "{asked}");
+    assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), original, "asking alone changes nothing");
+    let id = asked["decision_id"].as_str().unwrap();
+    let t = Instant::now();
+    let (st, done) = call_as(b.port, "POST", &format!("/api/decisions/{id}/approve"), "{}", Some(&admin));
+    assert_eq!(st, 200, "{done}");
+    assert!(done.to_string().contains("Trying version 99.0.0") && t.elapsed() < Duration::from_secs(20), "the yes comes back at once: {done}");
+    // The try runs on its own; when it is clean the new version is in place and the page says what it was tried on.
+    assert!(wait_for(120, || std::fs::read(b.dir.join("ergon")).unwrap() != original), "never installed:\n{}", b.log());
+    let (_, page) = call_as(b.port, "GET", "/api/update", "{}", Some(&admin));
+    assert_eq!(page["tried"].as_str(), Some("Tried on 4 of your recent tasks: none got worse."), "{page}");
+    let _ = std::fs::remove_file(&real);
+    let _ = std::fs::remove_dir_all(&b.dir);
 }
 
 #[test]

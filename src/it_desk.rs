@@ -41,7 +41,7 @@ pub struct Ctx<'a> {
     pub people: &'a RwLock<PeopleState>,
     pub library: &'a Library,
     /// The box's own updater, where there is one (approving an update needs it; asking does not).
-    pub updater: Option<&'a crate::update::Updater>,
+    pub updater: Option<std::sync::Arc<crate::update::Updater>>,
 }
 
 struct Step {
@@ -521,27 +521,52 @@ fn plan_retention(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
     Ok(Plan { title: "Delete old chat?".to_string(), summary: format!("Keep chat for {days} days, then delete it"), yes: "Delete old chat".to_string(), hold: true, steps })
 }
 
-/// The new version Ergon held back after trying it on this company's recent work, installed on purpose.
+/// "Update Ergon": the newest version is tried on a copy of the company's recent work, then installed or held back.
+/// When a version was already held back, this installs it on purpose instead, after a yes that repeats why.
 fn plan_update(ctx: &Ctx) -> Result<Plan, String> {
-    let (version, line) = crate::update::held_on_disk(&ctx.root.data_dir).ok_or("no new version is being held back")?;
+    if let Some((version, line)) = crate::update::held_on_disk(&ctx.root.data_dir) {
+        return Ok(Plan {
+            title: format!("Install version {version} anyway?"),
+            summary: format!("Install version {version}, which was held back"),
+            yes: "Install it anyway".to_string(),
+            hold: false,
+            steps: vec![
+                Step { id: "install", text: format!("Install version {version} even though it was held back. {line} The version now running is kept, and Ergon goes back to it by itself if the new one does not start"), later: false },
+                Step { id: "restart", text: format!("Version {version} starts the next time Ergon restarts"), later: true },
+            ],
+        });
+    }
     Ok(Plan {
-        title: format!("Install version {version} anyway?"),
-        summary: format!("Install version {version}, which was held back"),
-        yes: "Install it anyway".to_string(),
+        title: "Update Ergon?".to_string(),
+        summary: "Update Ergon to the newest version".to_string(),
+        yes: "Update Ergon".to_string(),
         hold: false,
         steps: vec![
-            Step { id: "install", text: format!("Install version {version} even though it was held back. {line} The version now running is kept, and Ergon goes back to it by itself if the new one does not start"), later: false },
-            Step { id: "restart", text: format!("Version {version} starts the next time Ergon restarts"), later: true },
+            Step { id: "try", text: "Try the newest version on a copy of your last tasks first. Nothing is sent from the copy and it is deleted afterwards. This takes a few minutes".to_string(), later: false },
+            Step { id: "install", text: "If none of them got worse, install it. If some did, it is held back and Box Health says which kinds of task".to_string(), later: false },
+            Step { id: "restart", text: "The new version starts the next time Ergon restarts".to_string(), later: true },
         ],
     })
 }
 
 fn apply_update(ctx: &Ctx, plan: &Plan, entry: Value) -> Result<String, String> {
-    let installed = match ctx.updater {
-        Some(u) => u.apply_authorized_anyway().map(|v| format!("Installed version {v}")),
-        None => Err("this box cannot install updates from here".to_string()),
-    };
-    finish(ctx, entry, plan, vec![("install", installed)], json!({}))
+    let step = |id: &'static str, r: Result<String, String>| finish(ctx, entry.clone(), plan, vec![(id, r)], json!({}));
+    let Some(updater) = ctx.updater.clone() else { return step("install", Err("this box cannot install updates from here".to_string())) };
+    if crate::update::held_on_disk(&ctx.root.data_dir).is_some() {
+        return step("install", updater.apply_authorized_anyway().map(|v| format!("Installed version {v}")));
+    }
+    let snap = updater.check_now();
+    if snap["available"] != true {
+        return step("try", Ok(snap["error"].as_str().map_or("Ergon is already on the newest version. Nothing was changed".to_string(), |e| format!("Could not look for a newer version: {e}"))));
+    }
+    // The try takes minutes: it runs on its own, and Box Health shows it and then what became of it.
+    let version = snap["latest"].as_str().unwrap_or("the newest version").to_string();
+    std::thread::spawn(move || {
+        if let Err(e) = updater.apply_authorized() {
+            crate::logging::info("ergon::update", &format!("update did not install: {e}"));
+        }
+    });
+    step("try", Ok(format!("Trying version {version} on a copy of your recent tasks. Box Health shows how it goes: installed, or held back with the reason")))
 }
 
 /// Parks one change for approval in the asking administrator's own list.
