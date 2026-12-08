@@ -2233,6 +2233,12 @@ pub fn execute_tool_full(
                 tool_builder::verify_and_test_tool_for(&ctx.root_data_dir, &cfg.data_dir, &params, &source, &tests)?;
             Ok(report.to_json().to_string())
         }
+        "find_tool" => {
+            let root = Config { data_dir: ctx.root_data_dir.clone(), workspace_dir: ctx.root_data_dir.join("workspace"), memory_path: ctx.root_data_dir.join("memory.md"), model_base_url: cfg.model_base_url.clone(), model_id: cfg.model_id.clone(), api_key: cfg.api_key.clone() };
+            let company = crate::tool_vet::Company::load(&root);
+            let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
+            crate::tool_vet::run(cfg, &company, &ctx.person_id, admin, args, &crate::tool_vet::Sources::live())
+        }
         "learn_task" => {
             let task = args["task"].as_str().map(str::trim).filter(|t| !t.is_empty()).ok_or("learn_task needs args.task")?;
             let seen = match args["video"].as_str().map(str::trim).filter(|v| !v.is_empty()) {
