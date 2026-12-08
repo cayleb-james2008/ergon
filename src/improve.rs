@@ -1095,11 +1095,12 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     for (k, n) in friction.iter().filter(|(k, _)| k.starts_with("friction") || k.starts_with("bug")).take(5) {
         lines.push(format!("Still rough: {k} ({n} times)."));
     }
-    let count_of = |kinds: [&str; 2]| friction.iter().filter(|(k, _)| k.split(':').next().is_some_and(|kind| kinds.contains(&kind))).map(|(_, n)| n).sum::<usize>();
+    let count_of = |kinds: &[&str]| friction.iter().filter(|(k, _)| k.split(':').next().is_some_and(|kind| kinds.contains(&kind))).map(|(_, n)| n).sum::<usize>();
     let noticed: Vec<String> = [
-        (count_of(["error", "garbled"]), "step failed", "steps failed"),
-        (count_of(["retry", "abandoned"]), "request was stopped or asked again", "requests were stopped or asked again"),
-        (count_of(["slow", "slow"]), "step was slow", "steps were slow"),
+        (count_of(&["error"]), "step failed", "steps failed"),
+        (count_of(&["garbled"]), "AI answer had to be asked for again", "AI answers had to be asked for again"),
+        (count_of(&["retry", "abandoned"]), "request was stopped or asked again", "requests were stopped or asked again"),
+        (count_of(&["slow"]), "step was slow", "steps were slow"),
     ]
     .into_iter()
     .filter(|(n, ..)| *n > 0)
