@@ -25,6 +25,20 @@ fn has(name: &str, flag: char) -> bool {
 /// One door per job: a note for colleagues arrives as `update_memory` and is carried out by the tool that
 /// guards shared data. Called before any rule is checked, so a helper cannot slip past those rules.
 pub fn route(name: String, args: &mut serde_json::Value) -> String {
+    // Seen from real models: the idea test's settings one level down, or the ideas given with no action
+    // named. Either used to answer with an empty list, and the model then compared by hand.
+    if name == "growth_loop" && args["action"].is_null() {
+        if let Some(inner) = args["args"].as_object().cloned() {
+            for (k, v) in inner {
+                args[k] = v;
+            }
+        }
+        if args["action"].is_null() && args["ideas"].is_array() {
+            args["action"] = "run_experiments".into();
+        } else if args["action"].is_null() && args["experiment_id"].is_string() {
+            args["action"] = "record_experiment_result".into();
+        }
+    }
     let scope = args["scope"].as_str().unwrap_or("").trim().to_string();
     if name != "update_memory" || scope.is_empty() || scope == "me" {
         return name;
@@ -180,5 +194,18 @@ mod tests {
         let (name, args) = call(serde_json::json!({"note": "net 30", "scope": "role:office", "when": "billing"}));
         assert_eq!((name.as_str(), args["content"].as_str(), args["scope"].as_str()), ("write_company_memory", Some("net 30"), Some("role:office")));
         assert!(main_agent_only("write_company_memory") && main_agent_only("record_lesson"));
+    }
+
+    #[test]
+    fn an_idea_test_call_with_no_action_named_still_runs_the_test() {
+        let action = |mut args: serde_json::Value| {
+            route("growth_loop".to_string(), &mut args);
+            args["action"].as_str().unwrap_or("").to_string()
+        };
+        assert_eq!(action(serde_json::json!({"ideas": ["a", "b"], "goal": "bigger orders"})), "run_experiments");
+        assert_eq!(action(serde_json::json!({"args": {"action": "run_experiments", "ideas": ["a"]}})), "run_experiments");
+        assert_eq!(action(serde_json::json!({"experiment_id": "exp-1", "where": []})), "record_experiment_result");
+        assert_eq!(action(serde_json::json!({"action": "create_experiment", "ideas": ["a"]})), "create_experiment");
+        assert_eq!(action(serde_json::json!({})), "", "a bare call still lists");
     }
 }
