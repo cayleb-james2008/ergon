@@ -668,7 +668,21 @@ fn run(method: &str, args: &Value) -> Result<Value, String> {
                     }
                     "typed"
                 }
-                ("type_text", Some(e)) => type_into(&w, e, args["text"].as_str().ok_or("type_text needs args.text")?, args["append"] == true)?,
+                ("type_text", Some(e)) => {
+                    let text = args["text"].as_str().ok_or("type_text needs args.text")?;
+                    let did = type_into(&w, e, text, args["append"] == true)?;
+                    // A web address in the browser's own bar means "go there". Enter on its own
+                    // would wait for a yes, and open_app can already open any address.
+                    if e.name == "Address and search bar" && matches!(w.app.to_ascii_lowercase().as_str(), "msedge.exe" | "chrome.exe") && super::ui::is_web_address(text) {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                        let to = key_target(&w, Some(&e.node));
+                        post(to, WM_KEYDOWN, 0x0D)?;
+                        post(to, WM_KEYUP, 0x0D)?;
+                        "typed the address and went to it: read_window to see the page, no Enter needed"
+                    } else {
+                        did
+                    }
+                }
                 _ => {
                     let key = args["key"].as_str().unwrap_or("").to_ascii_lowercase();
                     let (ctrl, key) = match key.strip_prefix("ctrl+") {
