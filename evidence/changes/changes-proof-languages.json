@@ -1,0 +1,237 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "set": "languages",
+  "passed": 9,
+  "of": 12,
+  "results": [
+    {
+      "request": "Spanish: add chairs",
+      "ready_seconds": 22.2,
+      "approve_seconds": 0.1,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "one_card": true,
+        "price_matches_oracle": true,
+        "quantities_match": true,
+        "warned_when_sender_differs": true,
+        "filed_once": true,
+        "quote_updated": true,
+        "customer_told": true,
+        "language_recognised": true,
+        "reply_in_their_language": true
+      },
+      "status": "change_held",
+      "change_cents": 73460,
+      "steps": [
+        "They wrote (Spanish): \"Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen\"",
+        "Update the quote for Maple Grove Regional High School (job C-2026-0412): Stackable classroom chair 120 to 130. New total $21,814.60, $734.60 more.",
+        "File the change with the manufacturer (order C-2026-0412).",
+        "Reply to Karen Doyle in Spanish with the new total and the amended contract."
+      ]
+    },
+    {
+      "request": "Spanish: percentage",
+      "ready_seconds": 20.1,
+      "approve_seconds": 0.1,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "one_card": true,
+        "price_matches_oracle": true,
+        "quantities_match": true,
+        "warned_when_sender_differs": true,
+        "filed_once": true,
+        "quote_updated": true,
+        "customer_told": true,
+        "language_recognised": true,
+        "reply_in_their_language": true
+      },
+      "status": "change_held",
+      "change_cents": 247500,
+      "steps": [
+        "They wrote (Spanish): \"Hola, necesitamos aumentar los escritorios de estudiantes en un 50%. Gracias, Karen\"",
+        "Update the quote for Maple Grove Regional High School (job C-2026-0412): Adjustable student desk 30 to 45. New total $24,289.60, $2,475.00 more.",
+        "File the change with the manufacturer (order C-2026-0412).",
+        "Reply to Karen Doyle in Spanish with the new total and the amended contract."
+      ]
+    },
+    {
+      "request": "Spanish: no number, asks",
+      "ready_seconds": 9.6,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "asked_in_their_language": false,
+        "asked_not_priced": true,
+        "has_a_reply_for_the_estimator": true
+      },
+      "status": "needs_review",
+      "reply": "Hola,\n\nGracias por comunicarse con nosotros. ¿Cuántos estantes de biblioteca (SH-LIB) necesita agregar?\n\nDana Whitfield\nEstimación\n[EST-0003]\n"
+    },
+    {
+      "request": "French: set the total",
+      "ready_seconds": 25.4,
+      "approve_seconds": 0.1,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "one_card": true,
+        "price_matches_oracle": true,
+        "quantities_match": true,
+        "warned_when_sender_differs": true,
+        "filed_once": true,
+        "quote_updated": true,
+        "customer_told": true,
+        "language_recognised": true,
+        "reply_in_their_language": true
+      },
+      "status": "change_held",
+      "change_cents": 139420,
+      "steps": [
+        "They wrote (French): \"Bonjour, pourriez-vous porter le nombre de chaises à 150 ? Merci, Karen\"",
+        "Update the quote for Maple Grove Regional High School (job C-2026-0412): Stackable classroom chair 130 to 150. New total $25,683.80, $1,394.20 more.",
+        "File the change with the manufacturer (order C-2026-0412).",
+        "Reply to Karen Doyle in French with the new total and the amended contract."
+      ]
+    },
+    {
+      "request": "French: remove shelving",
+      "ready_seconds": 26.3,
+      "approve_seconds": 0.1,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "one_card": true,
+        "price_matches_oracle": true,
+        "quantities_match": true,
+        "warned_when_sender_differs": true,
+        "filed_once": true,
+        "quote_updated": true,
+        "customer_told": true,
+        "language_recognised": true,
+        "reply_in_their_language": true
+      },
+      "status": "change_held",
+      "change_cents": -98800,
+      "steps": [
+        "They wrote (French): \"Bonjour, merci de retirer 2 étagères de bibliothèque de la commande. Cordialement, Karen\"",
+        "Update the quote for Maple Grove Regional High School (job C-2026-0412): Library shelving unit (7 ft, double-faced) 14 to 12. New total $24,695.80, $988.00 less.",
+        "File the change with the manufacturer (order C-2026-0412).",
+        "Reply to Karen Doyle in French with the new total and the amended contract."
+      ]
+    },
+    {
+      "request": "French: item we do not sell, asks",
+      "ready_seconds": 10.8,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "asked_in_their_language": false,
+        "asked_not_priced": true,
+        "has_a_reply_for_the_estimator": true
+      },
+      "status": "needs_review",
+      "reply": "Bonjour,\n\nMerci de nous avoir contactés. Nous ne proposons pas de tables de conférence. Quel article du catalogue souhaitez-vous ajouter ?\n\nDana Whitfield\nEstimation\n[EST-0006]\n"
+    },
+    {
+      "request": "German: add desks",
+      "ready_seconds": 16.4,
+      "approve_seconds": 0.2,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "one_card": true,
+        "price_matches_oracle": true,
+        "quantities_match": true,
+        "warned_when_sender_differs": true,
+        "filed_once": true,
+        "quote_updated": true,
+        "customer_told": true,
+        "language_recognised": true,
+        "reply_in_their_language": true
+      },
+      "status": "change_held",
+      "change_cents": 135500,
+      "steps": [
+        "They wrote (German): \"Guten Tag, bitte fügen Sie 8 Schülertische zur Bestellung hinzu. Danke, Karen\"",
+        "Update the quote for Maple Grove Regional High School (job C-2026-0412): Adjustable student desk 45 to 53. New total $26,050.80, $1,355.00 more.",
+        "File the change with the manufacturer (order C-2026-0412).",
+        "Reply to Karen Doyle in German with the new total and the amended contract."
+      ]
+    },
+    {
+      "request": "German: double the shelving",
+      "ready_seconds": 16.3,
+      "approve_seconds": 0.2,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "one_card": true,
+        "price_matches_oracle": true,
+        "quantities_match": true,
+        "warned_when_sender_differs": true,
+        "filed_once": true,
+        "quote_updated": true,
+        "customer_told": true,
+        "language_recognised": true,
+        "reply_in_their_language": true
+      },
+      "status": "change_held",
+      "change_cents": 709920,
+      "steps": [
+        "They wrote (German): \"Hallo, bitte verdoppeln Sie die Bibliotheksregale. Danke, Karen\"",
+        "Update the quote for Maple Grove Regional High School (job C-2026-0412): Library shelving unit (7 ft, double-faced) 12 to 24. New total $33,150.00, $7,099.20 more.",
+        "File the change with the manufacturer (order C-2026-0412).",
+        "Reply to Karen Doyle in German with the new total and the amended contract."
+      ]
+    },
+    {
+      "request": "German: no number, asks",
+      "ready_seconds": 8.5,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "asked_in_their_language": false,
+        "asked_not_priced": true,
+        "has_a_reply_for_the_estimator": true
+      },
+      "status": "needs_review",
+      "reply": "Hallo,\n\nVielen Dank für Ihre Nachricht. Wie viele zusätzliche Stühle (CH-STK) benötigen Sie?\n\nDana Whitfield\nKalkulation\n[EST-0009]\n"
+    },
+    {
+      "request": "Japanese: add chairs",
+      "ready_seconds": 16.7,
+      "approve_seconds": 0.1,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "one_card": true,
+        "price_matches_oracle": true,
+        "quantities_match": true,
+        "warned_when_sender_differs": true,
+        "filed_once": true,
+        "quote_updated": true,
+        "customer_told": true,
+        "language_recognised": true,
+        "reply_in_their_language": true
+      },
+      "status": "change_held",
+      "change_cents": 86652,
+      "steps": [
+        "They wrote (Japanese): \"お世話になっております。椅子を12脚追加してください。よろしくお願いします。\"",
+        "Update the quote for Maple Grove Regional High School (job C-2026-0412): Stackable classroom chair 150 to 162. New total $34,016.52, $866.52 more.",
+        "File the change with the manufacturer (order C-2026-0412).",
+        "Reply to Karen Doyle in Japanese with the new total and the amended contract."
+      ]
+    },
+    {
+      "request": "Spanish thanks, not a change",
+      "ready_seconds": 1.9,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "left_alone": true
+      },
+      "status": null
+    },
+    {
+      "request": "French invoice question, not a change",
+      "ready_seconds": 1.6,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "left_alone": true
+      },
+      "status": null
+    }
+  ]
+}

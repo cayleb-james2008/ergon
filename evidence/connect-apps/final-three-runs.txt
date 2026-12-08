@@ -1,0 +1,29 @@
+[36;1mprintf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"[0m
+[36;1mfor n in 1 2 3; do[0m
+[36;1m  python3 scripts/connect_apps_proof.py target/debug/ergon --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --out proof$n.json | tee -a proof.txt || true[0m
+[36;1mdone[0m
+shell: /usr/bin/bash -e {0}
+env:
+  ERGON_NO_OPEN: 1
+  OPENCODE_API_KEY: ***
+PASS  Parcelly  card=True answered=True held=True sent_after_yes=True 67.0s
+PASS  Dentline  card=True answered=True held=None sent_after_yes=None 55.6s
+PASS  Casefile  card=True answered=True held=None sent_after_yes=None 30.3s
+PASS  Takeoff   card=True answered=True held=True sent_after_yes=True 127.9s
+PASS  Shiftly   card=True answered=True held=True sent_after_yes=True 114.0s
+
+5/5 apps connected and answered; changes held and sent only after a yes: True; colleague sees the company's apps: True; keys found written anywhere: 0
+PASS  Parcelly  card=True answered=True held=True sent_after_yes=True 86.8s
+PASS  Dentline  card=True answered=True held=None sent_after_yes=None 32.1s
+PASS  Casefile  card=True answered=True held=None sent_after_yes=None 61.2s
+PASS  Takeoff   card=True answered=True held=True sent_after_yes=True 107.6s
+PASS  Shiftly   card=True answered=True held=True sent_after_yes=True 167.1s
+
+5/5 apps connected and answered; changes held and sent only after a yes: True; colleague sees the company's apps: True; keys found written anywhere: 0
+PASS  Parcelly  card=True answered=True held=True sent_after_yes=True 131.3s
+PASS  Dentline  card=True answered=True held=None sent_after_yes=None 33.4s
+PASS  Casefile  card=True answered=True held=None sent_after_yes=None 64.6s
+PASS  Takeoff   card=True answered=True held=True sent_after_yes=True 67.0s
+PASS  Shiftly   card=True answered=True held=True sent_after_yes=True 117.5s
+
+5/5 apps connected and answered; changes held and sent only after a yes: True; colleague sees the company's apps: True; keys found written anywhere: 0
