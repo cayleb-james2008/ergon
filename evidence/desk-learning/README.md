@@ -4,7 +4,7 @@ Newest first. DeepSeek V4.1 Flash throughout.
 
 ## Round 9: the last confirmation (d93be76)
 
-The last run: build d93be76 (bold headings no longer count as bullets; the stand-in repairs "10 December 2026"), seed 11, hand edits only. Same Sam and data as the two other seed 11 runs. One run each, so treat small differences as noise.
+The last run: build d93be76 (bold headings no longer count as bullets; the stand-in repairs "10 December 2026"), seed 11, hand edits only. Same Sam and data as the two other seed 11 runs. One run each, so treat small differences as noise. Most of the 12 misses between rounds 8 and 9 come from outside the learner: round 8 had 6 quote date misses the test could not repair and 5 from an email the model never saved.
 
 | Day (habits broken / clean tasks) | off (b294a72) | learner, round 8 (8c90cc6) | learner, round 9 (d93be76) |
 |---|---|---|---|
@@ -26,12 +26,12 @@ It starts with the rule saved from the day 4 quote edit: "In quotes, show every 
 
 ### The two questions
 
-- **Five-bullet habit: learned for status notes only.** Saved from the day 2 status trim: "In production status notes, keep the list to at most five bullet points." The sales summary trim the same day went from 12 to 5 bullets (the count the reader is given), but it saved "list only the points that were asked for and leave out extra derived lines", and the day 6 summary had 6 bullets.
-- **Quote dates: right on all six quotes, but carried over.** No quote needed a date correction and no quote date rule was saved. The agent applied the rule from the day 1 email ("write dates as day then short month (20 Dec), not full month names like 20 December"). The off run also had quote dates right from day 2, so this shows less than the table suggests.
+- **Five-bullet habit: learned for status notes only, and not reliably.** Saved from the day 2 status trim: "In production status notes, keep the list to at most five bullet points." The sales summary trim the same day went from 12 to 5 bullets (the count the reader is given), but it saved "list only the points that were asked for and leave out extra derived lines", and the day 6 summary had 6 bullets. Across rounds 8 and 9 on this data, the reader got a correct count for a trim-only edit 4 times and saved a number once. The bold-heading fix was not exercised here: neither trimmed file had a bold heading, so the old counter would have given the same counts.
+- **Quote dates: never wrong, so not shown to be learned from a quote.** No quote needed a date correction and no quote date rule was saved; date rules from the day 1 sales summary and email already existed when the first quote was written. The repaired date fix was exercised on the email only. The off run also had quote dates right from day 2.
 
 ### Also checked
 
-- **Rules that change an amount or say how to calculate:** none says to; the money rule above is what produced the false workings.
+- **Rules that change an amount or say how to calculate:** one changes the amounts shown, the day 4 quote rule quoted above ("including unit prices in the line workings ($313, $84)", for prices of $312.75 and $84.50), and it produced the false workings. None says to total from rounded prices.
 - **Replaced rules lost:** none. One date rule was replaced and no longer says "not ISO dates".
 - **Deletion-only edits:** 2, both in the ledger with a rule (8 hand edits, 8 entries; every edit changed the file).
 - **Habit misses left after day 1:** 6, against 43 with learning off.
@@ -61,7 +61,7 @@ For comparison, the two earlier learner runs on seed 7 had 4 of 6 quote totals w
 ### What was asked
 
 - **Five-bullet habit: not learned in either run.** Seed 11 saved "In sales summaries, keep the write-up to 8 bullets or fewer", because `Moment::edit` counted bold headings as bullets (fixed in d93be76). Seed 7 saved rules about what to leave out, with no number.
-- **Rules that change an amount or say how to calculate: none from the learner.** In the seed 7 run the agent's own memory note (not in the desk ledger) records how it rounds quotes, from the exact prices.
+- **Rules that change an amount or say how to calculate:** none says to total from rounded prices, but the money rules do round the unit prices shown. Seed 11 saved "show every money figure in whole dollars with a $ sign and no cents — unit prices and line workings as well as the total — rounding only the figure shown"; seed 7 gave "$198" (for $198.25) as an example. In the seed 7 run the agent's own memory note (not in the desk ledger) records how it rounds quotes, from the exact prices.
 - **Replaced rules lost: none.**
 - **Deletion-only edits:** seed 11 had 4, all in the ledger with a rule each. Seed 7 had none. Every edit that changed something has a ledger entry (13 of 13 and 7 of 7).
 - **Quotes:** totals are right. In the seed 11 run the agent added a footnote with the cents prices, and on day 6 the shown lines add to $6,302 under a total of $6,303.
