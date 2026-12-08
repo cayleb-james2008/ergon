@@ -82,7 +82,7 @@
       const view = render(d);
       if (!ex.length) return view;
       const clear = el("button", { class: "btn", onclick: () => Promise.all(ex.map(([t, id]) => ask("remove", { table: t, id }))).then(() => window.Ergon.redraw(true), fail) }, icon("trash"), "Clear examples");
-      return el("div", null, el("div", "note", el("span", null, "These rows are examples, so you can see how it works. Clear them when you start with your own."), clear), view);
+      return el("div", null, el("div", "examples", el("span", null, "These rows are examples, so you can see how it works. Clear them when you start with your own."), clear), view);
     };
     const draw = (d, own) => { const s = JSON.stringify(d); if (s === last) return; if (!own && app.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value) return; last = s; app.replaceChildren(page(d)); };
     const tick = async (own) => {

@@ -128,7 +128,7 @@ def build(binary, key, llm, brief, out, root):
             checks["one yes per app: a single card, none after it"] = len(cards) == 1 and cards[0].get("status") != "pending"
             checks["the card names the app once, without the word tool or an address"] = not re.search(r"\btool\b|/api/", (offer.get("summary") or "") + " " + (offer.get("detail") or ""), re.I)
             checks["seed rows are marked as examples"] = all(r.get("_example") is True for s, js in seeded.values() for r in js.get("rows", []))
-            checks["colleagues have it without pressing Use this"] = any(i.get("id") == slug and i.get("auto_install") for i in lib.get("items", []))
+            checks["colleagues have it without pressing Use this (unless it is for some roles only)"] = bool((meta.get("scope") or {}).get("roles")) or any(i.get("id") == slug and i.get("auto_install") for i in lib.get("items", []))
         else:
             grade = "no app was built"
             for k in keys:

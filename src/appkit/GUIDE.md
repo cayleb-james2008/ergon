@@ -50,7 +50,7 @@ The helpers are NOT global. Start your script with `const { el, icon, chip, empt
 - Empty state: `empty()` that says what will appear. Never a blank box.
 
 ## Keep it short
-- The add form comes first: one per screen, at the top above the chips and lists so it is in view without scrolling on a phone (a select for the crew or day inside it), never one form per box or row. Many empty boxes (days, lines) show one quiet line ("Nothing scheduled"), not a big empty state each; keep the big `empty()` for the whole screen.
+- The add form comes first: one per screen, at the top above the chips and lists so it is in view without scrolling on a phone (a select for the crew or day inside it), never one form per box or row. Give it a heading only through `heading(icon, text)` (every h2 has an icon; a bare `el("h2", ...)` fails the grade), or no heading and let the placeholders say it. Many empty boxes (days, lines) show one quiet line ("Nothing scheduled"), not a big empty state each; keep the big `empty()` for the whole screen.
 - A week by crews is a `.grid` of day boxes (5 columns on a desk) or one box per crew with its days as rows. Whatever the shape, the phone view stays under about 4 screens tall (the grader allows 5) with the example data.
 
 ## Taste rules (the checker enforces the ones marked *)
