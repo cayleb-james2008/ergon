@@ -588,7 +588,10 @@ fn llm_requiring_routine_without_model_does_not_crash_scheduler_and_reports_clea
 
     let (st, list_before) = http_req(addr, "GET", "/api/routines", "");
     assert_eq!(st, 200);
-    for r in list_before["routines"].as_array().unwrap() {
+    // The company's own standing jobs need no AI and run on their own; this is about the person's AI routines.
+    let own: Vec<_> = list_before["routines"].as_array().unwrap().iter().filter(|r| r["company"] != json!(true)).collect();
+    assert_eq!(own.len(), 2, "{list_before}");
+    for r in own {
         assert_eq!(
             r["run_count"],
             json!(0),
