@@ -2678,14 +2678,15 @@ pub fn execute_tool_full(
                                 return Err("send \"where\": the filters that pick this idea's rows. Ergon works out the number from them.".to_string());
                             }
                             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
-                            let m = crate::measure::measure(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &args["where"])?;
+                            let picks = crate::measure::like_for_like(&args["where"], &e.measure["baseline_where"]);
+                            let m = crate::measure::measure(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks)?;
                             crate::measure::agrees(&args["metric_after"], &m)?;
-                            Some(m)
+                            Some((m, picks))
                         }
                         None => None,
                     };
                     let after = match &counted {
-                        Some(m) => m.value,
+                        Some((m, _)) => m.value,
                         None => args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
                     };
                     let mut exp = crate::growth_engine::record_experiment_outcome(
@@ -2698,8 +2699,8 @@ pub fn execute_tool_full(
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
-                    if let Some(m) = &counted {
-                        crate::growth_engine::note_rows(&ctx.root_data_dir, id, &args["where"], m.rows)?;
+                    if let Some((m, picks)) = &counted {
+                        crate::growth_engine::note_rows(&ctx.root_data_dir, id, picks, m.rows)?;
                         exp.measure["rows"] = json!(m.rows);
                     }
                     json!({ "ok": true, "experiment": exp.to_json() })
