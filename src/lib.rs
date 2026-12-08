@@ -136,6 +136,7 @@ pub use tools::{
 pub mod ui;
 pub mod ui_cards;
 pub mod update;
+pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
 pub mod voice_vocab;
@@ -2335,7 +2336,7 @@ fn system_prompt_for_session(
     // Only for the people who can use them: they would push everyone else's memory out of the prompt.
     let mut admin_tools = String::new();
     if auth::manages_company(&root_dir, &person_id) {
-        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|patch\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"pc\": \"a PC or person, or all\", \"when\": \"tonight|now\"} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), set how many days chat is kept for everyone (retention: days, 0 keeps all), or install the updates waiting on company PCs (patch: pc, when; tonight is the default; ask query_company_db table pcs first to see which PCs are behind and why). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
+        admin_tools.push_str("- request_it_change {\"kind\": \"joiner|leaver|restore|export|erase|retention|patch|update\", \"name\": \"Pat Lee\", \"email\": \"pat@company.com\", \"role\": \"admin|pm|ae|office|installer|member\", \"user\": \"person's email\", \"successor\": \"who takes over, by email\", \"window_days\": 30, \"days\": 365, \"pc\": \"a PC or person, or all\", \"when\": \"tonight|now\"} — administrators only. Ask to set up a new person (joiner: name, email, role), shut down a leaver and hand their work to a named person (leaver: user, successor), bring a recent leaver back (restore: user), get a zip of one person's data (export: user), delete a shut-down person's data and account for good (erase: user), set how many days chat is kept for everyone (retention: days, 0 keeps all), install the updates waiting on company PCs (patch: pc, when; tonight is the default; ask query_company_db table pcs first to see which PCs are behind and why), or update Ergon itself (update: nothing else needed; the newest version is tried on a copy of the company's recent work first, and one that was held back for making work worse is installed only when they say so). Nothing changes until your person approves a plain checklist; you cannot make the change yourself.\n");
         if std::env::var_os("ERGON_COOLIFY_URL").is_some() {
             admin_tools.push_str("- manage_box {\"service\": \"coolify|network\", \"method\": \"GET|POST|PATCH|PUT|DELETE\", \"path\": \"/api/v1/applications\", \"body\": {...}, \"why\": \"plain words\"} — administrators only. Run the company box: Coolify's API (apps, databases, environment variables, domains, deploys, backups, rollbacks) and the private network's Headscale API (devices, users, access policy). GET answers at once; any change waits for your person's yes on one card. Apps you create answer only on the company network. Read before you change, and say in why what a change does.\n");
         }
@@ -5281,6 +5282,7 @@ fn run_agent_inner(
     if cancel.load(Ordering::SeqCst) {
         return Err("run cancelled by user".to_string());
     }
+    let _stop = llm::stop_with(cancel.clone());
     let persist_root = if !from_pipeline && live.is_some() {
         Some(ctx.root_data_dir.as_path())
     } else {
