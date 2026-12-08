@@ -255,7 +255,9 @@ def agent(ticket, key, model, base_url, max_steps, budget_s):
                 args = {}
             if name == "done":
                 return str(args.get("summary", "")).strip() or "done", calls, tokens
-            messages.append({"role": "tool", "tool_call_id": c["id"], "content": run_tool(name, args)})
+            result = run_tool(name, args)
+            print(f"[{calls}] {name} {json.dumps(args)[:160]} -> {result[:100]!r}", file=sys.stderr, flush=True)  # the job log is the audit trail
+            messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
     return "cannot: ran out of steps", calls, tokens
 
 
