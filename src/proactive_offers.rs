@@ -177,6 +177,7 @@ pub fn emit_notification(
     if let Some(bus) = events {
         push_notification(bus, person_id, &item, unread_count);
     }
+    crate::phone::push_soon(person_data_dir);
 
     item
 }

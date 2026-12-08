@@ -2358,6 +2358,11 @@ pub fn execute_tool_full(
                 "parked for your person's approval (decision {id}): deleting is a consequential action, so {rel} has NOT been deleted yet. It will be deleted only if they approve it in their decisions inbox. Do NOT call delete_file again for {rel}. Continue with any remaining work or reply now with {{\"done\": true, \"summary\": \"...\"}} noting that the deletion is awaiting their decision."
             ))
         }
+        "flag_decision" | "request_checkpoint" | "emit_ui_card" if {
+            let asking = matches!(args["card"]["kind"].as_str(), Some("QuickChoiceCard" | "PermissionGateCard"));
+            let card = format!("{} {} {} {}", args["summary"], args["prompt"], args["choices"], if asking { &args["card"] } else { &Value::Null });
+            crate::desktop_control::asks_again(&records::load_decisions(&cfg.data_dir), args["_thread"].as_str().unwrap_or(""), &card)
+        } => Err("blocked: your person said NO to that. Do not ask again: say what stays undone and finish.".to_string()),
         "flag_decision" => {
             let summary = args["summary"]
                 .as_str()
@@ -2970,6 +2975,9 @@ pub fn execute_tool_full(
             let library = ctx.library.lock().unwrap_or_else(|p| p.into_inner()).clone();
             let it = crate::it_desk::Ctx { root: &root_cfg, auth: &auth, people: &people, library: &library, updater: None, tell: None };
             let thread_id = args["_thread"].as_str().unwrap_or("");
+            if args["kind"] == "sign_in_guide" {
+                return crate::it_desk::sign_in_guide(&it, &ctx.person_id, args);
+            }
             let asked = crate::it_desk::request(&it, &ctx.person_id, &cfg.data_dir, args, thread_id)?;
             let lines: Vec<String> = asked["steps"]
                 .as_array()
