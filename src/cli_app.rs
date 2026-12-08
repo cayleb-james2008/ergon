@@ -1294,13 +1294,12 @@ fn run_restore_cli(opts: &CliOpts) -> i32 {
         return 2;
     };
     let data_dir = resolve_cli_data_dir(opts);
-    match ergon_rs::backup::restore_backup(
+    match ergon_rs::it_desk::restore_from_backup(
         std::path::Path::new(archive),
         &data_dir,
         opts.export_force,
     ) {
         Ok(summary) => {
-            ergon_rs::it_desk::replay_erasures(&data_dir);
             if opts.json_output {
                 println!(
                     "{}",
@@ -1318,6 +1317,7 @@ fn run_restore_cli(opts: &CliOpts) -> i32 {
                 if let Some(ref snap) = summary.pre_restore_snapshot {
                     println!("pre_restore_snapshot: {snap}");
                 }
+                println!("Restart Ergon if it is running, so it uses the restored accounts and settings.");
             }
             0
         }

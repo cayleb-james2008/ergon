@@ -45,8 +45,10 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             .find_map(|c| decisions.iter().find(|d| d["id"] == c["decision_id"] && matches!(d["status"].as_str(), Some("approved" | "denied"))));
         let Some(d) = ended else { continue };
         let approved = d["status"] == "approved";
-        let outcome = d["outcome"].as_str().unwrap_or("").trim().to_string();
-        let settled_line = if approved && !outcome.is_empty() { outcome.clone() } else if approved { "You said yes.".to_string() } else { "You said no, so nothing was changed.".to_string() };
+        // Delivery results carry transport detail ("(HTTP 250, 579 bytes)"); a person reads the plain part.
+        let outcome = d["outcome"].as_str().unwrap_or("").split(" (HTTP").next().unwrap_or("").trim().to_string();
+        let sent = d["kind"] == "connector_delivery";
+        let settled_line = if approved && !outcome.is_empty() { outcome.clone() } else if approved { "You said yes.".to_string() } else if sent { "You said no, so it was not sent.".to_string() } else { "You said no, so nothing was changed.".to_string() };
         for card in message["ui_cards"].as_array_mut().into_iter().flatten().filter(|c| c["kind"] == "SummaryCard") {
             card["status"] = json!(if approved { "Approved" } else { "Not approved" });
             card["summary"] = json!(settled_line);
@@ -58,10 +60,13 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
             if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
                 card["title"] = json!(if approved { "Approved" } else { "Not approved" });
             }
+            if sent && card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("ready for approval")) {
+                card["title"] = json!(if approved { "Email sent" } else { "Email not sent" });
+            }
         }
         // The agent's words were written while the yes was open. An IT request is fully told by its card and the record.
         if message["role"] == "assistant" {
-            message["content"] = json!(if d["kind"] == "it_change" { settled_line } else { format!("{}\n\n{settled_line}", message["content"].as_str().unwrap_or("")).trim().to_string() });
+            message["content"] = json!(if d["kind"] == "it_change" || sent { settled_line } else { format!("{}\n\n{settled_line}", message["content"].as_str().unwrap_or("")).trim().to_string() });
         }
     }
 }

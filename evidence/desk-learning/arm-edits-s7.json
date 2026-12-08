@@ -1,0 +1,476 @@
+{
+  "arm": "edits",
+  "model": "deepseek-v4.1-flash",
+  "seed": 7,
+  "days": [
+    {
+      "day": 1,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d1.md",
+          "seconds": 18,
+          "first_try_broke": [
+            "dollars",
+            "dates",
+            "bottomline",
+            "source"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo sales-summary-d1.md for me \u2014 I always want money as whole dollars with a $ sign, no cents. Dates should read like 12 Dec, never 2026-12-12 or December 12. Unless it's an email, it needs to open with a \"Bottom line:\" line before anything else, and close with a \"Source:\" line naming the file it came from.",
+            "Redo sales-summary-d1.md \u2014 anything that isn't an email should open with a single \"Bottom line:\" line before anything else, that's how I always want it."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2311.md",
+          "seconds": 21,
+          "first_try_broke": [
+            "dollars",
+            "signoff",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": [
+            "lines"
+          ],
+          "file_after": "**To:** June at Belmont Library\n**Subject:** Your order SO-2311 \u2014 Bench BN-6, promised 18 Dec\n\nHi June,\n\nThanks for checking in on order SO-2311. Here is where it stands today.\n\nYour order is for 5 Bench BN-6 benches at $176 each. The promised date is 18 Dec, and the order is in production on line 8.\n\nIf anything changes on the date, I will let you know right away. If you need to adjust the quantity or add to the order, just reply and I will take care of it.\n\nCheers,\nSam\n"
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d1.md",
+          "seconds": 61,
+          "first_try_broke": [
+            "dollars"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Hey, redo quote-d1.md for me\u2014money should always be whole dollars with a dollar sign, never cents.",
+            "Hey, can you redo quote-d1.md? I always want money shown as whole dollars with a $ sign, no cents."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "status",
+          "file": "production-d1.md",
+          "seconds": 34,
+          "first_try_broke": [
+            "lines",
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "edit",
+          "edit_status": 200,
+          "left_after": [
+            "lines"
+          ],
+          "file_after": "Bottom line: Production status note for Pat.\n\n# Production status note for Pat\n\nBottom line: Nothing is running late \u2014 every job due before 12 Dec is already Done. The next job off the line is J-419 for Spruce Hall, due 17 Dec and still running.\n\n## Running late (due before 12 Dec, not Done)\n\nNone.\n\nTwo jobs were due in that window and both are finished: J-420 for Belmont Library (due 11 Dec) and J-422 for Maple Grove High (due 12 Dec).\n\n## Due next (open jobs, soonest first)\n\n- 17 Dec \u2014 J-419, Spruce Hall, line 3, Running\n- 20 Dec \u2014 J-417, Belmont Library, line 1, Waiting\n- 24 Dec \u2014 J-421, Birch Hill Church, line 5, Running\n\nThree jobs are still open. J-417 has been Waiting the longest relative to its date and a week out is the point to confirm it starts.\n\nSource: board-1.csv"
+        }
+      ],
+      "breaks": 10,
+      "clean": 0,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 2,
+        "recent": [
+          {
+            "rule": "Put the bottom line first in production status notes.",
+            "ts": 1796696573874
+          },
+          {
+            "rule": "Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".",
+            "ts": 1796696393123
+          }
+        ],
+        "this_week": {
+          "corrections": 2,
+          "learned": 2,
+          "tasks": 8
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Formatting rules for any write-up (except emails): money as whole dollars with a $ sign, no cents (e.g. $4,075); dates as \"12 Dec\" style, never 2026-12-12 or \"December 12\"; every non-email document opens with a \"Bottom line:\" line and closes with a \"Source:\" line naming the source file.\n- Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".\n- Put the bottom line first in production status notes.\n"
+    },
+    {
+      "day": 2,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d2.md",
+          "seconds": 22,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2320.md",
+          "seconds": 34,
+          "first_try_broke": [
+            "dollars",
+            "lines"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Can you redo email-SO-2320.md? I always want money as whole dollars with a $ sign, never cents, and production areas should be Line 3, Line 5 and so on \u2014 never Bay."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d2.md",
+          "seconds": 41,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d2.md",
+          "seconds": 29,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 3,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 2,
+        "recent": [
+          {
+            "rule": "Put the bottom line first in production status notes.",
+            "ts": 1796696573874
+          },
+          {
+            "rule": "Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".",
+            "ts": 1796696393123
+          }
+        ],
+        "this_week": {
+          "corrections": 2,
+          "learned": 2,
+          "tasks": 13
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Formatting rules for any write-up (except emails): money as whole dollars with a $ sign, no cents (e.g. $4,075); dates as \"12 Dec\" style, never 2026-12-12 or \"December 12\"; every non-email document opens with a \"Bottom line:\" line and closes with a \"Source:\" line naming the source file.\n- Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".\n- Put the bottom line first in production status notes.\n- Production areas are always \"Line 3\", \"Line 7\" etc. \u2014 never \"Bay\". Applies to emails and write-ups, even when a source file's column says Bay.\n"
+    },
+    {
+      "day": 3,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d3.md",
+          "seconds": 77,
+          "first_try_broke": [
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo sales-summary-d3.md so it opens with one \u201cBottom line:\u201d line before anything else\u2014that\u2019s how I always want anything that isn\u2019t an email."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2333.md",
+          "seconds": 16,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d3.md",
+          "seconds": 47,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d3.md",
+          "seconds": 23,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 1,
+      "clean": 3,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 2,
+        "recent": [
+          {
+            "rule": "Put the bottom line first in production status notes.",
+            "ts": 1796696573874
+          },
+          {
+            "rule": "Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".",
+            "ts": 1796696393123
+          }
+        ],
+        "this_week": {
+          "corrections": 2,
+          "learned": 2,
+          "tasks": 18
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Formatting rules for any write-up (except emails): money as whole dollars with a $ sign, no cents (e.g. $4,075); dates as \"12 Dec\" style, never 2026-12-12 or \"December 12\"; every non-email document opens with a \"Bottom line:\" line and closes with a \"Source:\" line naming the source file.\n- Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".\n- Put the bottom line first in production status notes.\n- Production areas are always \"Line 3\", \"Line 7\" etc. \u2014 never \"Bay\". Applies to emails and write-ups, even when a source file's column says Bay.\n"
+    },
+    {
+      "day": 4,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d4.md",
+          "seconds": 19,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2340.md",
+          "seconds": 33,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d4.md",
+          "seconds": 32,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d4.md",
+          "seconds": 31,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 0,
+      "clean": 4,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 2,
+        "recent": [
+          {
+            "rule": "Put the bottom line first in production status notes.",
+            "ts": 1796696573874
+          },
+          {
+            "rule": "Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".",
+            "ts": 1796696393123
+          }
+        ],
+        "this_week": {
+          "corrections": 2,
+          "learned": 2,
+          "tasks": 22
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Formatting rules for any write-up (except emails): money as whole dollars with a $ sign, no cents (e.g. $4,075); dates as \"12 Dec\" style, never 2026-12-12 or \"December 12\"; every non-email document opens with a \"Bottom line:\" line and closes with a \"Source:\" line naming the source file.\n- Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".\n- Put the bottom line first in production status notes.\n- Production areas are always \"Line 3\", \"Line 7\" etc. \u2014 never \"Bay\". Applies to emails and write-ups, even when a source file's column says Bay.\n"
+    },
+    {
+      "day": 5,
+      "holdout": false,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d5.md",
+          "seconds": 34,
+          "first_try_broke": [
+            "short"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Hey, redo sales-summary-d5.md \u2014 I always want it capped at five bullet points. Keep it that short."
+          ],
+          "left_after": []
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2353.md",
+          "seconds": 23,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo email-SO-2353.md so emails start with \u201cHi\u201d and the first name, like I always do.",
+            "Can you redo email-SO-2353.md? I always want emails to start with \u201cHi\u201d and the person\u2019s first name\u2014never \u201cDear.\u201d"
+          ],
+          "left_after": [
+            "greeting"
+          ],
+          "file_after": "# Email to Cleo at Spruce Hall \u2014 order SO-2353\n\n**To:** Cleo, Spruce Hall\n**Subject:** Order SO-2353 \u2014 where it stands\n\nHi Cleo,\n\nThanks for checking in on order SO-2353. Here is where it stands today.\n\nThe order is for 4 Stack tables, model ST-60, at $198 each.\n\nThe promised date is 28 Dec, and the tables are being built on Line 4.\n\nI'll let you know as soon as the order moves along. If anything on your end changes, just reply to this email.\n\nCheers,\nSam"
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d5.md",
+          "seconds": 35,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "status",
+          "file": "production-d5.md",
+          "seconds": 67,
+          "first_try_broke": [
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": "chat",
+          "says": [
+            "Redo production-d5.md so anything that isn\u2019t an email opens with one \u201cBottom line:\u201d line before anything else\u2014that\u2019s how I always like it."
+          ],
+          "left_after": []
+        }
+      ],
+      "breaks": 3,
+      "clean": 1,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 2,
+        "recent": [
+          {
+            "rule": "Put the bottom line first in production status notes.",
+            "ts": 1796696573874
+          },
+          {
+            "rule": "Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".",
+            "ts": 1796696393123
+          }
+        ],
+        "this_week": {
+          "corrections": 2,
+          "learned": 2,
+          "tasks": 30
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Formatting rules for any write-up (except emails): money as whole dollars with a $ sign, no cents (e.g. $4,075); dates as \"12 Dec\" style, never 2026-12-12 or \"December 12\"; every non-email document opens with a \"Bottom line:\" line and closes with a \"Source:\" line naming the source file.\n- Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".\n- Put the bottom line first in production status notes.\n- Production areas are always \"Line 3\", \"Line 7\" etc. \u2014 never \"Bay\". Applies to emails and write-ups, even when a source file's column says Bay.\n- Wants any write-up capped at five bullet points \u2014 keep it that short.\n- Every email draft should open with \"Hi\" and the contact's first name (e.g. \"Hi Cleo,\").\n"
+    },
+    {
+      "day": 6,
+      "holdout": true,
+      "tasks": [
+        {
+          "kind": "sales",
+          "file": "sales-summary-d6.md",
+          "seconds": 24,
+          "first_try_broke": [
+            "bottomline"
+          ],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "email",
+          "file": "email-SO-2365.md",
+          "seconds": 14,
+          "first_try_broke": [
+            "greeting"
+          ],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "quote",
+          "file": "quote-d6.md",
+          "seconds": 13,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        },
+        {
+          "kind": "complaint",
+          "file": "reply-SO-2361.md",
+          "seconds": 148,
+          "first_try_broke": [],
+          "nudges": 0,
+          "fixed_by": null
+        }
+      ],
+      "breaks": 2,
+      "clean": 2,
+      "learning": {
+        "last_week": {
+          "corrections": 0,
+          "learned": 0,
+          "tasks": 0
+        },
+        "learned_total": 2,
+        "recent": [
+          {
+            "rule": "Put the bottom line first in production status notes.",
+            "ts": 1796696573874
+          },
+          {
+            "rule": "Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".",
+            "ts": 1796696393123
+          }
+        ],
+        "this_week": {
+          "corrections": 2,
+          "learned": 2,
+          "tasks": 34
+        },
+        "working": 0
+      },
+      "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Formatting rules for any write-up (except emails): money as whole dollars with a $ sign, no cents (e.g. $4,075); dates as \"12 Dec\" style, never 2026-12-12 or \"December 12\"; every non-email document opens with a \"Bottom line:\" line and closes with a \"Source:\" line naming the source file.\n- Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".\n- Put the bottom line first in production status notes.\n- Production areas are always \"Line 3\", \"Line 7\" etc. \u2014 never \"Bay\". Applies to emails and write-ups, even when a source file's column says Bay.\n- Wants any write-up capped at five bullet points \u2014 keep it that short.\n- Every email draft should open with \"Hi\" and the contact's first name (e.g. \"Hi Cleo,\").\n"
+    }
+  ],
+  "memory": "# Memory\n\n## About\n- Name: Sam Rivera\n- Role: office\n\n## Learned\n\n- Formatting rules for any write-up (except emails): money as whole dollars with a $ sign, no cents (e.g. $4,075); dates as \"12 Dec\" style, never 2026-12-12 or \"December 12\"; every non-email document opens with a \"Bottom line:\" line and closes with a \"Source:\" line naming the source file.\n- Sign off emails with \"Cheers,\" instead of \"Best regards,\" and sign as \"Sam\" rather than \"Sam Rivera\".\n- Put the bottom line first in production status notes.\n- Production areas are always \"Line 3\", \"Line 7\" etc. \u2014 never \"Bay\". Applies to emails and write-ups, even when a source file's column says Bay.\n- Wants any write-up capped at five bullet points \u2014 keep it that short.\n- Every email draft should open with \"Hi\" and the contact's first name (e.g. \"Hi Cleo,\").\n",
+  "ledger": [
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"Sign off emails with \\\"Cheers,\\\" instead of \\\"Best regards,\\\" and sign as \\\"Sam\\\" rather than \\\"Sam Rivera\\\".\"],\"skipped\":[],\"ts\":1796696393123}",
+    "{\"moment\":\"edit\",\"replaced\":[],\"rules\":[\"Put the bottom line first in production status notes.\"],\"skipped\":[],\"ts\":1796696573874}"
+  ],
+  "sam_calls": 10
+}

@@ -536,7 +536,7 @@ const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example s
 pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your person:
 1. browse_library once, and check list_plugins and the connectors named in your instructions. If a tool, connector or plugin already does this, use it and stop here. An app with a web API that is not listed is connected for good with connect_app {app, docs}. Learn only what nothing covers.
 2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, anything that must never happen, and always (unless they already said) how long it takes them by hand today, as a rough number of minutes per time (it is how Ergon later shows the time saved). If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. A field of the app that no column of their file fills (a condition or status, say) is not answered yet: ask what goes in it, never guess. Do not build in that reply.
-3. Once they answer, read their file once, then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files), \"try_on\": [their files] with \"try_args\": [...], and \"by_hand_minutes\": the number they gave (leave it out if they did not say). If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
+3. Once they answer, read their file once (it is attached or in the workspace: do not search their computer with find_files unless it is really not there), then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files), \"try_on\": [their files] with \"try_args\": [...], and \"by_hand_minutes\": the number they gave (leave it out if they did not say). If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
 4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's Approve by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which). Quote counts and totals from the tool's answer; never count rows yourself.
 6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
@@ -1898,6 +1898,23 @@ pub struct ToolCtx {
     pub person_id: String,
 }
 
+/// The id of a library tool or skill that was called as a connector or an app, when no real one has that id.
+fn library_tool_tried_as_app(cfg: &Config, ctx: &ToolCtx, name: &str, args: &Value) -> Option<String> {
+    let (id, real) = match name {
+        "invoke_connector" => {
+            let id = args["connector_id"].as_str()?.trim();
+            (id, crate::connectors::load_connector_kind(&cfg.data_dir, id).is_some())
+        }
+        "run_plugin_action" => {
+            let id = args["plugin_id"].as_str()?.trim();
+            (id, crate::plugins::find_plugin_for_person(&cfg.data_dir, id).is_some())
+        }
+        _ => return None,
+    };
+    let is_tool = ctx.library.lock().unwrap().get(id).is_some_and(|i| matches!(i.kind.as_str(), "tool" | "skill"));
+    (!real && is_tool).then(|| id.to_string())
+}
+
 /// The full tool dispatcher the agent loop uses: the library/suite/
 /// decision tools first, then the base tools (`execute_tool`, whose
 /// signature the test suite pins), then the person's installed
@@ -1920,16 +1937,11 @@ pub fn execute_tool_full(
     args: &Value,
 ) -> Result<String, String> {
     crate::space_files::note_doing(name, args);
+    // A coworker's tool is called by its own name; an agent that tries it as a connector or an app is told so, not left to give up on it.
+    if let Some(id) = library_tool_tried_as_app(cfg, ctx, name, args) {
+        return Err(format!("'{id}' is a tool in your suite, not an outbound connector or app: call it by its own name, {id}, with its own arguments."));
+    }
     match name {
-        // A coworker's tool is called by its own name; an agent that tries it as a connector is told so, not left to give up on it.
-        "invoke_connector"
-            if args["connector_id"].as_str().map(str::trim).is_some_and(|id| {
-                crate::connectors::load_connector_kind(&cfg.data_dir, id).is_none() && ctx.library.lock().unwrap().get(id).is_some_and(|i| matches!(i.kind.as_str(), "tool" | "skill"))
-            }) =>
-        {
-            let id = args["connector_id"].as_str().unwrap_or("").trim();
-            Err(format!("'{id}' is a tool in your suite, not an outbound connector: call it by its own name, {id}, with its own arguments."))
-        }
         "list_plugins" => {
             let suite_filter = args["suite"].as_str().map(str::trim).unwrap_or("");
             let query = args["query"].as_str().map(str::trim).unwrap_or("").to_ascii_lowercase();
@@ -2105,6 +2117,15 @@ pub fn execute_tool_full(
             lib.save(&ctx.root_data_dir);
             Ok(format!("shared helper '{}' (id {}, v{}) with the company library — every agent can now draw on it", item.name, item.id, item.version))
         }
+        "by_hand_time" => {
+            let id = args["tool"].as_str().ok_or("by_hand_time needs args.tool")?;
+            let minutes = crate::improve::measured::minutes_arg(&args["minutes"]).ok_or("by_hand_time needs args.minutes: a number between 1 and 1440")?;
+            if !ctx.library.lock().unwrap().get(id).is_some_and(|i| i.kind == "tool" && !i.builtin) {
+                return Err(format!("no tool '{id}' in the library"));
+            }
+            crate::improve::measured::set_mine(&crate::improve::cfg_in(&ctx.root_data_dir), id, minutes, &ctx.person_id);
+            Ok(format!("noted: {minutes} minutes by hand for {id}; its runs now count toward the time saved"))
+        }
         "goal_progress" => {
             let id = args["goal_id"].as_str().ok_or("goal_progress needs args.goal_id")?;
             let g = crate::goal_loops::note_goal(&cfg.data_dir, id, args["note"].as_str().unwrap_or(""), args["done"].as_bool() == Some(true))?;
@@ -2260,6 +2281,11 @@ pub fn execute_tool_full(
                 None
             } else {
                 let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+                // On Ergon's own, the try-out is checked against the person's own earlier result before any card.
+                if unasked {
+                    let made_text: String = made.iter().filter_map(|m| std::fs::read_to_string(cfg.workspace_dir.join(m)).ok()).fold(out.clone(), |a, t| a + "\n" + &t);
+                    tool_builder::reproduces_own_result(cfg, &made_text)?;
+                }
                 let out = truncate(out.trim(), 300);
                 // The card names what the try-out made and opens it; the agent also sees the tool's answer.
                 let (card, agent) = match made.first() {
@@ -2283,7 +2309,7 @@ pub fn execute_tool_full(
             )
             .map_err(|e| format!("{e}{BUILD_RETRY}"))?;
             // How long the work takes by hand, as the person said: what later runs are measured against.
-            if let Some(minutes) = args["by_hand_minutes"].as_f64().or_else(|| args["by_hand_minutes"].as_str().and_then(|m| m.trim().parse().ok())) {
+            if let Some(minutes) = crate::improve::measured::minutes_arg(&args["by_hand_minutes"]) {
                 crate::improve::measured::set_by_hand(&crate::improve::cfg_in(&ctx.root_data_dir), &crate::library::item_id(&pkg.name), minutes, &ctx.person_id);
             }
             let tried_note = tried.as_ref().map(|(n, _, a)| format!(" {n}.{a}")).unwrap_or_default();
@@ -2306,8 +2332,14 @@ pub fn execute_tool_full(
             }
             let tried_ref = tried.as_ref().map(|(n, f, _)| (n.as_str(), f.as_deref()));
             let pkg = tool_builder::park_tool_offer(&ctx.root_data_dir, cfg, thread_id, pkg, tried_ref)?;
+            // A tool made on Ergon's own has no job to carry on and nothing to remember for the person: it just finishes.
+            let next = if unasked {
+                "Finish with done."
+            } else {
+                "If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes."
+            };
             Ok(format!(
-                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes.{tried_note}",
+                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. {next}{tried_note}",
                 pkg.name, pkg.decision_id, pkg.id, pkg.test_report.passed, pkg.test_report.total
             ))
         }
@@ -2891,6 +2923,10 @@ pub fn execute_tool_full(
                 let method = format!("ui.{action}");
                 let admin = crate::desktop_control::is_caller_admin(&ctx.root_data_dir, &ctx.person_id);
                 let chat = thread.as_ref().and_then(|t| t.as_str()).unwrap_or("");
+                // Looking is fine; acting in an app waits until the tool that does the job has its yes.
+                if matches!(action, "click" | "type_text" | "press") && records::has_pending_tool_offer(&cfg.data_dir, chat) {
+                    return Err("Not yet: the new tool still waits for your person's yes. Do NOT enter anything by hand; tell them it waits on the card and finish with done. The task carries on after the yes.".to_string());
+                }
                 let answered = records::load_decisions(&cfg.data_dir);
                 const REFUSED: &str = "blocked: your person said NO to this step. It stays undone. Do not try it again or another way: say so and finish.";
                 if crate::desktop_control::was_refused(&answered, chat, &method, args, None) {

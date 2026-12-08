@@ -293,7 +293,7 @@ fn offer_team_repeats(people: &[(Person, PathBuf)], lib: &Library, now: u64) {
 /// Whether to ask the model if a tool would help this person: at most once a day, and only after
 /// three more finished jobs, so a quiet desk costs nothing.
 pub fn due_for_a_look(data_dir: &Path, person_id: &str, person_dir: &Path, now: u64) -> bool {
-    let done = records::load_work(person_dir).iter().filter(|e| e["finished"] != false && !e["task"].as_str().is_some_and(|t| t.starts_with(crate::proactive_offers::UNASKED))).count() as u64;
+    let done = records::load_work(person_dir).iter().filter(|e| e["finished"] != false).count() as u64;
     let mut st = state(data_dir);
     let last = &st["looked"][person_id];
     if done < last["jobs"].as_u64().unwrap_or(0) + 3 || now < last["ts"].as_u64().map_or(0, |t| t + DAY_MS) {
