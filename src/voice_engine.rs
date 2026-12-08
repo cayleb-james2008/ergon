@@ -384,7 +384,7 @@ impl VoiceManager {
             p.total_bytes = if profile == PROFILE_STUDIO {
                 1_950_000_000
             } else {
-                690_000_000
+                1_200_000_000
             };
             p.error = None;
         }
@@ -1040,7 +1040,7 @@ pub fn catalog_json(hw: &HardwareProfile) -> Value {
                 "id": PROFILE_STANDARD,
                 "name": "Standard voice",
                 "subtitle": "Natural voice, works on any computer",
-                "size_mb": 690,
+                "size_mb": 1200,
                 "recommended": hw.recommended_profile == PROFILE_STANDARD,
                 "requires_gpu": false,
                 "voices": voice_list(phonon_supported()),
