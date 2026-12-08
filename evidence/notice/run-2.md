@@ -1,4 +1,4 @@
-# Does Ergon notice repeated work and build the tool by itself? Runs 2 to 4
+# Does Ergon notice repeated work and build the tool by itself? Runs 2 to 5
 
 Real model: deepseek-v4.1-flash. Made-up bakery data. Script `scripts/notice_proof.py`. Run on the desktop, Dec 8, with the model line shared with other test runs (the 429 counts below are rate-limit retries).
 
@@ -18,16 +18,22 @@ Two real problems showed up, both fixed:
 
 Quote from a price list (two input files): the card and its try-out were right, 3 of 3 jobs right. The person with only one-offs (a thank-you note, three pastry names, a landlord note) was offered "Draft short notes for you". The notice prompt now says the same kind of output is not the same job, and a saved request is for the very same request coming back. The proof script also crashed when that happened; fixed.
 
-## Run 4: all four kinds of job and the control, one run (c79d9be)
+## Run 4: all four kinds of job and the control (c79d9be)
 
 All 27 checks passed, 449 s. Four people each did one kind of job three times (daily sales totals, a weekly reorder list, meeting action items, a priced quote from an order and a price list), and a fifth did three unrelated one-offs.
 - Each of the four got one plain card with a try-out on a copy of their newest file; the last card was there 116 s after the pass. The person with one-offs was offered nothing.
 - The four notice looks cost 888 to 1031 tokens in each; the four builds 29k to 70k tokens in (mostly cached) and 2.6k to 4.5k out; no build warnings.
 - After the yes, each person's next job ran the new tool in one step, with the right numbers. Every row count a reply stated was right (nine lines, seven items, 29 lines, three items); no false "Note:" lines in any chat.
 
-One pass in that run was not earned: the coworker's check. Her agent installed the shared tool, then tried it as an outside connector (error), then did the job by hand with the table tool. The numbers were right, but she did not use the tool, and the check accepted the tool's name appearing anywhere in her steps. Since then, a shared tool tried as a connector gets "call it by its own name" back, and the proof counts a tool only when its own step answered without an error. A run with that stricter check is queued on the desktop (a long line for the shared key); until it has run, the coworker claim rests on the two runs of run 1 and 2, where she called it directly.
+One pass in that run was not earned: the coworker's check. Her agent installed the shared tool, then tried it as an outside connector (error), then did the job by hand with the table tool. The numbers were right, but she did not use the tool, and the check accepted the tool's name appearing anywhere in her steps. Since then, a shared tool tried as a connector gets "call it by its own name" back (`tests/notices_repeated_work.rs`), and the proof counts a tool only when its own step answered without an error.
+
+## Run 5: the same, with the stricter check (2fba611)
+
+All 27 checks passed again, 902 s (the jobs 465 s; pass to last card 284 s; most of the wall time was waiting for a free AI slot on the shared key). The person with one-offs was offered nothing. The coworker's agent browsed the library, installed the shared tool and called it by name, then checked the numbers with the table tool; her reply gave the right line count (29) and per-category counts. Every count any reply stated (29 lines, seven of nine items, five action items, a quote total of 4,913.50) matched the files, and no chat showed a false "Note:" line. 113 model calls, about 942k tokens in (mostly cached) and 55k out for the whole run including all the people's own jobs; from the notice on: 26 build calls, about 292k in and 34k out for four tools.
+
+This run did not exercise the new connector redirect (she never tried the connector this time); that path is covered by the scripted test only. One small thing it showed: Erin's agent edited the tool's output by hand (62.5 to 62.50) after the tool ran, so "the numbers match" there is on a lightly hand-edited file; the tool itself writes 62.5.
 
 ## What this does not show
 
-- Made-up bakery data, four kinds of job, one run of the final version. It only sees jobs done through Ergon, and earlier input files must still be in the workspace.
+- Made-up bakery data, four kinds of job, two runs of the final versions (27 of 27 each). It only sees jobs done through Ergon, and earlier input files must still be in the workspace.
 - A real company's kinds of work are wider (mail, other apps); those need the same proof on their own examples.

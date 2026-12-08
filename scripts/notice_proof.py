@@ -298,7 +298,7 @@ def run(box, only):
             log.append(f"- {s['who']} job {d}: {'right' if ok else 'WRONG or missing'} ({', '.join(x.split(' ')[0] for x in steps[:6])})")
     for ask in ONE_OFFS:
         box.chat("ned", ask)
-    notes.append("## The jobs\n\n" + "\n".join(log) + f"\n\nThree people each did one job three times, and one person did three unrelated one-offs: {time.time() - t_jobs:.0f} s.")
+    notes.append("## The jobs\n\n" + "\n".join(log) + f"\n\n{len(scs)} people each did one job three times, and one person did three unrelated one-offs: {time.time() - t_jobs:.0f} s.")
 
     before_lib = box.library_ids()
     tokens_before = box.tokens()
