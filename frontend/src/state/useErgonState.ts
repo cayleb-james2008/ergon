@@ -936,8 +936,10 @@ export function useErgonState() {
             }))
           );
         }
-        const label =
-          payload.action === "approve"
+        const failed = r.data.card?.kind === "PermissionGateCard" && r.data.card.status === "failed";
+        const label = failed
+          ? "It did not go through."
+          : payload.action === "approve"
             ? "Action approved."
             : payload.action === "deny"
               ? "Action held."
@@ -946,10 +948,19 @@ export function useErgonState() {
                   ? "File put back."
                   : "Selection saved."
                 : "Updated card.";
-        toast.success(label);
+        (failed ? toast.error : toast.success)(label);
         announce(label);
         // The server rewrites the "not deleted yet" note once settled; reload to show it.
-        if (payload.action === "approve" || payload.action === "deny") void loadBootstrap();
+        if (payload.action === "approve" || payload.action === "deny") {
+          void loadBootstrap();
+          // The bootstrap carries the main chat only: a side chat is read again so what happened shows there too.
+          const id = threadIdRef.current;
+          if (id !== "main") {
+            void call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(id)}`).then((t) => {
+              if (t.ok && threadIdRef.current === id) setMessages(savedChatMessages(t.data.messages ?? []));
+            });
+          }
+        }
         return true;
       }
       toast.error(r.error || "Could not submit card action.");
