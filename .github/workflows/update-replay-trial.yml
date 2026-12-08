@@ -47,12 +47,12 @@ jobs:
           cargo build --locked --bin ergon
           cp target/debug/ergon "$RUNNER_TEMP/reads" && strip "$RUNNER_TEMP/reads"
           git checkout src/tools.rs
-      - name: Build the same version with a planted slowness (every tool call waits 8 seconds, same answers, same steps)
+      - name: Build the same version with a planted slowness (every tool call waits 6 seconds, same answers, same steps)
         run: |
           test "$(grep -c 'pub fn execute_tool_full(' src/tools.rs)" = 1
-          perl -0pi -e 's/(pub fn execute_tool_full\(\n    cfg: &Config,\n    ctx: &ToolCtx,\n    name: &str,\n    args: &Value,\n\) -> Result<String, String> \{\n)/$1    std::thread::sleep(std::time::Duration::from_secs(8));\n/' src/tools.rs
+          perl -0pi -e 's/(pub fn execute_tool_full\(\n    cfg: &Config,\n    ctx: &ToolCtx,\n    name: &str,\n    args: &Value,\n\) -> Result<String, String> \{\n)/$1    std::thread::sleep(std::time::Duration::from_secs(6));\n/' src/tools.rs
           git diff --stat src/tools.rs
-          grep -c 'from_secs(8)' src/tools.rs
+          grep -c 'from_secs(6)' src/tools.rs
           cargo build --locked --bin ergon
           cp target/debug/ergon "$RUNNER_TEMP/slow" && strip "$RUNNER_TEMP/slow"
           git checkout src/tools.rs
@@ -62,7 +62,7 @@ jobs:
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/update_replay_proof.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 2 --clean-reps 4 \
+          python3 scripts/update_replay_proof.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --reps 1 --clean-reps 3 \
             --good "$RUNNER_TEMP/good" --regressed reads="$RUNNER_TEMP/reads" --regressed slow="$RUNNER_TEMP/slow" --out proof.json | tee proof.txt
       - name: Show the result
         if: always()

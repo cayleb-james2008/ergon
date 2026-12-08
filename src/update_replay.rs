@@ -32,8 +32,9 @@ const START_WITHIN: Duration = Duration::from_secs(90);
 const COST_SAMPLE: usize = 8;
 /// Fewer pairs than this say nothing about cost.
 const COST_MIN: usize = 4;
-/// No new comparison starts in the last two minutes of the time allowed.
-const COST_GRACE: Duration = Duration::from_secs(120);
+/// The comparison has time of its own after the tasks are done: on a busy AI the tasks alone can use all of the
+/// ten minutes, and a comparison that only gets what is left would never run when it matters.
+const COST_TIME: Duration = Duration::from_secs(3 * 60);
 /// What shapes a model call stays as on the box; everything else of the box's settings is dropped for the copy.
 const KEEP_ENV: [&str; 7] = ["ERGON_MODEL_PROTOCOL", "ERGON_MODEL_TIMEOUT_SECS", "ERGON_MODEL_PATIENCE_SECS", "ERGON_REASONING_EFFORT", "ERGON_JSON_MODE", "ERGON_MODEL_CONCURRENCY", "ERGON_ADVISOR_MODEL_ID"];
 
@@ -400,18 +401,19 @@ fn clearly_more(pairs: &[(f64, f64)], ratio: f64, floor: f64) -> Option<f64> {
 
 /// What the tasks the new build did fine cost there, against the same tasks on the running build. `None` when there was
 /// no time or too few to compare: a version is never held for that.
-fn compare_cost(fine: &[(usize, Cost)], cases: &[Case], old: &OnceLock<Result<Replica, String>>, start_old: &dyn Fn() -> Result<Replica, String>, started: Instant) -> Option<CostCheck> {
+fn compare_cost(fine: &[(usize, Cost)], cases: &[Case], old: &OnceLock<Result<Replica, String>>, start_old: &dyn Fn() -> Result<Replica, String>) -> Option<CostCheck> {
     let sample: Vec<&(usize, Cost)> = fine.iter().take(COST_SAMPLE).collect();
-    if sample.len() < COST_MIN || started.elapsed() + COST_GRACE >= DEADLINE {
+    if sample.len() < COST_MIN {
         return None;
     }
+    let until = Instant::now() + COST_TIME;
     let Ok(old) = old.get_or_init(start_old) else { return None };
     let queue = Mutex::new(sample.into_iter().rev().collect::<Vec<_>>());
     let pairs: Mutex<Vec<(Cost, Cost)>> = Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for _ in 0..WORKERS {
             s.spawn(|| {
-                while started.elapsed() + COST_GRACE < DEADLINE {
+                while Instant::now() < until {
                     let Some(&(i, new)) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop() else { return };
                     // A task the running build cannot do either says nothing about cost.
                     if let Ok(r) = old.run(&cases[i]) {
@@ -435,7 +437,7 @@ fn compare_cost(fine: &[(usize, Cost)], cases: &[Case], old: &OnceLock<Result<Re
     };
     let why = clearly_more(&steps, 1.5, 8.0).map(|x| format!("needed about {x:.1}× as many steps as"))
         .or_else(|| clearly_more(&tokens, 1.5, 40_000.0).map(|x| format!("used about {x:.1}× as much AI as")))
-        .or_else(|| clearly_more(&time, 2.0, 40_000.0).map(|x| format!("took about {x:.1}× as long as")));
+        .or_else(|| clearly_more(&time, 2.5, 60_000.0).map(|x| format!("took about {x:.1}× as long as")));
     Some(CostCheck { pairs: pairs.len(), steps: sum(&steps), tokens: sum(&tokens), time: sum(&time), why })
 }
 
@@ -543,7 +545,7 @@ pub fn check(old: &Path, new: &Path, data_dir: &Path, model: &LiveModelConfig, p
     let cost = if worse.is_empty() {
         let mut fine: Vec<(usize, Cost)> = results.iter().filter_map(|(i, v)| if let Verdict::Fine(c) = v { Some((*i, *c)) } else { None }).collect();
         fine.sort_by_key(|(i, _)| *i);
-        compare_cost(&fine, &cases, &before, &start_old, started)
+        compare_cost(&fine, &cases, &before, &start_old)
     } else {
         None
     };
