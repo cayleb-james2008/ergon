@@ -239,6 +239,13 @@ fn spawn_mock_cloud(provider: &'static str) -> MockCloudServer {
                             200,
                             json!({ "value": [{ "id": "ms-ev-1", "subject": "Ops Sync", "start": { "dateTime": "2026-12-07T09:30:00.0000000", "timeZone": "UTC" }, "end": { "dateTime": "2026-12-07T10:00:00.0000000", "timeZone": "UTC" } }] }),
                         ),
+                        ("GET", p) if p.starts_with("/me/events?$top=") => (
+                            200,
+                            json!({ "value": [
+                                { "id": "ev-series", "subject": "Friday restock review", "start": { "dateTime": "2026-12-04T09:00:00.0000000" }, "organizer": { "emailAddress": { "name": "Ana Brandt", "address": "ana@contoso.test" } },
+                                  "attendees": [{ "emailAddress": { "name": "Sam Cole", "address": "sam@contoso.test" } }], "recurrence": { "pattern": { "type": "weekly", "interval": 1, "daysOfWeek": ["friday"] } }, "location": { "displayName": "Back room" }, "bodyPreview": "Count what sold" },
+                                { "id": "ev-once", "subject": "Cleaning, Elm family", "start": { "dateTime": "2026-12-07T10:00:00.0000000" }, "organizer": { "emailAddress": { "name": "Pat", "address": "pat@contoso.test" } }, "attendees": [], "location": { "displayName": "" }, "bodyPreview": "" }] }),
+                        ),
                         ("POST", "/me/events") => (201, json!({ "id": "ms-ev-2" })),
                         ("GET", p) if p.starts_with("/me/drive/root/children") => (
                             200,
@@ -928,6 +935,14 @@ fn outlook_mail_history_comes_in_read_only_and_only_from_the_signed_in_persons_o
     assert_eq!(http_req(addr, "POST", "/api/import/sources/mail/run", "").0, 200);
     assert!(mock.hits.lock().unwrap().iter().any(|h| h.path.contains("$filter=receivedDateTime")), "second run is incremental");
     assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=po%2017", "").1["total"], 1, "no duplicates");
+
+    // The calendar comes in the same way: single events and the series with how it repeats; still only reading.
+    let (st, done, raw) = http_req(addr, "POST", "/api/import/sources", &json!({ "name": "cal", "kind": "outlook_calendar" }).to_string());
+    assert_eq!(st, 200, "{raw}");
+    assert_eq!(done["rows"], 2, "{done}");
+    let (_, series, _) = http_req(addr, "GET", "/api/company/db?table=imported&query=restock", "");
+    assert_eq!((series["rows"][0]["recurrence"].as_str(), series["rows"][0]["attendees"].as_str(), series["rows"][0]["organizer"].as_str()), (Some("weekly on friday"), Some("Sam Cole <sam@contoso.test>"), Some("Ana Brandt <ana@contoso.test>")), "{series}");
+    assert_eq!(http_req(addr, "GET", "/api/company/db?table=imported&query=pat%40school.test", "").1["rows"][0]["from_name"], "", "the mail rows carry a sender name column");
 
     // Only reading: nothing but GETs left for the mailbox.
     let writes: Vec<String> = mock.hits.lock().unwrap().iter().filter(|h| h.path.starts_with("/me") && h.method != "GET").map(|h| format!("{} {}", h.method, h.path)).collect();

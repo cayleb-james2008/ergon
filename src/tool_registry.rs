@@ -141,6 +141,7 @@ pub static TOOLS: &[Tool] = &[
     Tool { name: "harness_steward", slot: 2, flags: "", doc: r####"{"action": "reconcile|status|radar|reflect"} — sync company library updates, run Recall->Reflect->Promote, and verify/auto-apply personal workspace skills."#### },
     Tool { name: "growth_loop", slot: 2, flags: "t", doc: r####"{"action": "list_bottlenecks|create_bottleneck|update_metric|create_experiment|record_experiment_result|run_experiments|list_playbooks|share_breakthrough", ...} — experiments and playbooks. Comparing ideas on data we have? Call run_experiments first: {"goal": "", "metric_name": "", "ideas": [every one named, 2-8, as worded], "budget_usd": 1, "measure": {"path"|"source": "", "fn": "avg|sum|count", "col": "", "where": [{"col": "status", "value": "paid"}]}, "baseline_where": [normal rows]}. Ergon does the numbers; no cleaning."#### },
     Tool { name: "run_cli_adapter", slot: -1, flags: "mt", doc: r####""#### },
+    Tool { name: "map_company", slot: -1, flags: "mto", doc: r####""#### },
     Tool { name: "request_it_change", slot: -1, flags: "mto", doc: r####""#### },
     Tool { name: "manage_box", slot: -1, flags: "mt", doc: r####""#### },
     Tool { name: "discover_software", slot: -1, flags: "o", doc: r####""#### },
