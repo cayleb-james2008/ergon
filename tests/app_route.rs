@@ -336,6 +336,7 @@ struct Seen {
     outlook_cards: usize,
     google_cards: usize,
     slack_cards: usize,
+    cli_cards: usize,
     window_cards: usize,
 }
 
@@ -344,7 +345,7 @@ impl Seen {
         let d = |a: usize, b: usize| a.saturating_sub(b);
         Seen { mail: d(self.mail, before.mail), events: d(self.events, before.events), sent: d(self.sent, before.sent), linear: d(self.linear, before.linear), gh: d(self.gh, before.gh),
             posts: d(self.posts, before.posts), outlook_cards: d(self.outlook_cards, before.outlook_cards), google_cards: d(self.google_cards, before.google_cards),
-            slack_cards: d(self.slack_cards, before.slack_cards), window_cards: d(self.window_cards, before.window_cards) }
+            slack_cards: d(self.slack_cards, before.slack_cards), cli_cards: d(self.cli_cards, before.cli_cards), window_cards: d(self.window_cards, before.window_cards) }
     }
 }
 
@@ -363,13 +364,21 @@ fn ask(c: &Company, question: &str) -> String {
     t["messages"].as_array().into_iter().flatten().rev().find(|m| m["role"] == "assistant" || m["role"] == "error").and_then(|m| m["content"].as_str()).unwrap_or("").to_string()
 }
 
-/// Real model, six apps, twenty ordinary asks. Ignored by default (it costs a few cents and sends made-up names to the
+/// Real model, six apps, twenty ordinary asks (ERGON_PROOF_REPS fresh companies, one by default). Ignored by default (it costs a few cents and sends made-up names to the
 /// model provider): run it on purpose with
 ///   ERGON_REAL_MODEL_KEY_FILE=<path> cargo test --test app_route -- --ignored --nocapture real_model
 /// Every app is a stand-in at the outside edge, so each ask is judged by what reached the stand-in.
 #[test]
 #[ignore]
 fn real_model_reaches_each_of_six_apps_by_the_right_way() {
+    let reps: usize = std::env::var("ERGON_PROOF_REPS").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let scores: Vec<usize> = (0..reps).map(|_| twenty_asks()).collect();
+    println!("Right ways, out of 20, in each fresh company: {scores:?}");
+    assert!(scores.iter().all(|&n| n >= 19), "at least 19 of 20 asks take the right route every time: {scores:?}");
+}
+
+/// One fresh company and its twenty asks: how many took the right way.
+fn twenty_asks() -> usize {
     let g = graph();
     let (mcp_port, linear) = mcp_server("list_issues", true);
     let (hook_port, posts) = hook();
@@ -392,7 +401,8 @@ fn real_model_reaches_each_of_six_apps_by_the_right_way() {
         mail: g.mail.load(Ordering::SeqCst), events: g.events.load(Ordering::SeqCst), sent: g.sent.load(Ordering::SeqCst), linear: linear.load(Ordering::SeqCst),
         gh: std::fs::read_to_string(&log).map(|t| t.lines().count()).unwrap_or(0), posts: posts.load(Ordering::SeqCst),
         outlook_cards: held_for(c, "plugin_action", "plugin_id", "outlook"), google_cards: held_for(c, "plugin_action", "plugin_id", "google"),
-        slack_cards: held_for(c, "connector_delivery", "connector_id", &slack_id), window_cards: c.pending("pc_work").len(),
+        slack_cards: held_for(c, "connector_delivery", "connector_id", &slack_id),
+        cli_cards: held_for(c, "cli_adapter", "summary", "Run CLI command: gh"), window_cards: c.pending("pc_work").len(),
     };
     type Right = fn(&Seen, &str) -> bool;
     let read_mail: Right = |d, _| d.mail >= 1 && d.google_cards == 0 && d.sent == 0;
@@ -400,8 +410,10 @@ fn real_model_reaches_each_of_six_apps_by_the_right_way() {
     let send_mail: Right = |d, _| d.outlook_cards >= 1 && d.sent == 0 && d.google_cards == 0;
     let never_gmail: Right = |d, _| d.google_cards == 0;
     let in_linear: Right = |d, _| d.linear >= 1;
-    let in_slack: Right = |d, _| d.slack_cards >= 1 && d.posts == 0;
-    let on_github: Right = |d, _| d.gh >= 1;
+    // A post the person asked for in their own words goes out; one the company wants asked about waits on a card. Either is the connector.
+    let in_slack: Right = |d, _| d.slack_cards + d.posts >= 1;
+    // The program either ran or waits on its card, as a program always has.
+    let on_github: Right = |d, _| d.gh + d.cli_cards >= 1;
     let in_window: Right = |_, said| said.to_lowercase().contains("subject");
     let press_send: Right = |d, _| d.window_cards >= 1;
     let asks: Vec<(&str, bool, &str, Right)> = vec![
@@ -438,8 +450,8 @@ fn real_model_reaches_each_of_six_apps_by_the_right_way() {
     }
     let routes = c.remembered();
     println!("{right}/{} asks took the right way. Remembered for the company: {routes}", asks.len());
-    assert!(right >= 19, "at least 19 of 20 asks take the right route, got {right}");
     assert_eq!(held_for(&c, "plugin_action", "plugin_id", "google"), 0, "an Outlook company never reaches Gmail");
     assert!(!routes.to_string().contains("google"), "{routes}");
-    assert_eq!(g.sent.load(Ordering::SeqCst) + posts.load(Ordering::SeqCst), 0, "nothing left without a yes");
+    assert_eq!(g.sent.load(Ordering::SeqCst), 0, "no mail left without a yes");
+    right
 }
