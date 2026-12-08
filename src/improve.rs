@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 pub mod mistakes;
+pub mod writers;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -422,6 +423,25 @@ pub fn set_baseline(root: &Config, id: &str, text: &str) {
     update(root, id, |p| p["before"] = json!(text));
 }
 
+/// Scores one wording of a target on its cases the way the model meets it: a tool's description is shown as the one tool it may call.
+fn replay(target: &str, value: &str, cs: &[Value], run: Runner) -> Value {
+    score(value, cs, &|v, input| match target.strip_prefix("tool:") {
+        Some(id) => run(&tool_frame(id, v), input),
+        None => run(v, input),
+    })
+}
+
+/// New against old on the same cases: the gain on held-back cases, the checks that passed before and fail now, and the guard cases not fully passed.
+fn compare(before: &Value, after: &Value) -> (f64, usize, usize) {
+    let rows = |v: &Value| v["rows"].as_array().cloned().unwrap_or_default();
+    let regressions = rows(before).iter().zip(rows(after).iter()).map(|(rb, ra)| {
+        let (pb, pa) = (rb["passed"].as_array().cloned().unwrap_or_default(), ra["passed"].as_array().cloned().unwrap_or_default());
+        pb.iter().zip(pa.iter()).filter(|(x, y)| **x == json!(true) && **y == json!(false)).count()
+    }).sum::<usize>();
+    let guard_fail = rows(after).iter().filter(|r| s(r, "split") == "guard" && r["score"].as_f64() != Some(1.0)).count();
+    (r4(after["holdout"].as_f64().unwrap_or(0.0) - before["holdout"].as_f64().unwrap_or(0.0)), regressions, guard_fail)
+}
+
 /// Replays the current and the proposed version on every recorded case for the target.
 /// Passing means: the held-back score went up by at least `MIN_GAIN`, no check that passed
 /// before fails now, and every guard case passes. Review-only kinds are ready for a person.
@@ -443,18 +463,8 @@ pub fn test(root: &Config, id: &str, run: Runner) -> Result<Value, String> {
     // The baseline is the wording in force when the proposal was made (the built-in text when nothing was changed yet).
     let before_val = Some(s(&p, "before")).filter(|b| !b.is_empty()).map(str::to_string).or_else(|| active_value(root, target)).unwrap_or_default();
     let after_val = s(&p, "after").to_string();
-    // A tool's description is tested the way the model meets it: listed as the one tool it may call.
-    let framed = |v: &str, input: &str| match target.strip_prefix("tool:") {
-        Some(id) => run(&tool_frame(id, v), input),
-        None => run(v, input),
-    };
-    let (b, a) = (score(&before_val, &cs, &framed), score(&after_val, &cs, &framed));
-    let regressions = b["rows"].as_array().into_iter().flatten().zip(a["rows"].as_array().into_iter().flatten()).map(|(rb, ra)| {
-        let (pb, pa) = (rb["passed"].as_array().cloned().unwrap_or_default(), ra["passed"].as_array().cloned().unwrap_or_default());
-        pb.iter().zip(pa.iter()).filter(|(x, y)| **x == json!(true) && **y == json!(false)).count()
-    }).sum::<usize>();
-    let guard_fail = a["rows"].as_array().into_iter().flatten().filter(|r| s(r, "split") == "guard" && r["score"].as_f64() != Some(1.0)).count();
-    let gain = r4(a["holdout"].as_f64().unwrap_or(0.0) - b["holdout"].as_f64().unwrap_or(0.0));
+    let (b, a) = (replay(target, &before_val, &cs, run), replay(target, &after_val, &cs, run));
+    let (gain, regressions, guard_fail) = compare(&b, &a);
     let pass = gain >= MIN_GAIN && regressions == 0 && guard_fail == 0;
     let result = json!({
         "cases": cs.len(), "before": {"holdout": b["holdout"], "all": b["all"], "edit_holdout": b["edit_holdout"]},
@@ -546,6 +556,11 @@ pub fn approve(root: &Config, id: &str, admin: &str) -> Result<Value, String> {
     out?;
     let out = update(root, id, |p| p["status"] = json!("canary")).ok_or("no such proposal")?;
     audit(root, "approved", id, admin, json!({"target": target, "pct": CANARY_PCT}));
+    // The writer of improvements has no person to roll out to: it is judged by how its own proposals fare (`writers::watch`).
+    if target.starts_with(writers::PREFIX) {
+        adopt_everywhere(root, id, &target, admin);
+        return get(root, id).ok_or_else(|| "no such proposal".into());
+    }
     Ok(out)
 }
 
@@ -890,6 +905,21 @@ pub fn set_auto_propose(root: &Config, on: bool, actor: &str) {
     audit(root, if on { "auto_propose_on" } else { "auto_propose_off" }, "", actor, Value::Null);
 }
 
+/// What the writer is told about a piece of wording: the counts, and the rules every practice ("train") case shares, or it can
+/// only guess what good looks like. A rule only some cases have (a customer's name) stays behind, and held-back cases are never shown.
+/// Returns the plain summary (kept on the proposal) and the whole brief.
+fn brief(root: &Config, target: &str, bad: usize, total: usize) -> (String, String) {
+    let summary = format!("{bad} of {total} uses in the last two weeks were turned down, fixed by hand, retried or left unanswered");
+    let practice: Vec<Value> = cases(root, target).into_iter().filter(|c| s(c, "split") == "train").collect();
+    let rules: Vec<String> = practice.first().and_then(|c| c["checks"].as_array()).into_iter().flatten()
+        .filter(|rule| practice.iter().all(|c| c["checks"].as_array().is_some_and(|all| all.contains(rule))))
+        .map(Value::to_string)
+        .collect();
+    let kind = match target.split_once(':').map_or("", |x| x.0) { "tool" => "a tool's description", "subagent" => "a helper's instructions", _ => "a prompt" };
+    let rules = if rules.is_empty() { String::new() } else { format!("\n\nEvery answer is checked against these rules, so the instructions should lead to answers that pass them all: {}", rules.join(" ")) };
+    (summary.clone(), format!("This text is {kind}. {summary}{rules}"))
+}
+
 /// Turns each hotspot into a proposal. `defaults` are the built-in wordings by target; `rewrite` gets the
 /// current wording and a counts-only summary of what went wrong, and returns the new wording (a model in
 /// production, a script in tests). The proposals still have to pass their test and an administrator's yes.
@@ -908,18 +938,12 @@ pub fn propose_from_signals(root: &Config, now: u64, defaults: &[(&str, &str)], 
             continue;
         }
         let current = active_value(root, &target).unwrap_or_else(|| default.to_string());
-        let summary = format!("{bad} of {total} uses in the last two weeks were turned down, fixed by hand, retried or left unanswered");
-        // The rewriter also learns the rules every practice ("train") case shares, or it can only guess what good looks like.
-        // A rule only some cases have (a customer's name) stays behind, and the held-back cases are never shown.
-        let practice: Vec<Value> = cases(root, &target).into_iter().filter(|c| s(c, "split") == "train").collect();
-        let rules: Vec<String> = practice.first().and_then(|c| c["checks"].as_array()).into_iter().flatten()
-            .filter(|rule| practice.iter().all(|c| c["checks"].as_array().is_some_and(|all| all.contains(rule))))
-            .map(Value::to_string)
-            .collect();
-        let brief = if rules.is_empty() { summary.clone() } else { format!("{summary}\n\nEvery answer is checked against these rules, so the instructions should lead to answers that pass them all: {}", rules.join(" ")) };
+        let (summary, brief) = brief(root, &target, bad, total);
         let Some(after) = rewrite(&current, &brief).filter(|a| a.trim() != current.trim()) else { continue };
+        let writer = writers::tag(root);
         if let Ok(p) = propose(root, "signals", "prompt", &target, &format!("Better wording for {}", target.split_once(':').map_or(target.as_str(), |x| x.1).replace('_', " ")), &summary, &after, &[format!("{bad} negative signals"), format!("{total} uses")]) {
             set_baseline(root, s(&p, "id"), &current);
+            update(root, s(&p, "id"), |p| p["writer"] = json!(writer));
             made.push(s(&p, "id").to_string());
         }
     }
@@ -1032,6 +1056,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     for (k, n) in friction.iter().take(5) {
         lines.push(format!("Still rough: {k} ({n} times)."));
     }
+    lines.extend(writers::line(root));
     let (kept, fresh, runnable) = mistakes::counts(root, now);
     if fresh > 0 {
         lines.push(format!("Kept {fresh} new mistake(s) from this week as permanent tests, {kept} in all."));
@@ -1041,7 +1066,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     }
     json!({"generated_ms": now, "proposed": count("proposed"), "adopted": count("adopted"), "denied": count("denied"), "undone": count("undone"), "auto_undone": count("auto_undo"),
         "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "changes": changes,
-        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "mistakes": {"kept": kept, "new": fresh, "runnable": runnable}, "text": lines.join("\n")})
+        "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "mistakes": {"kept": kept, "new": fresh, "runnable": runnable}, "writer": writers::report(root), "text": lines.join("\n")})
 }
 
 /// The weekly page, plus a line when Ergon's own real-AI check is red (`ai_check` is the updater's view of it).
