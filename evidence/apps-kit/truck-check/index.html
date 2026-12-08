@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Daily truck check</title>
+<link rel="stylesheet" href="/api/company/appkit/house.css">
+<script src="/api/company/appkit/kit.js"></script>
+</head><body><main class="page">
+<div class="head"><div><h1>Daily truck check</h1><p class="sub">Each driver ticks the six checks on their own truck and signs off every morning. Drivers see their own sign-offs; administrators see everyone's.</p></div></div>
+<div id="app"></div><p id="msg" class="msg" role="status"></p>
+</main><script>
+const { el, icon, chip, empty, table, mount } = Ergon;
+const checks = table("checks");
+const ITEMS = [["tires", "Tires"], ["lights", "Lights"], ["brakes", "Brakes"], ["oil_fluids", "Oil and fluids"], ["fuel", "Fuel"], ["mirrors", "Mirrors"]];
+const draft = { date: "", note: "", items: {} };
+function pad(n) { return String(n).padStart(2, "0"); }
+function isoToday() { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+function fmtDate(s) { const p = String(s || "").split("-"); return p.length === 3 ? p[2] + "/" + p[1] + "/" + p[0] : String(s || ""); }
+function say(t) { const m = document.getElementById("msg"); if (m) m.textContent = t || ""; }
+function allTicked() { return ITEMS.every(p => !!draft.items[p[0]]); }
+
+function formBox(me, all) {
+  if (!draft.date) draft.date = isoToday();
+  const date = el("input", { type: "date", value: draft.date, "aria-label": "Date of the check" });
+  date.onchange = () => { draft.date = date.value || isoToday(); };
+  const boxes = ITEMS.map(p => {
+    const cb = el("input", { type: "checkbox", "aria-label": p[1] });
+    cb.checked = !!draft.items[p[0]];
+    cb.onchange = () => { draft.items[p[0]] = cb.checked; refresh(); };
+    return el("label", { class: "row" }, cb, el("span", null, p[1]));
+  });
+  const note = el("textarea", { rows: "3", placeholder: "Anything wrong with the truck today", "aria-label": "Anything wrong" });
+  note.value = draft.note;
+  note.oninput = () => { draft.note = note.value; };
+  const btn = el("button", { class: "btn", type: "button" }, "Sign off");
+  function refresh() {
+    const ok = allTicked();
+    btn.disabled = !ok;
+    btn.textContent = ok ? "Sign off" : "Tick all six items to sign off";
+  }
+  refresh();
+  btn.onclick = async () => {
+    if (!allTicked()) return;
+    btn.disabled = true;
+    const data = { driver_id: me.id, driver_name: me.name, date: draft.date };
+    ITEMS.forEach(p => { data[p[0]] = true; });
+    data.note = draft.note.trim() ? draft.note.trim() : null;
+    try {
+      const had = all.filter(r => r.driver_id === me.id && r.date === draft.date)[0];
+      if (had) await checks.set(had.id, data); else await checks.add(data);
+      const day = fmtDate(draft.date);
+      draft.items = {}; draft.note = "";
+      say("Signed off for " + day + ". Thank you.");
+    } catch (e) {
+      btn.disabled = false;
+      say("Could not save: " + ((e && e.message) || "please try again"));
+    }
+  };
+  return el("section", { class: "box" },
+    el("header", null, el("h3", null, icon("check"), "This morning"), chip(me.name || "")),
+    el("div", { class: "form" },
+      el("label", { class: "row" }, el("span", null, "Date"), date),
+      boxes,
+      note,
+      btn));
+}
+
+function adminBox(rows) {
+  const today = isoToday();
+  const todays = rows.filter(r => r.date === today);
+  const signed = {};
+  todays.forEach(r => { if (r.driver_id) signed[r.driver_id] = true; });
+  const known = {};
+  rows.forEach(r => { if (r.driver_id && r.driver_name) known[r.driver_id] = r.driver_name; });
+  const missing = Object.keys(known).filter(id => !signed[id]).map(id => known[id]);
+  const issues = todays.filter(r => r.note);
+  return el("section", { class: "box" + (missing.length || issues.length ? " attn" : "") },
+    el("header", null, el("h3", null, icon("users"), "Today, " + fmtDate(today)), chip(todays.length + " signed off", todays.length ? "ok" : "warn")),
+    el("p", null, missing.length
+      ? "Still to sign today: " + missing.join(", ")
+      : (Object.keys(known).length ? "Everyone who has signed before has signed today." : "No driver has signed in yet.")),
+    issues.length ? el("div", null, el("h4", null, "Issues reported today"), el("ul", null, issues.map(r => el("li", null, (r.driver_name || "Driver") + ": " + r.note)))) : null);
+}
+
+function historyBox(rows, admin) {
+  const head = el("h3", null, icon("clipboard"), admin ? "All sign-offs" : "My sign-offs");
+  if (!rows.length) {
+    return el("div", null, head, empty("clipboard", "No sign-offs yet", "Tick the six checks above and sign off. Your sign-offs appear here."));
+  }
+  const hr = el("tr", null, ["Date", admin ? "Driver" : "Signed by"]
+    .concat(ITEMS.map(p => p[1])).concat(["Wrong?", "Note"])
+    .map(c => el("th", null, c)));
+  const body = rows.slice(0, 120).map(r => el("tr", null,
+    el("td", null, fmtDate(r.date)),
+    el("td", null, r.driver_name || ""),
+    ITEMS.map(p => el("td", null, r[p[0]] ? "Yes" : "No")),
+    el("td", null, r.note ? "Yes" : "No"),
+    el("td", null, r.note || "")));
+  return el("div", null, head,
+    el("div", { class: "tablewrap" }, el("table", { class: "table" }, el("thead", null, hr), el("tbody", null, body))));
+}
+
+mount(d => {
+  const me = d.me;
+  const all = d.checks;
+  const mine = all.filter(r => r.driver_id === me.id);
+  const shown = me.admin ? all : mine;
+  const sorted = shown.slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  return el("div", null,
+    formBox(me, all),
+    me.admin ? adminBox(all) : null,
+    historyBox(sorted, !!me.admin));
+}, ["checks"]);
+</script></body></html>

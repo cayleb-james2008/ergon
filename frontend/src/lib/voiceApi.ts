@@ -3,7 +3,8 @@ export type VoiceProfileId = "standard" | "studio";
 export type VoiceOption = {
   id: string;
   label: string;
-  engine: "kokoro" | "qwen3_tts";
+  engine: "kokoro" | "phonon" | "qwen3_tts";
+  group?: string;
 };
 
 export type VoiceProfileCatalogItem = {
@@ -47,6 +48,8 @@ export type VoiceStatusPayload = {
     profiles: VoiceProfileCatalogItem[];
     components: Record<string, string>;
   };
+  /** The Phonon voices are installed and this computer can run them. */
+  phonon_ready?: boolean;
   settings: {
     voice: string;
     speed: number;

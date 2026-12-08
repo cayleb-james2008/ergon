@@ -18,6 +18,7 @@ macro_rules! lock_file {
 }
 
 pub mod agent_identity;
+pub mod appkit;
 pub mod app_connect;
 pub mod site;
 pub mod box_api;
@@ -25,6 +26,7 @@ pub mod tailnet;
 pub mod trust;
 pub mod app_relay;
 mod asked;
+pub mod approval_groups;
 pub mod audit_bundle;
 pub mod auth;
 pub mod backup;
@@ -77,6 +79,7 @@ pub use llm::{
 };
 pub mod logging;
 pub mod measure;
+pub mod memory_keeper;
 pub mod mcp;
 pub mod allowance;
 pub mod model_gate;
@@ -88,6 +91,7 @@ pub mod plugin_registry;
 pub mod plugins;
 pub mod preset;
 pub mod tool_registry;
+pub mod tool_vet;
 pub mod private_evals;
 pub mod phone;
 pub mod proactive_offers;
@@ -149,6 +153,7 @@ pub mod update;
 pub mod update_replay;
 pub mod watch;
 pub mod voice_engine;
+pub mod voice_phonon_pack;
 pub mod voice_vocab;
 
 use crate::tools::{atomic_write_bytes, atomic_write_bytes_with_mode};
@@ -3334,18 +3339,24 @@ fn build_friendly_thought_text(tool: &str, args: &Value, raw_thought: Option<&st
         "invoke_connector" => "Sending it to the connected app".to_string(),
         "build_tool" | "test_tool" => "Testing reusable workspace tool".to_string(),
         "learn_task" => "Learning how you do this".to_string(),
+        "find_tool" => "Looking for a free tool that does this".to_string(),
         "import_records" => "Importing older company data".to_string(),
         "tally_imported" => "Adding up imported data".to_string(),
         "date_math" => "Checking the dates".to_string(),
         "company_files" => match args["action"].as_str() {
             Some("write" | "save") => "Saving to the company files".to_string(),
             Some("categorize") => "Filing a company file".to_string(),
+            Some("share") => "Choosing who sees a company file".to_string(),
             Some("delete") => "Removing a company file".to_string(),
             Some("restore") => "Putting a company file back".to_string(),
             Some("read" | "get") => "Opening a company file".to_string(),
             _ => "Looking through the company files".to_string(),
         },
         "board" => "Checking the warehouse board".to_string(),
+        "company_app" => match args["action"].as_str() {
+            Some("build") => "Building a company app".to_string(),
+            _ => "Looking up how company apps are built".to_string(),
+        },
         "query_company_db" => "Looking through the company records".to_string(),
         "voice_words" => "Teaching the voice a new word".to_string(),
         "delegate" => {
@@ -4640,11 +4651,20 @@ fn run_loop(
                         question = t.to_string();
                     }
                     let lines: Vec<String> = d["payload"]["steps"].as_array().or_else(|| d["steps"].as_array()).into_iter().flatten()
-                        .map(|s| format!("- {}{}", if s["later"] == true { "Left as it is: " } else { "" }, s["text"].as_str().unwrap_or(""))).collect();
+                        .map(|s| format!("- {}{}", if s["later"] == true { format!("{}: ", it_desk::later_label(s["id"].as_str().unwrap_or(""))) } else { String::new() }, s["text"].as_str().unwrap_or(""))).collect();
                     if !lines.is_empty() {
                         detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
                     }
                 }
+            }
+            // Plain rows for a web app are told apart by their own values and answered together (see `approval_groups`).
+            let held = (tool == "invoke_connector")
+                .then(|| records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())))
+                .flatten();
+            let group = held.as_ref().and_then(approval_groups::key);
+            if let (Some(_), Some(d)) = (&group, &held) {
+                question = d["summary"].as_str().unwrap_or(&question).to_string();
+                detail = None;
             }
             let mut card = ui_cards::permission_gate_card(
                 &decision_id,
@@ -4655,8 +4675,9 @@ fn run_loop(
                 risk_tier,
                 detail.or(diff_preview),
             );
-            if let contracts::UiCard::PermissionGateCard { yes, .. } = &mut card {
+            if let contracts::UiCard::PermissionGateCard { yes, group: g, .. } = &mut card {
                 *yes = yes_label;
+                *g = group.unwrap_or_default();
             }
             let _ = ui_cards::upsert_card(&cfg.data_dir, thread_id, "", &card);
             if !ui_cards_acc.iter().any(|c| c.id() == card.id()) {
