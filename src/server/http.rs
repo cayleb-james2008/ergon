@@ -1228,8 +1228,8 @@ pub(super) fn effective_cfg(state: &AppState, runtime: &PersonRuntime) -> Config
         if ov.api_key.is_some() {
             let own = crate::model_gate::lane_key(ov.model_base_url.as_deref().unwrap_or(&cfg.model_base_url), ov.api_key.as_deref());
             crate::model_gate::note_fallback(&own, &cfg.model_base_url, &cfg.model_id, cfg.api_key.as_deref());
-            if crate::model_gate::out_of_quota(&own) {
-                return cfg; // their own plan is used up for now: the company's model carries on
+            if crate::model_gate::out_of_quota(&own) && ov.model_id.as_deref().is_none_or(|m| m == cfg.model_id) {
+                return cfg; // their own plan is used up for now: the company's key carries on with the same model
             }
         }
         if let Some(base) = ov.model_base_url {

@@ -17,7 +17,7 @@ handed to the server and the employee stand-in in memory; it is never printed or
 import argparse, http.client, http.server, json, os, random, re, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 
 BASE = "https://opencode.ai/inference/go/openai/v1"
-MODEL = "hy4-flash"
+MODEL = "deepseek-v4.1-flash"
 HERE = os.path.dirname(os.path.abspath(__file__))
 PASSWORD = "Teach-Proof-Passphrase-2026!"
 SETUP_CODE = "teach-proof-setup-code"

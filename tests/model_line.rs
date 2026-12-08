@@ -71,6 +71,17 @@ fn slow_down_answers_are_waited_out_not_failed() {
 }
 
 #[test]
+fn a_used_up_plan_never_moves_the_work_to_another_model() {
+    let (personal, _) = model(usize::MAX, (429, r#"{"error":"usage limit reached for your plan"}"#));
+    let (company, c_calls) = model(0, (500, ""));
+    let mine = cfg(personal, "other-model-key");
+    let own = model_gate::lane_key(&mine.model_base_url, mine.api_key.as_deref());
+    model_gate::note_fallback(&own, &format!("http://127.0.0.1:{}/v1", company.port()), "a-different-model", Some("company-key"));
+    assert!(ask(&mine).is_err(), "the person is told, instead of a different model answering");
+    assert_eq!(c_calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn a_used_up_personal_plan_falls_back_to_the_company_model() {
     let (personal, p_calls) = model(usize::MAX, (429, r#"{"error":"usage limit reached for your plan"}"#));
     let (company, c_calls) = model(0, (500, ""));

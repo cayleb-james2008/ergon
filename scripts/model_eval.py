@@ -199,7 +199,7 @@ def main():
     ap.add_argument("builds", nargs="+", help="label=/path/to/ergon")
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--base-url", default="https://opencode.ai/inference/go/openai/v1")
-    ap.add_argument("--model", default="hy4-flash")
+    ap.add_argument("--model", default="deepseek-v4.1-flash")
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--cases", help="JSON of saved mistakes to run as extra tasks")
     ap.add_argument("--cases-only", action="store_true", help="run only the saved cases")
