@@ -447,9 +447,10 @@ pub fn kept(sdir: &Path, sha: &str) -> Option<Vec<u8>> {
 pub fn note_helper(rel: &str) -> bool {
     CURRENT.with(|c| {
         let Some(run) = c.borrow().as_ref().filter(|r| !r.start.contains_key(rel)).cloned() else { return false };
-        // A file the person asked for by name, or asked for as Markdown, is theirs to keep.
+        // A file the person asked for by name or in its own format (Markdown, text, CSV, a copy to keep) is theirs to keep: when
+        // in doubt nothing is removed.
         let ask = run.task.lock().unwrap_or_else(|p| p.into_inner()).to_lowercase();
-        if ask.contains(&rel.to_lowercase()) || ask.contains(".md") || ask.contains("markdown") || ask.contains("text file") {
+        if [rel.to_lowercase().as_str(), ".md", "markdown", "text", "txt", "csv", "plain", "keep", "both", "twice", "copy", "edit"].iter().any(|w| ask.contains(w)) {
             return false;
         }
         run.helpers.lock().unwrap_or_else(|p| p.into_inner()).insert(rel.to_string());
@@ -533,6 +534,8 @@ pub fn wrote(full: &Path, bytes: &[u8]) {
     CURRENT.with(|c| {
         if let Some(run) = c.borrow().as_ref() {
             if let Some(rel) = rel_in(run, full) {
+                // Written again after the export: it is the agent's deliverable now, not a stand-in.
+                run.helpers.lock().unwrap_or_else(|p| p.into_inner()).remove(&rel);
                 run.reads.lock().unwrap_or_else(|p| p.into_inner()).insert(rel.clone(), Some(sha256_hex(bytes)));
                 run.touched.lock().unwrap_or_else(|p| p.into_inner()).insert(rel);
             }

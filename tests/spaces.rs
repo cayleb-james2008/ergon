@@ -633,7 +633,13 @@ fn a_word_file_made_from_notes_leaves_the_word_file_and_not_the_notes() {
     execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "packing.md", "content": "# Packing list\n\n- panels"})).unwrap();
     let said = execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "packing.md", "format": "docx"})).unwrap();
     assert!(!said.contains("working copy"), "{said}");
+    // Written again after it was made into Word: it is a deliverable now, whatever the ask said.
+    ergon_rs::space_files::note_task("make the report");
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "report.csv", "content": "a,b\n1,2"})).unwrap();
+    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "report.csv", "format": "xlsx"})).unwrap();
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "report.csv", "content": "a,b\n1,2\n"})).unwrap();
     drop(guard);
+    assert!(folder.join("report.csv").exists() && folder.join("report.xlsx").exists(), "a file written again after the export stays");
     assert!(folder.join("packing.md").exists() && folder.join("packing.docx").exists(), "what the person asked to keep is kept");
     assert!(!folder.join("letter.md").exists(), "the notes the agent wrote for itself are not left in the shared folder");
     assert!(folder.join("letter.docx").exists() && folder.join("letter.pdf").exists() && folder.join("terms.pdf").exists());
