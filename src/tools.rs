@@ -2065,6 +2065,8 @@ pub fn execute_tool_full(
             if crate::harness_memory::contains_secret_pattern(instructions) {
                 return Err("those instructions contain something that looks like a secret".to_string());
             }
+            let words = format!("{name}\n{}\n{instructions}", args["description"].as_str().unwrap_or(""));
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
             let mut lib = ctx.library.lock().unwrap();
             let item = lib.publish_subagent(name, args["description"].as_str().unwrap_or(""), instructions, &ctx.person_id)?;
             lib.save(&ctx.root_data_dir);
@@ -2155,7 +2157,13 @@ pub fn execute_tool_full(
             let admin = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id).is_admin();
             crate::voice_vocab::run(&ctx.root_data_dir, &ctx.person_id, admin, &args)
         }
-        "space" => crate::spaces::tool(ctx, args),
+        "space" => {
+            // A post is read by every member's agent.
+            if let Some(text) = args["text"].as_str().or(args["message"].as_str()) {
+                crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, text)?;
+            }
+            crate::spaces::tool(ctx, args)
+        }
         "company_files" => {
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             crate::shared_files::tool(cfg, &ctx.root_data_dir, role, &ctx.person_id, &args)
@@ -2513,6 +2521,8 @@ pub fn execute_tool_full(
             Ok(out.to_string())
         }
         "improve_library_item" => {
+            let words = ["description", "instructions", "source", "note"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join("\n");
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &words)?;
             let root_cfg = Config {
                 data_dir: ctx.root_data_dir.clone(),
                 workspace_dir: ctx.root_data_dir.join("workspace"),
@@ -2707,19 +2717,41 @@ pub fn execute_tool_full(
                     // An idea tested in a batch reaches the playbook only by the person's yes on its card.
                     let found = crate::growth_engine::load_experiments(&ctx.root_data_dir).into_iter().find(|e| e.id == id);
                     let batched = found.as_ref().is_some_and(|e| e.batch_id.is_some());
-                    if batched && found.is_some_and(|e| e.created_by != ctx.person_id) {
+                    if batched && found.as_ref().is_some_and(|e| e.created_by != ctx.person_id) {
                         return Err("that idea test belongs to a colleague".to_string());
                     }
-                    let exp = crate::growth_engine::record_experiment_outcome(
+                    // A batch's number is never the model's: it picks the rows, Ergon does the sum.
+                    let counted = match found.as_ref().filter(|e| e.measure.is_object()) {
+                        Some(e) => {
+                            if args["where"].as_array().is_none_or(|a| a.is_empty()) {
+                                return Err("send \"where\": the filters that pick this idea's rows. Ergon works out the number from them.".to_string());
+                            }
+                            let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+                            let picks = crate::measure::like_for_like(&args["where"], &e.measure["baseline_where"]);
+                            let m = crate::measure::measure(cfg, &ctx.root_data_dir, role, &e.measure["spec"], &picks)?;
+                            crate::measure::agrees(&args["metric_after"], &m)?;
+                            Some((m, picks))
+                        }
+                        None => None,
+                    };
+                    let after = match &counted {
+                        Some((m, _)) => m.value,
+                        None => args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
+                    };
+                    let mut exp = crate::growth_engine::record_experiment_outcome(
                         &ctx.root_data_dir,
                         id,
-                        args["metric_after"].as_f64().ok_or("needs numeric metric_after")?,
+                        after,
                         args["verdict"].as_str().unwrap_or("winner"),
                         deliverables,
                         !batched && args["promote_to_playbook"].as_bool().unwrap_or(false),
                         &ctx.person_id,
                         &ctx.person_id,
                     )?;
+                    if let Some((m, picks)) = &counted {
+                        crate::growth_engine::note_rows(&ctx.root_data_dir, id, picks, m.rows)?;
+                        exp.measure["rows"] = json!(m.rows);
+                    }
                     json!({ "ok": true, "experiment": exp.to_json() })
                 }
                 "run_experiments" => {
@@ -2727,15 +2759,19 @@ pub fn execute_tool_full(
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                         .unwrap_or_default();
-                    crate::growth_engine::run_batch(
+                    let mut batch = crate::growth_engine::prepare_batch(
                         cfg,
                         ctx,
                         args["goal"].as_str().ok_or("run_experiments needs goal")?,
                         args["metric_name"].as_str().ok_or("run_experiments needs metric_name")?,
-                        args["metric_before"].as_f64().unwrap_or(0.0),
                         ideas,
                         args["budget_usd"].as_f64().unwrap_or(0.0),
-                    )?
+                        &args["measure"],
+                        &args["baseline_where"],
+                        &args["metric_before"],
+                    )?;
+                    batch.thread = args["_thread"].as_str().unwrap_or("").to_string();
+                    crate::growth_engine::run_batch(cfg, ctx, batch)?
                 }
                 "list_playbooks" => {
                     let people = crate::PeopleState::load(cfg);
