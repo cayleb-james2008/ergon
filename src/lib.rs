@@ -2442,7 +2442,7 @@ fn system_prompt_for_session(
             security_block = security_block(),
             engagement_block = engagement_block,
             idea_block = if !growth_engine::in_batch() && task.is_some_and(growth_engine::wants_idea_test) {
-                "\n\n         IDEA TEST: if your person is asking which of several ideas works, or to try or compare them, your first step is growth_loop run_experiments. It tries the ideas side by side, works the numbers out itself and puts the result card in front of them. Do not work the comparison out by hand."
+                "\n\n         IDEA TEST: if your person is asking which of several ideas works, or to try or compare them, your first step is growth_loop run_experiments. It tries the ideas side by side, works the numbers out itself and puts the result card in front of them. Whatever they said about which rows count (completed orders only, this year only) goes in measure.where. Do not work the comparison out by hand."
             } else {
                 ""
             },
