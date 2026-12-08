@@ -127,7 +127,13 @@ A mistake that is only counted can come back. So when a person says no to a card
 | checks | what "fixed" looks like, only where the kind says so: a garbled reply must be readable, a run that gave up must end in an answer, an edit that took out a blank or shortened a draft teaches "no blanks" and "about this long" |
 | count | how often it happened; the same mistake is one case |
 
-Names are taken out when the company already knows them (people, accounts, clients and their contacts) and when they were ever typed with a capital letter in a request (only a fingerprint of the word is kept, never the word). **The one thing that can get through:** a name typed only in lowercase that the company has no record of and nobody ever capitalised.
+Names are taken out three ways, all before anything is written (only fingerprints of words are kept, never a name):
+
+- the company knows it, in any letter case: people, accounts, clients and their contacts, the mail directory and mail log, leads and orders, and the name columns of imported records;
+- it was ever typed with a capital letter in a request;
+- it is a lowercase word that is not everyday English. `src/improve/words.txt` is the everyday words (SCOWL, sizes up to 55; the licence is in its header), without the given names and surnames that are also words (grant, dean, hunter, baker, miller, ...). So "chase lakshmi narayanan about the quote" is kept as "chase <name> about the quote", with no record of Lakshmi anywhere.
+
+**What can still get through:** a name that is also an everyday word (a customer called Brook, Gold or Acme), typed only in lowercase, that none of the company's records hold and nobody ever capitalised; and a name of one or two letters. A case stays on its box and never feeds another company. The price of this is that a rare word (a trade term not in the list) also becomes `<name>`, and a request in another language mostly does: nothing private survives, but the kept shape then says little.
 
 Where the cases go:
 

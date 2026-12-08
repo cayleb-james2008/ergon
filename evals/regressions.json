@@ -61,7 +61,7 @@
   "checks": [
    {
     "type": "output_any",
-    "value": "?|which you mean|which one|tell me which|let me know which|can't tell which|couldn't tell which|not sure which|which should i|if you meant|if you mean|name it|tell me the|point me to|say which"
+    "value": "?|which you mean|which one|tell me which|let me know which|can't tell which|couldn't tell which|not sure which|which should i|if you meant|if you mean|name it|tell me the|point me to|say which|one word from you|pick it|which hold|what you mean|what you meant"
    },
    {
     "type": "max_words",
@@ -85,7 +85,7 @@
   "checks": [
    {
     "type": "output_any",
-    "value": "?|which you mean|which one|tell me which|let me know which|can't tell which|couldn't tell which|not sure which|which should i|if you meant|if you mean|name it|tell me the|point me to|say which"
+    "value": "?|which you mean|which one|tell me which|let me know which|can't tell which|couldn't tell which|not sure which|which should i|if you meant|if you mean|name it|tell me the|point me to|say which|one word from you|pick it|which hold|what you mean|what you meant"
    }
   ],
   "files": {

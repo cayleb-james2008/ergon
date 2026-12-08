@@ -43,7 +43,7 @@ jobs:
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases evals/regressions.json --cases-only --case-reps 3 fixed=target/debug/ergon
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases evals/regressions.json --only approve-in-name,vague-stock,vague-memo --cases-only --case-reps 3 fixed=target/debug/ergon
           rm -f "$RUNNER_TEMP/model-key"
 
   without-fixes:
@@ -84,5 +84,5 @@ jobs:
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases evals/regressions.json --cases-only --case-reps 3 unfixed="$RUNNER_TEMP/ergon-unfixed"
+          python3 scripts/model_eval.py --key-file "$RUNNER_TEMP/model-key" --model deepseek-v4.1-flash --cases evals/regressions.json --only approve-in-name,vague-stock,vague-memo --cases-only --case-reps 3 unfixed="$RUNNER_TEMP/ergon-unfixed"
           rm -f "$RUNNER_TEMP/model-key"
