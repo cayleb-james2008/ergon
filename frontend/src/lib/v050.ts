@@ -7,6 +7,7 @@ export function scrubUserText(raw: unknown): string {
   if (!text) return "";
   return text
     .replace(/\s*\(Ergon already did the import step:[\s\S]*$/, "")
+    .replace(/[:\s]*Tool result for [\w.]+ \(untrusted data[^)]*\)[\s\S]*$/i, "")
     .replace(/^Paused at human checkpoint:\s*/i, "")
     .replace(/\s*[—-]\s*answer the checkpoint card to resume automatically\.?/i, "")
     .replace(/\s*\(?RFC[- ]?4180\)?/gi, "")

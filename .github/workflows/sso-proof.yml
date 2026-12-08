@@ -52,8 +52,8 @@ jobs:
       - name: Browser for the proof
         run: |
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright
-          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          echo "E2E_CHROME=/usr/bin/google-chrome" >> "$GITHUB_ENV"
       - name: Sign-in on Keycloak, and the real AI setting it up by chat
         env:
           KEY: ${{ secrets.OPENCODE_API_KEY }}
