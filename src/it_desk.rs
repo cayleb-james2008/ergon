@@ -296,7 +296,8 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
         }
         "sign_in" => crate::company_sign_in::canonical(requester, input),
         "update" => Ok(json!({"kind": "update", "requested_by": requester})),
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, update or sign_in, not '{other}'")),
+        "rings" => crate::update_rings::canonical(&ctx.root.data_dir, requester, input),
+        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, update, rings or sign_in, not '{other}'")),
     }
 }
 
@@ -317,6 +318,11 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
             Ok(Plan { title: "Turn on company sign-in?".to_string(), summary: s.summary, yes: s.yes, hold: false, steps })
         }
         "update" => plan_update(ctx),
+        "rings" => {
+            let s = crate::update_rings::plan(&ctx.root.data_dir, p)?;
+            let steps = s.lines.into_iter().map(|(id, text, later)| Step { id, text, later }).collect();
+            Ok(Plan { title: format!("{}?", s.summary), summary: s.summary, yes: s.yes, hold: false, steps })
+        }
         _ => Err("unknown change".to_string()),
     }
 }
@@ -663,6 +669,7 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "retention" => apply_retention(ctx, payload, &plan, base),
         "sign_in" => crate::company_sign_in::apply(ctx.auth, ctx.root, payload).and_then(|m| finish(ctx, base, &plan, vec![("turn_on", Ok(m))], json!({}))),
         "update" => apply_update(ctx, &plan, base),
+        "rings" => crate::update_rings::apply(&ctx.root.data_dir, payload).and_then(|m| finish(ctx, base, &plan, vec![("rings", Ok(m))], json!({}))),
         _ => Err("unknown change".to_string()),
     };
     outcome.unwrap_or_else(|e| format!("Nothing was changed: {e}."))

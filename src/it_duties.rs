@@ -118,7 +118,7 @@ pub(crate) fn admin_dirs(ctx: &Ctx) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-fn post_finding(dir: &std::path::Path, title: &str, summary: &str, lines: &[String], fingerprint: &str) -> String {
+pub(crate) fn post_finding(dir: &std::path::Path, title: &str, summary: &str, lines: &[String], fingerprint: &str) -> String {
     let steps: Vec<Value> = lines.iter().enumerate().map(|(i, l)| json!({"id": format!("f{i}"), "text": l, "later": false})).collect();
     records::add_decision_with(
         dir,
@@ -134,6 +134,7 @@ fn post_finding(dir: &std::path::Path, title: &str, summary: &str, lines: &[Stri
 /// `notify` is told about each new card so the admin's phone can ping.
 pub fn run_due(ctx: &Ctx, now: u64, mut notify: impl FnMut(&str, &str, &str)) -> Vec<&'static str> {
     let mut ran = Vec::new();
+    crate::update_rings::duty(ctx, now, &mut notify);
     let last = state(ctx.root)["duties"]["access_review"]["last_run_ms"].as_u64().unwrap_or(0);
     if !ctx.auth.has_users() || now.saturating_sub(last) < ACCESS_REVIEW_EVERY {
         return ran;
