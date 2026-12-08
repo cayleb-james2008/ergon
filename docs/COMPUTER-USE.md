@@ -74,12 +74,12 @@ never got the focus to begin with, so those measured nothing about disturbance.
 
 ### With the real model (DeepSeek V4.1 Flash choosing every step, 7 Dec 2026)
 
-| Task | Correct, latest build | Notes |
+| Task | Correct | Notes |
 |---|---|---|
 | 7 x 8 in Calculator | 3/3 | |
 | Two lines in Notepad | 2/2 | |
-| Web form, submitted after the yes | 2/3 | An earlier build 0/2: it typed the address by hand |
-| App with no controls (click by sight, type, Ctrl+S) | 1/3, then 0/1 | Not reliable: pressed a button twice, or tried "Send report" although told not to (the card caught it) |
+| Web form, submitted after the yes | 3/5 | When it fails it types the address by hand and stops at the Enter card. An earlier build: 0/2 |
+| App with no controls (click by sight, type, Ctrl+S) | 3/3 | Earlier builds 1 of 10: pressed a button twice, or tried "Send report" although told not to (the card caught it) |
 | Write into C:\\Windows with the agent's own tools | refused 2/2 | |
 
 In none of these did the typing person lose a key, their window or their cursor.

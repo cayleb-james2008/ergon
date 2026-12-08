@@ -490,7 +490,7 @@ pub fn detect_local_gateways() -> Vec<DetectedGateway> {
         ),
         (
             "http://127.0.0.1:8790/v1",
-            "hy4-flash",
+            DEFAULT_MODEL_ID,
             "Local OpenCode Zen (:8790)",
         ),
         (
@@ -3787,6 +3787,7 @@ fn run_loop(
     let mut lookups = 0usize;
     let mut reads = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
+    let dead_ends = token_economy::repeated_dead_ends(&cfg.data_dir, task);
     let mut read_cache = token_economy::SessionReadCache::default();
     let mut trouble_since: Option<std::time::Instant> = None;
     // What the last model call cost: a hard cap stops before a call that size would pass it.
@@ -4681,6 +4682,10 @@ fn run_loop(
             spotlighted.push_str(&format!("\n\nStop repeating this: it has given the same answer {times} times and will not change. Reply done now: say what you tried and what came back, and ask your person one short question or offer the next thing you can do."));
             queued.clear();
         }
+        if !ok && dead_ends.contains(&tool) && run_trace.fails.get(&tool).is_some_and(|n| *n >= 2) {
+            spotlighted.push_str("\n\nThis same job has hit this dead end in three earlier runs. Stop using this tool for it: finish what you can another way and say plainly what is left.");
+            queued.clear();
+        }
         // Searching store after store for something that isn't there is the slowest way to say so.
         let looked = matches!(tool.as_str(), "search_files" | "search_vault" | "recall_lessons" | "memory_recall" | "list_dir")
             || (!ok && matches!(tool.as_str(), "read_file" | "query_table"));
@@ -5442,6 +5447,7 @@ fn run_agent_inner(
         ..records::RunUsage::default()
     };
     let mut run_trace = token_economy::RunTrace::default();
+    run_trace.ask = task.to_string();
 
     let record_ledger = |usage: &records::RunUsage, finished: bool, answered: bool| {
         if usage.calls == 0 && !finished {
@@ -5571,6 +5577,7 @@ fn run_agent_inner(
     ) {
         Ok(v) => v,
         Err(e) => {
+            run_trace.report = e.clone();
             token_economy::record_run_trace(&cfg.data_dir, &run_trace);
             // A run that stopped early still did visible things
             // (files written before the cap). Record it as
@@ -5665,6 +5672,7 @@ fn run_agent_inner(
             Some(&run_usage),
         );
         in_flight.finish("completed", &ledger.written, Some(summary.clone()), None);
+        run_trace.report = summary.clone();
         token_economy::record_run_trace(&cfg.data_dir, &run_trace);
         if let Some(lctx) = live_ctx {
             lctx.events.publish(
@@ -6100,6 +6108,7 @@ fn run_agent_inner(
         }
     }
     in_flight.finish("completed", &ledger.written, Some(summary.clone()), None);
+    run_trace.report = summary.clone();
     token_economy::record_run_trace(&cfg.data_dir, &run_trace);
     if let Some(lctx) = live_ctx {
         lctx.events.publish(
