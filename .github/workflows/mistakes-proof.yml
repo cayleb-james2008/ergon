@@ -61,8 +61,7 @@ jobs:
   unfixed:
     name: every case with every fix put back
     needs: vague
-    if: always()
-    if: github.repository == 'cayleb-james2008/ergon'
+    if: always() && github.repository == 'cayleb-james2008/ergon'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
