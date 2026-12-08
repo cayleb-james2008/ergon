@@ -21,7 +21,6 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 static MCP_SEQ: AtomicU64 = AtomicU64::new(0);
-static MCP_LOCK: Mutex<()> = Mutex::new(());
 static IN_FLIGHT_MCP_SETTLE: OnceLock<(Mutex<HashSet<String>>, Condvar)> = OnceLock::new();
 static SETTLED_MCP_OUTCOMES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 
@@ -32,8 +31,8 @@ const MAX_MCP_STDIO_ARG_LEN: usize = 32_768;
 const MAX_MCP_STDIO_LINE_BYTES: usize = 1_048_576;
 const MCP_IO_TIMEOUT: Duration = Duration::from_secs(12);
 
-fn with_mcp_lock<T>(f: impl FnOnce() -> T) -> T {
-    let _g = MCP_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+fn with_mcp_lock<T>(person_data_dir: &Path, f: impl FnOnce() -> T) -> T {
+    lock_file!(mcp_servers_path(person_data_dir));
     f()
 }
 
@@ -455,7 +454,7 @@ pub fn list_mcp_servers_json(person_data_dir: &Path, policy: &WorkspacePolicy) -
     let stored_keys: HashSet<String> = connectors::get_connector_secret_map(person_data_dir)
         .into_keys()
         .collect();
-    with_mcp_lock(|| {
+    with_mcp_lock(person_data_dir, || {
         let store = McpStore::load_unlocked(person_data_dir);
         let servers: Vec<Value> = store
             .servers
@@ -471,7 +470,7 @@ pub fn list_mcp_servers_json(person_data_dir: &Path, policy: &WorkspacePolicy) -
 }
 
 pub fn set_inbound_enabled(person_data_dir: &Path, enabled: bool) -> Result<Value, String> {
-    with_mcp_lock(|| {
+    with_mcp_lock(person_data_dir, || {
         let mut store = McpStore::load_unlocked(person_data_dir);
         store.inbound_enabled = enabled;
         store.save_unlocked(person_data_dir)?;
@@ -660,7 +659,7 @@ pub fn upsert_mcp_server(
         .into_keys()
         .collect();
 
-    with_mcp_lock(|| {
+    with_mcp_lock(person_data_dir, || {
         let mut store = McpStore::load_unlocked(person_data_dir);
         let existing_idx = requested_id.and_then(|rid| store.servers.iter().position(|s| s.id == rid));
         let (srv, created) = if let Some(idx) = existing_idx {
@@ -716,7 +715,7 @@ pub fn upsert_mcp_server(
 
 /// True when the stored MCP server `id` launches a local program (stdio transport).
 pub fn is_stdio_server(person_data_dir: &Path, id: &str) -> bool {
-    with_mcp_lock(|| {
+    with_mcp_lock(person_data_dir, || {
         McpStore::load_unlocked(person_data_dir)
             .servers
             .iter()
@@ -725,7 +724,7 @@ pub fn is_stdio_server(person_data_dir: &Path, id: &str) -> bool {
 }
 
 pub fn delete_mcp_server(person_data_dir: &Path, id: &str) -> Result<bool, String> {
-    with_mcp_lock(|| {
+    with_mcp_lock(person_data_dir, || {
         let mut store = McpStore::load_unlocked(person_data_dir);
         let before = store.servers.len();
         store.servers.retain(|s| s.id != id);
@@ -1124,7 +1123,7 @@ pub fn discover_mcp_server(
     server_id: &str,
 ) -> Result<Value, (u16, String)> {
     let policy = crate::load_workspace_policy(&cfg.data_dir);
-    let server = with_mcp_lock(|| {
+    let server = with_mcp_lock(&cfg.data_dir, || {
         McpStore::load_unlocked(&cfg.data_dir)
             .servers
             .into_iter()
@@ -1153,7 +1152,7 @@ pub fn discover_mcp_server(
             let stored_keys: HashSet<String> = connectors::get_connector_secret_map(&cfg.data_dir)
                 .into_keys()
                 .collect();
-            let updated = with_mcp_lock(|| {
+            let updated = with_mcp_lock(&cfg.data_dir, || {
                 let mut store = McpStore::load_unlocked(&cfg.data_dir);
                 let Some(s) = store.servers.iter_mut().find(|s| s.id == server_id) else {
                     return Err((404, format!("MCP server '{server_id}' not found")));
@@ -1175,7 +1174,7 @@ pub fn discover_mcp_server(
         Err(e) => {
             let safe_err = connectors::redact_for_person(&cfg.data_dir, &e);
             let now_ms = records::now_millis();
-            with_mcp_lock(|| {
+            with_mcp_lock(&cfg.data_dir, || {
                 let mut store = McpStore::load_unlocked(&cfg.data_dir);
                 if let Some(s) = store.servers.iter_mut().find(|s| s.id == server_id) {
                     s.last_error = Some(safe_err.clone());
@@ -1200,7 +1199,7 @@ pub fn discover_mcp_server(
 
 /// Return `(full_tool_name, description, param_keys)` for all enabled MCP servers.
 pub fn load_enabled_mcp_tools(person_data_dir: &Path) -> Vec<(String, String, Vec<String>)> {
-    with_mcp_lock(|| {
+    with_mcp_lock(person_data_dir, || {
         let store = McpStore::load_unlocked(person_data_dir);
         let mut out = Vec::new();
         for srv in store.servers.iter().filter(|s| s.enabled) {
@@ -1353,7 +1352,7 @@ pub fn invoke_mcp_tool(
     let (server_id, tool_name) = rest
         .split_once('.')
         .ok_or_else(|| format!("invalid MCP tool name '{full_tool_name}'"))?;
-    let server = with_mcp_lock(|| {
+    let server = with_mcp_lock(&cfg.data_dir, || {
         McpStore::load_unlocked(&cfg.data_dir)
             .servers
             .into_iter()
@@ -1501,7 +1500,7 @@ pub fn settle_mcp_decision(cfg: &Config, decision: &Value) -> String {
         .unwrap_or_else(|| format!("mcp.{server_id}.{tool_name}"));
     let args = &decision["arguments"];
 
-    let server = with_mcp_lock(|| {
+    let server = with_mcp_lock(&cfg.data_dir, || {
         McpStore::load_unlocked(&cfg.data_dir)
             .servers
             .into_iter()
@@ -1770,7 +1769,7 @@ pub fn handle_inbound_mcp_with_auth(
     };
     let req_id = parsed.get("id").cloned().unwrap_or(Value::Null);
 
-    let enabled = with_mcp_lock(|| {
+    let enabled = with_mcp_lock(&cfg.data_dir, || {
         let store = McpStore::load_unlocked(&cfg.data_dir);
         is_inbound_enabled_unlocked(&store)
     });
@@ -2452,9 +2451,9 @@ mod cache_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let policy = crate::load_workspace_policy(&dir);
         let srv = |name: &str, url: &str| json!({"id": "srv", "name": name, "transport": "http_sse", "command_or_url": url});
-        let cached = || with_mcp_lock(|| McpStore::load_unlocked(&dir).servers[0].cached_tools.len());
+        let cached = || with_mcp_lock(&dir, || McpStore::load_unlocked(&dir).servers[0].cached_tools.len());
         upsert_mcp_server(&dir, &srv("S", "https://mcp.example.com/a"), &policy).unwrap();
-        with_mcp_lock(|| {
+        with_mcp_lock(&dir, || {
             let mut st = McpStore::load_unlocked(&dir);
             st.servers[0].cached_tools.push(McpToolSpec { name: "t".into(), description: String::new(), input_schema: json!({}) });
             st.save_unlocked(&dir).unwrap();

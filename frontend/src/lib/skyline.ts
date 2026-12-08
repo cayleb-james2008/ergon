@@ -3,9 +3,9 @@ import { useEffect, useState } from "react";
 const KEY = "ergon-skyline";
 const EVENT = "ergon-skyline-change";
 
-/** The animated skyline on Today is off until the person turns it on in Settings. */
+/** The animated skyline on Today is on unless the person turns it off in Settings. */
 export function useSkyline(): [boolean, (on: boolean) => void] {
-  const read = () => window.localStorage.getItem(KEY) === "1";
+  const read = () => window.localStorage.getItem(KEY) !== "0";
   const [on, setOn] = useState(read);
   useEffect(() => {
     const sync = () => setOn(read());

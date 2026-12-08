@@ -166,8 +166,8 @@ await step("a page that got half of an update says so and loads again by itself"
   }
 });
 
-// The skyline on Today is off until it is turned on in Settings.
-await step("Today has no skyline until Settings turns it on, and it goes away again when turned off", async () => {
+// The skyline on Today is on by default and can be turned off in Settings.
+await step("Today shows the skyline by default; Settings turns it off and back on", async () => {
   await reset();
   const { ctx, p } = await open(1440, 900, "light");
   try {
@@ -175,18 +175,17 @@ await step("Today has no skyline until Settings turns it on, and it goes away ag
     await waitChat(p);
     await place(p, "Today");
     await p.locator("#today-view h1").waitFor({ timeout: 10000 });
-    const off = await p.locator("#today-view canvas").count();
-    await openSettings(p);
-    await p.getByTestId("skyline-toggle").check();
-    await p.keyboard.press("Escape");
-    await p.locator("#today-view canvas").waitFor({ timeout: 8000 });
-    const on = await p.locator("#today-view canvas").count();
+    const byDefault = await p.locator("#today-view canvas").count();
     await openSettings(p);
     await p.getByTestId("skyline-toggle").uncheck();
     await p.keyboard.press("Escape");
     await p.waitForTimeout(500);
-    const again = await p.locator("#today-view canvas").count();
-    return { pass: off === 0 && on === 1 && again === 0, detail: `default=${off} on=${on} off again=${again}` };
+    const hidden = await p.locator("#today-view canvas").count();
+    await openSettings(p);
+    await p.getByTestId("skyline-toggle").check();
+    await p.keyboard.press("Escape");
+    await p.locator("#today-view canvas").waitFor({ timeout: 8000 });
+    return { pass: byDefault === 1 && hidden === 0, detail: `default=${byDefault} hidden=${hidden}` };
   } finally {
     await ctx.close();
   }

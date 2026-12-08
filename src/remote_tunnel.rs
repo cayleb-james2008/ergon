@@ -32,9 +32,6 @@ const MAX_WS_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_LEASE_TTL_MS: u64 = 120_000;
 
 static RPC_SEQ: AtomicU64 = AtomicU64::new(1);
-static OUTBOX_LOCK: Mutex<()> = Mutex::new(());
-static NODE_AUDIT_LOCK: Mutex<()> = Mutex::new(());
-static HUB_IDENTITY_LOCK: Mutex<()> = Mutex::new(());
 static WS_NONCE_CACHE: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
 
 // ---------------------------------------------------------------------------
@@ -409,8 +406,8 @@ impl HubIdentity {
 }
 
 pub fn load_or_init_hub_identity(root_data_dir: &Path) -> Result<HubIdentity, String> {
-    let _guard = HUB_IDENTITY_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     let path = HubIdentity::path(root_data_dir);
+    lock_file!(path);
     if let Ok(text) = std::fs::read_to_string(&path) {
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
             if let Some(id) = HubIdentity::from_json(&v) {
@@ -800,7 +797,7 @@ pub fn enqueue_outbox(
     target: &str,
     payload: Value,
 ) -> Result<OutboxEntry, String> {
-    let _g = OUTBOX_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(outbox_path(data_dir));
     let mut entries = load_outbox_unlocked(data_dir);
     let now = now_millis();
     let seq = RPC_SEQ.fetch_add(1, Ordering::SeqCst);
@@ -818,12 +815,12 @@ pub fn enqueue_outbox(
 }
 
 pub fn list_outbox(data_dir: &Path) -> Vec<OutboxEntry> {
-    let _g = OUTBOX_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(outbox_path(data_dir));
     load_outbox_unlocked(data_dir)
 }
 
 pub fn ack_outbox(data_dir: &Path, id: &str) -> Result<bool, String> {
-    let _g = OUTBOX_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(outbox_path(data_dir));
     let mut entries = load_outbox_unlocked(data_dir);
     let before = entries.len();
     entries.retain(|e| e.id != id);
@@ -942,7 +939,7 @@ pub fn append_node_audit(
     before_snapshot_ref: Option<&str>,
     after_snapshot_ref: Option<&str>,
 ) -> Result<u64, String> {
-    let _g = NODE_AUDIT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(node_audit_path(data_dir));
     let mut entries = load_node_audit_unlocked(data_dir);
     let (seq, prev_hash) = match entries.last() {
         Some(last) => (last.seq + 1, last.hash.clone()),
@@ -974,7 +971,7 @@ pub fn append_node_audit(
 }
 
 pub fn verify_node_audit_chain(data_dir: &Path) -> (bool, usize) {
-    let _g = NODE_AUDIT_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    lock_file!(node_audit_path(data_dir));
     let entries = load_node_audit_unlocked(data_dir);
     for (i, e) in entries.iter().enumerate() {
         if e.hash != e.compute_hash() {
