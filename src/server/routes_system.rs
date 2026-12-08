@@ -457,6 +457,16 @@ pub(super) fn try_route_system(
             }
         }
         ("GET", "/api/auth/oidc/callback") => {
+            // A person in a browser gets the sign-in page back with one plain sentence; the API gets the JSON error.
+            let as_json = query_param(&req.query, "json").as_deref() == Some("1");
+            let fail = |stream: &mut ConnStream, status: u16, msg: &str| {
+                if as_json {
+                    return respond_err(stream, status, msg);
+                }
+                let plain = if status == 403 { msg } else { "Sign-in with your company account did not finish. Try again, or ask your administrator." };
+                let to = format!("/#sso_error={}", auth::url_encode_component(plain));
+                respond_h(stream, 302, "text/plain; charset=utf-8", "", &[("Location", to)])
+            };
             if let Some(err) = query_param(&req.query, "error").filter(|s| !s.is_empty()) {
                 let desc = query_param(&req.query, "error_description").unwrap_or_default();
                 let msg = if desc.is_empty() {
@@ -464,7 +474,7 @@ pub(super) fn try_route_system(
                 } else {
                     format!("OIDC provider rejected sign-in: {err} ({desc})")
                 };
-                return Some(respond_err(stream, 400, &msg));
+                return Some(fail(stream, 400, &msg));
             }
             let code = query_param(&req.query, "code").unwrap_or_default();
             let state_param = query_param(&req.query, "state").unwrap_or_default();
@@ -482,7 +492,7 @@ pub(super) fn try_route_system(
                     )
                 });
             if !bound {
-                return Some(respond_err(
+                return Some(fail(
                     stream,
                     400,
                     "invalid or expired OIDC state parameter (start sign-in again from this browser)",
@@ -496,7 +506,7 @@ pub(super) fn try_route_system(
                     let linked_person = person_by_id(state, &user.person_id);
                     let _ = runtime_for(state, &linked_person);
                     let cookie = auth::session_cookie_header(&raw_token, tls_enabled, max_age_secs);
-                    if query_param(&req.query, "json").as_deref() == Some("1") {
+                    if as_json {
                         let body = json!({
                             "ok": true,
                             "user": user.to_public_json(),
@@ -522,7 +532,7 @@ pub(super) fn try_route_system(
                         )
                     }
                 }
-                Err((status, msg)) => respond_err(stream, status, &msg),
+                Err((status, msg)) => fail(stream, status, &msg),
             }
         }
         ("GET", "/api/version") => {
@@ -2265,15 +2275,24 @@ pub(super) fn try_route_system(
                 return Some(respond_err(stream, 400, "JSON object body is required"));
             }
             match support_tickets::ingest_ticket(&root_cfg.data_dir, &parsed) {
-                Ok((t, deduplicated)) => respond_json(
-                    stream,
-                    if deduplicated { 200 } else { 201 },
-                    &json!({
-                        "ok": true,
-                        "deduplicated": deduplicated,
-                        "ticket": t.to_json(),
-                    }),
-                ),
+                Ok((t, deduplicated)) => {
+                    // A customer's box sends its accepted Ergon-level fixes here; this hub is the one that holds the token.
+                    if !deduplicated && t.idempotency_key.starts_with("improve-") {
+                        let (key, title, text) = (t.idempotency_key.clone(), t.title.clone(), t.description.clone());
+                        std::thread::spawn(move || {
+                            let _ = crate::improve::file_fix(&key, &title, &text, &[]);
+                        });
+                    }
+                    respond_json(
+                        stream,
+                        if deduplicated { 200 } else { 201 },
+                        &json!({
+                            "ok": true,
+                            "deduplicated": deduplicated,
+                            "ticket": t.to_json(),
+                        }),
+                    )
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }

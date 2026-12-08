@@ -5,6 +5,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # The maintainer (maintainer.yml) starts this by name on its branch: a pull request it opens with its own token starts no check.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -178,3 +180,5 @@ jobs:
             exit 1
           fi
           echo "OK: 0 tracked .mp4 files"
+      - name: The maintainer's refusals and version bump
+        run: python3 -W error -m unittest scripts/test_maintainer.py

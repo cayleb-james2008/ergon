@@ -311,8 +311,9 @@ fn canonical(ctx: &Ctx, requester: &str, input: &Value) -> Result<Value, String>
             }
             Ok(json!({"kind": "provider", "url": url, "requested_by": requester}))
         }
+        "sign_in" => crate::company_sign_in::canonical(requester, input),
         "update" => Ok(json!({"kind": "update", "requested_by": requester})),
-        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, provider or update, not '{other}'")),
+        other => Err(format!("kind must be joiner, leaver, restore, export, erase, retention, provider, update or sign_in, not '{other}'")),
     }
 }
 
@@ -328,6 +329,11 @@ fn plan(ctx: &Ctx, p: &Value) -> Result<Plan, String> {
         "erase" => plan_erase(ctx, p),
         "retention" => plan_retention(ctx, p),
         "provider" => plan_provider(ctx, p),
+        "sign_in" => {
+            let s = crate::company_sign_in::plan(ctx.auth, p)?;
+            let steps = s.lines.into_iter().map(|(id, text, later)| Step { id, text, later }).collect();
+            Ok(Plan { title: "Turn on company sign-in?".to_string(), summary: s.summary, yes: s.yes, hold: false, steps })
+        }
         "update" => plan_update(ctx),
         _ => Err("unknown change".to_string()),
     }
@@ -665,6 +671,9 @@ pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input
     }
     let payload = canonical(ctx, requester_person_id, input)?;
     let plan = plan(ctx, &payload)?;
+    if payload["kind"] == "sign_in" {
+        crate::company_sign_in::keep_secret(ctx.root, input)?;
+    }
     if let Some(existing) = records::load_decisions(requester_dir)
         .into_iter()
         .find(|d| d["status"] == "pending" && d["kind"] == KIND && d["payload"] == payload)
@@ -682,6 +691,15 @@ pub fn request(ctx: &Ctx, requester_person_id: &str, requester_dir: &Path, input
     Ok(json!({"decision_id": id, "summary": plan.summary, "steps": plan.steps_json()}))
 }
 
+/// The steps an administrator follows in their provider's pages to set up company sign-in. Asks for nothing.
+pub fn sign_in_guide(ctx: &Ctx, requester_person_id: &str, input: &Value) -> Result<String, String> {
+    if !ctx.auth.role_for_person(requester_person_id).is_admin() {
+        return Err("only an administrator can ask for this".to_string());
+    }
+    let now = if ctx.auth.oidc_enabled() { "Company sign-in is already on; a sign_in request changes it." } else { "Company sign-in is off now." };
+    Ok(format!("{now}\n{}", crate::company_sign_in::guide(&text(input, "provider").to_ascii_lowercase())?))
+}
+
 // ---------------------------------------------------------------------------
 // Doing
 // ---------------------------------------------------------------------------
@@ -696,6 +714,9 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         let mut e = base;
         e["state"] = json!("denied");
         let _ = record(ctx.root, e);
+        if kind == "sign_in" {
+            let _ = crate::company_sign_in::keep_secret(ctx.root, &json!({}));
+        }
         return "You said no. Nothing was changed.".to_string();
     }
     if !ctx.auth.role_for_person(approver_person_id).is_admin() {
@@ -717,6 +738,7 @@ pub fn settle(ctx: &Ctx, approver_person_id: &str, decision: &Value, approved: b
         "erase" => apply_erase(ctx, payload, &plan, base),
         "retention" => apply_retention(ctx, payload, &plan, base),
         "provider" => apply_provider(ctx, approver_person_id, payload, &plan, base),
+        "sign_in" => crate::company_sign_in::apply(ctx.auth, ctx.root, payload).and_then(|m| finish(ctx, base, &plan, vec![("turn_on", Ok(m))], json!({}))),
         "update" => apply_update(ctx, &plan, base),
         _ => Err("unknown change".to_string()),
     };

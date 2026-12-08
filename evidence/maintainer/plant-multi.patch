@@ -1,0 +1,46 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 1977b2a..31548bf 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3903,8 +3903,8 @@ fn run_loop(
+             })).collect();
+             reply = json!({ "calls": calls });
+         }
+-        // {"tool": "calls" (or "multi"), "args": {"calls": [...]}} is the same list; a call with its settings beside "tool" has them moved into args.
+-        if matches!(reply["tool"].as_str(), Some("calls" | "multi")) {
++        // {"tool": "calls", "args": {"calls": [...]}} is the same list; a call with its settings beside "tool" has them moved into args.
++        if reply["tool"] == json!("calls") {
+             if let Some(c) = reply["args"]["calls"].as_array().cloned() {
+                 reply = json!({ "calls": c });
+             }
+diff --git a/src/llm.rs b/src/llm.rs
+index 38d22b2..baec394 100644
+--- a/src/llm.rs
++++ b/src/llm.rs
+@@ -1339,7 +1339,7 @@ fn dsml_call(s: &str) -> Option<Value> {
+         }
+     }
+     // invoke name="calls": a list written straight inside the tag, a "calls" parameter, or one parameter per call named for its tool.
+-    if matches!(name, "calls" | "multi") {
++    if name == "calls" {
+         let inner = s.find('>').map(|i| s[i + 1..].trim()).and_then(|t| t.find('[').zip(t.rfind(']')).and_then(|(a, b)| serde_json::from_str::<Value>(&t[a..=b]).ok()));
+         let list = match (args.get("calls").cloned(), inner) {
+             (Some(Value::Array(a)), _) => a,
+diff --git a/tests/batched_looks.rs b/tests/batched_looks.rs
+index f5512ba..5af0a45 100644
+--- a/tests/batched_looks.rs
++++ b/tests/batched_looks.rs
+@@ -187,13 +187,3 @@ fn a_summary_card_without_a_title_gets_one_from_its_topic() {
+     assert!(card.to_json().to_string().contains("Job status"));
+     assert!(ergon_rs::ui_cards::validate_and_emit_from_args(&dir, "t1", &json!({"card": {"kind": "SummaryCard", "topic": "job", "fields": []}})).is_err(), "an empty card is still an error");
+ }
+-
+-// DeepSeek also names the batch "multi"; it was answered "unknown tool: multi" and the turn was lost.
+-#[test]
+-fn a_batch_the_model_calls_multi_runs_too() {
+-    two_files_one_model_call("multi", json!({"tool": "multi", "args": {"calls": [
+-        {"tool": "read_file", "args": {"path": "a.txt"}},
+-        {"tool": "read_file", "args": {"path": "b.txt"}},
+-        {"tool": "write_file", "args": {"path": "no.txt", "content": "x"}}
+-    ]}}));
+-}
