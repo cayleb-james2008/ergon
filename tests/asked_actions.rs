@@ -582,6 +582,18 @@ fn the_agent_finds_opens_and_puts_back_files_on_the_persons_computer() {
 }
 
 #[test]
+fn a_search_that_needs_a_yes_says_what_is_looked_for() {
+    let o = office("pc-search-ask", "Reports API", vec![on_pc(json!({"action": "find_files", "query": "job list"}))]);
+    ergon_rs::save_workspace_policy(&o.data, "strict_client").unwrap();
+    pair_own_computer(&o, "default");
+    o.say("Find my job list");
+    let (_, body) = http(o.app, "GET", "/api/decisions", None);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let asked = v["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").expect(&body);
+    assert_eq!(asked["summary"], "Look for files on your computer: job list", "{body}");
+}
+
+#[test]
 fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
     let pc = test_root("pc-planted");
     std::fs::create_dir_all(pc.join("inbox")).unwrap();
