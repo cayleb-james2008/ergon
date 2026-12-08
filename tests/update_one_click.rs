@@ -12,7 +12,10 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const NEXT: &str = "99.0.0";
+/// A newer version as long as this build's own, because the real program is patched in place.
+fn next() -> String {
+    format!("99.1{}.0", "0".repeat(VERSION.len().saturating_sub(6)))
+}
 
 /// The real program without debug info (a test build is larger than an update may be).
 fn real_build() -> PathBuf {
@@ -24,9 +27,10 @@ fn real_build() -> PathBuf {
 
 /// The real program with its version text replaced, so it is a genuine newer build of itself.
 fn newer_build(real: &Path) -> Vec<u8> {
-    assert_eq!(VERSION.len(), NEXT.len(), "patching needs same-length versions; adjust NEXT");
+    let next = next();
+    assert_eq!(VERSION.len(), next.len(), "patching needs same-length versions");
     let mut b = std::fs::read(real).unwrap();
-    let (from, to) = (VERSION.as_bytes(), NEXT.as_bytes());
+    let (from, to) = (VERSION.as_bytes(), next.as_bytes());
     let mut i = 0;
     while i + from.len() <= b.len() {
         if &b[i..i + from.len()] == from {
@@ -52,7 +56,7 @@ fn release_server(payload: Vec<u8>) -> u16 {
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
             let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
             let (ct, body): (&str, Vec<u8>) = if path.ends_with("/releases/latest") {
-                let rel = json!({"tag_name": format!("v{NEXT}"), "body": "Fixes", "html_url": "https://github.com/x/y/releases/tag/v99",
+                let rel = json!({"tag_name": format!("v{}", next()), "body": "Fixes", "html_url": "https://github.com/x/y/releases/tag/v99",
                     "assets": [{"name": name, "browser_download_url": format!("http://127.0.0.1:{port}/dl/bin"), "size": payload.len()},
                                {"name": "SHA256SUMS", "browser_download_url": format!("http://127.0.0.1:{port}/dl/sums")}]});
                 ("application/json", rel.to_string().into_bytes())
@@ -165,20 +169,20 @@ fn one_click_update_swaps_restarts_into_the_new_build_confirms_it_and_a_failing_
     // The admin sees that an update is available...
     let (st, seen) = call(b.port, "POST", "/api/update/check");
     assert_eq!(st, 200, "{seen}");
-    assert_eq!((seen["available"].clone(), seen["latest"].clone()), (json!(true), json!(NEXT)), "{seen}");
+    assert_eq!((seen["available"].clone(), seen["latest"].clone()), (json!(true), json!(next())), "{seen}");
     // ...and clicks once.
     let (st, done) = call(b.port, "POST", "/api/update/install");
     assert_eq!(st, 200, "{done}");
-    assert_eq!(done["installed"], json!(NEXT));
+    assert_eq!(done["installed"], json!(next()));
     assert_eq!(std::fs::read(b.dir.join("ergon")).unwrap(), new, "the file was swapped");
     assert_eq!(std::fs::read(b.dir.join("ergon.prev")).unwrap(), original, "the old build is kept beside it");
-    assert_eq!(b.record()["trial"]["version"], json!(NEXT));
+    assert_eq!(b.record()["trial"]["version"], json!(next()));
     // Still serving the old build until the restart.
     assert_eq!(call(b.port, "GET", "/api/update").0, 200);
 
     // The restart starts the new build in the same process; it answers and confirms itself.
     assert_eq!(call(b.port, "POST", "/api/update/restart").1["restarting"], json!(true));
-    assert!(wait_for(60, || call(b.port, "GET", "/api/update").1["current"] == json!(NEXT)), "new build never answered:\n{}", b.log());
+    assert!(wait_for(60, || call(b.port, "GET", "/api/update").1["current"] == json!(next())), "new build never answered:\n{}", b.log());
     assert!(wait_for(90, || b.record()["trial"].is_null()), "never confirmed: {}\n{}", b.record(), b.log());
     assert_eq!(b.record()["undone"], Value::Null);
     drop(first);
@@ -197,7 +201,7 @@ fn one_click_update_swaps_restarts_into_the_new_build_confirms_it_and_a_failing_
     let _back = b2.start(&[]);
     assert!(wait_for(60, || std::fs::read(b2.dir.join("ergon")).map(|f| f == original).unwrap_or(false)), "never swapped back:\n{}", b2.log());
     assert!(wait_for(60, || call(b2.port, "GET", "/api/update").0 == 200), "the old build does not serve:\n{}", b2.log());
-    assert_eq!(b2.record()["undone"], json!(NEXT), "{}", b2.record());
+    assert_eq!(b2.record()["undone"], json!(next()), "{}", b2.record());
     let _ = std::fs::remove_file(&real);
     let _ = std::fs::remove_dir_all(&b.dir);
     let _ = std::fs::remove_dir_all(&b2.dir);
