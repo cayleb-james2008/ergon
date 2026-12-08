@@ -2291,7 +2291,7 @@ pub fn execute_tool_full(
                 }
                 None
             } else {
-                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}\nA working script for a sheet turned into rows (Rune, not Python):\n{LEARN_EXAMPLE_ROWS}"))?;
                 // On Ergon's own, the try-out is checked against the person's own earlier result before any card.
                 if unasked {
                     let made_text: String = made.iter().filter_map(|m| std::fs::read_to_string(cfg.workspace_dir.join(m)).ok()).fold(out.clone(), |a, t| a + "\n" + &t);
@@ -2318,7 +2318,7 @@ pub fn execute_tool_full(
                 source,
                 tests,
             )
-            .map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+            .map_err(|e| format!("{e}{BUILD_RETRY}\nA working script for a sheet turned into rows (Rune, not Python):\n{LEARN_EXAMPLE_ROWS}"))?;
             // How long the work takes by hand, as the person said: what later runs are measured against.
             if let Some(minutes) = crate::improve::measured::minutes_arg(&args["by_hand_minutes"]) {
                 crate::improve::measured::set_by_hand(&crate::improve::cfg_in(&ctx.root_data_dir), &crate::library::item_id(&pkg.name), minutes, &ctx.person_id);
