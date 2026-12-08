@@ -2,6 +2,74 @@
 
 Newest first. DeepSeek V4.1 Flash throughout.
 
+## Round 5: a Sam who only fixes files by hand
+
+Seed 7. Each cell: habits broken / clean tasks / corrections that day (chat + hand edit)
+
+| Day | off | edits only |
+|---|---|---|
+| 1 | 16 / 0 of 4 / 0+4 | 14 / 0 of 4 / 0+4 |
+| 2 | 9 / 0 of 4 / 0+4 | 4 / 0 of 4 / 0+4 |
+| 3 | 8 / 0 of 4 / 0+4 | 2 / 2 of 4 / 0+2 |
+| 4 | 7 / 0 of 4 / 0+4 | 4 / 1 of 4 / 0+3 |
+| 5 | 8 / 0 of 4 / 0+4 | 3 / 1 of 4 / 0+3 |
+| 6 (holdout) | 9 / 0 of 4 / none | 2 / 2 of 4 / none |
+| Total | 57 / 0 of 24 / 0+20 | 29 / 6 of 24 / 0+16 |
+
+A different Sam from round 3: this one never says a word in chat and fixes every wrong file by hand, so the agent itself cannot see the corrections. Seed 7, script 0e6adc6 with `--edit-share 1.0`, 3d6f355 build for both arms. One run each.
+
+**Result: here the learner clearly helps.** 29 habits broken against 57, 6 clean tasks against 0 of 24, and on the day-6 holdout 2 against 9. This is the first gap in these runs too large to be put down to wording luck, though it is still one run per arm and the hand edits are scripted.
+
+| Habit broken | off | edits |
+|---|---|---|
+| whole dollars | 19 | 9 |
+| dates like 12 Dec | 13 | 2 |
+| "Line", never "Bay" | 9 | 1 |
+| "Bottom line:" first | 6 | 3 |
+| "Source:" last | 4 | 3 |
+| five bullets at most | 5 | 8 |
+| sign-off and greeting | 1 | 3 |
+
+Checker faults counted above: off 3 (production notes that name no area at all fail "Line"), edits 1 (a title above the To: lines fails the greeting).
+
+**Without the learner the agent learned the opposite.** The off arm saved four notes of its own. Two say quotes must keep cents: it found Sam's rounded older quote, took it for a mistake and wrote "keep using cents for all new quotes".
+
+### Rules the learner kept (edits arm)
+
+11 ledger entries, all from hand edits: 18 rules kept, 2 replaced, none skipped, 16 in memory at the end. **All 16 name a kind of work**, and no sign-off leaked (0 of 17 documents that are not emails). Ten are sensible, two are duplicates, four are wrong.
+
+| Rule as saved | Verdict |
+|---|---|
+| "In sales summaries, write dates as '1 Dec' ..." | sensible |
+| "In sales summaries, write money in whole dollars with a $ sign and no cents ..." | sensible |
+| "In sales summaries, end with a 'Source:' line naming the CSV file used." | sensible |
+| "In order-status emails, write prices in whole dollars ..." | sensible |
+| "In order-status emails, write promised dates as '18 Dec' ..." | sensible |
+| "In order-status emails, call production floor locations 'Line 8' rather than 'Bay 8'." | sensible |
+| "In order-status emails, write the sign-off as 'Cheers,' followed by 'Sam' on a new line." | sensible |
+| "In quotes, end with a 'Source:' line naming the CSV file used ..." | sensible |
+| "In quotes, write unit prices in whole dollars ... e.g. $130 and $313, not $129.95 and $312.75." | sensible |
+| "In production status notes, end with a 'Source:' line naming the CSV file used ..." | sensible |
+| "In sales summaries, write the exact total in whole dollars ... e.g. '$18,554', not '$18,553.69'." | over-specific duplicate |
+| "In quotes, write the total in whole dollars ... e.g. $2,575, not $2,574.75." | over-specific duplicate |
+| "In sales summaries, start with a 'Bottom line:' title that names the summary." | **wrong** |
+| "In quotes, start with a 'Bottom line:' title that names the quote ..." | **wrong** |
+| "In production status notes, start with a 'Bottom line:' title that names the note ..." | **wrong** |
+| "In quotes, show the arithmetic with the rounded whole-dollar prices (7 × $130 = $910), not the exact cent prices." | **wrong, and it changes the money** |
+
+**The last rule made the agent quote the wrong total.** On day 3 it multiplied rounded unit prices (9 × $455 + 4 × $85 = $4,435) where the price list gives $4,436.60. On day 6 it quoted $7,930 and noted underneath that the price-list total is $7,932.70.
+
+Other problems:
+
+- The three "Bottom line" rules copy the shape of the scripted hand edit, which puts the document's title after "Bottom line:". Files then open with "Bottom line: Quote — Birch Hill Church." and no answer.
+- The greeting was lost. One saved line held both the greeting and the sign-off; its replacement kept only the sign-off.
+- **The five-bullet limit was never learned, mostly because a deletion never reaches the learner.** `Moment::edit` treats the new lines as what the person said, and `learn_later` returns when there are none (src/desk_learning.rs). Sam trimmed bullets on seven files. Five trims only deleted lines and never reached the learner, which is the gap between 16 hand edits and 11 ledger entries. The other two also added a line, got through, and produced no bullet rule.
+- A habit has to be taught once per kind of work.
+
+Day 6 (holdout): both emails clean, including the complaint, which is a new kind of work. The sales summary had 14 bullets. The quote showed cents in a footnote.
+
+HTTP 429 lines: off 0, edits 20.
+
 ## Round 6: habits already known, with and without a self-check (seed 21)
 
 | Day | base: broken / clean | self-check: broken / clean |
