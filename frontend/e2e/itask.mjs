@@ -24,12 +24,13 @@ try {
   await p.locator("#composer-input").fill("Keep chat for 90 days only");
   await p.locator("#composer-input").press("Enter");
   await p.getByText("Delete old chat?").first().waitFor({ timeout: 20000 }).catch(() => {});
+  await p.getByText("Queued behind your yes").first().waitFor({ timeout: 20000 }).catch(() => {});
   await p.waitForTimeout(800);
   await shot(p, "it-ask");
   await step("the IT-desk ask in chat reads clean, with its own question and checklist", async () => {
     const t = await p.locator("#chat-spine-view").innerText();
     const raw = /decision d|taps yes or no|Checklist they see|waiting for your approval/i.exec(t)?.[0];
-    return { pass: /Delete old chat\?/.test(t) && !raw, detail: raw || t.replace(/\s+/g, " ").slice(0, 200) };
+    return { pass: /Delete old chat\?/.test(t) && /Queued behind your yes/.test(t) && !raw, detail: raw || t.replace(/\s+/g, " ").slice(0, 200) };
   });
 } finally { await stop(); }
 report("itask", checks);

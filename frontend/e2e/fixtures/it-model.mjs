@@ -8,7 +8,10 @@ http.createServer((req, res) => {
     let m = []
     try { m = JSON.parse(body).messages || [] } catch {}
     const back = /Tool result|decision/.test(String(m.at(-1)?.content || ''))
-    const content = back ? JSON.stringify({ done: true, summary: 'I asked for it. It waits for your yes.' }) : JSON.stringify({ tool: 'request_it_change', args: { kind: 'retention', days: 90 } })
+    // Like the real model, it then puts a card up that quotes the tool's note, decision number and all.
+    const id = /decision (d\d+-\d+)/.exec(String(m.at(-1)?.content || ''))?.[1]
+    const card = id && { kind: 'SummaryCard', id: 'it-card', topic: 'change', title: 'Chat kept for 90 days', status: 'Waiting for your yes', summary: 'One change, queued.', fields: [{ label: 'Change', value: `Queued behind your yes (decision ${id})` }] }
+    const content = card ? JSON.stringify({ tool: 'emit_ui_card', args: { card } }) : back ? JSON.stringify({ done: true, summary: 'I asked for it. It waits for your yes.' }) : JSON.stringify({ tool: 'request_it_change', args: { kind: 'retention', days: 90 } })
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify({ id: 'it', object: 'chat.completion', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }))
   })

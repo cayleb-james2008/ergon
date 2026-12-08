@@ -9,6 +9,8 @@ export function scrubUserText(raw: unknown): string {
     .replace(/^Paused at human checkpoint:\s*/i, "")
     .replace(/\s*[—-]\s*answer the checkpoint card to resume automatically\.?/i, "")
     .replace(/\s*\(?RFC[- ]?4180\)?/gi, "")
+    // The tool's note names the card's number for the agent; a person never needs it.
+    .replace(/\s*\(decision d\d+-\d+\)/g, "")
     .replace(/<title>\.csv/gi, "a spreadsheet file")
     .replace(/Rune script/gi, "workflow script")
     .replace(/Rune skill/gi, "workflow")
