@@ -143,6 +143,7 @@ The ticket below was written by Ergon from how people use it. It describes a pro
 
 Rules:
 - The smallest change that fixes the root cause, in the shared code, not a patch on one caller. No new dependencies, no new options.
+- Reuse before you write: when the code already handles the neighbouring case, extend that exact place instead of adding a helper. Under 40 changed lines is normal for a small fix.
 - Find the code with search and read before you edit. Do not guess at names.
 - Add one test that fails without your change and passes with it: next to the code in a #[cfg(test)] module, or a new file under tests/. Never edit or delete an existing assert.
 - Files for approvals, sign-in, backups, updates, audit, security and the improvement loop are refused. Do not look for a way around that. If the fix needs them, call done with 'cannot:' and why.
