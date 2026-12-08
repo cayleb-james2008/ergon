@@ -415,7 +415,7 @@ function Files({ st, nameOf, open }: { st: SpaceState; nameOf: (id: string | nul
             <li key={f.path} className="flex items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <button type="button" onClick={() => open(f.path)} className="focus-ring block max-w-full truncate rounded-sm text-left text-sm font-medium text-ink hover:underline" title={f.path}>{name}</button>
-                <p className="truncate text-xs text-ink-2 tabular-nums" title={f.path}>{where ? `${where} · ` : ""}{kb(f.size)}{last.get(f.path) ? ` · changed by ${said(nameOf(last.get(f.path)!.by))}` : ""}</p>
+                <p className="text-xs text-ink-2 tabular-nums [overflow-wrap:anywhere]" title={f.path}>{where ? `${where} · ` : ""}{kb(f.size)}{last.get(f.path) ? ` · changed by ${said(nameOf(last.get(f.path)!.by))}` : ""}</p>
               </div>
               <a href={`/api/spaces/${st.space.id}/file?path=${encodeURIComponent(f.path)}`} download={f.path.split("/").pop()} className="focus-ring shrink-0 rounded-md px-2 py-1 text-sm text-ink-2 hover:bg-board hover:text-ink">Download</a>
             </li>

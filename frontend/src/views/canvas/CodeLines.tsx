@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 /** Anything that is code or data: line numbers, a + or − beside each changed line, removed lines kept in place and struck through. */
 export function CodeLines({ text, base }: { text: string; base: string | null }) {
   const parts = base === null ? text.split("\n").map((t) => ({ mark: "same" as const, text: t })) : diffLines(base, text);
+  if (parts.at(-1)?.mark === "same" && parts.at(-1)?.text === "") parts.pop(); // the line after the last newline is not a line
   let n = 0;
   return (
     <div className="max-w-full overflow-auto rounded-lg border border-hairline bg-surface py-2 font-mono text-[13px] leading-6 text-ink">

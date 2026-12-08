@@ -642,7 +642,56 @@ def memory_doors(box):
     return checks, ["## What Ergon told the colleague\n\n> " + said3[:700].replace("\n", "\n> "), "## What the agents did\n\n" + "\n".join(f"- {a}" for a in used)]
 
 
+ASKS = {  # how people really word it: the explicit one, the loose one a person typed in the lab, and a plain one
+    "explicit": "Which of these actually raises our average order? Test all four, spend no more than 30 cents:\n" + IDEAS_ASK +
+                "\nOur order export is orders-2026.xlsx. Count completed orders only. Normal is an order with no promo code, I'd guess about $215.",
+    "loose": "Our export is orders-2026.xlsx. Test four ways to raise average order value: free shipping code, bundle code, loyalty points, a postcard mailing",
+    "plain": "Which promo gets people to spend more? Try free shipping, the bundle deal, loyalty points and a postcard mailing on orders-2026.xlsx and tell me which one to keep.",
+}
+
+
+def card_right(card, truth):
+    """Every promo has a card line with its code, its row count and its lift matching the independent sums, whatever the idea was called."""
+    normal = truth[""][0]
+    return all(any(c.lower() in l.lower() and f"{truth[c][1]} rows where" in l and f"{(truth[c][0] / normal - 1) * 100:+.1f}%" in l for l in card.splitlines()) for c in PROMOS)
+
+
+def reliable(box):
+    """Does a plain request to test ideas always end in the one card with every idea's rule and row count, and how long does it take?"""
+    head, rows = order_export()
+    truth = order_truth(rows)
+    book = xlsx(head, rows)
+    names = os.environ.get("IDEA_ASKS", ",".join(ASKS)).split(",")
+    reps = int(os.environ.get("IDEA_REPS", "2"))
+    runs, checks, lines = [], {}, []
+    for rep in range(reps):
+        for name in names:
+            who = f"{name.title()}{rep}"
+            person = box.person(who)
+            person.req("POST", "/api/files/upload", {"path": "orders-2026.xlsx", "content": book, "encoding": "base64"})
+            before, t0 = len(box.relay.calls), time.time()
+            st, said = chat(person, ASKS[name])
+            secs = time.time() - t0
+            calls = [c for c in box.relay.calls[before:] if "end" in c]
+            _, d = person.req("GET", "/api/decisions")
+            cards = [c for c in d.get("decisions", []) if str(c.get("kind", "")).startswith("growth")]
+            card = cards[0].get("summary", "") if cards else ""
+            ruled = sum(" rows where " in l or " row where " in l for l in card.splitlines())
+            right = card_right(card, truth)
+            ok = st == 200 and len(cards) == 1 and ruled >= 3 and right
+            runs.append((name, rep, ok, secs, len(calls), len(cards), ruled, right))
+            checks[f"{name} #{rep + 1}: one card with each idea's rule and row count, numbers right ({secs:.0f} s, {len(calls)} model calls)"] = ok
+            lines.append(f"### {name} #{rep + 1}\n- {len(cards)} card(s), {ruled} idea line(s) with a rule and rows, numbers {'right' if right else 'NOT right'}, {secs:.0f} s, {len(calls)} model calls\n- asked: {ASKS[name][:120]!r}\n"
+                         f"- the card: ```{' | '.join(card.splitlines()[:7]) or 'none'}```\n- the chat said: {' '.join(said.split())[:300]}\n"
+                         f"- main agent, step by step: {' ; '.join(a[:110] for c in calls if 'Growth experiment exp-' not in flat(c) for a in actions(c))[:1800]}")
+    secs = sorted(r[3] for r in runs)
+    return checks, ["## Summary\n\n" + f"{sum(r[2] for r in runs)} of {len(runs)} runs ended in the one card with every rule and row count. Seconds per run: median {secs[len(secs) // 2]:.0f}, slowest {secs[-1]:.0f}. "
+                    f"Model calls per run: median {sorted(r[4] for r in runs)[len(runs) // 2]}.", "## Runs\n\n" + "\n\n".join(lines)]
+
+
 SCENARIOS = {
+    "reliable": (reliable, {}, "growth-idea-test-reliable-real-model.md", "Idea tests: one card with every rule and row count, how often and how fast",
+                 "Made-up orders. Each run is a fresh person on one box; the real model's answers vary, so read the pass count, not one run."),
     "numbers": (numbers, {}, "growth-real-numbers-real-model.md", "Growth: Ergon works the numbers out from the company's own data",
                 "The orders are made up for this proof. Ergon checks the arithmetic; which rows belong to an idea is still the agent's choice, and the card shows that choice so a person can see it."),
     "memory": (memory_doors, {}, "one-way-memory-real-model.md", "One way to remember and one way to get help, with the real model",

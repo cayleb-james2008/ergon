@@ -1696,7 +1696,10 @@ fn execute_tool_with_scope(
                 args["sheets"].as_array().map(|a| a.as_slice()),
                 args["totals_row"].as_bool().unwrap_or(false),
             )?;
-            Ok(format!("wrote {out} ({bytes} bytes) — {label} made from {rel}, ready to share"))
+            let from = rel.trim_start_matches("./");
+            let goes = from != out && [".md", ".markdown", ".txt", ".csv", ".tsv"].iter().any(|e| from.to_ascii_lowercase().ends_with(e)) && crate::space_files::note_helper(from);
+            let note = if goes { format!(" ({rel} was only the working copy: it is removed when you finish, so do not say it is kept or tell anyone to edit it)") } else { String::new() };
+            Ok(format!("wrote {out} ({bytes} bytes) — {label} made from {rel}, ready to share{note}"))
         }
         "write_document" => {
             let title = args["title"].as_str().ok_or("write_document needs args.title")?;
@@ -1821,6 +1824,15 @@ pub fn export_workspace_file_with_options(
             let full = sandbox_path(&cfg.workspace_dir, &clean_rel)?;
             let text = std::fs::read_to_string(&full)
                 .map_err(|e| format!("export_file {clean_rel}: {e}"))?;
+            // A document read back from Word or PDF has its title as a plain first line: when that line is the file's own name,
+            // it is the title, not a second line to print under the file name.
+            let text = {
+                let same = |a: &str, b: &str| a.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).eq(b.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase));
+                match text.lines().find(|l| !l.trim().is_empty()) {
+                    Some(first) if !text.lines().any(|l| l.starts_with("# ")) && same(first, &stem_name) => text.replacen(first, &format!("# {}", first.trim()), 1),
+                    _ => text,
+                }
+            };
             let title = text
                 .lines()
                 .find_map(|l| l.strip_prefix("# ").map(|t| t.trim().to_string()))

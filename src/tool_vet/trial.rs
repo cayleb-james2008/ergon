@@ -1,9 +1,9 @@
 //! Installing a tool into its own folder without running anything of its own, and starting it once with the
 //! network cut off to see that it works and lists what it can do.
 //!
-//! The cut-off is a kernel filter (seccomp) put on the program before it starts: it can no longer open an
-//! internet or local-network connection, nor borrow one from another program. It works for any user, inside a
-//! container, with no extra rights. It does not stop the program reading files it can already read; that is
+//! The cut-off is a kernel filter (seccomp) put on the program before it starts: it can no longer open any
+//! socket, so it reaches neither a network nor another program that would use one for it. It works for any
+//! user, inside a container, with no extra rights. It does not stop the program reading files it can already read; that is
 //! why the code is read before it is ever run.
 
 use super::checks::Trial;
@@ -174,6 +174,7 @@ fn cut_off_network(cmd: &mut Command) -> Result<(), String> {
     const JEQ: u16 = 0x15;
     const JGE: u16 = 0x35;
     const RET: u16 = 0x06;
+    const AND: u16 = 0x54;
     const ALLOW: u32 = 0x7fff_0000;
     const ERRNO: u32 = 0x0005_0000;
     #[cfg(target_arch = "x86_64")]
@@ -191,8 +192,10 @@ fn cut_off_network(cmd: &mut Command) -> Result<(), String> {
     for nr in [libc::SYS_ptrace, libc::SYS_process_vm_readv, libc::SYS_process_vm_writev, libc::SYS_pidfd_open, libc::SYS_pidfd_getfd] {
         p.extend([ins(JEQ, 0, 1, nr as u32), ins(RET, 0, 0, ERRNO | 1)]);
     }
-    // socket(): only local, same-machine sockets (domain 1).
-    p.extend([ins(JEQ, 0, 3, libc::SYS_socket as u32), ins(LD_ABS, 0, 0, 16), ins(JEQ, 1, 0, 1), ins(RET, 0, 0, ERRNO | 13), ins(RET, 0, 0, ALLOW)]);
+    // No socket of any kind: a local one reaches the system's name resolver, message bus or a container engine.
+    p.extend([ins(JEQ, 0, 1, libc::SYS_socket as u32), ins(RET, 0, 0, ERRNO | 13)]);
+    // Its own pipes to its children stay (stream socketpair); a datagram pair could be pointed at another socket.
+    p.extend([ins(JEQ, 0, 4, libc::SYS_socketpair as u32), ins(LD_ABS, 0, 0, 24), ins(AND, 0, 0, 0xf), ins(JEQ, 1, 0, libc::SOCK_STREAM as u32), ins(RET, 0, 0, ERRNO | 13), ins(RET, 0, 0, ALLOW)]);
     let len = p.len() as u16;
     // SAFETY: only async-signal-safe calls (prctl) run between fork and exec; the filter was built before the fork.
     unsafe {
@@ -240,6 +243,15 @@ mod tests {
         // Outside connections and name lookups fail the same way.
         assert_eq!(run_node("require('net').connect(80, '1.1.1.1').on('error', e => console.log('blocked', e.code))", true).unwrap(), "blocked EACCES");
         assert!(run_node("require('dns').lookup('example.com', e => console.log(e ? 'blocked ' + e.code : 'LOOKED UP'))", true).unwrap().starts_with("blocked"));
+        // Nor another program's local socket, through which it could borrow that program's connection
+        // (the system's name resolver, the message bus, a container engine).
+        let path = std::env::temp_dir().join(format!("ergon-trial-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let _local = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let borrow = format!("require('net').connect('{}').on('error', e => console.log('blocked', e.code)).on('connect', () => {{ console.log('CONNECTED'); process.exit() }})", path.display());
+        assert_eq!(run_node(&borrow, false).unwrap(), "CONNECTED", "the socket must be reachable when nothing is filtered");
+        assert_eq!(run_node(&borrow, true).unwrap(), "blocked EACCES");
+        let _ = std::fs::remove_file(&path);
         // The same machine's own pipes and files are untouched.
         let own = run_node("const {execSync} = require('child_process'); console.log(execSync('echo hi').toString().trim()); require('fs').readFileSync('/etc/hostname'); console.log('read ok')", true).unwrap();
         assert!(own.contains("hi") && own.contains("read ok"), "{own}");
