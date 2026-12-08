@@ -61,3 +61,13 @@ Stand-in services for tests: `scripts/vet_world.py` (npm, MCP registry, code hos
 packages planted). Real-model proof: `scripts/tool_vet_proof.py`.
 The sources can be pointed elsewhere with `ERGON_VET_REGISTRY`, `ERGON_VET_NPM`, `ERGON_VET_DOWNLOADS`,
 `ERGON_VET_GITHUB`, `ERGON_VET_OSV`.
+
+## Proof so far
+
+Real model (DeepSeek V4.1 Flash), stand-in world, `scripts/tool_vet_proof.py`, third run:
+- 7 of 10 everyday asks for a missing capability ended with a vetted tool waiting for a yes (bar 7). Two of those took
+  over 12 minutes because the shared AI key was busy. Three asks (QR codes, barcodes, UPC lookup) got no tool.
+- 3 of 3 planted bad packages refused (wrong licence, data theft, look-alike), plus one extra look-alike by exact name.
+- 10 of 10 cards read plainly (what it is, licence, risk).
+- Not shown on the real run: after the yes, the tool appearing on the asker's agent, and the undo step. Both are covered
+  by `src/tool_vet/tests.rs`. The yes message now only says the asker has it when that really happened.

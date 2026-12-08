@@ -332,17 +332,18 @@ pub fn settle(co: &Company, decision: &Value, approve: bool) -> Option<String> {
     });
     let Some(t) = t else { return Some("That tool is no longer on the list.".to_string()) };
     // It goes on for the person who asked, and for anyone who already had it (an update); everyone else gets it when their agent asks.
-    let mut failed = None;
+    let (mut failed, mut asker_has_it) = (None, false);
     for (pid, p) in &co.people {
         if pid == s(decision, "requester") || has(p, id) {
-            if let Err(e) = put_on(root_dir, p, &t) {
-                failed = Some(e);
+            match put_on(root_dir, p, &t) {
+                Ok(_) => asker_has_it |= pid == s(decision, "requester"),
+                Err(e) => failed = Some(e),
             }
         }
     }
     Some(match failed {
         None if is_update => format!("Updated {name} to version {version}. To go back to the old version, tell your agent: undo {name}."),
-        None => format!("Added {name}. The person who asked has it now; everyone else's agent gets it the next time it needs it. To take it out, tell your agent: undo {name}."),
+        None => format!("Added {name}. {} To take it out, tell your agent: undo {name}.", if asker_has_it { "The person who asked has it now; everyone else's agent gets it the next time it needs it." } else { "Each person's agent gets it the next time it needs it." }),
         Some(e) => format!("{name} is approved, but it could not be switched on yet ({e}). Ask your agent to look for it again."),
     })
 }
