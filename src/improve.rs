@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+pub mod measured;
 pub mod mistakes;
 pub mod writers;
 
@@ -828,7 +829,7 @@ const ABANDONED_AFTER_MS: u64 = 7 * DAY_MS;
 /// Negative signals on one prompt in a fortnight before Ergon looks at rewriting it.
 const HOT_MIN: usize = 5;
 
-fn cfg_in(root_data_dir: &std::path::Path) -> Config {
+pub(crate) fn cfg_in(root_data_dir: &std::path::Path) -> Config {
     Config { data_dir: root_data_dir.to_path_buf(), workspace_dir: root_data_dir.join("workspace"), memory_path: root_data_dir.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None }
 }
 
@@ -852,6 +853,7 @@ pub fn note_card(root: &Config, card: &Value, person_id: &str, approved: bool) {
     let kind = s(card, "kind");
     if kind != KIND {
         let _ = record_signal(root, if approved { "approve" } else { "deny" }, &format!("card:{kind}"), person_id, None, None, None, "");
+        measured::card_settled(root, card, approved);
         if !approved {
             mistakes::note(root, "deny", &format!("card:{kind}"), s(card, "summary"), &[], Vec::new());
         }
@@ -1081,6 +1083,8 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
     if minutes > 0.0 {
         lines.push(format!("Time saved: about {minutes:.0} minutes (modeled from the minutes per task your company set, not measured by a clock)."));
     }
+    let measured = measured::week(root, week);
+    lines.extend(measured::line(root, &measured));
     for p in all.iter().filter(|p| s(p, "status") == "accepted" && log.iter().any(|e| s(e, "event") == "accepted" && s(e, "proposal_id") == s(p, "id"))) {
         lines.push(format!("Sent to the Ergon team: {}.", s(p, "title")));
     }
@@ -1107,7 +1111,7 @@ pub fn weekly_report(root: &Config, now: u64) -> Value {
         lines.push(format!("{waiting} suggestion(s) are waiting for your decision."));
     }
     json!({"generated_ms": now, "proposed": count("proposed"), "adopted": count("adopted"), "denied": count("denied"), "undone": count("undone"), "auto_undone": count("auto_undo"),
-        "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "changes": changes,
+        "approval_this_week": this.map(|t| t.1), "approval_last_week": last.map(|t| t.1), "minutes_saved_modeled": minutes, "minutes_saved_measured": measured["minutes_saved"], "measured": measured, "changes": changes,
         "friction": friction.iter().take(5).map(|(k, n)| json!({"what": k, "count": n})).collect::<Vec<_>>(), "waiting": waiting, "paused": paused(root), "auto_propose": auto_propose_on(root), "audit_intact": verify_audit(root), "mistakes": {"kept": kept, "new": fresh, "runnable": runnable}, "writer": writers::report(root), "text": lines.join("\n")})
 }
 

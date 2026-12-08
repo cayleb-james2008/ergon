@@ -2489,7 +2489,7 @@ fn system_prompt_for_session(
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
 /// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
-const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
+const LEARN_BUILD: &str = " This chat is about new recurring work and your person has just answered your questions: call build_tool now (copy the example learn_task showed; try_on their own file; by_hand_minutes if they said how long it takes by hand) so the work becomes a saved tool. Do not write the finished file by hand and do not only record a workflow or a note first; if you no longer remember the steps, call learn_task once and then build.";
 const LEARN_FIRST: &str = " This chat is about new recurring work for this person: call learn_task first and follow what it says; do not do the work by hand or send anything before that.";
 
 fn is_new_recurring_work(task: &str) -> bool {
@@ -6177,6 +6177,9 @@ fn run_agent_inner(
             for art_id in &ledger.used_artifacts {
                 if let Some(item) = lib.get(art_id) {
                     if !item.builtin && matches!(item.kind.as_str(), "skill" | "tool" | "subagent") {
+                        if item.kind == "tool" {
+                            improve::measured::ran(&improve::cfg_in(&ctx.root_data_dir), &item.id, &ctx.person_id, thread_id, run_t0.elapsed().as_secs_f64());
+                        }
                         // A routine is only as good as its steps: one that never got through fails the whole run.
                         let step_failed = item.kind == "subagent"
                             && ledger.failed_artifacts.iter().any(|(t, _)| !ledger.used_artifacts.contains(t) && item.instructions.contains(t.as_str()));
