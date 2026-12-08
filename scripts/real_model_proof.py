@@ -511,9 +511,35 @@ def numbers(box):
         "## What the main agent did\n\n" + "\n".join(f"- {a}" for c in main for a in actions(c))]
 
 
+def memory_doors(box):
+    erin, sam = box.person("Erin"), box.person("Sam")
+    st, said = chat(erin, "Remember this for everyone at the bakery: when the flour delivery is short, photograph the pallet before signing the slip.")
+    lessons = json.dumps(box.read("company", "experience_library.json", default=[])).lower()
+    shared = lessons + json.dumps(box.read("company", "company_memory.json", default=[])).lower()
+    first = len(box.relay.calls)
+    st2, _ = chat(erin, "Also remember, just for me: I like the morning summary in three lines.")
+    own = open(os.path.join(box.data, "people", "erin", "memory.md")).read().lower()
+    before = len(box.relay.calls)
+    st3, said3 = chat(sam, "The flour delivery came in short this morning. What do we do here?")
+    st4, said4 = chat(sam, "Have two helpers work at once: one drafts a note to the supplier about the short flour, the other writes a short checklist for receiving deliveries. Save both as files.")
+    used = [a for c in box.relay.calls for a in actions(c)]
+    old = [a for a in used if a.split()[0] in ("record_lesson", "write_company_memory", "recall_lessons", "read_company_memory", "spawn_sub_session")]
+    checks = {
+        "the chats finished": (st, st2, st3, st4) == (200, 200, 200, 200),
+        "the shared note reached the company": "pallet" in shared,
+        "the private note stayed private": "three lines" in own and "three lines" not in json.dumps([box.read("company", f, default=[]) for f in ("experience_library.json", "company_memory.json")]).lower(),
+        "a colleague gets the shared note back": "photo" in said3.lower(),
+        "no old tool name was needed": not old,
+        "parallel work went to helpers": any(a.startswith(("swarm", "delegate")) for a in used),
+    }
+    return checks, ["## What Ergon told the colleague\n\n> " + said3[:700].replace("\n", "\n> "), "## What the agents did\n\n" + "\n".join(f"- {a}" for a in used)]
+
+
 SCENARIOS = {
     "numbers": (numbers, {}, "growth-real-numbers-real-model.md", "Growth: Ergon works the numbers out from the company's own data",
                 "The orders are made up for this proof. Ergon checks the arithmetic; which rows belong to an idea is still the agent's choice, and the card shows that choice so a person can see it."),
+    "memory": (memory_doors, {}, "one-way-memory-real-model.md", "One way to remember and one way to get help, with the real model",
+               "Made-up company. One run; it shows the real model finds the new calls, not how often."),
     "growth": (growth, {}, "growth-parallel-experiments-real-model.md", "Growth: four ideas at once, with the real model",
                "The numbers come from a file written for this proof. "
                "Unless an idea above used up its share, this run does not show the cap stopping one; `tests/growth_parallel_experiments.rs` does, with a scripted model."),
