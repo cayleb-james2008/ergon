@@ -2481,6 +2481,19 @@ pub fn execute_tool_full(
                 !theirs.is_empty() && mine.intersection(&theirs).count() * 2 >= mine.len().min(theirs.len()).max(1)
             });
             let off = when.eq_ignore_ascii_case("off");
+            // Stopping takes the one task that fits best, never everything that shares a few words; two equal fits are asked about.
+            let (same, others) = if off && same.len() > 1 {
+                let fit = |r: &&Value| mine.intersection(&words(r["prompt"].as_str().unwrap_or(""))).count();
+                let top = same.iter().map(fit).max().unwrap_or(0);
+                let best: Vec<&Value> = same.iter().copied().filter(|r| fit(r) == top).collect();
+                if best.len() > 1 {
+                    return Ok(format!("More than one scheduled task fits \"{task}\": {}. Nothing was stopped; ask which one, then call schedule_task again with that task's own words.", best.iter().map(|r| line(r)).collect::<Vec<_>>().join("; ")));
+                }
+                let rest = routines.iter().filter(|r| r["id"] != best[0]["id"]).collect();
+                (best, rest)
+            } else {
+                (same, others)
+            };
             // A standing job is named by its own words: stopping accepts a loose match, changing its time only a
             // full one, so a task of your own that merely mentions "the brief" is never taken for it.
             // `replaces` naming the job is the person's own words for it, so it wins even over a task of theirs that sounds alike.

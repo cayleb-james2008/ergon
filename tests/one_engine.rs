@@ -184,6 +184,25 @@ fn naming_the_standing_job_in_replaces_moves_that_job_however_the_task_is_worded
     assert_eq!(routines::list_routines(&c.data_dir).len(), 1, "their own task stayed");
 }
 
+#[test]
+fn stopping_a_task_stops_the_one_that_fits_best_and_asks_when_two_fit_equally() {
+    let c = cfg("stop-best");
+    cr::seed(&c, MON_0830);
+    say(&c, json!({"task": "Send the weekly delivery summary to the crew", "when": "weekly fri 15:00"}));
+    say(&c, json!({"task": "Reminder for Pat about delivery summary figures", "when": "weekly mon 08:00"}));
+    say(&c, json!({"task": "Count the stock in the company db", "when": "weekly wed 12:00"}));
+    // Two equal fits: nothing is stopped and both are named.
+    let out = say(&c, json!({"task": "delivery summary", "when": "off"}));
+    assert!(out.starts_with("More than one") && out.contains("crew") && out.contains("Pat"), "{out}");
+    assert_eq!(routines::list_routines(&c.data_dir).len(), 3);
+    // One clearly better fit: only that one goes.
+    let out = say(&c, json!({"task": "delivery summary reminder", "when": "off"}));
+    assert!(out.starts_with("Stopped: 1"), "{out}");
+    let left: Vec<String> = routines::list_routines(&c.data_dir).iter().map(|r| r["prompt"].as_str().unwrap_or("").to_string()).collect();
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert!(left.iter().any(|p| p.contains("crew")) && left.iter().any(|p| p.contains("stock")), "{left:?}");
+}
+
 fn growth(c: &Config, args: Value) -> Value {
     let (ctx, cfg) = tools(c);
     serde_json::from_str(&ergon_rs::tools::execute_tool_full(&cfg, &ctx, "growth_loop", &args).unwrap()).unwrap()
