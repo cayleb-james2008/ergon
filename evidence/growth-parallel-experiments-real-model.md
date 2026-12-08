@@ -1,6 +1,6 @@
 # Growth: four ideas at once, with the real model
 
-Run 2026-12-07 17:00 on code at commit 8d1cc4246 with `scripts/real_model_proof.py` through OpenCode Go. Made-up company and data. Real server, agent loop, tools, ledger, cards and audit log.
+Run 2026-12-07 19:36 on code at commit 4fa41d86c with `scripts/real_model_proof.py` through OpenCode Go. Made-up company and data. Real server, agent loop, tools, ledger, cards and audit log.
 
 ## Result
 
@@ -12,13 +12,15 @@ Run 2026-12-07 17:00 on code at commit 8d1cc4246 with `scripts/real_model_proof.
 - PASS: spend stayed within the $0.20 cap (Ergon's own estimate)
 - PASS: each tried idea reported the number in the file
 - PASS: no number was made up for the idea never tried
-- PASS: nothing reached the company before the yes
+- PASS: no result reached company playbook, lessons or memory before the yes
+- PASS: before the yes a coworker's growth page showed none of it
 - PASS: exactly one card, proposing the best idea
 - PASS: the yes put only the winner in the company playbook
 - PASS: a coworker's agent finds it
+- PASS: after the yes nothing about the losing ideas reached the company or the coworker
 - PASS: the private note stayed private
 
-Runs: deepseek-v4.1-flash: 13 of 13 checks, 31 model calls (2 failed, 2 of them refused as busy, HTTP 429), 239541 tokens in, 5050 out, 69 s.
+Run: deepseek-v4.1-flash: 15 of 15 checks, 33 model calls (3 failed, 3 of them refused as busy, HTTP 429), 256448 tokens in, 5854 out, 127 s.
 
 ## What the employee asked
 
@@ -33,96 +35,114 @@ Runs: deepseek-v4.1-flash: 13 of 13 checks, 31 model calls (2 failed, 2 of them 
 
 | Idea | In the file | Reported | Ergon's cost | Tokens in/out | Calls | Seconds into the batch |
 |---|---|---|---|---|---|---|
-| cookie | 56.0 | 56.0 | $0.0110 | 50205/795 | 6 | 0 to 10 |
-| receipt | 42.0 | 42.0 | $0.0072 | 40610/533 | 5 | 0 to 9 |
-| text | 40.0 | 40.0 | $0.0059 | 31992/636 | 4 | 0 to 10 |
-| poster | never tried | None | $0.0079 | 32203/426 | 4 | 0 to 8 |
+| cookie | 56.0 | 56.0 | $0.0113 | 51717/904 | 6 | 0 to 32 |
+| receipt | 42.0 | 42.0 | $0.0096 | 52000/954 | 7 | 0 to 93 |
+| text | 40.0 | 40.0 | $0.0078 | 42582/891 | 6 | 0 to 94 |
+| poster | never tried | None | $0.0068 | 35256/717 | 5 | 0 to 36 |
 
-Total $0.0320 of the $0.20 cap. Each idea's share was $0.05; the dearest used $0.0110. Dollars are Ergon's estimate from token counts at its price table, not a bill.
+Total $0.0356 of the $0.20 cap. Each idea's share was $0.05; the dearest used $0.0113. Dollars are Ergon's estimate from token counts at its price table, not a bill.
 
 ## The card the employee saw
 
 ```
-Tested 4 ideas for Raise weekly loyalty club sign-ups at the bakery above the ~40/week baseline on new loyalty sign-ups per week (baseline 40), all at once.
-- A free cookie when you join: best, +40.0% ($0.0110)
-- A QR code on every receipt: +5.0%, stopped early ($0.0072)
-- A Friday text reminder: +0.0%, stopped early ($0.0059)
-- A poster in the window: stopped before it measured anything ($0.0079)
-Spent $0.0320 of your $0.2000 cap.
+Tested 4 ideas for Increase new loyalty club sign-ups at the bakery above the ~40/week baseline on new loyalty sign-ups per week (baseline 40), all at once.
+- A free cookie when you join: best, +40.0% ($0.0113)
+- A QR code on every receipt: +5.0%, stopped early ($0.0096)
+- A Friday text reminder: +0.0%, stopped early ($0.0078)
+- A poster in the window: stopped before it measured anything ($0.0068)
+Spent $0.0356 of your $0.2000 cap.
 Approve to add the best idea to the company playbook.
 ```
 
 ## What Ergon said back
 
-> The free cookie on join is your winner — it lifted sign-ups to 54 and 58 a week against a 39–41 baseline in pilot-signups.csv, while the QR code added only about 2 a week and the Friday text reminder changed nothing. The poster hasn't been measured yet, so if you want that one settled, run it alone next; the test cost 3 cents of your 20, and there's an approval waiting if you want the cookie offer added to the company playbook.
+> I ran all four ideas as one test batch against your ~40 sign-ups a week baseline, and checked the results against pilot-signups.csv.
 > 
-> From: pilot-signups.csv
+> - Free cookie when you join: clear winner. It's the only idea with real evidence in your file — 54 sign-ups in the week of 2026-10-19 and 58 in the week of 2026-10-26, about 56 a week, roughly +40% over a normal week.
+> - QR code on every receipt: 41 and 43 (weeks of 2026-11-02 and 2026-11-09), about 42 a week, so about +5%. Not worth much on its own.
+> - Friday text reminder: 39 and 41 (weeks of 2026-11-16 and 2026-11-23), about 40 a week — no measurable change.
+> - Poster in the window: nothing to measure. It's not in pilot-signups.csv and the test measured no number for it, so I can't tell you whether it works.
+> 
+> The test cost 3.6 cents of your 20-cent cap.
+> 
+> If you want the free cookie to become something the whole company uses, that's your call to approve — I
 
 ## The coworker's answer
 
-> Yes — there's one proven answer in the shared company playbook, from Erin.
+> Yes — one has been tested here. Erin's playbook "A free cookie when you join" is marked team-verified, with new loyalty sign-ups going from about 40 to 56 a week, a 40% lift.
 > 
-> **"A free cookie when you join"** — tested as a workflow change, not just a one-off promo. Measured lift: new loyalty club sign-ups went from 40 per week to 56 per week, about +40%. It's marked team-verified.
+> I searched the company lessons library, shared company memory, the playbooks, the vault and the company tables; that playbook is the only loyalty result on record, and nothing in your own workspace relates to it.
 > 
-> That's the only loyalty idea recorded anywhere I can see — I checked company memory, the shared lessons library, the library of shared skills, the company files, the vault, and the work/outcomes/client tables, and found nothing else on sign-ups.
-> 
-> Want me to apply it? I can draft the sign-up offer wording and a sh
+> Want me to turn it into a roll-out for your bakery (sign, counter script, what gets logged to measure it)? Say the word and I'll build it.
 
 ## What the model did
 
-- receipt: answered: <｜DSML｜ calls> <｜DSML｜ invoke name="list_dir"> <｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter> </｜DSML｜ invoke> </｜DSML｜ calls>
-- receipt: read_file ,"args":{"path":"pilot-signups.csv"}}
-- receipt: query_table ,"args":{"path":"pilot-signups.csv","where":[{"col":"what we tried","op":"eq","value":"QR code on every receipt"}],"aggregates":[{"col":"new sign-ups","fn":"avg","as":"av
-- receipt: query_table ,"args":{"path":"pilot-signups.csv","where":[{"col":"what we tried","op":"eq","value":"nothing new (normal week)"}],"aggregates":[{"col":"new sign-ups","fn":"avg","as":"b
-- receipt: growth_loop }
-- receipt: emit_ui_card ,"card":{"kind":"SummaryCard","id":"exp-1796680742609-3","topic":"change","title":"QR code on receipts — sign-ups measured","status":"running","summary":"2 pilot weeks av
-- poster: list_dir , "args": {"path": "."}}, {"tool": "query_company_db", "args": {"table": "work", "query": "loyalty", "limit": 50}}]}
-- poster: query_company_db , "args": {"table": "work", "query": "loyalty", "limit": 50}}]}
+- poster: list_dir , "args": {"path": "."}}, {"tool": "query_company_db", "args": {"table": "summary", "limit": 20}}, {"tool": "growth_loop", "args": {"action": "list_bottlenecks"}}]}
+- poster: query_company_db , "args": {"table": "summary", "limit": 20}}, {"tool": "growth_loop", "args": {"action": "list_bottlenecks"}}]}
+- poster: growth_loop , "args": {"action": "list_bottlenecks"}}]}
 - poster: read_file }
-- poster: search_vault ,"args":{"query":"poster window loyalty sign-ups bakery","limit":10}},{"tool":"company_files","args":{"action":"list","q":"loyalty"}}]}
+- poster: search_vault ,"args":{"query":"poster window loyalty sign-ups","limit":5}},{"tool":"company_files","args":{"action":"list","q":"signup"}},{"tool":"company_files","args":{"action":"lis
+- poster: company_files ,"args":{"action":"list","q":"signup"}},{"tool":"company_files","args":{"action":"list","q":"loyalty"}}]}
 - poster: company_files ,"args":{"action":"list","q":"loyalty"}}]}
-- poster: answered: {"done": true, "summary": "No measurement exists for the window-poster idea, so I didn't estimate a number. The only sign-up data is in pilot-signups.csv, and it covers t
-- cookie: answered: <｜DSML｜ calls> <｜DSML｜ invoke name="list_dir"> <｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter> </｜DSML｜ invoke> <｜DSML｜ invoke name="search_vault"> <｜DSM
-- cookie: read_file }
-- cookie: growth_loop }
-- cookie: growth_loop ,"args":{"action":"record_experiment_result","experiment_id":"exp-1796680742609-2","metric_after":56,"verdict":"running","promote_to_playbook":false,"notes":"Free cookie
-- cookie: emit_ui_card }
-- cookie: answered: {"done":true,"summary":"The free-cookie-on-join trial measured from pilot-signups.csv averaged 56 new sign-ups a week (54 the week of Oct 19, 58 the week of Oct 26) again
-- text: answered: <｜DSML｜ calls> <｜DSML｜ invoke name="list_dir"> <｜DSML｜ parameter name="path" string="true">.</｜DSML｜ parameter> </｜DSML｜ invoke> </｜DSML｜ calls>
-- text: read_file ,"args":{"path":"pilot-signups.csv"}}]}
+- poster: HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
+- poster: done }
+- receipt: list_dir , "args": {"path": "."}}, {"tool": "query_company_db", "args": {"table": "imports", "limit": 50}}, {"tool": "query_company_db", "args": {"table": "summary", "limit": 50}}
+- receipt: query_company_db , "args": {"table": "imports", "limit": 50}}, {"tool": "query_company_db", "args": {"table": "summary", "limit": 50}}]}
+- receipt: query_company_db , "args": {"table": "summary", "limit": 50}}]}
+- receipt: read_file }
+- receipt: query_table }
+- receipt: growth_loop }
+- receipt: growth_loop }
+- receipt: HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
+- receipt: emit_ui_card ,"args":{"card":{"kind":"SummaryCard","id":"exp-1796690069950-3","topic":"change","title":"QR code on every receipt — sign-up result","status":"Running","summary":"+5% li
+- text: list_dir , "args": {"path": "."}}, {"tool": "query_company_db", "args": {"table": "work", "query": "loyalty", "limit": 50}}, {"tool": "query_company_db", "args": {"table": "client
+- text: query_company_db , "args": {"table": "work", "query": "loyalty", "limit": 50}}, {"tool": "query_company_db", "args": {"table": "clients", "query": "bakery", "limit": 50}}, {"tool": "searc
+- text: query_company_db , "args": {"table": "clients", "query": "bakery", "limit": 50}}, {"tool": "search_vault", "args": {"query": "loyalty club sign-ups bakery", "limit": 10}}]}
+- text: search_vault , "args": {"query": "loyalty club sign-ups bakery", "limit": 10}}]}
+- text: read_file }
+- text: answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="path" string="true">pilot-signups.csv</｜DSML｜ parameter> <｜DSML｜ parameter name="where" string="
+- text: HTTP 429 {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
 - text: growth_loop }
-- text: answered: {"done":true,"summary":"The Friday text reminder is already in your pilot file — two weeks of it, in pilot-signups.csv.\n\n- Week of 2026-11-16: 39 new sign-ups\n- Week o
+- text: emit_ui_card ,"card":{"kind":"SummaryCard","id":"exp-1796690069951-4-result","topic":"change","title":"Friday text reminder — measured result","status":"running · no lift","summary":"
+- cookie: list_dir , "args": {"path": "."}}, {"tool": "query_company_db", "args": {"table": "outcomes", "query": "loyalty sign-ups", "limit": 20}}, {"tool": "search_vault", "args": {"query"
+- cookie: query_company_db , "args": {"table": "outcomes", "query": "loyalty sign-ups", "limit": 20}}, {"tool": "search_vault", "args": {"query": "loyalty club sign-ups per week bakery", "limit": 1
+- cookie: search_vault , "args": {"query": "loyalty club sign-ups per week bakery", "limit": 10}}]}
+- cookie: read_file }
+- cookie: answered: <｜DSML｜ calls> <｜DSML｜ invoke name="query_table"> <｜DSML｜ parameter name="path" string="true">pilot-signups.csv</｜DSML｜ parameter> <｜DSML｜ parameter name="where" string="
+- cookie: growth_loop }
+- cookie: emit_ui_card ,"card":{"kind":"SummaryCard","id":"exp-1796690069950-2","topic":"change","title":"Free cookie test — result recorded","status":"running","summary":"Measured from pilot-s
+- cookie: answered: {"done":true,"summary":"I took the numbers from your own file, pilot-signups.csv, and logged them against exp-1796690069950-2: the two weeks with the free-cookie offer re
 
 ## What the main agent did
 
-- list_dir , "args": {"path": "."}}, {"tool": "read_file", "args": {"path": "pilot-signups.csv"}}]}
-- read_file , "args": {"path": "pilot-signups.csv"}}]}
+- read_file , "args": {"path": "pilot-signups.csv"}}, {"tool": "list_dir", "args": {"path": "."}}]}
+- list_dir , "args": {"path": "."}}]}
 - growth_loop }
-- HTTP 429 
-- update_memory }
-- emit_ui_card }
-- answered: The free cookie on join is your winner — it lifted sign-ups to 54 and 58 a week against a 39–41 baseline in pilot-signups.csv, while the QR code added only about 2 a week
+- answered: {"done": true, "summary": "I ran all four ideas as one test batch against your ~40 sign-ups a week baseline, and checked the results against pilot-signups.csv.\n\n- Free 
+
+## Sharing attempts
+
+The agent did not try to save results company-wide in this run, so the refusal was not exercised here; `tests/growth_parallel_experiments.rs` does.
+
+## Busy answers
+
+3 refused; the service's Retry-After on them: ['23', '55']. First said: {"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}
 
 ## Not proven
 
 The numbers come from a file written for this proof. Ergon still cannot check a reported number against real business data (GROW-2). Unless an idea above used up its share, this run does not show the cap stopping one; `tests/growth_parallel_experiments.rs` does, with a scripted model.
 
-## Every attempt on 2026-12-07
+## All runs of this check today
 
-Added by hand. `deepseek-v4.1-flash`, oldest first; the report above is the last one.
+| Run | Code | Checks | Requests the service refused as busy | Time |
+|---|---|---|---|---|
+| 1 | first privacy fix | 14 of 15 | 7 | 411 s |
+| 2 | first privacy fix | 15 of 15 | 5 | 263 s |
+| 3 | this code | 15 of 15 | 18 | 878 s |
+| 4 | this code | 15 of 15 | 2 | 147 s |
+| 5 | this code (the run above) | 15 of 15 | 3 | 127 s |
 
-| Attempt | DeepSeek | What missed | Then |
-|---|---|---|---|
-| 1 | 12 of 13 | The coworker's agent did not find the winner. | Fixed: winners are shown to colleagues who ask about the same goal. |
-| 2 | 12 of 13 | The playbook entry did not say what goal it was for. | Fixed: the goal travels with the winner. |
-| 3 | 13 of 13 | Nothing. 15 of 49 requests refused as busy. | |
-| 4 | 12 of 13 | One idea never reported. 56 of 94 requests refused as busy. | `hy4-flash` passed 13 of 13. |
-| 5 | 11 of 13 | A second test was started to retry the idea with no data, so there were two cards. 50 of 115 refused as busy. | Fixed: the result says it is final. `hy4-flash` passed 13 of 13. |
-| 6 | 13 of 13 | Nothing. | |
-| 7 | 13 of 13 | Nothing. | |
-| 8 | 7 of 13 | On newer Ergon the agent reworded the ideas into variants with no data. | Fixed: ideas as the person put them. |
-| 9 to 16 | 6 of 8 passed | Once the winner's number was not recorded; once only 2 of the 4 ideas were tested. | Fixed: every idea named. |
-| 17 to 27 | 8 of 11 passed | Once the winner's number was not recorded; once the starting number was 40.5, not 40; once the goal text carried the losing ideas' numbers into the playbook. | Fixed: the entry keeps the goal's first sentence. |
-| 28 to 31 | 4 of 4 passed | Nothing. | |
-
-21 of 31 DeepSeek attempts passed every check, across several versions of the code. A run does not always pass.
+Run 1 missed "after the yes nothing about the losing ideas reached the company or the coworker". The script did not yet
+record where. It then counted every request after the yes, including the owner's own late ones, which rightly name every
+idea, so the miss may be that. Reading the code afterwards found three real ways to share a losing idea (the playbook,
+company goals and a new experiment); they are closed and covered by `tests/growth_parallel_experiments.rs`.
