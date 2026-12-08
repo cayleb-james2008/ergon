@@ -436,9 +436,9 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             let file = crate::tables::validate_workspace_rel_path(args["file"].as_str().unwrap_or("")).map_err(|e| e.to_string())?;
             let bytes = std::fs::read(cfg.workspace_dir.join(&file)).map_err(|_| format!("no workspace file \"{file}\""))?;
             let dest = if path.is_empty() { file.as_str() } else { path };
-            crate::growth_engine::hold_private_file(&cfg.data_dir, &bytes)?;
             let words = words_in(&cfg.workspace_dir.join(&file), &file, &bytes, crate::growth_engine::is_private_file(&cfg.data_dir, &bytes));
             crate::growth_engine::may_share(root, cfg, person, &format!("{dest}\n{words}"))?;
+            crate::growth_engine::hold_private_file(&cfg.data_dir, &bytes)?;
             let saved = write(root, role, person, dest, &bytes, args.get("roles")).and_then(|r| under_asked_category(root, role, person, args, r));
             crate::filing::kick(cfg, root);
             saved

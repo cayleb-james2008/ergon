@@ -1925,10 +1925,10 @@ pub fn execute_tool_full(
 ) -> Result<String, String> {
     crate::space_files::note_doing(name, args);
     if let Some((words, source)) = crate::spaces::words_going_in(&ctx.root_data_dir, cfg, &ctx.person_id, name, args) {
+        crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
         if let Some(bytes) = source.and_then(|p| std::fs::read(p).ok()) {
             crate::growth_engine::hold_private_file(&cfg.data_dir, &bytes)?;
         }
-        crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &words)?;
     }
     match name {
         // A coworker's tool is called by its own name; an agent that tries it as a connector is told so, not left to give up on it.
@@ -2201,6 +2201,9 @@ pub fn execute_tool_full(
                         if e.file_type().is_ok_and(|t| t.is_dir()) {
                             folders.push(e.path());
                         } else if let Ok(file) = std::fs::read(e.path()) {
+                            if crate::growth_engine::is_private_file(&cfg.data_dir, &file) {
+                                crate::growth_engine::may_share(&ctx.root_data_dir, cfg, &ctx.person_id, &String::from_utf8_lossy(&file))?;
+                            }
                             crate::growth_engine::hold_private_file(&cfg.data_dir, &file)?;
                         }
                     }
