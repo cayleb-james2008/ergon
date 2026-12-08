@@ -779,7 +779,8 @@ pub fn friendly_model_error(raw: &str) -> Option<String> {
 }
 
 thread_local! {
-    static THINK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// 0: no need to think, 1: worth thinking (it just read something), 2: the task's first step.
+    static THINK: std::cell::Cell<u8> = const { std::cell::Cell::new(2) };
 }
 
 thread_local! {
@@ -813,7 +814,12 @@ fn wants_json_mode(cfg: &Config) -> bool {
 
 /// Whether this thread's next model call is worth thinking through (used by `ERGON_REASONING_EFFORT=auto`).
 pub fn think_next_step(on: bool) {
-    THINK.with(|t| t.set(on));
+    THINK.with(|t| t.set(on as u8));
+}
+
+/// The next call is the task's first step (`ERGON_REASONING_EFFORT=first` thinks only here).
+pub fn think_first_step() {
+    THINK.with(|t| t.set(2));
 }
 
 /// Whether a failed call is the service's passing trouble (overloaded, rate limited, unreachable).
@@ -981,8 +987,9 @@ fn call_model_inner(
         let default = cfg.model_id.to_ascii_lowercase().contains("hy4").then(|| "auto".to_string());
         if let Some(effort) = std::env::var("ERGON_REASONING_EFFORT").ok().filter(|e| !e.trim().is_empty()).or(default) {
             let effort = match effort.trim() {
-                "auto" if THINK.with(|t| t.get()) => "high",
-                "auto" => "none",
+                "auto" if THINK.with(|t| t.get()) >= 1 => "high",
+                "first" if THINK.with(|t| t.get()) == 2 => "high",
+                "auto" | "first" => "none",
                 e => e,
             };
             p["reasoning_effort"] = json!(effort);

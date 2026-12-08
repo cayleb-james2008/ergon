@@ -2414,11 +2414,12 @@ fn system_prompt_for_session(
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
+    let batch_line = if std::env::var("ERGON_BATCH_HINT").is_ok_and(|v| v == "1") { BATCH_LINE } else { "" };
     let render_full = |mem: &str, comp: &str, micro: &str, rec: &str, ov: &str| {
         let full = format!(
             "You are {companion_name}, a personal AI agent running on Ergon for one employee. Your job is to FINISH their digital work autonomously, end to end — not to prepare drafts for approval, not to ask for confirmation. You act through tools and you keep going until the work is done.{learn_first}\n{today_line}{computer_line}{mailbox_line}{send_line}{signin_line}\n\
          PROTOCOL: Reply with exactly ONE JSON object per message, nothing else.\n\
-         - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n\
+         - To use a tool: {{\"tool\": \"<name>\", \"args\": {{...}}}}\n{batch_line}\
          - Facts from records only: say a job, quote or invoice is paid, invoiced, shipped, delivered or overdue, give a date, a past price or an invoice number, only when a record you read this run says so; otherwise say \"I found no record of it\" and do not guess from a similar record.\n\
          - Say a length of time over a year in years (730 days is 2 years), and never print request ids, account ids or a role in brackets after a name.\n\
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
@@ -2440,6 +2441,7 @@ fn system_prompt_for_session(
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
+            batch_line = batch_line,
             engagement_block = engagement_block,
             lessons_block = lessons_block,
             hindsight_block = hindsight_block,
@@ -2486,6 +2488,9 @@ fn system_prompt_for_session(
     }
     prompt
 }
+
+/// Tells the model it may ask for several independent steps in one reply (the loop runs them in order, one model call).
+const BATCH_LINE: &str = "         - Steps that do not depend on each other (two files to read, a lookup and a price list): ask for them in ONE reply, {\"calls\": [{\"tool\": \"read_file\", \"args\": {...}}, {\"tool\": \"query_table\", \"args\": {...}}]}. They run in order and every result comes back together, so you answer after one more look instead of one per step. Ask for the next steps together whenever you already know them.\n";
 
 /// A request to take over a task from now on, where learning how the person does it comes first.
 /// The turn after the agent asked its questions: the answer means build now, not write the file by hand or note a workflow.
@@ -3969,7 +3974,11 @@ fn run_loop(
             thread_id,
             step_index: local_steps,
         });
-        llm::think_next_step(local_steps == 1 || matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
+        if local_steps == 1 {
+            llm::think_first_step();
+        } else {
+            llm::think_next_step(matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
+        }
         let call_t0 = std::time::Instant::now();
         let (mut reply, call_usage) = if let Some(next) = queued.pop_front() {
             (next, llm::ModelCallUsage::default())
