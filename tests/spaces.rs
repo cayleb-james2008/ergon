@@ -604,6 +604,38 @@ fn any_change_can_be_looked_at_with_its_words_before_and_after_and_a_picture_sho
 }
 
 #[test]
+fn a_word_file_made_from_notes_leaves_the_word_file_and_not_the_notes() {
+    let (env, addr) = start("helpers");
+    let c = people(addr);
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/help");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("terms.md"), "# Terms\n\nPay in 30 days.").unwrap();
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Help", "folder": "Spaces/help", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let (root, mut cfg) = (env.cfg.data_dir.clone(), person_cfg(&env, &c.ids[2]));
+    cfg.workspace_dir = folder.clone();
+    let ctx = ToolCtx { library: lib, root_data_dir: root.clone(), person_id: c.ids[2].clone() };
+    let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+    // A letter written as notes and then made into Word, and a file that was already there made into PDF.
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "letter.md", "content": "# Thank you\n\nDear Harbor Dental, thank you."})).unwrap();
+    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "letter.md", "format": "docx"})).unwrap();
+    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "letter.md", "format": "pdf"})).unwrap();
+    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "terms.md", "format": "pdf"})).unwrap();
+    assert!(folder.join("letter.md").exists(), "the notes are still there while the agent works, so a second format can be made from them");
+    // A PDF read back has its title as a plain first line: it must stay the title, and not be printed again under the file name.
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "warranty.md", "content": "Warranty\n\nPanels are covered for 24 months."})).unwrap();
+    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "warranty.md", "format": "pdf"})).unwrap();
+    let pdf = ergon_rs::docs::pdf_to_text(std::fs::read(folder.join("warranty.pdf")).unwrap()).unwrap().0;
+    assert!(!pdf.contains("warranty") && pdf.matches("Warranty").count() <= 2, "the title is the document's own and appears at the top and in the footer only: {pdf}");
+    drop(guard);
+    assert!(!folder.join("letter.md").exists(), "the notes the agent wrote for itself are not left in the shared folder");
+    assert!(folder.join("letter.docx").exists() && folder.join("letter.pdf").exists() && folder.join("terms.pdf").exists());
+    assert!(folder.join("terms.md").exists(), "a file that was there before is never removed");
+    let paths: Vec<String> = state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().map(|ch| ch["path"].as_str().unwrap().to_string()).collect();
+    assert!(!paths.iter().any(|p| p == "letter.md") && paths.iter().any(|p| p == "letter.docx"), "{paths:?}");
+}
+
+#[test]
 fn someone_opening_the_space_mid_write_never_makes_an_agents_change_nobodys() {
     let (env, addr) = start("midwrite");
     let c = people(addr);

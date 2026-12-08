@@ -34,6 +34,8 @@ pub struct ActiveRun {
     start: BTreeMap<String, String>,
     reads: Mutex<HashMap<String, Option<String>>>,
     touched: Mutex<HashSet<String>>,
+    /// Files this run wrote only to make a Word or PDF from: they go when the run ends.
+    helpers: Mutex<HashSet<String>>,
     sdir: PathBuf,
     /// The last few things the agent did, newest last: tool, the file it names, when it began, and whether it is over.
     /// The newest is what it is doing this moment, for everyone watching the space.
@@ -131,6 +133,7 @@ impl RunGuard {
             start,
             reads: Mutex::new(HashMap::new()),
             touched: Mutex::new(HashSet::new()),
+            helpers: Mutex::new(HashSet::new()),
             sdir: sdir.to_path_buf(),
             doing: Mutex::new(Vec::new()),
             task: Mutex::new(String::new()),
@@ -145,6 +148,12 @@ impl RunGuard {
 impl Drop for RunGuard {
     fn drop(&mut self) {
         CURRENT.with(|c| *c.borrow_mut() = None);
+        // The Markdown a Word or PDF was made from is a stand-in the agent wrote for itself: it is not left in the shared folder.
+        for rel in self.0.helpers.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+            if safe_rel(rel).is_ok() && !self.0.start.contains_key(rel) {
+                let _ = std::fs::remove_file(self.0.folder.join(rel));
+            }
+        }
         let _ = sweep(&self.0.sdir, &self.0.folder, Some(&*self.0));
         ACTIVE.lock().unwrap_or_else(|p| p.into_inner()).retain(|r| !Arc::ptr_eq(r, &self.0));
         crate::space_events::touch_dir(&self.0.sdir, "run", &[]);
@@ -430,6 +439,16 @@ pub fn hold(sdir: &Path, rel: &str, by: &str, mine: &[u8], theirs: Option<&[u8]>
 /// A state of a file kept earlier (None when it was too large to keep).
 pub fn kept(sdir: &Path, sha: &str) -> Option<Vec<u8>> {
     std::fs::read(blob(sdir, sha)).ok()
+}
+
+/// A Word or PDF was just made from `rel`. When this run wrote that file itself (it was not in the folder before), it was only
+/// a stand-in and goes when the run ends, so the shared folder holds the document and not the notes behind it.
+pub fn note_helper(rel: &str) {
+    CURRENT.with(|c| {
+        if let Some(run) = c.borrow().as_ref().filter(|r| !r.start.contains_key(rel)) {
+            run.helpers.lock().unwrap_or_else(|p| p.into_inner()).insert(rel.to_string());
+        }
+    });
 }
 
 /// The folder (`<root>/spaces/<id>`) of the space the agent on this thread is working in.
