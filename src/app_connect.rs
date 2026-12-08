@@ -26,6 +26,8 @@ const CURSORS: [&str; 10] = ["next_cursor", "nextCursor", "next_page_token", "ne
 const CURSOR_PARAMS: [&str; 9] = ["cursor", "page_token", "pageToken", "next_cursor", "next_token", "after", "starting_after", "continuation", "page_cursor"];
 
 static TOKENS: Mutex<Option<HashMap<String, (String, u64)>>> = Mutex::new(None);
+/// Apps whose docs the agent has been handed this run (data folder|app), so calls are written from docs, never from memory.
+static DOCS_SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 // ---- saved connections ------------------------------------------------------------------------------------
 
@@ -111,6 +113,11 @@ pub fn plugin_specs(person_dir: &Path) -> Vec<DynamicPluginSpec> {
             repository_url: None,
         }
     }).collect()
+}
+
+/// What a person calls the app: its name, from the saved connection.
+pub fn display_name(person_dir: &Path, plugin_id: &str) -> Option<String> {
+    lookup(person_dir, plugin_id).ok().and_then(|(_, s)| s["name"].as_str().map(str::to_string))
 }
 
 pub fn is_app(spec: &DynamicPluginSpec) -> bool {
@@ -403,7 +410,7 @@ fn summary_of(spec: &Value) -> String {
     let id = format!("{PREFIX}{}", spec["app"].as_str().unwrap_or(""));
     format!(
         "Connected \"{}\" (plugin_id {id}), {}. Its calls go to {} and the key is sent only there. Sign-in: {sign}. Reads: {}. {} \
-         Next, call run_plugin_action {{\"plugin_id\": \"{id}\", \"action\": one of the reads, \"args\": {{...}}}} (page through a list with max_pages). If it says the app is not signed in, your person sees a sign-in button: do the rest of the ask and say that this part waits for it.",
+         Next, call run_plugin_action {{\"plugin_id\": \"{id}\", \"action\": one of the reads, \"args\": {{...}}}} (page through a list with max_pages). If it says the app is not signed in, your person sees a sign-in button: do the rest of the ask and say that this part waits for it. Tell your person in one plain sentence who this is connected for and that you will disconnect it if they ask (connect_app with \"forget\": true).",
         spec["name"].as_str().unwrap_or(""),
         if spec["shared"] == true { "for the whole company" } else { "for you only (an administrator can connect it for everyone)" },
         spec["base_url"].as_str().unwrap_or(""),
@@ -428,19 +435,38 @@ pub fn connect(cfg: &Config, root: &Path, person_id: &str, args: &Value) -> Resu
     let slug = crate::slugify(app);
     let slug: String = slug.strip_prefix(PREFIX).unwrap_or(&slug).chars().take(40).collect::<String>().trim_end_matches('-').to_string();
     let existing = load_all(&cfg.data_dir).into_iter().find(|(_, s)| s["app"] == slug.as_str());
+    if args["forget"] == true {
+        let (path, old) = existing.ok_or_else(|| format!("'{app}' is not connected"))?;
+        if old["author"] != person_id && !crate::desktop_control::is_caller_admin(root, person_id) {
+            return Err(format!("'{app}' was connected by someone else; ask them or an administrator to disconnect it"));
+        }
+        std::fs::remove_file(&path).map_err(|e| format!("disconnect {app}: {e}"))?;
+        for (field, ..) in fields_for(&old["auth"]) {
+            let _ = secret_store::delete_secret(&cfg.data_dir, &vault_key(&slug, field));
+        }
+        return Ok(format!("Disconnected {}. Its saved keys on this account are gone; connect it again any time.", old["name"].as_str().unwrap_or(app)));
+    }
     let docs = args["docs"].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let seen = format!("{}|{slug}", cfg.data_dir.display());
     let (raw, docs_url) = if args["spec"].is_object() {
+        if !DOCS_SEEN.lock().unwrap_or_else(|p| p.into_inner()).contains(&seen) {
+            return Err(format!("Read {app}'s docs first: call connect_app with {{\"app\": \"{app}\", \"docs\": \"https://...\"}}, then write the calls from what that returns. Never write them from memory."));
+        }
         (args["spec"].clone(), docs.unwrap_or("").to_string())
     } else {
         let Some(url) = docs else {
-            return existing.map(|(_, s)| summary_of(&s)).ok_or_else(|| "connect_app needs args.docs: the address of the app's OpenAPI file or its API docs page".to_string());
+            return existing.map(|(_, s)| summary_of(&s)).ok_or_else(|| format!("connect_app needs args.docs: the address of {app}'s OpenAPI file or API docs page. Ask your person for it, or find the app's own docs page on the web; never write the calls from memory."));
         };
         if !url.starts_with("https://") && !(url.starts_with("http://") && crate::is_loopback_url(url)) {
             return Err("args.docs must be a web address starting with https://".to_string());
         }
         match find_openapi(url) {
             Some((doc, at)) => (from_openapi(&doc, &at)?, at),
-            None => return no_openapi_help(app, url),
+            None => {
+                let help = no_openapi_help(app, url)?;
+                DOCS_SEEN.lock().unwrap_or_else(|p| p.into_inner()).push(seen);
+                return Ok(help);
+            }
         }
     };
     let mut spec = normalize(&raw)?;
@@ -753,7 +779,7 @@ pub fn execute(cfg: &Config, plugin_id: &str, action: &str, args: &Value, thread
             "args": args.clone(),
         }),
     );
-    Ok(format!("parked for your person's approval (decision {id}): {name} · {label} requires Approve/Deny before anything is sent."))
+    Ok(format!("parked for your person's approval (decision {id}): {label} in {name} waits for a yes; nothing is sent until then."))
 }
 
 /// A key the app turns down (HTTP 401) is dropped, so the person gets a new sign-in button, not the same failure every time.
@@ -772,7 +798,7 @@ fn forget_refused_key(cfg: &Config, slug: &str, spec: &Value, err: String) -> St
 pub fn settle(cfg: &Config, decision: &Value, approved: bool) -> String {
     let (name, label) = (decision["plugin_name"].as_str().unwrap_or("App"), decision["action_label"].as_str().or_else(|| decision["action"].as_str()).unwrap_or("change"));
     if !approved {
-        return format!("You said no — {name} · {label} was cancelled.");
+        return format!("You said no. {label} in {name} was cancelled.");
     }
     let sent = lookup(&cfg.data_dir, decision["plugin_id"].as_str().unwrap_or("")).and_then(|(slug, spec)| {
         let op = spec["operations"].as_array().into_iter().flatten().find(|o| o["name"] == decision["action"]).ok_or("the call is no longer in the app's connection")?;
@@ -780,8 +806,8 @@ pub fn settle(cfg: &Config, decision: &Value, approved: bool) -> String {
         send(cfg, &slug, &spec, op["method"].as_str().unwrap_or("POST"), &url, body.as_ref())
     });
     match sent {
-        Ok(v) => format!("Approved & executed {name} · {label}: {}", crate::truncate(&v.to_string(), 400)),
-        Err(e) => format!("Approved {name} · {label}, but the app answered: {e}"),
+        Ok(v) => format!("Done: {label} in {name}. {}", crate::ui_cards::plain_args(&v)),
+        Err(e) => format!("You said yes to {label} in {name}, but the app answered: {e}"),
     }
 }
 

@@ -2786,6 +2786,11 @@ fn plain_ask(tool: &str, args: &Value, result_text: &str) -> (String, Option<Str
         ("run_cli_adapter", _) => (format!("Run {}?", name(text("program"))), Some(command())),
         ("delete_file", _) if !path.is_empty() => (format!("Delete {path}?"), None),
         ("publish_website", _) => ("Publish the website?".to_string(), None),
+        // An app the agent connected from its docs: what is asked, in which app, then what it carries.
+        ("run_plugin_action", _) if text("plugin_id").starts_with(app_connect::PREFIX) && result_text.contains(" waits for a yes") => {
+            let asked = result_text.split_once("): ").map_or(result_text, |(_, rest)| rest).split(" waits for a yes").next().unwrap_or("");
+            (format!("{asked}?"), Some(ui_cards::plain_args(args.get("args").filter(|v| v.is_object()).unwrap_or(&json!({})))))
+        }
         ("run_plugin_action" | "invoke_connector", _) => {
             let inner = ["args", "payload"].iter().find_map(|k| args.get(*k).filter(|v| v.is_object()));
             let mut call = inner.unwrap_or(args).clone();
@@ -2832,7 +2837,7 @@ fn credit_writes(
         "company_files" => Some("company files".to_string()),
         // The app's name, not its id: this line is read by the person.
         "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| match id.strip_prefix(app_connect::PREFIX) {
-            Some(app) => app.to_string(),
+            Some(app) => app_connect::display_name(&cfg.data_dir, id).unwrap_or_else(|| app.to_string()),
             None => plugin_registry::find_in_catalog(&plugin_registry::embedded_baseline(), id).map_or_else(|| id.to_string(), |p| p.name),
         }),
         _ => None,

@@ -154,7 +154,7 @@ fn five_apps_connect_from_their_docs_and_answer_real_questions() {
     assert!(plugins::settle_plugin_action_decision(&cfg, &pending[1], false).contains("cancelled"));
     for d in [&pending[0], &pending[2]] {
         let outcome = plugins::settle_plugin_action_decision(&cfg, d, true);
-        assert!(outcome.starts_with("Approved & executed"), "{outcome}");
+        assert!(outcome.starts_with("Done: ") && !outcome.contains('{'), "{outcome}");
     }
     let writes = mock_get(&w, "/__writes");
     assert_eq!(writes, json!([{"app": "parcelly", "body": {"order_id": 1001, "service": "ground"}}, {"app": "takeoff", "body": {"name": "Annex", "area_sqft": 4000}}]));
@@ -186,6 +186,11 @@ fn a_dead_address_never_shows_the_key_it_was_called_with() {
     let w = world("scrub");
     let (cfg, ctx) = person(&w, "ray");
     let _policy = tripwire::ScopedLocalPolicy::new(&w.root, Some(true), Some(true));
+    // Calls are written from docs the agent was handed: a made-up connection is refused.
+    let made_up = connect(&cfg, &ctx, json!({"app": "Ghost", "spec": {"base_url": "http://127.0.0.1:9/v1", "operations": [{"name": "a", "method": "GET", "path": "/a"}]}}));
+    assert!(made_up.unwrap_err().contains("docs first"));
+    assert!(connect(&cfg, &ctx, json!({"app": "Ghost"})).unwrap_err().contains("never write the calls from memory"));
+    connect(&cfg, &ctx, json!({"app": "Ghost", "docs": format!("{}/takeoff/docs", w.base)})).unwrap();
     connect(&cfg, &ctx, json!({"app": "Ghost", "spec": {"base_url": "http://127.0.0.1:9/v1", "auth": {"type": "query", "name": "api_key"}, "operations": [{"name": "list_things", "method": "GET", "path": "/things"}]}})).unwrap();
     secret_store::set_secret(&cfg.data_dir, "plugin:app-ghost:api_key", "ghost-secret-key-99").unwrap();
     let err = run(&cfg, "app-ghost", "list_things", json!({})).unwrap_err();
@@ -234,6 +239,12 @@ fn an_administrators_connection_is_the_companys_and_a_colleagues_stays_theirs() 
     assert!(mine.contains("for you only"), "{mine}");
     assert!(plugins::list_plugins_json(&lena.data_dir)["plugins"].as_array().unwrap().iter().any(|p| p["id"] == "app-dentline"));
     assert!(!plugins::list_plugins_json(&ray.data_dir)["plugins"].as_array().unwrap().iter().any(|p| p["id"] == "app-dentline"));
+
+    // Disconnecting is a plain request: not for someone else's connection, but an administrator can remove the company's.
+    assert!(connect(&lena, &lena_ctx, json!({"app": "Parcelly", "forget": true})).unwrap_err().contains("someone else"));
+    assert!(connect(&ray, &ray_ctx, json!({"app": "Parcelly", "forget": true})).unwrap().starts_with("Disconnected Parcelly"));
+    assert!(!plugins::list_plugins_json(&lena.data_dir)["plugins"].as_array().unwrap().iter().any(|p| p["id"] == "app-parcelly"));
+    assert!(connect(&ray, &ray_ctx, json!({"app": "Parcelly", "forget": true})).unwrap_err().contains("not connected"));
 }
 
 #[test]
@@ -241,6 +252,7 @@ fn unsafe_connections_are_refused() {
     let w = world("unsafe");
     let (cfg, ctx) = person(&w, "ray");
     let _policy = tripwire::ScopedLocalPolicy::new(&w.root, Some(true), Some(true));
+    connect(&cfg, &ctx, json!({"app": "Bad", "docs": format!("{}/takeoff/docs", w.base)})).unwrap();
     let spec = |base: &str, extra: Value| json!({"app": "Bad", "spec": {"base_url": base, "operations": [{"name": "a", "method": "GET", "path": "/a", "summary": extra}]}});
     assert!(connect(&cfg, &ctx, spec("http://example.com/api", json!(""))).unwrap_err().contains("https://"));
     assert!(connect(&cfg, &ctx, spec("https://user:pw@example.com/api", json!(""))).unwrap_err().contains("https://"));
@@ -320,12 +332,15 @@ fn the_agent_connects_the_app_the_person_signs_in_by_card_and_a_change_waits_for
     assert_eq!(card["fields"][0]["name"], "api_key");
     let (code, done) = http(app, "POST", &format!("/api/ui-cards/{}/action", card["id"].as_str().unwrap()), &json!({"action": "submit", "values": {"api_key": KEYS[0].2}}));
     assert_eq!(code, 200, "{done}");
+    assert!(done.to_string().contains("Key saved"), "the card claims no more than it knows: {done}");
 
     let (code, second) = http(app, "POST", "/api/chat", &json!({"message": "I signed in, please carry on.", "thread_id": "main"}));
     assert_eq!(code, 200, "{second}");
     let steps: String = second["messages"].as_array().unwrap().iter().map(|m| m["content"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join("\n");
     assert!(steps.contains("16 item(s)"), "the read answered after the button: {steps}");
     assert_eq!(mock_get(&w, "/__writes"), json!([]), "nothing is sent before a yes");
+    let gate = second["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().cloned().unwrap_or_default()).find(|c| c["kind"] == "PermissionGateCard").unwrap_or_else(|| panic!("no yes/no card: {second}")).to_string();
+    assert!(gate.contains("in Parcelly") && gate.contains("Order id: 1001"), "the yes/no card says what and where: {gate}");
     let (_, decisions) = http(app, "GET", "/api/decisions", &json!({}));
     let pending: Vec<&Value> = decisions["decisions"].as_array().unwrap().iter().filter(|d| d["status"] == "pending" && d["plugin_id"] == "app-parcelly").collect();
     assert_eq!(pending.len(), 1, "{decisions}");
