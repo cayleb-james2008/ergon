@@ -12,6 +12,8 @@ itself from the newest release (see README, "Versions and updates").
 - **"No training" is something an administrator confirms.** Box Health shows "AI provider privacy" amber until an administrator presses Confirm for the AI service in use (it asks again after a year or when the service changes). "Zero Data Retention" in the routing policy only counts once that is confirmed.
 
 ### Fixed
+- **Stop ends the run at once.** A run waiting out a busy or unreachable AI service (retries, pauses, the queue) now stops the moment you press Stop, and ends as stopped instead of "could not reach the AI".
+- **File names in answers** no longer show stray backtick marks.
 - **Signing out or in on a shared PC starts the page clean**, so the next person never sees the last person's chats, drafts or lists.
 - **Answers in a second chat showed up empty.** A chat opened from the sidebar now reads its saved answer back when the run ends, so the reply always appears.
 

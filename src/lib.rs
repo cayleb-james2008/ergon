@@ -5281,6 +5281,7 @@ fn run_agent_inner(
     if cancel.load(Ordering::SeqCst) {
         return Err("run cancelled by user".to_string());
     }
+    let _stop = llm::stop_with(cancel.clone());
     let persist_root = if !from_pipeline && live.is_some() {
         Some(ctx.root_data_dir.as_path())
     } else {
