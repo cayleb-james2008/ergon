@@ -6,6 +6,9 @@ itself from the newest release (see README, "Versions and updates").
 
 ## Unreleased
 
+### Changed
+- **Ergon's own fixes are judged the way every update is.** After the maintainer merges a fix, the merged code goes through the same trial every box runs before it installs a new version (the code before the fix against the code after it, on recent company work made with the real AI). A fix that makes tasks worse is taken back and nothing is released; one that costs clearly more or runs much slower is caught the same way once that hold ships. The maintainer's drills now start from a button instead of a pushed branch, and the throwaway branches it makes are deleted when a run ends.
+
 ## 0.51.10 - 2026-12-08
 
 ### Added
