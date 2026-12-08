@@ -29,6 +29,7 @@ itself from the newest release (see README, "Versions and updates").
 - **Less noise**: a step repeated over and over shows once with a count, a task picked up after a restart says so in plain words, and Settings stops asking for an email app password once Microsoft is signed in.
 - **Stop sticks to what you stopped**: its note no longer lands under your next message, so your agent drops the right request.
 - **Library cards** no longer show a half-cut line under an app's description.
+- **A job that ends in an error says why.** Your question stays in the chat with the reason in plain words, instead of being taken off the screen with "I couldn't reach my AI" and advice to send it all again.
 - **New chat is ready to type in**: the cursor lands in the message box, so typing no longer presses the button and piles up empty chats.
 - **Stop ends the run at once.** A run waiting out a busy or unreachable AI service (retries, pauses, the queue) now stops the moment you press Stop, and ends as stopped instead of "could not reach the AI".
 - **File names in answers** no longer show stray backtick marks.

@@ -67,7 +67,7 @@ import {
   type UiCard,
   type UiCardActionPayload,
 } from "@/lib/v050";
-import { answerAfterCutOff } from "@/lib/cutOff";
+import { answerAfterCutOff, mayHaveRun } from "@/lib/cutOff";
 import { visibleStreamText } from "../lib/streamText";
 import { openSharedStream } from "../lib/sharedStream";
 import { announce } from "@/lib/announce";
@@ -820,9 +820,9 @@ export function useErgonState() {
         });
       }
 
-      // No reply from Ergon itself (link dropped, or the proxy answered for a restarting server).
-      if (!res.ok && (res.status === 0 || (res.status >= 502 && res.status <= 504) || (res.status === 404 && !res.error))) {
-        setThoughts((prev) => prev.map((t) => ({ ...t, text: "The connection dropped. Checking on it..." })));
+      // Before "send that again", look in the chat: the server may have this ask, working or already answered in its own words.
+      if (!res.ok && mayHaveRun(res)) {
+        if (res.status !== 500) setThoughts((prev) => prev.map((t) => ({ ...t, text: "The connection dropped. Checking on it..." })));
         const chat = await answerAfterCutOff(
           async () => {
             const r = await call<{ messages?: ChatMessageEntry[] }>(`/api/threads/${encodeURIComponent(threadId)}`);
@@ -832,9 +832,15 @@ export function useErgonState() {
           messages.filter((m) => m.role === "user" && m.content === text).length,
         );
         if (chat) {
+          if (threadIdRef.current !== threadId) return; // the person moved to another chat meanwhile
           setMessages(savedChatMessages(chat));
           setBusy(false);
           setThoughts((prev) => prev.map((t) => ({ ...t, done: true })));
+          // Nothing typed is lost: where Ergon's own words ask for a resend, the ask goes back in the box.
+          if (/send your request again/i.test(chat[chat.length - 1]?.content ?? "")) {
+            if (!textOverride) setDraft((cur) => cur || text);
+            setAttachments((cur) => (cur.length ? cur : sentAttachments));
+          }
           return;
         }
       }
