@@ -108,7 +108,6 @@ pub mod phish;
 pub mod playbooks;
 pub mod service;
 pub mod server;
-pub mod session_manager;
 pub mod sigstore;
 pub mod signal_triggers;
 pub mod support_tickets;
@@ -1547,36 +1546,6 @@ impl Store {
         id
     }
 
-    pub fn create_sub_session(
-        &mut self,
-        title: &str,
-        scope: &str,
-        rank: Option<&str>,
-        initial_task: &str,
-    ) -> (String, Value) {
-        self.ensure_main_session();
-        let id = new_thread_id();
-        let mut messages = Vec::new();
-        if !initial_task.trim().is_empty() {
-            messages.push(ChatMessage::simple("user", initial_task.trim()));
-        }
-        let t = Thread {
-            id: id.clone(),
-            title: truncate(title.trim(), 80),
-            kind: "sub_chat".to_string(),
-            parent_session_id: Some("main".to_string()),
-            rank: rank.map(str::to_string),
-            status: "active".to_string(),
-            summary: String::new(),
-            scope: truncate(scope.trim(), 160),
-            messages,
-        };
-        let summary_val = thread_summary_json(&t);
-        self.threads.push(t);
-        self.save();
-        (id, summary_val)
-    }
-
     pub fn set_thread_status(&mut self, id: &str, status: &str) {
         if let Some(t) = self.threads.iter_mut().find(|t| t.id == id) {
             t.status = status.to_string();
@@ -2292,30 +2261,6 @@ fn system_prompt_for_session(
         growth_engine::render_leverage_for_prompt(&root_dir, caller_role.as_str()),
     ) + &playbooks::render_for_prompt(&root_dir, task);
     let method_pack_block = library::render_method_pack_for_prompt();
-    let session_block = match thread_id.map(str::trim).filter(|s| !s.is_empty()) {
-        Some("main") => session_manager::render_main_coordination_prompt(&cfg.data_dir),
-        Some(tid) => {
-            let store = Store::load(&cfg.data_dir.join("threads.json"));
-            if let Some(t) = store.threads.iter().find(|t| t.id == tid) {
-                if t.kind == "main" {
-                    session_manager::render_main_coordination_prompt(&cfg.data_dir)
-                } else if t.rank.is_some() || !t.scope.is_empty() {
-                    session_manager::render_sub_chat_prompt(
-                        tid,
-                        t.parent_session_id.as_deref().unwrap_or("main"),
-                        &t.scope,
-                        t.rank.as_deref(),
-                    )
-                } else {
-                    // A person's own chat is not a worker: nothing to report to `main`.
-                    String::new()
-                }
-            } else {
-                String::new()
-            }
-        }
-        None => String::new(),
-    };
     let subagents: Vec<&library::LibraryItem> = suite_items
         .iter()
         .filter(|i| i.kind == "subagent")
@@ -2459,7 +2404,7 @@ fn system_prompt_for_session(
          - A card first: when the ask is about a board job's status, an email draft, a quote or estimate, a changed record or price, or a website change, call emit_ui_card with a SummaryCard once, right before done. Your person sees the card, so this replaces the key facts asked of the summary below: after a card, write one or two sentences (what happened and anything they must do) and no list of its lines. The one exception is an email draft: the card holds only To and Subject, so the summary must show the whole message word for word as plain paragraphs (never bullets), even when you also saved it to a file.\n\
          - When the whole task is complete: {{\"done\": true, \"summary\": \"<what you tell your person: the result in plain words with its key facts (numbers, names, file), and only what the tool results show was done. Say \"company records\", never \"company DB\" or \"database\". If something you made is wrong, correct it first. Put anything they will read in the card or the summary, not only in a file. Use short paragraphs separated by a blank line and \"- \" lines for several items>\"}}\n\n\
          TOOLS:\n\
-         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{session_block}{identity_block}\n\n\
+         {tools_a}{program_tools}{tools_b}{admin_tools}{tools_c}{suite_block}{ov}{method_pack_block}{identity_block}\n\n\
          PROACTIVE TEAMMATE & TACT CHARTER:\n\\
          - Mirror Conventions: Learn and mirror how this employee already names files, formats reports, and sequences steps — never fight or override their conventions.\n\
          - Tactful Workflow Adaptation: Record recurring multi-step tasks via record_workflow. Make at most ONE quiet, high-confidence offer to take over a repeat task; if the employee declines or dismissed it, respect that dismissal permanently and never ask again.\n\
@@ -2479,7 +2424,6 @@ fn system_prompt_for_session(
             lessons_block = lessons_block,
             hindsight_block = hindsight_block,
             method_pack_block = method_pack_block,
-            session_block = session_block,
             identity_block = identity_block,
             program_tools = program_tools,
             tools_a = tool_registry::prompt_lines(0),
@@ -4427,9 +4371,6 @@ fn run_loop(
                             Ok(r) => {
                                 read_cache.invalidate_if_mutated(&tool);
                                 read_cache.record(&tool, &args, local_steps, &r);
-                                if matches!(tool.as_str(), "spawn_sub_session" | "send_to_sub_session") {
-                                    store.lock().unwrap().reload();
-                                }
                                 (r, true)
                             }
                             Err(e) => {

@@ -990,19 +990,9 @@ fn deterministic_stall_monitor_and_cold_verifier() {
 }
 
 #[test]
-fn http_routes_over_tcp_and_zero_rpg_ranks_in_session_manager() {
+fn http_routes_over_tcp() {
     let env = TestEnv::new("http-routes");
     let bus = RunEventBus::new();
-
-    // Ensure session_manager.rs is completely free of RPG ranks
-    let sm_src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/session_manager.rs"))
-        .unwrap();
-    for rank in ["commander", "knight", "scout", "sentinel", "tactician"] {
-        assert!(
-            !sm_src.contains(rank),
-            "session_manager.rs must scrub RPG rank '{rank}'"
-        );
-    }
 
     // Test try_route_swarm writing real HTTP response to TcpStream
     let store: SharedStore = Arc::new(Mutex::new(Store::load(
