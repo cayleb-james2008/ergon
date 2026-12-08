@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [a]
+        copy: [tasks, cases]
     env:
       ERGON_NO_OPEN: "1"
     steps:
@@ -46,5 +46,5 @@ jobs:
         run: |
           umask 077
           printf %s "$OPENCODE_API_KEY" > "$RUNNER_TEMP/model-key"
-          bash .speed/run3.sh "$RUNNER_TEMP/model-key" 2>&1 | tee speed.txt
+          bash .speed/run4.sh "$RUNNER_TEMP/model-key" "$COPY" 2>&1 | tee speed.txt
           rm -f "$RUNNER_TEMP/model-key"
