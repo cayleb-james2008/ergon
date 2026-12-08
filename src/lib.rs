@@ -4012,7 +4012,7 @@ fn run_loop(
                 }));
                 continue;
             }
-            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience(cfg) => {
+            Err(e) if llm::may_pass(&e) && trouble_since.get_or_insert(call_t0).elapsed() < llm::patience_for(cfg, &e) => {
                 // The next step takes this line's place.
                 discard_draft(live, thread_id);
                 publish_thought_delta(
