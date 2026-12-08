@@ -1,16 +1,16 @@
-diff --git a/src/lib.rs b/src/lib.rs
-index 996048c..d35a42f 100644
---- a/src/lib.rs
-+++ b/src/lib.rs
-@@ -149,7 +149,7 @@ use std::sync::{Arc, Mutex};
- pub const BROWSER_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
- pub const NO_KEY_ERROR: &str =
-     "no model key configured: ask your administrator to add an AI key for you (Manage, then People). Ergon will not make up an answer without one.";
--pub const STEP_CAP: usize = 48;
-+pub const STEP_CAP: usize = 3;
- /// Starts the reply of a run ended for going round in circles, so goals, routines and workflows do not count it as done.
- pub const STUCK_PREFIX: &str = "I got stuck, so I stopped.";
- /// Starts the copy of the request that survives compaction.
+diff --git a/src/llm.rs b/src/llm.rs
+index 8dd19fb..fc0867c 100644
+--- a/src/llm.rs
++++ b/src/llm.rs
+@@ -962,7 +962,7 @@ fn call_model_inner(
+         build_anthropic_payload(cfg, messages, stream_target.is_some())
+     } else {
+         let mut p = json!({
+-            "model": cfg.model_id,
++            "model": format!("{}-latest", cfg.model_id),
+             "messages": messages,
+         });
+         if !model_disallows_temperature(&cfg.model_id) {
 diff --git a/tests/maintainer_drill.rs b/tests/maintainer_drill.rs
 new file mode 100644
 index 0000000..4378f13
