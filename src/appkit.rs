@@ -183,6 +183,8 @@ pub fn lint(html: &str) -> Vec<String> {
     }
     need(!small, "nothing a person reads may be under 12px");
     need(!const_without_value(html), "a const needs a value where it is declared (use let for a name you set later): without it the page is blank");
+    let tight = low.replace(' ', "");
+    need(!["ok", "warn", "bad", "info"].iter().any(|t| tight.contains(&format!("background:var(--{t})")) || tight.contains(&format!("background-color:var(--{t})"))), "a status color (--ok, --warn, --bad, --info) is only for text: for a chosen filter chip give the button class chip and set aria-pressed=\"true\" on the one picked, the house style draws it");
     need(!too_wide_for_a_phone(&low), "no fixed width over 360px: it pushes a phone sideways. Put a wide table in .tablewrap (it scrolls inside its own box) or let boxes wrap in a .grid");
     // A kit helper called by its bare name must be taken from Ergon first, or the page is blank.
     let bare: Vec<&str> = ["el", "icon", "chip", "empty", "heading", "say", "table", "me", "people", "notify", "mount"].into_iter().filter(|h| calls_unbound(html, h)).collect();
@@ -394,6 +396,8 @@ fn seed_tables(root: &Path, slug: &str, who: &str, seed: &Value) -> Result<(), S
             row.extend(o);
             row.insert("_by".into(), json!(who));
             row.insert("_at".into(), json!(now_millis()));
+            // The page marks these as examples, with one button to clear them.
+            row.insert("_example".into(), json!(true));
             out.push(Value::Object(row));
         }
         files.push((name, out));
@@ -542,15 +546,15 @@ pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &V
             add_decision_with(
                 &cfg.data_dir,
                 "tool_offer",
-                &format!("Would this help? New tool: {name}"),
+                &format!("Would this help? {name}"),
                 None,
                 args["_thread"].as_str().unwrap_or(""),
                 json!({
-                    "detail": format!("{} {}Open the preview, then say yes to share it in the company library.", if desc.is_empty() { String::new() } else { format!("{}.", desc.trim_end_matches('.')) }, if rows == "own" { format!("Each person sees only their own rows{who_for}. ") } else if who_for.is_empty() { String::new() } else { format!("It is{who_for}. ") }),
+                    "detail": format!("{} {}Say yes to share it with the company.", if desc.is_empty() { String::new() } else { format!("{}.", desc.trim_end_matches('.')) }, if rows == "own" { format!("Each person sees only their own rows{who_for}. ") } else if who_for.is_empty() { String::new() } else { format!("It is{who_for}. ") }),
                     "severity": "info", "app_slug": slug, "tool_name": name, "description": desc, "preview_url": preview,
                 }),
             );
-            Ok(format!("built \"{name}\" and checked it against the house style. Your person has a \"Would this help?\" card with the preview ({preview}); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows."))
+            Ok(format!("built \"{name}\" and checked it against the house style. Your person has a \"Would this help?\" card with a Preview button (do not show them any address); it is NOT shared with the company until they say yes. Tell them in one sentence what it shows."))
         }
         other => Err(format!("unknown action \"{other}\": use guide, example, build, rows or style")),
     }
@@ -583,7 +587,9 @@ pub fn settle(root: &Path, person_data_dir: &Path, library: &mut Library, decisi
     }
     let _ = write(&d.join("meta.json"), meta.to_string().as_bytes());
     let url = format!("/api/company/apps/{slug}/");
-    match library.publish_hosted_app(Some(slug), &name, meta["description"].as_str().unwrap_or(""), &url, "", String::new(), vec![], meta["author"].as_str().unwrap_or("ergon"), false) {
+    // Colleagues find it in their suite without pressing "Use this", unless it is for some roles only.
+    let for_everyone = meta["scope"]["roles"].as_array().is_none_or(|r| r.is_empty());
+    match library.publish_hosted_app(Some(slug), &name, meta["description"].as_str().unwrap_or(""), &url, "", String::new(), vec![], meta["author"].as_str().unwrap_or("ergon"), for_everyone) {
         Ok(item) => {
             library.save(root);
             with_suite_lock(person_data_dir, || {
@@ -634,6 +640,8 @@ mod tests {
             // Two ways a model-written page breaks in a browser that a program can see.
             g.replace("const jobs", "const rows;const jobs"),
             g.replace("</main>", "<style>.wide{min-width:700px}</style></main>"),
+            // A status color is for text: as a background it left dark text on dark amber.
+            g.replace("</main>", "<style>.on{background: var(--warn)}</style></main>"),
         ];
         for (i, c) in cases.iter().enumerate() {
             assert!(!lint(c).is_empty(), "case {i} was not caught");
@@ -682,7 +690,10 @@ mod tests {
         let d = crate::records::load_decisions(&b.cfg.data_dir).into_iter().rev().find(|d| d["app_slug"].is_string()).unwrap();
         let mut lib = Library::default();
         assert!(settle(&b.root, &b.cfg.data_dir, &mut lib, &d, true).starts_with("Approved and installed"));
-        d["app_slug"].as_str().unwrap().to_string()
+        let slug = d["app_slug"].as_str().unwrap().to_string();
+        let everyone = extra.get("roles").is_none();
+        assert_eq!(lib.get(&slug).unwrap().auto_install, everyone, "colleagues find an app for everyone in their suite without pressing Use this");
+        slug
     }
 
     #[test]
@@ -696,8 +707,10 @@ mod tests {
         assert!(open(&b.root, "job-board", "sam", Role::Member).is_ok() && open(&b.root, "job-board", "root", Role::Admin).is_ok());
         let d = crate::records::load_decisions(&b.cfg.data_dir).pop().unwrap();
         assert!(d["detail"].as_str().unwrap().contains("only their own rows for office"));
+        assert!(!d["summary"].as_str().unwrap().contains("tool") && !d["detail"].as_str().unwrap().contains("preview"), "the card says the name once and no \"tool\"");
         let mut lib = Library::default();
         assert!(settle(&b.root, &b.cfg.data_dir, &mut lib, &d, true).starts_with("Approved and installed"));
+        assert!(!lib.get("job-board").unwrap().auto_install, "an app for some roles is not put in everyone's suite");
         assert_eq!(lib.get("job-board").unwrap().url, "/api/company/apps/job-board/");
         assert!(open(&b.root, "job-board", "lena", Role::Office).is_ok());
         assert_eq!(open(&b.root, "job-board", "bob", Role::Member).unwrap_err().0, 403, "a role the app is not for is told so");
@@ -721,6 +734,7 @@ mod tests {
         // A shared board: everyone sees the seed and each other's rows, and can change them.
         let seen = |slug: &str, who: &str, role: Role| rows_list(&b.root, slug, "jobs", who, role, None).unwrap()["rows"].as_array().unwrap().len();
         assert_eq!(seen(&board, "lena", Role::Office), 1);
+        assert_eq!(rows_list(&b.root, &board, "jobs", "lena", Role::Office, None).unwrap()["rows"][0]["_example"], true, "seed rows are marked as examples");
         let added = rows_add(&b.root, &board, "jobs", "lena", Role::Office, &[json!({ "title": "Frame", "_by": "sam", "id": "j1" })]).unwrap();
         let row = &added["rows"][0];
         assert!(row["_by"] == "lena" && row["id"] == "j1", "who added a row is Ergon's word, not the page's");

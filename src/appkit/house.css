@@ -29,6 +29,8 @@ svg.i{width:18px;height:18px;flex:none;fill:none;stroke:var(--icon);stroke-width
 .chip[data-tone=ok]{background:var(--okbg);color:var(--ok)}.chip[data-tone=warn]{background:var(--warnbg);color:var(--warn)}
 .chip[data-tone=bad]{background:var(--badbg);color:var(--bad)}.chip[data-tone=info]{background:var(--infobg);color:var(--info)}
 .chip[data-tone] b{color:inherit}
+button.chip{border:0;cursor:pointer;min-height:32px}button.chip:hover{background:var(--line)}
+button.chip[aria-pressed=true]{background:var(--brand);color:var(--onbrand)}button.chip[aria-pressed=true] b{color:inherit}
 /* boxed grid: one box per place or group, each with its own header and rows */
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:var(--gap);align-items:start}
 .box{border:1px solid var(--line);border-radius:var(--radius);background:var(--bg);display:flex;flex-direction:column;min-width:0}
@@ -63,6 +65,7 @@ select[data-tone=ok]{color:var(--ok)}select[data-tone=warn]{color:var(--warn)}se
 /* empty and message */
 .empty{display:flex;flex-direction:column;align-items:center;gap:6px;padding:32px 16px;text-align:center;color:var(--ink2)}
 .box .empty{padding:12px 8px}.empty svg.i{width:28px;height:28px}.empty b{font-weight:500;font-size:16px;color:var(--ink)}
+.note{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:16px;padding:10px 14px;border-radius:var(--radius);background:var(--infobg);color:var(--ink)}
 .msg{min-height:22px;margin-top:12px;color:var(--warn)}
 table{width:100%;border-collapse:collapse}th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:500;color:var(--ink2);font-size:13px;line-height:18px}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:var(--radius)}.tablewrap td:last-child,.tablewrap th:last-child{text-align:right}

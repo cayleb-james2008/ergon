@@ -227,7 +227,8 @@ fn settle_decision_for_card_action(
 pub(super) fn continue_with_new_tool(state: &AppState, person: &Person, runtime: &Arc<PersonRuntime>, decision: &Value, outcome: &str) {
     let tid = decision["thread_id"].as_str().unwrap_or("").to_string();
     let cfg = effective_cfg(state, runtime);
-    if decision["kind"] != "tool_offer" || tid.is_empty() || !outcome.starts_with("Approved and installed") || !cfg.model_configured() {
+    // A company app is finished at the yes: asking the agent to "finish" made it build it all over again and ask a second time.
+    if decision["kind"] != "tool_offer" || decision["app_slug"].is_string() || tid.is_empty() || !outcome.starts_with("Approved and installed") || !cfg.model_configured() {
         return;
     }
     let message = format!("Yes, use the new tool \"{}\" and finish what I asked.", decision["tool_name"].as_str().unwrap_or(""));

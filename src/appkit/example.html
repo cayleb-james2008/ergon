@@ -21,16 +21,22 @@ function job(j) {
   return el("div", "row", el("div", "main", el("b", null, j.title), el("small", null, "Added by " + (j._by_name || "someone"))), el("div", "end", sel, rm));
 }
 function box(line, rows) {
-  const add = el("form", "form", el("input", { name: "t", placeholder: "Add a job", maxlength: 120, "aria-label": "New job on line " + line }), el("button", { class: "btn", type: "submit" }, icon("plus"), "Add"));
-  add.onsubmit = async (e) => { e.preventDefault(); const t = add.t.value.trim(); if (t) await jobs.add({ line, title: t, status: "open" }); };
   return el("section", { class: "box" + (rows.some(j => j.status === "hold") ? " attn" : "") },
     el("header", null, el("h3", null, icon("warehouse"), "Line " + line), chip(rows.length + (rows.length === 1 ? " job" : " jobs"))),
-    el("div", "rows", rows.length ? rows.map(job) : el("div", "row", empty("package", "No jobs", "Jobs added to this line appear here."))),
-    el("footer", null, add));
+    el("div", "rows", rows.length ? rows.map(job) : el("div", "row", el("small", null, "Nothing on this line"))));
+}
+// The add form comes first, so it is in view without scrolling.
+function addForm() {
+  const f = el("form", "form", el("input", { name: "t", placeholder: "Add a job", maxlength: 120, "aria-label": "New job" }),
+    el("select", { name: "line", "aria-label": "Line" }, LINES.map(l => el("option", { value: l }, "Line " + l))),
+    el("button", { class: "btn primary", type: "submit" }, icon("plus"), "Add"));
+  f.onsubmit = async (e) => { e.preventDefault(); const t = f.t.value.trim(); if (t) { await jobs.add({ line: f.line.value, title: t, status: "open" }); f.t.value = ""; } };
+  return f;
 }
 mount(d => {
   const by = (s) => d.jobs.filter(j => j.status === s).length;
-  return el("div", null,
+  if (!d.jobs.length) return el("div", null, addForm(), empty("package", "No jobs yet", "Add the first job above and it shows up here for everyone."));
+  return el("div", null, addForm(),
     el("div", "chips", chip("open", "info", by("open")), chip("on hold", by("hold") ? "warn" : "", by("hold")), chip("ready", "ok", by("ready")), chip("done", "", by("done"))),
     el("div", "grid", LINES.map(l => box(l, d.jobs.filter(j => j.line === l)))));
 }, ["jobs"]);

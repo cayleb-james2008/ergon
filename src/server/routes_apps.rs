@@ -75,7 +75,10 @@ fn notify(state: &AppState, slug: &str, from: &Person, role: Role, body: &Value)
     }
     let to = {
         let people = state.people.read().unwrap_or_else(|e| e.into_inner());
-        crate::appkit::recipients(&people.people, meta["author"].as_str().unwrap_or(""), body["to"].as_str().unwrap_or(""))?
+        // Nobody is told about what they just did themselves.
+        let mut to = crate::appkit::recipients(&people.people, meta["author"].as_str().unwrap_or(""), body["to"].as_str().unwrap_or(""))?;
+        to.retain(|p| p.id != from.id);
+        to
     };
     if to.is_empty() {
         return Ok(json!({ "sent": 0 }));

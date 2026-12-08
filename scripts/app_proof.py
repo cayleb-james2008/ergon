@@ -120,9 +120,15 @@ def build(binary, key, llm, brief, out, root):
             checks[keys[5]] = g.returncode == 0
             if g.returncode != 0 or brief.get("notifies"):  # the job log is all a cloud run keeps: show the page that failed
                 print(f"--- page of {brief['name']} (scope {meta.get('scope')}) ---\n{html[:14000]}\n--- end of page ---", flush=True)
-            if brief.get("notifies"):  # the grade filled the form in: the owner (who is signed in there) must have a note on Today
-                _, dec = e.call("GET", "/api/decisions")
-                checks["the owner has a note on Today after a request was logged"] = any(x.get("kind") == "app_note" for x in dec.get("decisions", []))
+            _, dec = e.call("GET", "/api/decisions")
+            if brief.get("notifies"):  # the grade filled the form in as the owner: nobody is told about what they just did themselves
+                checks["the owner is not pinged about the request they just added"] = not any(x.get("kind") == "app_note" for x in dec.get("decisions", []))
+            # One yes per app: one card, and nothing asks again after the yes (the grade took long enough for a second build to show up).
+            cards = [x for x in dec.get("decisions", []) if x.get("kind") == "tool_offer" and x.get("status") != "expired"]
+            checks["one yes per app: a single card, none after it"] = len(cards) == 1 and cards[0].get("status") != "pending"
+            checks["the card names the app once, without the word tool or an address"] = not re.search(r"\btool\b|/api/", (offer.get("summary") or "") + " " + (offer.get("detail") or ""), re.I)
+            checks["seed rows are marked as examples"] = all(r.get("_example") is True for s, js in seeded.values() for r in js.get("rows", []))
+            checks["colleagues have it without pressing Use this"] = any(i.get("id") == slug and i.get("auto_install") for i in lib.get("items", []))
         else:
             grade = "no app was built"
             for k in keys:

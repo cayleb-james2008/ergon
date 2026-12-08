@@ -156,6 +156,7 @@ fn an_app_knows_who_uses_it_keeps_its_rows_apart_and_tells_people() {
     assert_eq!(note(&bob, json!({"text": "Need a crane Friday", "to": "office"})).json()["sent"], 1);
     assert!(http(port, "GET", "/api/brief", None, &lena.cookie).json()["pending_decisions"].as_array().unwrap().iter().any(|d| d["summary"] == "Need a crane Friday"));
     assert_eq!(note(&bob, json!({"text": "Hi", "to": lena.person.id})).json()["sent"], 1);
+    assert_eq!(note(&sam, json!({"text": "I added this myself"})).json()["sent"], 0, "nobody is told about what they just did");
     assert_eq!(note(&bob, json!({"text": "Hi", "to": "nobody"})).status, 400);
     assert_eq!(note(&bob, json!({"text": "  "})).status, 400);
     assert!(http(port, "GET", "/api/brief", None, &admin.cookie).json()["pending_decisions"].as_array().unwrap().iter().all(|d| d["kind"] != "app_note"), "nobody else is told");

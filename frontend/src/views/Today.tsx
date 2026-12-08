@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
-import { AppWindow, Bot, CalendarClock, CircleCheck, Brain, CheckCheck, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
+import { AppWindow, Bot, CalendarClock, CircleCheck, Brain, CheckCheck, Eye, FileCheck2, Mail, MailCheck, Inbox, Lightbulb, LoaderCircle, Send, ShieldAlert, ShieldQuestion, Sun, PackageCheck, Trash2, UserCheck, UserMinus, UserPlus, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { TextShimmer } from "@/components/ui/text-shimmer";
@@ -80,10 +80,23 @@ export function decisionLook(d: Decision, agent: string) {
     return { icon: PackageCheck, title: d.title ?? "Order", yes: d.yes ?? "Done", no: d.no ?? "Not now", hold: false };
   }
   if (d.kind === "delete") return { icon: Trash2, title: "Delete a file?", yes: "Delete it", no: "Keep it", hold: true };
-  if (d.kind === "tool_offer") return { icon: Wrench, title: "Would this help?", yes: "Yes, use it", no: "No thanks", hold: false };
+  if (d.kind === "tool_offer") return { icon: d.preview_url ? AppWindow : Wrench, title: "Would this help?", yes: "Yes, use it", no: "No thanks", hold: false };
   if (/mail|send|message/.test(d.kind)) return { icon: Send, title: "Send this?", yes: "Send it", no: "Not now", hold: false };
   // A parked send brings its own question and buttons.
   return { icon: d.yes === "Send it" ? Send : ShieldQuestion, title: d.title ?? `Can ${agent} go ahead?`, yes: d.yes ?? "Yes", no: d.no ?? "No", hold: false };
+}
+
+/** The page before the yes: one button, nothing loads until it is pressed, and it stays open once opened. */
+function Peek({ name, url }: { name: string; url: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-2">
+      <Button variant="outline" size="sm" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <Eye aria-hidden="true" /> {open ? "Hide preview" : "Preview"}
+      </Button>
+      {open && <ToolFrame name={name} url={url} className="mt-2 h-72 w-full rounded-xl border border-hairline bg-surface" />}
+    </div>
+  );
 }
 
 function DraftEditor({ id, text, onSaved }: { id: string; text: string; onSaved: () => Promise<void> }) {
@@ -255,14 +268,14 @@ export function Today({
       <ApprovalCard
         key={d.id}
         {...look}
-        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? New tool: /, "")}: ${d.detail}` : d.kind === "plugin_action" && d.detail ? d.detail : d.summary)}
+        detail={scrubUserText(offer && d.detail ? `${d.summary.replace(/^Would this help\? (New tool: )?/, "")}: ${d.detail}` : d.kind === "plugin_action" && d.detail ? d.detail : d.summary)}
         onYes={() => answer(`${path}/approve`)}
         choices={d.kind === "checkpoint" && d.input_mode === "choice" ? d.choices : undefined}
         onPick={(choice) => answer(`${path}/approve`, { choice })}
         // On a question with named answers, "Not now" is not a no: it asks again later.
         onNo={() => answer(`${path}/${d.kind === "checkpoint" && d.input_mode === "choice" ? "later" : "deny"}`)}
       >
-        {d.preview_url && <ToolFrame name={d.summary} url={d.preview_url} className="mt-2 h-72 w-full rounded-xl border border-hairline bg-surface" />}
+        {d.preview_url && <Peek name={d.summary} url={d.preview_url} />}
         {tried && (
           <div className="-mx-2 mt-1">
             <FilePreviewTrigger file={tried} />

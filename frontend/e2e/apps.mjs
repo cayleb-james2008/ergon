@@ -57,7 +57,7 @@ const place = async (slug, name, html, scope, tables, author) => {
   fs.mkdirSync(path.join(d, "tables"), { recursive: true });
   fs.writeFileSync(path.join(d, "index.html"), html);
   fs.writeFileSync(path.join(d, "meta.json"), JSON.stringify({ name, description: `${name} for the e2e.`, author, version: 1, status: "approved", scope }));
-  for (const [t, rows] of Object.entries(tables)) fs.writeFileSync(path.join(d, "tables", `${t}.json`), JSON.stringify({ rev: 1, rows: rows.map((r, i) => ({ id: `s${i}`, ...r, _by: author, _at: Date.now() })) }));
+  for (const [t, rows] of Object.entries(tables)) fs.writeFileSync(path.join(d, "tables", `${t}.json`), JSON.stringify({ rev: 1, rows: rows.map((r, i) => ({ id: `s${i}`, ...r, _by: author, _at: Date.now(), ...(r.line ? { _example: true } : {}) })) }));
   const r = await post("api/library/apps", { name, description: `${name} for the e2e.`, url: `/api/company/apps/${slug}/`, auto_install: true }, adminCookie);
   return r.status;
 };
@@ -98,8 +98,9 @@ await step("Lena opens the Job board in the Library: it is locked in, knows her,
 });
 await step("her new job saves to the company's table, survives a reload and is there for Sam within seconds", async () => {
   const frame = lena.p.frameLocator('iframe[title="Job board"]');
-  await frame.getByLabel("New job on line C").fill("Hang doors");
-  await frame.getByLabel("New job on line C").press("Enter");
+  await frame.getByLabel("Line", { exact: true }).selectOption("C");
+  await frame.getByLabel("New job", { exact: true }).fill("Hang doors");
+  await frame.getByLabel("New job", { exact: true }).press("Enter");
   await frame.getByText("Hang doors").waitFor({ timeout: 10000 });
   await lena.p.reload();
   await lena.p.waitForSelector("#today-view h1");
@@ -129,8 +130,8 @@ await step("Sam puts a job on hold: Lena gets a note on Today and her phone is t
 });
 await step("Timesheets keeps each person's rows apart: Sam sees none of Lena's", async () => {
   const f = await openApp(lena.p, "Timesheets");
-  await f.getByLabel("New job on line A").fill("Mon 8h");
-  await f.getByLabel("New job on line A").press("Enter");
+  await f.getByLabel("New job", { exact: true }).fill("Mon 8h");
+  await f.getByLabel("New job", { exact: true }).press("Enter");
   await f.getByText("Mon 8h").waitFor({ timeout: 10000 });
   const sam = await session("sam");
   const fs2 = await openApp(sam.p, "Timesheets");
@@ -157,11 +158,51 @@ await step("the same apps on a phone in dark mode read cleanly and fit", async (
   const ph = await session("lena", { phone: true, dark: true });
   const f = await openApp(ph.p, "Job board");
   await f.getByText("Pour slab").waitFor({ timeout: 10000 });
+  // The add form is in view first, without scrolling.
+  const form = await f.getByLabel("New job", { exact: true }).boundingBox();
   const sideways = await ph.p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
   const inner = await ph.p.locator('iframe[title="Job board"]').elementHandle().then((h) => h.contentFrame()).then((fr) => fr.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1));
   await shot(ph.p, "05-job-board-phone-dark");
   await ph.ctx.close();
-  return { pass: !sideways && !inner, detail: `page ${sideways} app ${inner}` };
+  return { pass: !sideways && !inner && form !== null && form.y < 844, detail: `page ${sideways} app ${inner} add form at ${form?.y}` };
+});
+await step("rows that came with an app are marked as examples, and one button clears only those", async () => {
+  const f = lena.p.frameLocator('iframe[title="Job board"]');
+  const frame = await openApp(lena.p, "Job board");
+  await frame.getByText("These rows are examples").waitFor({ timeout: 10000 });
+  await shot(lena.p, "06-examples-banner");
+  await frame.getByRole("button", { name: "Clear examples" }).click();
+  await f.getByText("Pour slab").waitFor({ state: "detached", timeout: 10000 });
+  const mine = await f.getByText("Hang doors").count();
+  const banner = await f.getByText("These rows are examples").count();
+  return { pass: mine === 1 && banner === 0, detail: `her own row kept: ${mine}, banner left: ${banner}` };
+});
+await step("the first card for a new app reads at a glance: its name once, no \"tool\", Preview one press away, then one yes opens it for a colleague", async () => {
+  // As the build step leaves it: staged page and a "Would this help?" card for Sam.
+  const d = path.join(dataDir, "company/apps/roster");
+  fs.mkdirSync(path.join(d, "tables"), { recursive: true });
+  fs.writeFileSync(path.join(d, "pending.html"), example.replaceAll("Job board", "Crew roster"));
+  fs.writeFileSync(path.join(d, "meta.json"), JSON.stringify({ name: "Crew roster", description: "Who works which line", author: ids.sam, version: 0, status: "pending", scope: { rows: "everyone", roles: [] }, pending_scope: { rows: "everyone", roles: [] } }));
+  fs.writeFileSync(path.join(d, "tables/jobs.json"), JSON.stringify({ rev: 1, rows: [] }));
+  const mine = path.join(dataDir, "people", ids.sam);
+  fs.writeFileSync(path.join(mine, "decisions.json"), JSON.stringify({ decisions: [{ id: "d1-roster", ts: Date.now(), kind: "tool_offer", summary: "Would this help? Crew roster", status: "pending", thread_id: "", detail: "Who works which line. Say yes to share it with the company.", severity: "info", app_slug: "roster", tool_name: "Crew roster", description: "Who works which line", preview_url: "/api/company/apps/roster/?draft=1" }] }));
+  const sam = await session("sam");
+  const card = sam.p.getByRole("region", { name: "Needs your yes" });
+  await card.getByText("Who works which line").waitFor({ timeout: 15000 });
+  const text = await card.innerText();
+  const loadedFirst = await sam.p.locator('iframe[title="Would this help? Crew roster"]').count();
+  await card.getByRole("button", { name: "Preview" }).click();
+  await sam.p.frameLocator('iframe[title="Would this help? Crew roster"]').getByRole("heading", { name: "Crew roster", level: 1 }).waitFor({ timeout: 15000 });
+  await shot(sam.p, "07-first-card");
+  await card.getByRole("button", { name: "Yes, use it" }).click();
+  await sam.p.waitForTimeout(1500);
+  await sam.ctx.close();
+  const bob = await session("bob");
+  const colleague = await openApp(bob.p, "Crew roster");
+  const used = await bob.p.getByRole("button", { name: "Use this" }).count();
+  const opened = await colleague.getByRole("heading", { name: "Crew roster", level: 1 }).count();
+  await bob.ctx.close();
+  return { pass: !/tool/i.test(text) && !/\/api\//.test(text) && (text.match(/Crew roster/g) || []).length === 1 && loadedFirst === 0 && used === 0 && opened === 1, detail: JSON.stringify({ text: text.slice(0, 200), loadedFirst, used }) };
 });
 await step("nothing in the browser console or the network went wrong", async () => ({ pass: errs.filter((e) => !/probe|job-board\/t\/jobs|api\/decisions|api\/brief|Refused to connect|CSP|Content Security/i.test(e)).length === 0, detail: errs.slice(0, 4).join(" | ") }));
 

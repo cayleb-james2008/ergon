@@ -76,7 +76,15 @@
   async function mount(render, names = [], ms = 4000) {
     const app = document.getElementById("app"); let last = "";
     // Someone else's change never redraws under a half-typed field; the page's own writes always do.
-    const draw = (d, own) => { const s = JSON.stringify(d); if (s === last) return; if (!own && app.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value) return; last = s; app.replaceChildren(render(d)); };
+    // Rows that came with the app are examples: say so on top, with one button that clears them.
+    const page = (d) => {
+      const ex = names.flatMap((n) => (d[n] || []).filter((r) => r._example).map((r) => [n, r.id]));
+      const view = render(d);
+      if (!ex.length) return view;
+      const clear = el("button", { class: "btn", onclick: () => Promise.all(ex.map(([t, id]) => ask("remove", { table: t, id }))).then(() => window.Ergon.redraw(true), fail) }, icon("trash"), "Clear examples");
+      return el("div", null, el("div", "note", el("span", null, "These rows are examples, so you can see how it works. Clear them when you start with your own."), clear), view);
+    };
+    const draw = (d, own) => { const s = JSON.stringify(d); if (s === last) return; if (!own && app.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value) return; last = s; app.replaceChildren(page(d)); };
     const tick = async (own) => {
       try { const d = { me: await me() }; await Promise.all(names.map(async (n) => { d[n] = await table(n).list(); })); draw(d, own === true); if (bad) { bad = false; say(""); } } catch (e) { say(e.message); bad = true; }
     };
