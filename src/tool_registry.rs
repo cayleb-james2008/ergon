@@ -25,8 +25,7 @@ fn has(name: &str, flag: char) -> bool {
 /// One door per job: a note for colleagues arrives as `update_memory` and is carried out by the tool that
 /// guards shared data. Called before any rule is checked, so a helper cannot slip past those rules.
 pub fn route(name: String, args: &mut serde_json::Value) -> String {
-    // Seen from real models: the idea test's settings one level down, or the ideas given with no action
-    // named. Either used to answer with an empty list, and the model then compared by hand.
+    // The idea test's settings one level down, or the ideas given with no action named, still mean the test.
     if name == "growth_loop" && args["action"].is_null() {
         if let Some(inner) = args["args"].as_object().cloned() {
             for (k, v) in inner {

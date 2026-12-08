@@ -132,3 +132,16 @@ fn an_ask_to_compare_ideas_is_sent_to_the_idea_test_and_each_idea_records_its_ro
     assert_eq!(after.iter().filter(|v| v.is_number()).count(), 2, "both runs recorded after being sent back: {after:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn idea_tool_settings_with_no_action_are_refused_not_answered_with_a_list() {
+    let data = std::env::temp_dir().join(format!("ergon-idea-noaction-{}", std::process::id()));
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    let cfg = Config { data_dir: data.clone(), workspace_dir: data.join("workspace"), memory_path: data.join("memory.md"), model_base_url: String::new(), model_id: "stub".into(), api_key: None };
+    let ctx = ergon_rs::ToolCtx { library: Arc::new(Mutex::new(ergon_rs::library::Library::load(&data))), root_data_dir: data.clone(), person_id: "you".into() };
+    let call = |args: Value| ergon_rs::execute_tool_full(&cfg, &ctx, "growth_loop", &args);
+    assert!(call(json!({"goal": "bigger orders"})).unwrap_err().contains("run_experiments"));
+    assert!(call(json!({"action": "compare"})).unwrap_err().contains("run_experiments"));
+    assert!(call(json!({"_thread": "main"})).is_ok(), "a bare call still lists");
+    let _ = std::fs::remove_dir_all(&data);
+}
