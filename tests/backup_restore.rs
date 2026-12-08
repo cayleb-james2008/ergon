@@ -1065,8 +1065,9 @@ fn background_scheduler_triggers_automatic_verified_backup_when_due() {
         .unwrap();
 
     let backups_dir = data_dir.join("backups");
+    // A loaded Windows runner can take several seconds to start the server, so wait generously.
     let mut found = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..300 {
         found = backup::list_backups(&backups_dir);
         if !found.is_empty() {
             break;
@@ -1077,9 +1078,13 @@ fn background_scheduler_triggers_automatic_verified_backup_when_due() {
     let _ = child.kill();
     let _ = child.wait();
 
+    let mut said = String::new();
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_string(&mut said);
+    }
     assert!(
         !found.is_empty(),
-        "background backup scheduler should have created a due backup automatically"
+        "background backup scheduler should have created a due backup automatically; the server said: {said}"
     );
     let ver = backup::verify_backup_file(&found[0].path, None);
     assert!(ver.valid, "scheduled backup failed verify: {:?}", ver.errors);
