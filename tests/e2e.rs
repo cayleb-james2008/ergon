@@ -4199,6 +4199,57 @@ fn stop_ends_a_run_that_is_waiting_on_a_busy_model() {
 }
 
 #[test]
+fn stop_closes_the_questions_the_stopped_task_asked() {
+    // A task asks a question, then waits on a busy AI; Stop must end the task and the question with it.
+    let root = test_root("stop_question");
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let model_port = listener.local_addr().unwrap().port();
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = asked.clone();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for conn in listener.incoming().flatten() {
+            let mut conn = conn;
+            let mut got = Vec::new();
+            let mut buf = [0u8; 8192];
+            let _ = conn.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            loop {
+                let Ok(n) = conn.read(&mut buf) else { break };
+                if n == 0 { break; }
+                got.extend_from_slice(&buf[..n]);
+                let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
+                let len = head.lines().find_map(|l| l.strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                if got.len() >= end + 4 + len { break; }
+            }
+            let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n == 0 {
+                let body = json!({"choices": [{"message": {"role": "assistant", "content": json!({"tool": "flag_decision", "args": {"summary": "Send the quote?"}}).to_string()}}]}).to_string();
+                let _ = conn.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            } else {
+                let _ = conn.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy");
+            }
+        }
+    });
+    let cfg = test_config(&root, None, format!("http://127.0.0.1:{model_port}/v1"));
+    let port = start_app(cfg);
+    let asker = std::thread::spawn(move || http(port, "POST", "/api/chat", Some(&json!({"thread_id": "", "message": "ask me about the quote"}).to_string())));
+    let mut stopped = false;
+    for _ in 0..300 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if asked.load(std::sync::atomic::Ordering::SeqCst) < 2 { continue; }
+        stopped = http(port, "POST", "/api/runs/active/cancel", Some("{}")).0 == 200;
+        if stopped { break; }
+    }
+    assert!(stopped, "the run never reached the busy wait");
+    let _ = asker.join().unwrap();
+    let (_, all) = http(port, "GET", "/api/decisions", None);
+    let v: Value = serde_json::from_str(&all).unwrap();
+    let q = v["decisions"].as_array().unwrap().iter().find(|d| d["summary"] == "Send the quote?").expect("the question was raised");
+    assert_eq!(q["status"], json!("expired"), "{q}");
+}
+
+#[test]
 fn routines_crud_and_execution_persist_atomically() {
     let root = test_root("routines_api");
     let stub = start_stub_model(vec![
