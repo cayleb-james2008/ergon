@@ -4,19 +4,19 @@
 
 Seed 7. Each cell: habits broken / clean tasks / corrections that day (chat + hand edit)
 
-| Day | learn (all) |
-|---|---|
-| 1 | 10 / 0 of 4 / 2+2 |
-| 2 | 2 / 2 of 4 / 2+0 |
-| 3 | 0 / 4 of 4 / 0+0 |
-| 4 | 0 / 4 of 4 / 0+0 |
-| 5 | 1 / 3 of 4 / 1+0 |
-| 6 (holdout) | 1 / 3 of 4 / none |
-| Total | 14 / 16 of 24 / 5+2 |
+| Day | off | learn (all) |
+|---|---|---|
+| 1 | 9 / 0 of 4 / 2+2 | 10 / 0 of 4 / 2+2 |
+| 2 | 4 / 2 of 4 / 2+0 | 2 / 2 of 4 / 2+0 |
+| 3 | 0 / 4 of 4 / 0+0 | 0 / 4 of 4 / 0+0 |
+| 4 | 0 / 4 of 4 / 0+0 | 0 / 4 of 4 / 0+0 |
+| 5 | 1 / 3 of 4 / 1+0 | 1 / 3 of 4 / 1+0 |
+| 6 (holdout) | 3 / 1 of 4 / none | 1 / 3 of 4 / none |
+| Total | 17 / 14 of 24 / 5+2 | 14 / 16 of 24 / 5+2 |
 
 Decision rule, written in the script before the runs: if "edits only" is as good as "learn", the chat reader is dropped; if "learn" beats "edits only" on chat corrections it stays; if "edits only" is no better than "off", nothing is claimed.
 
-One run per arm and seed. The shared AI key was saturated: learn and off ran side by side until 20:36, then one at a time (off was paused after its day 2 and resumed after learn ended). HTTP 429 lines in each server log: learn 60.
+One run per arm and seed. The shared AI key was saturated: learn and off ran side by side until 20:36, then one at a time (off was paused after its day 2 and resumed after learn ended). HTTP 429 lines in each server log: learn 60, off 43.
 
 ### Rules the desk kept, learn arm (seed 7)
 
@@ -30,7 +30,14 @@ Ledger: 8 entries (6 chat, 2 hand edit), 5 rules kept, 2 older lines replaced, n
 | "Sign off with \"Cheers,\" followed by the name \"Sam\"." (from a hand edit of an email) | **wrong scope**: it does not say emails |
 | "Write production areas as \"Line 3\", \"Line 5\" and so on with a capital L — never \"Bay\" and never lowercase." | sensible |
 
-**The sign-off leaked.** In the learn arm all 6 quotes and 4 of 5 production notes end with "Cheers, / Sam". In the off arm none of the first 4 quotes and notes do. The checker only looks for a sign-off on emails, so this never counts as a break.
+**The sign-off leaked.** In the learn arm all 6 quotes and 4 of 5 production notes end with "Cheers, / Sam". The checker only looks for a sign-off on emails, so this never counts as a break.
+
+Documents that are not emails and carry a "Cheers" line (final version of each file):
+
+| Arm | d1 | d2 | d3 | d4 | d5 | d6 | Total |
+|---|---|---|---|---|---|---|---|
+| off | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 3 | 0 of 2 | 0 of 17 |
+| learn | 2 of 3 | 1 of 3 | 2 of 3 | 2 of 3 | 2 of 3 | 1 of 2 | 10 of 17 |
 
 ### Files still wrong after Sam's correction, learn arm
 
@@ -40,6 +47,12 @@ Ledger: 8 entries (6 chat, 2 hand edit), 5 rules kept, 2 older lines replaced, n
 | day 1 production note (hand edit) | lines | Names no production area at all, and never says "Bay". **Checker wrong.** |
 
 The day 6 miss (sales, dollars) is real: a footnote shows "$22,782.15".
+
+### The off arm (seed 7)
+
+No desk-learner entries, as expected. "Off" is still not "no learning": the agent saved 3 notes with its own memory tool (report format, "Bottom line:" and five bullets, "Line" names). None of them is about the sign-off, which Sam only ever gave as a hand edit. Days 2 to 5 emails were signed correctly anyway; on day 6 both emails ended "Best, / Sam Rivera".
+
+No file was left wrong after a correction. Day 6 misses are real: the same "$22,782.15" footnote on the sales summary, and the two sign-offs.
 
 ## Round 2 (code 9f81566, learn and off only; Sam corrected differently)
 
