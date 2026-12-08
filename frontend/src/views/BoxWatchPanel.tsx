@@ -93,7 +93,7 @@ export function BoxWatchPanel() {
             )}
             {c.id === "provider" && c.status === "warn" && (
               <Button size="sm" variant="outline" className="mt-2 self-start" loading={busy} onClick={() => void confirm(confirmProviderNoTraining)}>
-                Data training is off at the provider
+                Data training is off
               </Button>
             )}
           </li>

@@ -626,6 +626,8 @@ fn erasing_a_person_clears_shared_records_exports_and_older_backups_and_a_restor
     assert_eq!(routed["owner"], lee.id.as_str());
     ergon_rs::company_db::add_company_memory(&root, Role::Admin, &lee.id, "fact", "company", "Lee Leaver knows the Harbor buyer; write lee@demo.example").unwrap();
     ergon_rs::shared_files::write(&root, Role::Admin, &lee.id, "bids/harbor-template.txt", b"template", None).unwrap();
+    // The company-files "recently removed" list (30-day undo) names who saved and who removed a file.
+    std::fs::write(root.join("company/files-removed.json"), json!([{"path": "bids/old-quote.txt", "author": lee.id, "roles": [], "size": 5, "removed_ms": 1, "removed_by": lee.id}]).to_string()).unwrap();
     // Backups taken while Lee was here, and an export of Lee's data in the admin's own files.
     let cfg = ergon_rs::backup::BackupConfig::default();
     let first = ergon_rs::backup::run_backup_with_config(&root, &cfg, None).unwrap();
@@ -654,7 +656,7 @@ fn erasing_a_person_clears_shared_records_exports_and_older_backups_and_a_restor
 
     // Every record that named Lee now reads "a former team member" or a made-up ID; Sam's own are untouched.
     let shared = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap();
-    for rel in ["company/desk/mail.json", "company/company_memory.json", "company/files.json", "company/it_changes.json"] {
+    for rel in ["company/desk/mail.json", "company/company_memory.json", "company/files.json", "company/files-removed.json", "company/it_changes.json"] {
         let text = shared(rel);
         assert!(!text.contains(&lee.id) && !text.contains("lee@demo.example") && !text.contains("Lee Leaver") || rel == "company/it_changes.json", "{rel} still names Lee:\n{text}");
     }
