@@ -91,7 +91,7 @@ jobs:
           rm -f "$RUNNER_TEMP/model-key"
           [ -f report/attack.txt ] && { echo '```'; tail -n 3 report/attack.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
           [ -f report/report.json ] && python3 -c "import json; r = json.load(open('report/report.json')); [print('FINDING', json.dumps(f)) for f in r['findings'] + r['regressions']]" || true
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.decide.outputs.go == 'true'
         with:
           name: redteam-report
