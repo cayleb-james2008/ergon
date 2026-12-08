@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Volume2 } from "lucide-react";
+import { Loader2, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { synthesizeVoiceWav, updateVoiceSettings, type VoiceStatusPayload } from "@/lib/voiceApi";
 
@@ -45,7 +45,7 @@ export function VoicePicker({ status, onChange }: { status: VoiceStatusPayload; 
         ))}
       </select>
       <Button variant="ghost" size="icon-sm" aria-label="Hear this voice" disabled={busy} onClick={() => void hear()}>
-        <Volume2 className="size-4" strokeWidth={1.5} />
+        {busy ? <Loader2 className="size-4 animate-spin" strokeWidth={1.5} /> : <Volume2 className="size-4" strokeWidth={1.5} />}
       </Button>
     </div>
   );
