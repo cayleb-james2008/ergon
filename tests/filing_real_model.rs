@@ -110,11 +110,12 @@ fn the_clerk_files_made_up_company_files_and_tables_with_the_real_model() {
     }
     let total = FILES.len() + TABLES.len();
     let secret = got(&listing["files"], "path", "payroll-secret-run.txt");
-    println!("filed {filed} of {} in {secs}s; right {}/{total}; the role-limited payroll file went to \"{secret}\"", total + 1, total - wrong.len());
+    println!("{} items, {secs}s to finish; right {}/{total}; the role-limited payroll file went to \"{secret}\"", total + 1, total - wrong.len());
     for w in &wrong {
         println!("  WRONG {w}");
     }
-    assert_eq!(filed, total + 1, "everything gets filed");
+    let unfiled = listing["files"].as_array().unwrap().iter().chain(listing["tables"].as_array().unwrap()).filter(|x| x["category"].is_null()).count();
+    assert_eq!(unfiled, 0, "everything gets filed (this run filed {filed}; imports start filing in the background at once)");
     assert!(secret == "People & HR", "a file judged by its name alone still lands right: {secret}");
     assert!(wrong.len() * 100 <= total * 12, "at least 88% right, got {}/{total}", total - wrong.len());
     let _ = std::fs::remove_dir_all(&root);

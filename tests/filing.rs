@@ -10,12 +10,13 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// A model that files by keyword (or fails when `broken`). Returns its address, what it was sent and how many calls it got.
-fn clerk(broken: bool) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
+/// A model that files by keyword, or is down (`"down"`), or answers with the wrong number of categories (`"garbled"`).
+/// Returns its address, what it was sent and how many calls it got.
+fn clerk(mode: &str) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", l.local_addr().unwrap());
     let (seen, calls) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)));
-    let (s, c) = (seen.clone(), calls.clone());
+    let (s, c, mode) = (seen.clone(), calls.clone(), mode.to_string());
     std::thread::spawn(move || {
         for st in l.incoming().flatten() {
             let mut r = BufReader::new(st.try_clone().unwrap());
@@ -36,10 +37,11 @@ fn clerk(broken: bool) -> (String, Arc<Mutex<Vec<String>>>, Arc<AtomicUsize>) {
                 v
             });
             let cats: Vec<&str> = items.iter().map(|t| if t.contains("quote") { "Quotes & estimates" } else if t.contains("payroll") { "people and hr" } else if t.contains("invoice") { "Invoices & payments" } else { "Reports & notes" }).collect();
-            let out = if broken { "oops".to_string() } else {
+            let cats = if mode == "garbled" { vec![] } else { cats };
+            let out = if mode == "down" { "oops".to_string() } else {
                 json!({"choices": [{"message": {"role": "assistant", "content": json!({"categories": cats}).to_string()}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).to_string()
             };
-            let code = if broken { "500 Internal Server Error" } else { "200 OK" };
+            let code = if mode == "down" { "500 Internal Server Error" } else { "200 OK" };
             let _ = (&st).write_all(format!("HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}", out.len()).as_bytes());
         }
     });
@@ -68,7 +70,7 @@ fn category_of(root: &std::path::Path, role: Role, path: &str) -> Value {
 
 #[test]
 fn files_are_filed_by_the_model_and_a_persons_pick_sticks() {
-    let (url, seen, _) = clerk(false);
+    let (url, seen, _) = clerk("ok");
     let (cfg, root) = env("model", Some(&url));
     let admin = Role::Admin;
     shared_files::write(&root, admin, "ada", "Lakeside-bleachers.txt", b"Quote for 12 rows of bleachers", None).unwrap();
@@ -78,6 +80,7 @@ fn files_are_filed_by_the_model_and_a_persons_pick_sticks() {
 
     assert_eq!(filing::sweep(&cfg, &root), 3);
     assert_eq!(category_of(&root, admin, "Lakeside"), "Quotes & estimates");
+    assert_eq!(shared_files::list(&root, admin, "ada", "quotes &").len(), 1, "searching a category name finds what is filed there");
     assert_eq!(category_of(&root, admin, "payroll"), "People & HR", "an answer like \"people and hr\" is read as the category");
     assert_eq!(category_of(&root, admin, "notes"), "Reports & notes");
     let sent = seen.lock().unwrap().join("\n");
@@ -110,7 +113,7 @@ fn without_a_model_names_decide_and_the_model_files_them_again_later() {
     assert_eq!(category_of(&root, Role::Admin, "invoice"), "Invoices & payments");
     assert_eq!(category_of(&root, Role::Admin, "scan"), "Other");
 
-    let (url, _, _) = clerk(false);
+    let (url, _, _) = clerk("ok");
     let (with_model, _) = env("rules2", Some(&url));
     filing::sweep(&with_model, &root);
     assert_eq!(category_of(&root, Role::Admin, "invoice"), "Quotes & estimates", "the model reads the content and takes over from the name rules");
@@ -118,21 +121,34 @@ fn without_a_model_names_decide_and_the_model_files_them_again_later() {
 }
 
 #[test]
-fn a_model_that_fails_files_by_name_and_is_asked_once_not_for_every_file() {
-    let (url, _, calls) = clerk(true);
-    let (cfg, root) = env("broken", Some(&url));
+fn a_model_that_is_down_costs_one_try_and_everything_is_filed_by_name_at_once() {
+    let (url, _, calls) = clerk("down");
+    let (cfg, root) = env("down", Some(&url));
     for i in 0..25 {
         shared_files::write(&root, Role::Admin, "ada", &format!("report-{i}.txt"), b"x", None).unwrap();
     }
-    filing::sweep(&cfg, &root);
-    // One batch is tried (the model layer retries it a few times); 25 files would be three batches.
-    assert!(calls.load(Ordering::SeqCst) < 8, "stops at the first failing batch, asked {} times", calls.load(Ordering::SeqCst));
-    assert_eq!(category_of(&root, Role::Admin, "report-0"), "Reports & notes", "filed by name meanwhile");
+    assert_eq!(filing::sweep(&cfg, &root), 25, "all 25 are filed, not just the first batch");
+    // One batch is tried (the model layer retries it a few times); the other two batches are not asked at all.
+    assert!(calls.load(Ordering::SeqCst) < 8, "asked {} times", calls.load(Ordering::SeqCst));
+    assert_eq!(category_of(&root, Role::Admin, "report-24"), "Reports & notes", "filed by name meanwhile");
+    assert!((0..25).all(|i| !category_of(&root, Role::Admin, &format!("report-{i}.")).is_null()));
+}
+
+#[test]
+fn a_batch_the_model_answers_badly_is_filed_by_name_and_given_up_on_after_three_tries() {
+    let (url, _, calls) = clerk("garbled");
+    let (cfg, root) = env("garbled", Some(&url));
+    shared_files::write(&root, Role::Admin, "ada", "invoice-1.txt", b"x", None).unwrap();
+    for run in 1..=5 {
+        filing::sweep(&cfg, &root);
+        assert_eq!(category_of(&root, Role::Admin, "invoice-1"), "Invoices & payments", "filed by name after run {run}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 3, "asked on the first run and twice more, then left alone");
 }
 
 #[test]
 fn imported_tables_are_filed_by_name_and_columns_and_keep_their_category() {
-    let (url, seen, _) = clerk(false);
+    let (url, seen, _) = clerk("ok");
     let (cfg, root) = env("tables", Some(&url));
     std::fs::write(cfg.workspace_dir.join("old.csv"), "invoice no,customer,total\nINV-1,Maple Grove,SECRET-ROW-VALUE\n").unwrap();
     import::import_records(&cfg, &root, Role::Admin, "ada", &json!({"source": "old-books", "file": "old.csv"})).unwrap();
@@ -152,6 +168,10 @@ fn imported_tables_are_filed_by_name_and_columns_and_keep_their_category() {
     filing::sweep(&cfg, &root);
     assert_eq!(table(Role::Admin)["category"], "Customers & contacts", "a person's pick survives importing the table again");
     assert!(import::categorize(&root, Role::Installer, "old-books", None).is_err());
+
+    // The note that tells agents the table exists is only for the roles that may read imported data.
+    let notes = |role| ergon_rs::company_db::list_company_memory_for(&root, role, &[]).into_iter().filter(|e| e.content.contains("old-books")).count();
+    assert_eq!((notes(Role::Office), notes(Role::Installer), notes(Role::Member)), (1, 0, 0));
 }
 
 #[test]

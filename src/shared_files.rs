@@ -93,11 +93,11 @@ fn row(path: &str, e: &Value) -> Value {
             "author": e["author"], "roles": e["roles"], "category": e["category"] })
 }
 
-/// Files this person may see, newest first; `q` filters on the path.
+/// Files this person may see, newest first; `q` filters on the path or the category.
 pub fn list(root: &Path, role: Role, person: &str, q: &str) -> Vec<Value> {
     let q = q.trim().to_lowercase();
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut rows: Vec<Value> = load(root).iter().filter(|(p, e)| can_see(e, role, person) && p.to_lowercase().contains(&q)).map(|(p, e)| row(p, e)).collect();
+    let mut rows: Vec<Value> = load(root).iter().filter(|(p, e)| can_see(e, role, person) && (p.to_lowercase().contains(&q) || e["category"].as_str().is_some_and(|c| c.to_lowercase().contains(&q)))).map(|(p, e)| row(p, e)).collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r["mtime_ms"].as_u64().unwrap_or(0)));
     rows
 }
@@ -172,11 +172,13 @@ pub fn delete(root: &Path, role: Role, person: &str, path: &str) -> Result<(), S
     save(root, &idx)
 }
 
-/// Paths still waiting for a category; `retry` also takes those filed by name while the model was out of reach.
-/// A file a person put in a category themselves is never listed.
+/// Paths still waiting for a category, new arrivals first; `retry` also takes those filed by name while the model was
+/// out of reach or answered badly fewer than three times. A file a person put in a category themselves is never listed.
 pub(crate) fn unsorted(root: &Path, retry: bool) -> Vec<String> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    load(root).into_iter().filter(|(_, e)| e["category"].is_null() || (retry && e["cat_by"] == "rules")).map(|(p, _)| p).collect()
+    let mut out: Vec<(bool, String)> = load(root).into_iter().filter_map(|(p, e)| crate::filing::waiting(&e, retry).map(|again| (again, p))).collect();
+    out.sort_by_key(|(again, _)| *again);
+    out.into_iter().map(|(_, p)| p).collect()
 }
 
 /// The opening words of a file, for sorting it. Nothing for a file limited to some roles, a file too big to read
@@ -197,13 +199,13 @@ pub(crate) fn opening(root: &Path, path: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect()
 }
 
-/// The filing clerk's choice. A category a person picked is never overwritten, and a file deleted meanwhile is skipped.
+/// The filing clerk's choice (`by`: model, rules, or garbled for a bad answer). A category a person picked is never
+/// overwritten, and a file deleted meanwhile is skipped.
 pub(crate) fn set_category(root: &Path, path: &str, category: &str, by: &str) {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut idx = load(root);
     if let Some(e) = idx.get_mut(path).filter(|e| e["cat_by"] != "person") {
-        e["category"] = json!(category);
-        e["cat_by"] = json!(by);
+        crate::filing::mark(e, category, by);
         let _ = save(root, &idx);
     }
 }

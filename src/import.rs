@@ -335,7 +335,7 @@ fn announce(root: &Path, role: Role, author: &str, source: &str, rows: usize, co
     }
     let shown: Vec<&str> = columns.iter().take(25).map(String::as_str).collect();
     let note = format!("{tag}{rows} rows imported from '{source}'. Columns: {}. Search with query_company_db table=imported query=<words>.", shown.join(", "));
-    add_company_memory(root, role, author, "fact", "company", &note).map(|_| ()).map_err(|(_, m)| m)
+    add_company_memory(root, role, author, "fact", "managers", &note).map(|_| ()).map_err(|(_, m)| m)
 }
 
 fn finish(root: &Path, role: Role, author: &str, source: &str, origin: &str, t: Table, key: Option<&str>) -> Result<String, String> {
@@ -355,17 +355,22 @@ fn meta(root: &Path, source: &str) -> Option<Value> {
     serde_json::from_slice(&std::fs::read(dir(root).join(format!("{source}.json"))).ok()?).ok()
 }
 
-/// Imported tables still waiting for a category; `retry` also takes those the filing clerk sorted by name while the model was out of reach.
+/// Imported tables still waiting for a category, new arrivals first; `retry` also takes those the filing clerk filed by
+/// name while the model was out of reach or answered badly fewer than three times.
 pub(crate) fn unsorted(root: &Path, retry: bool) -> Vec<Value> {
-    all_meta(root).into_iter().filter(|m| m["category"].is_null() || (retry && m["cat_by"] == "rules")).collect()
+    let mut out: Vec<(bool, Value)> = all_meta(root).into_iter().filter_map(|m| crate::filing::waiting(&m, retry).map(|again| (again, m))).collect();
+    out.sort_by_key(|(again, _)| *again);
+    out.into_iter().map(|(_, m)| m).collect()
 }
 
 /// Sets a table's category (`None` gives it back to the filing clerk). The clerk's own choice never replaces a person's.
 pub(crate) fn set_category(root: &Path, source: &str, category: Option<&str>, by: &str) -> Result<Value, String> {
     let mut m = meta(root, source).ok_or("no such table in the company database")?;
     if by != "person" && m["cat_by"] == "person" { return Ok(m); }
-    m["category"] = json!(category);
-    m["cat_by"] = json!(category.map(|_| by));
+    match category {
+        Some(c) => crate::filing::mark(&mut m, c, by),
+        None => { m["category"] = Value::Null; m["cat_by"] = Value::Null; }
+    }
     atomic_write_bytes_with_mode(&dir(root).join(format!("{source}.json")), m.to_string().as_bytes(), Some(0o600)).map_err(|e| format!("save import: {e}"))?;
     Ok(m)
 }

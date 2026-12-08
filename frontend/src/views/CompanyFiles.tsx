@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Calculator, ChartColumn, ChevronRight, Database, FilePlus2, Folder, FolderInput, FolderOpen, IdCard, Image, Inbox, Lock, Mail, Receipt, Scale, ShoppingCart, Tag, Trash2, Truck, Users, type LucideIcon } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
+import { Calculator, ChartColumn, Check, ChevronRight, Database, FilePlus2, Folder, FolderInput, FolderOpen, IdCard, Image, Inbox, Lock, Mail, Receipt, Scale, ShoppingCart, Sparkles, Tag, Trash2, Truck, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { PinButton } from "@/components/PinButton";
 import { Button } from "@/components/ui/button";
@@ -25,18 +26,21 @@ const ICONS: Record<string, LucideIcon> = {
   "Reports & notes": ChartColumn,
   "Drawings & photos": Image,
 };
+/** Rows a group shows before "Show all". */
+const SHOWN = 12;
 /** Where something waits for the few seconds before Ergon has filed it. */
 const NEW = "Just added";
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`);
 
 /** The company's shared drive: files every person and every agent can reach, hosted on the box. */
-export function CompanyFiles({ user, query }: { user?: string; query?: string }) {
+export function CompanyFiles({ user, query, onCount }: { user?: string; query?: string; onCount?: (n: number) => void }) {
   const [files, setFiles] = useState<CompanyFile[] | null>(null);
   const [tables, setTables] = useState<Table[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [own, setQ] = useState("");
   const tries = useRef(0);
+  const [wide, setWide] = useState<string[]>([]);
   const q = query ?? own;
   const pick = useRef<HTMLInputElement>(null);
 
@@ -51,6 +55,10 @@ export function CompanyFiles({ user, query }: { user?: string; query?: string })
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (files) onCount?.(files.length + tables.length);
+  }, [files, tables, onCount]);
 
   // Ergon files new arrivals within seconds: look again until nothing waits (for about two minutes).
   const waiting = (files ?? []).some((f) => !f.category) || tables.some((t) => !t.category);
@@ -121,13 +129,13 @@ export function CompanyFiles({ user, query }: { user?: string; query?: string })
       ) : (
         <div className="flex flex-col gap-4" data-testid="company-files">
           {groups.map((g) => (
-            <details key={g.name} open={total <= 24 || !!q} className="group" data-testid="company-files-group">
+            <details key={g.name} open className="group" data-testid="company-files-group">
               <summary className="flex cursor-pointer list-none items-center gap-1 rounded-lg [&::-webkit-details-marker]:hidden">
                 <ChevronRight className="size-4 shrink-0 text-icon transition-transform group-open:rotate-90 motion-reduce:transition-none" strokeWidth={1.75} aria-hidden="true" />
                 <SectionTitle icon={g.name === NEW ? Inbox : (ICONS[g.name] ?? Folder)} title={g.name} count={g.files.length + g.tables.length} as="h3" />
               </summary>
               <ul className="mt-2.5 divide-y divide-hairline rounded-xl border border-hairline bg-surface">
-                {g.files.map((f) => (
+                {g.files.slice(0, wide.includes(g.name) ? undefined : SHOWN).map((f) => (
                   <li key={f.path} className="flex items-center gap-2 pr-2">
                     <div className="min-w-0 flex-1">
                       <FilePreviewTrigger
@@ -136,7 +144,7 @@ export function CompanyFiles({ user, query }: { user?: string; query?: string })
                         row={
                           <span className="flex min-h-14 w-full flex-col justify-center rounded-lg px-4 py-2 text-left hover:bg-board">
                             <span className="flex items-center gap-2 text-ui font-medium text-ink">
-                              <span className="min-w-0 whitespace-normal break-words sm:truncate">{f.name}</span>
+                              <span className="line-clamp-3 min-w-0 whitespace-normal break-words sm:line-clamp-none sm:truncate">{f.name}</span>
                               {f.roles && f.roles.length > 0 && (
                                 <span className="inline-flex shrink-0 items-center gap-1 text-sm font-normal text-ink-2">
                                   <Lock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -159,12 +167,12 @@ export function CompanyFiles({ user, query }: { user?: string; query?: string })
                     </Button>
                   </li>
                 ))}
-                {g.tables.map((t) => (
+                {g.tables.slice(0, wide.includes(g.name) ? undefined : Math.max(0, SHOWN - g.files.length)).map((t) => (
                   <li key={`table:${t.source}`} className="flex items-center gap-2 pr-2">
                     <span className="flex min-h-14 min-w-0 flex-1 flex-col justify-center px-4 py-2">
                       <span className="flex items-center gap-2 text-ui font-medium text-ink">
                         <Database className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
-                        <span className="min-w-0 whitespace-normal break-words sm:truncate">{t.source}</span>
+                        <span className="line-clamp-3 min-w-0 whitespace-normal break-words sm:line-clamp-none sm:truncate">{t.source}</span>
                       </span>
                       <span className="whitespace-normal break-words text-sm text-ink-2 sm:truncate">
                         Table in the company database · {t.rows.toLocaleString()} {t.rows === 1 ? "row" : "rows"}
@@ -175,6 +183,11 @@ export function CompanyFiles({ user, query }: { user?: string; query?: string })
                   </li>
                 ))}
               </ul>
+              {g.files.length + g.tables.length > SHOWN && !wide.includes(g.name) && (
+                <Button variant="ghost" size="sm" className="mt-1 text-ink-2" onClick={() => setWide([...wide, g.name])}>
+                  Show all {g.files.length + g.tables.length}
+                </Button>
+              )}
             </details>
           ))}
         </div>
@@ -183,18 +196,47 @@ export function CompanyFiles({ user, query }: { user?: string; query?: string })
   );
 }
 
-/** Move to another category: a quiet icon that opens the device's own list, so it works the same with a mouse or a thumb. "Let Ergon decide" hands it back. */
+/** Move to another category: a quiet icon that opens a short list. "Let Ergon decide" hands it back to Ergon. */
 function MoveTo({ label, now, categories, onPick }: { label: string; now?: string | null; categories: string[]; onPick: (category: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const pick = (c: string) => {
+    setOpen(false);
+    onPick(c);
+  };
+  const row = "flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 text-left text-ui text-ink hover:bg-board focus-visible:bg-board focus-visible:outline-none";
   return (
-    <span className="relative inline-flex h-8 items-center rounded-lg px-2.5 text-icon focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring hover:bg-board sm:h-7">
-      <FolderInput className="size-4" strokeWidth={1.75} aria-hidden="true" />
-      <select aria-label={`Move ${label} to another category`} value={now ?? ""} onChange={(e) => onPick(e.target.value)} className="absolute inset-0 size-full cursor-pointer opacity-0 pointer-coarse:-inset-x-1 pointer-coarse:-inset-y-2 pointer-coarse:w-11 pointer-coarse:h-12">
-        {!now && <option value="" disabled>Choose a category</option>}
-        {categories.map((c) => (
-          <option key={c} value={c}>{c}</option>
-        ))}
-        <option value="auto">Let Ergon decide</option>
-      </select>
-    </span>
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <Button variant="ghost" size="sm" aria-label={`Move ${label} to another category`} title="Move to another category">
+          <FolderInput className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />
+        </Button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={4} collisionPadding={8} className="z-50 max-h-[min(24rem,var(--radix-popover-content-available-height))] w-64 overflow-y-auto rounded-xl border border-hairline bg-surface p-1 shadow-lg"
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+            const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+            const at = items.indexOf(document.activeElement as HTMLButtonElement);
+            items[(at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+            e.preventDefault();
+          }}>
+          <p className="px-2.5 py-1.5 text-sm text-ink-2">Move to</p>
+          {categories.map((c) => {
+            const Icon = ICONS[c] ?? Folder;
+            return (
+              <button key={c} type="button" className={row} onClick={() => pick(c)}>
+                <Icon className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{c}</span>
+                {c === now && <Check className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-label="Current category" />}
+              </button>
+            );
+          })}
+          <button type="button" className={`${row} mt-1 border-t border-hairline`} onClick={() => pick("auto")}>
+            <Sparkles className="size-4 shrink-0 text-icon" strokeWidth={1.75} aria-hidden="true" />
+            Let Ergon decide
+          </button>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }

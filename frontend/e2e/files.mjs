@@ -13,6 +13,11 @@ try {
   const { ctx, p } = await open();
   const group = (name) => p.getByTestId("company-files-group").filter({ has: p.getByRole("heading", { name, exact: true }) });
   const inGroup = async (name, text) => (await group(name).count()) === 1 && (await group(name).innerText()).includes(text);
+  // The move menu is a small popover list: open it from the row, pick a line.
+  const moveTo = async (page, file, to) => {
+    await page.getByRole("button", { name: `Move ${file} to another category` }).click();
+    await page.locator("[data-radix-popper-content-wrapper] button", { hasText: to }).first().click();
+  };
 
   await step("the owner creates the box and opens the Files part of the Library", async () => {
     await p.goto(BASE);
@@ -61,7 +66,7 @@ try {
   });
 
   await step("picking another category moves the file there and it stays", async () => {
-    await p.getByLabel("Move scan-0007.txt to another category").selectOption("Contracts & legal");
+    await moveTo(p, "scan-0007.txt", "Contracts & legal");
     await p.getByRole("heading", { name: "Contracts & legal", exact: true }).waitFor({ timeout: 8000 });
     await p.waitForTimeout(1500);
     await p.reload();
@@ -72,17 +77,52 @@ try {
   });
 
   await step("'Let Ergon decide' hands a file back to be filed again", async () => {
-    await p.getByLabel("Move scan-0007.txt to another category").selectOption("Let Ergon decide");
+    await moveTo(p, "scan-0007.txt", "Let Ergon decide");
     await p.getByRole("heading", { name: "Other", exact: true }).waitFor({ timeout: 15000 });
     return { pass: await inGroup("Other", "scan-0007.txt") };
   });
 
-  await step("search narrows across the groups", async () => {
-    await p.getByRole("searchbox", { name: "Search the library" }).fill("invoice");
+  await step("the move menu shows where a file is now and is reachable by keyboard", async () => {
+    await p.waitForTimeout(900); // rows glide to their new places after the last move
+    await p.getByRole("button", { name: "Move invoice-0042.txt to another category" }).click();
+    const menu = p.locator("[data-radix-popper-content-wrapper]");
+    await menu.waitFor();
+    const now = await menu.locator("button", { hasText: "Invoices & payments" }).getByLabel("Current category").count();
+    const rows = await menu.locator("button").count();
+    const small = await menu.locator("button").evaluateAll((bs) => bs.filter((b) => b.getBoundingClientRect().height < 36).length);
+    await shot(p, "04-move-menu");
+    await p.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+    return { pass: now === 1 && rows === 13 && small === 0, detail: `current mark ${now}, ${rows} lines, ${small} too short` };
+  });
+
+  await step("a long group shows twelve rows, 'Show all' opens the rest, and no group closes on its own", async () => {
+    const names = Array.from({ length: 14 }, (_, i) => `invoice-20${String(i).padStart(2, "0")}.txt`);
+    await p.getByTestId("company-files-input").setInputFiles(names.map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(`${name}\nsample text`) })));
+    await p.getByRole("button", { name: /^Show all/ }).waitFor({ timeout: 15000 });
+    await p.waitForFunction(() => !document.body.innerText.includes("Just added"), null, { timeout: 15000 });
+    await p.waitForTimeout(4000);
+    const rows = () => group("Invoices & payments").locator("li").count();
+    const before = await rows();
+    const label = await p.getByRole("button", { name: /^Show all/ }).innerText();
+    await shot(p, "05-long-group");
+    await p.getByRole("button", { name: /^Show all/ }).click();
+    const after = await rows();
+    const open = await p.getByTestId("company-files-group").evaluateAll((ds) => ds.every((d) => d.open));
+    return { pass: before === 12 && after === 16 && open && label.includes("16"), detail: `${before} then ${after} rows, "${label}", all open ${open}` };
+  });
+
+  await step("search narrows across the groups, also by a category's name", async () => {
+    const box = p.getByRole("searchbox", { name: "Search the library" });
+    await box.fill("invoice");
     await p.getByRole("heading", { name: "Invoices & payments", exact: true }).waitFor({ timeout: 8000 });
     const n = await p.getByTestId("company-files-group").count();
-    await p.getByRole("searchbox", { name: "Search the library" }).fill("");
-    return { pass: n === 1, detail: `${n} group(s)` };
+    const falseEmpty = (await p.locator("body").innerText()).includes("Nothing matches");
+    await box.fill("People");
+    await p.getByRole("heading", { name: "People & HR", exact: true }).waitFor({ timeout: 8000 });
+    const byCategory = await inGroup("People & HR", "employee-handbook.txt");
+    await box.fill("");
+    return { pass: n === 1 && !falseEmpty && byCategory, detail: `${n} group(s), false empty ${falseEmpty}, by category ${byCategory}` };
   });
 
   await step("a phone shows the same groups, and the picker is reachable", async () => {
@@ -98,7 +138,7 @@ try {
     await ph.getByRole("tab", { name: "Files" }).click();
     await ph.getByRole("heading", { name: "Quotes & estimates", exact: true }).waitFor({ timeout: 8000 });
     await shot(ph, "02-phone");
-    const box = await ph.getByLabel("Move Lakeside-bleacher-quote.txt to another category").boundingBox();
+    const box = await ph.getByRole("button", { name: "Move Lakeside-bleacher-quote.txt to another category" }).boundingBox();
     const m = await ph.evaluate(MEASURE);
     await pc.close();
     const fine = m.docOverflow <= 0 && m.smallTargets === 0 && m.lowContrast === 0 && m.unnamed.length === 0 && m.textClipped === 0;

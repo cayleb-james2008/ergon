@@ -38,6 +38,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
   const [items, setItems] = useState<Item[] | null>(null);
   const [installed, setInstalled] = useState<Set<string>>(new Set());
   const [failed, setFailed] = useState(false);
+  const [fileHits, setFileHits] = useState<number | null>(null);
   const [open, setOpen] = useState<Item | null>(null);
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"apps" | "tools" | "files" | "builtin">("apps");
@@ -76,6 +77,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
 
   // The company's own apps (they have a page of their own) come first and open right here.
   const needle = q.trim().toLowerCase();
+  useEffect(() => setFileHits(null), [needle]);
   const found = (items ?? []).filter((i) => !needle || `${i.name} ${i.description}`.toLowerCase().includes(needle));
   const apps = found.filter((i) => !i.builtin && i.url);
   const shared = found.filter((i) => !i.builtin && !i.url);
@@ -166,7 +168,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
           </div>
         )}
 
-        {needle && apps.length + shared.length + builtin.length === 0 && (
+        {needle && apps.length + shared.length + builtin.length === 0 && fileHits === 0 && (
           <Empty icon={Search} title="Nothing matches" description="Try another word, like quote, mail or board." />
         )}
 
@@ -205,7 +207,7 @@ export function Library({ files, user, title = "Library", intro = "Tools and fil
           )}
         </section>
         )}
-        {(needle || tab === "files") && <CompanyFiles user={user} query={q} />}
+        {(needle || tab === "files") && <CompanyFiles user={user} query={q} onCount={setFileHits} />}
       </div>
     </section>
   );

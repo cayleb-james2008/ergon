@@ -9,7 +9,7 @@
 //! The model reads the name and opening words of each item and answers with a category. Files
 //! limited to some roles are judged by name alone, and tables by name and column names alone,
 //! so their contents are never sent. With no model, or when it fails, the name decides by
-//! plain word rules, and those items are asked again once the model is back.
+//! plain word rules right away, and those items are asked again once the model is back.
 
 use crate::{import, shared_files, Config};
 use serde_json::json;
@@ -67,6 +67,25 @@ fn by_name(name: &str) -> &'static str {
     }
 }
 
+/// Whether an entry (a file's index entry or a table's meta) is waiting for the clerk: `Some(false)` never filed,
+/// `Some(true)` filed by name and worth asking the model again (only when `retry`), `None` leave it alone.
+pub(crate) fn waiting(e: &serde_json::Value, retry: bool) -> Option<bool> {
+    if e["category"].is_null() {
+        return Some(false);
+    }
+    (retry && e["cat_by"] == "rules" && e["tries"].as_u64().unwrap_or(0) < 3).then_some(true)
+}
+
+/// Writes the clerk's choice into an entry. `by` is model, rules (the model was out of reach) or garbled (it answered
+/// badly: counted, and after three such tries the name rules stand).
+pub(crate) fn mark(e: &mut serde_json::Value, category: &str, by: &str) {
+    e["category"] = json!(category);
+    e["cat_by"] = json!(if by == "garbled" { "rules" } else { by });
+    if by == "garbled" {
+        e["tries"] = json!(e["tries"].as_u64().unwrap_or(0) + 1);
+    }
+}
+
 struct Item {
     table: bool,
     id: String,
@@ -87,8 +106,17 @@ fn pending(root: &Path, retry: bool, skip: &HashSet<String>) -> Vec<Item> {
     out
 }
 
-/// One model call for a batch: a category for each item, `None` where its answer was not one of ours.
-fn ask(cfg: &Config, items: &[Item]) -> Result<Vec<Option<&'static str>>, String> {
+/// What the model made of one batch.
+enum Answer {
+    /// A category for each item, `None` where its answer was not one of ours.
+    Filed(Vec<Option<&'static str>>),
+    /// Reached, but the answer was not one category per item.
+    Garbled,
+    /// Not reached (down, out of quota, no key).
+    Down,
+}
+
+fn ask(cfg: &Config, items: &[Item]) -> Answer {
     let list = items.iter().enumerate().map(|(i, it)| format!("{}. {}{}", i + 1, it.name, if it.hint.is_empty() { String::new() } else { format!("\n   {}", it.hint) })).collect::<Vec<_>>().join("\n");
     let system = format!(
         "You are a company's filing clerk. Each numbered item is a file or a table of imported data. Pick the one category it belongs in, judging by its name and what it holds. \
@@ -96,26 +124,31 @@ fn ask(cfg: &Config, items: &[Item]) -> Result<Vec<Option<&'static str>>, String
          Reply with JSON only: {{\"categories\": [\"<category of item 1>\", \"<category of item 2>\", ...]}}, exactly one entry per item, in order.",
         CATEGORIES.join("; ")
     );
-    let (reply, _) = crate::call_model_with_usage(cfg, "ergon-filing", &[json!({"role": "system", "content": system}), json!({"role": "user", "content": list})])?;
-    let got = reply["categories"].as_array().filter(|a| a.len() == items.len()).ok_or("the filing answer was not one category per item")?;
-    Ok(got.iter().map(|c| c.as_str().and_then(pick)).collect())
+    let Ok((reply, _)) = crate::call_model_with_usage(cfg, "ergon-filing", &[json!({"role": "system", "content": system}), json!({"role": "user", "content": list})]) else { return Answer::Down };
+    match reply["categories"].as_array().filter(|a| a.len() == items.len()) {
+        Some(got) => Answer::Filed(got.iter().map(|c| c.as_str().and_then(pick)).collect()),
+        None => Answer::Garbled,
+    }
 }
 
-/// Files everything waiting, a batch at a time. Stops at the first batch the model fails on
-/// (those are filed by name for now and asked again later). Returns how many items were filed.
+/// Files everything waiting, a batch at a time, new arrivals before anything asked again. Once the model cannot be
+/// reached, everything still waiting is filed by name at once (and asked again by a later run); a batch it answers
+/// badly is filed by name too, and given up on after three tries. Returns how many items were filed.
 fn run(cfg: &Config, root: &Path) -> usize {
-    let (mut seen, mut filed) = (HashSet::new(), 0);
+    let (mut seen, mut filed, mut down) = (HashSet::new(), 0, !cfg.model_configured());
     loop {
         let items = pending(root, cfg.model_configured(), &seen);
         if items.is_empty() {
             return filed;
         }
-        let answer = if cfg.model_configured() { ask(cfg, &items) } else { Err("no model".into()) };
+        let answer = if down { Answer::Down } else { ask(cfg, &items) };
+        down |= matches!(answer, Answer::Down);
         for (i, it) in items.iter().enumerate() {
             seen.insert(format!("{}:{}", if it.table { "t" } else { "f" }, it.id));
             let (cat, by) = match &answer {
-                Ok(cats) => (cats[i].unwrap_or_else(|| by_name(&it.name)), "model"),
-                Err(_) => (by_name(&it.name), "rules"),
+                Answer::Filed(cats) => (cats[i].unwrap_or_else(|| by_name(&it.name)), "model"),
+                Answer::Garbled => (by_name(&it.name), "garbled"),
+                Answer::Down => (by_name(&it.name), "rules"),
             };
             if it.table {
                 let _ = import::set_category(root, &it.id, Some(cat), by);
@@ -123,9 +156,6 @@ fn run(cfg: &Config, root: &Path) -> usize {
                 shared_files::set_category(root, &it.id, cat, by);
             }
             filed += 1;
-        }
-        if answer.is_err() && cfg.model_configured() {
-            return filed;
         }
     }
 }
@@ -157,6 +187,16 @@ mod tests {
         assert_eq!(by_name("INV-0042.pdf invoice"), "Invoices & payments");
         assert_eq!(by_name("scan0042.jpg"), "Drawings & photos");
         assert_eq!(by_name("scan0042.pdf"), "Other");
+    }
+
+    #[test]
+    fn what_waits_for_the_clerk() {
+        let e = |c: serde_json::Value, by: &str, tries: u64| json!({"category": c, "cat_by": by, "tries": tries});
+        assert_eq!(waiting(&e(json!(null), "", 0), false), Some(false));
+        assert_eq!(waiting(&e(json!("Other"), "rules", 2), false), None, "filed by name: only asked again when a model is there");
+        assert_eq!(waiting(&e(json!("Other"), "rules", 2), true), Some(true));
+        assert_eq!(waiting(&e(json!("Other"), "rules", 3), true), None, "given up on");
+        assert_eq!((waiting(&e(json!("Other"), "model", 0), true), waiting(&e(json!("Other"), "person", 0), true)), (None, None));
     }
 
     #[test]
