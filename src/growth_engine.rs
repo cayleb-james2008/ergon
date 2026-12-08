@@ -1371,7 +1371,7 @@ mod sharing_tests {
         std::fs::create_dir_all(dir.join("workspace")).unwrap();
         std::fs::write(dir.join("workspace/orders.csv"), "promo,total\n,10\n,12\nSHIP,20\n").unwrap();
         let measure = json!({"spec": {"path": "orders.csv", "fn": "avg", "col": "total"}, "baseline_where": [{"col": "promo", "value": ""}], "baseline_rows": 2});
-        save_experiments(&dir, &[GrowthExperiment { id: "e1".into(), batch_id: Some("b".into()), created_by: "ada".into(), measure, ..Default::default() }]).unwrap();
+        save_experiments(&dir, &[GrowthExperiment { id: "e1".into(), title: "Free shipping".into(), batch_id: Some("b".into()), created_by: "ada".into(), measure, ..Default::default() }]).unwrap();
         let cfg = Config { data_dir: dir.clone(), workspace_dir: dir.join("workspace"), memory_path: dir.join("memory.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
         let ctx = crate::ToolCtx { library: std::sync::Arc::new(std::sync::Mutex::new(crate::library::Library::load(&dir))), root_data_dir: dir.clone(), person_id: "ada".into() };
         let record = |promo: &str| crate::execute_tool_full(&cfg, &ctx, "growth_loop", &json!({"action": "record_experiment_result", "experiment_id": "e1", "where": [{"col": "promo", "value": promo}], "verdict": "running"}));
