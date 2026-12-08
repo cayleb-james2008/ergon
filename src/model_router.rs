@@ -327,7 +327,9 @@ pub fn select_model_route(
         .unwrap_or(DataSovereigntyPolicy::Standard);
 
     let local_only_enforced = sov == DataSovereigntyPolicy::LocalOnly;
-    let zdr_enforced = sov == DataSovereigntyPolicy::ZeroRetention || local_only_enforced;
+    // Zero Data Retention is the provider's own setting: it counts only once an administrator has confirmed it for this service.
+    let confirmed = endpoint_url.is_some_and(|u| crate::watch::provider_confirmed(root_data_dir, u, now_millis()));
+    let zdr_enforced = (sov == DataSovereigntyPolicy::ZeroRetention && confirmed) || local_only_enforced;
 
     if local_only_enforced {
         if let Some(url) = endpoint_url.map(str::trim).filter(|s| !s.is_empty()) {
@@ -363,7 +365,7 @@ pub fn select_model_route(
     };
     let reason = if zdr_enforced {
         format!(
-            "routed {} task to {} tier with zero-retention header enforcement",
+            "routed {} task to {} tier; the provider's no-training setting is confirmed",
             complexity.as_str(),
             tier.as_str()
         )
@@ -411,7 +413,10 @@ mod tests {
         .unwrap();
         let r_zdr = select_model_route(&dir, "analysis", Some("https://api.example.com/v1"));
         assert!(r_zdr.allowed);
-        assert!(r_zdr.zdr_enforced);
+        assert!(!r_zdr.zdr_enforced, "a label until an administrator confirms the provider's setting");
+        crate::watch::confirm_provider_no_training(&dir, "https://api.example.com/v1", "Ada", now_millis()).unwrap();
+        assert!(select_model_route(&dir, "analysis", Some("https://api.example.com/v1")).zdr_enforced);
+        assert!(!select_model_route(&dir, "analysis", Some("https://elsewhere.example.org/v1")).zdr_enforced, "confirmed for one service only");
 
         update_routing_policy(&dir, &json!({ "sovereignty_policy": "local_only" })).unwrap();
         let r_blocked = select_model_route(&dir, "draft", Some("https://api.example.com/v1"));

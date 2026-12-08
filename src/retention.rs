@@ -1,6 +1,8 @@
-//! How long chat is kept. An administrator sets the rule through the IT desk (`company/retention.json`);
-//! once an hour Ergon deletes chat older than that for everyone, from the live threads and the archive.
-//! Only chat is covered: what the agents learned from it (memory), files and company records stay.
+//! How long chat, mail copies and files are kept. An administrator sets a rule for each through the IT desk
+//! (`company/retention.json`); once an hour Ergon deletes what is older than that for everyone.
+//! Chat goes from the live threads and the archive, mail copies from the shared routing log (and the customer
+//! text saved in estimate cases), files from everyone's workspace and the company files, with their older copies.
+//! What the agents learned from them (memory) and company records stay.
 
 use crate::tools::atomic_write_bytes;
 use crate::{records, ChatMessage, Config, Person, SharedStore, Store};
@@ -10,18 +12,62 @@ use std::path::{Path, PathBuf};
 
 const DAY_MS: u64 = 86_400_000;
 
+/// What a rule covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Chat,
+    Mail,
+    Files,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 3] = [Kind::Chat, Kind::Mail, Kind::Files];
+
+    /// Reads what an agent wrote; nothing means chat, as before mail and files had rules.
+    pub fn parse(raw: &str) -> Option<Kind> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" | "chat" => Some(Kind::Chat),
+            "mail" | "email" | "emails" => Some(Kind::Mail),
+            "files" | "file" => Some(Kind::Files),
+            _ => None,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Chat => "chat",
+            Kind::Mail => "mail",
+            Kind::Files => "files",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Kind::Chat => "chat_days",
+            Kind::Mail => "mail_days",
+            Kind::Files => "file_days",
+        }
+    }
+}
+
 fn rule_path(root: &Config) -> PathBuf {
     crate::company_db::company_dir(&root.data_dir).join("retention.json")
 }
 
-/// Days of chat the company keeps, or `None` when it keeps everything.
-pub fn chat_days(root: &Config) -> Option<u64> {
-    let v: Value = serde_json::from_slice(&std::fs::read(rule_path(root)).ok()?).ok()?;
-    v["chat_days"].as_u64().filter(|d| *d > 0)
+fn rules(root: &Config) -> Value {
+    std::fs::read(rule_path(root)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}))
 }
 
-pub fn set_chat_days(root: &Config, days: Option<u64>) -> Result<(), String> {
-    atomic_write_bytes(&rule_path(root), json!({"chat_days": days}).to_string().as_bytes()).map_err(|e| e.to_string())
+/// Days the company keeps this kind of data, or `None` when it keeps everything.
+pub fn days(root: &Config, kind: Kind) -> Option<u64> {
+    rules(root)[kind.key()].as_u64().filter(|d| *d > 0)
+}
+
+pub fn set_days(root: &Config, kind: Kind, days: Option<u64>) -> Result<(), String> {
+    lock_file!(rule_path(root));
+    let mut all = rules(root);
+    all[kind.key()] = json!(days);
+    atomic_write_bytes(&rule_path(root), all.to_string().as_bytes()).map_err(|e| e.to_string())
 }
 
 /// Old enough to go. A message with no time, or one carrying a card someone can still answer, stays.
@@ -73,10 +119,40 @@ fn sweep_person(dir: &Path, open: Option<&SharedStore>, cutoff_ms: u64, dry: boo
     gone + sweep_archive(dir, cutoff_ms, dry)
 }
 
-/// Deletes (or with `dry`, only counts) everyone's chat older than `days`. `open` holds the stores the server has loaded.
-pub fn sweep(root: &Config, people: &[Person], open: &HashMap<String, SharedStore>, days: u64, dry: bool) -> usize {
+/// Files in a workspace not changed since the cutoff, deleted unless `dry`. Hidden files and folders are the app's own and stay;
+/// a folder this empties goes too.
+fn sweep_workspace(dir: &Path, cutoff_ms: u64, dry: bool) -> usize {
+    let mut gone = 0;
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(m) = std::fs::symlink_metadata(e.path()) else { continue };
+        if e.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        if m.is_dir() {
+            let n = sweep_workspace(&e.path(), cutoff_ms, dry);
+            gone += n;
+            if n > 0 && !dry {
+                let _ = std::fs::remove_dir(e.path()); // only succeeds when nothing is left in it
+            }
+        } else if m.is_file() {
+            let changed = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
+            if changed.is_some_and(|t| t < cutoff_ms) && (dry || std::fs::remove_file(e.path()).is_ok()) {
+                gone += 1;
+            }
+        }
+    }
+    gone
+}
+
+/// Deletes (or with `dry`, only counts) what is older than `days` of one kind, for everyone.
+/// `open` holds the chat stores the server has loaded.
+pub fn sweep(root: &Config, people: &[Person], open: &HashMap<String, SharedStore>, kind: Kind, days: u64, dry: bool) -> usize {
     let cutoff = records::now_millis().saturating_sub(days * DAY_MS);
-    people.iter().map(|p| sweep_person(&root.person_config(p).data_dir, open.get(&p.id), cutoff, dry)).sum()
+    match kind {
+        Kind::Chat => people.iter().map(|p| sweep_person(&root.person_config(p).data_dir, open.get(&p.id), cutoff, dry)).sum(),
+        Kind::Mail => crate::desk::mail::expire(root, cutoff, dry) + crate::desk::estimating::expire_requests(root, cutoff, dry),
+        Kind::Files => people.iter().map(|p| sweep_workspace(&root.person_config(p).workspace_dir, cutoff, dry)).sum::<usize>() + crate::shared_files::expire(&root.data_dir, cutoff, dry),
+    }
 }
 
 #[cfg(test)]
@@ -109,9 +185,9 @@ mod tests {
         std::fs::write(dir.join("threads-archive.jsonl"), format!("{}\nnot json\n{}\n", archived("a1", 500), archived("a2", 10))).unwrap();
         let open = HashMap::from([("sam".to_string(), Arc::new(Mutex::new(store)))]);
 
-        assert_eq!(sweep(&cfg, std::slice::from_ref(&sam), &open, 90, true), 2, "a dry run only counts");
+        assert_eq!(sweep(&cfg, std::slice::from_ref(&sam), &open, Kind::Chat, 90, true), 2, "a dry run only counts");
         assert_eq!(open["sam"].lock().unwrap().threads[0].messages.len(), 4);
-        assert_eq!(sweep(&cfg, std::slice::from_ref(&sam), &open, 90, false), 2);
+        assert_eq!(sweep(&cfg, std::slice::from_ref(&sam), &open, Kind::Chat, 90, false), 2);
         let left: Vec<String> = open["sam"].lock().unwrap().threads[0].messages.iter().map(|m| m.content.clone()).collect();
         assert_eq!(left, ["old but a card waits", "no time", "last week"]);
         assert_eq!(Store::load(&dir.join("threads.json")).threads[0].messages.len(), 3, "the file matches");
@@ -119,18 +195,43 @@ mod tests {
         assert!(!archive.contains("a1") && archive.contains("a2") && archive.contains("not json"), "{archive}");
         // A person whose store is not loaded is swept from their files.
         std::fs::write(dir.join("threads-archive.jsonl"), archived("a3", 200) + "\n").unwrap();
-        assert_eq!(sweep(&cfg, std::slice::from_ref(&sam), &HashMap::new(), 90, false), 1);
+        assert_eq!(sweep(&cfg, std::slice::from_ref(&sam), &HashMap::new(), Kind::Chat, 90, false), 1);
     }
 
     #[test]
-    fn the_rule_is_read_back_and_zero_means_keep_everything() {
+    fn each_rule_is_read_back_on_its_own_and_zero_means_keep_everything() {
         let root = std::env::temp_dir().join(format!("ergon-retention-rule-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let cfg = Config { data_dir: root.clone(), workspace_dir: root.join("w"), memory_path: root.join("m.md"), model_base_url: String::new(), model_id: String::new(), api_key: None };
-        assert_eq!(chat_days(&cfg), None);
-        set_chat_days(&cfg, Some(90)).unwrap();
-        assert_eq!(chat_days(&cfg), Some(90));
-        set_chat_days(&cfg, None).unwrap();
-        assert_eq!(chat_days(&cfg), None);
+        assert_eq!(Kind::ALL.map(|k| days(&cfg, k)), [None, None, None]);
+        set_days(&cfg, Kind::Chat, Some(90)).unwrap();
+        set_days(&cfg, Kind::Files, Some(730)).unwrap();
+        assert_eq!(Kind::ALL.map(|k| days(&cfg, k)), [Some(90), None, Some(730)], "one rule does not touch another");
+        set_days(&cfg, Kind::Chat, None).unwrap();
+        assert_eq!(Kind::ALL.map(|k| days(&cfg, k)), [None, None, Some(730)]);
+        assert_eq!((Kind::parse(""), Kind::parse("Email"), Kind::parse("files"), Kind::parse("photos")), (Some(Kind::Chat), Some(Kind::Mail), Some(Kind::Files), None));
+    }
+
+    #[test]
+    fn a_workspace_loses_only_files_nobody_changed_since_the_cutoff() {
+        let root = std::env::temp_dir().join(format!("ergon-retention-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("bids/old")).unwrap();
+        std::fs::create_dir_all(root.join(".app")).unwrap();
+        let put = |rel: &str, days_ago: u64| {
+            let f = root.join(rel);
+            std::fs::write(&f, rel).unwrap();
+            std::fs::File::options().write(true).open(&f).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(days_ago * 86_400)).unwrap();
+        };
+        put("bids/old/harbor.txt", 800);
+        put("bids/recent.txt", 5);
+        put("notes.txt", 800);
+        put(".app/state.json", 800);
+        let cutoff = records::now_millis() - 730 * DAY_MS;
+        assert_eq!(sweep_workspace(&root, cutoff, true), 2, "a dry run only counts");
+        assert!(root.join("notes.txt").exists());
+        assert_eq!(sweep_workspace(&root, cutoff, false), 2);
+        assert!(!root.join("notes.txt").exists() && !root.join("bids/old").exists(), "the file and the folder it emptied are gone");
+        assert!(root.join("bids/recent.txt").exists() && root.join(".app/state.json").exists(), "new files and the app's own hidden files stay");
     }
 }
