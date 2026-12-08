@@ -6,7 +6,7 @@ One small server runs everything for a company of about 25 people:
 - **Headscale** is the company's private network. Employees use the normal free Tailscale apps and sign in to `hs.<your domain>`.
 - **Ergon** (the company hub, with the admin console) runs as a Coolify app.
 
-Only the network's sign-in address is open to the internet. Ergon, Coolify, ssh and every other app answer only on the private network.
+Only the network's sign-in address is open to the internet. Ergon, Coolify, ssh and every other app answer only on the private network. A phone or computer that reaches the box's public address without joining the network gets a short page saying how to join (a tiny `ergon-offnet` container; if it cannot start the plain refusal stays).
 
 ## Install
 
