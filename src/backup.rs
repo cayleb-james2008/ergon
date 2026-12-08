@@ -30,6 +30,10 @@ pub const DEFAULT_S3_PREFIX: &str = "ergon-backups";
 // 100 people with a long history keep about 20,000 files; this leaves room for a thousand.
 const MAX_BACKUP_ENTRIES: usize = 1_000_000;
 const MAX_BACKUP_ENTRY_BYTES: usize = 128 * 1024 * 1024;
+/// A file is stored in pieces of this size, each its own zip entry, so memory never follows file size.
+const BACKUP_CHUNK_BYTES: usize = 32 * 1024 * 1024;
+/// The manifest lists every file (about 230 bytes each), so it may outgrow other entries.
+const MAX_MANIFEST_BYTES: usize = 512 * 1024 * 1024;
 /// Restore-side zip-bomb guard on total inflated bytes. Backups themselves are
 /// streamed and have no size cap beyond free disk (ZIP64 past 4 GiB).
 const MAX_BACKUP_TOTAL_BYTES: u64 = 256 * 1024 * 1024 * 1024;
@@ -651,6 +655,15 @@ impl BackupZipEntry {
     }
 }
 
+fn entry_cap(name: &str) -> usize {
+    if name == BACKUP_MANIFEST_NAME { MAX_MANIFEST_BYTES } else { MAX_BACKUP_ENTRY_BYTES }
+}
+
+/// Entry holding piece `i` (the first piece is the file's own entry, so `i` starts at 1) of a file cut in pieces.
+fn chunk_entry_name(rel: &str, i: u32) -> String {
+    format!("chunks/{rel}/{i:06}")
+}
+
 fn le16(b: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes([*b.get(at)?, *b.get(at + 1)?]))
 }
@@ -705,8 +718,8 @@ impl<W: Write> BackupZipWriter<W> {
                 "instance has more than {MAX_BACKUP_ENTRIES} files; backup archive entry limit reached"
             ));
         }
-        if data.len() > MAX_BACKUP_ENTRY_BYTES {
-            return Err(format!("file '{name}' exceeds backup single-file limit"));
+        if data.len() > entry_cap(name) {
+            return Err(format!("backup entry '{name}' is too large"));
         }
         let nb = name.as_bytes();
         if nb.len() > u16::MAX as usize {
@@ -768,6 +781,29 @@ impl<W: Write> BackupZipWriter<W> {
         Ok(())
     }
 
+    /// Streams a file in, `chunk` bytes per entry: the first piece at `name`, the rest at
+    /// `chunks/<rel>/000001`, `000002`... Returns the file's size and SHA-256 over all pieces.
+    fn add_file(&mut self, name: &str, rel: &str, mut src: impl Read, chunk: usize) -> Result<(u64, String), String> {
+        let (mut sha, mut size, mut buf) = (Sha256::new(), 0u64, Vec::new());
+        for i in 0u32.. {
+            buf.clear();
+            (&mut src)
+                .take(chunk as u64)
+                .read_to_end(&mut buf)
+                .map_err(|e| format!("read '{rel}': {e}"))?;
+            if i > 0 && buf.is_empty() {
+                break;
+            }
+            sha.update(&buf);
+            size += buf.len() as u64;
+            self.add(&if i == 0 { name.to_string() } else { chunk_entry_name(rel, i) }, &buf)?;
+            if buf.len() < chunk {
+                break;
+            }
+        }
+        Ok((size, hex_lower(&sha.finalize())))
+    }
+
     fn finish(mut self) -> Result<W, String> {
         let cd_off = self.pos;
         let cd_len = self.central.len() as u64;
@@ -810,6 +846,7 @@ impl<W: Write> BackupZipWriter<W> {
 struct BackupZipReader<R: Read + Seek> {
     src: std::cell::RefCell<R>,
     entries: Vec<BackupZipEntry>,
+    by_name: BTreeMap<String, usize>,
     inflated: std::cell::Cell<u64>,
 }
 
@@ -878,7 +915,7 @@ impl<R: Read + Seek> BackupZipReader<R> {
 
         let count = count as usize;
         let mut entries = Vec::with_capacity(count);
-        let mut seen = HashSet::with_capacity(count);
+        let mut by_name = BTreeMap::new();
         let mut p = 0usize;
         for _ in 0..count {
             if le32(&cd, p) != Some(0x0201_4b50) {
@@ -924,7 +961,7 @@ impl<R: Read + Seek> BackupZipReader<R> {
                     return Err(format!("ZIP entry '{name}' is missing its ZIP64 extra field"));
                 }
             }
-            if !seen.insert(name.clone()) {
+            if by_name.insert(name.clone(), entries.len()).is_some() {
                 return Err(format!("ZIP archive contains duplicate entry '{name}'"));
             }
             entries.push(BackupZipEntry {
@@ -945,16 +982,18 @@ impl<R: Read + Seek> BackupZipReader<R> {
         Ok(Self {
             src: std::cell::RefCell::new(src),
             entries,
+            by_name,
             inflated: std::cell::Cell::new(0),
         })
     }
 
     fn read_entry(&self, entry: &BackupZipEntry) -> Result<Vec<u8>, String> {
-        if entry.uncomp_size > MAX_BACKUP_ENTRY_BYTES as u64 {
+        let cap = entry_cap(&entry.name);
+        if entry.uncomp_size > cap as u64 {
             return Err(format!("archive member '{}' exceeds size limit", entry.name));
         }
         // Stored members are never larger than the cap; deflate adds ~5 bytes per 64 KiB.
-        if entry.comp_size > (MAX_BACKUP_ENTRY_BYTES + MAX_BACKUP_ENTRY_BYTES / 1024) as u64 {
+        if entry.comp_size > (cap + cap / 1024) as u64 {
             return Err(format!("archive member '{}' exceeds size limit", entry.name));
         }
         let mut src = self.src.borrow_mut();
@@ -997,7 +1036,7 @@ impl<R: Read + Seek> BackupZipReader<R> {
         if budget == 0 {
             return Err("backup archive exceeds total expansion cap".to_string());
         }
-        let limit = (MAX_BACKUP_ENTRY_BYTES as u64).min(budget) as usize;
+        let limit = (cap as u64).min(budget) as usize;
         let out = match entry.method {
             0 => {
                 if raw.len() > limit {
@@ -1031,6 +1070,31 @@ impl<R: Read + Seek> BackupZipReader<R> {
         }
         self.inflated.set(self.inflated.get() + out.len() as u64);
         Ok(out)
+    }
+
+    /// Entry names holding the file stored at `archive_path`: that entry, then any `chunks/<rel>/` pieces in order.
+    fn pieces(&self, archive_path: &str, rel: &str) -> Vec<String> {
+        let mut names = vec![archive_path.to_string()];
+        loop {
+            let next = chunk_entry_name(rel, names.len() as u32);
+            if !self.by_name.contains_key(&next) {
+                return names;
+            }
+            names.push(next);
+        }
+    }
+
+    /// Streams a file's pieces, in order and one at a time, to `sink`. Returns the file's size and SHA-256.
+    fn read_file(&self, archive_path: &str, rel: &str, mut sink: impl FnMut(&[u8]) -> Result<(), String>) -> Result<(u64, String), String> {
+        let (mut sha, mut size) = (Sha256::new(), 0u64);
+        for name in self.pieces(archive_path, rel) {
+            let &idx = self.by_name.get(&name).ok_or_else(|| format!("'{name}' is missing from ZIP"))?;
+            let data = self.read_entry(&self.entries[idx])?;
+            sha.update(&data);
+            size += data.len() as u64;
+            sink(&data)?;
+        }
+        Ok((size, hex_lower(&sha.finalize())))
     }
 }
 
@@ -1190,8 +1254,17 @@ fn is_transient_temp_or_lock(file_name: &str) -> bool {
         || low.contains(".ergon-") && low.ends_with(".tmp")
         || low.starts_with(".ergon-restore-stage-")
         || low.starts_with(".ergon-pre-restore-")
+        || low.starts_with("watch-restore-")
         || low == BACKUP_STATE_FILE
         || is_key_material(&low)
+}
+
+/// Top-level names a backup never holds and a restore must leave alone: the backups themselves, and the
+/// downloads that can be fetched again (voice, the document reader, the memory model, the update trial copy).
+/// `models` only ever holds the memory model. Keep in step with the left-out folders in
+/// `collect_snapshot_files` and `build_backup_archive_in_pieces`.
+fn left_in_place(name: &str) -> bool {
+    matches!(name, "backups" | "voice" | "ocr" | "update-check" | "models") || is_transient_temp_or_lock(name)
 }
 
 /// Vault master keys and the first-run setup code never go into an archive:
@@ -1400,12 +1473,22 @@ pub fn build_backup_archive(
     extra_excludes: &[PathBuf],
     dest: &Path,
 ) -> Result<BuiltBackupArchive, String> {
+    build_backup_archive_in_pieces(data_dir, extra_excludes, dest, BACKUP_CHUNK_BYTES)
+}
+
+/// [`build_backup_archive`] with the piece size chosen, so tests can cut small files in pieces.
+fn build_backup_archive_in_pieces(
+    data_dir: &Path,
+    extra_excludes: &[PathBuf],
+    dest: &Path,
+    chunk: usize,
+) -> Result<BuiltBackupArchive, String> {
     let now_ms = records::now_millis();
     let created_at_utc = format_utc_iso(now_ms);
 
-    // The voice folder holds downloaded models and a Python runtime (over 1 GB), all re-downloadable. `update-check`
+    // The voice folder holds downloaded models and a Python runtime (over 1 GB), the memory model 30 MB: all re-downloadable. `update-check`
     // is the scratch copy a new version is tried on, thrown away when the check ends.
-    let mut excluded: Vec<PathBuf> = ["backups", "voice", "update-check"].iter().map(|d| canonical_or_normalized(&data_dir.join(d))).collect();
+    let mut excluded: Vec<PathBuf> = [data_dir.join("backups"), data_dir.join("voice"), data_dir.join("update-check"), crate::embed_model::model_dir(data_dir)].iter().map(|p| canonical_or_normalized(p)).collect();
     for p in extra_excludes {
         excluded.push(canonical_or_normalized(p));
     }
@@ -1425,27 +1508,15 @@ pub fn build_backup_archive(
     let mut manifest_files = Vec::with_capacity(discovered.len());
     let mut total_bytes: u64 = 0;
     for (rel, full_path) in discovered {
-        match std::fs::metadata(&full_path) {
-            Ok(m) if m.len() > MAX_BACKUP_ENTRY_BYTES as u64 => {
-                return Err(format!("file '{rel}' exceeds backup single-file limit"));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            _ => {}
-        }
-        let bytes = match std::fs::read(&full_path) {
-            Ok(b) => b,
+        let src = match std::fs::File::open(&full_path) {
+            Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(format!("read '{}': {e}", full_path.display())),
         };
         let archive_path = format!("data/{rel}");
-        zip.add(&archive_path, &bytes)?;
-        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
-        manifest_files.push(BackupManifestFile {
-            path: rel,
-            archive_path,
-            size_bytes: bytes.len() as u64,
-            sha256: sha256_hex(&bytes),
-        });
+        let (size_bytes, sha256) = zip.add_file(&archive_path, &rel, src, chunk)?;
+        total_bytes = total_bytes.saturating_add(size_bytes);
+        manifest_files.push(BackupManifestFile { path: rel, archive_path, size_bytes, sha256 });
     }
 
     let mut manifest = BackupManifest {
@@ -1459,7 +1530,7 @@ pub fn build_backup_archive(
         manifest_sha256: String::new(),
     };
     manifest.manifest_sha256 = manifest.compute_digest();
-    let manifest_bytes = serde_json::to_vec_pretty(&manifest.to_json())
+    let manifest_bytes = serde_json::to_vec(&manifest.to_json())
         .map_err(|e| format!("serialize backup manifest: {e}"))?;
     // The manifest goes last: it needs every member's digest, and readers find it by name.
     zip.add(BACKUP_MANIFEST_NAME, &manifest_bytes)?;
@@ -1632,8 +1703,8 @@ pub fn verify_backup_archive<R: Read + Seek>(mut src: R) -> BackupVerification {
     };
 
     // Pass 1: Security scan EVERY ZIP entry BEFORE looking at the manifest.
-    let mut entry_map: BTreeMap<String, usize> = BTreeMap::new();
-    for (idx, entry) in reader.entries.iter().enumerate() {
+    let entry_map = &reader.by_name;
+    for entry in &reader.entries {
         if let Err(e) = validate_safe_rel_path(&entry.name) {
             errors.push(format!("unsafe ZIP entry '{}': {e}", entry.name));
         }
@@ -1643,7 +1714,6 @@ pub fn verify_backup_archive<R: Read + Seek>(mut src: R) -> BackupVerification {
                 entry.name
             ));
         }
-        entry_map.insert(entry.name.clone(), idx);
     }
 
     let Some(&manifest_idx) = entry_map.get(BACKUP_MANIFEST_NAME) else {
@@ -1763,28 +1833,25 @@ pub fn verify_backup_archive<R: Read + Seek>(mut src: R) -> BackupVerification {
             errors.push(format!("duplicate manifest path '{}'", mf.path));
             continue;
         }
-        expected_archive_paths.insert(mf.archive_path.clone());
+        expected_archive_paths.extend(reader.pieces(&mf.archive_path, &mf.path));
         summed_bytes = summed_bytes.saturating_add(mf.size_bytes);
 
-        let Some(&idx) = entry_map.get(&mf.archive_path) else {
+        if !entry_map.contains_key(&mf.archive_path) {
             errors.push(format!(
                 "manifest file '{}' (archive '{}') is missing from ZIP",
                 mf.path, mf.archive_path
             ));
             continue;
-        };
-        match reader.read_entry(&reader.entries[idx]) {
-            Ok(data) => {
-                if data.len() as u64 != mf.size_bytes {
+        }
+        match reader.read_file(&mf.archive_path, &mf.path, |_| Ok(())) {
+            Ok((size, actual_sha)) => {
+                if size != mf.size_bytes {
                     errors.push(format!(
                         "file '{}' byte size mismatch (expected {}, got {})",
-                        mf.path,
-                        mf.size_bytes,
-                        data.len()
+                        mf.path, mf.size_bytes, size
                     ));
                     continue;
                 }
-                let actual_sha = sha256_hex(&data);
                 if actual_sha != mf.sha256 {
                     errors.push(format!(
                         "file '{}' SHA-256 mismatch (tampered or corrupted)",
@@ -1865,27 +1932,18 @@ pub fn verify_data_dir_against_manifest(
             errs.push(format!("restored path '{}' is not a regular file", mf.path));
             continue;
         }
-        match std::fs::read(&resolved) {
-            Ok(bytes) => {
-                if bytes.len() as u64 != mf.size_bytes {
-                    errs.push(format!(
-                        "restored file '{}' size mismatch (expected {}, got {})",
-                        mf.path,
-                        mf.size_bytes,
-                        bytes.len()
-                    ));
-                    continue;
-                }
-                let actual = sha256_hex(&bytes);
-                if actual != mf.sha256 {
-                    errs.push(format!(
-                        "restored file '{}' SHA-256 mismatch on disk",
-                        mf.path
-                    ));
-                    continue;
-                }
-                matched += 1;
-            }
+        if meta.len() != mf.size_bytes {
+            errs.push(format!(
+                "restored file '{}' size mismatch (expected {}, got {})",
+                mf.path,
+                mf.size_bytes,
+                meta.len()
+            ));
+            continue;
+        }
+        match sha256_file(&resolved) {
+            Ok(actual) if actual == mf.sha256 => matched += 1,
+            Ok(_) => errs.push(format!("restored file '{}' SHA-256 mismatch on disk", mf.path)),
             Err(e) => errs.push(format!("cannot read restored file '{}': {e}", mf.path)),
         }
     }
@@ -2002,25 +2060,66 @@ fn read_sidecar_sha256(zip_path: &Path) -> Option<String> {
     }
 }
 
+fn read_manifest_json(zip_path: &Path) -> Option<Value> {
+    let file = std::fs::File::open(zip_path).ok()?;
+    let reader = BackupZipReader::open(std::io::BufReader::new(file)).ok()?;
+    let entry = reader.entries.iter().find(|e| e.name == BACKUP_MANIFEST_NAME)?;
+    serde_json::from_slice(&reader.read_entry(entry).ok()?).ok()
+}
+
 fn peek_manifest_meta(zip_path: &Path) -> (Option<String>, Option<usize>) {
-    let Ok(file) = std::fs::File::open(zip_path) else {
+    let Some(v) = read_manifest_json(zip_path) else {
         return (None, None);
     };
-    let Ok(reader) = BackupZipReader::open(std::io::BufReader::new(file)) else {
-        return (None, None);
+    (v["created_at_utc"].as_str().map(str::to_string), v["file_count"].as_u64().map(|n| n as usize))
+}
+
+/// One backup run or rewrite at a time, whoever asks.
+static RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Rewrites a finished backup in place. Each file passes through `keep(path, bytes)`, which gives back the bytes to keep
+/// or `None` to leave the file out. The manifest and digests are rebuilt and the result verified before it replaces the
+/// original, so it restores like any other and keeps its name and date. An error leaves the original as it was.
+pub fn rewrite_backup(zip_path: &Path, keep: &dyn Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> Result<(), String> {
+    let _run = RUN.lock().unwrap_or_else(|e| e.into_inner());
+    let old = BackupManifest::from_json(&read_manifest_json(zip_path).ok_or("not a readable backup")?)?;
+    let src = std::fs::File::open(zip_path).map_err(|e| format!("open '{}': {e}", zip_path.display()))?;
+    let reader = BackupZipReader::open(std::io::BufReader::new(src))?;
+    let mut guard = TempGuard(Some(temp_path_for(zip_path)));
+    let tmp = guard.0.clone().unwrap_or_default();
+    let out = create_owner_only(&tmp).map_err(|e| format!("create backup temp file '{}': {e}", tmp.display()))?;
+    let mut zip = BackupZipWriter::new(std::io::BufWriter::with_capacity(1 << 20, out), old.created_at_ms);
+    let (mut files, mut total_bytes) = (Vec::new(), 0u64);
+    for f in &old.files {
+        let entry = reader.entries.iter().find(|e| e.name == f.archive_path).ok_or_else(|| format!("'{}' is missing from the backup", f.path))?;
+        let Some(bytes) = keep(&f.path, reader.read_entry(entry)?) else { continue };
+        zip.add(&f.archive_path, &bytes)?;
+        total_bytes = total_bytes.saturating_add(bytes.len() as u64);
+        files.push(BackupManifestFile { path: f.path.clone(), archive_path: f.archive_path.clone(), size_bytes: bytes.len() as u64, sha256: sha256_hex(&bytes) });
+    }
+    let mut manifest = BackupManifest { file_count: files.len(), total_bytes, files, manifest_sha256: String::new(), ..old };
+    manifest.manifest_sha256 = manifest.compute_digest();
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest.to_json()).map_err(|e| format!("serialize backup manifest: {e}"))?;
+    zip.add(BACKUP_MANIFEST_NAME, &manifest_bytes)?;
+    let file = zip.finish()?.into_inner().map_err(|e| format!("flush backup archive: {e}"))?;
+    file.sync_all().map_err(|e| format!("fsync backup archive: {e}"))?;
+    drop(file);
+    let check = verify_backup_archive_path(&tmp);
+    if !check.valid {
+        return Err(format!("the rewritten backup did not verify, so the original was kept: {}", check.errors.join("; ")));
+    }
+    commit_temp(&mut guard, zip_path)?;
+    let name = zip_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    atomic_write_bytes(&PathBuf::from(format!("{}.sha256", zip_path.display())), format!("{}  {name}\n", check.archive_sha256).as_bytes()).map_err(|e| format!("write sha256 sidecar: {e}"))
+}
+
+/// Backups in `dir` (regular and pre-restore) that hold a file under `prefix`, a folder inside the data folder
+/// such as "people/lee/".
+pub fn backups_holding(dir: &Path, prefix: &str) -> Vec<BackupListEntry> {
+    let holds = |b: &BackupListEntry| {
+        read_manifest_json(&b.path).is_some_and(|m| m["files"].as_array().into_iter().flatten().any(|f| f["path"].as_str().is_some_and(|p| p.starts_with(prefix))))
     };
-    let Some(entry) = reader.entries.iter().find(|e| e.name == BACKUP_MANIFEST_NAME) else {
-        return (None, None);
-    };
-    let Ok(raw) = reader.read_entry(entry) else {
-        return (None, None);
-    };
-    let Ok(v) = serde_json::from_slice::<Value>(&raw) else {
-        return (None, None);
-    };
-    let created = v["created_at_utc"].as_str().map(str::to_string);
-    let count = v["file_count"].as_u64().map(|n| n as usize);
-    (created, count)
+    list_backups(dir).into_iter().filter(holds).collect()
 }
 
 /// List verified Ergon backup archives inside `backup_dir` (newest first).
@@ -2594,6 +2693,7 @@ pub fn run_backup_with_config(
     explicit_out: Option<&Path>,
 ) -> Result<BackupRunReport, String> {
     cfg.validate()?;
+    let _run = RUN.lock().unwrap_or_else(|e| e.into_inner());
 
     let local_dir = cfg.effective_local_dir(data_dir);
     let mut excludes = vec![local_dir.clone()];
@@ -2836,7 +2936,7 @@ fn dir_has_non_backup_content(dir: &Path) -> bool {
     };
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == "backups" || is_transient_temp_or_lock(&name) {
+        if left_in_place(&name) {
             continue;
         }
         return true;
@@ -2886,14 +2986,146 @@ fn copy_dir_recursive_no_symlinks(src: &Path, dst: &Path) -> Result<(), String> 
     Ok(())
 }
 
+/// Writes `files` out of the archive under `into`, one piece in memory at a time, each checked
+/// against its manifest SHA-256 as it goes and kept inside `into`.
+fn extract_files<R: Read + Seek>(reader: &BackupZipReader<R>, files: &[BackupManifestFile], into: &Path) -> Result<(), String> {
+    let root = std::fs::canonicalize(into).map_err(|e| format!("canonicalize staging dir: {e}"))?;
+    for mf in files {
+        validate_safe_rel_path(&mf.path)?;
+        let dest = sandbox_path_resolving(&root, &mf.path, false)?;
+        if let Some(p) = dest.parent() {
+            std::fs::create_dir_all(p).map_err(|e| format!("create staged dir '{}': {e}", p.display()))?;
+        }
+        let mut out = std::io::BufWriter::new(
+            std::fs::File::create(&dest).map_err(|e| format!("write staged file '{}': {e}", mf.path))?,
+        );
+        let (size, sha) = reader.read_file(&mf.archive_path, &mf.path, |piece| {
+            out.write_all(piece).map_err(|e| format!("write staged file '{}': {e}", mf.path))
+        })?;
+        out.flush().map_err(|e| format!("write staged file '{}': {e}", mf.path))?;
+        if sha != mf.sha256 || size != mf.size_bytes {
+            return Err(format!("SHA-256 verification failed during extraction for '{}'", mf.path));
+        }
+    }
+    Ok(())
+}
+
+/// What a restore drill proved.
+#[derive(Clone, Debug)]
+pub struct DrillReport {
+    pub restored_files: usize,
+    pub restored_bytes: u64,
+    pub archive_files: usize,
+}
+
+/// Restore drill: reads back every file in the backup, then runs the real restore (`restore_picked`,
+/// the code a restore request runs, as the user the service runs as) on a sample of its files into
+/// `scratch`, which first holds old data so the safety snapshot and the swap happen too. The sample is
+/// the biggest file that fits in `budget` bytes (so a file cut in pieces is always tried) plus up to
+/// `extra` more picked by `seed`. Cost is one read of the archive and a few files of disk, however big
+/// the instance is. The caller deletes `scratch`, which belongs inside the data folder.
+pub fn drill_restore(zip: &Path, scratch: &Path, extra: usize, seed: u64, budget: u64) -> Result<DrillReport, String> {
+    std::fs::create_dir_all(scratch).map_err(|e| format!("create scratch folder '{}': {e}", scratch.display()))?;
+    std::fs::write(scratch.join("drill-old-data.txt"), b"data the restore replaces")
+        .map_err(|e| format!("write in scratch folder '{}': {e}", scratch.display()))?;
+    let mut archive_files = 0;
+    let done = restore_picked(zip, scratch, true, |m| {
+        archive_files = m.files.len();
+        let fits: Vec<usize> = (0..archive_files).filter(|&i| m.files[i].size_bytes <= budget).collect();
+        let mut picked: HashSet<usize> = fits.iter().copied().collect();
+        if fits.len() > extra + 1 {
+            picked = fits.iter().copied().max_by_key(|&i| m.files[i].size_bytes).into_iter().collect();
+            let mut x = seed | 1;
+            while picked.len() < extra + 1 {
+                x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                picked.insert(fits[(x >> 33) as usize % fits.len()]);
+            }
+        }
+        m.files = (0..archive_files).filter(|i| picked.contains(i)).map(|i| m.files[i].clone()).collect();
+        m.total_bytes = m.files.iter().map(|f| f.size_bytes).sum();
+    })?;
+    Ok(DrillReport { restored_files: done.restored_files, restored_bytes: done.total_bytes, archive_files })
+}
+
 /// Validate `archive_path` (ZIP integrity, manifest SHA-256, member SHA-256,
-/// zero path-traversal/symlinks), extract into a sibling staging directory,
+/// zero path-traversal/symlinks), extract into a staging directory inside `target_data_dir`,
 /// preserve a pre-restore safety snapshot if `target_data_dir` is non-empty,
-/// atomically swap into `target_data_dir`, and verify every restored file on disk.
+/// swap into `target_data_dir`, and verify every restored file on disk.
 pub fn restore_backup(
     archive_path: &Path,
     target_data_dir: &Path,
     force: bool,
+) -> Result<RestoreSummary, String> {
+    restore_picked(archive_path, target_data_dir, force, |_| {})
+}
+
+/// Moves the staged entries into `target`: the old ones go aside into `old_dir`, the staged ones take
+/// their place, and every move is undone if one fails. Only renames inside `target`, so it works where
+/// the data folder is a mount point or sits in a folder the service cannot write to. What `left_in_place`
+/// names stays where it is.
+fn swap_in(stage_dir: &Path, target: &Path, old_dir: &Path) -> std::io::Result<()> {
+    let names = |dir: &Path, all: bool| -> std::io::Result<Vec<std::ffi::OsString>> {
+        let mut v: Vec<_> = std::fs::read_dir(dir)?
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| all || !left_in_place(&n.to_string_lossy()))
+            .collect();
+        v.sort();
+        Ok(v)
+    };
+    let (old, new) = (names(target, false)?, names(stage_dir, true)?);
+    std::fs::create_dir_all(old_dir)?;
+    let (mut aside, mut placed) = (Vec::new(), Vec::new());
+    let mut step = || -> std::io::Result<()> {
+        for n in &old {
+            std::fs::rename(target.join(n), old_dir.join(n))?;
+            aside.push(n.clone());
+        }
+        for n in &new {
+            std::fs::rename(stage_dir.join(n), target.join(n))?;
+            placed.push(n.clone());
+        }
+        Ok(())
+    };
+    let moved = step();
+    if moved.is_err() {
+        for n in placed.iter().rev() {
+            let _ = std::fs::rename(target.join(n), stage_dir.join(n));
+        }
+        for n in aside.iter().rev() {
+            let _ = std::fs::rename(old_dir.join(n), target.join(n));
+        }
+    }
+    moved
+}
+
+/// Last resort where renames are refused (a Windows folder held open): empty `target` of everything
+/// but what `left_in_place` names (the staging folder is one), then copy the staged files in.
+fn copy_over(stage_dir: &Path, target: &Path) -> Result<(), String> {
+    for entry in std::fs::read_dir(target).map_err(|e| format!("read dir '{}': {e}", target.display()))?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if left_in_place(&name) {
+            continue;
+        }
+        let p = entry.path();
+        if entry.file_type().is_ok_and(|ft| ft.is_dir()) {
+            let _ = std::fs::remove_dir_all(&p);
+        } else {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+    copy_dir_recursive_no_symlinks(stage_dir, target)
+}
+
+/// The restore behind `restore_backup` and the weekly drill. `pick` may cut the manifest down to the files
+/// to restore (the drill's sample); the restore, its checks and its summary then cover just those.
+/// Staging and swapping happen inside `target_data_dir`, never beside it or by renaming it, so the service
+/// needs write access to the data folder and nothing else.
+fn restore_picked(
+    archive_path: &Path,
+    target_data_dir: &Path,
+    force: bool,
+    pick: impl FnOnce(&mut BackupManifest),
 ) -> Result<RestoreSummary, String> {
     // 1. Verify the whole archive BEFORE touching target_data_dir. Streamed:
     // members are read one at a time from disk, never the whole archive.
@@ -2909,16 +3141,11 @@ pub fn restore_backup(
             verification.errors.join("; ")
         ));
     }
-    let manifest = verification
+    let mut manifest = verification
         .manifest
         .ok_or("verified archive missing parsed manifest")?;
+    pick(&mut manifest);
     let reader = BackupZipReader::open(open_archive()?)?;
-    let entry_map: BTreeMap<&str, usize> = reader
-        .entries
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (e.name.as_str(), i))
-        .collect();
 
     // 2. Check non-empty target directory policy.
     let target_exists = target_data_dir.exists();
@@ -2930,7 +3157,8 @@ pub fn restore_backup(
         ));
     }
 
-    // 3. Prepare sibling temp staging directory (same parent => atomic rename).
+    // 3. Prepare the staging directory inside the target (same volume => cheap renames, and no write
+    // access needed to the folder around it: in the Docker image that folder is the root-owned `/`).
     let target_abs = if target_data_dir.is_absolute() {
         target_data_dir.to_path_buf()
     } else {
@@ -2938,50 +3166,32 @@ pub fn restore_backup(
             .map_err(|e| format!("current_dir: {e}"))?
             .join(target_data_dir)
     };
-    let parent_dir = target_abs
-        .parent()
-        .ok_or("target data directory has no parent directory")?;
-    std::fs::create_dir_all(parent_dir)
-        .map_err(|e| format!("create parent directory '{}': {e}", parent_dir.display()))?;
+    std::fs::create_dir_all(&target_abs)
+        .map_err(|e| format!("create data directory '{}': {e}", target_abs.display()))?;
 
     let now_ms = records::now_millis();
     let seq = BACKUP_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
-    let stage_dir = parent_dir.join(format!(".ergon-restore-stage-{pid}-{now_ms}-{seq}"));
-    std::fs::create_dir_all(&stage_dir)
-        .map_err(|e| format!("create staging directory: {e}"))?;
+    let stage_dir = target_abs.join(format!(".ergon-restore-stage-{pid}-{now_ms}-{seq}"));
+    let old_dir = target_abs.join(format!(".ergon-pre-restore-old-{pid}-{now_ms}-{seq}"));
 
-    // RAII cleanup guard for staging directory if anything fails before swap.
-    struct DirCleanup(Option<PathBuf>);
+    // RAII cleanup: the staging folder always goes; a target this call created goes too if it stays empty.
+    struct DirCleanup(Vec<PathBuf>, Option<PathBuf>);
     impl Drop for DirCleanup {
         fn drop(&mut self) {
-            if let Some(ref p) = self.0 {
+            for p in &self.0 {
                 let _ = std::fs::remove_dir_all(p);
+            }
+            if let Some(ref p) = self.1 {
+                let _ = std::fs::remove_dir(p);
             }
         }
     }
-    let mut stage_guard = DirCleanup(Some(stage_dir.clone()));
+    let mut cleanup = DirCleanup(vec![stage_dir.clone()], (!target_exists).then(|| target_abs.clone()));
+    std::fs::create_dir_all(&stage_dir).map_err(|e| format!("create staging directory: {e}"))?;
 
     // 4. Extract every verified manifest file into stage_dir with strict confinement.
-    let canonical_stage = std::fs::canonicalize(&stage_dir)
-        .map_err(|e| format!("canonicalize staging dir: {e}"))?;
-    for mf in &manifest.files {
-        validate_safe_rel_path(&mf.path)?;
-        let &idx = entry_map
-            .get(mf.archive_path.as_str())
-            .ok_or_else(|| format!("missing entry '{}'", mf.archive_path))?;
-        let data = reader.read_entry(&reader.entries[idx])?;
-        if sha256_hex(&data) != mf.sha256 {
-            return Err(format!("SHA-256 verification failed during extraction for '{}'", mf.path));
-        }
-        let dest = sandbox_path_resolving(&canonical_stage, &mf.path, false)?;
-        if let Some(p) = dest.parent() {
-            std::fs::create_dir_all(p)
-                .map_err(|e| format!("create staged dir '{}': {e}", p.display()))?;
-        }
-        std::fs::write(&dest, &data)
-            .map_err(|e| format!("write staged file '{}': {e}", mf.path))?;
-    }
+    extract_files(&reader, &manifest.files, &stage_dir)?;
 
     // Verify every file inside stage_dir BEFORE swapping!
     if let Err(errs) = verify_data_dir_against_manifest(&stage_dir, &manifest) {
@@ -3012,62 +3222,31 @@ pub fn restore_backup(
     // Backups never contain vault keys, so keep the keys already on disk.
     let kept_keys = if target_exists { collect_key_material(&target_abs) } else { Vec::new() };
 
-    // 6. Atomic swap into target_data_dir (preserving existing backups/ directory).
-    if !target_exists {
-        std::fs::rename(&stage_dir, &target_abs)
-            .map_err(|e| format!("atomic swap into '{}': {e}", target_abs.display()))?;
-        stage_guard.0 = None;
-    } else {
-        let old_dir = parent_dir.join(format!(".ergon-pre-restore-old-{pid}-{now_ms}-{seq}"));
-        match std::fs::rename(&target_abs, &old_dir) {
-            Ok(()) => {
-                if let Err(e) = std::fs::rename(&stage_dir, &target_abs) {
-                    // Roll back immediately on swap failure.
-                    let _ = std::fs::rename(&old_dir, &target_abs);
-                    return Err(format!("atomic swap into '{}' failed: {e}", target_abs.display()));
-                }
-                stage_guard.0 = None;
-                // Carry over existing backups/ directory (including pre-restore snapshot).
-                let old_backups = old_dir.join("backups");
-                let new_backups = target_abs.join("backups");
-                if old_backups.exists()
-                    && !new_backups.exists()
-                    && std::fs::rename(&old_backups, &new_backups).is_err()
-                {
-                    let _ = copy_dir_recursive_no_symlinks(&old_backups, &new_backups);
-                }
-                let _ = std::fs::remove_dir_all(&old_dir);
-            }
-            Err(_) => {
-                // Fallback for environments (e.g. open directory handle on Windows)
-                // where renaming target_abs directly is rejected by the OS:
-                // clear non-backup entries in target_abs, then copy staged files cleanly.
-                if let Ok(rd) = std::fs::read_dir(&target_abs) {
-                    for entry in rd.flatten() {
-                        let name = entry.file_name().to_string_lossy().into_owned();
-                        if name == "backups" {
-                            continue;
-                        }
-                        let p = entry.path();
-                        if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
-                            let _ = std::fs::remove_dir_all(&p);
-                        } else {
-                            let _ = std::fs::remove_file(&p);
-                        }
-                    }
-                }
-                copy_dir_recursive_no_symlinks(&stage_dir, &target_abs)?;
-            }
-        }
-    }
-
-    for (rel, bytes) in &kept_keys {
+    // 6. Swap into target_data_dir (preserving existing backups/ directory).
+    let swapped = swap_in(&stage_dir, &target_abs, &old_dir)
+        .map_err(|e| format!("swap into '{}': {e}", target_abs.display()))
+        .or_else(|e| {
+            eprintln!("ergon: restore: {e}; copying the files in instead");
+            copy_over(&stage_dir, &target_abs)
+        });
+    // Keys go back even when the swap failed half way: nothing else holds them.
+    let keys_back = kept_keys.iter().try_for_each(|(rel, bytes)| {
         let dest = target_abs.join(rel);
-        if !dest.exists() {
-            atomic_write_bytes_with_mode(&dest, bytes, Some(0o600))
-                .map_err(|e| format!("keep vault key '{}': {e}", rel.display()))?;
+        if dest.exists() {
+            return Ok(());
         }
+        atomic_write_bytes_with_mode(&dest, bytes, Some(0o600))
+            .map_err(|e| format!("keep vault key '{}': {e}", rel.display()))
+    });
+    // The old files go only after a swap that worked; if an undo ever fails they stay here for a person to find.
+    if swapped.is_ok() {
+        let _ = std::fs::remove_dir_all(&old_dir);
+    } else {
+        let _ = std::fs::remove_dir(&old_dir);
     }
+    swapped?;
+    keys_back?;
+    cleanup.1 = None;
 
     // 7. Post-restore verification of every file on disk inside target_data_dir!
     let verified_count = verify_data_dir_against_manifest(&target_abs, &manifest).map_err(|e| {
@@ -3185,6 +3364,37 @@ mod tests {
     }
 
     #[test]
+    fn a_rewrite_drops_and_changes_files_keeps_the_date_and_leaves_the_original_if_it_cannot_finish() {
+        let root = scratch("rewrite");
+        let data = root.join("data");
+        std::fs::create_dir_all(data.join("people/lee")).unwrap();
+        std::fs::write(data.join("people/lee/a.txt"), "lee's").unwrap();
+        std::fs::write(data.join("notes.json"), "[\"Lee\"]").unwrap();
+        std::fs::write(data.join("keep.txt"), "kept").unwrap();
+        let zip = root.join("ergon-backup-20260101-000000-000Z.zip");
+        build_backup_archive(&data, &[], &zip).unwrap();
+        let made = read_manifest_json(&zip).unwrap();
+        rewrite_backup(&zip, &|rel, bytes| match rel {
+            r if r.starts_with("people/lee/") => None,
+            "notes.json" => Some(b"[\"a former team member\"]".to_vec()),
+            _ => Some(bytes),
+        })
+        .unwrap();
+        let (check, now) = (verify_backup_archive_path(&zip), read_manifest_json(&zip).unwrap());
+        assert!(check.valid, "{:?}", check.errors);
+        assert_eq!(now["file_count"], 2);
+        assert_eq!(now["created_at_ms"], made["created_at_ms"], "it keeps its date");
+        assert_eq!(backup_sha256(&zip).unwrap(), check.archive_sha256, "the checksum file is renewed");
+        assert!(backups_holding(&root, "people/lee/").is_empty());
+        // Not a backup: refused, and the file is as it was.
+        let junk = root.join("ergon-backup-20260101-000001-000Z.zip");
+        std::fs::write(&junk, b"not a zip").unwrap();
+        assert!(rewrite_backup(&junk, &|_, b| Some(b)).is_err());
+        assert_eq!(std::fs::read(&junk).unwrap(), b"not a zip");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn failed_build_leaves_no_archive_and_crash_temps_are_swept() {
         let root = scratch("crash");
         let data = root.join("data");
@@ -3192,14 +3402,12 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir_all(&out).unwrap();
         std::fs::write(data.join("ok.txt"), "fine").unwrap();
-        // Sparse file over the single-file cap: the build fails partway through.
-        let big = std::fs::File::create(data.join("zz-big.bin")).unwrap();
-        big.set_len(MAX_BACKUP_ENTRY_BYTES as u64 + 1).unwrap();
-        drop(big);
+        // A folder where the archive must be renamed in: the build fails at its very last step.
         let dest = out.join("ergon-backup-20260101-000000-000Z.zip");
+        std::fs::create_dir_all(dest.join("in-the-way")).unwrap();
         assert!(build_backup_archive(&data, &[], &dest).is_err());
-        assert!(!dest.exists());
-        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "temp file left behind");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "temp file left behind");
+        std::fs::remove_dir_all(&dest).unwrap();
 
         // What a kill -9 leaves: a stale temp from a dead run, plus one from a live run.
         let stale = out.join(format!("{TEMP_PREFIX}1-1-ergon-backup-x.zip.part"));
@@ -3213,12 +3421,244 @@ mod tests {
         assert!(list_backups(&out).is_empty());
         assert!(prune_backups_in_dir(&out, 1).is_empty());
 
-        std::fs::remove_file(data.join("zz-big.bin")).unwrap();
         build_backup_archive(&data, &[], &dest).unwrap();
         assert!(!stale.exists() && !old_style.exists());
         assert!(live.exists(), "a fresh temp may belong to a running backup");
         assert_eq!(list_backups(&out).len(), 1);
         assert!(verify_backup_archive_path(&dest).valid);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn downloaded_models_are_not_backed_up_but_company_files_are() {
+        let root = scratch("models");
+        let data = root.join("data");
+        for (dir, name) in [("models/embed", "model.safetensors"), ("voice/models", "model.onnx"), ("company", "notes.md")] {
+            std::fs::create_dir_all(data.join(dir)).unwrap();
+            std::fs::write(data.join(dir).join(name), "x").unwrap();
+        }
+        let built = build_backup_archive(&data, &[], &root.join("ergon-backup-20260101-000000-000Z.zip")).unwrap();
+        let paths: Vec<&str> = built.manifest.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.iter().any(|p| p.ends_with("notes.md")) && !paths.iter().any(|p| p.contains("models")), "{paths:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn noise(len: usize, seed: u8) -> Vec<u8> {
+        (0..len).map(|i| (i as u32).wrapping_mul(2_654_435_761).rotate_left(seed as u32) as u8 ^ seed).collect()
+    }
+
+    fn data_dir_with(files: &[(&str, Vec<u8>)]) -> (PathBuf, PathBuf) {
+        let root = scratch("pieces");
+        let data = root.join("data");
+        for (rel, bytes) in files {
+            let p = data.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        }
+        (root, data)
+    }
+
+    #[test]
+    fn files_over_the_piece_size_are_cut_in_pieces_and_restore_whole() {
+        let files: Vec<(&str, Vec<u8>)> = vec![
+            ("empty.bin", vec![]),
+            ("exact.bin", noise(1000, 1)),
+            ("over.bin", noise(1001, 2)),
+            ("twice.bin", noise(2000, 3)),
+            ("deep/dir/many.bin", noise(3500, 4)),
+            ("small.txt", b"hello".to_vec()),
+        ];
+        let (root, data) = data_dir_with(&files);
+        let dest = root.join("b.zip");
+        build_backup_archive_in_pieces(&data, &[], &dest, 1000).unwrap();
+        let v = verify_backup_archive_path(&dest);
+        assert!(v.valid, "{:?}", v.errors);
+
+        let r = BackupZipReader::open(std::fs::File::open(&dest).unwrap()).unwrap();
+        let has = |n: &str| r.by_name.contains_key(n);
+        assert!(has("data/exact.bin") && !has("chunks/exact.bin/000001"), "a file of exactly one piece gets no empty second piece");
+        assert!(has("chunks/over.bin/000001") && !has("chunks/over.bin/000002"));
+        assert!(has("chunks/twice.bin/000001") && !has("chunks/twice.bin/000002"));
+        assert!(has("chunks/deep/dir/many.bin/000003") && !has("chunks/deep/dir/many.bin/000004"));
+        assert!(!has("chunks/small.txt/000001") && !has("chunks/empty.bin/000001"));
+
+        let restored = root.join("restored");
+        let sum = restore_backup(&dest, &restored, false).unwrap();
+        assert_eq!(sum.restored_files, files.len());
+        for (rel, bytes) in &files {
+            assert_eq!(&std::fs::read(restored.join(rel)).unwrap(), bytes, "{rel} came back different");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_damaged_or_missing_piece_never_restores() {
+        let (root, data) = data_dir_with(&[("big.bin", noise(3500, 9))]);
+        let dest = root.join("b.zip");
+        build_backup_archive_in_pieces(&data, &[], &dest, 1000).unwrap();
+
+        // One byte flipped inside the second piece.
+        let r = BackupZipReader::open(std::fs::File::open(&dest).unwrap()).unwrap();
+        let e = &r.entries[r.by_name["chunks/big.bin/000001"]];
+        let at = (e.local_offset + 30 + e.name.len() as u64 + e.comp_size / 2) as usize;
+        let mut bytes = std::fs::read(&dest).unwrap();
+        bytes[at] ^= 0xFF;
+        let damaged = root.join("damaged.zip");
+        std::fs::write(&damaged, &bytes).unwrap();
+        let v = verify_backup_archive_path(&damaged);
+        assert!(!v.valid && v.errors.iter().any(|e| e.contains("chunks/big.bin/000001")), "{:?}", v.errors);
+        let target = root.join("target");
+        let err = restore_backup(&damaged, &target, false).unwrap_err();
+        assert!(err.contains("failed verification") && !target.exists(), "{err}");
+
+        // The second piece left out, the third kept: the file is short and the third piece is an orphan.
+        let whole = noise(3500, 9);
+        let mut w = BackupZipWriter::new(std::io::Cursor::new(Vec::new()), 1_700_000_000_000);
+        w.add("data/big.bin", &whole[..1000]).unwrap();
+        w.add("chunks/big.bin/000002", &whole[2000..3000]).unwrap();
+        w.add("chunks/big.bin/000003", &whole[3000..]).unwrap();
+        let mut m = BackupManifest {
+            schema: BACKUP_MANIFEST_SCHEMA.into(),
+            ergon_version: "t".into(),
+            created_at_utc: "t".into(),
+            created_at_ms: 1,
+            file_count: 1,
+            total_bytes: 3500,
+            files: vec![BackupManifestFile { path: "big.bin".into(), archive_path: "data/big.bin".into(), size_bytes: 3500, sha256: sha256_hex(&whole) }],
+            manifest_sha256: String::new(),
+        };
+        m.manifest_sha256 = m.compute_digest();
+        w.add(BACKUP_MANIFEST_NAME, &serde_json::to_vec(&m.to_json()).unwrap()).unwrap();
+        let v = verify_backup_archive(std::io::Cursor::new(w.finish().unwrap().into_inner()));
+        let all = v.errors.join(" | ");
+        assert!(!v.valid && all.contains("byte size mismatch") && all.contains("unmanifested entry 'chunks/big.bin/000002'"), "{all}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restore_drill_restores_a_sample_and_notices_a_damaged_backup() {
+        let mut files: Vec<(String, Vec<u8>)> = (0..40).map(|i| (format!("p{}/f{i}.txt", i % 4), noise(100 + i, i as u8))).collect();
+        files.push(("workspace/big.bin".into(), noise(4500, 7)));
+        let refs: Vec<(&str, Vec<u8>)> = files.iter().map(|(a, b)| (a.as_str(), b.clone())).collect();
+        let (root, data) = data_dir_with(&refs);
+        let dest = root.join("b.zip");
+        build_backup_archive_in_pieces(&data, &[], &dest, 1000).unwrap();
+
+        let scratch_dir = root.join("drill");
+        let rep = drill_restore(&dest, &scratch_dir, 5, 42, u64::MAX).unwrap();
+        assert_eq!((rep.restored_files, rep.archive_files), (6, 41));
+        assert_eq!(std::fs::read(scratch_dir.join("workspace/big.bin")).unwrap(), noise(4500, 7), "the piece-cut file is always in the sample");
+        assert!(rep.restored_bytes >= 4500 && std::fs::read_dir(scratch_dir.join("p0")).unwrap().count() < 10, "a sample, not everything");
+        assert!(!scratch_dir.join("drill-old-data.txt").exists(), "the old data was swapped out, as in a real restore");
+        let safety = std::fs::read_dir(scratch_dir.join("backups")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains("pre-restore"));
+        assert!(safety, "the drill took the safety snapshot a real restore takes");
+        assert!(std::fs::read_dir(&scratch_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".ergon-")), "no work folders left");
+
+        // A budget below the big file's size leaves it out; a sample as big as the archive restores everything.
+        let _ = std::fs::remove_dir_all(&scratch_dir);
+        let rep = drill_restore(&dest, &scratch_dir, 5, 43, 1000).unwrap();
+        assert_eq!(rep.restored_files, 6);
+        assert!(!scratch_dir.join("workspace/big.bin").exists());
+        let _ = std::fs::remove_dir_all(&scratch_dir);
+        assert_eq!(drill_restore(&dest, &scratch_dir, 100, 1, u64::MAX).unwrap().restored_files, 41);
+
+        let mut bytes = std::fs::read(&dest).unwrap();
+        bytes[100] ^= 0xFF;
+        std::fs::write(&dest, bytes).unwrap();
+        let _ = std::fs::remove_dir_all(&scratch_dir);
+        assert!(drill_restore(&dest, &scratch_dir, 5, 42, u64::MAX).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn swap_dirs(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("ergon-swap-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (target, stage) = (root.join("data"), root.join("data/.ergon-restore-stage-1"));
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::create_dir_all(target.join("backups")).unwrap();
+        std::fs::write(target.join("backups/b.zip"), "backup").unwrap();
+        std::fs::write(target.join(".vault.key"), "key").unwrap();
+        (root, target, stage)
+    }
+
+    #[test]
+    fn restoring_into_a_new_folder_creates_it_and_leaves_no_work_folders() {
+        let (root, data) = data_dir_with(&[("workspace/a.txt", b"alpha".to_vec())]);
+        let dest = root.join("b.zip");
+        build_backup_archive(&data, &[], &dest).unwrap();
+        let fresh = root.join("not-there-yet/data");
+        let done = restore_backup(&dest, &fresh, false).unwrap();
+        assert!(done.verified_on_disk && done.pre_restore_snapshot.is_none());
+        assert_eq!(std::fs::read(fresh.join("workspace/a.txt")).unwrap(), b"alpha");
+        assert_eq!(std::fs::read_dir(&fresh).unwrap().count(), 1, "only the restored files");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_restore_leaves_the_downloaded_folders_the_backup_never_holds() {
+        // Backups skip these (they can be downloaded again), so a restore must not delete them.
+        let kept = ["voice/models/model.onnx", "models/embed/model.safetensors", "ocr/engine.bin", "update-check/copy.txt"];
+        let (root, data) = data_dir_with(&[("workspace/a.txt", b"alpha".to_vec())]);
+        let dest = root.join("b.zip");
+        build_backup_archive(&data, &[], &dest).unwrap();
+        for rel in kept {
+            std::fs::create_dir_all(data.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(data.join(rel), "big download").unwrap();
+        }
+        std::fs::write(data.join("workspace/a.txt"), "damaged").unwrap();
+        restore_backup(&dest, &data, true).unwrap();
+        assert_eq!(std::fs::read(data.join("workspace/a.txt")).unwrap(), b"alpha");
+        for rel in kept {
+            assert!(data.join(rel).is_file(), "{rel} was deleted by the restore");
+        }
+        assert!(!dir_has_non_backup_content(&root.join("only-downloads")), "no folder is no data");
+        std::fs::create_dir_all(root.join("only-downloads/voice")).unwrap();
+        assert!(!dir_has_non_backup_content(&root.join("only-downloads")), "downloads alone are not data worth a safety snapshot");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_swap_that_cannot_finish_puts_the_old_files_back() {
+        use std::os::unix::fs::PermissionsExt;
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root ignores folder permissions; CI runs this as a normal user
+        }
+        let (root, target, stage) = swap_dirs("undo");
+        std::fs::write(target.join("a.txt"), "old a").unwrap();
+        std::fs::create_dir_all(target.join("z")).unwrap();
+        std::fs::write(target.join("z/inner.txt"), "old z").unwrap();
+        std::fs::write(stage.join("a.txt"), "new a").unwrap();
+        std::fs::write(stage.join("b.txt"), "new b").unwrap();
+        // A folder that cannot be moved to a new parent stops the swap after `a.txt` has already gone aside.
+        std::fs::set_permissions(target.join("z"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let swapped = swap_in(&stage, &target, &target.join(".ergon-pre-restore-old-1"));
+        std::fs::set_permissions(target.join("z"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(swapped.is_err());
+        assert_eq!(std::fs::read_to_string(target.join("a.txt")).unwrap(), "old a");
+        assert_eq!(std::fs::read_to_string(target.join("z/inner.txt")).unwrap(), "old z");
+        assert!(!target.join("b.txt").exists());
+        assert_eq!(std::fs::read_to_string(stage.join("b.txt")).unwrap(), "new b", "the staged files are still staged");
+        assert_eq!(std::fs::read_to_string(target.join("backups/b.zip")).unwrap(), "backup");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copying_in_keeps_the_staging_folder_backups_and_keys() {
+        // Where renames are refused the staged files are copied in. The staging folder sits inside the
+        // data folder, so emptying the data folder must not empty it too (the whole restore would be lost).
+        let (root, target, stage) = swap_dirs("copy");
+        std::fs::write(target.join("old.txt"), "old").unwrap();
+        std::fs::create_dir_all(target.join("olddir")).unwrap();
+        std::fs::write(target.join("olddir/x.txt"), "old x").unwrap();
+        std::fs::create_dir_all(stage.join("sub")).unwrap();
+        std::fs::write(stage.join("sub/new.txt"), "new").unwrap();
+        copy_over(&stage, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("sub/new.txt")).unwrap(), "new");
+        assert!(!target.join("old.txt").exists() && !target.join("olddir").exists());
+        assert!(stage.join("sub/new.txt").is_file(), "the staging folder survives until the restore is done");
+        assert_eq!(std::fs::read_to_string(target.join("backups/b.zip")).unwrap(), "backup");
+        assert_eq!(std::fs::read_to_string(target.join(".vault.key")).unwrap(), "key");
         let _ = std::fs::remove_dir_all(&root);
     }
 

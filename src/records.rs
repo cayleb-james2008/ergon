@@ -592,7 +592,7 @@ pub fn refresh_waiting_saves(cfg: &Config, thread_id: &str) -> Vec<String> {
 /// for a real answer. Returns how many were set aside.
 pub fn set_aside_unanswered(person_data_dir: &Path, now: u64) -> usize {
     const DAY: u64 = 86_400_000;
-    const STAY: [&str; 10] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "needs_review", "growth_winner"];
+    const STAY: [&str; 11] = ["security_notice", "security", "phish_hold", "it_finding", "budget_gate", "checkpoint", "estimate_signoff", "estimate_question", "change_packet", "needs_review", "growth_winner"];
     with_records_lock(person_data_dir, || {
         let mut items = load_decisions(person_data_dir);
         let (mut n, mut changed) = (0, false);
@@ -636,7 +636,7 @@ pub fn edit_pending_draft(person_data_dir: &Path, id: &str, new_body: &str) -> R
         let mut items = load_decisions(person_data_dir);
         let d = items.iter_mut().find(|d| d["id"].as_str() == Some(id)).ok_or("decision not found")?;
         let old = d["payload"]["body"].as_str().ok_or("this one has no message text to change")?.to_string();
-        if d["kind"] != "connector_delivery" || d["status"] != "pending" {
+        if !matches!(d["kind"].as_str(), Some("connector_delivery" | "change_packet")) || d["status"] != "pending" {
             return Err("only a message still waiting for your yes can be changed".to_string());
         }
         d["payload"]["body"] = json!(new_body);
@@ -942,9 +942,10 @@ pub fn build_brief(cfg: &Config, person_name: &str, suite: &Suite, library: &Lib
     // A run that parked a decision ended, but its job waits on the person: not finished until the
     // decision is settled. That job is the first to end in its chat after the question was put;
     // holding the whole chat instead hid everything behind one forgotten yes.
+    // A job whose yes was answered No did not happen, so it is not "done for you" either.
     let waiting: Vec<usize> = decisions
         .iter()
-        .filter(|d| d["status"].as_str() == Some("pending"))
+        .filter(|d| matches!(d["status"].as_str(), Some("pending" | "denied")))
         .filter_map(|d| {
             let thread = d["thread_id"].as_str().filter(|t| !t.is_empty())?;
             let asked = d["ts"].as_u64().unwrap_or(0);

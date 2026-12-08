@@ -4978,10 +4978,35 @@ pub fn invoke_connector(
     invoke_connector_as(cfg, connector_id, payload, attachment_rel, thread_id, false)
 }
 
+/// Deliver on a yes the caller already holds: one card that a person approved names this exact send among its steps
+/// (the estimator's change packet). The connector keeps asking for everything else; the egress checks still apply.
+pub fn invoke_approved(cfg: &Config, connector_id: &str, payload: &Value, attachment_rel: Option<&str>) -> Result<DeliveryLog, String> {
+    let connector = load_connector(&cfg.data_dir, connector_id)?;
+    if !connector.enabled {
+        return Err(format!("connector '{}' is disabled", connector.name));
+    }
+    if connector.kind == "smtp_relay" {
+        execute_smtp_delivery(cfg, &connector, payload, attachment_rel, "", None)
+    } else {
+        execute_http_delivery(cfg, &connector, payload, "", None)
+    }
+}
+
 /// Same as [`invoke_connector`] for a call the model made with the
 /// `invoke_connector` tool: mail it sends is held for a person's approval,
 /// even on a connector set to send without one, unless that person has since
 /// chosen not to be asked about plain mail to that one recipient (`trust`).
+/// "po PO-7, item chair, qty 3" for a flat payload of plain values; None for anything bigger or nested.
+fn row_fields(payload: &Value) -> Option<String> {
+    let obj = payload.as_object().filter(|o| !o.is_empty() && o.len() <= 8)?;
+    let parts: Option<Vec<String>> = obj.iter().map(|(k, v)| match v {
+        Value::String(t) if t.len() <= 40 => Some(format!("{k} {t}")),
+        Value::Number(_) | Value::Bool(_) => Some(format!("{k} {v}")),
+        _ => None,
+    }).collect();
+    parts.map(|p| p.join(", "))
+}
+
 pub fn invoke_connector_for_agent(
     cfg: &Config,
     connector_id: &str,
@@ -5096,6 +5121,9 @@ fn invoke_connector_as(
             format!("Send the email \"{}\" to {}", crate::truncate(subject, 120), crate::truncate(&to, 120))
         } else if let Some(t) = safe_payload["approval_summary"].as_str() {
             crate::truncate(t, 160).to_string()
+        } else if let Some(fields) = row_fields(&safe_payload) {
+            // A row going to an app: show the row's own values so five cards are not five identical lines.
+            format!("Send to {}: {}", connector.name.trim_start_matches("Web app route "), crate::truncate(&fields, 120))
         } else {
             format!(
                 "Send outbound {} via \"{}\" ({})",

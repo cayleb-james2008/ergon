@@ -117,8 +117,8 @@ fn normalize_category(raw: &str) -> Result<String, (u16, String)> {
 
 fn normalize_scope(raw: &str) -> Result<String, (u16, String)> {
     let s = raw.trim().to_ascii_lowercase();
-    if s == "company" {
-        return Ok("company".to_string());
+    if s == "company" || s == "managers" {
+        return Ok(s);
     }
     if let Some(role_name) = s.strip_prefix("role:") {
         let Some(r) = Role::parse_strict(role_name) else {
@@ -138,7 +138,7 @@ fn normalize_scope(raw: &str) -> Result<String, (u16, String)> {
     }
     Err((
         400,
-        "invalid scope: expected 'company', 'role:<role>', or 'client:<client_id>'".to_string(),
+        "invalid scope: expected 'company', 'managers', 'role:<role>', or 'client:<client_id>'".to_string(),
     ))
 }
 
@@ -254,6 +254,10 @@ pub fn can_read_entry(
 ) -> bool {
     if entry.scope == "company" {
         return true;
+    }
+    // The roles that may read imported company data (admin, pm, ae, office).
+    if entry.scope == "managers" {
+        return role.can_manage_clients();
     }
     if let Some(r) = entry.scope.strip_prefix("role:") {
         return role.is_admin() || role.as_str() == r;
@@ -853,13 +857,16 @@ pub fn query_company_db(
                     Some("reply_ready") => "reply written, to be sent by a person",
                     Some("reply_denied") => "reply not sent, the estimator said no",
                     Some("needs_review") => "needs the estimator to look",
+                    Some("change_held") => "change worked out, waiting for the estimator's one yes",
+                    Some("change_filed") => "change made: quote updated and filed with the manufacturer",
+                    Some("change_denied") => "change not made, the estimator said no",
                     _ => continue,
                 };
                 r["status_plain"] = json!(plain);
             }
             if table_norm == "waiting" {
                 // What needs an answer today in one look: mail not yet answered, and the jobs on hold.
-                rows.retain(|r| !matches!(r["status"].as_str(), Some("reply_sent" | "reply_denied")));
+                rows.retain(|r| !matches!(r["status"].as_str(), Some("reply_sent" | "reply_denied" | "change_filed" | "change_denied")));
                 if let Ok(board) = crate::desk::board::run(root_cfg, principal_person_id, &json!({"action": "find", "status": "hold"})) {
                     for j in board["matches"].as_array().into_iter().flatten() {
                         rows.push(json!({"kind": "job on hold", "line": j["line"], "title": j["title"], "details": j["details"]}));

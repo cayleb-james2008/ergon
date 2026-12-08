@@ -8,6 +8,20 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 const DAY_MS: u64 = 86_400_000;
+/// How often the newest backup is drilled (restored in part), and how many files besides the biggest.
+const DRILL_EVERY_MS: u64 = 7 * DAY_MS;
+const DRILL_SAMPLE: usize = 49;
+/// Bumped when the drill proves more than before; a green answer from an older drill is not trusted.
+const DRILL_V: u64 = 2;
+/// The data folders being drilled right now: one drill at a time in each.
+static DRILLING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+struct Drilling(PathBuf);
+impl Drop for Drilling {
+    fn drop(&mut self) {
+        DRILLING.lock().unwrap_or_else(|p| p.into_inner()).retain(|d| *d != self.0);
+    }
+}
 
 pub struct Inputs {
     pub data_dir: PathBuf,
@@ -19,6 +33,8 @@ pub struct Inputs {
     /// One entry per account with its own model key: name and the last test result, if any.
     pub keys: Vec<(String, Value)>,
     pub uptime_secs: u64,
+    /// Where Ergon sends the company's AI work.
+    pub model_base_url: String,
 }
 
 fn check(id: &str, title: &str, status: &str, big: &str, detail: impl Into<String>) -> Value {
@@ -56,32 +72,73 @@ fn restore_cache(data_dir: &Path) -> PathBuf {
     data_dir.join("watch_restore.json")
 }
 
-/// Restores the newest backup into a scratch folder, then throws the folder away.
-/// Runs at most once a day per backup; the answer is kept for the screen.
+/// The weekly restore drill: reads back every file in the newest backup, runs the real restore on a sample
+/// of them (the biggest, plus 49 picked at random) into a scratch folder inside the data folder, as the user
+/// Ergon runs as, matches each against the backup's record, then throws the folder away. The sample never
+/// takes more than a quarter of the free disk, so the drill costs the same on a small box as on a big one.
+/// A failed drill runs again the next day, or at once on a newer backup. The answer is kept for the screen.
 pub fn run_restore_test(data_dir: &Path, now: u64) {
     let Some(zip) = newest_backup(data_dir) else { return };
     let name = zip.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let prior: Value = std::fs::read(restore_cache(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
-    if prior["name"] == name && now.saturating_sub(prior["ms"].as_u64().unwrap_or(0)) < DAY_MS {
+    let age = now.saturating_sub(prior["ms"].as_u64().unwrap_or(0));
+    let kept_red = prior["ok"] == false && age < DAY_MS && (prior["name"] == name || prior["asked"] == true);
+    if (prior["ok"] == true && prior["v"] == DRILL_V && age < DRILL_EVERY_MS) || kept_red {
         return;
     }
+    let _one_at_a_time = {
+        let mut busy = DRILLING.lock().unwrap_or_else(|p| p.into_inner());
+        if busy.iter().any(|d| d == data_dir) {
+            return;
+        }
+        busy.push(data_dir.to_path_buf());
+        Drilling(data_dir.to_path_buf())
+    };
     let scratch = data_dir.join(format!("watch-restore-{now}"));
-    let res = backup::restore_backup(&zip, &scratch, false);
+    let budget = disk_free(data_dir).map_or(1 << 30, |(free, _)| free / 4);
+    let res = backup::drill_restore(&zip, &scratch, DRILL_SAMPLE, now, budget);
     let _ = std::fs::remove_dir_all(&scratch);
-    let out = json!({"name": name, "ms": now, "ok": res.is_ok(), "error": res.err()});
+    let out = match &res {
+        Ok(r) => json!({"name": name, "ms": now, "ok": true, "v": DRILL_V, "files": r.restored_files, "of_files": r.archive_files, "bytes": r.restored_bytes}),
+        Err(e) => json!({"name": name, "ms": now, "ok": false, "v": DRILL_V, "error": e}),
+    };
     let _ = std::fs::write(restore_cache(data_dir), out.to_string());
+}
+
+/// A restore someone asked for has just worked or failed: Box Health shows that at once, red until the
+/// next restore works or a day passes and the drill runs again. Takes the restore's file count on success.
+pub fn note_restore(data_dir: &Path, name: &str, outcome: Result<(usize, u64), &str>) {
+    let rec = match outcome {
+        Ok((files, bytes)) => json!({"name": name, "ms": now(), "v": DRILL_V, "asked": true, "ok": true, "files": files, "of_files": files, "bytes": bytes}),
+        Err(e) => json!({"name": name, "ms": now(), "v": DRILL_V, "asked": true, "ok": false, "error": e}),
+    };
+    let _ = std::fs::write(restore_cache(data_dir), rec.to_string());
+}
+
+fn size(b: u64) -> String {
+    if b >= 1_000_000_000 { format!("{:.1} GB", gb(b)) } else if b >= 1_000_000 { format!("{} MB", b / 1_000_000) } else { "under 1 MB".into() }
 }
 
 fn restore_check(data_dir: &Path, now: u64) -> Value {
     let r: Value = std::fs::read(restore_cache(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let Some(ms) = r["ms"].as_u64() else {
-        return check("restore", "Restore test", "warn", "Not yet", "No backup has been test-restored yet. This runs on its own once a backup exists.");
+        return check("restore", "Restore test", "warn", "Not yet", "No backup has been test-restored yet. The weekly restore drill runs on its own once a backup exists.");
     };
     if r["ok"] != true {
-        return check("restore", "Restore test", "bad", "Failed", format!("The newest backup would not restore: {}", r["error"].as_str().unwrap_or("unknown error")));
+        let who = if r["asked"] == true { "The last restore that was asked for failed" } else { "The newest backup would not restore" };
+        return check("restore", "Restore test", "bad", "Failed", format!("{who}: {}", r["error"].as_str().unwrap_or("unknown error")));
     }
-    let s = if now.saturating_sub(ms) < 3 * DAY_MS { "ok" } else { "warn" };
-    check("restore", "Restore test", s, &format!("{} ago", ago(now.saturating_sub(ms))).replace("under 1h ago", "Just now"), "The newest backup was restored into a scratch folder and every file matched. The folder was then deleted.")
+    if r["v"] != DRILL_V {
+        return check("restore", "Restore test", "warn", "Not yet", "The last restore test is from an older version of Ergon and did not run a real restore. The new one runs within minutes.");
+    }
+    let s = if now.saturating_sub(ms) < 9 * DAY_MS { "ok" } else { "warn" };
+    let (n, of) = (r["files"].as_u64().unwrap_or(0), r["of_files"].as_u64().unwrap_or(0));
+    let detail = if r["asked"] == true {
+        format!("A restore that was asked for put back all {n} files ({}) and every one matched.", size(r["bytes"].as_u64().unwrap_or(0)))
+    } else {
+        format!("Weekly drill: {n} of {of} files ({}) from the newest backup went through the real restore, as the user Ergon runs as, into a scratch folder and every one matched. Every file in that backup was also read back and checked. The folder was then deleted.", size(r["bytes"].as_u64().unwrap_or(0)))
+    };
+    check("restore", "Restore test", s, &format!("{} ago", ago(now.saturating_sub(ms))).replace("under 1h ago", "Just now"), detail)
 }
 
 #[cfg(unix)]
@@ -324,6 +381,60 @@ pub fn confirm_recovery_saved(data_dir: &Path, by: &str, now: u64) -> Result<(),
     std::fs::write(recovery_marker(data_dir), json!({"ms": now, "by": by, "key": fp}).to_string()).map_err(|e| format!("save confirmation: {e}"))
 }
 
+fn provider_marker(data_dir: &Path) -> PathBuf {
+    data_dir.join("provider_no_training.json")
+}
+
+/// Who receives the work: "inference.example.com" from "https://inference.example.com:443/v1".
+pub(crate) fn provider_host(url: &str) -> String {
+    let url = url.trim().to_ascii_lowercase();
+    let rest = url.split_once("://").map_or(url.as_str(), |x| x.1);
+    rest.split(['/', '?', '#']).next().and_then(|a| a.rsplit('@').next()).and_then(|a| a.split(':').next()).unwrap_or("").to_string()
+}
+
+fn provider_note(data_dir: &Path) -> Value {
+    std::fs::read(provider_marker(data_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+
+/// Whether an administrator confirmed, within the year, that the AI service this address names is set not to train on
+/// or keep what it receives. Ergon cannot see that setting itself.
+pub fn provider_confirmed(data_dir: &Path, url: &str, now: u64) -> bool {
+    let (host, note) = (provider_host(url), provider_note(data_dir));
+    !host.is_empty() && note["host"] == host.as_str() && now.saturating_sub(note["ms"].as_u64().unwrap_or(0)) < 365 * DAY_MS
+}
+
+/// Amber until an admin says the AI service's no-training setting is on, and again when the service changes or a year passes.
+fn provider_check(data_dir: &Path, url: &str, now: u64) -> Value {
+    let title = "AI provider privacy";
+    if url.trim().is_empty() {
+        return check("provider", title, "na", "No AI set", "No AI service is set up yet.");
+    }
+    if crate::is_loopback_url(url) {
+        return check("provider", title, "ok", "On this computer", "The AI model runs on this computer, so no work goes to an AI provider.");
+    }
+    let (host, note) = (provider_host(url), provider_note(data_dir));
+    let ask = format!("Ergon cannot see {host}'s own settings, so it cannot tell whether they keep what they receive or train on it. Turn off data training (and request logging, where the provider has it) in your {host} account, then press the button. Until then Zero Data Retention is only a label.");
+    if note.is_null() {
+        return check("provider", title, "warn", "Not confirmed", format!("Ergon sends the company's AI work to {host}. {ask}"));
+    }
+    if note["host"] != host.as_str() {
+        return check("provider", title, "warn", "Provider changed", format!("The no-training setting was confirmed for {}, but Ergon now sends work to {host}. {ask}", note["host"].as_str().unwrap_or("another service")));
+    }
+    let age = now.saturating_sub(note["ms"].as_u64().unwrap_or(0));
+    if age >= 365 * DAY_MS {
+        return check("provider", title, "warn", "Confirm again", format!("It was confirmed {} ago; providers change their settings. {ask}", ago(age)));
+    }
+    check("provider", title, "ok", "Confirmed", format!("{} confirmed {} ago that {host} is set not to train on or keep what Ergon sends it.", note["by"].as_str().unwrap_or("An admin"), ago(age)))
+}
+
+/// An admin says the AI service's no-training setting is on. Keeps who, when, and which service.
+pub fn confirm_provider_no_training(data_dir: &Path, url: &str, by: &str, now: u64) -> Result<(), String> {
+    if url.trim().is_empty() || crate::is_loopback_url(url) {
+        return Err("Ergon is not sending work to an outside AI service, so there is nothing to confirm.".to_string());
+    }
+    std::fs::write(provider_marker(data_dir), json!({"ms": now, "by": by, "host": provider_host(url)}).to_string()).map_err(|e| format!("save confirmation: {e}"))
+}
+
 fn not_covered() -> [Value; 2] {
     [
         check("host_patching", "Host patching", "na", "Not covered", "Ergon cannot see or patch the operating system under it. That belongs to whoever runs the machine."),
@@ -333,7 +444,7 @@ fn not_covered() -> [Value; 2] {
 
 /// The IT job, area by area, with what Ergon really does today. Edit this when a feature lands or goes.
 const IT_DESK: [(&str, &str, &str); 8] = [
-    ("Backups and restore", "covered", "Scheduled backups, a daily restore test of the newest one, and an alert when either goes stale or fails."),
+    ("Backups and restore", "covered", "Scheduled backups of any size, a weekly restore drill of the newest one (a sample of its files put back by the real restore into a scratch folder), a red line the moment a restore that was asked for fails, and an alert when any of it goes stale or fails."),
     ("Updates and patching", "partly", "Ergon updates itself and puts the old version back if a new one will not start or does not answer (tested on Windows and Linux). Free disk and memory are watched on Windows and Linux. The operating system underneath is not patched by Ergon."),
     ("Accounts and access", "partly", "Admins add people, reset passwords, turn accounts off, and failed sign-ins are throttled and watched."),
     ("Onboarding and offboarding", "partly", "One approval sets up a new person (account, starter agent set, mail directory) or shuts a leaver down (sessions, keys, saved sign-ins, files and mail handed over, undo window). Ergon cannot remove access inside Microsoft, Google or other outside apps, or enroll a PC for them."),
@@ -358,6 +469,7 @@ pub fn collect(i: &Inputs, now: u64) -> Value {
         keys_check(&i.keys, now),
         uptime_check(i.uptime_secs),
         recovery_check(&i.data_dir, now),
+        provider_check(&i.data_dir, &i.model_base_url, now),
     ];
     checks.extend(not_covered());
     let worst = ["bad", "warn"].into_iter().find(|w| checks.iter().any(|c| c["status"] == *w)).unwrap_or("ok");
@@ -400,7 +512,7 @@ mod tests {
     use super::*;
 
     fn inputs(dir: &Path) -> Inputs {
-        Inputs { data_dir: dir.into(), update: json!({"current": "1.0.0"}), failed_hour: 0, throttled_day: 0, cert: None, keys: vec![], uptime_secs: 90_000 }
+        Inputs { data_dir: dir.into(), update: json!({"current": "1.0.0"}), failed_hour: 0, throttled_day: 0, cert: None, keys: vec![], uptime_secs: 90_000, model_base_url: String::new() }
     }
     fn status<'a>(r: &'a Value, id: &str) -> &'a str {
         r["checks"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap()["status"].as_str().unwrap()
@@ -539,6 +651,29 @@ mod tests {
     }
 
     #[test]
+    fn the_ai_providers_no_training_setting_is_amber_until_an_admin_confirms_it() {
+        let d = tmp("provider");
+        let t = now();
+        let with = |url: &str| Inputs { model_base_url: url.into(), ..inputs(&d) };
+        let c = |url: &str, at: u64| collect(&with(url), at);
+        let cloud = "https://inference.example.com:443/go/v1";
+        assert_eq!(status(&c("", t), "provider"), "na", "no AI set up");
+        assert_eq!(status(&c("http://127.0.0.1:11434/v1", t), "provider"), "ok", "a model on this computer sends nothing out");
+        let r = c(cloud, t);
+        assert_eq!(status(&r, "provider"), "warn");
+        let detail = r["checks"].as_array().unwrap().iter().find(|x| x["id"] == "provider").unwrap()["detail"].as_str().unwrap().to_string();
+        assert!(detail.contains("inference.example.com") && detail.contains("only a label"), "{detail}");
+        assert!(!provider_confirmed(&d, cloud, t));
+        assert!(confirm_provider_no_training(&d, "http://localhost:1/v1", "Ada", t).is_err(), "nothing to confirm for a local model");
+        confirm_provider_no_training(&d, cloud, "Ada", t).unwrap();
+        assert_eq!(status(&c(cloud, t), "provider"), "ok");
+        assert!(provider_confirmed(&d, "https://INFERENCE.example.com/other/path", t), "same service, any path");
+        assert_eq!(c("https://other.example.org/v1", t)["checks"].as_array().unwrap().iter().find(|x| x["id"] == "provider").unwrap()["big"], "Provider changed");
+        assert!(!provider_confirmed(&d, "https://other.example.org/v1", t));
+        assert_eq!(c(cloud, t + 400 * DAY_MS)["checks"].as_array().unwrap().iter().find(|x| x["id"] == "provider").unwrap()["big"], "Confirm again");
+    }
+
+    #[test]
     fn backup_then_restore_test_goes_green() {
         let d = tmp("restore");
         std::fs::write(d.join("hello.txt"), "hi").unwrap();
@@ -551,5 +686,80 @@ mod tests {
         assert_eq!(status(&r, "restore"), "ok", "{r}");
         assert_eq!(status(&r, "backup"), "ok", "{r}");
         assert!(std::fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("watch-restore-")));
+    }
+
+    #[test]
+    fn a_restore_someone_asked_for_turns_the_line_red_until_one_works() {
+        let d = tmp("asked");
+        std::fs::write(d.join("hello.txt"), "hi").unwrap();
+        backup::run_backup_with_config(&d, &backup::BackupConfig { enabled: true, ..Default::default() }, None).unwrap();
+        let t = now();
+        run_restore_test(&d, t);
+        assert_eq!(status(&collect(&inputs(&d), t), "restore"), "ok");
+
+        // The restore itself failed: red at once, and the drill leaves it red for a day, even for the same backup.
+        note_restore(&d, "ergon-backup-x.zip", Err("create staging directory: Permission denied (os error 13)"));
+        let r = collect(&inputs(&d), t);
+        assert_eq!(status(&r, "restore"), "bad", "{r}");
+        assert!(r.to_string().contains("The last restore that was asked for failed: create staging directory: Permission denied"), "{r}");
+        run_restore_test(&d, t + 3_600_000);
+        assert_eq!(status(&collect(&inputs(&d), t + 3_600_000), "restore"), "bad");
+        // A day later the drill runs again and, finding restores work, clears it.
+        run_restore_test(&d, t + DAY_MS + 3_600_000);
+        assert_eq!(status(&collect(&inputs(&d), t + DAY_MS + 3_600_000), "restore"), "ok");
+
+        note_restore(&d, "ergon-backup-x.zip", Err("boom"));
+        note_restore(&d, "ergon-backup-x.zip", Ok((7, 1234)));
+        let line = collect(&inputs(&d), now());
+        let line = line["checks"].as_array().unwrap().iter().find(|c| c["id"] == "restore").unwrap().clone();
+        assert_eq!(line["status"], "ok");
+        assert!(line["detail"].as_str().unwrap().starts_with("A restore that was asked for put back all 7 files"), "{line}");
+    }
+
+    #[test]
+    fn a_green_answer_from_an_older_restore_test_is_not_trusted() {
+        let d = tmp("old-green");
+        std::fs::write(d.join("hello.txt"), "hi").unwrap();
+        backup::run_backup_with_config(&d, &backup::BackupConfig { enabled: true, ..Default::default() }, None).unwrap();
+        let t = now();
+        // What earlier versions wrote: green, fresh, from a test that never ran the real restore.
+        std::fs::write(restore_cache(&d), json!({"name": "x.zip", "ms": t, "ok": true, "files": 1, "of_files": 1, "bytes": 2}).to_string()).unwrap();
+        assert_eq!(status(&collect(&inputs(&d), t), "restore"), "warn");
+        run_restore_test(&d, t);
+        assert_eq!(status(&collect(&inputs(&d), t), "restore"), "ok");
+    }
+
+    #[test]
+    fn restore_drill_runs_weekly_says_how_much_it_restored_and_a_damaged_backup_goes_red() {
+        let d = tmp("drill");
+        for i in 0..60 {
+            std::fs::write(d.join(format!("f{i}.txt")), format!("file {i}")).unwrap();
+        }
+        backup::run_backup_with_config(&d, &backup::BackupConfig { enabled: true, ..Default::default() }, None).unwrap();
+        let (t, day) = (now(), DAY_MS);
+        let drilled_at = || serde_json::from_slice::<Value>(&std::fs::read(restore_cache(&d)).unwrap()).unwrap()["ms"].as_u64().unwrap();
+
+        run_restore_test(&d, t);
+        let r = collect(&inputs(&d), t);
+        let line = r["checks"].as_array().unwrap().iter().find(|c| c["id"] == "restore").unwrap()["detail"].as_str().unwrap().to_string();
+        assert!(line.starts_with("Weekly drill: 50 of 60 files"), "{line}");
+        run_restore_test(&d, t + 6 * day);
+        assert_eq!(drilled_at(), t, "a week has not passed");
+        assert_eq!(status(&collect(&inputs(&d), t + 8 * day), "restore"), "ok");
+        run_restore_test(&d, t + 8 * day);
+        assert_eq!(drilled_at(), t + 8 * day);
+        assert_eq!(status(&collect(&inputs(&d), t + 20 * day), "restore"), "warn", "a drill that stops running turns amber");
+
+        // The newest backup rots on disk: the next weekly drill says so, and a failed one is retried daily.
+        let zip = newest_backup(&d).unwrap();
+        let mut bytes = std::fs::read(&zip).unwrap();
+        bytes[60] ^= 0xFF;
+        std::fs::write(&zip, bytes).unwrap();
+        run_restore_test(&d, t + 16 * day);
+        assert_eq!(status(&collect(&inputs(&d), t + 16 * day), "restore"), "bad");
+        run_restore_test(&d, t + 16 * day + 3_600_000);
+        assert_eq!(drilled_at(), t + 16 * day, "same backup, under a day");
+        run_restore_test(&d, t + 17 * day + 3_600_000);
+        assert_eq!(drilled_at(), t + 17 * day + 3_600_000);
     }
 }

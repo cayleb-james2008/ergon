@@ -26,6 +26,10 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
                 .filter(|(status, _)| *status != "pending");
             if let Some((status, outcome)) = ended {
                 card["status"] = json!(card_end(status, outcome));
+                // The title was written while the question was open.
+                if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
+                    card["title"] = json!(if status == "approved" { "Approved" } else { "Not approved" });
+                }
             }
         }
     }
@@ -45,6 +49,18 @@ fn show_settled_cards(thread: &mut Value, person_data_dir: &std::path::Path) {
                 });
             if waiting {
                 card["status"] = json!(if approved { "Approved" } else { "Not sent" });
+            }
+            if card["title"].as_str().is_some_and(|t| t.to_ascii_lowercase().contains("needs your yes")) {
+                card["title"] = json!(if approved { "Approved" } else { "Not approved" });
+            }
+            // Wording written before the answer ("Nothing has changed yet") is no longer true.
+            let stale = card["kind"] == "SummaryCard"
+                && card["summary"].as_str().is_some_and(|s| {
+                    let s = s.to_ascii_lowercase();
+                    ["nothing has changed yet", "nothing happens until", "nothing is deleted until", "nothing deleted until", "until you approve", "waiting on your yes", "waiting for your yes", "awaiting your approval", "waiting for your approval"].iter().any(|w| s.contains(w))
+                });
+            if stale {
+                card["summary"] = json!(if approved { "You said yes." } else { "You said no, so nothing was changed." });
             }
         }
     }
@@ -2335,5 +2351,12 @@ mod settled_card_tests {
         show_settled_cards(&mut t, &dir);
         assert_eq!(t["messages"][0]["ui_cards"][0]["status"], "Not sent");
         assert_eq!(t["messages"][0]["ui_cards"][1]["status"], "On track");
+        // An answered card stops calling itself "Needs your yes".
+        let mut t = json!({"id": "main", "messages": [{"ui_cards": [{"kind": "SummaryCard", "title": "Needs your yes", "status": "ok"}]}]});
+        show_settled_cards(&mut t, &dir);
+        assert_eq!(t["messages"][0]["ui_cards"][0]["title"], "Not approved");
+        let mut t = json!({"id": "main", "messages": [{"ui_cards": [{"kind": "SummaryCard", "summary": "Nothing has changed yet. Waiting on your yes."}]}]});
+        show_settled_cards(&mut t, &dir);
+        assert_eq!(t["messages"][0]["ui_cards"][0]["summary"], "You said no, so nothing was changed.");
     }
 }

@@ -920,6 +920,25 @@ fn backup_http_api_end_to_end_and_gate_confinement() {
     let files_str = files_json.to_string();
     assert!(files_str.contains("service-agreement.md"));
 
+    // Box Health reads watch_restore.json: it follows the restores people ask for, green after one that
+    // worked and red after one that failed (how it is worded on screen is tested in src/watch.rs).
+    let restore_line = || serde_json::from_slice::<Value>(&std::fs::read(data_dir.join("watch_restore.json")).unwrap()).unwrap();
+    let line = restore_line();
+    assert_eq!((&line["ok"], &line["asked"], &line["name"]), (&json!(true), &json!(true), &json!(snap_name)), "{line}");
+    let damaged = snap_name.replace(".zip", "-damaged.zip");
+    let mut bytes = std::fs::read(data_dir.join("backups").join(&snap_name)).unwrap();
+    bytes[80] ^= 0xFF;
+    std::fs::write(data_dir.join("backups").join(&damaged), bytes).unwrap();
+    let (st, failed) = http_json(port, "POST", "/api/backups/restore", Some(&json!({"name": damaged, "confirm": true})), None);
+    assert_eq!(st, 400, "{failed}");
+    let line = restore_line();
+    assert_eq!(line["ok"], false, "{line}");
+    assert!(line["error"].as_str().unwrap().contains("failed verification"), "{line}");
+    std::fs::remove_file(data_dir.join("backups").join(&damaged)).unwrap();
+    let (st, _) = http_json(port, "POST", "/api/backups/restore", Some(&json!({"name": snap_name, "confirm": true})), None);
+    assert_eq!(st, 200);
+    assert_eq!(restore_line()["ok"], true, "a restore that works clears the red line");
+
     // 8. Gated deployment blocks ALL /api/backups* endpoints with 403 (admin local-only)
     let gated_port = spawn_test_server(&data_dir, Some("Gate-Secret-42".to_string()));
     for (method, path, body) in [
@@ -1065,8 +1084,9 @@ fn background_scheduler_triggers_automatic_verified_backup_when_due() {
         .unwrap();
 
     let backups_dir = data_dir.join("backups");
+    // A loaded Windows runner can take several seconds to start the server, so wait generously.
     let mut found = Vec::new();
-    for _ in 0..40 {
+    for _ in 0..300 {
         found = backup::list_backups(&backups_dir);
         if !found.is_empty() {
             break;
@@ -1077,12 +1097,117 @@ fn background_scheduler_triggers_automatic_verified_backup_when_due() {
     let _ = child.kill();
     let _ = child.wait();
 
+    let mut said = String::new();
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_string(&mut said);
+    }
     assert!(
         !found.is_empty(),
-        "background backup scheduler should have created a due backup automatically"
+        "background backup scheduler should have created a due backup automatically; the server said: {said}"
     );
     let ver = backup::verify_backup_file(&found[0].path, None);
     assert!(ver.valid, "scheduled backup failed verify: {:?}", ver.errors);
+}
+
+/// A backup killed part-way (power cut, kill -9) leaves the last good backup alone: no half archive
+/// is listed, nothing is pruned for it, and the next run completes and verifies.
+#[test]
+fn a_backup_killed_part_way_leaves_the_last_good_one_alone() {
+    let tmp = TempDir::new("killed");
+    let data = tmp.path().join("data");
+    let out = tmp.path().join("backups");
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    std::fs::write(data.join("workspace/notes.txt"), "before").unwrap();
+    let backup_cmd = || {
+        let mut c = Command::new(ergon_bin());
+        c.args(["backup", "--keep", "1", "--data", data.to_str().unwrap(), "--out", out.to_str().unwrap()]);
+        c
+    };
+    assert!(backup_cmd().output().unwrap().status.success());
+    let good = backup::list_backups(&out);
+    assert_eq!(good.len(), 1);
+
+    let mut x = 0x9E37_79B9_7F4A_7C15u64;
+    for i in 0..5 {
+        write_noise(&data.join(format!("workspace/big{i}.bin")), 8 << 20, &mut x);
+    }
+    let mut child = backup_cmd().stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+    let growing = |out: &Path| {
+        std::fs::read_dir(out).unwrap().flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with(".ergon-tmp-") && e.metadata().is_ok_and(|m| m.len() > 4 << 20)
+        })
+    };
+    let started = std::time::Instant::now();
+    while !growing(&out) {
+        assert!(child.try_wait().unwrap().is_none(), "the backup finished before it could be killed");
+        assert!(started.elapsed().as_secs() < 120, "the backup never started writing");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+
+    let after = backup::list_backups(&out);
+    assert_eq!(after.len(), 1, "a half-written archive must never be listed");
+    assert_eq!((&after[0].name, &after[0].sha256), (&good[0].name, &good[0].sha256));
+    assert!(backup::verify_backup_file(&after[0].path, None).valid, "the last good backup is untouched");
+    assert!(
+        std::fs::read_dir(&out).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".ergon-tmp-")),
+        "the kill should have left a temp file, or this test proved nothing"
+    );
+
+    assert!(backup_cmd().output().unwrap().status.success());
+    let next = backup::list_backups(&out);
+    assert_eq!(next.len(), 1, "retention keeps one, and only after the new backup is complete");
+    assert_ne!(next[0].name, good[0].name);
+    assert_eq!(next[0].file_count, Some(6));
+    assert!(backup::verify_backup_file(&next[0].path, None).valid);
+}
+
+/// A restore for a service that owns its data folder but nothing around it (the Docker image: data on a
+/// volume at /data, `/` owned by root). It must stage and swap inside the data folder, and a failure
+/// must leave the old data as it was.
+#[cfg(unix)]
+#[test]
+fn a_restore_needs_no_write_access_next_to_the_data_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root ignores folder permissions (CI runs it as a normal user)");
+        return;
+    }
+    struct Unlock(PathBuf);
+    impl Drop for Unlock {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    let tmp = TempDir::new("locked_parent");
+    let data = tmp.path().join("volume").join("data");
+    seed_rich_instance(&data);
+    std::fs::write(data.join(".vault.key"), "keep-me").unwrap();
+    let cfg = BackupConfig { enabled: true, ..Default::default() };
+    let made = backup::run_backup_with_config(&data, &cfg, None).unwrap();
+    let zip = data.join("backups").join(&made.filename);
+    let notes = data.join("workspace/contracts/service-agreement.md");
+    let original = std::fs::read(&notes).unwrap();
+    std::fs::write(&notes, "damaged").unwrap();
+    std::fs::write(data.join("extra-after-backup.txt"), "not in the backup").unwrap();
+
+    let volume = tmp.path().join("volume");
+    let _unlock = Unlock(volume.clone());
+    std::fs::set_permissions(&volume, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let summary = backup::restore_backup(&zip, &data, true).unwrap_or_else(|e| panic!("restore failed: {e}"));
+
+    assert!(summary.verified_on_disk);
+    assert_eq!(std::fs::read(&notes).unwrap(), original, "the backup's file is back");
+    assert!(!data.join("extra-after-backup.txt").exists(), "what the backup did not hold is gone");
+    assert_eq!(std::fs::read_to_string(data.join(".vault.key")).unwrap(), "keep-me", "the key is kept");
+    let snapshot = summary.pre_restore_snapshot.expect("a safety snapshot of the old data");
+    assert!(data.join("backups").join(snapshot).exists());
+    assert!(zip.exists(), "backups stay");
+    let leftovers: Vec<_> = std::fs::read_dir(&data).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with(".ergon-")).collect();
+    assert!(leftovers.is_empty(), "work folders left behind: {leftovers:?}");
+    assert_eq!(std::fs::read_dir(&volume).unwrap().count(), 1, "nothing was written beside the data folder");
 }
 
 fn peak_rss_mib() -> u64 {
@@ -1093,6 +1218,28 @@ fn peak_rss_mib() -> u64 {
         .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
         .map(|kb| kb / 1024)
         .unwrap_or(0)
+}
+
+/// Fills `buf` with incompressible bytes (xorshift), so an archive is as big as its data.
+fn fill_noise(x: &mut u64, buf: &mut [u8]) {
+    for w in buf.chunks_mut(8) {
+        *x ^= *x << 13;
+        *x ^= *x >> 7;
+        *x ^= *x << 17;
+        w.copy_from_slice(&x.to_le_bytes()[..w.len()]);
+    }
+}
+
+fn write_noise(path: &Path, bytes: u64, x: &mut u64) {
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let mut block = vec![0u8; 1 << 20];
+    let mut left = bytes;
+    while left > 0 {
+        let n = left.min(block.len() as u64) as usize;
+        fill_noise(x, &mut block[..n]);
+        f.write_all(&block[..n]).unwrap();
+        left -= n as u64;
+    }
 }
 
 /// Backs up, verifies and restores an instance bigger than the old 512 MiB
@@ -1106,17 +1253,9 @@ fn large_backup_streams_to_disk_with_flat_memory() {
     let tmp = TempDir::new("large");
     let data = tmp.path().join("data");
     std::fs::create_dir_all(data.join("workspace")).unwrap();
-    // Incompressible (xorshift) 16 MiB files, so the archive is as big as the data.
     let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mut chunk = vec![0u8; 16 << 20];
     for i in 0..mb.div_ceil(16) {
-        for w in chunk.chunks_exact_mut(8) {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            w.copy_from_slice(&x.to_le_bytes());
-        }
-        std::fs::write(data.join(format!("workspace/f{i:04}.bin")), &chunk).unwrap();
+        write_noise(&data.join(format!("workspace/f{i:04}.bin")), 16 << 20, &mut x);
     }
     let before = peak_rss_mib();
 
@@ -1138,4 +1277,80 @@ fn large_backup_streams_to_disk_with_flat_memory() {
     assert_eq!(sum.total_bytes, report.total_bytes);
     println!("restore: {:?}, peak RSS {} MiB (before backup: {before} MiB)", t.elapsed(), peak_rss_mib());
     assert!(peak_rss_mib() < before + 256, "memory grew with instance size");
+}
+
+fn env_num(name: &str, default: u64) -> u64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+/// The scale proof: a 1 GiB file (exactly 32 chunks), a 40 MiB file that ends
+/// mid-chunk and 200,000 small files back up, verify and restore, with memory
+/// that does not follow the size of the instance. Slow; CI runs it
+/// (`.github/workflows/backup-scale.yml`), or by hand:
+/// `CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo test --test backup_restore scale -- --ignored --nocapture`
+/// (`ERGON_SCALE_FILE_MB` and `ERGON_SCALE_SMALL` change the sizes; needs ~3 GiB free disk).
+#[test]
+#[ignore]
+fn scale_one_gib_file_and_200k_small_files_round_trip() {
+    let big_mb = env_num("ERGON_SCALE_FILE_MB", 1024);
+    let small = env_num("ERGON_SCALE_SMALL", 200_000);
+    let tmp = TempDir::new("scale");
+    let data = tmp.path().join("data");
+    let t = std::time::Instant::now();
+    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    std::fs::create_dir_all(data.join("workspace")).unwrap();
+    if big_mb > 0 {
+        write_noise(&data.join("workspace/big.bin"), big_mb << 20, &mut x);
+        write_noise(&data.join("workspace/tail.bin"), (40 << 20) + 7, &mut x);
+    }
+    for i in 0..small {
+        let dir = data.join(format!("people/p{:03}/files/d{:02}", i % 500, i / 500 % 40));
+        if i < 20_000 {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        let line = format!("File {i}: notes the company keeps about job {}.\n", i * 7 % 9973);
+        std::fs::write(dir.join(format!("f{i}.txt")), line.repeat(1 + (i % 5) as usize)).unwrap();
+    }
+    println!("made {big_mb} MiB + {small} small files in {:?}", t.elapsed());
+    let before = peak_rss_mib();
+
+    let out = tmp.path().join("out");
+    let cfg = BackupConfig { enabled: true, ..Default::default() };
+    let t = std::time::Instant::now();
+    let report = backup::run_backup_with_config(&data, &cfg, Some(&out)).unwrap();
+    println!("backup: {} files, {} MiB archive in {:?}, peak RSS {} MiB", report.file_count, report.zip_bytes >> 20, t.elapsed(), peak_rss_mib());
+    let expect_files = small as usize + if big_mb > 0 { 2 } else { 0 };
+    assert_eq!(report.file_count, expect_files);
+
+    let t = std::time::Instant::now();
+    let ev = backup::verify_backup_file(&report.path, None);
+    assert!(ev.valid, "{:?}", ev.errors);
+    println!("verify: {:?}, peak RSS {} MiB", t.elapsed(), peak_rss_mib());
+
+    let t = std::time::Instant::now();
+    let restored = tmp.path().join("restored");
+    let sum = backup::restore_backup(&report.path, &restored, false).unwrap();
+    assert_eq!(sum.restored_files, expect_files);
+    assert_eq!(sum.total_bytes, report.total_bytes);
+    println!("restore: {:?}, peak RSS {} MiB (before backup: {before} MiB)", t.elapsed(), peak_rss_mib());
+    if big_mb > 0 {
+        for name in ["big.bin", "tail.bin"] {
+            let rel = format!("workspace/{name}");
+            let (a, b) = (backup::sha256_file(&data.join(&rel)).unwrap(), backup::sha256_file(&restored.join(&rel)).unwrap());
+            assert_eq!(a, b, "{name} came back different");
+        }
+    }
+    // The weekly drill on the same backup: a sample comes back whole, the 1 GiB file included.
+    std::fs::remove_dir_all(&restored).unwrap();
+    let t = std::time::Instant::now();
+    let scratch = tmp.path().join("drill");
+    let drill = backup::drill_restore(&report.path, &scratch, 49, 7, u64::MAX).unwrap();
+    println!("drill: {} of {} files, {} MiB restored, in {:?}", drill.restored_files, drill.archive_files, drill.restored_bytes >> 20, t.elapsed());
+    assert_eq!((drill.restored_files, drill.archive_files), (50.min(expect_files), expect_files));
+    if big_mb > 0 {
+        let rel = "workspace/big.bin";
+        assert_eq!(backup::sha256_file(&data.join(rel)).unwrap(), backup::sha256_file(&scratch.join(rel)).unwrap());
+    }
+    let peak_limit = env_num("ERGON_SCALE_PEAK_MIB", 700);
+    assert!(peak_rss_mib() < peak_limit, "memory followed the size of the instance");
 }

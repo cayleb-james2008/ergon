@@ -174,6 +174,11 @@ pub(super) fn try_route_desk(
                 Some(u) => leads::seed_demo(root, &est, u).map(|_| cfg),
                 None => Ok(cfg),
             });
+            // Change packets (quote, manufacturer, customer in one yes) only when a manufacturer page is named.
+            let seeded = seeded.and_then(|cfg| match body["manufacturer_url"].as_str() {
+                Some(u) => estimating::seed_manufacturer(root, &est, u).map(|_| cfg),
+                None => Ok(cfg),
+            });
             match seeded {
                 Ok(cfg) => respond_json(stream, 201, &json!({"seeded": true, "estimating": cfg})),
                 Err(e) => respond_err(stream, 400, &e),

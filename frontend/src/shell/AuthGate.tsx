@@ -23,11 +23,22 @@ export function AuthGate({
   const [error, setError] = useState("");
 
   const isSetup = Boolean(auth.needs_setup);
+  // With company sign-in on, that button is the way in; a password form stays one click behind it.
+  const company = Boolean(auth.oidc_enabled) && !isSetup;
+  const [showForm, setShowForm] = useState(!company);
   // A one-tap sign-in link carries its code after "#", which browsers never send to a server on their own.
   const [invite] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("invite") ?? "");
   const [invited, setInvited] = useState("");
 
-  useEffect(() => attachUserInvalidAriaSync(formRef.current), []);
+  useEffect(() => attachUserInvalidAriaSync(formRef.current), [showForm]);
+
+  // A company sign-in that was refused comes back here with one plain sentence after "#".
+  useEffect(() => {
+    const why = new URLSearchParams(window.location.hash.slice(1)).get("sso_error");
+    if (!why) return;
+    setError(why);
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  }, []);
 
   useEffect(() => {
     if (!invite) return;
@@ -101,10 +112,35 @@ export function AuthGate({
         <p className="mt-1 text-sm text-ink-2">
           {isSetup
             ? "Create your sign-in. This first account is the administrator: it adds everyone else."
+            : company
+            ? "Use your company account. No new password to remember."
             : "Use the username and password you were given, or ask your administrator for a new sign-in link."}
         </p>
 
-        <form ref={formRef} onSubmit={(e) => void handleSubmit(e)} noValidate className="mt-5 flex flex-col gap-3.5">
+        {company && (
+          <div className="mt-5 flex flex-col gap-3">
+            {error && !showForm && (
+              <p role="alert" className="rounded-md bg-tag-dev-bg px-3 py-2 text-xs font-medium text-destructive-foreground">
+                {error}
+              </p>
+            )}
+            <Button
+              className="w-full"
+              onClick={() =>
+                window.location.assign(`/api/auth/oidc/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`)
+              }
+            >
+              Sign in with your company account
+            </Button>
+            {!showForm && (
+              <button type="button" className="text-xs text-ink-3 underline" onClick={() => setShowForm(true)}>
+                Use a username and password instead
+              </button>
+            )}
+          </div>
+        )}
+
+        <form ref={formRef} onSubmit={(e) => void handleSubmit(e)} noValidate hidden={!showForm} className="mt-5 flex flex-col gap-3.5">
           {isSetup && auth.setup_code_required && (
             <div className="field-group flex flex-col gap-1">
               <label htmlFor="auth-setup-code" className="text-xs font-medium text-ink">
@@ -199,7 +235,7 @@ export function AuthGate({
             </div>
           )}
 
-          {error && (
+          {error && showForm && (
             <p role="alert" className="rounded-md bg-tag-dev-bg px-3 py-2 text-xs font-medium text-destructive-foreground">
               {error}
             </p>

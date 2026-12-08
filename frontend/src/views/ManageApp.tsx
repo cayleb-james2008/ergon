@@ -1908,7 +1908,7 @@ export function ManageApp({
                 sovereigntyMode === "local_only"
                   ? "Local Only"
                   : sovereigntyMode === "zero_retention"
-                    ? "Zero Data Retention"
+                    ? economics?.provider_confirmed ? "Zero Data Retention" : "Zero Data Retention: not confirmed yet"
                     : "Standard"
               }
               tone="info"
