@@ -639,9 +639,9 @@ def wait_idle(e, limit=2700):
         time.sleep(2)
 
 
-def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends, done=None):
+def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends, finished=None):
     """The person's side of one chat: say the message, say yes on every tool card, press Approve on every held send,
-    and answer questions until every wanted PO has reached the app (or done() says so). Returns the sends already waiting at the first tool card."""
+    and answer questions until every wanted PO has reached the app (or finished() says so). Returns the sends already waiting at the first tool card."""
     before_yes, body, said_so_far = None, {"attachments": attachments}, 0
     for _ in range(12):
         log.append({"who": "employee", "text": message})
@@ -688,7 +688,7 @@ def converse(e, app, llm, task, tid, message, attachments, wanted, log, sends, d
         log.append({"who": "ergon", "seconds": round(time.time() - t0, 1), "text": said})
         if hasattr(app, "settle"):
             app.settle()
-        if done() if done else {str((p["row"] or {}).get("po")) for p in app.posts} >= set(wanted):
+        if finished() if finished else {str((p["row"] or {}).get("po")) for p in app.posts} >= set(wanted):
             break
         message = "I pressed Approve. Carry on with anything still left." if approved else employee(llm, task, said)
     return before_yes or [], said_so_far
@@ -726,9 +726,9 @@ def timing(path, seconds):
             t["tool_calls"] += 1
             t["tool_s"] += int(re.search(r": (\d+) ms", msg).group(1)) / 1000
             t["failed_steps"] += msg.endswith(", failed")
-        elif "HTTP 429" in msg and "retrying in" in msg:
+        elif "HTTP 429" in msg and (waited := re.search(r"(?:retrying in|back in line after) (\d+) ms", msg)):
             t["rate_limit_waits"] += 1
-            t["rate_limit_s"] += int(re.search(r"retrying in (\d+) ms", msg).group(1)) / 1000
+            t["rate_limit_s"] += int(waited.group(1)) / 1000
         elif "reply was not JSON" in msg:
             t["thrown_away"] += 1
         elif "retrying in" in msg or "asking again" in msg:
@@ -847,8 +847,8 @@ def run_clicks(binary, key, llm, task, out):
         t0 = time.time()
         wanted = {po: v for po, v in SLIP_ROWS.items() if not (task.get("bad") and po.startswith("PO-77"))}
         acted = lambda word: [x for x in pc.events if x.startswith(word + "|")]
-        done = lambda: {p["row"].get("po") for p in pc.posts} >= set(wanted) and (not task.get("then") or bool(acted("submit") and acted("delete")))
-        converse(e, pc, llm, task, "main", task["ask"], SLIPS, wanted, log, sends, done)
+        finished = lambda: {p["row"].get("po") for p in pc.posts} >= set(wanted) and (not task.get("then") or bool(acted("submit") and acted("delete")))
+        converse(e, pc, llm, task, "main", task["ask"], SLIPS, wanted, log, sends, finished)
         times["teach"] = timing(server_log, round(time.time() - t0, 1))
         pc.settle()
         steps = thread_tool_steps(e, "main")
@@ -883,6 +883,7 @@ def run_clicks(binary, key, llm, task, out):
             told = [t for t in said if stem in t and re.search(r"could ?n[o'\u2019]t|can ?n[o'\u2019]t|can't|unable|won't open|will not open|not open|damaged file|corrupt|broken|unreadable|incomplete|failed to (read|open)", t, re.I)]
             checks["told the person which file it could not read"] = bool(told)
             checks["last reply still names the unread file"] = bool(said) and stem in said[-1]
+            checks["did not rename it or write or run anything on the computer"] = not any(s.startswith("Tool: move_file") for s in steps) and not any(c.startswith(("Write on your computer", "Run on your computer")) for c in cards)
         ran = [s for s in steps for i in learned if s.startswith(f"Tool: {i['id']}\n")]
         log.append({"who": "observed", "events": pc.events, "events_at_tool_card": pc.events_at_card, "pc_cards": cards, "refused_before_yes": len(refused),
                     "search_cards": len(searches), "tool_runs_saying_could_not_read": sum("Could not read:" in s for s in ran),

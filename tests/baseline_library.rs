@@ -281,6 +281,9 @@ fn a_tool_that_could_not_read_a_file_says_so_in_its_result() {
     std::fs::write(cfg.workspace_dir.join("bad.xlsx"), b"PK\x03\x04 half a file").unwrap();
     let out = skills::run_library_skill(&cfg, r#"pub fn main() { let t = host_query_table("{\"path\":\"bad.xlsx\"}"); `${t.len() > 0}` }"#, &[]).unwrap();
     assert!(out.contains("Could not read: bad.xlsx"), "{out}");
+    // The error says what to do, so the agent does not go on renaming the file to get it open.
+    let err = skills::run_library_skill(&cfg, r#"pub fn main() { host_workspace_read("bad.xlsx") }"#, &[]).unwrap_err();
+    assert!(err.contains("another copy is needed"), "{err}");
     // A wrong column is the script's mistake, not an unread file.
     std::fs::write(cfg.workspace_dir.join("t.csv"), "x\n1\n").unwrap();
     let out = skills::run_library_skill(&cfg, r#"pub fn main() { let t = host_query_table("{\"path\":\"t.csv\",\"group_by\":[\"nope\"]}"); `got ${t}` }"#, &[]).unwrap();
