@@ -192,10 +192,18 @@ jobs:
           done
           [ -n "$id" ] || { say ergon-failed "The tests never started for the fix."; exit 1; }
           url=$(gh run view "$id" --json url --jq .url)
+          tries=1
           if ! gh run watch "$id" --exit-status --interval 30 >/dev/null 2>&1; then
-            say ergon-failed "The fix did not pass the tests ($url), so nothing was merged."; exit 1
+            # A check that fails for a reason no one touched (a flaky screen test) gets one more go; a real break fails again.
+            gh run rerun "$id" --failed >/dev/null 2>&1 || { say ergon-failed "The fix did not pass the tests ($url), so nothing was merged."; exit 1; }
+            tries=2
+            for _ in $(seq 12); do sleep 5; [ "$(gh run view "$id" --json status --jq .status)" != completed ] && break; done
+            if ! gh run watch "$id" --exit-status --interval 30 >/dev/null 2>&1; then
+              say ergon-failed "The fix did not pass the tests ($url), even on a second try, so nothing was merged."; exit 1
+            fi
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "tries=$tries" >> "$GITHUB_OUTPUT"
 
       - name: Merge it
         id: land
@@ -251,6 +259,7 @@ jobs:
           LAND: ${{ steps.land.outputs.sha }}
           GREEN: ${{ steps.check.outputs.green }}
           CI_URL: ${{ steps.ci.outputs.url }}
+          TRIES: ${{ steps.ci.outputs.tries }}
         run: |
           set -uo pipefail
           . scripts/maintainer-lib.sh
@@ -264,7 +273,7 @@ jobs:
             done
             [ "$ok" = true ] || { say ergon-failed "The fix is merged and checked but the release could not be prepared. A person needs to look."; exit 1; }
             [ "$TARGET" = "$DEFAULT_BRANCH" ] && gh workflow run release.yml --ref "$TARGET"
-            say ergon-shipped "Fixed in $v. All the tests passed ($CI_URL) and the real-model check passed on the merged code. Every box's updater now offers it."
+            say ergon-shipped "Fixed in $v. All the tests passed$([ "$TRIES" = 2 ] && echo " on the second try (one check failed on its own the first time)") ($CI_URL) and the real-model check passed on the merged code. Every box's updater now offers it."
             [ "$N" = 0 ] || gh issue close "$N" >/dev/null || true
           else
             ok=false

@@ -1,8 +1,8 @@
 diff --git a/src/lib.rs b/src/lib.rs
-index 1977b2a..4a1cec3 100644
+index 6dfc8f7..c27035c 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -2383,7 +2383,7 @@ fn system_prompt_for_session(
+@@ -2387,7 +2387,7 @@ fn system_prompt_for_session(
           - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
           - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
           - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
@@ -11,15 +11,15 @@ index 1977b2a..4a1cec3 100644
           PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
           WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
              security_block = security_block(),
-@@ -3757,7 +3757,6 @@ fn run_loop(
+@@ -3782,7 +3782,6 @@ fn run_loop(
      let mut claim_checked = false;
      let mut last_tool = String::new();
      let mut lookups = 0usize;
 -    let mut reads = 0usize;
      let mut loop_guard = token_economy::LoopGuard::new();
+     let dead_ends = token_economy::repeated_dead_ends(&cfg.data_dir, task);
      let mut read_cache = token_economy::SessionReadCache::default();
-     let mut trouble_since: Option<std::time::Instant> = None;
-@@ -4660,12 +4659,6 @@ fn run_loop(
+@@ -4692,12 +4691,6 @@ fn run_loop(
          if lookups == 6 {
              spotlighted.push_str("\n\nNote: you have looked in 6 places in a row. If it isn't there, stop searching: tell your person what you checked and ask where it is.");
          }
