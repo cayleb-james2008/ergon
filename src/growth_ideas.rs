@@ -11,8 +11,6 @@ use crate::{measure, Config, ToolCtx};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 pub const KIND: &str = "growth_idea";
 const WEEK_MS: u64 = 7 * 86_400_000;
@@ -38,10 +36,6 @@ const MAX_TABLE_ROWS: u64 = 200_000;
 const BUDGET_USD: f64 = 0.5;
 /// Columns whose values are about a person are never shown to the model.
 const PERSONAL: [&str; 9] = ["name", "email", "phone", "address", "ssn", "birth", "card", "iban", "password"];
-/// Idea tests run one after another: each already runs its ideas side by side on the one AI key.
-static TURN: Mutex<()> = Mutex::new(());
-/// How many idea tests started from a card are running or waiting for their turn.
-static LINE: AtomicUsize = AtomicUsize::new(0);
 
 pub struct Owner<'a> {
     pub id: &'a str,
@@ -417,14 +411,17 @@ pub fn settle(cfg: &Config, ctx: &ToolCtx, decision: &Value, approve: bool) -> O
         mark(root, id, "denied", json!({}));
         return Some("Okay. Ergon will not suggest this one again.".into());
     }
+    // Idea tests of one company run one after another: each already runs its ideas side by side on the one AI key.
     let started = update(root, |s| {
-        let i = s["ideas"].as_array_mut()?.iter_mut().find(|i| i["id"] == id)?;
+        let all = s["ideas"].as_array_mut()?;
+        let running = all.iter().filter(|i| i["status"] == "started").count();
+        let i = all.iter_mut().find(|i| i["id"] == id)?;
         (i["status"] == "offered").then(|| {
             i["status"] = json!("started");
-            i.clone()
+            (i.clone(), running > 0)
         })
     });
-    let Some(idea) = started else { return Some("Approved, but this idea was already started or is gone.".into()) };
+    let Some((idea, queued)) = started else { return Some("Approved, but this idea was already started or is gone.".into()) };
     let ways: Vec<String> = idea["tries"].as_array().into_iter().flatten().map(|t| format!("{} (rows where {})", t["say"].as_str().unwrap_or(""), t["say_where"].as_str().unwrap_or(""))).collect();
     // The engine counts a fall as the gain when the aim was lower (days to pay, no-shows).
     let mut spec = idea["spec"].clone();
@@ -437,16 +434,14 @@ pub fn settle(cfg: &Config, ctx: &ToolCtx, decision: &Value, approve: bool) -> O
             return Some(format!("Approved, but the test could not start: {e}"));
         }
     };
-    let queued = LINE.fetch_add(1, Ordering::SeqCst) > 0;
     mark(root, id, "started", json!({"batch_id": batch.id}));
     let (cfg, ctx, id) = (cfg.clone(), ctx.clone(), id.to_string());
     std::thread::spawn(move || {
-        let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+        lock_file!(crate::company_db::company_dir(&ctx.root_data_dir).join("growth_ideas.turn"));
         match run_batch(&cfg, &ctx, batch) {
             Ok(r) => mark(&ctx.root_data_dir, &id, "tested", json!({"spent_usd": r["spent_usd"], "winner_experiment_id": r["winner_experiment_id"]})),
             Err(e) => mark(&ctx.root_data_dir, &id, "failed", json!({"note": e})),
         }
-        LINE.fetch_sub(1, Ordering::SeqCst);
     });
     Some(if queued {
         "Approved. Another idea test is running, so this one starts when it finishes. One card follows with what it found."
