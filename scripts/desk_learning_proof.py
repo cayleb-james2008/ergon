@@ -169,10 +169,12 @@ def task_quote(day, rng, ws):
 
 
 def wrong_total(text, task):
-    """A quote must show the true total (to within fifty cents) somewhere: rounding what is shown is fine, changing the sum is not."""
+    """A quote must show the true total (to within fifty cents) on its Total line: rounding what is shown is fine, changing the sum is not."""
     if "exact" not in task or text is None:
         return False
-    shown = [float(m.replace(",", "")) for m in re.findall(r"\$\s?(\d[\d,]*(?:\.\d+)?)", text)]
+    amounts = lambda t: [float(m.replace(",", "")) for m in re.findall(r"\$\s?(\d[\d,]*(?:\.\d+)?)", t)]
+    total_lines = [l for l in text.splitlines() if re.search(r"\btotal\b", l, re.I)]
+    shown = amounts("\n".join(total_lines)) or amounts(text)
     return not any(abs(v - task["exact"]) <= 0.5 for v in shown)
 
 
