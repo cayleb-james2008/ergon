@@ -10,8 +10,9 @@ export function scrubUserText(raw: unknown): string {
     .replace(/^Paused at human checkpoint:\s*/i, "")
     .replace(/\s*[—-]\s*answer the checkpoint card to resume automatically\.?/i, "")
     .replace(/\s*\(?RFC[- ]?4180\)?/gi, "")
-    // The tool's note names the card's number for the agent; a person never needs it.
-    .replace(/\s*\(decision d\d+-\d+\)/g, "")
+    .replace(/\s*\(decision d[\w-]+\)/gi, "")
+    .replace(/\b(decision) d\d[\w-]*/gi, "$1")
+    .replace(/\s*\(role: \w+\)/gi, "")
     .replace(/<title>\.csv/gi, "a spreadsheet file")
     .replace(/Rune script/gi, "workflow script")
     .replace(/Rune skill/gi, "workflow")
@@ -75,6 +76,7 @@ export type PermissionGateCardData = {
   risk_tier: "low" | "medium" | "high";
   diff_preview?: string | null;
   status: "pending" | "approved" | "denied" | "revised" | "failed";
+  yes?: string;
 };
 
 export type SetupWizardCardData = {

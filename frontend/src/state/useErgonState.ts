@@ -989,7 +989,7 @@ export function useErgonState() {
           : payload.action === "approve"
             ? "Action approved."
             : payload.action === "deny"
-              ? "Action held."
+              ? "Okay, nothing done."
               : payload.action === "choose"
                 ? payload.choice_id === "undo"
                   ? "File put back."
