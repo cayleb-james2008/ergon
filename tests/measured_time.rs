@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-fn read_request(stream: &TcpStream) {
+fn read_request(stream: &TcpStream) -> String {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut length = 0usize;
     loop {
@@ -24,16 +24,20 @@ fn read_request(stream: &TcpStream) {
     }
     let mut body = vec![0u8; length];
     reader.read_exact(&mut body).unwrap();
+    String::from_utf8_lossy(&body).into_owned()
 }
 
 /// A model that replays `(seconds to think, reply)` in order, writing the library id where a reply says ITEM.
-fn model(replies: Vec<(u64, Value)>, item: Arc<Mutex<String>>) -> u16 {
+/// It also keeps every request it was sent, to see what the agent was told.
+fn model(replies: Vec<(u64, Value)>, item: Arc<Mutex<String>>) -> (u16, Arc<Mutex<Vec<String>>>) {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for (i, stream) in listener.incoming().enumerate() {
             let Ok(mut stream) = stream else { continue };
-            read_request(&stream);
+            kept.lock().unwrap().push(read_request(&stream));
             let (wait, reply) = replies.get(i).cloned().unwrap_or((0, json!({"done": true, "summary": "done"})));
             std::thread::sleep(Duration::from_secs(wait));
             let reply = reply.to_string().replace("ITEM", &item.lock().unwrap());
@@ -41,7 +45,7 @@ fn model(replies: Vec<(u64, Value)>, item: Arc<Mutex<String>>) -> u16 {
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
         }
     });
-    port
+    (port, seen)
 }
 
 fn http(port: u16, method: &str, path: &str, body: Option<&str>) -> (u16, Value) {
@@ -100,7 +104,7 @@ fn a_learned_task_is_clocked_and_the_weekly_page_shows_measured_beside_by_hand()
         (0, json!({"done": true, "summary": "Counted them again; sending the list waits for your yes."})),
     ];
     let item = Arc::new(Mutex::new(String::new()));
-    let port = model(replies, item.clone());
+    let (port, _) = model(replies, item.clone());
     let cfg = Config { data_dir: data.clone(), workspace_dir: workspace.clone(), memory_path: data.join("memory.md"), model_base_url: format!("http://127.0.0.1:{port}/v1"), model_id: "test-model".into(), api_key: Some("test-key".into()) };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let app = listener.local_addr().unwrap().port();
@@ -137,5 +141,79 @@ fn a_learned_task_is_clocked_and_the_weekly_page_shows_measured_beside_by_hand()
     assert!((two["measured"]["by_hand_alone"].as_f64().unwrap() - 80.0).abs() < 0.01, "the by-hand estimate reads 2 x 40: {two}");
     let text = two["text"].as_str().unwrap();
     assert!(text.contains("Time saved, measured: 40 minutes over 2 runs (You 40), 2 approvals needed. Estimated from the by-hand times alone: 80."), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_tool_taught_before_is_asked_about_once_on_its_next_run_and_counted_after_the_answer() {
+    std::env::set_var("ERGON_MODE", "manager");
+    std::env::set_var("ERGON_DISABLE_SCHEDULER", "1");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-data").join(format!("measured-old-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let data = root.join("data");
+    let workspace = data.join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(data.join("memory.md"), "# Memory\n\n").unwrap();
+    std::fs::write(workspace.join("late.csv"), "po,days\nA1,3\nA2,9\n").unwrap();
+    let tests = json!([{"name": "their example", "setup_files": {"late.csv": "po,days\nA1,3\nA2,9\n"}, "args": ["late.csv"], "expect_ok": true, "expect_output_contains": "Late deliveries: 2"}]);
+    // Taught the way it was before the by-hand time was asked for: no minutes anywhere.
+    let build = json!({"tool": "build_tool", "args": {"name": "Late deliveries count", "description": "Counts the late deliveries", "params": ["path"], "source": COUNT, "tests": tests, "try_on": ["late.csv"]}});
+    let replies = vec![
+        (0, build),
+        (0, json!({"done": true, "summary": "Built it and tried it on your late.csv; it is waiting for your yes."})),
+        (0, json!({"done": true, "summary": "Your yes is in: the count is ready to use."})),
+        // Run one after the yes: the tool runs and the agent asks.
+        (0, json!({"tool": "ITEM", "args": {"path": "late.csv"}})),
+        (0, json!({"done": true, "summary": "2 late deliveries. Roughly how many minutes does this take you by hand?"})),
+        // The answer: the agent keeps it.
+        (0, json!({"tool": "by_hand_time", "args": {"tool": "ITEM", "minutes": "20"}})),
+        (0, json!({"done": true, "summary": "Noted: 20 minutes."})),
+        // Run two: counted, and not asked again.
+        (0, json!({"tool": "ITEM", "args": {"path": "late.csv"}})),
+        (0, json!({"done": true, "summary": "2 late deliveries."})),
+    ];
+    let item = Arc::new(Mutex::new(String::new()));
+    let (port, seen) = model(replies, item.clone());
+    let cfg = Config { data_dir: data.clone(), workspace_dir: workspace.clone(), memory_path: data.join("memory.md"), model_base_url: format!("http://127.0.0.1:{port}/v1"), model_id: "test-model".into(), api_key: Some("test-key".into()) };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || { let _ = ergon_rs::serve(listener, cfg); });
+
+    say(app, "Every week I count the late deliveries in late.csv by hand. Please learn it.");
+    let offer = pending(app, "tool_offer");
+    assert_eq!(http(app, "POST", &format!("/api/decisions/{}/approve", offer["id"].as_str().unwrap()), Some("{}")).0, 200);
+    let library = http(app, "GET", "/api/library", None).1;
+    let tool = library["items"].as_array().unwrap().iter().find(|i| i["name"] == "Late deliveries count").expect("in the library").clone();
+    *item.lock().unwrap() = tool["id"].as_str().unwrap().to_string();
+    assert!((0..100).any(|_| { std::thread::sleep(Duration::from_millis(100)); http(app, "GET", "/api/threads/main", None).1.to_string().contains("ready to use") }), "the task carries on after the yes");
+    assert_eq!(http(app, "GET", "/api/improve/report", None).1["measured"]["tasks"], 0, "taught without a time: nothing measured yet");
+    let told = |from: usize, needle: &str| seen.lock().unwrap().iter().skip(from).any(|b| b.contains(needle));
+    let asked = "End your reply with one short question";
+
+    // The next run of it: the agent is told to ask once. Not counted yet.
+    let before = seen.lock().unwrap().len();
+    say(app, "Count this week's late deliveries");
+    assert!(told(before, asked), "the agent is told to ask how long it takes by hand");
+    let one = http(app, "GET", "/api/improve/report", None).1;
+    assert_eq!((one["measured"]["runs"].as_u64(), one["measured"]["tasks"].as_u64()), (Some(0), Some(0)), "{one}");
+
+    // The answer: the agent is shown what it asked, keeps the minutes, and is not told to ask again.
+    let before = seen.lock().unwrap().len();
+    say(app, "About 20 minutes");
+    assert!(told(before, "You asked this person how long the tool"), "the answering turn is pointed at the question");
+    assert!(!told(before, asked), "no second question");
+    let two = http(app, "GET", "/api/improve/report", None).1;
+    assert_eq!((two["measured"]["runs"].as_u64(), two["measured"]["tasks"].as_u64()), (Some(0), Some(1)), "answering is not a run: {two}");
+
+    // The next run is counted against the 20 minutes, and nothing asks again or points at the old question.
+    let before = seen.lock().unwrap().len();
+    say(app, "Count them again");
+    assert!(!told(before, asked) && !told(before, "You asked this person how long the tool"), "asked once");
+    let three = http(app, "GET", "/api/improve/report", None).1;
+    assert_eq!((three["measured"]["runs"].as_u64(), three["measured"]["by_hand_alone"].as_f64()), (Some(1), Some(20.0)), "{three}");
+    let minutes = three["minutes_saved_measured"].as_f64().unwrap();
+    assert!(minutes > 19.0 && minutes < 20.0, "{three}");
+    let text = three["text"].as_str().unwrap();
+    assert!(text.contains("Time saved, measured: 20 minutes over 1 run (You 20), 0 approvals needed. Estimated from the by-hand times alone: 20."), "{text}");
     let _ = std::fs::remove_dir_all(&root);
 }

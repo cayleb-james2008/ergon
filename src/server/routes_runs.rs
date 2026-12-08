@@ -1963,6 +1963,7 @@ pub(super) fn try_route_runs_and_chat(
                     oauth_start_url,
                     status,
                     connected_label,
+                    fields,
                     ..
                 } => match action {
                     "submit" => {
@@ -2009,22 +2010,20 @@ pub(super) fn try_route_runs_and_chat(
                                 outcome_msg = Some("Plugin enabled".to_string());
                             }
                         } else {
-                            if let Some(key_val) = vals["api_key"]
-                                .as_str()
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                            {
-                                let sec_name = format!("plugin:{plugin_id}:api_key");
-                                if let Err(e) = crate::secret_store::set_secret(
-                                    &runtime.cfg.data_dir,
-                                    &sec_name,
-                                    key_val,
-                                ) {
+                            // Each field the card asked for goes to the person's vault, under the name the app reads it by.
+                            for f in fields.iter() {
+                                let Some(val) = vals[f.name.as_str()].as_str().map(str::trim).filter(|s| !s.is_empty()) else { continue };
+                                let sec_name = format!("plugin:{plugin_id}:{}", f.name);
+                                if let Err(e) = crate::secret_store::set_secret(&runtime.cfg.data_dir, &sec_name, val) {
                                     return Some(respond_err(stream, 500, &e));
                                 }
                             }
+                            if plugin_id.starts_with(crate::app_connect::PREFIX) {
+                                crate::app_connect::bind_to_address(&runtime.cfg.data_dir, plugin_id);
+                            }
                             *status = "connected".to_string();
-                            *connected_label = Some("Connected".to_string());
+                            // An app's key is only tried on its first call, so the card does not claim more than it knows.
+                            *connected_label = Some(if plugin_id.starts_with(crate::app_connect::PREFIX) { "Key saved" } else { "Connected" }.to_string());
                             outcome_msg = Some(format!("Configured {plugin_id}"));
                         }
                     }
