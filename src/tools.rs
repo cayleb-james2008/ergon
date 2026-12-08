@@ -2350,7 +2350,7 @@ pub fn execute_tool_full(
                 "If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes."
             };
             Ok(format!(
-                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. {next}{tried_note}",
+                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. Tell them in everyday words to press \"Yes, go ahead\" on the card here in the chat (never say staged, sandbox or inbox). {next}{tried_note}",
                 pkg.name, pkg.decision_id, pkg.id, pkg.test_report.passed, pkg.test_report.total
             ))
         }
