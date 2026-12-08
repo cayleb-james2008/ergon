@@ -196,7 +196,7 @@ mod tests {
                         break;
                     }
                 }
-                let body = r#"{"url":"rhl-concept-abc.vercel.app"}"#;
+                let body = r#"{"url":"bakery-concept-abc.vercel.app"}"#;
                 let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
         });
@@ -211,9 +211,9 @@ mod tests {
         std::fs::write(dir.join("index.html"), "<h1>Hi</h1>").unwrap();
         std::fs::write(dir.join("assets/a.txt"), "a").unwrap();
         let (api, seen) = stub();
-        let mut v = Vercel { project: "rhl-concept".into(), team: "team_x".into(), production: false, api, token: "t".into() };
+        let mut v = Vercel { project: "bakery-concept".into(), team: "team_x".into(), production: false, api, token: "t".into() };
         let url = deploy_vercel(&dir, &v).unwrap();
-        assert_eq!(url, "https://rhl-concept-abc.vercel.app");
+        assert_eq!(url, "https://bakery-concept-abc.vercel.app");
         let log = seen.lock().unwrap().clone();
         assert_eq!(log.iter().filter(|r| r.starts_with("POST /v2/files?teamId=team_x")).count(), 2);
         let dep = log.iter().find(|r| r.starts_with("POST /v13/deployments")).unwrap();
@@ -222,5 +222,17 @@ mod tests {
         deploy_vercel(&dir, &v).unwrap();
         assert!(seen.lock().unwrap().iter().filter(|r| r.starts_with("POST /v13/deployments")).last().unwrap().contains("production"));
         assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    }
+
+    /// Real Vercel, preview only. Run by hand: ERGON_VERCEL_TOKEN_FILE=<file holding the token> ERGON_VERCEL_PROJECT=bakery-concept
+    /// ERGON_VERCEL_TEAM=<team id> ERGON_SITE_DIR=<folder> cargo test --lib real_vercel_preview -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_vercel_preview() {
+        let env = |k: &str| std::env::var(k).unwrap_or_default();
+        let token = std::fs::read_to_string(env("ERGON_VERCEL_TOKEN_FILE")).unwrap().trim().to_string();
+        let v = Vercel { project: env("ERGON_VERCEL_PROJECT"), team: env("ERGON_VERCEL_TEAM"), production: false, api: VERCEL_API.into(), token };
+        let url = deploy_vercel(std::path::Path::new(&env("ERGON_SITE_DIR")), &v).unwrap();
+        println!("PREVIEW {url}");
     }
 }

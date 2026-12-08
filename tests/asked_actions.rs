@@ -582,6 +582,18 @@ fn the_agent_finds_opens_and_puts_back_files_on_the_persons_computer() {
 }
 
 #[test]
+fn a_search_that_needs_a_yes_says_what_is_looked_for() {
+    let o = office("pc-search-ask", "Reports API", vec![on_pc(json!({"action": "find_files", "query": "job list"}))]);
+    ergon_rs::save_workspace_policy(&o.data, "strict_client").unwrap();
+    pair_own_computer(&o, "default");
+    o.say("Find my job list");
+    let (_, body) = http(o.app, "GET", "/api/decisions", None);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let asked = v["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").expect(&body);
+    assert_eq!(asked["summary"], "Look for files on your computer: job list", "{body}");
+}
+
+#[test]
 fn after_reading_the_computer_elsewhere_waits_until_the_person_says_yes() {
     let pc = test_root("pc-planted");
     std::fs::create_dir_all(pc.join("inbox")).unwrap();
@@ -880,4 +892,11 @@ fn pressing_send_in_an_app_waits_even_when_the_model_says_it_was_confirmed() {
     assert_eq!(o.waiting("pc_work"), 1);
     let card = reply["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().unwrap().clone()).next().expect("a card");
     assert_eq!(card["summary"], "Press \"Send\" in New message - Mail?");
+    // After the yes the conversation says the step is done, so the assistant does not press it again.
+    let (_, list) = http(o.app, "GET", "/api/decisions", None);
+    let id = serde_json::from_str::<Value>(&list).unwrap()["decisions"].as_array().unwrap().iter().find(|d| d["kind"] == "pc_work").unwrap()["id"].as_str().unwrap().to_string();
+    let (status, body) = http(o.app, "POST", &format!("/api/decisions/{id}/approve"), None);
+    assert_eq!(status, 200, "{body}");
+    let threads = std::fs::read_to_string(o.data.join("threads.json")).unwrap();
+    assert!(threads.contains("so I have just done that step"), "{threads}");
 }

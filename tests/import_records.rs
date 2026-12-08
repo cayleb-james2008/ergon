@@ -455,7 +455,7 @@ fn big_sources_more_file_types_and_scheduled_refresh() {
     // jsonl, mail archive, contacts.
     std::fs::write(ws.join("jobs.jsonl"), "{\"job\":\"J1\",\"site\":\"Dist 4 gym\"}\n{\"job\":\"J2\",\"site\":\"Library\",\"crew\":3}\n").unwrap();
     assert_eq!(run(json!({ "source": "jobs", "file": "jobs.jsonl" })).unwrap()["columns"], json!(["job", "site", "crew"]));
-    std::fs::write(ws.join("old.mbox"), "From a@x Mon Jan 1 2018\nFrom: Pat <pat@school.edu>\nTo: bids@rhl.test\nSubject: Bleacher quote\n needed by May\nDate: Mon, 1 Jan 2018\n\nPlease quote 12 rows.\n\nFrom b@x Tue Jan 2 2018\nFrom: Lee <lee@town.org>\nSubject: Re: desks\n\nOk, thanks.\n").unwrap();
+    std::fs::write(ws.join("old.mbox"), "From a@x Mon Jan 1 2018\nFrom: Pat <pat@school.edu>\nTo: bids@supplier.test\nSubject: Bleacher quote\n needed by May\nDate: Mon, 1 Jan 2018\n\nPlease quote 12 rows.\n\nFrom b@x Tue Jan 2 2018\nFrom: Lee <lee@town.org>\nSubject: Re: desks\n\nOk, thanks.\n").unwrap();
     assert_eq!(run(json!({ "source": "mail", "file": "old.mbox" })).unwrap()["rows"], 2);
     std::fs::write(ws.join("c.vcf"), "BEGIN:VCARD\nFN:Pat Kim\nEMAIL;TYPE=work:pat@school.edu\nTEL:555-0101\nORG:Dist 4;Facilities\nEND:VCARD\n").unwrap();
     assert_eq!(run(json!({ "source": "contacts", "file": "c.vcf" })).unwrap()["rows"], 1);

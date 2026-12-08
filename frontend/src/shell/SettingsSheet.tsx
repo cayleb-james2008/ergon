@@ -348,12 +348,16 @@ export function SettingsSheet({
             </div>
           )}
 
-          <div className="flex flex-col gap-2.5 border-t border-hairline pt-4">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-3">
+          <details className="group flex flex-col gap-2.5 border-t border-hairline pt-4" data-testid="account-details">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-xs font-medium text-ink-3 [&::-webkit-details-marker]:hidden">
               <Shield className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-              {isManagerConsole ? "Your account" : "Account & device"}
-            </span>
-            <div className="flex flex-col gap-2 rounded-lg bg-board p-3 text-sm">
+              <span>{isManagerConsole ? "Your account" : "Account & device"}</span>
+              <span className="min-w-0 flex-1 truncate font-normal text-ink-2">
+                {[auth?.user?.display_name || auth?.user?.username || status?.person?.name, isManagerConsole ? "AI & IT Lead" : roleLabel(auth?.user?.role || "member"), status?.version].filter(Boolean).join(" · ")}
+              </span>
+              <ChevronDown className="size-4 shrink-0 text-icon transition-transform group-open:rotate-180" strokeWidth={1.75} aria-hidden="true" />
+            </summary>
+            <div className="mt-2.5 flex flex-col gap-2 rounded-lg bg-board p-3 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-ink-2">Signed in</span>
                 <span className="font-medium text-ink">
@@ -428,7 +432,7 @@ export function SettingsSheet({
                 </div>
               )}
             </div>
-          </div>
+          </details>
 
           <EmailPanel admin={!auth?.user || auth.user.role === "admin"} />
           <Expandable

@@ -30,6 +30,43 @@ pub fn retry_delay(attempt: u32, retry_after: Option<&str>) -> std::time::Durati
     })
 }
 
+/// What a call returns when the person pressed Stop while it waited; the run ends as stopped, never as a failure.
+pub const CANCELLED: &str = "run cancelled by user";
+
+thread_local! {
+    static STOP: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Holds a run's Stop flag for this thread's model calls until dropped.
+pub struct StopGuard;
+impl Drop for StopGuard {
+    fn drop(&mut self) {
+        STOP.with(|s| *s.borrow_mut() = None);
+    }
+}
+
+/// Ties the model calls made on this thread to a run's Stop button, so waits and retries end at once.
+pub fn stop_with(flag: std::sync::Arc<std::sync::atomic::AtomicBool>) -> StopGuard {
+    STOP.with(|s| *s.borrow_mut() = Some(flag));
+    StopGuard
+}
+
+pub fn stopped() -> bool {
+    STOP.with(|s| s.borrow().as_ref().is_some_and(|f| f.load(std::sync::atomic::Ordering::SeqCst)))
+}
+
+/// Sleeps, but wakes within a tenth of a second when Stop is pressed; false means it was stopped.
+pub fn nap(wait: std::time::Duration) -> bool {
+    let end = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < end {
+        if stopped() {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100).min(end.saturating_duration_since(std::time::Instant::now())));
+    }
+    !stopped()
+}
+
 const MODEL_ATTEMPTS: u32 = 4;
 const BROKEN_ANSWER: &str = "reading model SSE stream failed";
 const EMPTY_ANSWER: &str = "model SSE stream ended with no assistant content or tool_calls";
@@ -841,7 +878,10 @@ pub fn call_model_with_usage_streaming(
             // A stream that went quiet or ended empty is asked again: the next answer usually comes at once.
             Err(e) if e.starts_with(BROKEN_ANSWER) || e.starts_with(EMPTY_ANSWER) => {
                 crate::logging::warn("ergon::model", &format!("ergon: {e}; asking again"));
-                std::thread::sleep(retry_delay(attempt, None));
+                if !nap(retry_delay(attempt, None)) {
+                    answer = Err(CANCELLED.to_string());
+                    break;
+                }
                 answer = ask();
             }
             _ => break,
@@ -858,7 +898,7 @@ pub fn call_model_with_usage_streaming(
     })
 }
 
-/// A personal key whose plan is used up hands the work to the company's own model, once, and is left alone for ten minutes.
+/// A personal key whose plan is used up hands the work to the company's key, once, and is left alone for ten minutes. Only for the same model: Ergon never switches models by itself.
 fn call_model_with_usage_streaming_raw(
     cfg: &Config,
     session: &str,
@@ -873,14 +913,36 @@ fn call_model_with_usage_streaming_raw(
     let own = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
     crate::model_gate::mark_out_of_quota(&own);
     match crate::model_gate::fallback_for(&own) {
-        // A company model of another kind (Anthropic's own shape) cannot read a native-call prompt: the person hears the real error.
-        Some((base, id, key)) if !(native().is_some() && is_anthropic_url(&base)) => {
-            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's model instead");
+        Some((base, id, key)) if id == cfg.model_id => {
+            crate::logging::warn("ergon::model", "ergon: this key's plan is used up; using the company's key instead");
             let company = Config { model_base_url: base, model_id: id, api_key: key, ..cfg.clone() };
             call_in_line(&company, session, messages, stream_target)
         }
         _ => out,
     }
+}
+
+/// What the person sees while their call waits; `None` closes the note.
+fn line_note(target: Option<ModelStreamTarget<'_>>, waiting: Option<&str>) {
+    let Some(t) = target else { return };
+    t.events.publish(
+        "thought_delta",
+        t.person_id,
+        t.run_id,
+        t.thread_id,
+        json!({
+            "run_id": t.run_id, "thread_id": t.thread_id, "agent": "ergon", "id": format!("{}-line", t.run_id),
+            "stage": "Waiting for the AI", "text": waiting.unwrap_or("Your turn came up."),
+            "elapsed_ms": 0, "done": waiting.is_none(), "ts_ms": crate::records::now_millis(),
+        }),
+    );
+}
+
+/// Up to a quarter more, so the callers a refusal paused do not all come back in the same instant.
+fn spread(wait: std::time::Duration) -> std::time::Duration {
+    use std::hash::{BuildHasher, Hasher};
+    let r = std::collections::hash_map::RandomState::new().build_hasher().finish() % 1000;
+    wait.mul_f64(r as f64 / 4000.0)
 }
 
 /// Waits its turn in the shared line for this key (fair per person: each person's data folder is their own), tells the person if it has to wait, then calls the model.
@@ -894,33 +956,16 @@ fn call_in_line(
         return Err(no.to_string());
     }
     let lane = crate::model_gate::lane_key(&cfg.model_base_url, cfg.api_key.as_deref());
-    let note = |done: bool, ahead: usize| {
-        if let Some(t) = stream_target {
-            t.events.publish(
-                "thought_delta",
-                t.person_id,
-                t.run_id,
-                t.thread_id,
-                json!({
-                    "run_id": t.run_id, "thread_id": t.thread_id, "agent": "ergon", "id": format!("{}-line", t.run_id),
-                    "stage": "Waiting for the AI",
-                    "text": if done { "Your turn came up.".to_string() } else {
-                        format!("Many people are using the AI right now. Yours is in line ({ahead} ahead) and will start by itself.") },
-                    "elapsed_ms": 0, "done": done, "ts_ms": crate::records::now_millis(),
-                }),
-            );
-        }
-    };
     let began = std::time::Instant::now();
     let mut waited = false;
-    let permit = crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
+    let mut permit = Some(crate::model_gate::enter(&lane, &cfg.data_dir.to_string_lossy(), |ahead| {
         waited = true;
-        note(false, ahead);
-    })?;
+        line_note(stream_target, Some(&format!("Many people are using the AI right now. Yours is in line ({ahead} ahead) and will start by itself.")));
+    })?);
     if waited {
-        note(true, 0);
+        line_note(stream_target, None);
     }
-    let out = call_model_inner(cfg, session, messages, stream_target, &lane);
+    let out = call_model_inner(cfg, session, messages, stream_target, &lane, &mut permit);
     if out.is_ok() {
         crate::model_gate::calm(&lane);
     }
@@ -937,6 +982,7 @@ fn call_model_inner(
     messages: &[Value],
     stream_target: Option<ModelStreamTarget<'_>>,
     lane: &str,
+    permit: &mut Option<crate::model_gate::Permit>,
 ) -> Result<(Value, ModelCallUsage), String> {
     if !cfg.model_configured() {
         return Err(NO_KEY_ERROR.to_string());
@@ -1002,6 +1048,8 @@ fn call_model_inner(
         .timeout_write(std::time::Duration::from_secs(60))
         .build();
     let mut attempt: u32 = 0;
+    // "Slow down" answers are counted apart: they are waited out for as long as the line itself waits.
+    let mut busy: u32 = 0;
     let resp = loop {
         attempt += 1;
         let req = if anthropic {
@@ -1024,8 +1072,7 @@ fn call_model_inner(
             r
         };
         let can_retry = attempt < MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
-        // "Slow down" answers get more tries: the shared line already paces everyone.
-        let can_retry_busy = attempt < 3 * MODEL_ATTEMPTS && started.elapsed() < MODEL_RETRY_BUDGET;
+        let can_retry_busy = started.elapsed() < crate::model_gate::MAX_WAIT;
         match req.send_json(payload.clone()) {
             Ok(r) => break r,
             // A 429 that says the plan is out of quota will not clear in a few
@@ -1039,19 +1086,24 @@ fn call_model_inner(
                         truncate(&body, 400)
                     ));
                 }
-                // A per-minute limit needs longer than a blip: 6 s, 16 s, 36 s unless the service says. The
-                // whole key pauses for it together.
-                let wait = retry_after.as_deref().map_or(retry_delay(attempt, None) * 4, |v| retry_delay(attempt, Some(v)));
-                crate::model_gate::slow_down(lane, Some(wait));
+                attempt -= 1;
+                busy += 1;
+                // What the service says, else the line's own pause: 3 s, doubling while nothing gets through.
+                let said = retry_after.and_then(|v| v.trim().parse::<f64>().ok()).filter(|s| s.is_finite() && *s >= 0.0);
+                let wait = crate::model_gate::slow_down(lane, said.map(|s| std::time::Duration::from_secs_f64(s.min(60.0))));
                 crate::logging::warn(
                     "ergon::model",
-                    &format!(
-                        "ergon: model endpoint returned HTTP 429; retrying in {} ms (attempt {}/{MODEL_ATTEMPTS})",
-                        wait.as_millis(),
-                        attempt + 1
-                    ),
+                    &format!("ergon: model endpoint returned HTTP 429; back in line after {} ms (time {busy})", wait.as_millis()),
                 );
-                std::thread::sleep(wait);
+                // Give the place back and stand in line again: the line holds everyone through the pause, then lets
+                // only as many through as the service is taking.
+                permit.take();
+                line_note(stream_target, Some("The AI is busy right now. Yours is waiting and will go by itself."));
+                if !nap(spread(wait)) {
+                    return Err(CANCELLED.to_string());
+                }
+                *permit = Some(crate::model_gate::enter(lane, &cfg.data_dir.to_string_lossy(), |_| {})?);
+                line_note(stream_target, None);
             }
             Err(ureq::Error::Status(code, r)) if can_retry && retryable_status(code) => {
                 let wait = retry_delay(attempt, r.header("retry-after"));
@@ -1063,7 +1115,9 @@ fn call_model_inner(
                         attempt + 1
                     ),
                 );
-                std::thread::sleep(wait);
+                if !nap(wait) {
+                    return Err(CANCELLED.to_string());
+                }
             }
             Err(ureq::Error::Status(code, r)) => {
                 let body = r.into_string().unwrap_or_default();
@@ -1094,7 +1148,9 @@ fn call_model_inner(
                         attempt + 1
                     ),
                 );
-                std::thread::sleep(wait);
+                if !nap(wait) {
+                    return Err(CANCELLED.to_string());
+                }
             }
             Err(e) => return Err(format!("model call failed: {e}")),
         }

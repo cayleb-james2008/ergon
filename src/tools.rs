@@ -156,6 +156,23 @@ fn check_not_a_given_file(cfg: &Config, root_data_dir: &Path, rel: &str) -> Resu
     Ok(())
 }
 
+thread_local! {
+    /// A window picture waiting to be shown to the model with the next tool result.
+    static PICTURE: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn take_picture() -> Option<String> {
+    PICTURE.take()
+}
+
+/// A missing file with what really sits in its folder, so the next step names a real file instead of guessing again.
+fn missing_file_hint(tool: &str, rel: &str, full: &Path) -> String {
+    let mut names: Vec<String> = full.parent().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| rd.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect()).unwrap_or_default();
+    names.sort();
+    names.truncate(30);
+    if names.is_empty() { format!("{tool} {rel}: no such file, and its folder does not exist either: list_dir the parent folders first") } else { format!("{tool} {rel}: no such file. That folder holds: {}", names.join(", ")) }
+}
+
 pub fn sandbox_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
     sandbox_path_resolving(root, rel, true)
 }
@@ -1015,6 +1032,9 @@ fn execute_tool_with_scope(
                 check_engagement_path_allowed(&cfg.workspace_dir, pfx, base, false)?;
             }
             let full = sandbox_path(&cfg.workspace_dir, base)?;
+            if !full.exists() {
+                return Err(missing_file_hint("read_file", rel, &full));
+            }
             if full.is_dir() {
                 let mut names: Vec<String> = std::fs::read_dir(&full).map_err(|e| format!("read_file {rel}: {e}"))?.filter_map(|e| e.ok()).map(|e| format!("{}{}", e.file_name().to_string_lossy(), if e.path().is_dir() { "/" } else { "" })).collect();
                 names.sort();
@@ -1028,6 +1048,9 @@ fn execute_tool_with_scope(
                 },
                 Some(kind) => docs::agent_view(&full, base, kind, sheet)?,
                 None => std::fs::read_to_string(&full).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        return missing_file_hint("read_file", rel, &full);
+                    }
                     if e.kind() == std::io::ErrorKind::InvalidData {
                         format!("read_file {rel}: this is a binary file (not text, PDF, Word, Excel or PowerPoint), so it cannot be read as text")
                     } else {
@@ -2076,6 +2099,7 @@ pub fn execute_tool_full(
             let content = args["content"]
                 .as_str()
                 .ok_or("write_company_memory needs args.content")?;
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, content)?;
             let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
             let entry = company_db::add_company_memory(
                 &ctx.root_data_dir,
@@ -2436,6 +2460,8 @@ pub fn execute_tool_full(
             .to_string())
         }
         "record_lesson" => {
+            let text = ["cue", "lesson", "evidence"].iter().filter_map(|k| args[*k].as_str()).collect::<Vec<_>>().join(" ");
+            crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &text)?;
             let lesson = crate::harness_memory::record_lesson(
                 &ctx.root_data_dir,
                 &ctx.person_id,
@@ -2592,9 +2618,11 @@ pub fn execute_tool_full(
                 "list_bottlenecks" => json!({
                     "ok": true,
                     "bottlenecks": crate::growth_engine::load_bottlenecks(&ctx.root_data_dir).iter().map(|b| b.to_json()).collect::<Vec<_>>(),
-                    "experiments": crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
+                    "experiments": crate::growth_engine::experiments_for(&ctx.root_data_dir, &ctx.person_id).iter().map(|e| e.to_json()).collect::<Vec<_>>(),
                 }),
                 "create_bottleneck" => {
+                    let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["north_star_metric"].as_str().unwrap_or(""));
+                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
                     let bn = crate::growth_engine::upsert_bottleneck(
                         &ctx.root_data_dir,
                         args["id"].as_str(),
@@ -2613,6 +2641,9 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "bottleneck": bn.to_json() })
                 }
                 "update_metric" => {
+                    if crate::growth_engine::in_batch() {
+                        return Err("an experiment run cannot change a company goal".to_string());
+                    }
                     let bn = crate::growth_engine::update_bottleneck_metric(
                         &ctx.root_data_dir,
                         args["bottleneck_id"].as_str().ok_or("needs bottleneck_id")?,
@@ -2622,6 +2653,8 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "bottleneck": bn.to_json() })
                 }
                 "create_experiment" => {
+                    let shown = format!("{} {}", args["title"].as_str().unwrap_or(""), args["hypothesis"].as_str().unwrap_or(""));
+                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
                     let variants: Vec<String> = args["variants"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2647,7 +2680,11 @@ pub fn execute_tool_full(
                         .unwrap_or_default();
                     let id = args["experiment_id"].as_str().ok_or("needs experiment_id")?;
                     // An idea tested in a batch reaches the playbook only by the person's yes on its card.
-                    let batched = crate::growth_engine::load_experiments(&ctx.root_data_dir).iter().any(|e| e.id == id && e.batch_id.is_some());
+                    let found = crate::growth_engine::load_experiments(&ctx.root_data_dir).into_iter().find(|e| e.id == id);
+                    let batched = found.as_ref().is_some_and(|e| e.batch_id.is_some());
+                    if batched && found.is_some_and(|e| e.created_by != ctx.person_id) {
+                        return Err("that idea test belongs to a colleague".to_string());
+                    }
                     let exp = crate::growth_engine::record_experiment_outcome(
                         &ctx.root_data_dir,
                         id,
@@ -2696,9 +2733,8 @@ pub fn execute_tool_full(
                     json!({ "ok": true, "recommendations": recs.iter().map(|r| r.to_json()).collect::<Vec<_>>() })
                 }
                 "share_breakthrough" => {
-                    if crate::growth_engine::in_batch() {
-                        return Err("an experiment run cannot share its own idea; the person decides on the card".to_string());
-                    }
+                    let shown = ["title", "summary", "prompt_template"].map(|k| args[k].as_str().unwrap_or("")).join(" ");
+                    crate::growth_engine::may_share(&ctx.root_data_dir, &cfg.data_dir, &ctx.person_id, &shown)?;
                     let roles: Vec<String> = args["target_roles"]
                         .as_array()
                         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -2779,25 +2815,40 @@ pub fn execute_tool_full(
                     payload["action"] = method.into();
                     payload["node_id"] = out.node_id.into();
                     payload["confirmed"] = question.into();
-                    let decision_id = records::add_decision_with(
-                        &cfg.data_dir,
-                        "pc_work",
-                        question,
-                        None,
-                        thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
-                        serde_json::json!({ "payload": payload }),
-                    );
-                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} Do the rest of the task and say in one sentence what is waiting."));
+                    // One card per question: a second try must not run twice when they say yes.
+                    let asked = records::load_decisions(&cfg.data_dir)
+                        .into_iter()
+                        .find(|d| d["kind"] == "pc_work" && d["status"] == "pending" && d["summary"] == question)
+                        .and_then(|d| d["id"].as_str().map(str::to_string));
+                    let decision_id = asked.unwrap_or_else(|| {
+                        records::add_decision_with(
+                            &cfg.data_dir,
+                            "pc_work",
+                            question,
+                            None,
+                            thread.as_ref().and_then(|t| t.as_str()).unwrap_or(""),
+                            serde_json::json!({ "payload": payload }),
+                        )
+                    });
+                    return Ok(format!("parked for your person's approval (decision {decision_id}): {question} This step has NOT happened, and it will happen by itself when they say yes. Do not try another way (another click or a key) and do not ask again: finish now and say in one sentence what is waiting."));
                 }
                 return Ok(match out.result["screen"].as_str() {
                     Some(screen) => screen.to_string(),
+                    // Only a window with nothing to read is shown to the model as a picture.
+                    None if action == "screenshot" && out.result["blind"] == true => {
+                        let frame = crate::desktop_control::live_frame(&ctx.person_id);
+                        PICTURE.set(frame["image_base64"].as_str().map(str::to_string));
+                        format!("The picture of the window is in the next message ({} wide, {} high). To click, give x and y in that picture and text with the words on the spot.", out.result["width"], out.result["height"])
+                    }
                     None if action == "screenshot" => "Your person can now see that window in Live View. Use read_window to read it.".to_string(),
                     None => out.result.to_string(),
                 });
             }
             if matches!(action, "run" | "read_file" | "write_file" | "find_files" | "put_file") && !pc_work_may_run(cfg, action, args) {
+                // A search names what is looked for; it has no program, which read as " null".
                 let what = args["path"]
                     .as_str()
+                    .or_else(|| args["query"].as_str())
                     .map(str::to_string)
                     .unwrap_or_else(|| format!("{} {}", args["program"].as_str().unwrap_or(""), args["args"]));
                 let verb = match action {

@@ -59,6 +59,12 @@ pub(super) fn try_route_improve(
             done(stream, r.map(|_| library_view(state)))
         }
         ("GET", "/report") => respond_json(stream, 200, &improve::with_ai_check(improve::weekly_report(root, now), &state.updater.snapshot()["ai_check"])),
+        ("GET", "/mistakes") => respond_json(stream, 200, &json!({"cases": improve::mistakes::cases(root)})),
+        // The one place a reply is judged against a case's checks, so the nightly script never has its own copy of the rules.
+        ("POST", "/check") => {
+            let out = text(&body, "output");
+            respond_json(stream, 200, &json!({"passed": body["checks"].as_array().into_iter().flatten().map(|c| improve::check(c, out)).collect::<Vec<_>>()}))
+        }
         ("POST", "/cases") => {
             let r = improve::add_case(root, text(&body, "target"), text(&body, "id"), text(&body, "input"), body["checks"].clone(), text(&body, "split"), body["gold"].as_str());
             done(stream, r.map(|_| json!({"ok": true})))
