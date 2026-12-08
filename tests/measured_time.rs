@@ -115,9 +115,9 @@ fn a_learned_task_is_clocked_and_the_weekly_page_shows_measured_beside_by_hand()
     let offer = pending(app, "tool_offer");
     // The yes card in the chat is for the person, so it never carries the note written for the agent.
     let chat = http(app, "GET", "/api/threads/main", None).1;
-    let card = chat["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().into_iter().flatten()).find(|c| c["title"] == "Approve new workspace tool").unwrap_or_else(|| panic!("no tool card: {chat}"));
+    let card = chat["messages"].as_array().unwrap().iter().flat_map(|m| m["ui_cards"].as_array().into_iter().flatten()).find(|c| c["title"] == "Keep this new tool?").unwrap_or_else(|| panic!("no tool card: {chat}"));
     let said = card["summary"].as_str().unwrap();
-    assert!(said.starts_with("Would this help? New tool: Late deliveries count") && said.contains("Say yes to keep it") && !said.contains("record_workflow"), "{said}");
+    assert!(said.starts_with("Late deliveries count: ") && !said.contains("record_workflow") && !said.contains("staged tool"), "{said}");
     assert_eq!(http(app, "POST", &format!("/api/decisions/{}/approve", offer["id"].as_str().unwrap()), Some("{}")).0, 200);
     let library = http(app, "GET", "/api/library", None).1;
     let tool = library["items"].as_array().unwrap().iter().find(|i| i["name"] == "Late deliveries count").expect("in the library").clone();
