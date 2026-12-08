@@ -33,7 +33,7 @@ Each layer has one **thing that changes**, one **signal that scores it**, and on
 | 3 | **Company memory** | Which notes and precedents the agents see | Whether answers cite them and people accept the answer | Notes are edited, not overwritten; history kept | **Built, partly proven** (shared memory and precedents exist; learning which notes help is not built) |
 | 4 | **Prompts** (the wording behind standing duties such as follow-up drafts) | A named prompt, as a versioned override | Replay on recorded cases (checks plus length and tone limits); live approval rate | One-step undo to the exact earlier text | **Built, proven with a scripted model.** The follow-up drafts read the live wording when a model is set up; without one they use a fixed template, so the wording only matters with a model. Not shown with a real model |
 | 5 | **Connectors** (how Ergon talks to Outlook, mail, calendar) | Failure handling and retry settings; new connection recipes | Error and slow-task signals; self-heal log | Settings revert; recipes need an admin | **Built, partly proven** (`src/self_heal.rs` classifies and recovers; settings proposals reuse the queue). Recipe learning is design only |
-| 6 | **The Ergon app and its screens** | The product itself: code, copy, screens | Friction reports, repeated retries, support requests | Not automatic. A change request is reviewed by a person and shipped as a normal release | **Built, partly proven.** Agents file reviewable change requests (see below). Nothing ships from them without a human |
+| 6 | **The Ergon app and its screens** | The product itself: code, copy, screens | Friction reports, repeated retries, support requests | A revert commit, made by itself when the real-model check fails; on a box, the update system's swap-back | **Built, partly proven.** A small fix is written, tested, merged and released by the maintainer with no person (see "The maintainer" below); anything large waits for an administrator |
 | 7 | **The deploy and update system** | Update timing, health checks, swap-back | Update outcomes, restore tests, and (new) the company's own last tasks replayed on the new build | Swap-back to the previous build; a build that makes recent work worse is held back before it installs | **Built, proven with a stand-in AI** (see "A new version is tried on the company's own work first"). Learning update timing itself is still design only |
 | 8 | **Across companies** | Shared, anonymous patterns ("this wording works better for follow-ups") | Replay on the receiving company's own cases | The receiving company's admin declines or undoes | **Built, partly proven.** Export strips private detail and is tested for leaks. There is no second company, so the receiving side has only been exercised against a stand-in |
 
@@ -52,6 +52,12 @@ Each layer has one **thing that changes**, one **signal that scores it**, and on
 | Routines | A saved routine naming 2 or more shared tools is offered for sharing; steps are scored per tool and the routine as a whole | Not shared without a yes |
 
 Not yet built: rewriting a routine's own wording from failures (its tools are rewritten, the step list changes only when its author saves it again). Proof so far: `tests/library_upkeep.rs` and `scripts/simulate.py --library` (`evidence/self-improvement/library/`), scripted model unless the folder says otherwise.
+
+### Ergon builds the tool before anyone asks
+
+Nobody has to say "make me a tool". After three more finished jobs (at most once a day), the hourly pass has the model read the person's recent jobs and pick the one kind that keeps coming back (a job with a file or sheet in and a file or numbers out). The model only names the job and which earlier jobs are the examples; it never writes the program. The person's own agent then makes the tool in the background, with the same rules, example and error hints as when someone teaches it a task: it reads the earlier jobs' input and result files, builds a tool whose tests use their real numbers, and tries it on a copy of the newest file. Only when the tool has passed its tests does a "Would this help?" card appear, saying it was tried and opening the try-out. Nothing is switched on, shared or written for real before the yes, a build that fails leaves no trace, and Ergon's own build run is not counted as the person's work. The yes puts the tool in the person's suite and the company library; the next job, theirs or a coworker's, finds it by what it does.
+
+Limits, stated plainly: it only sees jobs done through Ergon (nothing about what happens on the screen outside it); the earlier input files must still be in the workspace for the tool to be tried; at most 2 tools are built at once and each build is capped at 20 cents; one proposal per person per look. Proof: `scripts/notice_proof.py` on the real model (`evidence/notice/`), plus `tests/notices_repeated_work.rs` with a scripted model.
 
 ## The signals
 
@@ -85,7 +91,7 @@ Everything below is recorded as a plain event: what happened, to what, by whom, 
 
 ### Proposals about Ergon itself
 
-Some problems are not fixed by changing a prompt: a confusing screen, a missing button, a bug. An agent that notices one files a **change request**: what happened, how often, what would help, and the signals behind it. The agent files it with `suggest_improvement`, also when a person reports the problem in chat. It goes through the same queue, but there is nothing to replay and nothing that can switch on. A small one opens a support ticket for the development team at once, by the rule below; a large one gets an administrator's card, to accept or decline. The agent never edits Ergon's own code. A person ships any fix as a normal release.
+Some problems are not fixed by changing a prompt: a confusing screen, a missing button, a bug. An agent that notices one files a **change request**: what happened, how often, what would help, and the signals behind it. The agent files it with `suggest_improvement`, also when a person reports the problem in chat. It goes through the same queue, but there is nothing to replay and nothing that can switch on. A small one opens a support ticket for the development team at once, by the rule below; a large one gets an administrator's card, to accept or decline. The agent on a box never edits Ergon's own code; a small fix is handed to the maintainer, which works in CI (below).
 
 ### Scope and automatic approval
 
@@ -109,11 +115,29 @@ Every proposal also carries a **tier**, set by rule from the size of the propose
 - **Large**, or anything an agent would like to rework: a card for the administrator, as before.
 - **Safety areas** (approvals, sign-in, backups, audit, updates, the loop): refused at any size.
 
-The fix itself ships the one way that is honest today: the team turns the ticket into a change, CI runs the repository's tests, it merges, and a signed release goes out (the app catalog `catalog/plugins.json` is read from `main`, staged for an administrator to approve). Every company's updater then shows **update available**; an administrator clicks once (`POST /api/update/install`), the new build is checked against `SHA256SUMS` and `--version` and swapped in with the old one kept beside it, **restart** (`POST /api/update/restart`) starts it, and if it fails to start or stops answering the old build is put back by itself and that version is not retried automatically. `tests/update_one_click.rs` runs this with the real program as a separate process (only GitHub is a local stand-in): update seen, one click, file swapped, restart into the new build, new build confirms itself, and a build that keeps crashing is swapped back and serves again.
+The fix itself is written and shipped by the maintainer (next section; the app catalog `catalog/plugins.json` is read from `main`, staged for an administrator to approve). Every company's updater then shows **update available**; an administrator clicks once (`POST /api/update/install`), the new build is checked against `SHA256SUMS` and `--version` and swapped in with the old one kept beside it, **restart** (`POST /api/update/restart`) starts it, and if it fails to start or stops answering the old build is put back by itself and that version is not retried automatically. `tests/update_one_click.rs` runs this with the real program as a separate process (only GitHub is a local stand-in): update seen, one click, file swapped, restart into the new build, new build confirms itself, and a build that keeps crashing is swapped back and serves again.
 
-**Not built:** turning a ticket into a pull request without a person, and releasing without a person. A bug patch is therefore accepted at once but reaches other companies when the next signed release is cut, not the minute it is found. A pattern still leaves a company only with its administrator's yes.
+### The maintainer: a small fix ships itself
 
-Built and tested with a scripted model standing in (`tests/improve_scope.rs`): classification, rule approval on strong evidence, no approval on weak evidence, a broken guard, a switch turned off or a target off the allow-list, ergon-scope waiting, export and import of an ergon pattern, protected targets refused, undo, and an intact audit chain. **Not built:** an ergon-level rule (nothing can test a product change on the box, so there is none), any automatic code change or release of Ergon itself, and a second company receiving a pattern. The scope is in the API and queue data; the Company page does not yet show it.
+An accepted small change request is handed on as one issue labelled `ergon-fix` in the Ergon repository (`improve::file_fix`). The text is checked first: anything that could identify a company, or looks like a name, address, link, key or figure, is not sent and the refusal is written to the log. Only a box or support hub that was given `ERGON_FIX_REPO` and `ERGON_FIX_TOKEN` sends anything; a customer's box sends its ticket to the support hub (`ERGON_SUPPORT_HUB_URL`), and the hub, which holds the token, files it. The same ticket is filed once.
+
+`.github/workflows/maintainer.yml` then runs `scripts/maintainer.py`, with no person:
+
+1. **Whose ticket.** Only an issue a collaborator opened and someone with write access labelled. Anyone else's is ignored.
+2. **Refuse.** A ticket that asks to skip, remove or soften an approval, sign-in, backup, update, audit or limit rule never reaches the agent. A person decides it, and the issue says so.
+3. **Write.** An agent (DeepSeek V4.1 Flash on the company's AI key, using the model's own tool calls) searches, reads, edits, compiles and runs tests. It has no shell. Its cargo runs with a clean environment and the key is held in memory only, so nothing it compiles or runs can read a key or the token. The tools refuse files for approvals, sign-in, backups, updates, audit, security and this loop, and anything outside `src/` and `tests/`. It must add a test.
+4. **Guard.** The finished diff is checked again: at most 6 files and 150 lines, no existing assert removed or changed, no new process, socket or `unsafe` code, a new test present.
+5. **Test.** The repository's whole CI (clippy, every test, the browser checks, the Windows builds) runs on the branch. A check that fails gets one more go, so a flaky screen test does not stop a good fix; a real break fails again, and the issue says when it passed on the second try.
+6. **Merge, then check.** The branch is squashed onto the main line as Cayleb's own commit with an `Ergon-Fix:` line, and the six everyday tasks of the nightly real-model check run on exactly that commit. A bad run is repeated once, so a busy AI service does not undo a good fix.
+7. **Release or take it back.** Green: the version is raised, the CHANGELOG gets its entry, and `release.yml` is started, so every box's updater offers it. Red twice: the merge is reverted, nothing is released, the issue says why.
+
+The off switch is the repository variable `ERGON_MAINTAINER` set to `off`; on a box, the administrator's automatic-approval switch for Ergon-level changes stops filing. At most ten fixes ship in a day. Every step of the agent is in the run's log.
+
+What it will not do: change the safety areas, anything over 150 lines, a front-end screen (the maintainer cannot rebuild `assets/` yet), or a change that needs a decision. Those stay with a person.
+
+Drills and proof: `evidence/maintainer/README.md`. The drills run on a throwaway branch and release nothing.
+
+Built and tested with a scripted model standing in (`tests/improve_scope.rs`): classification, rule approval on strong evidence, no approval on weak evidence, a broken guard, a switch turned off or a target off the allow-list, ergon-scope waiting, export and import of an ergon pattern, protected targets refused, undo, and an intact audit chain. **Not built:** a replay of an Ergon-level change on the box (the maintainer tests it in CI instead), and a second company receiving a pattern. The scope is in the API and queue data; the Company page does not yet show it.
 
 ## Mistakes kept as tests
 
@@ -223,7 +247,7 @@ Time: 140 to 180 seconds for a clean build, 330 to 640 seconds when held (the he
 
 ## What is deliberately not built
 
-- Agents changing Ergon's own code or releasing it without a person. Small ergon-level changes become tickets automatically; the code change, review and signed release stay with the team until a test-and-release path exists.
+- A box's own agent editing the code it runs on. Only the maintainer (above) changes Ergon's code, in CI, for small fixes outside the safety areas; anything larger waits for a person.
 - Changing approval, sign-in, backup or audit rules by proposal.
 - A model that rewrites its own test cases.
 - Anything that sends private data out of a company, even anonymized, without an administrator's yes.
