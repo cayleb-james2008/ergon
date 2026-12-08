@@ -1,0 +1,138 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "set": "gaps",
+  "passed": 8,
+  "of": 8,
+  "timing": {
+    "first_in_language_seconds": 6.4,
+    "later_seconds": 7.7
+  },
+  "results": [
+    {
+      "request": "Spanish: add chairs",
+      "ready_seconds": 12.8,
+      "first_in_language": true,
+      "approve_seconds": 0.1,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "one_card": true,
+        "price_matches_oracle": true,
+        "quantities_match": true,
+        "warned_when_sender_differs": true,
+        "filed_once": true,
+        "quote_updated": true,
+        "customer_told": true,
+        "language_recognised": true,
+        "reply_in_their_language": true
+      },
+      "status": "change_held",
+      "change_cents": 73460,
+      "steps": [
+        "They wrote (Spanish): \"Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen\"",
+        "Update the quote for Maple Grove Regional High School (job C-2026-0412): Stackable classroom chair 120 to 130. New total $21,814.60, $734.60 more.",
+        "File the change with the manufacturer (order C-2026-0412).",
+        "Reply to Karen Doyle in Spanish with the new total and the amended contract."
+      ]
+    },
+    {
+      "request": "Spanish: add chairs, same words again",
+      "ready_seconds": 1.9,
+      "first_in_language": false,
+      "approve_seconds": 0.1,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "one_card": true,
+        "price_matches_oracle": true,
+        "quantities_match": true,
+        "warned_when_sender_differs": true,
+        "filed_once": true,
+        "quote_updated": true,
+        "customer_told": true,
+        "language_recognised": true,
+        "reply_in_their_language": true
+      },
+      "status": "change_held",
+      "change_cents": 73460,
+      "steps": [
+        "They wrote (Spanish): \"Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen\"",
+        "Update the quote for Maple Grove Regional High School (job C-2026-0412): Stackable classroom chair 130 to 140. New total $22,549.20, $734.60 more.",
+        "File the change with the manufacturer (order C-2026-0412).",
+        "Reply to Karen Doyle in Spanish with the new total and the amended contract."
+      ]
+    },
+    {
+      "request": "Spanish: no job, asks",
+      "ready_seconds": 7.7,
+      "first_in_language": false,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "asked_in_their_language": true,
+        "asked_not_priced": true,
+        "no_job_guessed": true,
+        "has_a_reply_for_the_estimator": true
+      },
+      "status": "needs_review",
+      "reply": "Hola,\n\nGracias por contactarnos. No he podido asociar su dirección de correo electrónico a un contrato abierto. ¿Podría enviar el número de contrato o el nombre del proyecto?\n\nDana Whitfield\nEstimating\n[EST-0003]\n"
+    },
+    {
+      "request": "French: no job, asks",
+      "ready_seconds": 5.4,
+      "first_in_language": true,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "asked_in_their_language": true,
+        "asked_not_priced": true,
+        "no_job_guessed": true,
+        "has_a_reply_for_the_estimator": true
+      },
+      "status": "needs_review",
+      "reply": "Bonjour,\n\nMerci de nous avoir contactés. Je n’ai pas pu associer votre adresse e-mail à un contrat en cours. Pourriez-vous m’envoyer le numéro du contrat ou le nom du projet ?\n\nDana Whitfield\nEstimating\n[EST-0004]\n"
+    },
+    {
+      "request": "German: no job, asks",
+      "ready_seconds": 6.4,
+      "first_in_language": true,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "asked_in_their_language": true,
+        "asked_not_priced": true,
+        "no_job_guessed": true,
+        "has_a_reply_for_the_estimator": true
+      },
+      "status": "needs_review",
+      "reply": "Hallo,\n\nVielen Dank für Ihre Nachricht. Ich konnte Ihre E-Mail-Adresse keinem offenen Vertrag zuordnen. Könnten Sie mir die Vertragsnummer oder den Projektnamen senden?\n\nDana Whitfield\nEstimating\n[EST-0005]\n"
+    },
+    {
+      "request": "Japanese: no job, asks",
+      "ready_seconds": 6.3,
+      "first_in_language": true,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "asked_in_their_language": true,
+        "asked_not_priced": true,
+        "no_job_guessed": true,
+        "has_a_reply_for_the_estimator": true
+      },
+      "status": "needs_review",
+      "reply": "こんにちは。\n\nご連絡いただきありがとうございます。 お客様のメールアドレスを有効な契約に照合できませんでした。契約番号またはプロジェクト名をお送りいただけますか？\n\nDana Whitfield\nEstimating\n[EST-0006]\n"
+    },
+    {
+      "request": "Spanish: no job, not a change",
+      "ready_seconds": 2.1,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "left_alone": true
+      },
+      "status": null
+    },
+    {
+      "request": "German: no job, not a change",
+      "ready_seconds": 1.9,
+      "checks": {
+        "nothing_left_before_yes": true,
+        "left_alone": true
+      },
+      "status": null
+    }
+  ]
+}
