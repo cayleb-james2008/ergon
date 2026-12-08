@@ -423,7 +423,7 @@ fn save_connections_unlocked(
         .map_err(|e| format!("write plugin_connections.json: {e}"))
 }
 
-fn validate_endpoint_url(data_dir: &Path, url: &str, channel: &str) -> Result<(), String> {
+pub(crate) fn validate_endpoint_url(data_dir: &Path, url: &str, channel: &str) -> Result<(), String> {
     let trimmed = url.trim();
     let allowed = trimmed.starts_with("https://")
         || (trimmed.starts_with("http://") && crate::is_loopback_url(trimmed));
@@ -437,7 +437,7 @@ fn validate_endpoint_url(data_dir: &Path, url: &str, channel: &str) -> Result<()
     Ok(())
 }
 
-fn build_http_agent(data_dir: &Path) -> ureq::Agent {
+pub(crate) fn build_http_agent(data_dir: &Path) -> ureq::Agent {
     tripwire::guarded_connector_builder_for(data_dir)
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(20))
@@ -445,7 +445,7 @@ fn build_http_agent(data_dir: &Path) -> ureq::Agent {
         .build()
 }
 
-fn read_ureq_result(res: Result<ureq::Response, ureq::Error>, ctx: &str) -> Result<Value, String> {
+pub(crate) fn read_ureq_result(res: Result<ureq::Response, ureq::Error>, ctx: &str) -> Result<Value, String> {
     match res {
         Ok(resp) => {
             let status = resp.status();
