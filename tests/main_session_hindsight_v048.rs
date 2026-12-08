@@ -1,11 +1,10 @@
-//! Tests for Persistent Main Session + Managed Sub-Chats/Swarm Board,
+//! Tests for Persistent Main Session + one way to run helpers,
 //! Native Hindsight Memory Bank, Cost-Saving Harness Defaults, and
 //! Max-2-Per-Area Default Method Pack.
 
 use ergon_rs::{
-    execute_tool_full, hindsight_memory, library, run_agent_live, serve_with_gate,
-    session_manager, system_prompt, system_prompt_for_thread, token_economy, Config, Person,
-    SharedStore, Store, ToolCtx,
+    execute_tool_full, hindsight_memory, library, run_agent_live, serve_with_gate, system_prompt,
+    system_prompt_for_thread, token_economy, Config, Person, SharedStore, Store, ToolCtx,
 };
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -215,179 +214,65 @@ fn start_mock_model(replies: Vec<String>) -> SocketAddr {
     addr
 }
 
+/// A chat an agent opened with the retired `spawn_sub_session` tool (it has a role and a scope), as older boxes stored it.
+fn old_helper_chat() -> Value {
+    json!({
+        "id": "t-old-helper", "title": "Invoice Audit", "kind": "sub_chat", "parent_session_id": "main", "rank": "scout",
+        "status": "active", "summary": "", "scope": "Check Q4 invoice PDFs",
+        "messages": [{ "role": "user", "content": "Verify totals across Q4 PDFs" }, { "role": "assistant", "content": "All 12 totals match $48,200.00" }],
+    })
+}
+
 #[test]
-fn persistent_main_session_sub_chats_board_and_prompts() {
+fn helpers_have_one_way_and_chats_from_the_old_way_still_open() {
     let env = TestEnv::new("sessions-board");
     let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
-    let p_cfg = env.cfg.person_config(&Person {
-        id: "alice".to_string(),
-        name: "Alice".to_string(),
-        role: "pm".to_string(),
-    });
+    let person = Person { id: "alice".to_string(), name: "Alice".to_string(), role: "pm".to_string() };
+    let p_cfg = env.cfg.person_config(&person);
     p_cfg.ensure_dirs().unwrap();
-    let ctx = ToolCtx {
-        library: lib,
-        root_data_dir: env.cfg.data_dir.clone(),
-        person_id: "alice".to_string(),
-    };
+    let ctx = ToolCtx { library: lib, root_data_dir: env.cfg.data_dir.clone(), person_id: "alice".to_string() };
 
-    // 1. Store::load auto-provisions "main" at index 0; create_thread creates sub_chat under "main"
+    // Store::load auto-provisions "main" at index 0; a person's own chat is a sub_chat under it.
     let mut store = Store::load(&p_cfg.data_dir.join("threads.json"));
-    assert_eq!(store.threads[0].id, "main");
-    assert_eq!(store.threads[0].kind, "main");
-    assert_eq!(store.threads[0].title, "Main Teammate");
-    let sub_t_id = store.create_thread();
-    let sub_t = store.threads.iter().find(|t| t.id == sub_t_id).unwrap();
-    assert_eq!(sub_t.kind, "sub_chat");
-    assert_eq!(sub_t.parent_session_id.as_deref(), Some("main"));
+    assert_eq!((store.threads[0].id.as_str(), store.threads[0].kind.as_str(), store.threads[0].title.as_str()), ("main", "main", "Main Teammate"));
+    let own_chat = store.create_thread();
+    assert_eq!(store.threads.iter().find(|t| t.id == own_chat).unwrap().kind, "sub_chat");
 
-    // 2. Agent tools: spawn_sub_session, list_sub_sessions, post_session_board, read_session_board, send_to_sub_session
-    let spawned: Value = serde_json::from_str(
-        &execute_tool_full(
-            &p_cfg,
-            &ctx,
-            "spawn_sub_session",
-            &json!({
-                "title": "Invoice Audit",
-                "scope": "Check Q4 invoice PDFs",
-                "rank": "scout",
-                "task": "Verify totals across Q4 PDFs"
-            }),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(spawned["ok"], json!(true));
-    let sub_id = spawned["id"].as_str().unwrap().to_string();
-    assert_eq!(spawned["session"]["kind"], json!("sub_chat"));
-    assert_eq!(spawned["session"]["parent_session_id"], json!("main"));
-    assert_eq!(spawned["session"]["rank"], json!("scout"));
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(session_manager::board_path(&p_cfg.data_dir))
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(mode, 0o600);
+    // The agent has delegate (one helper) and swarm (several side by side), and none of the five sub-session tools.
+    let main_prompt = system_prompt_for_thread(&p_cfg, &[], "main", Some("Check invoices"));
+    for kept in ["- delegate ", "- swarm ", "- swarm_wait ", "- read_board ", "- post_message "] {
+        assert!(main_prompt.contains(kept), "{kept} must stay in the prompt");
+    }
+    for retired in ["spawn_sub_session", "list_sub_sessions", "send_to_sub_session", "post_session_board", "read_session_board", "MAIN SESSION COORDINATION"] {
+        assert!(!main_prompt.contains(retired), "{retired} must be gone from the prompt");
+        assert!(execute_tool_full(&p_cfg, &ctx, retired, &json!({ "title": "x", "text": "x", "message": "x", "session_id": "x" })).is_err(), "{retired} must no longer run");
     }
 
-    let posted: Value = serde_json::from_str(
-        &execute_tool_full(
-            &p_cfg,
-            &ctx,
-            "post_session_board",
-            &json!({
-                "from_session": sub_id,
-                "to_session": "main",
-                "rank": "scout",
-                "tag": "verified",
-                "text": "[verified] All 12 invoice totals match $48,200.00"
-            }),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(posted["ok"], json!(true));
+    // An older helper chat still loads with its messages, and its prompt is a normal chat's: full tools, no report-to-main rule.
+    std::fs::write(p_cfg.data_dir.join("threads.json"), json!({ "threads": [old_helper_chat()] }).to_string()).unwrap();
+    let store = Store::load(&p_cfg.data_dir.join("threads.json"));
+    let old = store.threads.iter().find(|t| t.id == "t-old-helper").expect("the old chat is still listed");
+    assert_eq!((old.title.as_str(), old.scope.as_str(), old.messages.len()), ("Invoice Audit", "Check Q4 invoice PDFs", 2));
+    let old_prompt = system_prompt_for_thread(&p_cfg, &[], "t-old-helper", Some("Verify totals"));
+    assert!(old_prompt.contains("write_file") && old_prompt.contains("memory_recall") && old_prompt.contains("- swarm "));
+    assert!(!old_prompt.contains("MANAGED SUB-CHAT IDENTITY") && !old_prompt.contains("post_session_board"));
 
-    let board: Value = serde_json::from_str(
-        &execute_tool_full(&p_cfg, &ctx, "read_session_board", &json!({ "since": 0 })).unwrap(),
-    )
-    .unwrap();
-    assert!(board["messages"].as_array().unwrap().len() >= 2);
-
-    let sent: Value = serde_json::from_str(
-        &execute_tool_full(
-            &p_cfg,
-            &ctx,
-            "send_to_sub_session",
-            &json!({
-                "session_id": sub_id,
-                "message": "Export the verified summary to PDF"
-            }),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(sent["ok"], json!(true));
-
-    let listed: Value = serde_json::from_str(
-        &execute_tool_full(&p_cfg, &ctx, "list_sub_sessions", &json!({})).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(listed["main_session"]["id"], json!("main"));
-    assert!(listed["count"].as_u64().unwrap() >= 2);
-
-    // 3. Prompt differences: main gets sub-chat coordination + board; sub_chat keeps full tools & memory + sub-chat identity
-    let main_prompt = system_prompt_for_thread(&p_cfg, &[], "main", Some("Check invoices"));
-    assert!(main_prompt.contains("MAIN SESSION COORDINATION"));
-    assert!(main_prompt.contains("Invoice Audit"));
-    assert!(main_prompt.contains("All 12 invoice totals match"));
-
-    let sub_prompt = system_prompt_for_thread(&p_cfg, &[], &sub_id, Some("Verify totals"));
-    assert!(sub_prompt.contains("MANAGED SUB-CHAT IDENTITY"));
-    assert!(sub_prompt.contains(&sub_id));
-    assert!(sub_prompt.contains("post_session_board"));
-    assert!(sub_prompt.contains("write_file"));
-    assert!(sub_prompt.contains("memory_recall"));
-    let own_chat = ergon_rs::Store::load(&p_cfg.data_dir.join("threads.json")).create_thread();
-    let own_prompt = system_prompt_for_thread(&p_cfg, &[], &own_chat, Some("Which orders are late?"));
-    assert!(!own_prompt.contains("MANAGED SUB-CHAT IDENTITY"), "a person's own chat must not report to main");
-
-    // 4. HTTP routes: GET /api/sessions/overview, POST /api/sessions/sub, GET/POST /api/sessions/board
+    // Over HTTP: the old chat opens and is listed, and the retired session routes are gone.
+    let admin_cfg = env.cfg.person_config(&Person { id: "admin".to_string(), name: "Admin".to_string(), role: "admin".to_string() });
+    admin_cfg.ensure_dirs().unwrap();
+    std::fs::write(admin_cfg.data_dir.join("threads.json"), json!({ "threads": [old_helper_chat()] }).to_string()).unwrap();
     let addr = spawn_server(env.cfg.clone());
-    let setup = http_req(
-        addr,
-        "POST",
-        "/api/auth/setup",
-        None,
-        Some(json!({
-            "username": "admin",
-            "password": "AdminPassword123!",
-            "display_name": "Admin",
-        })),
-    );
+    let setup = http_req(addr, "POST", "/api/auth/setup", None, Some(json!({ "username": "admin", "password": "AdminPassword123!", "display_name": "Admin" })));
     assert_eq!(setup.status, 201);
     let cookie = setup.session_cookie().unwrap();
-
-    let ov = http_req(addr, "GET", "/api/sessions/overview", Some(&cookie), None);
-    assert_eq!(ov.status, 200);
-    assert_eq!(ov.json()["main_session"]["id"], json!("main"));
-
-    let created_sub = http_req(
-        addr,
-        "POST",
-        "/api/sessions/sub",
-        Some(&cookie),
-        Some(json!({
-            "title": "Vendor Outreach",
-            "scope": "Draft email notes",
-            "rank": "tactician",
-            "task": "Draft vendor follow-up"
-        })),
-    );
-    assert_eq!(created_sub.status, 201);
-    assert_eq!(created_sub.json()["session"]["rank"], json!("tactician"));
-
-    let board_post = http_req(
-        addr,
-        "POST",
-        "/api/sessions/board",
-        Some(&cookie),
-        Some(json!({
-            "from_session": created_sub.json()["id"],
-            "to_session": "main",
-            "tag": "done",
-            "text": "Vendor follow-up ready"
-        })),
-    );
-    assert_eq!(board_post.status, 201);
-
-    let board_get = http_req(addr, "GET", "/api/sessions/board?since=0", Some(&cookie), None);
-    assert_eq!(board_get.status, 200);
-    assert!(!board_get.json()["messages"].as_array().unwrap().is_empty());
+    let opened = http_req(addr, "GET", "/api/threads/t-old-helper", Some(&cookie), None);
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    assert_eq!(opened.json()["messages"].as_array().unwrap().len(), 2);
+    let listed = http_req(addr, "GET", "/api/threads", Some(&cookie), None).json();
+    assert!(listed["threads"].as_array().unwrap().iter().any(|t| t["id"] == "t-old-helper"));
+    for (method, path) in [("GET", "/api/sessions/overview"), ("GET", "/api/sessions/board"), ("POST", "/api/sessions/sub"), ("POST", "/api/sessions/board")] {
+        assert_eq!(http_req(addr, method, path, Some(&cookie), Some(json!({}))).status, 404, "{method} {path}");
+    }
 }
 
 #[test]

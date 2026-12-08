@@ -11,6 +11,8 @@ use super::{desk_dir, money, read, s, with_lock, write, Mail};
 use crate::connectors::{self, InvokeOutcome};
 use crate::{llm, records, Config};
 use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,45 +227,79 @@ fn first_name(name: &str) -> &str {
     name.split_whitespace().next().filter(|n| !n.contains('@')).unwrap_or("there")
 }
 
+/// The words the desk writes to a customer, one English sentence at a time, so they can be said in the customer's
+/// language without the model ever seeing a figure, a name or a job number: those are `{blanks}` filled in afterwards.
+struct Say {
+    /// English sentence -> the same sentence in the customer's language (empty: English).
+    table: HashMap<String, String>,
+    /// Every sentence asked for, so one pass over a body finds what needs saying in another language.
+    asked: RefCell<Vec<String>>,
+}
+
+impl Say {
+    fn english() -> Say {
+        Say { table: HashMap::new(), asked: RefCell::default() }
+    }
+    /// `english` with its `{blanks}` filled in, in the customer's language when the table has it.
+    fn t(&self, english: &str, blanks: &[(&str, &str)]) -> String {
+        if english.trim().is_empty() {
+            return english.to_string();
+        }
+        let mut asked = self.asked.borrow_mut();
+        if !asked.iter().any(|a| a == english) {
+            asked.push(english.to_string());
+        }
+        blanks.iter().fold(self.table.get(english).map_or(english, String::as_str).to_string(), |out, (k, v)| out.replace(&format!("{{{k}}}"), v))
+    }
+}
+
+fn hello(say: &Say, who: &str) -> String {
+    match first_name(who) {
+        "there" => say.t("Hi there,", &[]),
+        name => say.t("Hi {name},", &[("name", name)]),
+    }
+}
+
 /// One line per priced change, then the change-order fee.
-fn change_lines(est: &Value) -> String {
+fn change_lines(est: &Value, say: &Say) -> String {
     let mut b = String::new();
     for l in est["lines"].as_array().into_iter().flatten() {
-        b += &format!("  {}: {} -> {} ({:+}): {}\n", s(l, "name"), l["from"], l["to"], l["delta"].as_i64().unwrap_or(0), money(l["amount_cents"].as_i64().unwrap_or(0)));
+        b += &format!("  {}: {} -> {} ({:+}): {}\n", say.t(s(l, "name"), &[]), l["from"], l["to"], l["delta"].as_i64().unwrap_or(0), money(l["amount_cents"].as_i64().unwrap_or(0)));
     }
     let fee = est["fee_cents"].as_i64().unwrap_or(0);
     if fee != 0 {
-        b += &format!("  Change-order handling fee: {}\n", money(fee));
+        b += &format!("  {}: {}\n", say.t("Change-order handling fee", &[]), money(fee));
     }
     b
 }
 
-fn quote_body(cfg: &Value, contract: &Value, est: &Value, case_id: &str) -> String {
+fn quote_body(cfg: &Value, contract: &Value, est: &Value, case_id: &str, say: &Say) -> String {
     let about = [s(contract, "project"), s(contract, "customer")].into_iter().find(|x| !x.is_empty()).unwrap_or("your order");
-    let mut b = format!("Hi {},\n\nThanks for the change request on {about}. Here is the price of the change against contract {}:\n\n", first_name(s(contract, "contact")), s(contract, "id"));
-    b += &change_lines(est);
+    let total = |label: &str, key: &str| say.t(label, &[("amount", &money(est[key].as_i64().unwrap_or(0)))]);
+    let mut b = format!("{}\n\n{}\n\n", hello(say, s(contract, "contact")), say.t("Thanks for the change request on {about}. Here is the price of the change against contract {id}:", &[("about", about), ("id", s(contract, "id"))]));
+    b += &change_lines(est, say);
     b += &format!(
-        "\nChange total: {}\nContract total today: {}\nContract total if you approve: {}\n\nReply \"approved\" to this email and we will issue the amended contract right away. Lead times stay as quoted unless we tell you otherwise.\n\n{}\n[{case_id}]\n",
-        money(est["total_change_cents"].as_i64().unwrap_or(0)),
-        money(est["old_total_cents"].as_i64().unwrap_or(0)),
-        money(est["new_total_cents"].as_i64().unwrap_or(0)),
+        "\n{}\n{}\n{}\n\n{}\n\n{}\n[{case_id}]\n",
+        total("Change total: {amount}", "total_change_cents"),
+        total("Contract total today: {amount}", "old_total_cents"),
+        total("Contract total if you approve: {amount}", "new_total_cents"),
+        say.t("Reply \"approved\" to this email and we will issue the amended contract right away. Lead times stay as quoted unless we tell you otherwise.", &[]),
         s(cfg, "signature"),
     );
     b
 }
 
-fn clarify_body(cfg: &Value, who: &str, unresolved: &[String], known_contract: bool, case_id: &str, ask: &str) -> String {
-    let mut b = format!("Hi {},\n\nThanks for reaching out. ", first_name(who));
-    if !known_contract {
-        b += "I could not match your email address to an open contract. Could you send the contract number or project name?\n";
+fn clarify_body(cfg: &Value, who: &str, unresolved: &[String], known_contract: bool, case_id: &str, ask: &str, say: &Say) -> String {
+    let rest = if !known_contract {
+        say.t("I could not match your email address to an open contract. Could you send the contract number or project name?", &[])
     } else if !ask.is_empty() {
-        b += &format!("{ask}\n");
+        ask.to_string() // the model wrote it in the customer's language already
     } else if unresolved.is_empty() {
-        b += "I could not find a specific item and quantity in your note. Which items would you like changed, and to what quantities?\n";
+        say.t("I could not find a specific item and quantity in your note. Which items would you like changed, and to what quantities?", &[])
     } else {
-        b += &format!("To price this exactly I need the new quantity (or how many to add or remove) for: {}.\n", unresolved.join(", "));
-    }
-    format!("{b}\n{}\n[{case_id}]\n", s(cfg, "signature"))
+        say.t("To price this exactly I need the new quantity (or how many to add or remove) for: {items}.", &[("items", &unresolved.join(", "))])
+    };
+    format!("{}\n\n{} {rest}\n\n{}\n[{case_id}]\n", hello(say, who), say.t("Thanks for reaching out.", &[]), s(cfg, "signature"))
 }
 
 fn contract_doc(contract: &Value, book: &Value) -> String {
@@ -401,7 +437,8 @@ pub fn says_change(mail: &Mail) -> bool {
 }
 
 const READ_PROMPT: &str = "You read a customer's email about an order with a school and library furniture dealer. The email can be in any language. \
-Reply with ONLY one JSON object: {\"change_request\": true if the email asks to change that order and false if it is about anything else (thanks, a question about delivery or an invoice), \"language\": \"the language of the email, in English, such as Spanish\", \"changes\": [{\"sku\": a sku from the list, \"op\": \"set\" if they say what the new total should be, \"add\" if they want that many more, \"remove\" if they want that many fewer, \"qty\": whole number}], \"question\": \"\"}. \
+Reply with ONLY one JSON object: {\"change_request\": true if the email asks to change an order and false if it is about anything else (thanks, a question about delivery or an invoice), \"language\": \"the language of the email, in English, such as Spanish\", \"changes\": [{\"sku\": a sku from the list, \"op\": \"set\" if they say what the new total should be, \"add\" if they want that many more, \"remove\" if they want that many fewer, \"qty\": whole number}], \"question\": \"\"}. \
+When we do not know their order, still say whether they ask to change one, and leave changes empty. \
 For words like double, half or a percentage, work out the new total from the order as it stands now and use set; if that is not a whole number, ask instead. \
 If you cannot tell which item or how many, or the email asks for nothing about these items, put ONE short plain question for the customer in question, written in the language of the email. Never invent an item or a quantity.";
 
@@ -423,19 +460,20 @@ fn clean_language(raw: &str) -> String {
 
 /// What the model makes of an email the parser could not read all of: whether it is a change request at all, its
 /// language, the changes and, if it could not tell, one question. It only reads: every price comes from `estimate`,
-/// and an unknown item, a bad number or any doubt means nothing is priced.
-fn read_with_model(est_cfg: &Config, book: &Value, contract: &Value, mail: &Mail) -> Option<Read> {
+/// and an unknown item, a bad number or any doubt means nothing is priced. With no `contract` (a sender we have no job
+/// for) nothing can be priced, so only the first two answers are used, and "change request" must be said outright.
+fn read_with_model(est_cfg: &Config, book: &Value, contract: Option<&Value>, mail: &Mail) -> Option<Read> {
     let list = |rows: &Value, f: &dyn Fn(&Value) -> String| rows.as_array().into_iter().flatten().map(f).collect::<Vec<_>>().join("\n");
+    let order = contract.map_or("(we do not know which order this is)".to_string(), |c| list(&c["lines"], &|l| format!("{} x {}", s(l, "sku"), l["qty"])));
     let user = format!(
-        "Items we sell:\n{}\n\nTheir order now:\n{}\n\nEmail:\nSubject: {}\n\n{}",
+        "Items we sell:\n{}\n\nTheir order now:\n{order}\n\nEmail:\nSubject: {}\n\n{}",
         list(&book["items"], &|i| format!("{}: {}", s(i, "sku"), s(i, "name"))),
-        list(&contract["lines"], &|l| format!("{} x {}", s(l, "sku"), l["qty"])),
         mail.subject,
         mail.body
     );
     let v = llm::call_model(est_cfg, "desk-changes", &[json!({"role": "system", "content": READ_PROMPT}), json!({"role": "user", "content": user})]).ok()?;
     let mut out: Vec<(String, Op, i64)> = Vec::new();
-    for c in v["changes"].as_array().into_iter().flatten() {
+    for c in v["changes"].as_array().into_iter().flatten().filter(|_| contract.is_some()) {
         let op = match s(c, "op") {
             "set" => Op::Set,
             "add" => Op::Add,
@@ -448,44 +486,86 @@ fn read_with_model(est_cfg: &Config, book: &Value, contract: &Value, mail: &Mail
             out.push((s(c, "sku").to_string(), op, qty));
         }
     }
-    Some(Read { is_change: v["change_request"] != json!(false), language: clean_language(s(&v, "language")), changes: out, question: s(&v, "question").trim().to_string() })
+    let is_change = if contract.is_some() { v["change_request"] != json!(false) } else { v["change_request"] == json!(true) };
+    Some(Read { is_change, language: clean_language(s(&v, "language")), changes: out, question: s(&v, "question").trim().to_string() })
 }
 
-/// Every number, amount and code in `text`: the words around them may change in a translation, these may not.
+/// Every number, amount, address and code in `text`: the words around them may change in a translation, these may not.
 fn figures(text: &str) -> Vec<String> {
     let strip = |t: &str| t.trim_matches(|c: char| matches!(c, '[' | ']' | '(' | ')' | ',' | '.' | ':' | ';' | '"' | '\'' | '*')).to_string();
-    text.split_whitespace().map(strip).filter(|t| t.chars().any(|c| c.is_ascii_digit())).collect()
+    text.split_whitespace().map(strip).filter(|t| t.chars().any(|c| c.is_ascii_digit()) || t.contains('@') || t.contains("://")).collect()
 }
 
-/// The mail in the customer's own language. The model only translates: every figure of the original must come back
-/// exactly as written, or the English stays (`false`) and the card says so. Nothing sends without the estimator's yes.
-fn in_their_language(est_cfg: &Config, body: String, language: &str) -> (String, bool) {
+/// The `{blanks}` in a sentence, sorted: a translation must have exactly the same ones.
+fn blanks(text: &str) -> Vec<String> {
+    let mut b: Vec<String> = text.split('{').skip(1).filter_map(|r| r.split_once('}').map(|(k, _)| k.to_string())).collect();
+    b.sort();
+    b
+}
+
+/// The sentences in `asked` said in `language`: what was kept for that language, and one call to the model for the
+/// rest. The model only translates sentences with blanks in them, so no figure, name or job number ever goes through
+/// it, and a translation that loses a blank, a number or an address is thrown away. Kept per language (company data),
+/// so only the first customer in a language waits for it. `None` if any sentence could not be said safely.
+fn words(root: &Config, est_cfg: &Config, language: &str, asked: &[String]) -> Option<HashMap<String, String>> {
+    let name = slug(language);
+    let file = desk_dir(root).join("estimating").join("words").join(format!("{name}.json"));
+    let mut kept: HashMap<String, String> = read(&file, json!({})).as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+    let missing: Vec<&String> = asked.iter().filter(|a| !kept.contains_key(*a)).collect();
+    if !name.is_empty() && !missing.is_empty() {
+        let system = format!(
+            "Translate these sentences from a business email into {language}. A word in curly braces, like {{name}}, is a blank: keep it exactly as written. Keep every number, email address and code exactly as written. Add nothing and leave nothing out. The input is one JSON object; reply with ONLY one JSON object with the same keys and the translated sentences."
+        );
+        let user = Value::Object(missing.iter().enumerate().map(|(i, m)| (i.to_string(), json!(m))).collect()).to_string();
+        if let Ok(v) = llm::call_model(est_cfg, "desk-translate", &[json!({"role": "system", "content": system}), json!({"role": "user", "content": user})]) {
+            let got: Vec<(String, String)> = missing
+                .iter()
+                .enumerate()
+                .filter_map(|(i, m)| {
+                    let t = v[i.to_string().as_str()].as_str()?.trim().to_string();
+                    (!t.is_empty() && blanks(m) == blanks(&t) && figures(m).iter().all(|f| t.contains(f.as_str()))).then(|| ((*m).clone(), t))
+                })
+                .collect();
+            // Every sentence handed back as it came is no translation at all.
+            if !(got.len() > 1 && got.iter().all(|(e, t)| e == t)) {
+                with_lock(root, || {
+                    let mut all = read(&file, json!({}));
+                    if !all.is_object() {
+                        all = json!({});
+                    }
+                    for (e, t) in &got {
+                        all[e.as_str()] = json!(t);
+                    }
+                    let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
+                    let _ = write(&file, &all);
+                });
+                kept.extend(got);
+            }
+        }
+    }
+    asked.iter().map(|a| kept.get(a).map(|t| (a.clone(), t.clone()))).collect()
+}
+
+/// The mail in the customer's own language: built once to see which sentences it needs, said in their language, built
+/// again. `false` when the language was not safely available, so the English stays and the card says so. Nothing sends
+/// without the estimator's yes.
+fn said(root: &Config, est_cfg: &Config, language: &str, build: impl Fn(&Say) -> String) -> (String, bool) {
+    let english = Say::english();
+    let body = build(&english);
     if language.is_empty() {
         return (body, false);
     }
-    let system = format!(
-        "Translate this business email into {language}. Keep every number, amount of money (like $24,293.80), job number and code in square brackets exactly as written, character for character, and keep the same layout and line breaks. Add nothing and leave nothing out. Reply with ONLY one JSON object: {{\"email\": \"the translated email\"}}."
-    );
-    let done = llm::call_model(est_cfg, "desk-translate", &[json!({"role": "system", "content": system}), json!({"role": "user", "content": body})])
-        .ok()
-        .and_then(|v| v["email"].as_str().map(|t| t.trim().to_string()))
-        .filter(|t| !t.is_empty() && *t != body.trim() && figures(&body).iter().all(|f| t.contains(f.as_str())));
-    match done {
-        Some(t) => (format!("{t}\n"), true),
+    let asked = english.asked.take();
+    match words(root, est_cfg, language, &asked) {
+        Some(table) => (build(&Say { table, asked: RefCell::default() }), true),
         None => (body, false),
     }
-}
-
-/// Does this mail come from a customer with a job, or name one? Then the model decides whether it is a change request,
-/// whatever the language.
-pub fn knows_customer(root: &Config, mail: &Mail) -> bool {
-    let filing = config(root).map(|c| !s(&c, "manufacturer_connector").is_empty()).unwrap_or(false);
-    find_contract(root, mail, filing).is_some()
 }
 
 /// A customer wrote asking for a change. `mode` is `"draft"` (reply held for
 /// the estimator) or `"auto"` (reply sent now). Never auto-sends a price it
 /// could not fully derive: unclear requests become a held clarifying draft.
+/// Returns `Value::Null` for mail that turns out not to be a change request.
 pub fn handle_request(root: &Config, est_cfg: &Config, mode: &str, original: &Mail) -> Result<Value, String> {
     let cfg = config(root)?;
     let book = read(&book_path(root), Value::Null);
@@ -496,10 +576,12 @@ pub fn handle_request(root: &Config, est_cfg: &Config, mode: &str, original: &Ma
     // English wording the parser, or the words "change request", already point at; anything else is the model's call.
     let plain = !changes.is_empty() || !unresolved.is_empty() || says_change(mail);
     let (mut ask, mut language) = (String::new(), String::new());
-    if let (Some(c), true) = (&contract, changes.is_empty() || !unresolved.is_empty()) {
-        match read_with_model(est_cfg, &book, c, mail) {
+    // The model reads what the parser could not, from a customer with a job and from a sender we know nothing about.
+    let model_reads = if contract.is_some() { changes.is_empty() || !unresolved.is_empty() } else { changes.is_empty() };
+    if model_reads {
+        match read_with_model(est_cfg, &book, contract.as_ref(), mail) {
             Some(read) if read.is_change || plain => (changes, unresolved, ask, language) = (read.changes, vec![], read.question, read.language),
-            // A customer's thanks or question about a delivery is not ours to answer: it stays ordinary mail.
+            // A thanks or a question about a delivery is not ours to answer: it stays ordinary mail.
             _ if !plain => return Ok(Value::Null),
             _ => {}
         }
@@ -516,15 +598,14 @@ pub fn handle_request(root: &Config, est_cfg: &Config, mode: &str, original: &Ma
         return hold_change(root, est_cfg, &cfg, &id, mail, c, e, &language);
     }
     let subject = format!("Re: {} [{id}]", mail.subject.trim_start_matches("Re: "));
-    let (connector, body, est) = match &priced {
-        Some((c, e)) => (
-            s(&cfg, if mode == "auto" { "auto_connector" } else { "draft_connector" }),
-            quote_body(&cfg, c, e, &id),
-            Some(e.clone()),
-        ),
-        None => (s(&cfg, "draft_connector"), clarify_body(&cfg, &mail.from, &unresolved, contract.is_some(), &id, &ask), None),
+    let (connector, est) = match &priced {
+        Some((_, e)) => (s(&cfg, if mode == "auto" { "auto_connector" } else { "draft_connector" }), Some(e.clone())),
+        None => (s(&cfg, "draft_connector"), None),
     };
-    let (body, translated) = in_their_language(est_cfg, body, &language);
+    let (body, translated) = said(root, est_cfg, &language, |say| match &priced {
+        Some((c, e)) => quote_body(&cfg, c, e, &id, say),
+        None => clarify_body(&cfg, &mail.from, &unresolved, contract.is_some(), &id, &ask, say),
+    });
     let (state, decision) = send(est_cfg, connector, json!({"to": to, "subject": subject, "body": body}), None)?;
     let status = match (&est, state.as_str()) {
         (None, _) => "needs_review",
@@ -552,6 +633,24 @@ fn is_yes(text: &str) -> Option<bool> {
     } else {
         None
     }
+}
+
+/// What a customer's answer to a quote says, in any language: the model reads it and the English words are a check.
+/// When the two disagree it is a question for the estimator, never a changed contract; with the model unavailable
+/// the English words decide alone, as before. Only what the customer just wrote counts, not the quote quoted below it.
+fn answer(est_cfg: &Config, text: &str) -> Option<bool> {
+    let fresh = fresh_text(text);
+    let text = if fresh.trim().is_empty() { text } else { &fresh };
+    let words = is_yes(text);
+    let system = "A customer is answering a price quote for a change to their furniture order. The email can be in any language. Reply with ONLY one JSON object: {\"answer\": \"yes\" if they clearly accept the quote and want the change made, \"no\" if they clearly turn it down or cancel, \"other\" if they ask a question, ask for something different, or it is unclear}.";
+    let Ok(v) = llm::call_model(est_cfg, "desk-answer", &[json!({"role": "system", "content": system}), json!({"role": "user", "content": text})]) else { return words };
+    let read = match s(&v, "answer") {
+        "yes" => Some(true),
+        "no" => Some(false),
+        "other" => None,
+        _ => return words,
+    };
+    if words.is_none() || words == read { read } else { None }
 }
 
 fn case_for_reply(root: &Config, mail: &Mail) -> Option<Value> {
@@ -583,7 +682,7 @@ pub fn handle_reply(root: &Config, est_cfg: &Config, mail: &Mail) -> Result<Valu
     if s(&case, "status") != "reply_sent" {
         return Err(format!("{id} is {}: the customer can only answer a quote that was sent", s(&case, "status")));
     }
-    match is_yes(&mail.body) {
+    match answer(est_cfg, &mail.body) {
         Some(false) => update_case(root, &id, |c| c["status"] = json!("declined")),
         None => {
             records::add_decision_with(&est_cfg.data_dir, "estimate_question", &format!("{} replied on {id} with a question", mail.from), None, "", json!({"detail": mail.body, "severity": "info", "case_id": id}));
@@ -636,7 +735,12 @@ fn amend(root: &Config, est_cfg: &Config, case: &Value) -> Result<Value, String>
     let id = s(case, "id").to_string();
     let est = &case["estimate"];
     let (cid, version, doc_rel, contract) = issue_amendment(root, est_cfg, case, "issued")?;
-    let body = format!("Hi {},\n\nThank you for approving. Your amended contract {cid} (version {version}) is attached. The new contract total is {}.\n\n{}\n[{id}]\n", first_name(s(&contract, "contact")), money(contract["total_cents"].as_i64().unwrap_or(0)), s(&cfg, "signature"));
+    let total = money(contract["total_cents"].as_i64().unwrap_or(0));
+    // In the language the customer wrote in (kept per language, so only the first one waits), English if that cannot be checked.
+    let (body, _) = said(root, est_cfg, s(case, "language"), |say| {
+        let thanks = say.t("Thank you for approving. Your amended contract {id} (version {version}) is attached. The new contract total is {total}.", &[("id", &cid), ("version", &version.to_string()), ("total", &total)]);
+        format!("{}\n\n{thanks}\n\n{}\n[{id}]\n", hello(say, s(&contract, "contact")), s(&cfg, "signature"))
+    });
     // The amended contract leaves without review only when the desk runs in auto mode.
     let connector = s(&cfg, if s(case, "mode") == "auto" { "auto_connector" } else { "draft_connector" });
     let (state, _) = send(est_cfg, connector, json!({"to": s(case, "from"), "subject": format!("Amended contract {cid} v{version} [{id}]"), "body": body}), Some(&doc_rel))?;
@@ -722,17 +826,18 @@ fn how_much(cents: i64) -> String {
 }
 
 /// What the customer is told once the change is made. It carries no case token: a reply to it is a new request.
-fn change_reply(cfg: &Value, contract: &Value, est: &Value) -> String {
+fn change_reply(cfg: &Value, contract: &Value, est: &Value, say: &Say) -> String {
     let about = [s(contract, "project"), s(contract, "customer")].into_iter().find(|x| !x.is_empty()).unwrap_or("your order");
+    let total = |label: &str, key: &str| say.t(label, &[("amount", &money(est[key].as_i64().unwrap_or(0)))]);
     format!(
-        "Hi {},\n\nThanks for the change request on {about}. We have made the change on contract {} (now version {}):\n\n{}\nChange total: {}\nContract total before: {}\nNew contract total: {}\n\nThe amended contract is attached and the change is with the manufacturer. If anything here is not what you meant, reply to this email and we will put it right.\n\n{}\n",
-        first_name(s(contract, "contact")),
-        s(contract, "id"),
-        contract["version"].as_i64().unwrap_or(1) + 1,
-        change_lines(est),
-        money(est["total_change_cents"].as_i64().unwrap_or(0)),
-        money(est["old_total_cents"].as_i64().unwrap_or(0)),
-        money(est["new_total_cents"].as_i64().unwrap_or(0)),
+        "{}\n\n{}\n\n{}\n{}\n{}\n{}\n\n{}\n\n{}\n",
+        hello(say, s(contract, "contact")),
+        say.t("Thanks for the change request on {about}. We have made the change on contract {id} (now version {version}):", &[("about", about), ("id", s(contract, "id")), ("version", &(contract["version"].as_i64().unwrap_or(1) + 1).to_string())]),
+        change_lines(est, say),
+        total("Change total: {amount}", "total_change_cents"),
+        total("Contract total before: {amount}", "old_total_cents"),
+        total("New contract total: {amount}", "new_total_cents"),
+        say.t("The amended contract is attached and the change is with the manufacturer. If anything here is not what you meant, reply to this email and we will put it right.", &[]),
         s(cfg, "signature"),
     )
 }
@@ -771,7 +876,7 @@ fn packet_card(est_cfg: &Config, case: &Value, retry: &str) -> String {
 
 fn hold_change(root: &Config, est_cfg: &Config, cfg: &Value, id: &str, mail: &Mail, contract: &Value, est: &Value, language: &str) -> Result<Value, String> {
     let matched = if s(contract, "contact_email").eq_ignore_ascii_case(&mail.from) { "sender" } else { "message" };
-    let (body, translated) = in_their_language(est_cfg, change_reply(cfg, contract, est), language);
+    let (body, translated) = said(root, est_cfg, language, |say| change_reply(cfg, contract, est, say));
     let subject = format!("Re: {}", mail.subject.trim_start_matches("Re: "));
     let case = update_case(root, id, |c| {
         c["status"] = json!("change_held");

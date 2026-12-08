@@ -37,6 +37,7 @@ import {
   type PlaybookRecommendation,
 } from "@/lib/api";
 import {
+  hideAgentTags,
   scrubUserText,
   type AgentIdentity,
   type ChatMessageEntry,
@@ -125,7 +126,9 @@ function firstSentence(text: string): string {
 function stepsHead(text: string): string {
   const lines = text.split("\n");
   const ticks = lines.filter((l) => l.startsWith("✓")).length;
-  return ticks >= 2 && /^Done[.,]/.test(lines[0] ?? "") ? `${lines[0]} ${ticks} steps finished.` : "";
+  // What the person still has to do stays in view; only the ticks fold.
+  const todo = lines.filter((l) => l.startsWith("Still to do"));
+  return ticks >= 2 && /^Done[.,]/.test(lines[0] ?? "") ? [`${lines[0]} ${ticks} steps finished.`, ...todo].join("\n") : "";
 }
 
 /** An answer that has a summary card keeps its first sentence up front; the rest is one tap away, never cut. */
@@ -569,7 +572,7 @@ export function ChatSpine({
                             : "w-full text-ink"
                         )}
                       >
-                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer raw={scrubUserText(msg.content)} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
+                        {isUser ? scrubUserText(msg.content) : <FoldedAnswer raw={hideAgentTags(scrubUserText(msg.content))} folded={Boolean(msg.cards?.some((c) => c.kind === "SummaryCard") && !msg.cards.some((c) => c.kind === "SummaryCard" && c.topic === "email"))} />}
                       </div>
                     )}
 

@@ -9,6 +9,15 @@ Set "languages" is twelve in Spanish, French, German and Japanese: ten change re
 ask) that must be answered in the customer's own language with every amount unchanged, and two mails from a known
 customer that are not change requests (thanks, an invoice question) and must be left alone.
 
+Set "gaps" is the second round of the any-language work: the same Spanish request said twice (the first customer in a
+language waits for the wording to be translated, the next does not), four senders we have no job for in four
+languages (each must be asked which job, in their language, with nothing priced), and two sales mails in another
+language that must be left alone.
+Set "answers" is a customer answering a quote in their own words (a desk that only quotes, no manufacturer): yes and
+no in Spanish, French, German and Japanese, a "no" that holds the English word "accept", questions, and an English
+"approved" with the quote quoted below it. A yes must amend the contract, a no must close the case, and anything
+unsure must go to the estimator as a question and change nothing.
+
 Starts a fresh Ergon (demo mode), the stand-in manufacturer page (scripts/mock_portal.py) and a mailbox that
 catches what Ergon sends. Ten made-up change requests arrive in different styles (plain, odd wording, number
 words, a website form, two items at once) and four that cannot be priced (no number, a date only, no job found).
@@ -113,6 +122,36 @@ LANGS = [
     ("Spanish thanks, not a change", KAREN, "Gracias", "Hola, gracias, recibimos todo bien. Saludos, Karen", None, "skip"),
     ("French invoice question, not a change", KAREN, "Facture", "Bonjour, pouvez-vous m'envoyer une copie de la facture de septembre ? Merci, Karen", None, "skip"),
 ]
+GAPS = [
+    ("Spanish: add chairs", KAREN, "Cambio de pedido", "Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen", "C-2026-0412",
+     lambda q: {"CH-STK": q["CH-STK"] + 10}),
+    ("Spanish: add chairs, same words again", KAREN, "Cambio de pedido", "Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen", "C-2026-0412",
+     lambda q: {"CH-STK": q["CH-STK"] + 10}),
+    ("Spanish: no job, asks", "nuevo@otra-escuela.example", "Cambio de pedido", "Hola, somos otra escuela y queremos cambiar nuestro pedido de sillas. ¿Pueden ayudarnos?", None, None),
+    ("French: no job, asks", "contact@ecole-du-lac.example", "Modification de commande", "Bonjour, nous souhaitons modifier notre commande de tables. Pouvez-vous nous aider ? Cordialement", None, None),
+    ("German: no job, asks", "info@schule-nord.example", "Änderung der Bestellung", "Guten Tag, wir möchten unsere Bestellung ändern und mehr Stühle bestellen. Danke", None, None),
+    ("Japanese: no job, asks", "info@sakura-school.example", "注文の変更", "お世話になっております。先日の注文を変更したいのですが、可能でしょうか。", None, None),
+    ("Spanish: no job, not a change", "ventas@mayorista.example", "Muebles al por mayor", "Hola, les ofrecemos muebles de oficina al por mayor con descuento. Saludos", None, "skip"),
+    ("German: no job, not a change", "werbung@moebel-shop.example", "Angebot", "Guten Tag, wir bieten Ihnen günstige Büromöbel an. Besuchen Sie unseren Katalog.", None, "skip"),
+]
+
+QUOTED = '\n\nOn Mon, Dec 1, Dana wrote:\n> Reply "approved" to this email and we will issue the amended contract right away.'
+# label, how the customer asks (subject, body, language), what they answer, what must happen to the case
+ASK_EN = ("Change request: chairs", "Please add 20 chairs.", "")
+ASK_ES = ("Cambio de pedido", "Hola, por favor agreguen 10 sillas a nuestro pedido. Gracias, Karen", "Spanish")
+ANSWERS = [
+    ("English: approved, with the quote quoted below", ASK_EN, "Approved, thanks." + QUOTED, "amended"),
+    ("English: a question, with the quote quoted below", ASK_EN, "Does that include installation?" + QUOTED, "needs_review"),
+    ("Spanish: yes", ASK_EN, "Sí, adelante con el cambio. Gracias, Karen", "amended"),
+    ("French: yes", ASK_EN, "Oui, c'est d'accord, vous pouvez procéder. Merci, Karen", "amended"),
+    ("German: yes", ASK_EN, "Ja, einverstanden, bitte führen Sie die Änderung aus. Danke, Karen", "amended"),
+    ("Japanese: yes", ASK_EN, "はい、その内容で進めてください。よろしくお願いします。", "amended"),
+    ("Spanish: no", ASK_EN, "No, gracias, lo dejamos como estaba.", "declined"),
+    ("German: no", ASK_EN, "Nein danke, wir verzichten auf die Änderung.", "declined"),
+    ("French: a no that holds the English word accept", ASK_EN, "Nous n'acceptons pas ce prix, merci.", "needs_review"),
+    ("Spanish: a question", ASK_EN, "¿La instalación está incluida en el precio?", "needs_review"),
+    ("Spanish: asked in Spanish, quoted in Spanish, yes, confirmed in Spanish", ASK_ES, "Sí, adelante. Gracias, Karen", "amended"),
+]
 LANG_OF = {"Spanish": "Spanish", "French": "French", "German": "German", "Japanese": "Japanese"}
 STOP = {
     "Spanish": "el la los las de que su para nuevo pedido gracias hola por con una un cambio total contrato hemos hecho".split(),
@@ -132,7 +171,7 @@ def in_language(lang, text):
     return hit >= 3 and hit > 2 * en
 
 
-SETS = {"main": MAIN, "hard": HARD, "languages": LANGS}
+SETS = {"main": MAIN, "hard": HARD, "languages": LANGS, "gaps": GAPS, "answers": ANSWERS}
 
 
 def money(c):
@@ -194,6 +233,44 @@ def call(port, method, path, body=None):
         return r.status, raw
 
 
+def answers(app, results):
+    """A customer answers a quote in their own words; see the docstring. Returns how many cases passed."""
+    pending = lambda kind: [d for d in call(app, "GET", "/api/decisions")[1]["decisions"] if d["status"] == "pending" and d["kind"] == kind]
+    version = lambda: call(app, "GET", "/api/desk/estimates")[1]["contracts"]["C-2026-0412"]["version"]
+    send_held = lambda: [call(app, "POST", f"/api/decisions/{d['id']}/approve") for d in pending("connector_delivery")]
+    passed = 0
+    for label, (subj, body, lang), reply, want in ANSWERS:
+        m0, v0, q0 = len(SENT), version(), len(pending("estimate_question"))
+        case = call(app, "POST", "/api/desk/inbound", {"from": KAREN, "to": "dana@demo-furnishings.example", "subject": subj, "body": body})[1].get("estimating") or {}
+        cid = case.get("id")
+        checks = {"quote_held": case.get("status") == "reply_held"}
+        send_held()
+        quote = next((m for m in SENT[m0:] if f"[{cid}]" in m), "")
+        checks["quote_sent_after_the_yes_to_it"] = bool(quote)
+        if lang:
+            checks["quote_in_their_language"] = in_language(lang, quote)
+        t0 = time.time()
+        got = call(app, "POST", "/api/desk/inbound", {"from": KAREN, "to": "dana@demo-furnishings.example", "subject": f"Re: {subj} [{cid}]", "body": reply})[1]
+        took = time.time() - t0
+        status = (got.get("case") or {}).get("status") if isinstance(got, dict) else None
+        checks["answer_read_right"] = status == want
+        checks["contract_moved_only_on_a_yes"] = version() == v0 + (1 if want == "amended" else 0)
+        if want == "needs_review":
+            checks["estimator_gets_the_question"] = len(pending("estimate_question")) == q0 + 1
+        if want == "amended":
+            m1 = len(SENT)
+            send_held()
+            confirm = next((m for m in SENT[m1:] if "C-2026-0412" in m), "")
+            checks["confirmation_sent"] = bool(confirm)
+            if lang:
+                checks["confirmation_in_their_language"] = in_language(lang, confirm)
+        ok = all(checks.values())
+        passed += ok
+        print(f"{'PASS' if ok else 'FAIL'}  {label}: read as {status!r}, wanted {want!r}, {took:.1f}s {[k for k, x in checks.items() if not x]}", flush=True)
+        results.append({"request": label, "ready_seconds": round(took, 1), "checks": checks, "status": status, "wanted": want})
+    return passed
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("binary"); ap.add_argument("--key-file", required=True)
@@ -220,20 +297,27 @@ def main():
                 socket.create_connection(("127.0.0.1", app), 1).close(); socket.create_connection(("127.0.0.1", pport), 1).close(); break
             except OSError:
                 time.sleep(0.2)
-        st, r = call(app, "POST", "/api/desk/demo/seed", {"manufacturer_url": f"http://127.0.0.1:{pport}", "smtp": {"host": "127.0.0.1", "port": mport, "security": "plain_loopback_test", "username": "u", "password": "p", "from": "estimating@demo-furnishings.example"}})
+        seed = {"smtp": {"host": "127.0.0.1", "port": mport, "security": "plain_loopback_test", "username": "u", "password": "p", "from": "estimating@demo-furnishings.example"}}
+        if a.set != "answers":  # "answers" is a desk that only quotes: the customer says yes to a quote, nothing goes to a manufacturer
+            seed["manufacturer_url"] = f"http://127.0.0.1:{pport}"
+        st, r = call(app, "POST", "/api/desk/demo/seed", seed)
         assert st == 201, (st, r)
         call(app, "POST", "/api/active-person", {"id": "dana-whitfield"})
         filed = lambda: len(call(pport, "GET", "/api/changes")[1]["changes"])
         cards = lambda: [d for d in call(app, "GET", "/api/decisions")[1]["decisions"] if d["status"] == "pending" and d["kind"] == "change_packet"]
         contracts = lambda: call(app, "GET", "/api/desk/estimates")[1]["contracts"]
-        for label, frm, subj, body, job, want in SETS[a.set]:
+        if a.set == "answers":
+            passed = answers(app, results)
+        seen = set()
+        for label, frm, subj, body, job, want in ([] if a.set == "answers" else SETS[a.set]):
             f0, m0 = filed(), len(SENT)
             t0 = time.time()
             st, v = call(app, "POST", "/api/desk/inbound", {"from": frm, "to": "dana@demo-furnishings.example", "subject": subj, "body": body})
             ready = time.time() - t0
             case = v.get("estimating", {}) if isinstance(v, dict) else {}
             checks = {"nothing_left_before_yes": filed() == f0 and len(SENT) == m0}
-            lang = label.split(":")[0] if a.set == "languages" else ""
+            lang = label.split(":")[0] if a.set in ("languages", "gaps") else ""
+            first, _ = lang not in seen, seen.add(lang)
             if want == "skip":
                 checks["left_alone"] = not case and not cards()
                 results.append({"request": label, "ready_seconds": round(ready, 1), "checks": checks, "status": case.get("status")})
@@ -241,8 +325,10 @@ def main():
                 if lang:
                     checks["asked_in_their_language"] = in_language(lang, case.get("reply", {}).get("body", ""))
                 checks["asked_not_priced"] = case.get("status") == "needs_review" and not case.get("estimate") and not cards()
+                if a.set == "gaps":
+                    checks["no_job_guessed"] = not case.get("contract_id") and (case.get("language") or "").lower() == lang.lower()
                 checks["has_a_reply_for_the_estimator"] = bool(case.get("reply", {}).get("body"))
-                results.append({"request": label, "ready_seconds": round(ready, 1), "checks": checks, "status": case.get("status"), "reply": case.get("reply", {}).get("body")})
+                results.append({"request": label, "ready_seconds": round(ready, 1), "first_in_language": first, "checks": checks, "status": case.get("status"), "reply": case.get("reply", {}).get("body")})
             else:
                 new = want(state[job])
                 total = price(state[job], new)
@@ -265,14 +351,19 @@ def main():
                 # Carry on from what the app really holds, so one miss does not make every later case look wrong.
                 state[job] = {l["sku"]: l["qty"] for l in now["lines"]}
                 totals[job] = now["total_cents"]
-                results.append({"request": label, "ready_seconds": round(ready, 1), "approve_seconds": round(approve, 1), "checks": checks, "status": case.get("status"), "change_cents": total, "steps": [s["text"] for s in (card[0].get("steps") if card else [])]})
+                results.append({"request": label, "ready_seconds": round(ready, 1), "first_in_language": first, "approve_seconds": round(approve, 1), "checks": checks, "status": case.get("status"), "change_cents": total, "steps": [s["text"] for s in (card[0].get("steps") if card else [])]})
             ok = all(checks.values())
             passed += ok
             print(f"{'PASS' if ok else 'FAIL'}  {label}: ready in {ready:.1f}s {[k for k, x in checks.items() if not x]}", flush=True)
     finally:
         srv.terminate(); portal.terminate(); mb.shutdown()
-    summary = {"model": a.model, "set": a.set, "passed": passed, "of": len(SETS[a.set]), "results": results}
+    # What the customer waits for before the card shows: the first in a language pays for the wording, the next do not.
+    timed = [r for r in results if "first_in_language" in r and "left_alone" not in r["checks"]]
+    med = lambda xs: sorted(xs)[len(xs) // 2] if xs else None
+    timing = {"first_in_language_seconds": med([r["ready_seconds"] for r in timed if r["first_in_language"]]), "later_seconds": med([r["ready_seconds"] for r in timed if not r["first_in_language"]])}
+    summary = {"model": a.model, "set": a.set, "passed": passed, "of": len(SETS[a.set]), "timing": timing, "results": results}
     json.dump(summary, open(os.path.join(a.out, f"changes-proof-{a.set}.json"), "w"), indent=2)
+    print(f"timing: {timing}", flush=True)
     print(f"{passed} of {len(SETS[a.set])} passed (bar: {a.min_pass})", flush=True)
     sys.exit(0 if passed >= a.min_pass else 1)
 
