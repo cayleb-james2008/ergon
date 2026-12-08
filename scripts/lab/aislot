@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
-"""At most two real-model runs at a time on this computer, first come first served:
+"""At most two real-model runs at a time on this computer, first come first served in each of two lanes:
 
   aislot [--max 90m] [--watch FILE] COMMAND [ARGS...]
   aislot --status
 
 A place is held only while COMMAND runs under aislot: nothing can be reserved. A COMMAND that shows no
 progress (nothing on stdout or stderr, and FILE not changing) for --max (default 40m, at most 3h; or
-AI_SLOT_MAX) is ended and the place freed; the log in the slot folder says who and why."""
+AI_SLOT_MAX) is ended and the place freed; the log in the slot folder says who and why.
+
+Lanes: a run declared with --max of 15m or less is short, any other is long. Long runs go one at a time, so
+the other place is always there for a short one; a short run also uses the long place when no long run holds
+or waits for it. No short run waits behind a queued long one."""
 import fcntl, os, signal, subprocess, sys, time
 
 DIR = os.environ.get("AI_SLOT_DIR", "/tmp/ergon-ai-slots")
 SLOTS = int(os.environ.get("AI_SLOTS", "2"))
 POLL = float(os.environ.get("AI_SLOT_POLL", "2"))
+SHORT = 900  # the longest declared --max that counts as short
 
 
 def read(path):
@@ -56,31 +61,57 @@ def holder(i):
         return ""
 
 
+def declared(text):
+    """The --max written in a record or ticket; None for one from the old aislot, which counts as long."""
+    for line in text.splitlines()[1:]:
+        if line.startswith("max="):
+            return float(line[4:])
+
+
+def short(text):
+    return (limit := declared(text)) is not None and limit <= SHORT
+
+
 def holders():
+    shorts = 0
     for i in range(1, SLOTS + 1):
         if not (text := holder(i)):
             continue
-        line, _, limit = text.strip().partition("\n")
+        line, limit = text.strip().splitlines()[0], declared(text)
+        shorts += short(text)
+        lane = "long lane" if not short(text) else "short lane" if shorts == 1 else "short run on the long lane"
         note = "started by the old aislot: no limit"
-        if limit.startswith("max="):
-            limit = float(limit[4:])
+        if limit is not None:
             try:
+                ran = time.time() - os.stat(f"{DIR}/slot{i}.who").st_mtime
                 quiet = time.time() - os.stat(f"{DIR}/slot{i}.progress").st_mtime
             except OSError:
-                quiet = 0.0
-            note = f"ends after {span(limit)} without progress, last {span(quiet)} ago, {span(max(0, limit - quiet))} left"
-        yield f"  slot{i}: {line} [{note}]"
+                ran = quiet = 0.0
+            note = f"ends after {span(limit)} without progress, running {span(ran)}, last progress {span(quiet)} ago, {span(max(0, limit - quiet))} left"
+        yield f"  slot{i} ({lane}): {line} [{note}]"
 
 
 def tickets():
-    """One per waiter, named so they sort by arrival. One whose process is gone is thrown away."""
+    """One per waiter, named so they sort by arrival, with what it says. One whose process is gone is thrown away."""
     live = []
     for name in sorted(n for n in os.listdir(DIR) if n.startswith("wait.")):
         if os.path.exists("/proc/" + name.rsplit(".", 1)[1]):
-            live.append(f"{DIR}/{name}")
+            live.append((f"{DIR}/{name}", read(f"{DIR}/{name}")))
         else:
             remove(f"{DIR}/{name}")
     return live
+
+
+def my_turn(ticket, quick):
+    """First of its own lane, and the lane has room."""
+    queue = tickets()
+    if next((path for path, text in queue if short(text) == quick), None) != ticket:
+        return False
+    held = [short(text) for i in range(1, SLOTS + 1) if (text := holder(i))]
+    long_busy = False in held
+    if not quick:
+        return not long_busy
+    return True not in held or (not long_busy and all(short(text) for _, text in queue))
 
 
 def lock(i):
@@ -94,13 +125,13 @@ def lock(i):
 
 def take(me, limit):
     ticket = f"{DIR}/wait.{time.time_ns()}.{os.getpid()}"
-    write(ticket, me + "\n")
+    write(ticket, f"{me}\nmax={limit}\n")
     began, told, unowned = time.time(), False, {}
     try:
         while True:
             with open(f"{DIR}/mutex", "a") as mutex:
                 fcntl.flock(mutex, fcntl.LOCK_EX)
-                for i in range(1, SLOTS + 1) if tickets()[:1] == [ticket] else ():
+                for i in range(1, SLOTS + 1) if my_turn(ticket, limit <= SHORT) else ():
                     if holder(i):
                         unowned.pop(i, None)
                         continue
@@ -240,7 +271,9 @@ def main(args):
     os.makedirs(DIR, mode=0o700, exist_ok=True)
     if args == ["--status"]:
         print("holding:", *holders(), sep="\n")
-        print("waiting:", *(f"  {read(t).strip()}" for t in tickets()), sep="\n")
+        queue = tickets()
+        for quick, lane in ((False, "long"), (True, "short")):
+            print(f"waiting for the {lane} lane:", *(f"  {t.splitlines()[0]}" for _, t in queue if t and short(t) == quick), sep="\n")
         return 0
     limit = seconds(limit)
     me = f"pid {os.getpid()} in {os.getcwd()}: {' '.join(' '.join(args).split())}"

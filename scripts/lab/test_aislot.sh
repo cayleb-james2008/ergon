@@ -5,9 +5,9 @@ export AI_SLOT_DIR="$(mktemp -d)" AI_SLOT_POLL=0.2
 log="$AI_SLOT_DIR/log"
 fail() { echo "FAIL: $*"; exit 1; }
 
-# Five at once, two slots: never more than two running, started in the order they arrived.
+# Five short runs at once, two slots: never more than two running, started in the order they arrived.
 for i in 1 2 3 4 5; do
-  "$here/aislot" sh -c "echo in $i >> $log; sleep 2; echo out $i >> $log" &
+  "$here/aislot" --max 1m sh -c "echo in $i >> $log; sleep 2; echo out $i >> $log" &
   sleep 0.5
 done
 wait
@@ -28,7 +28,7 @@ AI_SLOTS=1 "$here/aislot" sh -c "echo took-over >> $log" &
 next=$!
 sleep 0.5
 status=$(AI_SLOTS=1 "$here/aislot" --status)
-echo "$status" | grep -q "slot1: .*sleep 30" || fail "status shows no holder: $status"
+echo "$status" | grep -q "slot1 .*sleep 30" || fail "status shows no holder: $status"
 echo "$status" | grep -q "took-over" || fail "status shows no waiter: $status"
 kill -9 "$holder"
 wait "$next" || fail "the waiter failed after the holder was killed"
@@ -69,5 +69,33 @@ sleep 0.5
 "$here/aislot" --status | grep -q "ends after 180m without progress" || fail "limit not shown or not capped at 3 hours"
 wait
 
+# Lanes. Long runs never run together, and a later short run does not wait behind a queued long one.
+run() { "$here/aislot" --max "$1" sh -c "echo in $2 >> $log; sleep $3; echo out $2 >> $log" & sleep 0.4; }
+: > "$log"
+run 40m L1 3
+run 40m L2 1
+run 10m S1 1
+wait
+[ "$(awk '$1=="in"{printf "%s ", $2}' "$log")" = "L1 S1 L2 " ] || fail "short run waited behind a long one: $(tr '\n' ' ' < "$log")"
+awk '$2 ~ /^L/ { if ($1=="in") { if (++n > 1) bad=1 } else n-- } END { exit bad }' "$log" || fail "two long runs ran together"
+
+# A second short run takes the long place when it is free...
+: > "$log"
+run 10m S1 2
+run 10m S2 1
+"$here/aislot" --status > "$AI_SLOT_DIR/st"
+grep -q "slot1 (short lane)" "$AI_SLOT_DIR/st" && grep -q "slot2 (short run on the long lane)" "$AI_SLOT_DIR/st" || fail "lanes not shown: $(cat "$AI_SLOT_DIR/st")"
+wait
+[ "$(head -n 2 "$log" | tr '\n' ' ')" = "in S1 in S2 " ] || fail "second short run did not use the free long place"
+# ...and waits when a long run holds it.
+: > "$log"
+run 40m L1 3
+run 10m S1 1
+run 10m S2 1
+"$here/aislot" --status > "$AI_SLOT_DIR/st"
+grep -A1 "waiting for the short lane" "$AI_SLOT_DIR/st" | grep -q "S2" || fail "queued short run not shown: $(cat "$AI_SLOT_DIR/st")"
+wait
+[ "$(awk '$2=="S2" && $1=="in"{print NR}' "$log")" -gt "$(awk '$2=="S1" && $1=="out"{print NR}' "$log")" ] || fail "second short run did not wait: $(tr '\n' ' ' < "$log")"
+
 rm -rf "$AI_SLOT_DIR"
-echo "aislot: 5 at once on 2 slots ran in order $order, at most $most together; kill, wait limit, status, exit code, leftover, hand lock, stale record, time limit, progress all ok"
+echo "aislot: lanes ok; 5 short on 2 slots ran in order $order, at most $most together; kill, wait limit, status, exit code, leftover, hand lock, stale record, time limit, progress all ok"
