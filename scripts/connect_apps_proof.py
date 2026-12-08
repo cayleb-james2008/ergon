@@ -39,6 +39,14 @@ def reply_of(js):
     return next((m["content"] for m in reversed(js.get("messages", [])) if m.get("role") == "assistant"), "")
 
 
+def plain(x):
+    """A short, key-free view of a chat answer, so a failed run says what the agent did."""
+    x = json.dumps(x)[:1500]
+    for k in KEYS.values():
+        x = x.replace(k, "***")
+    return x
+
+
 def cards_of(js, kind):
     return [c for m in js.get("messages", []) for c in (m.get("ui_cards") or []) if c.get("kind") == kind]
 
@@ -119,8 +127,12 @@ def main():
             print(f"{'PASS' if ok else 'FAIL'}  {name:<9} card={r['card']} answered={r['answered']} held={r['held']} sent_after_yes={r['sent_after_yes']} {r['seconds']}s", flush=True)
             if not ok:
                 print(f"      said: {r['answer']!r}", flush=True)
+                print("      last reply:", plain({k: (v if k != "messages" else [{"role": m.get("role"), "content": (m.get("content") or "")[:200], "cards": [c.get("kind") for c in m.get("ui_cards") or []]} for m in v[-6:]]) for k, v in js.items()}), flush=True)
                 if r.get("change_said"):
                     print(f"      change: {r['change_said']!r}", flush=True)
+        if any(not r["answered"] for r in results):
+            tail = open(os.path.join(data, "server.log"), "rb").read().decode("utf-8", "replace").splitlines()[-40:]
+            print("server log tail:\n" + "\n".join(plain(l)[:300] for l in tail), flush=True)
         # A colleague (not an administrator) sees what the administrator connected, and no key is written anywhere.
         seen = [p["id"] for p in clerk.req("GET", "/api/plugins")[1].get("plugins", []) if p["id"].startswith("app-")]
         leaked = []
