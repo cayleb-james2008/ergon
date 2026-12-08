@@ -110,9 +110,13 @@ fn removed_row(r: &Value) -> Value {
 }
 
 fn row(path: &str, e: &Value) -> Value {
-    json!({ "path": path, "name": path.rsplit('/').next().unwrap_or(path), "size": e["size"], "mtime_ms": e["updated_ms"],
+    let mut r = json!({ "path": path, "name": path.rsplit('/').next().unwrap_or(path), "size": e["size"], "mtime_ms": e["updated_ms"],
             "ext": path.rsplit_once('.').map(|(_, x)| x.to_ascii_lowercase()).unwrap_or_default(),
-            "author": e["author"], "roles": e["roles"], "category": e["category"] })
+            "author": e["author"], "roles": e["roles"], "category": e["category"] });
+    if crate::filing::waiting(e, true).is_some() {
+        r["sorting"] = json!(true); // its category is only a first guess by name: the Files screen keeps looking
+    }
+    r
 }
 
 /// Files this person may see, newest first; `q` filters on the path or the category.
@@ -300,6 +304,17 @@ pub(crate) fn set_category(root: &Path, path: &str, category: &str, by: &str) {
     }
 }
 
+/// The first guess by name, only for a file nobody has put anywhere yet (checked under the lock, so it never replaces
+/// an answer that arrived a moment earlier).
+pub(crate) fn name_if_new(root: &Path, path: &str, category: &str) {
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut idx = load(root);
+    if let Some(e) = idx.get_mut(path).filter(|e| e["category"].is_null()) {
+        crate::filing::mark(e, category, "rules");
+        let _ = save(root, &idx);
+    }
+}
+
 /// A person's (or their agent's) category for a file they can see; `None` gives it back to the filing clerk.
 pub fn categorize(root: &Path, role: Role, person: &str, path: &str, category: Option<&str>) -> Result<Value, String> {
     let path = clean_path(path)?;
@@ -330,7 +345,7 @@ pub fn listing(root: &Path, role: Role, person: &str, q: &str, category: &str) -
     let ql = q.trim().to_lowercase();
     let tables: Vec<Value> = import::query(root, role, "imports", (!ql.is_empty()).then_some(ql.as_str()), 10_000)
         .map(|(_, rows)| rows).unwrap_or_default().into_iter().filter(|t| same(&t["category"]))
-        .map(|t| json!({ "source": t["source"], "rows": t["rows"], "category": t["category"], "imported_ms": t["imported_ms"] })).collect();
+        .map(|t| json!({ "source": t["source"], "rows": t["rows"], "category": t["category"], "imported_ms": t["imported_ms"], "sorting": crate::filing::waiting(&t, true).is_some() })).collect();
     json!({ "files": files, "tables": tables, "categories": crate::filing::CATEGORIES })
 }
 
@@ -347,7 +362,7 @@ fn under_asked_category(root: &Path, role: Role, person: &str, args: &Value, sav
 pub fn tool(cfg: &crate::Config, root: &Path, role: Role, person: &str, args: &Value) -> Result<String, String> {
     let path = args["path"].as_str().unwrap_or("");
     match args["action"].as_str().unwrap_or("list") {
-        "list" if args["category"].as_str().is_some_and(|c| c.trim().eq_ignore_ascii_case("removed")) => Ok(json!({ "removed": removed(root, role, person) }).to_string()),
+        "list" if args["category"].as_str().is_some_and(|c| c.trim().eq_ignore_ascii_case("removed")) => Ok(json!({ "recently_removed_files": removed(root, role, person), "put_back_with": "company_files restore and the path; kept 30 days" }).to_string()),
         "list" => Ok(listing(root, role, person, args["q"].as_str().unwrap_or(""), args["category"].as_str().unwrap_or("")).to_string()),
         "read" => {
             let (row, bytes) = read(root, role, person, path)?;

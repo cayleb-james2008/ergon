@@ -342,7 +342,7 @@ fn finish(root: &Path, role: Role, author: &str, source: &str, origin: &str, t: 
     let rows = store(root, source, origin, author, t, key)?;
     let columns: Vec<String> = meta(root, source).map(|m| serde_json::from_value(m["columns"].clone()).unwrap_or_default()).unwrap_or_default();
     announce(root, role, author, source, rows, &columns)?;
-    Ok(json!({ "ok": true, "source": source, "rows": rows, "columns": columns }).to_string())
+    Ok(json!({ "ok": true, "source": source, "rows": rows, "columns": columns, "who_can_search_it": "admin, pm, ae and office only, not installers or members" }).to_string())
 }
 
 /// True when an import was read from this workspace file: the original an agent must never write over.
@@ -361,6 +361,13 @@ pub(crate) fn unsorted(root: &Path, retry: bool) -> Vec<Value> {
     let mut out: Vec<(bool, Value)> = all_meta(root).into_iter().filter_map(|m| crate::filing::waiting(&m, retry).map(|again| (again, m))).collect();
     out.sort_by_key(|(again, _)| *again);
     out.into_iter().map(|(_, m)| m).collect()
+}
+
+/// The first guess by name, only for a table nobody has put anywhere yet.
+pub(crate) fn name_if_new(root: &Path, source: &str, category: &str) {
+    if meta(root, source).is_some_and(|m| m["category"].is_null()) {
+        let _ = set_category(root, source, Some(category), "rules");
+    }
 }
 
 /// Sets a table's category (`None` gives it back to the filing clerk). The clerk's own choice never replaces a person's.

@@ -9,9 +9,9 @@ import { Empty, SectionTitle } from "@/parts";
 import { FilePreviewTrigger } from "@/shell/FilePreviewSheet";
 import { call, fileUploadBody, MAX_UPLOAD_BYTES } from "@/lib/api";
 
-type CompanyFile = { path: string; name: string; size: number; mtime_ms: number; ext: string; author?: string; roles?: string[]; category?: string | null };
+type CompanyFile = { path: string; name: string; size: number; mtime_ms: number; ext: string; author?: string; roles?: string[]; category?: string | null; sorting?: boolean };
 type Removed = { path: string; name: string; removed_ms: number; size?: number };
-type Table = { source: string; rows: number; category?: string | null; imported_ms?: number };
+type Table = { source: string; rows: number; category?: string | null; sorting?: boolean; imported_ms?: number };
 
 /** Each category's picture; Ergon sends the names, so a new category just falls back to a folder. */
 const ICONS: Record<string, LucideIcon> = {
@@ -42,7 +42,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
   const [removed, setRemoved] = useState<Removed[]>([]);
   const [own, setQ] = useState("");
   const tries = useRef(0);
-  const keep = useRef<string | null>(null);
+  const keep = useRef<{ attr: string; value: string } | null>(null);
   const [wide, setWide] = useState<string[]>([]);
   const q = query ?? own;
   const pick = useRef<HTMLInputElement>(null);
@@ -64,19 +64,22 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
     if (files) onCount?.(files.length + tables.length);
   }, [files, tables, onCount]);
 
-  // A moved row lands in another group, so the keyboard would lose its place: put it back on that row's move button.
+  // A moved or removed row leaves its place, so the keyboard would lose it: put it on the same file's move button, or on the
+  // next row's remove button, or on "Recently removed" when nothing is left.
   useEffect(() => {
-    if (!keep.current) return;
-    const at = [...document.querySelectorAll<HTMLElement>("[data-move]")].find((b) => b.dataset.move === keep.current);
+    const k = keep.current;
+    if (!k) return;
     keep.current = null;
+    const at = [...document.querySelectorAll<HTMLElement>(`[${k.attr}]`)].find((b) => b.getAttribute(k.attr) === k.value) ?? document.querySelector<HTMLElement>('[data-testid="company-files-removed"] > summary');
     at?.focus();
   }, [files, tables]);
 
-  // Ergon files new arrivals within seconds: look again until nothing waits (for about two minutes).
-  const waiting = (files ?? []).some((f) => !f.category) || tables.some((t) => !t.category);
+  // Ergon files new arrivals within seconds (a busy AI can take minutes): look again, soon at first and then more slowly,
+  // until nothing waits and nothing is still only a first guess by name.
+  const waiting = (files ?? []).some((f) => !f.category || f.sorting) || tables.some((t) => !t.category || t.sorting);
   useEffect(() => {
-    if (!waiting || tries.current++ > 40) return;
-    const t = setTimeout(() => void load(), 3000);
+    if (!waiting || tries.current > 80) return;
+    const t = setTimeout(() => void load(), tries.current++ < 20 ? 3000 : 15000);
     return () => clearTimeout(t);
   }, [waiting, files, tables, load]);
 
@@ -100,7 +103,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
     const r = await call("/api/company/files/category", { method: "POST", body: { ...to, category: pick === "auto" ? "" : pick } });
     if (r.ok) toast.success(pick === "auto" ? `${label} will be sorted again.` : `${label} is now under ${pick}.`);
     else toast.error(r.error || `Could not move ${label}.`);
-    keep.current = label;
+    keep.current = { attr: "data-move", value: label };
     await load();
   };
 
@@ -114,11 +117,15 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
   };
 
   // No question first: a removed file is kept for 30 days, so the toast carries the one-click undo.
-  const remove = async (f: CompanyFile) => {
+  const remove = async (f: CompanyFile, byKeyboard: boolean) => {
     const r = await call<{ removed?: Removed }>(`/api/company/files?path=${encodeURIComponent(f.path)}`, { method: "DELETE" });
     const gone = r.ok ? r.data.removed : undefined;
     if (r.ok) toast.success(`${f.name} was removed.`, { duration: 10000, action: gone ? { label: "Undo", onClick: () => void putBack(f.name, f.path, gone.removed_ms) } : undefined });
     else toast.error(r.error || "Could not remove that.");
+    if (byKeyboard) {
+      const beside = (files ?? []).filter((x) => x.path !== f.path && (x.category ?? NEW) === (f.category ?? NEW));
+      keep.current = { attr: "data-remove", value: beside[0]?.path ?? "" };
+    }
     await load();
   };
 
@@ -128,6 +135,9 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
     .map((name) => ({ name, files: (files ?? []).filter((f) => into(f.category) === name), tables: tables.filter((t) => into(t.category) === name) }))
     .filter((g) => g.files.length + g.tables.length > 0);
   const total = (files?.length ?? 0) + tables.length;
+
+  // Inside the Library, a search with no file hit says so once, there; no empty heading here.
+  if (query !== undefined && q && files && total === 0) return null;
 
   return (
     <section aria-label="Company files" className="flex flex-col gap-2.5">
@@ -149,8 +159,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a file" aria-label="Find a company file" />
       ) : null}
       {files && files.length + tables.length === 0 ? (
-        // Inside the Library its own search already says "nothing matches".
-        query !== undefined && q ? null : <Empty icon={FolderOpen} title={q ? "No file matches" : "No company files yet"} description="Price lists, templates and finished work that you or your agents save for everyone show up here, sorted by what they are." />
+        <Empty icon={FolderOpen} title={q ? "No file matches" : "No company files yet"} description="Price lists, templates and finished work that you or your agents save for everyone show up here, sorted by what they are." />
       ) : (
         <div className="flex flex-col gap-4" data-testid="company-files">
           {groups.map((g) => (
@@ -187,7 +196,7 @@ export function CompanyFiles({ user, query, onCount }: { user?: string; query?: 
                     </div>
                     <PinButton user={user} pin={{ kind: "file", id: f.path, name: f.name, path: f.path, ext: f.ext }} />
                     <MoveTo label={f.name} now={f.category} categories={categories} onPick={(c) => void move({ path: f.path }, f.name, c)} />
-                    <Button variant="ghost" size="sm" aria-label={`Remove ${f.name}`} onClick={() => void remove(f)}>
+                    <Button variant="ghost" size="sm" aria-label={`Remove ${f.name}`} onClick={(e) => void remove(f, e.detail === 0)} data-remove={f.path}>
                       <Trash2 className="size-4 text-icon" strokeWidth={1.75} aria-hidden="true" />
                     </Button>
                   </li>
@@ -259,7 +268,7 @@ function MoveTo({ label, now, categories, onPick }: { label: string; now?: strin
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content align="end" sideOffset={4} collisionPadding={8} className="z-50 max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto rounded-xl border border-hairline bg-surface p-1 shadow-lg"
+        <Popover.Content side="left" align="center" sideOffset={6} collisionPadding={8} className="z-50 max-h-[var(--radix-popover-content-available-height)] w-64 overflow-y-auto rounded-xl border border-hairline bg-surface p-1 shadow-lg"
           onKeyDown={(e) => {
             if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
             const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];

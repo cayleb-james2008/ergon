@@ -307,7 +307,7 @@ fn the_company_drive_is_shared_by_agents_and_people_with_role_limits_and_undo() 
     let said = admin_agent(json!({ "action": "delete", "path": "logos/mark.bin" })).unwrap();
     assert_eq!(said["can_restore_for_30_days"], true);
     admin_agent(json!({ "action": "write", "path": "logos/mark.bin", "content": "new logo" })).unwrap();
-    assert_eq!(admin_agent(json!({ "action": "list", "category": "removed" })).unwrap()["removed"][0]["path"], "logos/mark.bin");
+    assert_eq!(admin_agent(json!({ "action": "list", "category": "removed" })).unwrap()["recently_removed_files"][0]["path"], "logos/mark.bin");
     let back = admin_agent(json!({ "action": "restore", "path": "logos/mark.bin" })).unwrap();
     assert_eq!(back["restored"]["path"], "logos/mark (restored).bin");
     assert_eq!(std::fs::read(env.cfg.data_dir.join("company/files/logos/mark (restored).bin")).unwrap(), vec![0, 1, 2]);

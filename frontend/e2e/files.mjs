@@ -94,7 +94,18 @@ try {
     await shot(p, "04-move-menu");
     await p.keyboard.press("Escape");
     await menu.waitFor({ state: "detached" });
-    return { pass: now === 1 && rows === 13 && small === 0 && hidden <= 1, detail: `current mark ${now}, ${rows} lines, ${small} too short, ${hidden}px hidden` };
+    // A row in the middle of a shorter window: the whole list must still show.
+    await p.setViewportSize({ width: 1280, height: 640 });
+    await p.getByRole("button", { name: "Move invoice-0042.txt to another category" }).evaluate((b) => b.scrollIntoView({ block: "center" }));
+    await p.waitForTimeout(700);
+    await p.getByRole("button", { name: "Move invoice-0042.txt to another category" }).click();
+    await menu.waitFor();
+    const hiddenMid = await menu.evaluate((m) => m.scrollHeight - m.clientHeight);
+    await shot(p, "04b-move-menu-short-window");
+    await p.keyboard.press("Escape");
+    await menu.waitFor({ state: "detached" });
+    await p.setViewportSize({ width: 1440, height: 900 });
+    return { pass: now === 1 && rows === 13 && small === 0 && hidden <= 1 && hiddenMid <= 1, detail: `current mark ${now}, ${rows} lines, ${small} too short, ${hidden}px hidden (${hiddenMid}px in a 640 px window)` };
   });
 
   await step("a long group shows twelve rows, 'Show all' opens the rest, and no group closes on its own", async () => {
@@ -154,6 +165,25 @@ try {
     return { pass: asked === 0 && undone && closed && back && gone === 0 && fine, detail: `questions ${asked}, undone ${undone}, list starts closed ${closed}, put back ${back}, list gone when empty ${gone === 0}, small ${m.smallTargets} ${m.smallSample.join("|")} low ${m.lowContrast} unnamed ${m.unnamed.join("|")}` };
   });
 
+  await step("removing by keyboard keeps the keyboard in the list", async () => {
+    const names = ["tmp-note-a.txt", "tmp-note-b.txt"];
+    await p.getByTestId("company-files-input").setInputFiles(names.map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from("x") })));
+    await p.getByRole("button", { name: "Remove tmp-note-b.txt" }).waitFor({ timeout: 15000 });
+    await p.waitForFunction(() => !document.body.innerText.includes("Just added"), null, { timeout: 15000 });
+    const at = async () => p.evaluate(() => `${document.activeElement?.tagName}:${document.activeElement?.getAttribute("data-remove") ?? document.activeElement?.textContent?.trim().slice(0, 20)}`);
+    await p.getByRole("button", { name: "Remove tmp-note-a.txt" }).focus();
+    await p.keyboard.press("Enter");
+    await p.waitForTimeout(900);
+    const first = await at();
+    await p.keyboard.press("Enter");
+    await p.waitForTimeout(900);
+    const second = await at();
+    await p.getByTestId("company-files-removed").locator("summary").click();
+    for (const n of names) await p.getByRole("button", { name: `Put back ${n}` }).click();
+    await p.getByRole("button", { name: "Remove tmp-note-a.txt" }).waitFor({ timeout: 8000 });
+    return { pass: first.startsWith("BUTTON:") && !first.includes("tmp-note-a") && !second.startsWith("BODY"), detail: `after the first removal focus is on ${first}, after the second on ${second}` };
+  });
+
   await step("search narrows across the groups, also by a category's name", async () => {
     const box = p.getByRole("searchbox", { name: "Search the library" });
     await box.fill("invoice");
@@ -168,8 +198,9 @@ try {
     await box.fill("zzzzqq");
     await p.getByText("Nothing matches").first().waitFor({ timeout: 8000 });
     const boxes = (await p.getByText(/Nothing matches|No file matches/).count());
+    const emptyHeading = await p.getByRole("heading", { name: "Company files" }).count();
     await box.fill("");
-    return { pass: n === 1 && !falseEmpty && byCategory && boxes === 1, detail: `${n} group(s), false empty ${falseEmpty}, by category ${byCategory}, "nothing found" lines ${boxes}` };
+    return { pass: n === 1 && !falseEmpty && byCategory && boxes === 1 && emptyHeading === 0, detail: `${n} group(s), false empty ${falseEmpty}, by category ${byCategory}, "nothing found" lines ${boxes}, empty headings ${emptyHeading}` };
   });
 
   await step("a phone shows the same groups, and the picker is reachable", async () => {
@@ -185,6 +216,22 @@ try {
     await ph.getByRole("tab", { name: "Files" }).click();
     await ph.getByRole("heading", { name: "Quotes & estimates", exact: true }).waitFor({ timeout: 8000 });
     await shot(ph, "02-phone");
+    // A finger on a group heading folds that group; it never opens the file row above it.
+    const tapped = [];
+    for (const h of await ph.locator('[data-testid="company-files-group"] > summary, [data-testid="company-files-removed"] > summary').all()) {
+      await h.scrollIntoViewIfNeeded();
+      await ph.waitForTimeout(700); // the page scrolls smoothly
+      const b = await h.boundingBox();
+      const was = await h.evaluate((s) => s.parentElement.open);
+      await ph.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+      await ph.waitForTimeout(250);
+      const now = await h.evaluate((s) => s.parentElement.open);
+      const sheet = await ph.getByRole("dialog").count();
+      tapped.push(`${was}>${now}${sheet ? " DIALOG" : ""}`);
+      if (sheet) await ph.keyboard.press("Escape");
+      if (was !== now) await h.evaluate((s, open) => (s.parentElement.open = open), was);
+    }
+    const headingsOk = tapped.length > 0 && tapped.every((t) => /^(true>false|false>true)$/.test(t));
     const tail = await ph.getByText("FINAL approved.txt").first().boundingBox();
     const ending = !!tail && tail.x + tail.width <= ph.viewportSize().width;
     const box = await ph.getByRole("button", { name: "Move Lakeside-bleacher-quote.txt to another category" }).boundingBox();
@@ -197,7 +244,7 @@ try {
     await pc.close();
     const fine = m.docOverflow <= 0 && m.smallTargets === 0 && m.lowContrast === 0 && m.unnamed.length === 0 && m.textClipped === 0;
     const reach = !!menuBox && menuBox.y >= 0 && menuBox.y + menuBox.height <= view.height + 1;
-    return { pass: fine && !!box && box.width >= 40 && reach && ending, detail: `picker ${Math.round(box?.width)}x${Math.round(box?.height)}; "Let Ergon decide" on screen ${reach}; long name's ending visible ${ending}; overflow ${m.docOverflow} small ${m.smallTargets} ${m.smallSample.join("|")} low ${m.lowContrast} ${m.lowSample.join("|")} unnamed ${m.unnamed.join("|")} clipped ${m.textClipped} ${m.clipSample.join("|")}` };
+    return { pass: fine && !!box && box.width >= 40 && reach && ending && headingsOk, detail: `picker ${Math.round(box?.width)}x${Math.round(box?.height)}; "Let Ergon decide" on screen ${reach}; long name's ending visible ${ending}; heading taps ${tapped.join(" ")}; overflow ${m.docOverflow} small ${m.smallTargets} ${m.smallSample.join("|")} low ${m.lowContrast} ${m.lowSample.join("|")} unnamed ${m.unnamed.join("|")} clipped ${m.textClipped} ${m.clipSample.join("|")}` };
   });
 
   await step("dark mode reads the same", async () => {

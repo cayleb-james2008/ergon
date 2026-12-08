@@ -142,19 +142,7 @@ fn ask(cfg: &Config, items: &[Item]) -> Answer {
 fn run(cfg: &Config, root: &Path) -> usize {
     let (mut seen, mut filed, mut down) = (HashSet::new(), 0, !cfg.model_configured());
     if cfg.model_configured() {
-        // New arrivals get their place by name at once, so nothing waits under "Just added" while the model is busy;
-        // the model refines it right after.
-        let mut named = HashSet::new();
-        loop {
-            let items = pending(root, false, &named);
-            if items.is_empty() {
-                break;
-            }
-            for it in &items {
-                named.insert(format!("{}:{}", if it.table { "t" } else { "f" }, it.id));
-                put(root, it, by_name(&it.name), "rules");
-            }
-        }
+        name_new(root); // the model can be busy for minutes; see `name_new`
     }
     loop {
         let items = pending(root, cfg.model_configured(), &seen);
@@ -173,6 +161,18 @@ fn run(cfg: &Config, root: &Path) -> usize {
             put(root, it, cat, by);
             filed += 1;
         }
+    }
+}
+
+/// Everything new gets its place by name at once, so nothing waits under "Just added" while the model is busy; the model's
+/// answer replaces it a little later. Quick, and safe beside a run that is already going.
+fn name_new(root: &Path) {
+    for p in shared_files::unsorted(root, false) {
+        shared_files::name_if_new(root, &p, by_name(&p));
+    }
+    for m in import::unsorted(root, false) {
+        let source = m["source"].as_str().unwrap_or("");
+        import::name_if_new(root, source, by_name(&format!("table {source}")));
     }
 }
 
@@ -195,6 +195,7 @@ pub fn sweep(cfg: &Config, root: &Path) -> usize {
 pub fn kick(cfg: &Config, root: &Path) {
     let (cfg, root) = (cfg.clone(), root.to_path_buf());
     std::thread::spawn(move || {
+        name_new(&root);
         if let Ok(_g) = RUNNING.try_lock() {
             run(&cfg, &root);
         }

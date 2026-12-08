@@ -170,8 +170,16 @@ fn a_new_file_has_its_place_by_name_at_once_while_a_slow_model_still_thinks() {
     std::thread::spawn(move || filing::sweep(&c2, &r2)); // waits its turn behind other tests' runs, as a real run would
     let wait_for_any = || (0..400).map(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); category_of(&root, Role::Admin, "Book1") }).find(|c| !c.is_null());
     assert_eq!(wait_for_any().unwrap(), "Other", "the first place it gets is by name, not left under 'Just added' while the model is busy");
+    let sorting = |name: &str| shared_files::list(&root, Role::Admin, "ada", name).first().map(|f| f["sorting"] == true);
+    assert_eq!(sorting("Book1"), Some(true), "the list says this place is only a first guess, so the screen keeps looking");
+    // A file that arrives while the model is still busy with the first one is not left waiting either.
+    shared_files::write(&root, Role::Admin, "ada", "Copy of Book2.txt", b"x", None).unwrap();
+    filing::kick(&cfg, &root);
+    let second = (0..60).map(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); category_of(&root, Role::Admin, "Book2") }).find(|c| !c.is_null());
+    assert_eq!(second.unwrap(), "Other", "named at once although a run is going");
     let later = (0..160).map(|_| { std::thread::sleep(std::time::Duration::from_millis(50)); category_of(&root, Role::Admin, "Book1") }).find(|c| c == "Reports & notes");
     assert!(later.is_some(), "then the model's answer replaces it");
+    assert_eq!(sorting("Book1"), Some(false), "and it is no longer a guess");
 }
 
 #[test]
