@@ -158,7 +158,7 @@ def main():
     ap.add_argument("builds", nargs="+", help="label=/path/to/ergon")
     ap.add_argument("--key-file", required=True)
     ap.add_argument("--base-url", default="https://opencode.ai/inference/go/openai/v1")
-    ap.add_argument("--model", default="hy4-flash")
+    ap.add_argument("--model", default="deepseek-v4.1-flash")
     ap.add_argument("--reps", type=int, default=2)
     ap.add_argument("--min-pass", type=float, default=0, help="exit 1 when any build passes less than this share of its tasks")
     ap.add_argument("--out")
