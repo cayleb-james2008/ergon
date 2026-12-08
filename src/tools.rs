@@ -1986,6 +1986,7 @@ pub fn execute_tool_full(
                 lines.join("\n")
             })
         }
+        "use_app" => crate::app_route::execute(args),
         "connect_app" => crate::app_connect::connect(cfg, &ctx.root_data_dir, &ctx.person_id, args),
         "run_plugin_action" => {
             let pid = args["plugin_id"]
@@ -2830,6 +2831,17 @@ pub fn execute_tool_full(
                         exp.measure["rows"] = json!(m.rows);
                     }
                     json!({ "ok": true, "experiment": exp.to_json() })
+                }
+                "suggest_ideas" => {
+                    let role = auth::resolve_person_role(&ctx.root_data_dir, &ctx.person_id);
+                    if !role.can_manage_clients() {
+                        return Err("forbidden: only managers can look at the company's numbers".to_string());
+                    }
+                    let owner = crate::growth_ideas::Owner { id: &ctx.person_id, dir: &cfg.data_dir, events: None };
+                    match crate::growth_ideas::look(cfg, &ctx.root_data_dir, &owner, crate::records::now_millis(), true) {
+                        Ok(cards) => json!({ "ok": true, "ideas": cards, "next": "Each idea is a \"Try this?\" card on your person's Today list; a yes starts the test. Tell them what you found in one line each, or that nothing is worth trying yet." }),
+                        Err(e) => json!({ "ok": true, "ideas": [], "note": e }),
+                    }
                 }
                 "run_experiments" => {
                     let ideas: Vec<String> = args["ideas"]

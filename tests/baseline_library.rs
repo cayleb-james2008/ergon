@@ -81,11 +81,11 @@ fn connections_are_honest_and_read_only_is_enforced() {
         }
     }
 
-    // Writes park for approval while the app is read/write.
+    // An app nobody signed in to is never asked about: a yes could not deliver anything.
     let send_req = json!({"plugin_id": "outlook-mail", "action": "send_mail", "args": {"to": "a@example.test", "subject": "Hi", "body": "x"}});
     let (st, out) = call(addr, "POST", "/api/plugins/action", send_req.clone());
-    assert_eq!(st, 200, "{out}");
-    assert!(out["output"].as_str().unwrap().contains("parked"), "{out}");
+    assert_ne!(st, 200, "{out}");
+    assert!(!out.to_string().contains("parked"), "{out}");
 
     // Read-only: the same write is refused outright, and a read is not.
     assert_eq!(call(addr, "POST", "/api/connections/access", json!({"id": "m365", "access": "nope"})).0, 400);

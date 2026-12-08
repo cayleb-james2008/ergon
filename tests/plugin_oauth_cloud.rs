@@ -685,7 +685,7 @@ fn microsoft_365_oauth2_pkce_graph_rest_and_air_gapped_block() {
 
     // The agent is told whose mailbox it can look in.
     let prompt = ergon_rs::system_prompt(&td.cfg, &[]);
-    assert!(prompt.contains("(alice@contoso.test)") && prompt.contains("outlook-mail search_mail"), "{prompt}");
+    assert!(prompt.contains("(alice@contoso.test)") && prompt.contains("action search_mail"), "{prompt}");
     assert!(!prompt.contains("never \"ready to send\""), "{prompt}");
     // Connected but sending switched off: the agent must not ask for a yes that cannot do anything.
     assert!(prompt.contains("Sending from Ergon is switched off"), "{prompt}");
