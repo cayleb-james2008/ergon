@@ -9,7 +9,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// Longest a call waits in line before it gives up with a plain "busy" answer.
-const MAX_WAIT: Duration = Duration::from_secs(600);
+pub const MAX_WAIT: Duration = Duration::from_secs(600);
 
 struct Lane {
     running: usize,
@@ -117,6 +117,12 @@ pub fn enter(key: &str, who: &str, mut waiting: impl FnMut(usize)) -> Result<Per
             CV.notify_all(); // the next in line may fit too
             return Ok(Permit(key.to_string(), who.to_string()));
         }
+        if crate::llm::stopped() {
+            l.queue.retain(|(t, _)| *t != ticket);
+            drop(g);
+            CV.notify_all();
+            return Err(crate::llm::CANCELLED.into());
+        }
         if start.elapsed() > MAX_WAIT {
             l.queue.retain(|(t, _)| *t != ticket);
             drop(g);
@@ -143,12 +149,15 @@ pub fn slow_down(key: &str, retry_after: Option<Duration>) -> Duration {
         let now = Instant::now();
         // A burst of refusals is one signal: only the first one in a pause cuts the limit.
         if l.cool_until.is_none_or(|t| t <= now) {
-            l.limit = (l.limit * 0.7).max(1.0);
+            // Cut from what is really running, so a wide-open line narrows on the first refusals, not the tenth.
+            let base = if l.running > 0 { l.limit.min(l.running as f64) } else { l.limit };
+            l.limit = (base * 0.7).max(1.0);
             l.slowed += 1;
             l.backoff_secs = if l.backoff_secs == 0 { 3 } else { (l.backoff_secs * 2).min(60) };
         }
         l.calm = 0;
-        let wait = retry_after.unwrap_or(Duration::from_secs(l.backoff_secs)).min(Duration::from_secs(60));
+        // At least a moment, so a service that says "0" is not hammered.
+        let wait = retry_after.unwrap_or(Duration::from_secs(l.backoff_secs)).clamp(Duration::from_millis(200), Duration::from_secs(60));
         let until = now + wait;
         if l.cool_until.is_none_or(|t| t < until) {
             l.cool_until = Some(until);

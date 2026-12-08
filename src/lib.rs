@@ -2357,12 +2357,15 @@ fn system_prompt_for_session(
         .iter()
         .map(|(_, name)| format!("A sign-in button for {name} is already showing in your person's chat. Do not tell them it is missing and do not stop: do everything else in this ask now, and end by saying in one sentence that the {name} part waits for them to press the button; they will tell you when it is done.\n"))
         .collect();
-    let send_line = if connectors::work_email_send_ready(&cfg.data_dir) {
-        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
-    } else if mailbox_line.is_empty() {
+    let own_address = connectors::work_email_send_ready(&cfg.data_dir);
+    let send_line = if !own_address && mailbox_line.is_empty() {
         "\nTheir email is not connected, so nothing can be sent from Ergon yet: call an email you write a draft, never \"ready to send\", and say once that connecting their email in Settings, under Connections, lets you send it after their yes."
+    } else if !connectors::mail_send_enabled() {
+        "\nSending from Ergon is switched off for this company, so nothing can go out from here: call an email you write a draft for them to send from their own mail, and never ask for a yes to send it."
+    } else if own_address {
+        "\nThey can email from their own work address: invoke_connector {\"connector_id\": \"work-email-send\", \"payload\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}}. Write the whole email yourself; it is held and sent only when they press Approve, so tell them it is waiting for their yes."
     } else {
-        ""
+        "\nWhen they ask you to reply, send or tell someone by email, call run_plugin_action send_mail with the whole message: it is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
@@ -2593,6 +2596,8 @@ pub struct WriteLedger {
     pub learning: bool,
     /// Everything the person said and every tool returned this run: what a figure in the answer can be checked against.
     pub seen: String,
+    /// Tool results alone (not the person's words): a status in the answer must be one of these.
+    pub tools_seen: String,
 }
 
 /// Record the input files a successful tool step was pointed at.
@@ -2626,23 +2631,17 @@ fn names_a_file(r: &str) -> bool {
 fn with_unseen_note(summary: String, ledger: &WriteLedger, cards: &[crate::contracts::UiCard]) -> String {
     // The cards are the answer too: what they state is checked the same way.
     let on_cards: String = cards.iter().filter(|c| matches!(c, crate::contracts::UiCard::SummaryCard { .. })).map(|c| format!(" {}", c.to_json())).collect();
-    let odd = unseen_figures(&format!("{summary}{on_cards}"), &ledger.seen);
+    let odd = unseen_figures(&format!("{summary}{on_cards}"), &ledger.seen, &ledger.tools_seen);
     if odd.is_empty() { summary } else { format!("{summary}\n\nNot found in any record I read, so check before relying on it: {}.", odd.join(", ")) }
 }
 
-/// Dollar amounts and reference codes (PO-4425, job-9) in the answer that nothing the run read or was told contains.
-fn unseen_figures(summary: &str, seen: &str) -> Vec<String> {
-    let flat = seen.replace(',', "");
+/// Reference codes (PO-4425, job-9), "invoice N" pairs and statuses in the answer that nothing the run read or was told contains.
+fn unseen_figures(summary: &str, seen: &str, tools: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in summary.split(|c: char| c.is_whitespace() || "()[]:;\"'".contains(c)) {
         let t = raw.trim_matches(|c: char| ".,!?".contains(c));
-        let money = t.strip_prefix('$').filter(|d| d.chars().next().is_some_and(|c| c.is_ascii_digit()));
         let code = t.split_once('-').filter(|(a, b)| (2..=4).contains(&a.len()) && a.chars().all(|c| c.is_ascii_alphabetic()) && b.len() >= 3 && b.chars().all(|c| c.is_ascii_digit()));
-        let ok = match (money, code) {
-            (Some(d), _) => { let d: String = d.chars().take_while(|c| c.is_ascii_digit() || matches!(c, ',' | '.')).filter(|c| *c != ',').collect(); let d = d.trim_end_matches('.'); let d = d.strip_suffix(".00").unwrap_or(d).to_string(); flat.contains(&d) }
-            (_, Some(_)) => seen.contains(&t.to_lowercase()),
-            _ => true,
-        };
+        let ok = code.is_none() || seen.contains(&t.to_lowercase());
         if !ok && !out.iter().any(|o| o == t) {
             out.push(t.to_string());
         }
@@ -2652,8 +2651,9 @@ fn unseen_figures(summary: &str, seen: &str) -> Vec<String> {
     for pair in words.windows(2) {
         let n = pair[1].trim_start_matches('#');
         if matches!(pair[0].as_str(), "invoice" | "invoices") && n.len() >= 3 && n.chars().all(|c| c.is_ascii_digit()) {
-            let near = |hay: &str| hay.contains(&format!("invoice {n}")) || hay.contains(&format!("invoice #{n}")) || hay.contains(&format!("inv-{n}")) || hay.contains(&format!("invoice_{n}"));
-            if !near(seen) {
+            // A record names it an invoice: "invoice 26142", or the number sitting right after an "invoice" column or label.
+            let near = |hay: &str| hay.match_indices(n).any(|(i, _)| { let from = hay.floor_char_boundary(i.saturating_sub(40)); hay[from..i].contains("inv") });
+            if !near(tools) {
                 let t = format!("invoice {n}");
                 if !out.contains(&t) {
                     out.push(t);
@@ -2662,19 +2662,27 @@ fn unseen_figures(summary: &str, seen: &str) -> Vec<String> {
         }
     }
     // A status said about the work must be a status a record uses, as a whole word ("unpaid" is not "paid").
-    for st in ["paid", "invoiced", "shipped", "delivered", "overdue"] {
+    // ...and said about the work, only a status a tool result used (never the person's own question, never "no record" answers).
+    for st in ["paid", "invoiced", "shipped", "delivered"] {
         let said = words.iter().any(|w| w == st);
-        let read = seen.split(|c: char| !c.is_alphanumeric()).any(|w| w == st);
-        if said && !read && !out.iter().any(|o| o == st) {
+        let read = tools.split(|c: char| !c.is_alphanumeric()).any(|w| w == st);
+        if said && !read && !summary.to_lowercase().contains("no record") && !out.iter().any(|o| o == st) {
             out.push(st.to_string());
         }
     }
-    out.truncate(5);
+    out.truncate(8);
     out
 }
 
 /// The last line of an answer: where its facts came from, taken from what the run really opened.
-fn with_sources(summary: String, ledger: &WriteLedger) -> String {
+fn with_sources(mut summary: String, ledger: &WriteLedger) -> String {
+    // A model copies this line from earlier answers, internal app id and all: drop it and write the real one.
+    if let Some((body, line)) = summary.rsplit_once("\n\nFrom: ") {
+        let catalog = plugin_registry::embedded_baseline();
+        if line.trim().split(", ").all(|id| plugin_registry::find_in_catalog(&catalog, id).is_some()) {
+            summary = body.to_string();
+        }
+    }
     let named: Vec<&str> = ledger
         .read
         .iter()
@@ -2822,7 +2830,10 @@ fn credit_writes(
         "query_company_db" if args["table"].as_str() == Some("prices") => Some("the price book".to_string()),
         "query_company_db" | "tally_imported" => Some("the company database".to_string()),
         "company_files" => Some("company files".to_string()),
-        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(str::to_string),
+        // The app's name, not its id: this line is read by the person.
+        "run_plugin_action" if args["action"].as_str().is_some_and(|a| a != "write" && !a.starts_with("send")) => args["plugin_id"].as_str().map(|id| {
+            plugin_registry::find_in_catalog(&plugin_registry::embedded_baseline(), id).map_or_else(|| id.to_string(), |p| p.name)
+        }),
         _ => None,
     };
     if let Some(name) = looked_in.filter(|n| !ledger.sources.contains(n)) {
@@ -3793,6 +3804,7 @@ fn run_loop(
     let mut lookups = 0usize;
     let mut reads = 0usize;
     let mut loop_guard = token_economy::LoopGuard::new();
+    let dead_ends = token_economy::repeated_dead_ends(&cfg.data_dir, task);
     let mut read_cache = token_economy::SessionReadCache::default();
     let mut trouble_since: Option<std::time::Instant> = None;
     // What the last model call cost: a hard cap stops before a call that size would pass it.
@@ -3883,6 +3895,7 @@ fn run_loop(
                 crate::logging::warn("ergon::model", &format!("step {local_steps}: reply was not JSON after {} ms; asking again", call_t0.elapsed().as_millis()));
                 json_retries += 1;
                 improve::signal_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), &ctx.person_id);
+                improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "garbled", &format!("model:{}", cfg.model_id), task, &[last_tool.as_str()]);
                 model_gate::note_reply(1);
                 // Kept, so it goes on from what it worked out instead of working it out again.
                 let said = e[llm::NOT_JSON.len()..].trim();
@@ -4289,6 +4302,8 @@ fn run_loop(
             if ledger.seen.len() < 400_000 && tool != "emit_ui_card" {
                 ledger.seen.push(' ');
                 ledger.seen.push_str(&format!("{result_text} {args}").to_lowercase());
+                ledger.tools_seen.push(' ');
+                ledger.tools_seen.push_str(&result_text.to_lowercase());
             }
             credit_writes(ledger, cfg, &tool, &args, &result_text, dynamic_skills);
             // A skill installed mid-run is callable from the very
@@ -4687,6 +4702,10 @@ fn run_loop(
             spotlighted.push_str(&format!("\n\nStop repeating this: it has given the same answer {times} times and will not change. Reply done now: say what you tried and what came back, and ask your person one short question or offer the next thing you can do."));
             queued.clear();
         }
+        if !ok && dead_ends.contains(&tool) && run_trace.fails.get(&tool).is_some_and(|n| *n >= 2) {
+            spotlighted.push_str("\n\nThis same job has hit this dead end in three earlier runs. Stop using this tool for it: finish what you can another way and say plainly what is left.");
+            queued.clear();
+        }
         // Searching store after store for something that isn't there is the slowest way to say so.
         let looked = matches!(tool.as_str(), "search_files" | "search_vault" | "recall_lessons" | "memory_recall" | "list_dir")
             || (!ok && matches!(tool.as_str(), "read_file" | "query_table"));
@@ -4737,6 +4756,7 @@ fn run_loop(
             let _ = live_runs::record_step(root, lctx.run_id, &rendered_step, &ledger.written, snap);
         }
         if let Some(token_economy::Stuck::Stop(times)) = stuck {
+            improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[tool.as_str()]);
             return Ok(LoopOutcome {
                 summary: stuck_reply(&tool, &args, ok, &result_text, times, &ledger.written),
                 steps,
@@ -4748,6 +4768,7 @@ fn run_loop(
             });
         }
     }
+    improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[last_tool.as_str()]);
     Err(format!(
         "I worked on this for {} steps without finishing. What I have so far is saved. Ask me to carry on, or give me one part of it at a time.",
         if *budget >= total_budget_cap { total_budget_cap } else { step_cap }
@@ -5265,6 +5286,7 @@ fn run_agent_inner(
     if cancel.load(Ordering::SeqCst) {
         return Err("run cancelled by user".to_string());
     }
+    let _stop = llm::stop_with(cancel.clone());
     let persist_root = if !from_pipeline && live.is_some() {
         Some(ctx.root_data_dir.as_path())
     } else {
@@ -5448,6 +5470,7 @@ fn run_agent_inner(
         ..records::RunUsage::default()
     };
     let mut run_trace = token_economy::RunTrace::default();
+    run_trace.ask = task.to_string();
 
     let record_ledger = |usage: &records::RunUsage, finished: bool, answered: bool| {
         if usage.calls == 0 && !finished {
@@ -5577,6 +5600,7 @@ fn run_agent_inner(
     ) {
         Ok(v) => v,
         Err(e) => {
+            run_trace.report = e.clone();
             token_economy::record_run_trace(&cfg.data_dir, &run_trace);
             // A run that stopped early still did visible things
             // (files written before the cap). Record it as
@@ -5671,6 +5695,7 @@ fn run_agent_inner(
             Some(&run_usage),
         );
         in_flight.finish("completed", &ledger.written, Some(summary.clone()), None);
+        run_trace.report = summary.clone();
         token_economy::record_run_trace(&cfg.data_dir, &run_trace);
         if let Some(lctx) = live_ctx {
             lctx.events.publish(
@@ -6106,6 +6131,7 @@ fn run_agent_inner(
         }
     }
     in_flight.finish("completed", &ledger.written, Some(summary.clone()), None);
+    run_trace.report = summary.clone();
     token_economy::record_run_trace(&cfg.data_dir, &run_trace);
     if let Some(lctx) = live_ctx {
         lctx.events.publish(
@@ -6146,11 +6172,14 @@ mod v010_hardening_tests {
     #[test]
     fn a_figure_nothing_read_contains_is_called_out() {
         let seen = "po-4425 total 5,720.00 and 12 chairs";
-        assert!(unseen_figures("PO-4425 totals $5,720.00 (PO-4425).", seen).is_empty());
-        assert_eq!(unseen_figures("The total is $5,900 on PO-9999.", seen), vec!["$5,900", "PO-9999"]);
-        assert_eq!(unseen_figures("Both are paid, see invoice 26142.", "quote 26142 is unpaid"), vec!["invoice 26142", "paid"]);
-        assert!(unseen_figures("It is overdue.", "status: overdue").is_empty());
-        assert!(unseen_figures("Chairs are $245/ea.", "245.00").is_empty());
+        assert!(unseen_figures("PO-4425 totals $5,720.00 (PO-4425).", seen, seen).is_empty());
+        assert_eq!(unseen_figures("The total is $5,900 on PO-9999.", seen, seen), vec!["PO-9999"]);
+        assert_eq!(unseen_figures("Both are paid, see invoice 26142.", "quote 26142 is unpaid have they paid", "quote 26142 is unpaid"), vec!["invoice 26142", "paid"]);
+        assert!(unseen_figures("It is overdue.", "status: overdue", "status: overdue").is_empty());
+        let sheet = r#"{"invoice":"26142","customer":"x"} {"quote":"26150"}"#;
+        assert!(unseen_figures("See invoice 26142.", sheet, sheet).is_empty());
+        assert_eq!(unseen_figures("See invoice 26150.", sheet, sheet), vec!["invoice 26150"]);
+        assert!(unseen_figures("I found no record it shipped.", "", "").is_empty());
     }
 
     use crate::server::{host_allowed, read_request, refusal, Request};
@@ -7765,6 +7794,16 @@ mod answer_source_tests {
         l.read = vec![];
         l.sources = vec!["the price book".into()];
         assert_eq!(with_sources("40 chairs come to $1,820.".into(), &l), "40 chairs come to $1,820.\n\nFrom: the price book");
+    }
+
+    #[test]
+    fn a_connected_app_is_named_the_way_the_person_knows_it() {
+        let cfg = Config { workspace_dir: std::env::temp_dir(), memory_path: std::env::temp_dir().join("m.md"), data_dir: std::env::temp_dir(), model_base_url: String::new(), model_id: String::new(), api_key: None };
+        let mut l = WriteLedger::default();
+        credit_writes(&mut l, &cfg, "run_plugin_action", &json!({"plugin_id": "outlook-mail", "action": "read_inbox"}), "{}", &Default::default());
+        assert_eq!(l.sources, ["Outlook Mail"]);
+        // Seen by screen: the model copied the old line, internal id and all, and that one was kept.
+        assert_eq!(with_sources("Drafted.\n\nFrom: outlook-mail".into(), &l), "Drafted.\n\nFrom: Outlook Mail");
     }
 
     #[test]

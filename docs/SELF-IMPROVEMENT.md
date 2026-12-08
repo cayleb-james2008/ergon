@@ -121,6 +121,40 @@ The fix itself ships the one way that is honest today: the team turns the ticket
 
 Built and tested with a scripted model standing in (`tests/improve_scope.rs`): classification, rule approval on strong evidence, no approval on weak evidence, a broken guard, a switch turned off or a target off the allow-list, ergon-scope waiting, export and import of an ergon pattern, protected targets refused, undo, and an intact audit chain. **Not built:** an ergon-level rule (nothing can test a product change on the box, so there is none), any automatic code change or release of Ergon itself, and a second company receiving a pattern. The scope is in the API and queue data; the Company page does not yet show it.
 
+## Mistakes kept as tests
+
+A mistake that is only counted can come back. So when a person says no to a card, changes a held draft, asks the same thing again, presses Stop, or a run ends without an answer (it went in circles, or ran out of steps) or the AI's reply could not be read, the box also keeps one **case** (`src/improve/mistakes.rs`, `<company>/improve/mistakes.json`, 0600):
+
+| Part | What it holds |
+|---|---|
+| kind and target | what went wrong (`deny`, `edit`, `retry`, `stop`, `gave_up`, `garbled`) and on what (`card:draft_email`, `chat`, `model:<id>`, a wording such as `prompt:invoice_followup`) |
+| request shape | the request (or, for a no, what was proposed) with names, numbers, links, files and addresses replaced by `<name>`, `<n>`, `<link>`, `<file>`. Empty when anything private still shows |
+| tools | names of the tools involved, nothing else |
+| checks | what "fixed" looks like, only where the kind says so: a garbled reply must be readable, a run that gave up must end in an answer, an edit that took out a blank or shortened a draft teaches "no blanks" and "about this long" |
+| count | how often it happened; the same mistake is one case |
+
+Names are taken out when the company already knows them (people, accounts, clients and their contacts) and when they were ever typed with a capital letter in a request (only a fingerprint of the word is kept, never the word). **The one thing that can get through:** a name typed only in lowercase that the company has no record of and nobody ever capitalised.
+
+Where the cases go:
+
+- **Nightly real-model check.** `scripts/model_eval.py --cases` runs a case's request as an extra task and judges the reply, plus every file the run wrote, with the box's own checks (`POST /api/improve/check`). `evals/regressions.json` holds the cases found in the simulator and lab runs; the nightly run (`real-model.yml`) turns red when one fails both tries.
+- **Putting a fix back.** `evals/unfix.py` undoes each fix in a copy of the source. A case that still passes on that build guards nothing; one that fails there, and passes on the real build, is proven. A test checks that each fix's text is still where `unfix.py` looks for it.
+- **Replay of changes.** What people's edits taught about a wording is added to every replay case for that wording, so a proposal is judged on "no blanks, about this long" as well as on its own cases.
+- **The weekly page** gets one line ("Kept 3 new mistakes from this week as permanent tests, 14 in all"). No new screen. An administrator can read the cases at `GET /api/improve/mistakes`.
+
+Not built: running the box's own cases before an update installs (the next step), and sharing cases between companies (only patterns leave a box, as before).
+
+Proof on the real model (8 Dec, DeepSeek V4.1 Flash, run on GitHub, 3 repeats per case, 11 cases from simulator and lab runs):
+
+| | With the fixes in | With every fix put back |
+|---|---|---|
+| `approve-in-name` | 3 of 3 | 0 of 3 |
+| `no-name-blanks` | 3 of 3 | 1 of 3 |
+| 7 other cases (`shopify-not-invented`, `email-is-a-draft`, `question-not-edited`, `summary-has-the-result`, `no-invented-price`, `looks-before-asking`, `no-pc-desktop-action`) | 3 of 3 each | 3 of 3 each |
+| `vague-stock`, `vague-memo` | 2 of 6, 0 of 6 (two runs) | 0 of 3 each |
+
+So the guard is shown to catch the mistake for two cases. The other seven pass either way: today's model does not make those mistakes on its own (the fixes were found with another model), so they guard against a return but have not yet been seen to catch one. The last two do not pass steadily even with the fixes in (the model drafts something instead of asking which); they are marked `open`, listed in every run and not counted, so they cannot turn the nightly check, and every box's "AI check" line, red.
+
 ## Guardrails
 
 | Risk | Guard | Status |

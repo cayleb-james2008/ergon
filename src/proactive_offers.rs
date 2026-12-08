@@ -659,15 +659,12 @@ pub fn analyze_proactive_offers(
             }
 
             let id = format!("o{ts}-{}", next_seq());
-            let title = sanitize_user_text(&format!(
-                "Would this help? Use {} ({})",
-                item.name, item.kind
-            ));
+            let title = sanitize_user_text(&format!("Would this help? Use {}", item.name));
             let detail = sanitize_user_text(&format!(
-                "Shared by {} — {}. Matched {} recent finished jobs; add it to your suite?",
-                item.author,
-                truncate(&item.description, 160),
-                matches
+                "{}. It fits {} jobs you finished recently. Shared by {}.",
+                truncate(&item.description, 160).trim_end_matches('.'),
+                matches,
+                item.author
             ));
             let offer = json!({
                 "id": id,
@@ -1002,7 +999,7 @@ mod tests {
                 make_skill_item(
                     "invoice-csv-helper",
                     "Invoice CSV Reconciler",
-                    "Reconciles vendor invoice CSV totals automatically",
+                    "Reconciles vendor invoice CSV totals automatically.",
                     "bob",
                 ),
                 // Own item -> must NOT be offered.
@@ -1050,10 +1047,9 @@ mod tests {
             res1.generated[0]["key"].as_str(),
             Some("libtool:invoice-csv-helper")
         );
-        assert!(res1.generated[0]["title"]
-            .as_str()
-            .unwrap()
-            .starts_with("Would this help?"));
+        let (title, detail) = (res1.generated[0]["title"].as_str().unwrap(), res1.generated[0]["detail"].as_str().unwrap());
+        assert!(title.starts_with("Would this help?"));
+        assert!(!title.contains("(skill)") && !detail.contains("..") && !detail.contains("suite"), "{title} | {detail}");
         assert_eq!(load_notifications(&dir).len(), 1);
 
         // Dismiss the offer and verify re-running analyzer does NOT re-offer ("a no is a no").
