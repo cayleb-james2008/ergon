@@ -92,6 +92,7 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
         json!({"done": true, "summary": "Saved sales-by-category.csv from register-2026-12-04.csv."}),
         // A coworker's agent reaches for the tool as if it were a connector first.
         json!({"tool": "invoke_connector", "args": {"connector_id": "sales-by-category"}}),
+        json!({"tool": "run_plugin_action", "args": {"plugin_id": "sales-by-category", "action": "run"}}),
         json!({"done": true, "summary": "Done."}),
     ];
     let (model_port, seen) = model(replies);
@@ -183,5 +184,6 @@ fn repeated_work_becomes_a_tried_tool_waiting_for_a_yes() {
     let (status, body, _) = http(app, "POST", "/api/chat", Some(&json!({"message": "Same for register-2026-12-04.csv, with the shared tool.", "thread_id": "main"}).to_string()), &cookie);
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("call it by its own name, sales-by-category"), "a tool tried as a connector is pointed back to its name: {body}");
+    assert!(body.matches("call it by its own name, sales-by-category").count() >= 2, "so is one tried as an app: {body}");
     let _ = std::fs::remove_dir_all(&root);
 }
