@@ -79,7 +79,7 @@ fn a_reply_that_had_to_be_asked_for_again_is_counted() {
     let day = ergon_rs::model_gate::replies_last_day(); // Box Health reads these
     assert!(day[0] >= 1 && day[1] >= 1, "one reply read fine and one asked again: {day:?}");
     let report = improve::weekly_report(&cfg, ergon_rs::records::now_millis());
-    assert!(report["text"].as_str().unwrap().contains("garbled: model:hy4-flash (1 times)"), "{report}");
+    assert!(report["text"].as_str().unwrap().contains("Along the way: 1 AI answer had to be asked for again."), "{report}");
 }
 
 #[test]

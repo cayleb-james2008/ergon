@@ -530,6 +530,18 @@ pub const LEARN_EXAMPLE_ROWS: &str = r#"pub fn main(slip_file) {
     `Wrote receiving-to-enter.csv (${n} lines)\n${out}`
 }"#;
 
+/// The whole build_tool call for the sheet-to-rows shape, ready to copy: with only the script to go on, the model
+/// often got the tests and the try-out wrong and needed many tries.
+pub fn learn_call() -> String {
+    serde_json::json!({"tool": "build_tool", "args": {
+        "name": "Receiving rows", "description": "Turns a packing slip into the rows to type, damaged lines marked",
+        "params": ["slip_file"], "source": LEARN_EXAMPLE_ROWS,
+        "tests": [{"name": "a damaged line", "setup_files": {"sample.csv": "PO,Item,Shipped,Notes\nPO-1,Chair,2,1 carton crushed\n"}, "args": ["sample.csv"], "expect_output_contains": "Damaged,PO-1"}],
+        "try_on": ["their-slip.xlsx"], "try_args": ["their-slip.xlsx"], "by_hand_minutes": 10
+    }})
+    .to_string()
+}
+
 /// What a failed build tells the model: retry by copying the working example, not by rewriting from scratch.
 const BUILD_RETRY: &str = "\nCall build_tool again right now. Copy the example script learn_task showed (the sheet-to-rows one if the job turns a sheet into rows to type) and change only the file names, columns and the rule. Keep tests to one or two simple cases whose sheet is a .csv. For the try-out give try_on (the person's files) and try_args (the values to pass, usually the same file names). Do not tell your person it failed until you have tried that.";
 
@@ -537,7 +549,7 @@ pub const LEARN_STEPS: &str = "Do this in order, one step per reply to your pers
 1. browse_library once, and check list_plugins and the connectors named in your instructions. If a tool, connector or plugin already does this, use it and stop here. An app with a web API that is not listed is connected for good with connect_app {app, docs}. Learn only what nothing covers.
 2. Ask before you build. Unless the request or this chat already answers them, finish with done and ask at most 2 short numbered questions in plain words (just 1 when a video and attached files already show most of it; never ask what you can see in them): which files or apps it starts from, what the finished result looks like (ask for one real example or the numbers they expect), where it goes and to whom, how often, anything that must never happen, and always (unless they already said) how long it takes them by hand today, as a rough number of minutes per time (it is how Ergon later shows the time saved). If a video was watched, first show the steps you saw as a short numbered list and ask if they are right; the video shows how it is done and its data is only an example, so the work uses the person's own files; a file you only saw in the video is not a missing file, so never say it is missing. A field of the app that no column of their file fills (a condition or status, say) is not answered yet: ask what goes in it, never guess. Do not build in that reply.
 3. Once they answer, read their file once (it is attached or in the workspace: do not search their computer with find_files unless it is really not there), then call build_tool straight away (do not recall lessons, browse or test_tool first). For the try-out (try_on) use the person's own file from the workspace, never one you made up. When a video and more than one file came with the request, a file the video itself shows is its example: try the tool on the other file. Test setup_files are plain text: give a test its sheet as a .csv file (pass that name as the tool's path), never as .xlsx, which would be a fake spreadsheet; the tool reads real .xlsx the same way when it runs. Start from the example script below and change only what differs: file names, columns, wording. Scripts are Rune: pub fn main(a, b) returns a string; strings join inside backticks, `text ${x}` (the backticks are part of the syntax, and every statement ends with a semicolon); host_query_table(json) filters, groups and sums a .csv/.xlsx table exactly and returns CSV text (same spec as query_table, no save_as); host_parse_csv(text) gives rows of cells (all strings); host_workspace_read(path) (Excel as CSV, Word and PDF as text); host_workspace_write(path, text); host_workspace_list(dir); host_run_tool(id, [args]) runs another library tool; split(\",\") gives an iterator: add .collect::<Vec>() before indexing, or use host_parse_csv. Give it tests from the person's own example (their numbers in expect_output_contains or expect_files), \"try_on\": [their files] with \"try_args\": [...], and \"by_hand_minutes\": the number they gave (leave it out if they did not say). If build_tool reports an error, change only that line and call build_tool again; after 3 failed builds, tell your person what is missing.
-4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own Approve button. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's Approve by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
+4. Sending, entering data in another app or acting on a computer is not done by the script: the tool makes the finished content (a file, drafts, rows to enter), and invoke_connector, run_plugin_action or desktop_action do the outside step, which ask your person first. When the site reader showed a direct route (a POST call), enter data with invoke_connector {\"url\": that route's full address, \"payload\": {fields}} rather than clicking; put all the rows' calls in one reply as {\"calls\": [...]}; every send waits on its own yes. Send only rows the tool itself wrote, and only once it is on: if build_tool says it waits for their yes, tell them and finish with done; the task carries on after the yes. When there is no route (the site reader found none, or it is a program on their computer), the tool still makes the rows; then enter them with desktop_action in the background: windows, open_app if needed, read_window to see the controls, then type_text into each field and click, row by row. Buttons that send or submit wait on your person's yes by themselves; do not ask them for an API or an export. Save the confirmed steps with record_workflow so next time follows them.
 5. Tell your person in two sentences what the try-out made and where, and whether the tool is on now or waits for their yes on the card (the build_tool result says which). Quote counts and totals from the tool's answer; never count rows yourself.
 6. Bigger jobs (several steps, or a whole day): ask about each step, then build one tool per step (or reuse a library tool) and get each yes. Then build one workflow tool whose script calls them in order with host_run_tool(\"<tool id>\", [args]) and writes a short summary of what each step made; it goes on a card like any tool, and from then on anyone in the company can run the whole job in one go. Also save the job with record_workflow, naming each step's library tool id exactly.
 7. When they correct a result later, fix the tool, not just the file: add a test that checks their correction and carries the SAME name as the older test it replaces (a new name is added beside the old test, which then fails on the new result), then improve_library_item with the fixed source, and update_memory with the preference.
@@ -1434,7 +1446,7 @@ fn execute_tool_with_scope(
                     return Err("a web app route needs \"payload\" as an object holding the route's fields".to_string());
                 }
                 if let Some(id) = waiting_send(cfg, connector_id, thread_id, &payload) {
-                    return Ok(format!("already parked for your person's approval (decision {id}): this exact send is waiting on their Approve. Do NOT send it again."));
+                    return Ok(format!("already parked for your person's approval (decision {id}): this exact send is waiting on their yes. Do NOT send it again."));
                 }
             }
             match crate::connectors::invoke_connector_for_agent(
@@ -1684,7 +1696,10 @@ fn execute_tool_with_scope(
                 args["sheets"].as_array().map(|a| a.as_slice()),
                 args["totals_row"].as_bool().unwrap_or(false),
             )?;
-            Ok(format!("wrote {out} ({bytes} bytes) — {label} made from {rel}, ready to share"))
+            let from = rel.trim_start_matches("./");
+            let goes = from != out && [".md", ".markdown", ".txt", ".csv", ".tsv"].iter().any(|e| from.to_ascii_lowercase().ends_with(e)) && crate::space_files::note_helper(from);
+            let note = if goes { format!(" ({rel} was only the working copy: it is removed when you finish, so do not say it is kept or tell anyone to edit it)") } else { String::new() };
+            Ok(format!("wrote {out} ({bytes} bytes) — {label} made from {rel}, ready to share{note}"))
         }
         "write_document" => {
             let title = args["title"].as_str().ok_or("write_document needs args.title")?;
@@ -1809,6 +1824,15 @@ pub fn export_workspace_file_with_options(
             let full = sandbox_path(&cfg.workspace_dir, &clean_rel)?;
             let text = std::fs::read_to_string(&full)
                 .map_err(|e| format!("export_file {clean_rel}: {e}"))?;
+            // A document read back from Word or PDF has its title as a plain first line: when that line is the file's own name,
+            // it is the title, not a second line to print under the file name.
+            let text = {
+                let same = |a: &str, b: &str| a.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).eq(b.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase));
+                match text.lines().find(|l| !l.trim().is_empty()) {
+                    Some(first) if !text.lines().any(|l| l.starts_with("# ")) && same(first, &stem_name) => text.replacen(first, &format!("# {}", first.trim()), 1),
+                    _ => text,
+                }
+            };
             let title = text
                 .lines()
                 .find_map(|l| l.strip_prefix("# ").map(|t| t.trim().to_string()))
@@ -2006,6 +2030,9 @@ pub fn execute_tool_full(
             } else {
                 args
             };
+            if let Some(why) = (action == "send_mail").then(|| crate::plugins::cannot_send(cfg, pid)).flatten() {
+                return Err(why);
+            }
             let (out, _mode) = crate::plugins::execute_plugin_action(
                 cfg,
                 pid,
@@ -2334,7 +2361,7 @@ pub fn execute_tool_full(
                 }
                 None
             } else {
-                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+                let (out, made) = tool_builder::try_tool(&ctx.root_data_dir, cfg, name, &source, &try_args, &try_on).map_err(|e| format!("{e}{BUILD_RETRY}\nA working call for a sheet turned into rows (the script is Rune, not Python):\n{}", learn_call()))?;
                 // On Ergon's own, the try-out is checked against the person's own earlier result before any card.
                 if unasked {
                     let made_text: String = made.iter().filter_map(|m| std::fs::read_to_string(cfg.workspace_dir.join(m)).ok()).fold(out.clone(), |a, t| a + "\n" + &t);
@@ -2361,7 +2388,7 @@ pub fn execute_tool_full(
                 source,
                 tests,
             )
-            .map_err(|e| format!("{e}{BUILD_RETRY}"))?;
+            .map_err(|e| format!("{e}{BUILD_RETRY}\nA working call for a sheet turned into rows (the script is Rune, not Python):\n{}", learn_call()))?;
             // How long the work takes by hand, as the person said: what later runs are measured against.
             if let Some(minutes) = crate::improve::measured::minutes_arg(&args["by_hand_minutes"]) {
                 crate::improve::measured::set_by_hand(&crate::improve::cfg_in(&ctx.root_data_dir), &crate::library::item_id(&pkg.name), minutes, &ctx.person_id);
@@ -2393,7 +2420,7 @@ pub fn execute_tool_full(
                 "If they will want this done again, save how now (record_workflow, with any app address and its fields), then finish with done. Read, check and send nothing more: the task carries on by itself after their yes."
             };
             Ok(format!(
-                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. {next}{tried_note}",
+                "staged tool '{}' for your person's approval (decision {}, package {}): passed {}/{} sandbox tests. It is NOT installed or shared yet — it will be installed into your suite and published to the company library only if they approve it. Tell them in everyday words to press \"Yes, go ahead\" on the card here in the chat (never say staged, sandbox or inbox). {next}{tried_note}",
                 pkg.name, pkg.decision_id, pkg.id, pkg.test_report.passed, pkg.test_report.total
             ))
         }
@@ -3113,7 +3140,7 @@ pub fn execute_tool_full(
                 .map(|s| format!("- {}{}", if s["later"] == true { format!("{}: ", it_desk::later_label(s["id"].as_str().unwrap_or(""))) } else { String::new() }, s["text"].as_str().unwrap_or("")))
                 .collect();
             Ok(format!(
-                "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on their Today list. Checklist they see:\n{}",
+                "waiting for your approval (decision {}): {}. Nothing has changed yet; your person taps yes or no on the card here in this chat. Checklist they see:\n{}",
                 asked["decision_id"].as_str().unwrap_or(""),
                 asked["summary"].as_str().unwrap_or(""),
                 lines.join("\n")
@@ -3805,4 +3832,19 @@ fn question_already_waiting(cfg: &Config, name: &str, args: &Value) -> Option<Op
                 && records::now_millis().saturating_sub(c.updated_ms) < 120_000
         }))
     .then_some(None)
+}
+
+#[cfg(test)]
+mod learn_call_tests {
+    #[test]
+    fn learn_call_passes_its_own_test() {
+        let call: serde_json::Value = serde_json::from_str(&super::learn_call()).unwrap();
+        let root = std::env::temp_dir().join(format!("ergon-learn-call-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let tests = super::parse_tool_tests(&call["args"]["tests"]).unwrap();
+        let report = crate::tool_builder::verify_and_test_tool(&root, &["slip_file".to_string()], call["args"]["source"].as_str().unwrap(), &tests);
+        let _ = std::fs::remove_dir_all(&root);
+        let report = report.unwrap();
+        assert_eq!((report.passed, report.total), (1, 1), "{:?}", report.to_json());
+    }
 }

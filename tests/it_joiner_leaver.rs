@@ -592,7 +592,10 @@ fn a_mail_rule_and_a_files_rule_delete_old_copies_on_the_running_box_and_keep_ne
     waits_for("the old mail copy to go", || !std::fs::read_to_string(desk.join("mail.json")).unwrap().contains("old bid"));
     let log = std::fs::read_to_string(desk.join("mail.json")).unwrap();
     assert!(log.contains("new bid") && !log.contains("old body"), "{log}");
-    let cases: Value = serde_json::from_slice(&std::fs::read(desk.join("estimating/cases.json")).unwrap()).unwrap();
+    // the sweep clears the mail log first and the customer text on cases a moment later
+    let read_cases = || serde_json::from_slice::<Value>(&std::fs::read(desk.join("estimating/cases.json")).unwrap()).unwrap();
+    waits_for("the old customer text to go", || read_cases()[0]["request"] == "");
+    let cases = read_cases();
     assert_eq!((cases[0]["request"].as_str(), cases[0]["status"].as_str(), cases[0]["total_cents"].as_u64()), (Some(""), Some("done"), Some(250000)), "the case stays, only the customer's text goes");
     assert_eq!(cases[1]["request"], "add 2 tables");
     assert!(scfg.workspace_dir.join("old-bid.txt").exists() && root.join("company/files/old-price-list.txt").exists(), "a mail rule leaves files alone");

@@ -142,9 +142,18 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
                     Err(e) => respond_err(stream, 404, &e),
                 });
             }
-            // `change`: what that one change did to the file, {"before": text, "after": text} (null: not kept or not text).
+            // `change`: what that one change did to the file, {"before": text, "after": text} (null: not kept or not words).
+            // With `view` it is the picture itself as that change left it (`side=before`: as it was before the change).
             if let Some(change) = query_param(&req.query, "change") {
-                return Some(match crate::space_files::change_texts(&spaces::dir(root, id), &rel, &change) {
+                let sdir = spaces::dir(root, id);
+                if query_param(&req.query, "view").is_some() {
+                    let before = query_param(&req.query, "side").as_deref() == Some("before");
+                    return Some(match (crate::space_files::change_bytes(&sdir, &rel, &change, before), picture_type(&rel)) {
+                        (Some(bytes), Some(kind)) => respond_picture(stream, kind, &bytes),
+                        _ => respond_err(stream, 404, "there is no such picture"),
+                    });
+                }
+                return Some(match crate::space_files::change_texts(&sdir, &rel, &change) {
                     Some((before, after)) => respond_json(stream, 200, &json!({"before": before, "after": after})),
                     None => respond_err(stream, 404, "there is no such change to that file"),
                 });
@@ -153,17 +162,18 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
             if query_param(&req.query, "since").is_some() {
                 return Some(respond_json(stream, 200, &json!({"was": crate::space_files::text_at_start(&spaces::dir(root, id), &rel)})));
             }
-            // `view`: a picture shown in the page. Sandboxed, so even a picture that carries script can do nothing.
-            let picture = match rel.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
-                Some("png") => Some("image/png"),
-                Some("jpg" | "jpeg") => Some("image/jpeg"),
-                Some("gif") => Some("image/gif"),
-                Some("webp") => Some("image/webp"),
-                Some("svg") => Some("image/svg+xml"),
-                _ => None,
-            };
-            match (crate::space_files::read_file(&folder, &rel), picture.filter(|_| query_param(&req.query, "view").is_some())) {
-                (Ok(bytes), Some(kind)) => respond_bytes(stream, 200, kind, &bytes, &[("Content-Disposition", "inline".to_string()), ("X-Content-Type-Options", "nosniff".to_string()), ("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'".to_string())]),
+            // `words`: the file as words the screen can draw (a Word file as markdown, a workbook's first sheet as rows).
+            if query_param(&req.query, "words").is_some() {
+                return Some(match crate::space_files::read_file(&folder, &rel) {
+                    Ok(bytes) => match crate::space_files::words_of(&rel, &bytes) {
+                        Some(words) => respond_bytes(stream, 200, "text/plain; charset=utf-8", words.as_bytes(), &[("X-Content-Type-Options", "nosniff".to_string())]),
+                        None => respond_err(stream, 404, "this file cannot be shown as words"),
+                    },
+                    Err(e) => respond_err(stream, 404, &e),
+                });
+            }
+            match (crate::space_files::read_file(&folder, &rel), picture_type(&rel).filter(|_| query_param(&req.query, "view").is_some())) {
+                (Ok(bytes), Some(kind)) => respond_picture(stream, kind, &bytes),
                 (Ok(bytes), None) => respond_bytes(stream, 200, "application/octet-stream", &bytes, &[("Content-Disposition", "attachment".to_string()), ("X-Content-Type-Options", "nosniff".to_string())]),
                 (Err(e), _) => respond_err(stream, 404, &e),
             }
@@ -192,4 +202,20 @@ pub(super) fn try_route_spaces(stream: &mut ConnStream, state: &Arc<AppState>, r
         }
         _ => respond_err(stream, 404, "not found"),
     })
+}
+
+fn picture_type(rel: &str) -> Option<&'static str> {
+    match rel.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
+        Some("png") => Some("image/png"),
+        Some("jpg" | "jpeg") => Some("image/jpeg"),
+        Some("gif") => Some("image/gif"),
+        Some("webp") => Some("image/webp"),
+        Some("svg") => Some("image/svg+xml"),
+        _ => None,
+    }
+}
+
+/// A picture shown in the page. Sandboxed, so even a picture that carries script can do nothing.
+fn respond_picture(stream: &mut ConnStream, kind: &str, bytes: &[u8]) -> std::io::Result<()> {
+    respond_bytes(stream, 200, kind, bytes, &[("Content-Disposition", "inline".to_string()), ("X-Content-Type-Options", "nosniff".to_string()), ("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'".to_string())])
 }

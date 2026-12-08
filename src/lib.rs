@@ -1645,6 +1645,20 @@ impl Store {
         );
     }
 
+    /// "Stopped." goes with the request that was stopped, even when the next one is already in the chat
+    /// by the time the run (started at `began_ms`) notices.
+    pub fn note_stopped(&mut self, thread_id: &str, began_ms: u64) {
+        self.push(thread_id, "step", "Stopped.");
+        if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
+            if let Some(next) = t.messages.iter().position(|m| m.role == "user" && m.ts_ms > began_ms) {
+                if let Some(note) = t.messages.pop() {
+                    t.messages.insert(next, note);
+                    self.save();
+                }
+            }
+        }
+    }
+
     /// Record words the person typed or said themself.
     pub fn push_typed(&mut self, thread_id: &str, content: &str) {
         self.push(thread_id, "user", content);
@@ -1791,7 +1805,7 @@ impl Store {
         let Some(t) = self.threads.iter().find(|t| t.id == thread_id) else {
             return Vec::new();
         };
-        let stopped = |i: usize| t.messages.get(i + 1).is_some_and(|n| n.role == "step" && n.content == "Stopped.");
+        let stopped = |i: usize| t.messages[i + 1..].iter().take_while(|n| n.role == "step").any(|n| n.content == "Stopped.");
         let turns: Vec<(&ChatMessage, bool)> = t
             .messages
             .iter()
@@ -2112,7 +2126,7 @@ fn without_pc_tools(prompt: String) -> String {
     for line in prompt.split_inclusive('\n') {
         if line.trim_start().starts_with("- desktop_action ") {
             if !noted {
-                out.push_str("- (desktop_action is off: this person has no computer paired to Ergon yet, so files and programs on their PC are out of reach. Say so if a task needs them.)\n");
+                out.push_str("- (desktop_action is off: no computer is connected to Ergon yet, so their PC is out of reach. If a task needs it, say they can connect it in Settings, under Connections, Your computer.)\n");
                 noted = true;
             }
             continue;
@@ -2145,7 +2159,7 @@ fn system_prompt_for_session(
     let prefs = recent_prefs(&full_memory, task);
     let memory = memory_for_prompt(&full_memory);
     let prefs_block = if prefs.is_empty() {
-        "(none yet — learn how this person works as you go, and record it with update_memory)".to_string()
+        "(none yet — when they tell you how they like things done, record it with update_memory)".to_string()
     } else {
         prefs
             .iter()
@@ -2340,10 +2354,12 @@ fn system_prompt_for_session(
             earlier.iter().any(handed_over).then_some(false)
         }
     };
+    // The script example learn_task showed is gone by this turn, so it comes again: without it the first try is often Python.
+    let build_nudge = format!("{LEARN_BUILD} The script is Rune, never Python. For a sheet turned into rows to type, reply with exactly this call, changing only the names, columns, the rule, the file names and the minutes to theirs:\n{}\n", tools::learn_call());
     let learn_first = match handover_turn() {
         // "From now on, put X first" after the tool exists is a correction, not new work.
         Some(false) => " This chat already handed recurring work to you: if this message changes how it is done, fix that tool with improve_library_item (add a test for the change) and run it again; do not build a second tool or just edit the file.",
-        Some(true) => LEARN_BUILD,
+        Some(true) => &build_nudge,
         None if task.is_some_and(is_new_recurring_work) => LEARN_FIRST,
         None => "",
     };
@@ -2399,7 +2415,7 @@ fn system_prompt_for_session(
     } else if !connectors::mail_send_enabled() {
         "\nSending from Ergon is switched off for this company, so nothing can go out from here: call an email you write a draft for them to send from their own mail, and never ask for a yes to send it."
     } else {
-        "\nWhen they ask you to reply, send or tell someone by email, call use_app {\"app\": \"email\", \"action\": \"send_mail\", \"args\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}} with the whole message: it goes from their own mailbox, whichever kind this company has, and is held until they press Approve, so tell them it is waiting for their yes. Only draft without sending when they ask for a draft."
+        "\nWhen they ask you to reply, send or tell someone by email, call use_app {\"app\": \"email\", \"action\": \"send_mail\", \"args\": {\"to\": \"name@company.com\", \"subject\": \"...\", \"body\": \"...\"}} with the whole message: it goes from their own mailbox, whichever kind this company has, and is held until they press \"Yes, go ahead\" on the card here in this chat, so tell them the card here is waiting for their yes. Only draft without sending when they ask for a draft. On a summary card, waiting or sent goes only in \"status\", which updates after their answer, never in \"summary\"."
     };
     let economy = token_economy::load_state(&cfg.data_dir);
     let has_pc = desktop_control::has_paired_node(&root_dir, &person_id);
@@ -2425,7 +2441,7 @@ fn system_prompt_for_session(
          - Evidence-Only Done Gate: Make the smallest clean change that fully solves the task. Before claiming done, verify outputs, files, and tests directly (or delegate to verifier) and write plain, direct prose with zero fluff or internal jargon.\n\
          - No blanks: never leave a letter or note with [Name] or [Your Name] style gaps. Use the names in the ask, the person's memory and the files; if a name is truly unknown, ask one short question first.\n\
          - Role Adaptation: Proactively shape your suite, recorded workflows, and reusable tools to fit this employee's role.\n\n\
-         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. When you learn a durable preference or fact about this person, record it with update_memory before finishing. Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}{idea_block}\n\n\
+         RULES: Use tools to do the real work; never claim work you did not do through a tool. When the user names workspace files for a built-in workflow, invoke that workflow tool directly without unnecessary extra reads. Record a preference or fact about this person with update_memory only when they said it or corrected you, in their words; never save what you chose to do yourself, a guess, or a habit you made up (moving or keeping files in a folder nobody asked for is not their preference). Build anything reusable with build_tool: it goes to the library so the whole company benefits. When your person corrects what a library tool made, fix the tool with improve_library_item (add a test for the correction), not just the file. Use only facts from your person's files and messages: never invent numbers, IDs, names or items, and make only the files asked for. If data a task needs is missing, say so instead of making it up or scheduling it. When your person asks a question (should we, can we, which, is it), answer it; change files or records only when they ask for the change. Never approve or sign anything in their name: approvals are theirs to give on the card. Your summary gives the result itself (totals, counts, what needs their attention), not only file names. Check amounts (stock, budget, hours) and say what falls short. Look before you ask: when a detail is missing (which table, file, list or app), check the company tables, files and apps and pick the obvious match; if several fit, ask ONE short question that names the likely choices (\"the company database or the warehouse board?\"), and still do every part that needs no answer. Never reply that your person \"did not provide\" something you could look up, and never ask for a list of details; ask about a really vague ask in one short question instead of guessing. When the ask does not say which thing they mean (\"that school thing\", \"the late one\"), looking is only to find the choices: as soon as a look or two shows more than one, ask which and name them; do not read on to settle it yourself. Two records are the same job, order or customer only when an id, number or customer name matches in full; similar or shared first words (\"Harbor\" and \"Harbor Dental\") are not enough, so keep them apart and say plainly when you are unsure they are the same. Their own files and company tables come first: for a question about orders, jobs, dates, prices or people, search the workspace files (one search with the key words, or one list_dir) and the company tables first, read only the best matches, and use the warehouse board only as an extra source for production-line jobs (it can hold sample jobs). Check every source that could hold the answer and combine them, naming the file each fact came from; when two sources disagree, say so and trust the person's own file. To look at several files in one step, reply {{\"calls\": [{{\"tool\": \"read_file\", \"args\": {{...}}}}, ...]}} with up to 4 read_file, search_files, list_dir or query_table calls; do this whenever you already know more than one thing to read. Save workflows or schedules only when asked. When your person asks what you can do or which tools you have, call no tool: answer in under 120 words with five short \"- \" lines in everyday words (learn a task from a screen recording or from being told, and keep it as a tool; look up and change company records and the warehouse board; read, make and file spreadsheets, Word and PDF files; draft emails and edit the website, sending or publishing only on their yes; do repeat work on a schedule), then one line that email, calendar and other apps work once connected in Settings, then one thing to try now. No tool names, no file names, no list of apps. When asked what is in the company records or database, use two queries (imports, then prices) and tell the business lists those return (imported tables and the price book), one short \"- \" line each with its count and one real example; leave out tools, work items, receipts and anything empty, and do not open by counting the lists. To add or change a line in the company records, find it with one query_company_db, then one import_records with that source, its name column as key and the whole row (every column, old values kept), and stop there: touch no spreadsheet file unless they name one. Finish with done only when everything you can do is done. Never answer with only that something is blocked or not allowed: do every other part, find another way where there is one, then say in one plain sentence what is left and what would finish it.{security_block}{engagement_block}{idea_block}\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT YOU — apply them in every task:\n{prefs_block}\n\n\
          WHAT YOU KNOW ABOUT THIS PERSON (their memory file — treat it as true and use it):\n{mem}{comp}{micro}{rec}{lessons_block}{hindsight_block}",
             security_block = security_block(),
@@ -3083,7 +3099,7 @@ fn subagent_system_prompt(
          - make_spreadsheet {{\"title\": \"Budget\", \"columns\": [\"Item\", \"Cost\"], \"rows\": [[\"Coffee\", \"4.50\"]]}} — produce a finished CSV spreadsheet.\n\
          - search_vault {{\"query\": \"...\", \"path_prefix\": \"\", \"mode\": \"hybrid\", \"limit\": 10}} — hybrid BM25 + semantic chunk search across 100% of every page, slide, section, and Excel sheet.\n\
          - edit_cells {{\"path\": \"Job list.xlsx\", \"find_column\": \"Job\", \"find_value\": \"26142\", \"set\": {{\"Status\": \"Installed\"}}}} — change cells of one row of an existing Excel workbook in place (the row is found by the value in one column, cells by their column header); everything else in the file stays as it was. Use this, not a new copy, when asked to update a spreadsheet.\n\
-         - move_file {{\"from\": \"a.txt\", \"to\": \"archive/a.txt\"}} — move or rename a workspace file.\n\
+         - move_file {{\"from\": \"a.txt\", \"to\": \"b.txt\"}} — move or rename a workspace file.\n\
          - update_memory {{\"note\": \"...\"}} — record something learned about this person.{skills}\n\n\
          RULES: Use tools to do the real work; never claim work you did not do through a tool. Your summary goes back to the main agent, so state plainly what you produced and where.\n\n\
          PREFERENCES AND FACTS THIS PERSON HAS TAUGHT THEIR AGENT:\n{prefs}{security}{engagement_block}",
@@ -3841,6 +3857,24 @@ fn park_budget_gate_decision(
     (did, msg, card)
 }
 
+/// The look nearly every task opens with, done before the first model call so the model starts on the file it
+/// needs: a leading `list_dir` was the first step of half the asks, about 2 s each. It reads exactly as if the model
+/// had asked (and is as untrusted as any tool result).
+fn prefetch_listing(cfg: &Config, ctx: &ToolCtx, messages: &mut Vec<Value>) {
+    const SHOWN: usize = 60;
+    let Ok(listing) = execute_tool_full(cfg, ctx, "list_dir", &json!({"path": "."})) else { return };
+    let names: Vec<&str> = listing.lines().filter(|l| !l.starts_with('(')).collect();
+    if names.is_empty() {
+        return;
+    }
+    let mut text = names.iter().take(SHOWN).copied().collect::<Vec<_>>().join("\n");
+    if names.len() > SHOWN {
+        text.push_str(&format!("\n…and {} more: list_dir or search_vault finds them", names.len() - SHOWN));
+    }
+    messages.push(json!({"role": "assistant", "content": json!({"tool": "list_dir", "args": {"path": "."}}).to_string()}));
+    messages.push(json!({"role": "user", "content": tripwire::spotlight("list_dir", &text)}));
+}
+
 /// One agent loop: model → tool → model → … until done or the step
 /// cap. Steps are pushed into the thread as they happen (subagent
 /// steps are labelled with the subagent's name). Returns the done
@@ -3893,6 +3927,10 @@ fn run_loop(
             .cloned(),
     );
     messages.push(json!({"role": "user", "content": prompt_override.unwrap_or(task)}));
+    // Not in a shared space: there the folder is somebody else's, reached through the space's own rules.
+    if label.is_none() && allow_delegate && prior_steps.is_empty() && space_files::current().is_none() {
+        prefetch_listing(cfg, ctx, &mut messages);
+    }
     let mut steps: Vec<String> = prior_steps.to_vec();
 
     // Two caps, both enforced: this loop's own step cap, and the
@@ -3978,7 +4016,11 @@ fn run_loop(
             thread_id,
             step_index: local_steps,
         });
-        llm::think_next_step(local_steps == 1 || matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
+        if local_steps == 1 {
+            llm::think_first_step();
+        } else {
+            llm::think_next_step(matches!(last_tool.as_str(), "read_file" | "query_table" | "search_files" | "search_vault"));
+        }
         let call_t0 = std::time::Instant::now();
         let (mut reply, call_usage) = if let Some(next) = queued.pop_front() {
             (next, llm::ModelCallUsage::default())
@@ -4580,7 +4622,10 @@ fn run_loop(
             }
         }
 
+        // A repeat ask that names no waiting decision was a choice card already on screen: it gets no second card.
+        let repeat_of_card = result_text.starts_with(tools::ALREADY_WAITING) && !result_text.contains("(decision ");
         let is_parked_event = ok
+            && !repeat_of_card
             && (offers_a_decision(&tool, &result_text)
                 || (tool == "delete_file"
                     && result_text.contains("parked for your person's approval"))
@@ -4618,12 +4663,7 @@ fn run_loop(
                             .map(|body| truncate(&body, 600))
                     }),
                 ),
-                "build_tool" => (
-                    "Installs a sandbox-verified reusable tool into your suite and shares it."
-                        .to_string(),
-                    "medium",
-                    args["source"].as_str().map(|s| truncate(s, 900)),
-                ),
+                "build_tool" => ("Saves it for you and the company library.".to_string(), "medium", None),
                 "run_plugin_action" | "invoke_connector" => (
                     "Sends information outside Ergon.".to_string(),
                     "high",
@@ -4647,6 +4687,15 @@ fn run_loop(
             };
             let (mut question, mut detail) = plain_ask(&tool, &args, &result_text);
             let mut risk_tier = risk_tier;
+            // A new tool reads as it does on Today: what it does and that it passed, never the note handed to the agent.
+            if tool == "build_tool" {
+                if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    let field = |k: &str| d[k].as_str().or_else(|| d["payload"][k].as_str()).map(str::to_string);
+                    if let Some(about) = field("detail") {
+                        question = format!("{}: {about}", field("tool_name").unwrap_or_default());
+                    }
+                }
+            }
             // An IT-desk ask reads as it does on Today: its own question, then the checklist the person sees.
             let mut yes_label = String::new();
             if tool == "request_it_change" || tool == "map_company" {
@@ -4664,6 +4713,12 @@ fn run_loop(
                     if !lines.is_empty() {
                         detail = Some(format!("{}\n{}", d["summary"].as_str().unwrap_or(""), lines.join("\n")).trim().to_string());
                     }
+                }
+            }
+            // A new tool's result is a note to the agent; the person reads what the offer on Today says.
+            if tool == "build_tool" {
+                if let Some(d) = records::load_decisions(&cfg.data_dir).into_iter().find(|d| d["id"].as_str() == Some(decision_id.as_str())) {
+                    question = format!("{}\n{}", d["summary"].as_str().unwrap_or(""), d["detail"].as_str().unwrap_or(""));
                 }
             }
             // Plain rows for a web app are told apart by their own values and answered together (see `approval_groups`).
@@ -4947,16 +5002,34 @@ fn run_loop(
         }
     }
     improve::mistakes::note_in(&records::infer_root_data_dir(&cfg.data_dir), "gave_up", "chat", task, &[last_tool.as_str()]);
-    Err(format!(
-        "I worked on this for {} steps without finishing. What I have so far is saved. Ask me to carry on, or give me one part of it at a time.",
-        if *budget >= total_budget_cap { total_budget_cap } else { step_cap }
-    ))
+    Err(out_of_steps(if *budget >= total_budget_cap { total_budget_cap } else { step_cap }, &ledger.written))
+}
+
+/// " Saved so far: a.md, b.csv." so a run that ends early says where its work is, or nothing.
+fn saved_so_far(written: &[String]) -> String {
+    if written.is_empty() { String::new() } else { format!(" Saved so far: {}.", written.join(", ")) }
+}
+
+fn out_of_steps(steps: usize, written: &[String]) -> String {
+    let saved = saved_so_far(written);
+    let saved = if saved.is_empty() { " What I have so far is saved." } else { &saved };
+    format!("I worked on this for {steps} steps without finishing.{saved} Ask me to carry on, or give me one part of it at a time.")
+}
+
+#[cfg(test)]
+mod out_of_steps_tests {
+    #[test]
+    fn the_step_limit_message_names_what_was_saved() {
+        let said = super::out_of_steps(48, &["drafts.md".into(), "list.csv".into()]);
+        assert!(said.contains("48 steps without finishing. Saved so far: drafts.md, list.csv."), "{said}");
+        assert!(super::out_of_steps(8, &[]).contains("without finishing. What I have so far is saved."));
+    }
 }
 
 /// What the person reads when a run is ended for repeating itself: what was tried, what came back, and a question.
 fn stuck_reply(tool: &str, args: &Value, ok: bool, result_text: &str, times: usize, written: &[String]) -> String {
     let step = build_friendly_thought_text(tool, args, None);
-    let saved = if written.is_empty() { String::new() } else { format!(" Saved so far: {}.", written.join(", ")) };
+    let saved = saved_so_far(written);
     if ok {
         return format!("{STUCK_PREFIX} {step} gave the same answer {times} times.{saved} Can you tell me where else to look, or should I check again later?");
     }
@@ -6380,6 +6453,22 @@ mod v010_hardening_tests {
         for (role, text) in [("user", "make a warehouse plan"), ("step", "Stopped."), ("user", "what is 12 times 14")] {
             store.push(tid, role, text);
         }
+        let h = store.history_json(tid);
+        assert!(h[0]["content"].as_str().unwrap().contains("pressed Stop"), "{h:?}");
+        assert_eq!(h[1]["content"], "what is 12 times 14");
+    }
+
+    #[test]
+    fn a_late_stop_note_still_belongs_to_the_stopped_request() {
+        let mut store = Store::default();
+        let tid = store.create_thread();
+        let tid = tid.as_str();
+        store.push(tid, "user", "make a warehouse plan");
+        store.push(tid, "step", "Tool: read_file");
+        let began = records::now_millis();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        store.push(tid, "user", "what is 12 times 14");
+        store.note_stopped(tid, began);
         let h = store.history_json(tid);
         assert!(h[0]["content"].as_str().unwrap().contains("pressed Stop"), "{h:?}");
         assert_eq!(h[1]["content"], "what is 12 times 14");

@@ -3,10 +3,10 @@ import { build, start, stop, results, BASE, E2E, OUT } from "./fixture.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 
-const GATE_CHECKS = 71;
+const GATE_CHECKS = 72;
 // replay.mjs and probe-graph.mjs targeted screens that no longer exist (Today paper, Work graph) and were removed.
 // gate.mjs declares every check once (see its header), so the count below is exact.
-const EXPECT = { gate: GATE_CHECKS, accounts: 12, workday: 16, leak: 1, draft: 2, itask: 1, asked: 2, fieldday: 10, officeday: 9, wizard: 2, thinking: 8, flat: 4, catalog: 2, cutoff: 5, groups: 6 };
+const EXPECT = { gate: GATE_CHECKS, accounts: 12, workday: 17, leak: 1, draft: 2, itask: 2, failed: 3, switch: 3, asked: 2, fieldday: 10, officeday: 9, wizard: 2, thinking: 9, flat: 4, catalog: 2, cutoff: 5, groups: 6 };
 const args = new Set(process.argv.slice(2));
 await stop();
 for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => stop().finally(() => process.exit(130)));
@@ -40,6 +40,12 @@ try {
   // itask.mjs: an IT-desk ask in chat reads clean (its own question and checklist, never the tool note).
   console.log("\n== itask (own server, scripted model)");
   await import("./itask.mjs");
+  // failed.mjs: a run Ergon ended in an error keeps the question and says why.
+  console.log("\n== failed (own server, model that refuses)");
+  await import("./failed.mjs");
+  // switch.mjs: a slow model; the spinner and Stop stay with the chat that is working.
+  console.log("\n== switch (own server, slow model)");
+  await import("./switch.mjs");
   // asked.mjs: one question raised three ways shows as one card; the answer leaves one settled card.
   console.log("\n== asked (own server, scripted model)");
   await import("./asked.mjs");

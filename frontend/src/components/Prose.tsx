@@ -13,12 +13,12 @@ export const inline = bold;
 /** `headings`: lines starting with # are headings (a document being read); in chat they stay as written. */
 export function Prose({ text, headings = false }: { text: string; headings?: boolean }) {
   const blocks: ReactNode[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
+  let list: { ordered: boolean; start: number; items: string[] } | null = null;
   const flush = () => {
     if (!list) return;
     const Tag = list.ordered ? "ol" : "ul";
     blocks.push(
-      <Tag key={blocks.length} className={`${list.ordered ? "list-decimal" : "list-disc"} flex flex-col gap-1 pl-5`}>
+      <Tag key={blocks.length} {...(list.ordered ? { start: list.start } : {})} className={`${list.ordered ? "list-decimal" : "list-disc"} flex flex-col gap-1 pl-5`}>
         {list.items.map((it, i) => <li key={i}>{bold(it)}</li>)}
       </Tag>,
     );
@@ -67,7 +67,7 @@ export function Prose({ text, headings = false }: { text: string; headings?: boo
       endPara();
       const ordered = !m[1];
       if (list && list.ordered !== ordered) flush();
-      list ??= { ordered, items: [] };
+      list ??= { ordered, start: Number(m[2]) || 1, items: [] }; // a blank line between items starts a new list: keep the number the writer gave
       list.items.push(ordered ? m[3].replace(/^\d+[.)]\s+/, "") : m[3]); // a model that numbers its own item ("1. 1. Foo") would show the number twice
     } else if (!line.trim()) {
       flush();

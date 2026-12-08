@@ -32,6 +32,8 @@ button took the person's keyboard.
 - No controls: when a window shows nothing but its title bar, `screenshot` also gives the model the
   picture, and `click` takes `x`, `y` and the words on the spot. The click is posted to that window.
 - Shortcuts: `press` takes `ctrl+` a key. Copy, cut and paste are refused: the clipboard is the person's.
+- A writing area is never "clicked": that only hands it the keyboard (LibreOffice took the person's
+  typing this way).
 - No taskbar button for a window the agent opens.
 - Opening a page in a browser that is already open leaves that browser asking to come forward. Windows
   refuses and flashes its taskbar button; the flash is stopped.
@@ -44,6 +46,9 @@ Decided in code from the control's real label at the moment of acting: send, del
 submit, install and the like (English, Spanish, French, German, Italian, Portuguese); a control with
 no label; Enter outside a document; Ctrl+Enter, Ctrl+D. Shells, system tools, password prompts,
 password boxes and Ergon's own windows stay closed.
+
+A heading or the page itself with such a word (a web page called "Order form") is not pressed and not
+asked about: the model is told to press the button.
 
 Clicking by sight is weaker: there is no real label, so the model's own words are checked, after one
 yes per window.

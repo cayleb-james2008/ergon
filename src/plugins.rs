@@ -807,6 +807,28 @@ pub fn describe_tool_activity(tool: &str, args: &Value) -> Option<(String, Strin
     }
 }
 
+/// Why a yes to send this email could send nothing, if that is so. The agent is told instead of the person
+/// being asked: a card that ends in "nothing was sent" wastes their yes.
+pub fn cannot_send(cfg: &Config, plugin_id: &str) -> Option<String> {
+    let spec = find_plugin_for_person(&cfg.data_dir, plugin_id)?;
+    let all = list_plugins_json(&cfg.data_dir);
+    let current = all["plugins"].as_array()?.iter().find(|p| p["id"].as_str() == Some(spec.id.as_str()))?;
+    // A connector or MCP server the company linked has its own rules about sending.
+    if current["linked_connector_id"].is_string() || current["linked_mcp_server_id"].is_string() {
+        return None;
+    }
+    let why = if !crate::connectors::mail_send_enabled() {
+        "Sending from Ergon is switched off here".to_string()
+    } else if current["cloud_connected"] != true && current["oauth_connected"] != true {
+        format!("{} is not connected", spec.name)
+    } else if crate::plugin_cloud::lacks_send_permission(&cfg.data_dir, &spec.id) {
+        format!("{} was connected without permission to send (connecting it again in Settings, under Connections, adds it)", spec.name)
+    } else {
+        return None;
+    };
+    Some(format!("{why}, so nothing was queued. Save it with draft_reply and tell your person it is a draft for them to send."))
+}
+
 /// Execute a plugin action via local on-device tooling, native OAuth REST,
 /// connected MCP server, or park an Approve/Deny decision for writes.
 pub fn execute_plugin_action(
@@ -947,7 +969,7 @@ pub fn execute_plugin_action(
         );
         return Ok((
             format!(
-                "parked for your person's approval (decision {decision_id}): {} · {} requires Approve/Deny before external execution.",
+                "parked for your person's approval (decision {decision_id}): {} · {} waits for their yes on the card here in this chat.",
                 spec.name, act_spec.label
             ),
             resolved_mode,

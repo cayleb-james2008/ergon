@@ -42,7 +42,30 @@ fn personal_config_json(state: &AppState, runtime: &PersonRuntime) -> Value {
     })
 }
 
-#[cfg(feature = "management")]
+struct ServerTunnelIo<'a>(&'a mut ConnStream);
+
+impl Read for ServerTunnelIo<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Write for ServerTunnelIo<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl crate::remote_tunnel::TunnelIo for ServerTunnelIo<'_> {
+    fn set_tunnel_read_timeout(&self, dur: Option<std::time::Duration>) {
+        let _ = self.0.tcp().set_read_timeout(dur);
+    }
+}
+
 fn desktop_pair_rate_allowed(client: Option<std::net::IpAddr>) -> bool {
     static ATTEMPTS: Mutex<Option<HashMap<String, Vec<u64>>>> = Mutex::new(None);
     let key = client
@@ -150,8 +173,8 @@ pub(super) fn try_route_system(
                 "tls": tls_enabled,
                 "public_url": state.public_url,
                 "user": principal.map(auth::AuthPrincipal::to_json),
-                // Without sign-in there is no user: say whether the person at this desk is the company's admin.
-                "local_admin": !auth_enforced && desktop_control::is_caller_admin(&root_cfg.data_dir, &person.id),
+                // Without sign-in there is no user: the one at this desk runs the install, as the desk routes already treat them.
+                "local_admin": !auth_enforced,
                 "roles": auth::Role::ALL,
             }),
         ),
@@ -1993,11 +2016,73 @@ pub(super) fn try_route_system(
                 label,
                 expires_secs,
             ) {
-                Ok(v) => respond_json(stream, 201, &v),
+                Ok(mut v) => {
+                    // With the address the person reached Ergon on, the one line Ergon-Setup.exe takes.
+                    if let (Some(hub), Ok(id)) = (parsed["hub_url"].as_str(), crate::remote_tunnel::load_or_init_hub_identity(&root_cfg.data_dir)) {
+                        let line = desktop_control::pairing_code(hub, v["token"].as_str().unwrap_or(""), &id.ed25519_pubkey_hex, None);
+                        v["pairing_code"] = line.into();
+                    }
+                    respond_json(stream, 201, &v)
+                }
                 Err(e) => respond_err(stream, 400, &e),
             }
         }
-        #[cfg(feature = "management")]
+        ("GET", "/api/tunnel/ws") => {
+            KEEP_ALIVE_CONN.set(false);
+            let node_id = req
+                .node_id
+                .clone()
+                .or_else(|| query_param(&req.query, "node_id"))
+                .or_else(|| req.api_token.clone())
+                .unwrap_or_default();
+            let ts_str = req
+                .hook_timestamp
+                .clone()
+                .or_else(|| query_param(&req.query, "ts"))
+                .unwrap_or_default();
+            let nonce = req
+                .hook_delivery
+                .clone()
+                .or_else(|| query_param(&req.query, "nonce"))
+                .unwrap_or_default();
+            let sig = req
+                .hook_signature
+                .clone()
+                .or_else(|| query_param(&req.query, "sig"))
+                .unwrap_or_default();
+            let ws_key = req
+                .sec_websocket_key
+                .clone()
+                .or_else(|| query_param(&req.query, "ws_key"))
+                .or_else(|| req.hook_delivery.clone())
+                .unwrap_or_else(|| "dGhlIHNhbXBsZSBub25jZQ==".to_string());
+            let e2ee_pub = req
+                .e2ee_pub
+                .clone()
+                .or_else(|| query_param(&req.query, "e2ee_pub"));
+
+            match crate::remote_tunnel::verify_node_ws_auth(
+                &root_cfg.data_dir,
+                &node_id,
+                &ts_str,
+                &nonce,
+                &sig,
+            ) {
+                Ok(node) => match live::take(format!("node:{}", node.id)) {
+                    Ok(_place) => crate::remote_tunnel::upgrade_and_serve_tunnel_io_with_nonce(
+                        ServerTunnelIo(stream),
+                        &ws_key,
+                        &nonce,
+                        root_cfg.data_dir.clone(),
+                        node,
+                        Some(state.events.clone()),
+                        e2ee_pub.as_deref(),
+                    ),
+                    Err((status, msg)) => respond_err(stream, status, msg),
+                },
+                Err(msg) => respond_err(stream, 401, &msg),
+            }
+        }
         ("POST", "/api/desktop/pair") => {
             if !desktop_pair_rate_allowed(client_ip) {
                 return Some(respond_err(

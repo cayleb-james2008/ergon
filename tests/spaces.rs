@@ -576,6 +576,76 @@ fn any_change_can_be_looked_at_with_its_words_before_and_after_and_a_picture_sho
     assert!(get("path=logo.svg&since=1").json()["was"].is_null(), "a file nobody changed has nothing to compare");
     let picture = get("path=logo.svg&view=1");
     assert!(picture.status == 200 && picture.body.contains("<svg"), "a picture is served to be shown in the page");
+
+    // A picture an agent changes can be looked at as it was before and after, and Word and Excel files come as their words.
+    let save = |path: &str, bytes: &[u8]| {
+        let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+        let full = folder.join(path);
+        ergon_rs::space_files::guard_write(&full, bytes).unwrap();
+        std::fs::write(&full, bytes).unwrap();
+        ergon_rs::space_files::wrote(&full, bytes);
+        drop(guard);
+    };
+    save("logo.svg", b"<svg xmlns='http://www.w3.org/2000/svg'><title>second</title></svg>");
+    save("report.docx", &ergon_rs::docs::markdown_to_docx("# Report\n\nPanels cost 900.", "Report"));
+    save("report.docx", &ergon_rs::docs::markdown_to_docx("# Report\n\nPanels cost 950.", "Report"));
+    save("rates.xlsx", &ergon_rs::docs::rows_to_xlsx(&[vec!["Item".into(), "Amount".into()], vec!["Cable kit".into(), "340".into()]], "Rates", "Rates"));
+    let changes: Vec<Value> = state(addr, &c.host, &id)["changes"].as_array().unwrap().clone();
+    let newest = |path: &str| changes.iter().find(|ch| ch["path"] == path).unwrap()["id"].as_str().unwrap().to_string();
+    let logo = newest("logo.svg");
+    assert!(get(&format!("path=logo.svg&change={logo}&view=1")).body.contains("second"), "the picture as that change left it");
+    assert!(!get(&format!("path=logo.svg&change={logo}&view=1&side=before")).body.contains("second"), "and as it was before");
+    assert_eq!(get(&format!("path=notes.md&change={}&view=1", notes[0])).status, 404, "only pictures are shown this way");
+    assert!(get("path=report.docx&words=1").body.contains("Panels cost 950"), "a Word file as its words");
+    let report = get(&format!("path=report.docx&change={}", newest("report.docx"))).json();
+    assert!(report["before"].as_str().unwrap().contains("Panels cost 900") && report["after"].as_str().unwrap().contains("Panels cost 950"), "{report}");
+    assert!(get("path=rates.xlsx&words=1").body.contains("Cable kit,340"), "a workbook as rows");
+    assert_eq!(get("path=logo.svg&words=1").status, 200, "plain text of any kind is words");
+}
+
+#[test]
+fn a_word_file_made_from_notes_leaves_the_word_file_and_not_the_notes() {
+    let (env, addr) = start("helpers");
+    let c = people(addr);
+    let folder = person_cfg(&env, &c.ids[1]).workspace_dir.join("Spaces/help");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("terms.md"), "# Terms\n\nPay in 30 days.").unwrap();
+    let id = act(addr, &c.host, json!({"action": "share", "title": "Help", "folder": "Spaces/help", "who": "Bob", "role": "drive"})).json()["space"].as_str().unwrap().to_string();
+    let lib = Arc::new(Mutex::new(library::Library::load(&env.cfg.data_dir)));
+    let (root, mut cfg) = (env.cfg.data_dir.clone(), person_cfg(&env, &c.ids[2]));
+    cfg.workspace_dir = folder.clone();
+    let ctx = ToolCtx { library: lib, root_data_dir: root.clone(), person_id: c.ids[2].clone() };
+    let guard = RunGuard::enter(&root.join("spaces").join(&id), &id, &folder, &c.ids[2], &c.ids[1], false);
+    // A letter written as notes and then made into Word, and a file that was already there made into PDF.
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "letter.md", "content": "# Thank you\n\nDear Harbor Dental, thank you."})).unwrap();
+    let said = execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "letter.md", "format": "docx"})).unwrap();
+    assert!(said.contains("only the working copy"), "the agent is told the notes go, so it does not promise them to anyone: {said}");
+    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "letter.md", "format": "pdf"})).unwrap();
+    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "terms.md", "format": "pdf"})).unwrap();
+    assert!(folder.join("letter.md").exists(), "the notes are still there while the agent works, so a second format can be made from them");
+    // A PDF read back has its title as a plain first line: it must stay the title, and not be printed again under the file name.
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "warranty.md", "content": "Warranty\n\nPanels are covered for 24 months."})).unwrap();
+    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "warranty.md", "format": "pdf"})).unwrap();
+    let pdf = ergon_rs::docs::pdf_to_text(std::fs::read(folder.join("warranty.pdf")).unwrap()).unwrap().0;
+    assert!(!pdf.contains("warranty") && pdf.matches("Warranty").count() <= 2, "the title is the document's own and appears at the top and in the footer only: {pdf}");
+    // A file the person asked for by name is theirs to keep.
+    ergon_rs::space_files::note_task("save it twice: as packing.md so I can edit it, and as packing.docx to print");
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "packing.md", "content": "# Packing list\n\n- panels"})).unwrap();
+    let said = execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "packing.md", "format": "docx"})).unwrap();
+    assert!(!said.contains("working copy"), "{said}");
+    // Written again after it was made into Word: it is a deliverable now, whatever the ask said.
+    ergon_rs::space_files::note_task("make the report");
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "report.csv", "content": "a,b\n1,2"})).unwrap();
+    execute_tool_full(&cfg, &ctx, "export_file", &json!({"path": "report.csv", "format": "xlsx"})).unwrap();
+    execute_tool_full(&cfg, &ctx, "write_file", &json!({"path": "report.csv", "content": "a,b\n1,2\n"})).unwrap();
+    drop(guard);
+    assert!(folder.join("report.csv").exists() && folder.join("report.xlsx").exists(), "a file written again after the export stays");
+    assert!(folder.join("packing.md").exists() && folder.join("packing.docx").exists(), "what the person asked to keep is kept");
+    assert!(!folder.join("letter.md").exists(), "the notes the agent wrote for itself are not left in the shared folder");
+    assert!(folder.join("letter.docx").exists() && folder.join("letter.pdf").exists() && folder.join("terms.pdf").exists());
+    assert!(folder.join("terms.md").exists(), "a file that was there before is never removed");
+    let paths: Vec<String> = state(addr, &c.host, &id)["changes"].as_array().unwrap().iter().map(|ch| ch["path"].as_str().unwrap().to_string()).collect();
+    assert!(!paths.iter().any(|p| p == "letter.md") && paths.iter().any(|p| p == "letter.docx"), "{paths:?}");
 }
 
 #[test]

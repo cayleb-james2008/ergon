@@ -176,6 +176,35 @@ pub fn measure_without(cfg: &Config, root: &Path, role: Role, spec: &Value, pick
     Ok(Measured { value: (value * 100.0).round() / 100.0, rows: counted, skipped })
 }
 
+/// What a table holds in a few lines: a column with few values lists them, so a model can name rows without looking the data up first.
+pub fn profile(cfg: &Config, root: &Path, role: Role, spec: &Value) -> Result<String, String> {
+    let (columns, rows) = rows(cfg, root, role, spec)?;
+    let mut out = format!("{} rows. Columns:", rows.len());
+    for (i, name) in columns.iter().enumerate().take(14) {
+        let mut seen: Vec<(String, String, usize)> = Vec::new(); // plain spelling, as written, how many
+        let mut many = false;
+        for row in &rows {
+            let cell = row.get(i).map_or("", |c| c.trim());
+            let key = plain(cell);
+            match seen.iter().position(|s| s.0 == key) {
+                Some(k) => seen[k].2 += 1,
+                None if seen.len() < 12 => seen.push((key, cell.to_string(), 1)),
+                None => {
+                    many = true;
+                    break;
+                }
+            }
+        }
+        let shown = |s: &(String, String, usize)| if s.1.is_empty() { "(blank)".to_string() } else { s.1.clone() };
+        out.push_str(&if many {
+            format!("\n- {name}: many different values, for example {}", seen.iter().take(3).map(shown).collect::<Vec<_>>().join(", "))
+        } else {
+            format!("\n- {name}: {}", seen.iter().map(|s| format!("{} ({})", shown(s), s.2)).collect::<Vec<_>>().join(", "))
+        });
+    }
+    Ok(out)
+}
+
 /// A number someone reported next to the data's own. Rounding is allowed; anything else is refused.
 pub fn agrees(reported: &Value, measured: &Measured) -> Result<(), String> {
     let Some(said) = reported.as_f64() else { return Ok(()) };
@@ -264,6 +293,8 @@ mod tests {
         assert!(run(&spec, json!([{"col": "Promo", "value": "poster"}])).unwrap_err().contains("no rows"));
         assert!(run(&spec, json!([{"col": "Campaign", "value": "x"}])).unwrap_err().contains("Columns:"));
         assert_eq!(in_words(&spec), "the average order total in orders.csv, only rows where Status is completed");
+        let seen = profile(&cfg, &dir, Role::Admin, &json!({"path": "orders.csv"})).unwrap();
+        assert!(seen.starts_with("5 rows.") && seen.contains("- Promo: QR Receipt (4), (blank) (1)") && seen.contains("- Status: Completed (4), VOID (1)"), "{seen}");
         assert!(agrees(&json!(1000.4), &qr).is_ok() && agrees(&Value::Null, &qr).is_ok());
         assert!(agrees(&json!(1400), &qr).unwrap_err().contains("the data says 1000"));
         let _ = std::fs::remove_dir_all(&dir);

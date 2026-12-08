@@ -996,6 +996,34 @@ pub struct DesktopActionOutput {
     pub result: Value,
 }
 
+/// `ergonpair1.` + base64url(JSON {v, hub, token, key}), plus `net` {server, key} when the hub is
+/// only reachable over the company network: setup joins it with that one-time key first.
+pub fn pairing_code(hub_url: &str, token: &str, hub_pubkey_hex: &str, net: Option<(&str, &str)>) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut body = json!({"v": 1, "hub": hub_url.trim(), "token": token.trim(), "key": hub_pubkey_hex.trim()});
+    if let Some((server, key)) = net {
+        body["net"] = json!({"server": server, "key": key});
+    }
+    let body = body.to_string();
+    let bytes = body.as_bytes();
+    let mut out = String::with_capacity("ergonpair1.".len() + bytes.len() * 4 / 3 + 3);
+    out.push_str("ergonpair1.");
+    for chunk in bytes.chunks(3) {
+        let n = (chunk[0] as u32) << 16
+            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
+            | *chunk.get(2).unwrap_or(&0) as u32;
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[(n >> 6) as usize & 63] as char);
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[n as usize & 63] as char);
+        }
+    }
+    out
+}
+
 /// The longest a program the assistant starts on a paired computer may run.
 const PC_WORK_TIMEOUT_MS: u64 = 30_000;
 

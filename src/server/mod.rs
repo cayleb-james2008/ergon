@@ -1145,8 +1145,7 @@ pub(super) fn handle_connection(mut stream: std::net::TcpStream, state: &Arc<App
             state.tripwire.note_signed_in(client);
         }
 
-        let is_tunnel_ws =
-            cfg!(feature = "management") && req.method == "GET" && req.path == "/api/tunnel/ws";
+        let is_tunnel_ws = req.method == "GET" && req.path == "/api/tunnel/ws";
         let is_install_token_req = cfg!(feature = "management")
             && req.method == "GET"
             && matches!(
