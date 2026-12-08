@@ -33,7 +33,12 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
   const [st, setSt] = useState<SpaceState | null>(null);
   const [problem, setProblem] = useState("");
   const wide = useMediaQuery("(min-width: 1024px)");
-  const four = useMediaQuery("(min-width: 1360px)");
+  // Four panels (the app's sidebar, the chat, the canvas, the rest of the space) whenever the room beside the app's own sidebar
+  // allows, so a laptop at 1280 gets them too, and a collapsed sidebar gives the canvas more.
+  const rootRef = useRef<HTMLElement>(null);
+  const [room, setRoom] = useState(0);
+  const four = wide && (room ? room >= 1040 : window.innerWidth >= 1360);
+  const roomy = room >= 1200;
   const [tab, setTab] = useState<Tab>("chat");
   const [pinned, setPinned] = useState("");
   // Wide: the chat beside the canvas; very wide: the canvas in the middle and the rest of the space in a panel on the right.
@@ -66,6 +71,16 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
     return () => { stop = true; window.clearTimeout(timer); hear(); };
   }, [refresh, spaceId]);
 
+  const ready = st !== null;
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const watch = new ResizeObserver(([e]) => setRoom(Math.round(e.contentRect.width)));
+    watch.observe(el);
+    setRoom(el.clientWidth);
+    return () => watch.disconnect();
+  }, [ready]);
+
   if (!st) {
     return <div className="grid min-h-0 flex-1 place-items-center text-sm text-ink-2" role="status">{problem || "Opening the space…"}</div>;
   }
@@ -90,7 +105,7 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
   );
 
   return (
-    <section id="space-view" aria-label={`Space: ${space.title}`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+    <section id="space-view" ref={rootRef} aria-label={`Space: ${space.title}`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
       <header className="shrink-0 border-b border-hairline bg-surface px-3 py-3 sm:px-6">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -136,9 +151,9 @@ export function SpaceView({ spaceId, onGone, onShareMore }: { spaceId: string; o
       <div className="flex min-h-0 flex-1">
         {wide ? (
           <>
-            <div aria-label="Chat" className={cn("flex min-h-0 shrink-0 flex-col border-r border-hairline", four ? "w-[340px]" : "w-[380px]")}>{chat}</div>
+            <div aria-label="Chat" className={cn("flex min-h-0 shrink-0 flex-col border-r border-hairline", four ? (roomy ? "w-[340px]" : "w-[300px]") : "w-[380px]")}>{chat}</div>
             {four && <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-surface">{canvas}</div>}
-            <aside aria-label="About this space" className={cn("flex min-h-0 flex-col bg-surface", four ? "w-[300px] shrink-0 border-l border-hairline" : "min-w-0 flex-1")}>
+            <aside aria-label="About this space" className={cn("flex min-h-0 flex-col bg-surface", four ? cn("shrink-0 border-l border-hairline", roomy ? "w-[300px]" : "w-[264px]") : "min-w-0 flex-1")}>
               <div role="tablist" aria-label="Panels" className="flex shrink-0 flex-wrap gap-1 border-b border-hairline p-2">
                 {TABS.filter((t) => t.id !== "chat" && (!four || t.id !== "live")).map(({ id, label, Icon }) => <TabButton key={id} id={id} label={label} Icon={Icon} on={side === id} set={setTab} n={id === "changes" ? needPick : 0} compact={four} />)}
               </div>
@@ -427,13 +442,13 @@ function Chat({ st, nameOf, refresh }: { st: SpaceState; nameOf: (id: string | n
               <textarea aria-label="Message" rows={2} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={key}
                 placeholder={mode === "note" ? "Leave a note for the others…" : mode === "suggest" ? "Describe the change you want to suggest…" : "Ask your agent to work on the files here…"}
                 className="min-h-[52px] w-full resize-none bg-transparent px-2 py-1.5 text-sm text-ink outline-none placeholder:text-ink-2" />
-              <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div role="radiogroup" aria-label="What to do with this message" className="flex min-w-0 gap-1">
                   {modes.map((o) => (
                     <Button key={o.id} role="radio" aria-checked={mode === o.id} title={o.hint} variant="ghost" size="xs" onClick={() => setMode(o.id)} className={cn("text-xs text-ink-2", mode === o.id && "bg-board font-medium text-ink")}>{o.label}</Button>
                   ))}
                 </div>
-                <Button size="sm" className="shrink-0" disabled={!draft.trim()} loading={sending} onClick={() => void send()}><Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />Send</Button>
+                <Button size="sm" className="ml-auto shrink-0" disabled={!draft.trim()} loading={sending} onClick={() => void send()}><Send className="size-3.5" strokeWidth={1.5} aria-hidden="true" />Send</Button>
               </div>
             </div>
           )}
