@@ -136,7 +136,7 @@ def card_numbers_ok(idea, rows):
 
 def ask(key, system, user):
     req = urllib.request.Request(np.BASE + "/chat/completions", json.dumps({"model": np.MODEL, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}], "temperature": 0}).encode(),
-                                 {"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+                                 {"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "ergon-growth-proof/1", "x-opencode-session": "growth-ideas-proof"})
     for _ in range(3):
         try:
             text = json.load(urllib.request.urlopen(req, timeout=300))["choices"][0]["message"]["content"]
@@ -285,6 +285,12 @@ def run_company(name, make, binary, key, keep, scout_only=False):
                     break
                 time.sleep(10)
             ck["each yes ended in one result card"] = len(results) == want
+            agree = True
+            for c, i in zip(cards[:want], ideas):
+                r = next((d for d in results if f"ideas for {c['title'].removeprefix('Try this? ')} on" in d.get("summary", "")), None)
+                fall = i and i.get("better") == "lower"
+                agree = agree and bool(r) and r.get("kind") == "growth_winner" and (not fall or " lower" in r["summary"] or " higher" in r["summary"])
+            ck["each result agrees with its idea: the better way wins, and a fall in days or no-shows reads as a fall"] = agree
             exps = json.load(open(os.path.join(box.data, "company", "growth_experiments.json")))["experiments"] if os.path.exists(os.path.join(box.data, "company", "growth_experiments.json")) else []
             wrong = []
             for e in exps:

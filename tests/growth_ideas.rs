@@ -214,6 +214,11 @@ fn ergon_brings_three_ideas_from_the_numbers_and_a_yes_runs_them_one_at_a_time()
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(results().len(), 2, "one result card for each test");
+    // Paying sooner is the aim, so a fall in days is a win: the card says so and offers the best way.
+    let sooner = results().into_iter().find(|d| d["summary"].as_str().unwrap_or("").contains("Get quotes paid sooner")).unwrap();
+    assert_eq!(sooner["kind"], "growth_winner", "{sooner}");
+    let text = sooner["summary"].as_str().unwrap();
+    assert!(text.contains("best, 48.8% lower"), "{text}");
     let experiments: Value = serde_json::from_str(&std::fs::read_to_string(data.join("company/growth_experiments.json")).unwrap()).unwrap();
     let exps = experiments["experiments"].as_array().unwrap();
     assert_eq!(exps.len(), 4, "the declined idea was never tested: {exps:?}");

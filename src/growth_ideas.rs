@@ -23,6 +23,8 @@ const REPEAT_MS: u64 = 60 * 86_400_000;
 /// Fewer rows than this is not a base to decide on.
 const MIN_ROWS: usize = 20;
 const MIN_TRY_ROWS: usize = 5;
+/// The best way must beat normal by at least this share of normal; a smaller gap is noise, not an idea.
+const MIN_GAIN: f64 = 0.10;
 const MAX_TABLES: usize = 6;
 const MAX_COLUMNS: usize = 14;
 /// A column with more different values than this is not a list of choices, so its values are not shown.
@@ -146,6 +148,7 @@ fn system_prompt(slots: usize) -> String {
          Rules:\n\
          - Use only the tables and columns you are given. Ergon works every figure out itself from the rows. Write no figure of your own: any number in your words must appear in \"tables\".\n\
          - Look for money left on the table: quotes that are slow or lost, customers who go quiet, thin margins, work that takes long, no-shows. Never repeat anything in \"already_tried\".\n\
+         - Each way is something the company could do differently (call before the visit, send a text first), not only a name for a group of rows. \"why\" gives the reason in one sentence and does not repeat the starting figure.\n\
          - An idea says what to improve and 2 or 3 ways to try, each a way of working that rows in one table already single out. Shape: \
          {{\"goal\": \"short plain goal\", \"why\": \"one sentence from the numbers\", \"metric_name\": \"plain name of the figure, e.g. days to pay\", \
          \"measure\": {{\"source\": \"table\", \"fn\": \"avg\", \"col\": \"a number column\"}}, \"better\": \"higher\" or \"lower\", \
@@ -199,8 +202,8 @@ fn check(cfg: &Config, root: &Path, raw: &Value, seen: &HashSet<String>, names: 
     }
     let gain = |t: &Value| if lower { base.value - t["value"].as_f64().unwrap_or(0.0) } else { t["value"].as_f64().unwrap_or(0.0) - base.value };
     let best = tries.iter().max_by(|a, b| gain(a).total_cmp(&gain(b))).cloned().unwrap_or_default();
-    if gain(&best) <= 0.0 {
-        return Err("no way does better than normal in the records".into());
+    if gain(&best) <= 0.0 || gain(&best) < MIN_GAIN * base.value.abs() {
+        return Err("no way is clearly better than normal in the records".into());
     }
     let shown = [goal.as_str(), why.as_str(), metric.as_str()].into_iter().chain(tries.iter().filter_map(|t| t["say"].as_str())).collect::<Vec<_>>().join(" ");
     if let Some(n) = numbers_in(&shown).into_iter().find(|n| !seen.contains(n)) {
@@ -341,7 +344,10 @@ pub fn settle(cfg: &Config, ctx: &ToolCtx, decision: &Value, approve: bool) -> O
     });
     let Some(idea) = started else { return Some("Approved, but this idea was already started or is gone.".into()) };
     let ways: Vec<String> = idea["tries"].as_array().into_iter().flatten().map(|t| format!("{} (rows where {})", t["say"].as_str().unwrap_or(""), t["say_where"].as_str().unwrap_or(""))).collect();
-    let batch = prepare_batch(cfg, ctx, idea["goal"].as_str().unwrap_or(""), idea["metric_name"].as_str().unwrap_or(""), ways, idea["budget_usd"].as_f64().unwrap_or(BUDGET_USD), &idea["spec"], &idea["baseline_where"], &Value::Null);
+    // The engine counts a fall as the gain when the aim was lower (days to pay, no-shows).
+    let mut spec = idea["spec"].clone();
+    spec["better"] = idea["better"].clone();
+    let batch = prepare_batch(cfg, ctx, idea["goal"].as_str().unwrap_or(""), idea["metric_name"].as_str().unwrap_or(""), ways, idea["budget_usd"].as_f64().unwrap_or(BUDGET_USD), &spec, &idea["baseline_where"], &Value::Null);
     let batch = match batch {
         Ok(b) => b,
         Err(e) => {

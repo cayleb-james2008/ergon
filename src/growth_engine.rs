@@ -573,7 +573,7 @@ pub fn record_experiment_outcome(
         .find(|e| e.id == experiment_id.trim())
         .ok_or_else(|| format!("experiment '{experiment_id}' not found"))?;
 
-    let rounded_lift = lift(exp.metric_before, metric_after);
+    let rounded_lift = gain_pct(&exp.measure["spec"], exp.metric_before, metric_after);
     exp.metric_after = Some(metric_after);
     exp.lift_pct = Some(rounded_lift);
     exp.verdict = norm_verdict.clone();
@@ -589,8 +589,14 @@ pub fn record_experiment_outcome(
     if promote_to_playbook && norm_verdict == "winner" {
         let aim = if short.is_empty() { String::new() } else { format!(" for \"{short}\"") };
         let summary = format!(
-            "Verified {} experiment{aim} lifting {} from {:.2} to {:.2} ({:+.1}%): {}",
-            exp.channel, exp.metric_name, exp.metric_before, metric_after, rounded_lift, exp.hypothesis
+            "Verified {} experiment{aim} {} {} from {:.2} to {:.2} ({:+.1}%): {}",
+            exp.channel,
+            if exp.measure["spec"]["better"] == "lower" { "improving" } else { "lifting" },
+            exp.metric_name,
+            exp.metric_before,
+            metric_after,
+            rounded_lift,
+            exp.hypothesis
         );
         let prompt_template = format!(
             "Apply our proven '{}' playbook (channel: {}, +{:.1}% lift on {}): adapt variants [{}] cleanly to the active target and verify results before publishing.",
@@ -932,6 +938,21 @@ fn lift(before: f64, after: f64) -> f64 {
     (pct * 10.0).round() / 10.0
 }
 
+/// `lift`, counted as a gain when the number is meant to go down (the measure says `"better": "lower"`).
+fn gain_pct(spec: &Value, before: f64, after: f64) -> f64 {
+    let l = lift(before, after);
+    if spec["better"] == "lower" { 0.0 - l } else { l }
+}
+
+/// A gain in words: a rise as +x%, a fall as "x% lower" when lower was the aim.
+fn gain_words(gain: f64, lower: bool) -> String {
+    match (lower, gain >= 0.0) {
+        (false, _) => format!("{gain:+.1}%"),
+        (true, true) => format!("{gain:.1}% lower"),
+        (true, false) => format!("{:.1}% higher", -gain),
+    }
+}
+
 /// A goal's first sentence: models pack the other ideas' numbers into what follows.
 fn first_sentence(goal: &str) -> String {
     goal.split(['\n', ';']).next().unwrap_or("").split(". ").next().unwrap_or("").chars().take(120).collect()
@@ -1160,7 +1181,7 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
         spent += e.cost_usd;
         e.metric_before = metric_before;
         e.measure["baseline_rows"] = json!(baseline_rows);
-        e.lift_pct = e.metric_after.map(|after| lift(metric_before, after));
+        e.lift_pct = e.metric_after.map(|after| gain_pct(&e.measure["spec"], metric_before, after));
         e.verdict = match e.lift_pct {
             None => "stopped",
             Some(_) => "reverted",
@@ -1184,10 +1205,11 @@ pub fn run_batch(cfg: &crate::Config, ctx: &crate::ToolCtx, batch: Batch) -> Res
         done.len()
     )];
     for (i, e) in done.iter().enumerate() {
+        let lower = e.measure["spec"]["better"] == "lower";
         let result = match (e.lift_pct, e.verdict.as_str()) {
-            (Some(l), "proposed") => format!("best, {l:+.1}%"),
-            (Some(l), _) if stops[i].load(Ordering::SeqCst) => format!("{l:+.1}%, stopped early"),
-            (Some(l), _) => format!("{l:+.1}%, not chosen"),
+            (Some(l), "proposed") => format!("best, {}", gain_words(l, lower)),
+            (Some(l), _) if stops[i].load(Ordering::SeqCst) => format!("{}, stopped early", gain_words(l, lower)),
+            (Some(l), _) => format!("{}, not chosen", gain_words(l, lower)),
             (None, _) => "stopped before it measured anything".to_string(),
         };
         let rows = e.measure["rows"].as_u64().map(|n| format!(", {n} {} where {}", if n == 1 { "row" } else { "rows" }, crate::measure::picked(&e.measure["where"]))).unwrap_or_default();
@@ -1264,5 +1286,18 @@ mod sharing_tests {
         assert_eq!(shareable_goal(&all[0], &all), "");
         let plain = [idea("1", "A free cookie when you join", "Grow the loyalty club. Receipt codes gave 42"), idea("2", "A QR code on every receipt", "")];
         assert_eq!(shareable_goal(&plain[0], &plain), "Grow the loyalty club");
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    use super::*;
+
+    #[test]
+    fn a_fall_is_the_gain_when_the_aim_was_lower() {
+        let (up, down) = (json!({"fn": "avg"}), json!({"fn": "avg", "better": "lower"}));
+        assert_eq!((gain_pct(&up, 40.0, 20.0), gain_pct(&down, 40.0, 20.0)), (-50.0, 50.0));
+        assert_eq!((gain_pct(&down, 40.0, 40.0), gain_pct(&down, 40.0, 60.0)), (0.0, -50.0));
+        assert_eq!((gain_words(50.0, true), gain_words(-50.0, true), gain_words(-50.0, false)), ("50.0% lower".into(), "50.0% higher".into(), "-50.0%".into()));
     }
 }
