@@ -570,7 +570,7 @@ thread_local! {
 
 fn unread(path: &str, said: String) -> String {
     UNREAD.with(|u| {
-        if let Some(missed) = u.borrow_mut().last_mut() {
+        if let Some(missed) = u.borrow_mut().last_mut().filter(|_| !path.is_empty()) {
             missed.push(path.to_string());
         }
     });

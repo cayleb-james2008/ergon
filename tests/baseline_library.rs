@@ -288,6 +288,9 @@ fn a_tool_that_could_not_read_a_file_says_so_in_its_result() {
     std::fs::write(cfg.workspace_dir.join("t.csv"), "x\n1\n").unwrap();
     let out = skills::run_library_skill(&cfg, r#"pub fn main() { let t = host_query_table("{\"path\":\"t.csv\",\"group_by\":[\"nope\"]}"); `got ${t}` }"#, &[]).unwrap();
     assert!(out.starts_with("got error:") && !out.contains("Could not read"), "{out}");
+    // Called with no file name at all: there is no file to name.
+    let out = skills::run_library_skill(&cfg, r#"pub fn main() { let a = host_workspace_read(""); `got ${a.len() > 0}` }"#, &[]).unwrap();
+    assert!(out == "got true", "{out}");
     // A tool run as a step of a bigger one: the bigger one says it too, even when it drops the step's text.
     let mut lib = Library::load(&cfg.data_dir);
     let step = lib.publish_skill("Step", "x", vec![], r#"pub fn main() { host_workspace_read("gone.csv") }"#.to_string(), "alice").unwrap();
