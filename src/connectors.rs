@@ -4983,6 +4983,17 @@ pub fn invoke_connector(
 /// `invoke_connector` tool: mail it sends is held for a person's approval,
 /// even on a connector set to send without one, unless that person has since
 /// chosen not to be asked about plain mail to that one recipient (`trust`).
+/// "po PO-7, item chair, qty 3" for a flat payload of plain values; None for anything bigger or nested.
+fn row_fields(payload: &Value) -> Option<String> {
+    let obj = payload.as_object().filter(|o| !o.is_empty() && o.len() <= 8)?;
+    let parts: Option<Vec<String>> = obj.iter().map(|(k, v)| match v {
+        Value::String(t) if t.len() <= 40 => Some(format!("{k} {t}")),
+        Value::Number(_) | Value::Bool(_) => Some(format!("{k} {v}")),
+        _ => None,
+    }).collect();
+    parts.map(|p| p.join(", "))
+}
+
 pub fn invoke_connector_for_agent(
     cfg: &Config,
     connector_id: &str,
@@ -5097,6 +5108,9 @@ fn invoke_connector_as(
             format!("Send the email \"{}\" to {}", crate::truncate(subject, 120), crate::truncate(&to, 120))
         } else if let Some(t) = safe_payload["approval_summary"].as_str() {
             crate::truncate(t, 160).to_string()
+        } else if let Some(fields) = row_fields(&safe_payload) {
+            // A row going to an app: show the row's own values so five cards are not five identical lines.
+            format!("Send to {}: {}", connector.name.trim_start_matches("Web app route "), crate::truncate(&fields, 120))
         } else {
             format!(
                 "Send outbound {} via \"{}\" ({})",

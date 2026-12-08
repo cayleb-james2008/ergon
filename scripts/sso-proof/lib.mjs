@@ -27,13 +27,27 @@ fs.mkdirSync(OUT, { recursive: true });
 
 // Keycloak stores a one-time-code secret as plain text and uses its bytes as the key.
 const OTP_SECRET = "JBSWY3DPEHPK3PXP";
-export const totp = (steps = 0) => {
+const stepNow = () => Math.floor(Date.now() / 30000);
+const codeAt = (step) => {
   const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + steps));
+  counter.writeBigUInt64BE(BigInt(step));
   const h = crypto.createHmac("sha1", Buffer.from(OTP_SECRET)).update(counter).digest();
   const o = h[19] & 15;
   return String((((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3]) % 1000000).padStart(6, "0");
 };
+export const totp = (steps = 0) => codeAt(stepNow() + steps);
+
+// Keycloak refuses a code it already accepted for that person, so each sign-in takes that person's next unused
+// 30 s step (it accepts the step before, this one and the next; wait when the next unused one is further ahead).
+// The last step used lives in a temp file because driver.mjs and chat.mjs are separate runs.
+const USED = path.join(os.tmpdir(), "ergon-sso-proof-otp.json");
+export async function nextCode(user) {
+  const used = fs.existsSync(USED) ? JSON.parse(fs.readFileSync(USED, "utf8")) : {};
+  const step = Math.max(stepNow(), (used[user] ?? -1) + 1);
+  while (step > stepNow() + 1) await sleep(1000);
+  fs.writeFileSync(USED, JSON.stringify({ ...used, [user]: step }));
+  return codeAt(step);
+}
 
 export const checks = [];
 export const ok = (name, pass, detail = "") => {
@@ -102,7 +116,7 @@ export const shot = (page, name) => page.screenshot({ path: path.join(OUT, `${na
 export const me = (page) => page.evaluate(async () => (await fetch("/api/auth/me")).json());
 
 /** One person's whole trip: Ergon's button, the provider's pages (with its one-time code), and back. */
-export async function signIn(browser, base, user, pass, { shots = "", otpSteps = 0 } = {}) {
+export async function signIn(browser, base, user, pass, { shots = "" } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1100, height: 760 } });
   const page = await ctx.newPage();
   await page.goto(`${base}/`);
@@ -119,7 +133,7 @@ export async function signIn(browser, base, user, pass, { shots = "", otpSteps =
   const askedForCode = (await page.locator("#otp").count()) > 0;
   if (askedForCode) {
     if (shots) await shot(page, `${shots}-3-provider-asks-for-a-code`);
-    await page.fill("#otp", totp(otpSteps));
+    await page.fill("#otp", await nextCode(user));
     await page.click("#kc-login");
   }
   await page.waitForLoadState("domcontentloaded");

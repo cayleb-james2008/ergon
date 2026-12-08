@@ -581,12 +581,17 @@ where
     // or eat the machine. (The budget cannot preempt a host function
     // mid-call; those are individually bounded, e.g. fetch's 20 s
     // timeout.)
+    // The built-in workflows ship with Ergon and have to get through a year of rows; published ones stay on the short leash.
+    let budget = if trusted { RUNE_INSTRUCTION_BUDGET * 200 } else { RUNE_INSTRUCTION_BUDGET };
     let value = rune::runtime::budget::with(
-        RUNE_INSTRUCTION_BUDGET,
+        budget,
         rune::alloc::limit::with(RUNE_MEMORY_LIMIT_BYTES, move || vm.call(["main"], args)),
     )
     .call()
-    .map_err(|e| format!("rune skill call failed: {}", with_rune_hint(e.to_string())))?;
+    .map_err(|e| match e.to_string() {
+        e if e.contains("`limited`") => "rune skill stopped: too much to get through in one go. query_table works through large tables.".to_string(),
+        e => format!("rune skill call failed: {}", with_rune_hint(e)),
+    })?;
     rune::from_value::<String>(value).map_err(|e| format!("rune skill returned non-string: {}", with_rune_hint(e.to_string())))
 }
 
