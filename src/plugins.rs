@@ -816,6 +816,8 @@ pub fn cannot_send(cfg: &Config, plugin_id: &str) -> Option<String> {
         "Sending from Ergon is switched off here".to_string()
     } else if current["cloud_connected"] != true && current["oauth_connected"] != true {
         format!("{} is not connected", spec.name)
+    } else if crate::plugin_cloud::lacks_send_permission(&cfg.data_dir, &spec.id) {
+        format!("{} was connected without permission to send (connecting it again in Settings, under Connections, adds it)", spec.name)
     } else {
         return None;
     };
